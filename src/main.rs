@@ -138,6 +138,11 @@ enum HostOp {
         #[command(subcommand)]
         op: AgentOp,
     },
+    /// Host-only model-provider credentials (used by the gateway, never sent to orbs).
+    Credential {
+        #[command(subcommand)]
+        op: SecretOp,
+    },
     /// Host secret store; values reach only resume hooks, at start and wake.
     Secret {
         #[command(subcommand)]
@@ -188,6 +193,9 @@ enum AgentOp {
         tool_timeout_secs: i64,
         #[arg(long)]
         root_goal: Option<String>,
+        /// restricted: no outbound network for the orb while the run is active.
+        #[arg(long, default_value = "restricted")]
+        network: String,
     },
     List,
     Status { run: String },
@@ -440,6 +448,16 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
         HostOp::Serve { bind } => orbd::portal::Portal::new(home).serve(&bind)?,
         HostOp::Agentd => orbd::coder::agentd(&home)?,
         HostOp::Agent { op } => agent_cmd(&h, op)?,
+        HostOp::Credential { op } => match op {
+            SecretOp::Set { name } => {
+                let mut v = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut v)?;
+                h.set_credential(&name, Some(v.trim_end_matches('\n')))?;
+                println!("set host credential {name}");
+            }
+            SecretOp::Unset { name } => { h.set_credential(&name, None)?; println!("removed {name}"); }
+            SecretOp::List => for n in h.credential_names() { println!("{n}"); },
+        },
         HostOp::Secret { op } => match op {
             SecretOp::Set { name } => {
                 let mut v = String::new();
@@ -474,11 +492,11 @@ fn agent_cmd(h: &Host, op: AgentOp) -> Result<()> {
     let conn = &h.conn;
     match op {
         AgentOp::Start { orb_name: orb, goal, model, verify, protect, require, permissions, push_remote, push_prefix, max_turns,
-                         max_tool_calls, max_tokens, max_usd, max_verifications, deadline_secs, tool_timeout_secs, root_goal } => {
+                         max_tool_calls, max_tokens, max_usd, max_verifications, deadline_secs, tool_timeout_secs, root_goal, network } => {
             let id = coder::create_run(h, &coder::RunSpec {
                 orb, goal, model, verify_command: verify, protect, require, permissions, push_remote, push_prefix,
                 max_turns, max_tool_calls, max_tokens, max_usd, max_verifications, deadline_secs, tool_timeout_secs,
-                root_goal_id: root_goal,
+                root_goal_id: root_goal, network,
             })?;
             println!("{id}");
         }
@@ -499,6 +517,7 @@ fn agent_cmd(h: &Host, op: AgentOp) -> Result<()> {
                 "model": r.model, "goal": r.goal,
                 "usage": { "turns": r.turns, "tool_calls": r.tool_calls, "prompt_tokens": r.prompt_tokens,
                            "completion_tokens": r.completion_tokens, "cost_usd": r.cost_usd, "lost_model_calls": r.lost_model_calls,
+                           "lost_cost_upper_usd": r.lost_cost_upper_usd,
                            "verifications": r.verifications },
                 "limits": { "max_turns": r.max_turns, "max_tool_calls": r.max_tool_calls, "max_tokens": r.max_tokens, "max_usd": r.max_usd,
                             "deadline_at": r.deadline_at },

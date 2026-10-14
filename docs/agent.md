@@ -32,13 +32,13 @@ framework and no extra control plane.
 ## Use it
 
 ```bash
-printf '%s' "$KEY" | orbd host secret set OPENROUTER_API_KEY   # held by the gateway only
+printf '%s' "$KEY" | orbd host credential set OPENROUTER_API_KEY   # host-only; never sent to orbs
 orbd host create calc --repo https://github.com/owner/repo [--ref main]
 orbd host agentd &                                              # the supervisor
 orbd host agent start calc --model <openrouter-model-id> \
     --goal "Add clamp(value,min,max) to src/math.ts with tests; make bun test pass" \
     --verify "bun test" --protect test/math.test.ts --require src/,test/ \
-    --max-turns 30 --max-usd 0.50 --deadline-secs 1800
+    --max-turns 30 --max-usd 0.50 --deadline-secs 1800 [--network restricted|full]
 orbd host agent watch <run> --follow        # model messages, tool calls, diffs, test results
 orbd host agent approvals                   # pending pushes / payments / destructive commands
 orbd host agent approve <apr-id>   |   orbd host agent deny <apr-id> --reason "…"
@@ -175,14 +175,67 @@ Events are at message granularity, not token-by-token streaming.
 | `agent_budgets_permissions_and_fail_closed` | Turn, tool-call and spend budgets each fail the run (no provider call beyond the limit). In a read-only run the edit is denied, the false "All done" is rejected twice by verification, and the run fails. A worker killed mid-command gives Paused (ambiguous) and no model turns until resolved. Cancel and the deadline stop the loop. |
 | `orb_from_github_repository` | A real `https://github.com/octocat/Hello-World` orb, with `origin` set to the GitHub URL. |
 | `typescript_unit_tests` | Sandbox path and symlink rules, edit uniqueness, command bounds, loop schema validation. |
-| `live_openrouter_coding_task` (ignored) | The same task against a real OpenRouter model. Needs `OPENROUTER_API_KEY` and `ORBD_LIVE_MODEL`. **Not run here: no key.** |
+| `agent_credentials_stay_on_host` | The provider key lives in the host credential store and is refused by the orb secret store. It is absent from the sandbox's environment and files (`grep -r /`), the orb's runtime secrets and the loop process. Only the host gateway sends it, and never to a non-OpenRouter base URL without opt-in. |
+| `agent_interrupted_model_requests_are_charged_conservatively` | Crashes at `agent.model.after_upstream` (provider billed, answer lost) and `agent.model.before_upstream` (never sent). The turn is re-asked, the lost call is charged at its reserved upper bound, and accounted spend is never below what the provider billed. |
+| `agent_sandbox_network_restricted_during_runs` | Default `restricted`: no DNS and no outbound TCP from the sandbox during the run, while offline `bun test` passes. Egress is restored afterwards; `--network full` opts out. |
+| `live_openrouter_coding_task` (ignored) | Spike 002B live validation: a real model, a host-only key, a lost real call, both supervisors killed mid-command, strict budgets, independent verification, and evidence in `target/live-evidence/<run>/`. **Not run against a real model: no key on this machine.** Its harness was rehearsed with `ORBD_LIVE_MODEL=rehearsal` (scripted provider), which proves the test code works, not that a real model does. |
+
+## Spending, interruption and network (Spike 002B)
+
+- **Strict ceiling.** Before each call the gateway computes an upper bound: every request byte
+  counted as a prompt token (tokens ≤ bytes), plus `max_tokens` completion tokens, at the
+  model's prices. Prices come from OpenRouter's public `/models` list, or from
+  `ORBD_PRICE_{IN,OUT}_PER_MTOK`. The call's `max_tokens` is shrunk to fit the remaining
+  budget, or the run fails with "could exceed the spend ceiling". So known-price runs cannot
+  overspend. With unknown prices, the whole remaining budget is reserved per call.
+- **Interrupted calls.** A model call in flight when agentd dies is marked `Lost` and charged
+  its reservation (`lost_cost_upper_usd`). Budgets count it, and the receipt reports
+  `cost_usd` (provider-reported) and `lost_cost_upper_usd` separately.
+- **Credentials.**
+  - Provider keys go in `orbd host credential set` (`~/.orbd/credentials.env`, 0600), or in
+    agentd's environment.
+  - The orb secret store refuses them, because orb secrets are delivered into sandboxes. An
+    earlier version of this doc wrongly said to use it.
+  - The loop runs with a scrubbed environment.
+- **Network.** `--network restricted` (the default) moves the orb onto the `orbd-internal`
+  Docker network (`--internal`: no DNS, no egress) for the duration of the run. The host,
+  portal and supervisor still reach it. Repository setup runs at provisioning, with network,
+  before any agent run. Workflows that need the network mid-run (e.g. `bun install` of a new
+  dependency) need `--network full`.
+
+## Live validation status
+
+**Unverified.** No OpenRouter key was available, so no real model has run this agent. To
+validate:
+
+```bash
+OPENROUTER_API_KEY=… ORBD_LIVE_MODEL=<openrouter model id> ORBD_LIVE_MAX_USD=0.50 \
+  cargo test --test agent live_openrouter -- --ignored --nocapture
+```
+
+It fails (rather than passing quietly) in any of these cases:
+- the model does not complete the task;
+- no failing test run is observed;
+- a tool runs twice;
+- the provider cost is missing;
+- spend exceeds the ceiling;
+- the fresh sandbox did not run the new clamp tests.
 
 ## Limitations
 
 - **The acceptance model is scripted.** No OpenRouter key was available, so the real-model
-  path (`live_openrouter_coding_task`) is written but has not been run. The gateway speaks
-  OpenRouter's chat-completions protocol, but it was exercised only against the scripted
-  server.
+  path (`live_openrouter_coding_task`) is written and rehearsed, but has not been run against a
+  real model. The gateway speaks OpenRouter's chat-completions protocol, and its `/models`
+  pricing lookup and `usage.cost` parsing were exercised only against the scripted server.
+- **No subscription OAuth.** Consumer plans (Claude, ChatGPT) are not used as model
+  backends. Only API keys are supported (OpenRouter, or an OpenAI-compatible base URL).
+- **Sandboxes can reach host services on all interfaces.** This applies to restricted and
+  unrestricted orbs alike, through the Docker bridge gateway (e.g. `172.19.0.1`). Any host
+  service bound to `0.0.0.0` is reachable from inside an orb; verified with a test listener,
+  and on this machine sshd (22) and rpcbind (111) listen that way. "Restricted" blocks the
+  internet and DNS, not the host. Closing this needs host firewall rules (iptables/nftables
+  `INPUT` drops for the orb subnets) and is **not implemented**. The orbd portal and agentd
+  socket are not exposed: they bind to loopback and a 0600 Unix socket.
 - **Destructive-command detection is pattern-based.** It is advisory: an agent can obfuscate a
   command. The real boundary is the sandbox, which has no host credentials, no Docker socket,
   and is a disposable snapshot-backed workspace. External effects are only possible through

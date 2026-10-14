@@ -31,8 +31,13 @@ use std::time::Duration;
 pub const HOST_MIGRATIONS: &[(&str, &str)] = &[
     ("0001_host", include_str!("../migrations/host/0001_host.sql")),
     ("0002_agent", include_str!("../migrations/host/0002_agent.sql")),
+    ("0003_validation", include_str!("../migrations/host/0003_validation.sql")),
 ];
 pub const NETWORK: &str = "orbd-net";
+/// No-egress network: the host can reach orbs on it, orbs cannot reach out.
+pub const INTERNAL_NETWORK: &str = "orbd-internal";
+/// Model-provider credentials: host-only, used by the gateway, never sent to orbs.
+pub const HOST_CREDENTIALS: &[&str] = &["OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"];
 pub const SNAPSHOT_REPO: &str = "orbd-snapshot";
 
 /// Orb base template. Built per host uid/gid so bind-mounted state stays
@@ -564,6 +569,10 @@ impl Host {
 
     pub fn set_secret(&self, name: &str, value: &str) -> Result<String> {
         let k = Self::secret_name(name)?;
+        let bare = k.trim_start_matches(crate::hooks::SECRET_PREFIX);
+        if HOST_CREDENTIALS.contains(&bare) {
+            bail!("{bare} is a model-provider key; orb secrets are delivered into sandboxes. Use `orbd host credential set {bare}` (host only)");
+        }
         if value.contains('\n') {
             bail!("secret values may not contain newlines");
         }
@@ -581,6 +590,52 @@ impl Host {
         Ok(v.len() != before.len())
     }
 
+    // -----------------------------------------------------------------------
+    // Host credentials (model provider keys). Never delivered to any orb.
+
+    fn credentials_path(&self) -> PathBuf {
+        self.home.join("credentials.env")
+    }
+
+    pub fn credential(&self, name: &str) -> Option<String> {
+        std::fs::read_to_string(self.credentials_path())
+            .ok()?
+            .lines()
+            .filter_map(|l| l.split_once('='))
+            .find(|(k, _)| *k == name)
+            .map(|(_, v)| v.to_string())
+    }
+
+    pub fn credential_names(&self) -> Vec<String> {
+        std::fs::read_to_string(self.credentials_path())
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.split_once('=').map(|(k, _)| k.to_string()))
+            .collect()
+    }
+
+    pub fn set_credential(&self, name: &str, value: Option<&str>) -> Result<()> {
+        if !HOST_CREDENTIALS.contains(&name) {
+            bail!("unknown host credential {name}; one of {HOST_CREDENTIALS:?}");
+        }
+        if value.is_some_and(|v| v.contains('\n') || v.is_empty()) {
+            bail!("credential values must be a single non-empty line");
+        }
+        let mut lines: Vec<String> = std::fs::read_to_string(self.credentials_path())
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.starts_with(&format!("{name}=")))
+            .map(str::to_string)
+            .collect();
+        if let Some(v) = value {
+            lines.push(format!("{name}={v}"));
+        }
+        let body: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        atomic_write(&self.credentials_path(), body.as_bytes())?;
+        std::fs::set_permissions(self.credentials_path(), std::fs::Permissions::from_mode(0o600))?;
+        Ok(())
+    }
+
     fn write_secrets(&self, r: &OrbRec) -> Result<()> {
         let p = self.orb_paths(r);
         // Store first, then the caller's ORB_SECRET_* environment overrides.
@@ -589,6 +644,7 @@ impl Host {
             all.retain(|(e, _)| *e != k);
             all.push((k, v));
         }
+        all.retain(|(k, _)| !HOST_CREDENTIALS.contains(&k.trim_start_matches(crate::hooks::SECRET_PREFIX)));
         let body: String = all.into_iter().map(|(k, v)| format!("{k}={v}\n")).collect();
         let path = p.runtime().join("secrets.env");
         atomic_write(&path, body.as_bytes())?;
@@ -743,11 +799,13 @@ impl Host {
     /// Bridge-network address of a running orb.
     pub fn orb_ip(&self, r: &OrbRec) -> Result<String> {
         let cid = r.container_id.as_deref().context("no container")?;
-        let ip = docker(&["inspect", "-f", &format!("{{{{(index .NetworkSettings.Networks \"{NETWORK}\").IPAddress}}}}"), cid])?;
-        if ip.is_empty() || ip == "<no value>" {
-            bail!("orb {} has no address (not running?)", r.name);
+        for net in [NETWORK, INTERNAL_NETWORK] {
+            let ip = docker(&["inspect", "-f", &format!("{{{{with index .NetworkSettings.Networks \"{net}\"}}}}{{{{.IPAddress}}}}{{{{end}}}}"), cid])?;
+            if !ip.is_empty() && ip != "<no value>" {
+                return Ok(ip);
+            }
         }
-        Ok(ip)
+        bail!("orb {} has no address (not running?)", r.name)
     }
 }
 
@@ -768,6 +826,27 @@ pub fn audit_image(image: &str) -> Result<()> {
     let found = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if !found.is_empty() {
         bail!("credential-like files in image: {}", found.replace('\n', ", "));
+    }
+    Ok(())
+}
+
+/// Egress policy for an orb: `false` leaves it only on the internal network
+/// (no DNS, no outbound traffic; host, portal and supervisor still reach it).
+pub fn set_orb_egress(r: &OrbRec, allow: bool) -> Result<()> {
+    let cid = r.container_id.as_deref().context("no container")?;
+    if docker(&["network", "inspect", INTERNAL_NETWORK]).is_err() {
+        docker(&["network", "create", "--internal", "--label", "orbd.host=1", INTERNAL_NETWORK])?;
+    }
+    let nets = docker(&["inspect", "-f", "{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}", cid])?;
+    let on = |n: &str| nets.split_whitespace().any(|x| x == n);
+    if !on(INTERNAL_NETWORK) {
+        docker(&["network", "connect", INTERNAL_NETWORK, cid])?;
+    }
+    if allow && !on(NETWORK) {
+        docker(&["network", "connect", NETWORK, cid])?;
+    }
+    if !allow && on(NETWORK) {
+        docker(&["network", "disconnect", NETWORK, cid])?;
     }
     Ok(())
 }

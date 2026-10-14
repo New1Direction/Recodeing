@@ -83,6 +83,8 @@ pub struct RunSpec {
     pub deadline_secs: i64,
     pub tool_timeout_secs: i64,
     pub root_goal_id: Option<String>,
+    /// "restricted" (no outbound network for the orb during the run) or "full".
+    pub network: String,
 }
 
 #[derive(Debug, Clone)]
@@ -114,6 +116,9 @@ pub struct Run {
     pub completion_tokens: i64,
     pub cost_usd: f64,
     pub lost_model_calls: i64,
+    pub lost_cost_upper_usd: f64,
+    pub network: String,
+    pub network_restored: bool,
     pub verifications: i64,
     pub pause_requested: bool,
     pub cancel_requested: bool,
@@ -153,6 +158,9 @@ pub fn load(conn: &Connection, id: &str) -> Result<Run> {
             completion_tokens: r.get("completion_tokens")?,
             cost_usd: r.get("cost_usd")?,
             lost_model_calls: r.get("lost_model_calls")?,
+            lost_cost_upper_usd: r.get("lost_cost_upper_usd")?,
+            network: r.get("network")?,
+            network_restored: r.get::<_, i64>("network_restored")? != 0,
             verifications: r.get("verifications")?,
             pause_requested: r.get::<_, i64>("pause_requested")? != 0,
             cancel_requested: r.get::<_, i64>("cancel_requested")? != 0,
@@ -215,6 +223,9 @@ pub fn create_run(h: &Host, s: &RunSpec) -> Result<String> {
     if !PERMISSIONS.contains(&s.permissions.as_str()) {
         bail!("permissions must be one of {PERMISSIONS:?}");
     }
+    if !matches!(s.network.as_str(), "restricted" | "full") {
+        bail!("network must be restricted or full");
+    }
     if s.goal.trim().is_empty() || s.verify_command.trim().is_empty() {
         bail!("a goal and a verification command are required");
     }
@@ -230,22 +241,26 @@ pub fn create_run(h: &Host, s: &RunSpec) -> Result<String> {
     tx.execute(
         "INSERT INTO agent_runs (id, root_goal_id, orb, goal, model, state, permissions, base_commit, verify_command,
            protect_paths, require_paths, push_remote, push_prefix, max_turns, max_tool_calls, max_tokens, max_usd,
-           max_verifications, deadline_at, tool_timeout_secs, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'Running', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?20)",
+           max_verifications, deadline_at, tool_timeout_secs, created_at, updated_at, network)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'Running', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?20, ?21)",
         params![id, root, s.orb, s.goal, s.model, s.permissions, base, s.verify_command,
                 serde_json::to_string(&s.protect)?, serde_json::to_string(&s.require)?, s.push_remote, s.push_prefix,
                 s.max_turns, s.max_tool_calls, s.max_tokens, s.max_usd, s.max_verifications,
-                now + s.deadline_secs * 1000, s.tool_timeout_secs, now],
+                now + s.deadline_secs * 1000, s.tool_timeout_secs, now, s.network],
     )?;
     append_msg(&tx, &id, "user", Some(&s.goal), None, None)?;
     emit(&tx, &id, &root, "run_started", json!({
         "orb": s.orb, "goal": s.goal, "model": s.model, "base_commit": base, "permissions": s.permissions,
-        "verify_command": s.verify_command,
+        "verify_command": s.verify_command, "network": s.network,
         "budgets": { "max_turns": s.max_turns, "max_tool_calls": s.max_tool_calls, "max_tokens": s.max_tokens,
                      "max_usd": s.max_usd, "deadline_secs": s.deadline_secs },
     }))?;
     tx.commit()?;
     std::fs::create_dir_all(run_dir(&h.home, &id))?;
+    if s.network == "restricted" {
+        crate::host::set_orb_egress(&h.must(&s.orb)?, false)?;
+        emit(&h.conn, &id, &root, "network_restricted", json!({ "orb": s.orb, "egress": false }))?;
+    }
     Ok(id)
 }
 
@@ -305,8 +320,9 @@ fn budget_block(run: &Run) -> Option<String> {
     if tokens >= run.max_tokens {
         return Some(format!("max tokens ({}) reached ({tokens} used)", run.max_tokens));
     }
-    if run.cost_usd >= run.max_usd {
-        return Some(format!("max spend ${:.4} reached (${:.4} used)", run.max_usd, run.cost_usd));
+    let spent = run.cost_usd + run.lost_cost_upper_usd;
+    if spent >= run.max_usd {
+        return Some(format!("max spend ${:.4} reached (${:.4} known + ${:.4} reserved for lost calls)", run.max_usd, run.cost_usd, run.lost_cost_upper_usd));
     }
     if now_ms() > run.deadline_at {
         return Some("wall-clock deadline passed".into());
@@ -324,20 +340,51 @@ pub mod gateway {
         std::env::var("ORBD_MODEL_BASE_URL").unwrap_or_else(|_| "https://openrouter.ai/api/v1".into())
     }
 
+    /// The provider key lives only on the host: agentd's environment or the
+    /// host credential store (never the orb secret store, never an orb).
     fn api_key(home: &Path) -> Option<String> {
         if let Ok(k) = std::env::var("OPENROUTER_API_KEY") {
             if !k.is_empty() {
                 return Some(k);
             }
         }
-        Host::open(home).ok()?.secrets().into_iter().find(|(k, _)| k == "ORB_SECRET_OPENROUTER_API_KEY").map(|(_, v)| v)
+        Host::open(home).ok()?.credential("OPENROUTER_API_KEY")
+    }
+
+    fn key_allowed_for(base: &str) -> bool {
+        base.starts_with("https://openrouter.ai/") || std::env::var("ORBD_ALLOW_KEY_TO_CUSTOM_BASE").as_deref() == Ok("1")
+    }
+
+    static PRICES: OnceLock<Mutex<std::collections::HashMap<String, Option<(f64, f64)>>>> = OnceLock::new();
+
+    /// USD per token (prompt, completion): ORBD_PRICE_*_PER_MTOK overrides,
+    /// else the provider's public model list (`GET {base}/models`).
+    pub fn pricing(model: &str) -> Option<(f64, f64)> {
+        let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok());
+        if let (Some(i), Some(o)) = (env("ORBD_PRICE_IN_PER_MTOK"), env("ORBD_PRICE_OUT_PER_MTOK")) {
+            return Some((i / 1e6, o / 1e6));
+        }
+        let cache = PRICES.get_or_init(|| Mutex::new(Default::default()));
+        if let Some(p) = cache.lock().unwrap().get(model) {
+            return *p;
+        }
+        let fetched = (|| -> Option<(f64, f64)> {
+            let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).build().into();
+            let mut r = agent.get(format!("{}/models", base_url().trim_end_matches('/'))).call().ok()?;
+            let v: Value = serde_json::from_str(&r.body_mut().read_to_string().ok()?).ok()?;
+            let m = v["data"].as_array()?.iter().find(|m| m["id"] == model)?;
+            let num = |x: &Value| x.as_str().and_then(|s| s.parse::<f64>().ok()).or(x.as_f64());
+            Some((num(&m["pricing"]["prompt"])?, num(&m["pricing"]["completion"])?))
+        })();
+        cache.lock().unwrap().insert(model.to_string(), fetched);
+        fetched
     }
 
     pub fn call(home: &Path, body: &Value) -> Result<Value> {
         let base = base_url();
-        let key = api_key(home);
+        let key = api_key(home).filter(|_| key_allowed_for(&base));
         if key.is_none() && base.contains("openrouter.ai") {
-            bail!("no OpenRouter API key configured (orbd host secret set OPENROUTER_API_KEY)");
+            bail!("no OpenRouter API key configured (orbd host credential set OPENROUTER_API_KEY)");
         }
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(300)))
@@ -423,7 +470,27 @@ fn h_model(ctx: &Ctx, b: &Value) -> Result<Value> {
         return Ok(json!({ "error": "request history does not match the journal" }));
     }
     let used = run.prompt_tokens + run.completion_tokens;
-    let max_out = req["max_tokens"].as_i64().unwrap_or(4096).min(run.max_tokens - used).max(1);
+    let mut max_out = req["max_tokens"].as_i64().unwrap_or(4096).min(run.max_tokens - used).max(1);
+    // Strict spend ceiling. Upper bound for this call: every request byte as a
+    // prompt token (tokens <= bytes) plus max_out completion tokens. With known
+    // prices the call is shrunk or refused so the ceiling cannot be crossed;
+    // with unknown prices the whole remaining budget is reserved.
+    let remaining = run.max_usd - run.cost_usd - run.lost_cost_upper_usd;
+    let request_bytes = serde_json::to_string(&req["messages"])?.len() + serde_json::to_string(&req["tools"])?.len();
+    let reserved = match gateway::pricing(&run.model) {
+        Some((p_in, p_out)) => {
+            let prompt_upper = request_bytes as f64 * p_in;
+            let afford = if p_out > 0.0 { ((remaining - prompt_upper) / p_out).floor() } else { f64::MAX };
+            if prompt_upper > remaining || afford < 1.0 {
+                let why = format!("the next model call could exceed the spend ceiling (${remaining:.6} left, prompt alone up to ${prompt_upper:.6})");
+                set_state(&conn, ctx.epoch, &run, "Failed", Some(&format!("budget exceeded: {why}")))?;
+                return Ok(json!({ "stop": "Failed", "reason": why }));
+            }
+            max_out = max_out.min(afford.min(i64::MAX as f64) as i64);
+            prompt_upper + max_out as f64 * p_out
+        }
+        None => remaining.max(0.0),
+    };
     let body = json!({
         "model": run.model,
         "messages": req["messages"],
@@ -442,12 +509,12 @@ fn h_model(ctx: &Ctx, b: &Value) -> Result<Value> {
         let tx = conn.unchecked_transaction()?;
         check_lease(&tx, ctx.epoch)?;
         tx.execute(
-            "INSERT INTO model_calls (run_id, turn, attempt, state, request, request_sha256, started_at)
-             VALUES (?1, ?2, ?3, 'Sent', ?4, ?5, ?6)",
-            params![run_id, turn, attempt, body_s, sha256_hex(body_s.as_bytes()), now_ms()],
+            "INSERT INTO model_calls (run_id, turn, attempt, state, request, request_sha256, started_at, reserved_usd)
+             VALUES (?1, ?2, ?3, 'Sent', ?4, ?5, ?6, ?7)",
+            params![run_id, turn, attempt, body_s, sha256_hex(body_s.as_bytes()), now_ms(), reserved],
         )?;
         emit(&tx, run_id, &run.root_goal_id, "model_request", json!({
-            "turn": turn, "attempt": attempt, "messages": sent.len() + 1, "max_tokens": max_out,
+            "turn": turn, "attempt": attempt, "messages": sent.len() + 1, "max_tokens": max_out, "reserved_usd": reserved,
             "request_sha256": sha256_hex(body_s.as_bytes()),
         }))?;
         tx.commit()?;
@@ -1500,8 +1567,10 @@ pub fn write_receipt(home: &Path, epoch: i64, run_id: &str) -> Result<PathBuf> {
         "state": run.state, "base_commit": run.base_commit,
         "sandbox": { "orb_container": rec.container_id, "worker_identity": worker_identity },
         "usage": { "turns": run.turns, "tool_calls": run.tool_calls, "prompt_tokens": run.prompt_tokens,
-                   "completion_tokens": run.completion_tokens, "cost_usd": run.cost_usd, "lost_model_calls": run.lost_model_calls },
-        "model_calls": q("SELECT turn, attempt, state, request_sha256, prompt_tokens, completion_tokens, cost_usd, upstream_id FROM model_calls WHERE run_id = ?1 ORDER BY turn, attempt")?,
+                   "completion_tokens": run.completion_tokens, "cost_usd": run.cost_usd, "lost_model_calls": run.lost_model_calls,
+                   "lost_cost_upper_usd": run.lost_cost_upper_usd, "spend_accounted_usd": run.cost_usd + run.lost_cost_upper_usd },
+        "network": run.network,
+        "model_calls": q("SELECT turn, attempt, state, request_sha256, prompt_tokens, completion_tokens, cost_usd, reserved_usd, upstream_id FROM model_calls WHERE run_id = ?1 ORDER BY turn, attempt")?,
         "tool_calls": q("SELECT call_id, turn, name, class, state, attempt, orb_task_id, fence_token, is_error, result_sha256 FROM agent_tool_calls WHERE run_id = ?1 ORDER BY started_at")?,
         "approvals": q("SELECT id, kind, state, decided_by, payload_sha256 FROM agent_approvals WHERE run_id = ?1")?,
         "effects": q("SELECT idempotency_key, kind, state, executions, result FROM agent_effects WHERE run_id = ?1")?,
@@ -1681,6 +1750,26 @@ fn reconcile_once(ctx: &Arc<Ctx>) -> Result<()> {
             _ => {}
         }
     }
+    let mut st = conn.prepare(
+        "SELECT id, orb FROM agent_runs WHERE network = 'restricted' AND network_restored = 0 AND state IN ('Completed','Failed','Cancelled')",
+    )?;
+    let finished: Vec<(String, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+    for (id, orb) in finished {
+        let others: i64 = conn.query_row(
+            "SELECT count(*) FROM agent_runs WHERE orb = ?1 AND network = 'restricted' AND id <> ?2
+               AND state IN ('Running','AwaitingApproval','Verifying','Paused')",
+            params![orb, id],
+            |r| r.get(0),
+        )?;
+        if others == 0 {
+            if let Ok(rec) = Host::open(&ctx.home).and_then(|h| h.must(&orb)) {
+                crate::host::set_orb_egress(&rec, true)?;
+            }
+        }
+        conn.execute("UPDATE agent_runs SET network_restored = 1 WHERE id = ?1", [&id])?;
+        let root: String = conn.query_row("SELECT root_goal_id FROM agent_runs WHERE id = ?1", [&id], |r| r.get(0))?;
+        emit(&conn, &id, &root, "network_restored", json!({ "orb": orb, "egress": others == 0 }))?;
+    }
     let mut st = conn.prepare("SELECT id FROM agent_runs WHERE state = 'Completed' AND receipt_path IS NULL")?;
     let ids: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
     for id in ids {
@@ -1707,15 +1796,18 @@ pub fn agentd(home: &Path) -> Result<()> {
     atomic_write(&home.join("runtime").join("agent-loop.ts"), LOOP_TS.as_bytes())?;
     // Model calls in flight when the previous supervisor died: billed upstream
     // (maybe), never recorded. Account for them; the turn will be re-asked.
-    let mut st = conn.prepare("SELECT run_id, turn, attempt FROM model_calls WHERE state = 'Sent'")?;
-    let lost: Vec<(String, i64, i64)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
-    for (run, turn, attempt) in lost {
+    let mut st = conn.prepare("SELECT run_id, turn, attempt, reserved_usd FROM model_calls WHERE state = 'Sent'")?;
+    let lost: Vec<(String, i64, i64, Option<f64>)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
+    for (run, turn, attempt, reserved) in lost {
         let tx = conn.unchecked_transaction()?;
         check_lease(&tx, lease.epoch)?;
-        tx.execute("UPDATE model_calls SET state = 'Lost', finished_at = ?1 WHERE run_id = ?2 AND turn = ?3 AND attempt = ?4", params![now_ms(), run, turn, attempt])?;
-        tx.execute("UPDATE agent_runs SET lost_model_calls = lost_model_calls + 1 WHERE id = ?1", [&run])?;
-        let root: String = tx.query_row("SELECT root_goal_id FROM agent_runs WHERE id = ?1", [&run], |r| r.get(0))?;
-        emit(&tx, &run, &root, "model_call_lost", json!({ "turn": turn, "attempt": attempt, "note": "supervisor died with the request in flight; usage unknown" }))?;
+        let r = load(&tx, &run)?;
+        // Unknown usage: charge the reservation (or, without one, everything left).
+        let charge = reserved.unwrap_or((r.max_usd - r.cost_usd - r.lost_cost_upper_usd).max(0.0));
+        tx.execute("UPDATE model_calls SET state = 'Lost', cost_usd = NULL, finished_at = ?1 WHERE run_id = ?2 AND turn = ?3 AND attempt = ?4", params![now_ms(), run, turn, attempt])?;
+        tx.execute("UPDATE agent_runs SET lost_model_calls = lost_model_calls + 1, lost_cost_upper_usd = lost_cost_upper_usd + ?1 WHERE id = ?2", params![charge, run])?;
+        emit(&tx, &run, &r.root_goal_id, "model_call_lost", json!({ "turn": turn, "attempt": attempt, "charged_upper_bound_usd": charge,
+            "note": "supervisor died with the request in flight; real usage unknown, so the reserved upper bound is charged against the budget" }))?;
         tx.commit()?;
     }
     for id in conn.prepare("SELECT id, root_goal_id FROM agent_runs WHERE state IN ('Running','AwaitingApproval','Verifying')")?
@@ -1835,7 +1927,7 @@ pub fn continue_run(conn: &Connection, run_id: &str, message: &str, extra_secs: 
     let tx = conn.unchecked_transaction()?;
     append_msg(&tx, run_id, "user", Some(message), None, None)?;
     tx.execute(
-        "UPDATE agent_runs SET state = 'Running', state_reason = NULL, receipt_path = NULL, finished_at = NULL,
+        "UPDATE agent_runs SET state = 'Running', state_reason = NULL, receipt_path = NULL, finished_at = NULL, network_restored = 0,
            deadline_at = max(deadline_at, ?1), updated_at = ?2 WHERE id = ?3",
         params![now_ms() + extra_secs * 1000, now_ms(), run_id],
     )?;
@@ -1876,7 +1968,7 @@ mod tests {
             state_reason: None, permissions: perms.into(), base_commit: "b".into(), verify_command: "bun test".into(), protect: vec![],
             require: vec![], push_remote: None, push_prefix: "agent/".into(), max_turns: 1, max_tool_calls: 1, max_tokens: 1, max_usd: 1.0,
             max_verifications: 1, deadline_at: 0, tool_timeout_secs: 1, turns: 0, tool_calls: 0, prompt_tokens: 0, completion_tokens: 0,
-            cost_usd: 0.0, lost_model_calls: 0, verifications: 0, pause_requested: false, cancel_requested: false, receipt_path: None,
+            cost_usd: 0.0, lost_model_calls: 0, lost_cost_upper_usd: 0.0, network: "full".into(), network_restored: false, verifications: 0, pause_requested: false, cancel_requested: false, receipt_path: None,
         }
     }
 

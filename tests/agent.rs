@@ -19,9 +19,15 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Default)]
 struct Served {
-    /// (turn, request body sha) for every request the "provider" answered.
+    /// (turn, request body sha, prompt tokens, completion tokens, cost) per answered request.
     calls: Arc<Mutex<Vec<(usize, String, i64, i64, f64)>>>,
+    /// Authorization header of every chat request ("" if absent).
+    auth: Arc<Mutex<Vec<String>>>,
 }
+
+/// Prices the scripted provider charges (USD per token), published like OpenRouter's /models.
+const P_IN: f64 = 1e-6;
+const P_OUT: f64 = 4e-6;
 
 type Script = Arc<dyn Fn(usize, &Value) -> Value + Send + Sync>;
 
@@ -42,18 +48,34 @@ fn start_model(script: Script) -> (u16, Served) {
             std::thread::spawn(move || {
                 let mut r = BufReader::new(c.try_clone().unwrap());
                 let mut len = 0usize;
+                let mut first = String::new();
+                let mut auth = String::new();
                 loop {
                     let mut line = String::new();
                     if r.read_line(&mut line).unwrap_or(0) == 0 {
                         return;
                     }
+                    if first.is_empty() {
+                        first = line.clone();
+                    }
                     if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
                         len = v.trim().parse().unwrap();
+                    }
+                    if line.to_ascii_lowercase().starts_with("authorization:") {
+                        auth = line[14..].trim().to_string();
                     }
                     if line == "\r\n" {
                         break;
                     }
                 }
+                if first.starts_with("GET") && first.contains("/models") {
+                    let ids = ["scripted/acceptance", "scripted/effects", "scripted/creds", "scripted/lost", "scripted/net", "m", "rehearsal"];
+                    let data: Vec<Value> = ids.iter().map(|id| json!({ "id": id, "pricing": { "prompt": P_IN.to_string(), "completion": P_OUT.to_string() } })).collect();
+                    let b = json!({ "data": data }).to_string();
+                    let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len()).as_bytes());
+                    return;
+                }
+                served.auth.lock().unwrap().push(auth);
                 let mut body = vec![0u8; len];
                 r.read_exact(&mut body).unwrap();
                 let req: Value = serde_json::from_slice(&body).unwrap();
@@ -61,7 +83,7 @@ fn start_model(script: Script) -> (u16, Served) {
                 let message = script(turn, &req);
                 let pt = (body.len() / 4) as i64;
                 let ct = 40 + turn as i64;
-                let cost = pt as f64 * 1e-6 + ct as f64 * 4e-6;
+                let cost = pt as f64 * P_IN + ct as f64 * P_OUT;
                 let sha = format!("{:x}", body.len());
                 served.calls.lock().unwrap().push((turn, sha, pt, ct, cost));
                 let resp = json!({
@@ -109,6 +131,10 @@ fn git(dir: &Path, args: &[&str]) -> String {
 impl Env {
     /// A bare "origin" (stands in for GitHub) seeded with the mathlib fixture.
     fn new(model_port: u16) -> Env {
+        Env::new_with(model_port, |_| {})
+    }
+
+    fn new_with(model_port: u16, tweak: impl FnOnce(&Path)) -> Env {
         require_docker();
         let dir = std::env::temp_dir().join(format!("orbd-agent-{}", rnd()));
         let work = dir.join("work");
@@ -116,6 +142,7 @@ impl Env {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mathlib");
         assert!(Command::new("cp").arg("-a").arg(&fixture).arg(&work).status().unwrap().success());
         std::fs::write(work.join("nonce.txt"), rnd()).unwrap();
+        tweak(&work);
         git(&work, &["init", "-q", "-b", "main"]);
         git(&work, &["add", "-A"]);
         git(&work, &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "mathlib"]);
@@ -369,6 +396,14 @@ fn agent_acceptance_survives_supervisor_kill() {
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).unwrap();
     assert_eq!((v.0, v.1, v.2), (1, 0, 0), "criteria: {}", v.3);
     assert!(v.4.starts_with("orbd-snapshot:"), "independent check should use the prepared snapshot, used {}", v.4);
+    // The fresh sandbox ran the *modified* code: the snapshot alone has 2 tests
+    // and no clamp; the independent run must have executed the agent's 3 new ones.
+    let ind_log: String = db.query_row("SELECT independent_log FROM agent_verifications WHERE run_id = ?1 ORDER BY seq DESC", [&run], |r| r.get(0)).unwrap();
+    assert!(ind_log.contains("(pass) clamp inside range") && ind_log.contains("(pass) clamp rejects inverted range"), "{ind_log}");
+    assert!(ind_log.contains(" 5 pass") && ind_log.contains(" 0 fail"), "{ind_log}");
+    let snap_tests = Command::new("docker").args(["run", "--rm", "--network", "none", &v.4, "bash", "-c", "cd /workspace/project && bun test 2>&1 | tail -4"]).output().unwrap();
+    let snap_out = String::from_utf8_lossy(&snap_tests.stdout);
+    assert!(snap_out.contains(" 2 pass") && !snap_out.contains("clamp"), "control: the unmodified snapshot runs only the original tests: {snap_out}");
     let receipt_path = env.ok(&["agent", "receipt", &run]).lines().next().unwrap().to_string();
     let receipt: Value = serde_json::from_slice(&std::fs::read(&receipt_path).unwrap()).unwrap();
     assert_eq!(receipt["state"], "Completed");
@@ -378,10 +413,11 @@ fn agent_acceptance_survives_supervisor_kill() {
     assert!(diff.contains("+export function clamp") && diff.contains("test/clamp.test.ts"), "{diff}");
     let files: Vec<String> = serde_json::from_str::<Vec<Value>>(&v.3).map(|_| vec![]).unwrap_or_default();
     let _ = files;
-    // --- the event stream shows the whole story
+    // --- the event stream shows the whole story (egress is restored on the next reconcile pass)
+    env.wait_event(&run, "network restore", 30, |e| e["type"] == "network_restored");
     let ev = env.events(&run);
     let types: Vec<&str> = ev.iter().map(|e| e["type"].as_str().unwrap()).collect();
-    for t in ["run_started", "model_request", "model_response", "tool_call", "tool_dispatched", "tool_result", "diff", "test_result",
+    for t in ["network_restricted", "network_restored", "run_started", "model_request", "model_response", "tool_call", "tool_dispatched", "tool_result", "diff", "test_result",
               "supervisor_attached", "final_message", "verification_started", "verification", "run_completed"] {
         assert!(types.contains(&t), "missing event {t}: {types:?}");
     }
@@ -530,11 +566,15 @@ fn agent_budgets_permissions_and_fail_closed() {
     let run2 = env.ok(&["agent", "start", &orb, "--goal", "explore", "--model", "m", "--verify", "true", "--max-tool-calls", "2"]).trim().to_string();
     let s2 = env.wait_state(&run2, &["Failed"], 60);
     assert!(s2["reason"].as_str().unwrap().contains("max tool calls (2)"), "{s2}");
-    let run3 = env.ok(&["agent", "start", &orb, "--goal", "explore", "--model", "m", "--verify", "true", "--max-usd", "0.002"]).trim().to_string();
+    let before = served.calls.lock().unwrap().len();
+    let run3 = env.ok(&["agent", "start", &orb, "--goal", "explore", "--model", "m", "--verify", "true", "--max-usd", "0.02"]).trim().to_string();
     let s3 = env.wait_state(&run3, &["Failed"], 60);
-    assert!(s3["reason"].as_str().unwrap().contains("max spend"), "{s3}");
-    assert!(s3["usage"]["cost_usd"].as_f64().unwrap() >= 0.002);
-    matrix("agent: max turns / max tool calls / max spend | PASS | run Failed with the budget named; no provider call beyond the turn limit");
+    assert!(s3["reason"].as_str().unwrap().contains("spend ceiling"), "{s3}");
+    let spent = s3["usage"]["cost_usd"].as_f64().unwrap();
+    let provider: f64 = served.calls.lock().unwrap()[before..].iter().map(|c| c.4).sum();
+    assert!(spent > 0.0 && spent <= 0.02, "strict ceiling crossed: ${spent}");
+    assert!((spent - provider).abs() < 1e-9, "accounted ${spent} != provider ${provider}");
+    matrix(&format!("agent: max turns / max tool calls / strict $0.02 ceiling | PASS | Failed naming the budget; no call beyond the turn limit; spent ${spent:.5} <= $0.02 (calls shrunk/refused using provider prices)"));
     env.kill_agentd();
     kill_loops(&env);
     drop(env);
@@ -644,22 +684,253 @@ fn typescript_unit_tests() {
     }
 }
 
-/// Live model run. Needs OPENROUTER_API_KEY and ORBD_LIVE_MODEL (an OpenRouter model id).
+/// Spike 002B live validation with a real OpenRouter model.
+///   OPENROUTER_API_KEY=… ORBD_LIVE_MODEL=<openrouter model id> \
+///   [ORBD_LIVE_MAX_USD=0.50] cargo test --test agent live_openrouter -- --ignored --nocapture
+/// The key goes into the host credential store (never into an orb). The test
+/// injects a lost model call, kills both supervisors mid-run, and requires an
+/// independently verified completion. Evidence is written to target/live-evidence/.
 #[test]
 #[ignore = "needs OPENROUTER_API_KEY and ORBD_LIVE_MODEL; run with --ignored"]
 fn live_openrouter_coding_task() {
     let _g = serial();
-    let model = std::env::var("ORBD_LIVE_MODEL").expect("ORBD_LIVE_MODEL");
-    assert!(std::env::var("OPENROUTER_API_KEY").is_ok(), "OPENROUTER_API_KEY");
-    let mut env = Env::new(0);
+    let model = std::env::var("ORBD_LIVE_MODEL").expect("set ORBD_LIVE_MODEL to an OpenRouter model id");
+    // `rehearsal` runs this exact test against the scripted provider, to check
+    // the harness before spending money. It proves nothing about real models.
+    let rehearsal = model == "rehearsal";
+    let mock = rehearsal.then(|| start_model(Arc::new(|turn, req| {
+        let call = |name: &str, args: Value| json!({ "role": "assistant", "content": null, "tool_calls": [tool_call(turn, 0, name, args)] });
+        match turn {
+            0 => call("execute_command", json!({ "command": "bun test" })),
+            1 => { assert!(last_tool_output(req).contains("exit_code: 1")); call("read_file", json!({ "path": "src/math.ts" })) }
+            2 => call("edit_file", json!({ "path": "src/math.ts", "old_str": "  return a - b;\n}\n", "new_str": "  return a - b;\n}\n\nexport function clamp(value: number, min: number, max: number): number {\n  if (min > max) throw new RangeError(\"min > max\");\n  return Math.min(max, Math.max(min, value));\n}\n" })),
+            3 => call("edit_file", json!({ "path": "test/clamp.test.ts", "old_str": "test(\"clamp inside range\"", "new_str": "test(\"clamp at bounds\", () => {\n  expect(clamp(0, 0, 10)).toBe(0);\n});\n\ntest(\"clamp inside range\"" })),
+            4 => call("execute_command", json!({ "command": "sleep 4 && bun test" })),
+            _ => json!({ "role": "assistant", "content": "Implemented clamp and added a bounds test; bun test passes." }),
+        }
+    })));
+    let key = if rehearsal { "rehearsal-key".to_string() } else { std::env::var("OPENROUTER_API_KEY").expect("set OPENROUTER_API_KEY") };
+    let max_usd = std::env::var("ORBD_LIVE_MAX_USD").unwrap_or_else(|_| "0.50".into());
+    let mut env = Env::new_with(0, |w| {
+        // A failing test the agent must make pass: clamp is not implemented yet.
+        std::fs::write(w.join("test/clamp.test.ts"), CLAMP_TESTS).unwrap();
+    });
+    let mut c = env.cmd(&["credential", "set", "OPENROUTER_API_KEY"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    c.stdin.take().unwrap().write_all(key.as_bytes()).unwrap();
+    assert!(c.wait().unwrap().success());
     let orb = env.create_orb("live");
-    let mut c = Command::new(env!("CARGO_BIN_EXE_orbd"));
-    c.args(["host", "agentd"]).env("ORBD_HOME", &env.home).env_remove("ORBD_MODEL_BASE_URL");
-    env.agentd = Some(c.stdout(Stdio::null()).stderr(std::fs::File::create(env.dir.join("agentd-1.log")).unwrap()).spawn().unwrap());
-    env.agentd_logs = 1;
-    let run = env.ok(&["agent", "start", &orb, "--goal", GOAL, "--model", &model, "--verify", "bun test", "--protect", "test/math.test.ts",
-        "--require", "src/,test/", "--max-usd", "0.50", "--max-turns", "30"]).trim().to_string();
-    let s = env.wait_state(&run, &["Completed", "Failed", "Paused"], 900);
-    println!("{}", env.ok(&["agent", "watch", &run]));
+    let state_dir = env.orb_state_dir(&orb);
+    let worker_before: String = rusqlite::Connection::open(state_dir.join("orb.db")).unwrap()
+        .query_row("SELECT container_id FROM worker WHERE id = 1", [], |r| r.get(0)).unwrap();
+    let goal = "Run `bun test` first: test/clamp.test.ts fails because `clamp(value, min, max)` does not exist yet. \
+Implement clamp in src/math.ts (inclusive range; throw RangeError when min > max) so that all tests pass, \
+then add one more test case to test/clamp.test.ts. Do not modify test/math.test.ts.";
+    let mock_port = mock.as_ref().map(|(p, served)| (*p, served.clone()));
+    let start = |env: &mut Env, extra: &[(&str, &str)]| {
+        let mut c = env.cmd(&["agentd"]);
+        c.env_remove("OPENROUTER_API_KEY").env_remove("ORBD_MODEL_BASE_URL");
+        if let Some((port, _)) = &mock_port {
+            c.env("ORBD_MODEL_BASE_URL", format!("http://127.0.0.1:{port}/v1")).env("ORBD_ALLOW_KEY_TO_CUSTOM_BASE", "1");
+        }
+        for (k, v) in extra {
+            c.env(k, v);
+        }
+        env.agentd_logs += 1;
+        let log = std::fs::File::create(env.dir.join(format!("agentd-{}.log", env.agentd_logs))).unwrap();
+        env.agentd = Some(c.stdout(Stdio::null()).stderr(log).spawn().unwrap());
+        std::thread::sleep(Duration::from_millis(300));
+    };
+    // Phase 1: lose the first real model response (billed, never recorded).
+    start(&mut env, &[("ORBD_CRASH_AT", "agent.model.after_upstream")]);
+    let run = env.ok(&["agent", "start", &orb, "--goal", goal, "--model", &model, "--verify", "bun test",
+        "--protect", "test/math.test.ts", "--require", "src/,test/", "--max-usd", &max_usd, "--max-turns", "30",
+        "--max-tool-calls", "60", "--deadline-secs", "900", "--tool-timeout-secs", "120"]).trim().to_string();
+    assert!(wait_exit(&mut env.agentd, 180), "agentd should die after the first model response");
+    start(&mut env, &[]);
+    // Phase 2: kill both supervisors while a command runs in the sandbox.
+    env.wait_event(&run, "a command dispatch", 600, |e| e["type"] == "tool_dispatched" && e["data"]["call_id"].is_string()
+        && env.events(&run).iter().any(|c| c["type"] == "tool_call" && c["data"]["call_id"] == e["data"]["call_id"] && c["data"]["name"] == "execute_command"));
+    env.kill_agentd();
+    env.exec(&orb, "pkill -KILL -f '[o]rbd --orb /orb/state up'");
+    std::thread::sleep(Duration::from_secs(2));
+    start(&mut env, &[]);
+    let s = env.wait_state(&run, &["Completed", "Failed", "Paused", "Cancelled"], 900);
+
+    // Evidence, whatever the outcome.
+    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/live-evidence").join(&run);
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("trace.txt"), env.ok(&["agent", "watch", &run])).unwrap();
+    std::fs::write(out.join("events.jsonl"), env.ok(&["agent", "watch", &run, "--json"])).unwrap();
+    std::fs::write(out.join("status.json"), serde_json::to_string_pretty(&s).unwrap()).unwrap();
+    if let Ok(r) = std::fs::read(env.home.join("agent").join(&run).join("receipt.json")) {
+        std::fs::write(out.join("receipt.json"), r).unwrap();
+    }
+    println!("live evidence: {}\n{}", out.display(), serde_json::to_string_pretty(&s).unwrap());
+
+    assert_eq!(s["state"], "Completed", "live run did not complete: {s}");
+    let u = &s["usage"];
+    assert!(u["cost_usd"].as_f64().unwrap() > 0.0, "provider-reported cost missing: {u}");
+    assert!(u["lost_model_calls"].as_i64().unwrap() >= 1 && u["lost_cost_upper_usd"].as_f64().unwrap() > 0.0, "{u}");
+    assert!(u["cost_usd"].as_f64().unwrap() + u["lost_cost_upper_usd"].as_f64().unwrap() <= max_usd.parse::<f64>().unwrap() + 1e-9);
+    let ev = env.events(&run);
+    assert!(ev.iter().any(|e| e["type"] == "test_result" && e["data"]["phase"] == "agent" && e["data"]["exit_code"] != 0),
+        "the agent never observed a failing test run");
+    assert!(ev.iter().any(|e| e["type"] == "supervisor_attached"));
+    let db = env.db();
+    let ledger = std::fs::read_to_string(state_dir.join("spool/ledger/executions.log")).unwrap();
+    let tids: Vec<i64> = db.prepare("SELECT orb_task_id FROM agent_tool_calls WHERE run_id = ?1 AND orb_task_id IS NOT NULL").unwrap()
+        .query_map([&run], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
+    for t in tids {
+        assert_eq!(ledger.lines().filter(|l| l.split_whitespace().next() == Some(&t.to_string())).count(), 1, "orb task {t} ran more than once");
+    }
+    let (ind_exit, ind_log): (i64, String) = db.query_row(
+        "SELECT independent_exit, independent_log FROM agent_verifications WHERE run_id = ?1 AND passed = 1", [&run], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(ind_exit, 0);
+    assert!(ind_log.contains("clamp"), "fresh sandbox did not run the clamp tests: {ind_log}");
+    let worker_after: String = rusqlite::Connection::open(state_dir.join("orb.db")).unwrap()
+        .query_row("SELECT container_id FROM worker WHERE id = 1", [], |r| r.get(0)).unwrap();
+    assert_eq!(worker_before, worker_after);
+    env.kill_agentd();
+}
+
+
+// ---------------------------------------------------------------------------
+// Spike 002B validation (no live model needed)
+
+fn write_then_finish(file: &'static str) -> Script {
+    Arc::new(move |turn, _| match turn {
+        0 => json!({ "role": "assistant", "content": null, "tool_calls": [tool_call(0, 0, "edit_file", json!({ "path": file, "old_str": "", "new_str": "ok\n" }))] }),
+        _ => json!({ "role": "assistant", "content": "done" }),
+    })
+}
+
+#[test]
+fn agent_credentials_stay_on_host() {
+    let _g = serial();
+    const KEY: &str = "sk-or-v1-fake-test-key-7f3a9c";
+    let script: Script = Arc::new(|turn, _| match turn {
+        0 => json!({ "role": "assistant", "content": null, "tool_calls": [tool_call(0, 0, "execute_command", json!({ "command":
+            "env; cat /orb/state/runtime/secrets.env 2>&1; grep -rIl 'fake-test-key' / --exclude-dir=proc --exclude-dir=sys 2>/dev/null; echo scan-done" }))] }),
+        1 => json!({ "role": "assistant", "content": null, "tool_calls": [tool_call(1, 0, "edit_file", json!({ "path": "note.txt", "old_str": "", "new_str": "x\n" }))] }),
+        _ => json!({ "role": "assistant", "content": "done" }),
+    });
+    let (port, served) = start_model(script);
+    let mut env = Env::new(port);
+    let orb = env.create_orb("cred");
+    // Provider keys cannot go into the orb secret store at all.
+    let mut c = env.cmd(&["secret", "set", "OPENROUTER_API_KEY"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    c.stdin.take().unwrap().write_all(KEY.as_bytes()).unwrap();
+    let o = c.wait_with_output().unwrap();
+    assert!(!o.status.success() && String::from_utf8_lossy(&o.stderr).contains("credential set"), "{}", String::from_utf8_lossy(&o.stderr));
+    let mut c = env.cmd(&["credential", "set", "OPENROUTER_API_KEY"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    c.stdin.take().unwrap().write_all(KEY.as_bytes()).unwrap();
+    assert!(c.wait().unwrap().success());
+    let mode = std::fs::metadata(env.home.join("credentials.env")).unwrap().permissions();
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&mode) & 0o777, 0o600);
+
+    env.start_agentd(&[("ORBD_ALLOW_KEY_TO_CUSTOM_BASE", "1")]);
+    let run = env.ok(&["agent", "start", &orb, "--goal", "inspect", "--model", "scripted/creds", "--verify", "test -f note.txt"]).trim().to_string();
+    env.wait_event(&run, "first dispatch", 60, |e| e["type"] == "tool_dispatched");
+    let loop_pid = std::fs::read_to_string(env.home.join("agent").join(&run).join("loop.pid")).unwrap();
+    let loop_env = String::from_utf8_lossy(&std::fs::read(format!("/proc/{}/environ", loop_pid.trim())).unwrap_or_default()).to_string();
+    assert!(!loop_env.is_empty() && !loop_env.contains(KEY) && !loop_env.contains("OPENROUTER"), "loop env: {loop_env}");
+    let s = env.wait_state(&run, &["Completed", "Failed"], 120);
     assert_eq!(s["state"], "Completed", "{s}");
+    let out = env.events(&run).into_iter().find(|e| e["type"] == "tool_result" && e["data"]["call_id"] == "call_0_0").unwrap();
+    let full: String = env.db().query_row("SELECT result FROM agent_tool_calls WHERE run_id = ?1 AND call_id = 'call_0_0'", [&run], |r| r.get(0)).unwrap();
+    assert!(full.contains("scan-done") && !full.contains(KEY) && !full.contains("fake-test-key"), "sandbox could see the key: {}", out["data"]["output"]);
+    let orb_secrets = std::fs::read_to_string(env.orb_state_dir(&orb).join("runtime/secrets.env")).unwrap_or_default();
+    assert!(!orb_secrets.contains(KEY));
+    // The host gateway did use it.
+    assert!(served.auth.lock().unwrap().iter().all(|a| a == &format!("Bearer {KEY}")), "{:?}", served.auth.lock().unwrap());
+    // And never sends it to a non-OpenRouter base unless explicitly allowed.
+    env.kill_agentd();
+    env.start_agentd(&[]);
+    let n = served.auth.lock().unwrap().len();
+    let run2 = env.ok(&["agent", "start", &orb, "--goal", "again", "--model", "scripted/creds", "--verify", "true", "--max-turns", "1"]).trim().to_string();
+    env.wait_state(&run2, &["Failed", "Completed", "Paused"], 60);
+    assert_eq!(served.auth.lock().unwrap()[n..].iter().filter(|a| !a.is_empty()).count(), 0, "key sent to a custom base without opt-in");
+    matrix("agent: OpenRouter key in host credential store | PASS | refused by orb secret store; absent from sandbox env, files (grep -r /), orb runtime secrets and the loop process; only the host gateway sent it; not sent to custom bases without opt-in");
+    env.kill_agentd();
+}
+
+#[test]
+fn agent_interrupted_model_requests_are_charged_conservatively() {
+    let _g = serial();
+    let (port, served) = start_model(write_then_finish("f.txt"));
+    let mut env = Env::new(port);
+    let orb = env.create_orb("lost");
+    for point in ["agent.model.after_upstream", "agent.model.before_upstream"] {
+        let before = served.calls.lock().unwrap().len();
+        env.start_agentd(&[("ORBD_CRASH_AT", point)]);
+        let run = env.ok(&["agent", "start", &orb, "--goal", "write f.txt", "--model", "scripted/lost", "--verify", "test -f f.txt", "--max-usd", "1"]).trim().to_string();
+        assert!(wait_exit(&mut env.agentd, 60), "agentd should crash at {point}");
+        env.start_agentd(&[]);
+        let s = env.wait_state(&run, &["Completed", "Failed"], 120);
+        assert_eq!(s["state"], "Completed", "{s}");
+        let calls = served.calls.lock().unwrap()[before..].to_vec();
+        let provider_total: f64 = calls.iter().map(|c| c.4).sum();
+        let turn0 = calls.iter().filter(|c| c.0 == 0).count();
+        let u = &s["usage"];
+        let (known, lost_upper) = (u["cost_usd"].as_f64().unwrap(), u["lost_cost_upper_usd"].as_f64().unwrap());
+        assert_eq!(u["lost_model_calls"], 1, "{point}");
+        let db = env.db();
+        let states: Vec<String> = db.prepare("SELECT state FROM model_calls WHERE run_id = ?1 AND turn = 0 ORDER BY attempt").unwrap()
+            .query_map([&run], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
+        assert_eq!(states, vec!["Lost".to_string(), "Completed".to_string()], "{point}");
+        if point == "agent.model.after_upstream" {
+            // The provider answered (and billed) turn 0 twice; one answer was lost.
+            assert_eq!(turn0, 2);
+            let lost_actual = calls.iter().find(|c| c.0 == 0).unwrap().4;
+            assert!(lost_upper >= lost_actual, "upper bound ${lost_upper} < real ${lost_actual}");
+            assert!((known - (provider_total - lost_actual)).abs() < 1e-9, "known ${known} vs provider-minus-lost");
+        } else {
+            // Crashed before sending: nothing billed, but we cannot know that, so it is still charged.
+            assert_eq!(turn0, 1);
+            assert!((known - provider_total).abs() < 1e-9);
+            assert!(lost_upper > 0.0);
+        }
+        assert!(known + lost_upper >= provider_total, "accounted ${} < provider ${provider_total}", known + lost_upper);
+        let receipt: Value = serde_json::from_str(&env.ok(&["agent", "receipt", &run]).splitn(2, '\n').nth(1).unwrap()).unwrap();
+        assert_eq!(receipt["usage"]["lost_model_calls"], 1);
+        assert!(receipt["model_calls"].as_array().unwrap().iter().any(|m| m["state"] == "Lost" && m["reserved_usd"].as_f64().unwrap() == lost_upper));
+        matrix(&format!("agent: crash at {point} | PASS | turn re-asked; lost call charged at its ${lost_upper:.6} reservation; known ${known:.6} == provider-billed persisted calls; accounted >= provider ${provider_total:.6}"));
+        env.kill_agentd();
+    }
+}
+
+#[test]
+fn agent_sandbox_network_restricted_during_runs() {
+    let _g = serial();
+    let script: Script = Arc::new(|turn, _| {
+        let cmd = |c: &str| json!({ "role": "assistant", "content": null, "tool_calls": [tool_call(turn, 0, "execute_command", json!({ "command": c }))] });
+        match turn {
+            0 => cmd("getent hosts github.com >/dev/null && echo DNS-OK || echo NO-DNS; timeout 5 bash -c 'exec 3<>/dev/tcp/140.82.112.3/443' 2>/dev/null && echo TCP-OK || echo NO-TCP"),
+            1 => cmd("bun test"),
+            2 => json!({ "role": "assistant", "content": null, "tool_calls": [tool_call(2, 0, "edit_file", json!({ "path": "n.txt", "old_str": "", "new_str": "x\n" }))] }),
+            _ => json!({ "role": "assistant", "content": "done" }),
+        }
+    });
+    let (port, _) = start_model(script);
+    let mut env = Env::new(port);
+    let orb = env.create_orb("net");
+    let dns = |env: &Env| env.exec(&orb, "getent hosts github.com >/dev/null && echo DNS-OK || echo NO-DNS").trim().to_string();
+    assert_eq!(dns(&env), "DNS-OK", "precondition: orbs have egress by default");
+    env.start_agentd(&[]);
+    let run = env.ok(&["agent", "start", &orb, "--goal", "check", "--model", "scripted/net", "--verify", "bun test"]).trim().to_string();
+    let s = env.wait_state(&run, &["Completed", "Failed"], 120);
+    assert_eq!(s["state"], "Completed", "{s}");
+    let ev = env.events(&run);
+    let out = |call: &str| ev.iter().find(|e| e["type"] == "tool_result" && e["data"]["call_id"] == call).unwrap()["data"]["output"].as_str().unwrap().to_string();
+    assert!(out("call_0_0").contains("NO-DNS") && out("call_0_0").contains("NO-TCP"), "{}", out("call_0_0"));
+    assert!(out("call_1_0").contains("exit_code: 0"), "offline test workflow must still work: {}", out("call_1_0"));
+    env.wait_event(&run, "network restore", 30, |e| e["type"] == "network_restored");
+    assert_eq!(dns(&env), "DNS-OK", "egress restored after the run");
+    // Opt-in: full network.
+    let run2 = env.ok(&["agent", "start", &orb, "--goal", "check", "--model", "scripted/net", "--verify", "bun test", "--network", "full", "--max-turns", "1"]).trim().to_string();
+    env.wait_state(&run2, &["Failed", "Completed"], 60);
+    let out2 = env.events(&run2).into_iter().find(|e| e["type"] == "tool_result").unwrap()["data"]["output"].as_str().unwrap().to_string();
+    assert!(out2.contains("DNS-OK"), "{out2}");
+    matrix("agent: default restricted network | PASS | sandbox had no DNS and no outbound TCP during the run; offline `bun test` passed; egress restored afterwards; --network full opts out");
+    env.kill_agentd();
 }
