@@ -1,14 +1,27 @@
 #!/usr/bin/env bash
-# Ensure the Docker daemon (needed by the end-to-end tests) runs as a
-# supervised orb service. Idempotent and fast; installs nothing.
+# Ensure the Docker daemon (needed by the end-to-end tests) is running.
+# Idempotent and fast; installs nothing. Works with or without Amp:
+#   * already running (a normal Linux host, CI): nothing to do;
+#   * systemd present: start the docker unit;
+#   * inside an Amp orb: run dockerd as a supervised orb service;
+#   * otherwise: start dockerd in the background with its log in /tmp.
 set -euo pipefail
 if docker info >/dev/null 2>&1; then
   exit 0
 fi
-amp orb service start docker-daemon --command 'sudo dockerd' >/dev/null
+if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files docker.service >/dev/null 2>&1 \
+   && sudo -n systemctl start docker 2>/dev/null; then
+  how="systemctl start docker"
+elif command -v amp >/dev/null 2>&1; then
+  amp orb service start docker-daemon --command 'sudo dockerd' >/dev/null
+  how="amp orb service logs docker-daemon"
+else
+  sudo -n sh -c 'nohup dockerd >/tmp/dockerd.log 2>&1 &'
+  how="/tmp/dockerd.log"
+fi
 for _ in $(seq 1 30); do
   docker info >/dev/null 2>&1 && exit 0
   sleep 0.25
 done
-echo "docker daemon did not come up within ~8s; check: amp orb service logs docker-daemon" >&2
+echo "docker daemon did not come up within ~8s; check: $how" >&2
 exit 1
