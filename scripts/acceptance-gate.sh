@@ -2,21 +2,25 @@
 # Real-model acceptance gate for ImOrb, run OUTSIDE Amp (GitHub Actions,
 # .github/workflows/acceptance.yml, or your own Linux machine).
 #
-#   MODE=preflight  free: key present and accepted by OpenRouter, model priced. No model call.
+#   MODE=preflight  free: Anthropic model access and tool token counting. No generation.
 #   MODE=fixture    paid: an agent fixes a real bug in a disposable fixture repo.
 #   MODE=self       paid: an agent makes a small change to ImOrb itself.
 #
-# The OpenRouter key is read once from OPENROUTER_API_KEY into the host
+# The Anthropic API key is read once from ANTHROPIC_API_KEY into the host
 # credential store (stdin, never argv) and unset before agentd, any orb or any
 # agent process starts. Only the host gateway reads it from there; it is sent
-# only to openrouter.ai. Evidence is scanned for it before upload.
+# only to api.anthropic.com. Evidence is scanned for it before upload.
 #
 # Budgets (strict, enforced by the gateway with per-call reservations):
 #   MAX_USD=0.50, MAX_TURNS=15, MAX_TOOL_CALLS=30, DEADLINE_SECS=900.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 MODE="${MODE:?MODE=preflight|fixture|self}"
-MODEL="${MODEL:-openai/gpt-5.4-mini}"
+MODEL="${MODEL:-claude-haiku-4-5-20251001}"
+[ "$MODEL" = claude-haiku-4-5-20251001 ] || { echo "gate prices are pinned to Claude Haiku 4.5"; exit 2; }
+# Standard uncached pricing, verified against Anthropic's pricing documentation.
+# The compatibility API has no prompt caching; reported tokens determine cost.
+export ORBD_MODEL_PROVIDER=anthropic ORBD_PRICE_IN_PER_MTOK=1 ORBD_PRICE_OUT_PER_MTOK=5
 MAX_USD="${MAX_USD:-0.50}"; MAX_TURNS="${MAX_TURNS:-15}"; MAX_TOOL_CALLS="${MAX_TOOL_CALLS:-30}"; DEADLINE_SECS="${DEADLINE_SECS:-900}"
 OUT="${OUT:-$PWD/acceptance-evidence}"
 export ORBD_HOME="${ORBD_HOME:-$(mktemp -d)/orbd}"
@@ -25,16 +29,19 @@ log() { printf '[gate %s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 
 # ---------------------------------------------------------------- preflight
 preflight() {
-  [ -n "${OPENROUTER_API_KEY:-}" ] || { echo "OPENROUTER_API_KEY is not set (add it as a repository secret)"; exit 1; }
-  # Key info is free and spends nothing. The key goes in a header read from stdin, not argv.
-  printf 'Authorization: Bearer %s\n' "$OPENROUTER_API_KEY" \
-    | curl -sf --max-time 30 -H @- https://openrouter.ai/api/v1/key \
-    | jq '{key_accepted: true, label: .data.label, limit_usd: .data.limit, limit_remaining_usd: .data.limit_remaining, usage_usd: .data.usage}' \
-    || { echo "OpenRouter rejected the key"; exit 1; }
-  curl -sf --max-time 30 https://openrouter.ai/api/v1/models \
-    | jq -e --arg m "$MODEL" '.data[] | select(.id == $m) | {model: .id, prompt_usd_per_token: .pricing.prompt, completion_usd_per_token: .pricing.completion, tools: (.supported_parameters | index("tools") != null)}' \
-    || { echo "model $MODEL is not listed (or has no pricing) on OpenRouter"; exit 1; }
-  log "preflight ok: key accepted, $MODEL priced; nothing was spent"
+  [ -n "${ANTHROPIC_API_KEY:-}" ] || { echo "ANTHROPIC_API_KEY is not set (add it as a repository secret)"; exit 1; }
+  # Neither endpoint generates tokens. The key is read from stdin, never argv.
+  printf 'x-api-key: %s\n' "$ANTHROPIC_API_KEY" \
+    | curl -sf --max-time 30 -H @- -H 'anthropic-version: 2023-06-01' "https://api.anthropic.com/v1/models/$MODEL" \
+    | jq -e --arg m "$MODEL" 'select(.id == $m) | {model: .id, key_accepted: true, input_usd_per_mtok: 1, output_usd_per_mtok: 5}' \
+    | tee "$OUT/preflight-model.json"
+  printf 'x-api-key: %s\n' "$ANTHROPIC_API_KEY" \
+    | curl -sf --max-time 30 -H @- -H 'anthropic-version: 2023-06-01' -H 'content-type: application/json' \
+      https://api.anthropic.com/v1/messages/count_tokens \
+      --data "$(jq -nc --arg m "$MODEL" '{model: $m, messages: [{role: "user", content: "Tool compatibility check"}], tools: [{name: "acceptance_probe", description: "No execution", input_schema: {type: "object", properties: {}}}]}')" \
+    | jq -e 'select(.input_tokens > 0) | {tools_accepted: true, input_tokens: .input_tokens}' \
+    | tee "$OUT/preflight-tools.json"
+  log "preflight ok: key and tool schema accepted, $MODEL priced; no generation requested (balance not checked)"
 }
 
 if [ "$MODE" = preflight ]; then preflight; exit 0; fi
@@ -46,8 +53,8 @@ if [ "$MODE" = preflight ]; then preflight; exit 0; fi
 if [ -z "${GATE_SKIP_PREFLIGHT:-}" ]; then preflight; fi
 cargo build --locked
 B="$PWD/target/debug/orbd"
-printf %s "$OPENROUTER_API_KEY" | "$B" host credential set OPENROUTER_API_KEY >/dev/null
-unset OPENROUTER_API_KEY
+printf %s "$ANTHROPIC_API_KEY" | "$B" host credential set ANTHROPIC_API_KEY >/dev/null
+unset ANTHROPIC_API_KEY
 "$B" host init >/dev/null
 
 WORK="$(mktemp -d)"

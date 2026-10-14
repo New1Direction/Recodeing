@@ -583,23 +583,32 @@ fn budget_block(run: &Run) -> Option<String> {
 pub mod gateway {
     use super::*;
 
-    pub fn base_url() -> String {
-        std::env::var("ORBD_MODEL_BASE_URL").unwrap_or_else(|_| "https://openrouter.ai/api/v1".into())
+    pub(super) fn provider() -> Result<(&'static str, &'static str)> {
+        match std::env::var("ORBD_MODEL_PROVIDER").as_deref().unwrap_or("openrouter") {
+            "openrouter" => Ok(("OPENROUTER_API_KEY", "https://openrouter.ai/api/v1")),
+            "anthropic" => Ok(("ANTHROPIC_API_KEY", "https://api.anthropic.com/v1")),
+            other => bail!("unknown model provider {other:?}; expected openrouter or anthropic"),
+        }
+    }
+
+    pub fn base_url() -> Result<String> {
+        let (_, default) = provider()?;
+        Ok(std::env::var("ORBD_MODEL_BASE_URL").unwrap_or_else(|_| default.to_string()))
     }
 
     /// The provider key lives only on the host: agentd's environment or the
     /// host credential store (never the orb secret store, never an orb).
-    fn api_key(home: &Path) -> Option<String> {
-        if let Ok(k) = std::env::var("OPENROUTER_API_KEY") {
+    fn api_key(home: &Path, name: &str) -> Option<String> {
+        if let Ok(k) = std::env::var(name) {
             if !k.is_empty() {
                 return Some(k);
             }
         }
-        Host::open(home).ok()?.credential("OPENROUTER_API_KEY")
+        Host::open(home).ok()?.credential(name)
     }
 
-    fn key_allowed_for(base: &str) -> bool {
-        base.starts_with("https://openrouter.ai/") || std::env::var("ORBD_ALLOW_KEY_TO_CUSTOM_BASE").as_deref() == Ok("1")
+    fn key_allowed_for(base: &str, trusted: &str) -> bool {
+        base == trusted || base.starts_with(&format!("{trusted}/")) || std::env::var("ORBD_ALLOW_KEY_TO_CUSTOM_BASE").as_deref() == Ok("1")
     }
 
     static PRICES: OnceLock<Mutex<std::collections::HashMap<String, Option<(f64, f64)>>>> = OnceLock::new();
@@ -607,9 +616,14 @@ pub mod gateway {
     /// USD per token (prompt, completion): ORBD_PRICE_*_PER_MTOK overrides,
     /// else the provider's public model list (`GET {base}/models`).
     pub fn pricing(model: &str) -> Option<(f64, f64)> {
-        let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok());
+        let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite() && *v >= 0.0);
         if let (Some(i), Some(o)) = (env("ORBD_PRICE_IN_PER_MTOK"), env("ORBD_PRICE_OUT_PER_MTOK")) {
             return Some((i / 1e6, o / 1e6));
+        }
+        // Anthropic's compatibility API reports tokens, not prices or USD cost.
+        // Require explicit prices for both reservations and usage accounting.
+        if provider().ok()?.0 == "ANTHROPIC_API_KEY" {
+            return None;
         }
         let cache = PRICES.get_or_init(|| Mutex::new(Default::default()));
         if let Some(p) = cache.lock().unwrap().get(model) {
@@ -617,7 +631,7 @@ pub mod gateway {
         }
         let fetched = (|| -> Option<(f64, f64)> {
             let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).build().into();
-            let mut r = agent.get(format!("{}/models", base_url().trim_end_matches('/'))).call().ok()?;
+            let mut r = agent.get(format!("{}/models", base_url().ok()?.trim_end_matches('/'))).call().ok()?;
             let v: Value = serde_json::from_str(&r.body_mut().read_to_string().ok()?).ok()?;
             let m = v["data"].as_array()?.iter().find(|m| m["id"] == model)?;
             let num = |x: &Value| x.as_str().and_then(|s| s.parse::<f64>().ok()).or(x.as_f64());
@@ -628,10 +642,14 @@ pub mod gateway {
     }
 
     pub fn call(home: &Path, body: &Value) -> Result<Value> {
-        let base = base_url();
-        let key = api_key(home).filter(|_| key_allowed_for(&base));
-        if key.is_none() && base.contains("openrouter.ai") {
-            bail!("no OpenRouter API key configured (orbd host credential set OPENROUTER_API_KEY)");
+        let (credential, trusted) = provider()?;
+        if credential == "ANTHROPIC_API_KEY" && pricing(body["model"].as_str().unwrap_or("")).is_none() {
+            bail!("Anthropic requires ORBD_PRICE_IN_PER_MTOK and ORBD_PRICE_OUT_PER_MTOK; refusing unpriced model calls");
+        }
+        let base = base_url()?;
+        let key = api_key(home, credential).filter(|_| key_allowed_for(&base, trusted));
+        if key.is_none() && (base == trusted || base.starts_with(&format!("{trusted}/"))) {
+            bail!("no provider API key configured (orbd host credential set {credential})");
         }
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(300)))
@@ -736,7 +754,12 @@ fn model_call(ctx: &Ctx, b: &Value, reviewer: Option<&str>) -> Result<Value> {
     // prices the call is shrunk or refused so the ceiling cannot be crossed;
     // with unknown prices the whole remaining budget is reserved.
     let remaining = run.max_usd - run.cost_usd - run.lost_cost_upper_usd;
-    let request_bytes = serde_json::to_string(&req["messages"])?.len() + serde_json::to_string(&req["tools"])?.len();
+    let mut request_bytes = serde_json::to_string(&req["messages"])?.len() + serde_json::to_string(&req["tools"])?.len();
+    if gateway::provider()?.0 == "ANTHROPIC_API_KEY" {
+        // Haiku 4.5 adds up to 588 tool-system tokens outside the supplied text.
+        // Reserve 1024 in addition to the conservative one-token-per-byte bound.
+        request_bytes += 1024;
+    }
     let reserved = match gateway::pricing(&run.model) {
         Some((p_in, p_out)) => {
             let prompt_upper = request_bytes as f64 * p_in;

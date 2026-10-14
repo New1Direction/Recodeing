@@ -1,6 +1,6 @@
 # Real-model acceptance gate, outside Amp. Manual only, from trusted main.
 #
-# Paid modes spend real money through OpenRouter (openai/gpt-5.4-mini), capped
+# Paid modes use Anthropic's API (Claude Haiku 4.5, ImOrb's own loop), capped
 # per run by ImOrb's gateway at $0.50, 15 turns, 30 tool calls, 15 minutes.
 # There is no pull_request trigger: untrusted changes never run with the key.
 name: acceptance-gate
@@ -27,7 +27,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      MODEL: openai/gpt-5.4-mini
+      MODEL: claude-haiku-4-5-20251001
       MAX_USD: "0.50"
       MAX_TURNS: "15"
       MAX_TOOL_CALLS: "30"
@@ -49,20 +49,20 @@ jobs:
         run: scripts/acceptance-gate.sh
         env:
           MODE: ${{ inputs.mode }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       - name: scan evidence for the credential
         if: always()
         env:
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           set -u
-          [ -n "$OPENROUTER_API_KEY" ] || { echo "no key configured; nothing to scan"; exit 0; }
+          [ -n "$ANTHROPIC_API_KEY" ] || { echo "no key configured; nothing to scan"; exit 0; }
           leaks=0
           # The evidence that will be uploaded, and the ImOrb home except its credential store.
-          if grep -rIlF --exclude=credentials.env -- "$OPENROUTER_API_KEY" "$OUT" "$ORBD_HOME" 2>/dev/null; then leaks=1; fi
+          if grep -rIlF --exclude=credentials.env -- "$ANTHROPIC_API_KEY" "$OUT" "$ORBD_HOME" 2>/dev/null; then leaks=1; fi
           # The orb (agent-controlled code ran there).
           if docker inspect orbd-gate >/dev/null 2>&1; then
-            found=$(printf %s "$OPENROUTER_API_KEY" | docker exec -i orbd-gate sh -c 'k=$(cat); grep -rIlF -- "$k" /workspace /home /tmp /orb /root 2>/dev/null; for p in /proc/[0-9]*; do grep -qaF -- "$k" "$p/environ" 2>/dev/null && echo "process env $p"; done; true')
+            found=$(printf %s "$ANTHROPIC_API_KEY" | docker exec -i orbd-gate sh -c 'k=$(cat); grep -rIlF -- "$k" /workspace /home /tmp /orb /root 2>/dev/null; for p in /proc/[0-9]*; do grep -qaF -- "$k" "$p/environ" 2>/dev/null && echo "process env $p"; done; true')
             if [ -n "$found" ]; then echo "$found"; leaks=1; fi
           fi
           if [ "$leaks" = 1 ]; then echo "CREDENTIAL FOUND OUTSIDE THE HOST CREDENTIAL STORE (files listed above)"; rm -rf "$OUT"; exit 1; fi

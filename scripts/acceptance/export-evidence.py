@@ -46,6 +46,8 @@ dump("proof_bundles.json", rows("SELECT * FROM proof_bundles WHERE run_id = ? OR
 dump("approvals.json", rows("SELECT * FROM agent_approvals WHERE run_id = ?"))
 dump("effects.json", rows("SELECT * FROM agent_effects WHERE run_id = ?"))
 
+completed = [x for x in calls if x.get("state") == "Completed"]
+reported_costs = [(x.get("response") or {}).get("usage", {}).get("cost") for x in completed]
 summary = {
     "model_calls": len(calls),
     "completed": sum(1 for x in calls if x.get("state") == "Completed"),
@@ -53,7 +55,9 @@ summary = {
     "failed": sum(1 for x in calls if x.get("state") == "Failed"),
     "prompt_tokens": sum(x.get("prompt_tokens") or 0 for x in calls),
     "completion_tokens": sum(x.get("completion_tokens") or 0 for x in calls),
-    "cost_usd_reported_by_provider": round(sum(x.get("cost_usd") or 0 for x in calls), 6),
+    "cost_usd_accounted": round(sum(x.get("cost_usd") or 0 for x in calls), 6),
+    "cost_usd_reported_by_provider": round(sum(reported_costs), 6) if completed and all(isinstance(x, (int, float)) for x in reported_costs) else None,
+    "cost_basis": "provider USD" if completed and all(isinstance(x, (int, float)) for x in reported_costs) else "reported tokens and configured prices (or no completed calls)",
     "provider_generation_ids": [x.get("upstream_id") for x in calls if x.get("upstream_id")],
 }
 r = rows("SELECT cost_usd, lost_cost_upper_usd, max_usd, turns, max_turns, tool_calls, max_tool_calls FROM agent_runs WHERE id = ?")[0]

@@ -55,6 +55,30 @@ undefined-returning test audits, and opt-in different-model review are described
 in [Contractor task procedures and verification](contractor-skills.md).
 Set `ORBD_REVIEW_MODEL` on the start command to enable the review completion gate.
 
+### Anthropic API acceptance
+
+`ORBD_MODEL_PROVIDER=anthropic` keeps ImOrb's first-party loop and uses Anthropic's
+[OpenAI-compatible API](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk)
+at `https://api.anthropic.com/v1`. It reads only `ANTHROPIC_API_KEY` from the host environment
+or host credential store. OpenRouter remains the default provider for existing users.
+This evaluation API supports function tools but not prompt caching; it is not a claim of
+production readiness for all Anthropic features. Claude Code and subscription OAuth are not
+used by this acceptance path.
+
+The GitHub acceptance workflow uses repository secret `ANTHROPIC_API_KEY` and pins
+`claude-haiku-4-5-20251001`. Its [standard prices](https://platform.claude.com/docs/en/about-claude/pricing)
+are $1/M input and $5/M output tokens, configured through `ORBD_PRICE_IN_PER_MTOK` and
+`ORBD_PRICE_OUT_PER_MTOK`. Calls without both prices are refused. Anthropic reports tokens,
+not USD cost; evidence labels calculated costs separately from provider-reported dollars.
+Reservations also allow 1024 tokens for the tool-system overhead (up to 588 on Haiku 4.5).
+
+Free preflight checks model access and submits a tool schema to the token-count endpoint;
+it does not generate output or confirm account balance. Fixture and self-development each
+retain the separate $0.50 ceiling, 15 turns, 30 tool calls, and 15-minute deadline. No paid
+run starts before the secret is confirmed and independent CI passes. Real Anthropic
+acceptance is **not yet verified**; the scripted test checks credential selection,
+token-based accounting, independent verification, and refusal of unpriced/underfunded calls.
+
 ## Tools
 
 These follow the [How to Build an Agent](https://ampcode.com/notes/how-to-build-an-agent)
