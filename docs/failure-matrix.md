@@ -209,6 +209,7 @@ test of their own.
 
 | Scenario | Outcome |
 |---|---|
+| Self-acceptance requests a four-CPU `large` container on a two-CPU GitHub runner | Docker rejects creation before agent startup or model spending (run `38641478805`). The self gate uses `medium` (two CPUs, 2 GiB); the existing self-acceptance workflow is the end-to-end regression check |
 | `runner.temp` referenced in job-level `env` | GitHub rejects the workflow before creating jobs. Initialize paths in a step using `RUNNER_TEMP` and `GITHUB_ENV` instead. Regression check: `actionlint -shellcheck='' .github/workflows/*.yml` fails on the original and passes after the correction; paid execution remains untested pending credential confirmation |
 | Anthropic compatibility response has token counts but no `usage.cost` | Account from explicit input/output prices; never interpret missing USD as free. `anthropic_compat_uses_host_key_and_accounts_token_cost` uses asymmetric prices and checks the journal total |
 | Anthropic selected with both providers' credentials stored | Only the Anthropic host credential is sent; the same test checks the upstream Authorization header |

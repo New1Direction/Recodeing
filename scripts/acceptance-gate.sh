@@ -96,7 +96,8 @@ else
   # ImOrb itself, from the exact commit under test.
   git clone -q --bare "$PWD" "$WORK/origin.git"
   sed "s#^url = .*#url = \"file://$WORK/origin.git\"#" projects/imorb.toml > "$WORK/project.toml"
-  PROJECT=imorb; SIZE=large; CONTRACT=scripts/acceptance/self-contract.json; TOOL_TIMEOUT=300
+  # Private-repository GitHub runners have two CPUs; large requires four.
+  PROJECT=imorb; SIZE=medium; CONTRACT=scripts/acceptance/self-contract.json; TOOL_TIMEOUT=300
   GOAL="\`orbd host project resolve\` (src/projects.rs, fn resolve) accepts a project id, owner/name, or an https URL, but not an SSH clone URL. Make it also resolve SSH URLs of the form git@github.com:owner/name.git (with or without .git) to the same project, and keep refusing anything that is not registered. Add a unit test in src/projects.rs. Verify with \`cargo test --lib --offline --locked\` (there is no Docker in this sandbox; do not run the end-to-end tests)."
 fi
 "$B" host project add --file "$WORK/project.toml"
