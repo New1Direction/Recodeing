@@ -1,0 +1,233 @@
+# orbd: Spike 001, The Immortal Orb
+
+A single-host control plane that keeps an "orb" (a project environment plus a persistent
+worker) correct across crashes, worker death, and deactivate/wake cycles.
+
+- **Rust** (`orbd`) is the only authority.
+- **SQLite (WAL, `synchronous=FULL`)** is the only durable task state.
+- Work runs in **one persistent Docker container** running a **Bun** worker.
+
+This covers Spike 001B/001C (reliability and orb lifecycle) and the 001D snapshot contract.
+It follows the Amp orb model: `.agents/setup` once at provisioning, `.agents/resume` on every
+activation or wake, and supervised long-running services
+([customizing](https://ampcode.com/docs/orbs/customizing), [portals](https://ampcode.com/docs/orbs/portals)).
+
+> **Provenance.** When this work started, the repository was empty: one empty commit and no
+> baseline code or tests. The described baseline (Rust supervisor, SQLite leases and fencing,
+> Docker Bun worker, 6 unit tests, SIGKILL recovery test) was **rebuilt from scratch** here, not
+> preserved. The SIGKILL recovery and "one container, one completion, no duplicate" checks are
+> part of `tests/lifecycle.rs` and `tests/crash.rs`.
+
+## Architecture
+
+```diagram
+┌──────────────────────────────── host (orb) ─────────────────────────────────────┐
+│  orbd up  (supervisor, holds supervisor.lock flock + lease epoch in SQLite)     │
+│   ├─ activation: epoch++ → worker ensure → .agents/resume → services → Active   │
+│   ├─ tick (100ms): lease renew · worker liveness · receipts · in-flight         │
+│   │               decisions · artifact promotion · service supervision ·        │
+│   │               claim+dispatch (1 in flight)                                  │
+│   └─ services: bash -c <command>, own session, inherit services/<n>.lock flock  │
+│                                                                                 │
+│  orb.db (WAL)          spool/ (bind mount)                 artifacts/<task>/    │
+│  tasks, fence_counter  inbox/ → claimed/<t>-<k>@<boot>     (promoted only after │
+│  supervisor_lease      outbox/  fence/<task>  staging/      a fenced commit)    │
+│  worker, orb,          revoked/ quarantine/ done/ ledger/                       │
+│  activations,               ▲                                                   │
+│  hook_runs, services        │ atomic rename / atomic write only                 │
+│                    ┌────────┴─────────────────────────────────┐                 │
+│                    │ docker: orbd-<orb>-w<gen> (tini, --network none)           │
+│                    │  bun worker.ts → per-job process group → job.ts            │
+│                    │  enforces wall-clock deadline itself (SIGKILL the group)   │
+│                    └──────────────────────────────────────────┘                 │
+└─────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Safety rules (Phase A)
+
+- **Fencing tokens.** Each claim draws `fence_counter + 1` inside the claim transaction, so
+  tokens strictly increase and are never reused. Every transition of an in-flight task matches
+  `fence_token`, and every state-changing transaction also checks the supervisor lease epoch.
+  A stale token or a zombie supervisor cannot complete, fail, pause, or requeue anything.
+- **Effects are gated by the token.**
+  - Before running, and again before publishing success, the worker re-reads
+    `fence/<task>`. It must equal its token.
+  - Jobs write only to `staging/<task>/<token>/`. The supervisor promotes those files to
+    `artifacts/` only after a fenced commit whose recorded digests match.
+  - Receipts for any other token are quarantined.
+- **Ownership moves by `rename(2)`.**
+  - The worker takes a job with `inbox/ → claimed/<t>-<k>@<boot>.json`. This is the commit
+    point, and the new name records which worker boot owns the job.
+  - Recovery revokes with `inbox/ → revoked/`. Only one rename can win, so a won revoke proves
+    the job never started.
+- **Ambiguity pauses.** A task is Paused, never re-run automatically, if a worker took it and
+  then died or restarted (new boot id), if it has no spool record, if its receipt is corrupt
+  or its digests mismatch, or if a live worker holds it past deadline + 5 s with no receipt.
+  Only `orbd task requeue <id>` re-runs it, with a new token.
+- **Deadlines are wall-clock and travel with the job** (`deadline_at`, fixed at claim). The
+  worker SIGKILLs the job's process group at the deadline with no help from the supervisor.
+  If the worker itself dies, tini exits and Docker stops the container.
+- **Crash injection.** `ORBD_CRASH_AT=<point>` makes the supervisor SIGKILL itself at a
+  named point. Run `orbd crash-points` to list them:
+  - Claim: `claim.before_commit`, `claim.after_commit`.
+  - Docker creation: `docker.before_create`, `docker.after_create`, `docker.after_start`.
+  - Dispatch: `dispatch.after_fence`, `dispatch.after_inbox`, `dispatch.after_commit`.
+  - Completion commit: `complete.before_commit`, `complete.after_commit`, `complete.mid_promotion`.
+  - Hooks and activation: `setup.running`, `resume.running`, `activate.after_resume`,
+    `service.after_spawn`.
+  - Worker-execution faults use payload steps (`crash_worker`, `spin`, `ignore_sigterm`), a
+    `receipt_fault` setting, or a real `docker kill`.
+- **Docker identity.** The generation and the deterministic name `orbd-<orb>-w<gen>` are
+  committed before `docker create`. A crash after create is repaired by adopting the container
+  by name once its `orbd.orb` and `orbd.generation` labels check out. Each `ensure` requires
+  exactly one container with the orb label. Deactivation stops the container and reactivation
+  starts the same one.
+
+### Lifecycle (Phase B)
+
+| Event | Setup | Resume | Services | Worker |
+|---|---|---|---|---|
+| `orbd create` / `orbd provision` | runs until it succeeds once, then never again | – | – | – |
+| `orbd up`, orb Inactive | – | runs (new epoch) | started; required ones must be healthy | created or started |
+| `orbd up` after supervisor SIGKILL (Active, same boot id) | – | **not run** (reconnect) | adopted via flock | same container verified |
+| `orbd up`, boot id changed (host restart) | – | runs (new epoch, "wake") | restored | same container started |
+| `orbd up` after failed or interrupted activation | – | re-run for the **same** epoch only if it did not already succeed | started | ensured |
+
+- **Bounded.** Each hook runs under coreutils `timeout --kill-after=3s`, which holds even if
+  the supervisor dies. The supervisor also enforces its own hard deadline.
+  - Defaults: setup 1200 s, resume 60 s.
+  - When a hook exits, its whole session is killed. Long-lived processes belong to the
+    service manager.
+- **Observable.** Each run is a `hook_runs` row: status, exit code, signal, script sha256,
+  attempt, log path, and a 4 KiB log tail. Full logs are in `<orb>/hooks/`.
+- **Idempotent at the control plane.** Partial unique indexes allow at most one successful
+  setup per orb and one successful resume per activation epoch. A run left `Running` by a dead
+  supervisor is marked `Crashed`, and its session is killed before anything re-runs.
+- **Fail closed.**
+  - A failed, timed-out, or non-executable required setup gives `ProvisionFailed`; `up`
+    refuses to start and no container is created.
+  - A failed required resume, or a required service that never becomes healthy, gives
+    `ActivationFailed`: services are stopped and no task is dispatched.
+- **Secrets.**
+  - Setup gets a scrubbed environment (allowlist plus `ORB_*` metadata).
+  - Only resume receives `ORB_SECRET_*`, and orbd never writes those values to the DB or to disk.
+
+### Services (Phase C)
+
+Declared in the project's `.agents/orbd.toml`:
+
+```toml
+[hooks.setup]
+timeout_secs = 1200     # required = true by default
+[hooks.resume]
+timeout_secs = 15
+
+[services.web]
+command = "exec bun server.ts"   # bash -c, own session
+cwd = "app"                       # relative to project root
+env = { GREETING = "hi" }         # PORT, ORB_ID, ORB_SERVICE, ORB_ACTIVATION_EPOCH are managed
+port = 4000                       # optional; otherwise allocated once and persisted
+health = "/healthz"               # optional; 2xx/3xx = healthy, else "port accepts"
+restart = "on-failure"            # always | on-failure | never
+max_restarts = 5
+required = true                   # gates activation and dispatch
+startup_timeout_secs = 30
+health_interval_ms = 1000
+unhealthy_threshold = 3
+stop_grace_ms = 3000
+```
+
+- **One instance.** Each service process inherits an exclusive `flock` on
+  `services/<name>.lock`. The kernel releases it only when the last holder exits, so a held
+  lock means an instance is alive, regardless of PID reuse or supervisor crashes. A start
+  that cannot take the lock adopts the running instance instead.
+- **Owned by the control plane.** Services are spawned, health-checked, restarted (with
+  backoff), and stopped (SIGTERM, grace, SIGKILL of the session) only by `orbd`. Deactivation
+  stops them. Activation, including a genuine wake, restores them.
+
+### Snapshot contract (Phase D)
+
+Design only. See [docs/snapshot-contract.md](docs/snapshot-contract.md).
+
+- Provisioning computes a content-addressed key over: the repo tree, the setup digest
+  (including mode bits), lockfile digests, the base image id, the hook config, and the platform.
+- Provisioning also records a `Planned` manifest. No snapshot data is captured, and `restore`
+  is unimplemented by design.
+- `orbd snapshot-key` prints the key and its components.
+
+## Usage
+
+```bash
+cargo build
+orbd --orb ./.orb create --project path/to/project   # runs .agents/setup once
+orbd --orb ./.orb up &                                # activate + supervise
+orbd --orb ./.orb submit '{"steps":[{"op":"write","name":"out.txt","content":"hi"}]}' --timeout-ms 30000
+orbd --orb ./.orb status            # or --json for everything (hooks, services, tasks, events)
+orbd --orb ./.orb task events 1
+orbd --orb ./.orb deactivate        # drain, stop services, stop container (kept)
+orbd --orb ./.orb task requeue 3    # operator-only replay of a Paused task
+```
+
+Job payload steps (in `worker/job.ts`):
+
+- `write {name, content}` (into staging)
+- `sleep {ms}`
+- `exit {code}`
+- `spin` (never yields)
+- `ignore_sigterm`
+- `crash_worker`
+
+`receipt_fault` (`garbage | truncate | bad_checksum | wrong_token | artifact_tamper`) makes
+the worker publish a faulty receipt.
+
+## Tests
+
+```bash
+cargo test          # 13 unit + 14 end-to-end tests; needs a running Docker daemon
+```
+
+The end-to-end tests use the real binary, real Docker (`oven/bun:1-alpine`, pinned by digest
+at provisioning), and real processes. They run one at a time within each test binary. Each
+passing failure scenario appends a row to `target/failure-matrix.log`. The human-readable
+version is [docs/failure-matrix.md](docs/failure-matrix.md).
+
+Last verified in an Amp orb (Debian 12, Docker 29.9, Bun 1.4.3, Rust 1.99): three consecutive
+full runs, all green, about 72 s each, 39 matrix rows each, no leaked containers or processes.
+
+| Binary | Tests | Covers |
+|---|---|---|
+| `lib` (unit) | 13 | fencing, epoch fencing, recovery decision table, receipt validation, rename race, idempotent promotion, config validation, activation plan, env key, manifest checks |
+| `tests/lifecycle.rs` | 1 | the required end-to-end flow |
+| `tests/crash.rs` | 4 | all supervisor crash points, deterministic inbox revoke, Docker create crashes, hook and activation crashes |
+| `tests/faults.rs` | 4 | worker crash, corrupt receipts, deadlines without a supervisor, stale tokens |
+| `tests/hooks_services.rs` | 5 | fail-closed setup and resume, bounded hooks, service restart, health, single instance, boot-id wake |
+
+In an Amp orb, `.agents/setup` installs Rust (and Docker if missing) and builds the tests.
+`.agents/resume` starts `dockerd` as the supervised orb service `docker-daemon`.
+
+## Layout
+
+```
+src/        supervisor.rs (activation, loop, deactivation)  tasks.rs (state machine, fencing, decisions)
+            spool.rs (mailbox, receipts, promotion)  worker.rs (Docker identity)  hooks.rs  services.rs
+            snapshot.rs  orb.rs (create/provision/lease)  config.rs  docker.rs  procs.rs  crash.rs  db.rs
+migrations/ 0001_baseline 0002_lifecycle 0003_services 0004_snapshots   (PRAGMA user_version)
+worker/     worker.ts (persistent loop), job.ts (one execution)  — embedded into the binary
+tests/      common/ harness, fixtures/project (setup, resume, orbd.toml, Bun web service)
+docs/       failure-matrix.md, snapshot-contract.md
+```
+
+## Limitations (honest list)
+
+- One host, one worker, one in-flight task. The design assumes Linux: it uses `flock`,
+  `/proc` start times and session ids, and `setsid`.
+- "Activation" and "wake" are orbd's own lifecycle. A real Amp pause/resume restores memory,
+  so the supervisor and services are still running after it. orbd treats that as a reconnect;
+  only a boot id change counts as a wake. Wiring orbd into a project's real
+  `.agents/resume` is not done.
+- Adopted services, meaning ones not spawned by this supervisor process, have no exit status,
+  so `on-failure` treats their exit as a failure.
+- A hook or service that calls `setsid` itself escapes session cleanup.
+- Hook and service bookkeeping is not epoch-fenced; the supervisor flock alone ensures a
+  single writer. Task transitions are fenced by both the flock and the epoch.
+- No TUI, dashboard, model integration, Kubernetes, or multi-host scheduling, as required.

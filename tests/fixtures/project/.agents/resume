@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Fixture resume: quick, idempotent, records each activation epoch.
+set -euo pipefail
+mkdir -p .state
+secret=absent
+[ -n "${ORB_SECRET_TOKEN:-}" ] && secret=present
+echo "resume epoch=${ORB_ACTIVATION_EPOCH} attempt=${ORB_HOOK_ATTEMPT} secret=${secret} at=$(date +%s%N)" >> .state/resume-runs.log
+echo "resume ok for epoch ${ORB_ACTIVATION_EPOCH}"

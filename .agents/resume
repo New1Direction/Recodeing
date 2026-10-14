@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Ensure the Docker daemon (needed by the end-to-end tests) runs as a
+# supervised orb service. Idempotent and fast; installs nothing.
+set -euo pipefail
+if docker info >/dev/null 2>&1; then
+  exit 0
+fi
+amp orb service start docker-daemon --command 'sudo dockerd' >/dev/null
+for _ in $(seq 1 30); do
+  docker info >/dev/null 2>&1 && exit 0
+  sleep 0.25
+done
+echo "docker daemon did not come up within ~8s; check: amp orb service logs docker-daemon" >&2
+exit 1

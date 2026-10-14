@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Orb setup for developing orbd itself (not to be confused with the fixture
+# project's hooks under tests/fixtures/project/.agents).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+step() { printf '\n[setup %(%T)T] %s\n' -1 "$*"; }
+
+if ! command -v cargo >/dev/null 2>&1 && [ ! -x "$HOME/.cargo/bin/cargo" ]; then
+  step "installing Rust toolchain (rustup, minimal profile)"
+  curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+fi
+# shellcheck disable=SC1091
+source "$HOME/.cargo/env"
+
+if ! command -v docker >/dev/null 2>&1; then
+  step "installing Docker engine"
+  sudo install -m 0755 -d /etc/apt/keyrings
+  sudo curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+  sudo chmod a+r /etc/apt/keyrings/docker.asc
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+    | sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
+  sudo apt-get update
+  sudo apt-get install -y docker-ce docker-ce-cli containerd.io
+fi
+
+step "building orbd and its tests"
+cargo build --locked --tests
+step "done"

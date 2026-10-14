@@ -1,0 +1,218 @@
+//! Docker worker identity: one persistent container per orb, adopted across
+//! supervisor restarts and orb deactivation/reactivation.
+use crate::crash;
+use crate::docker::{self, docker};
+use crate::paths::OrbPaths;
+use crate::spool::read_heartbeat;
+use crate::util::{atomic_write, now_ms, sha256_hex};
+use anyhow::{bail, Context, Result};
+use rusqlite::{params, Connection};
+
+pub const WORKER_TS: &str = include_str!("../worker/worker.ts");
+pub const JOB_TS: &str = include_str!("../worker/job.ts");
+pub const DEFAULT_IMAGE: &str = "oven/bun:1-alpine";
+
+pub fn worker_digest() -> String {
+    sha256_hex(format!("{WORKER_TS}\0{JOB_TS}").as_bytes())
+}
+
+pub fn install_code(p: &OrbPaths) -> Result<()> {
+    atomic_write(&p.worker_code().join("worker.ts"), WORKER_TS.as_bytes())?;
+    atomic_write(&p.worker_code().join("job.ts"), JOB_TS.as_bytes())?;
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+pub struct WorkerRow {
+    pub generation: i64,
+    pub state: String,
+    pub container_name: Option<String>,
+    pub container_id: Option<String>,
+    pub image: Option<String>,
+    pub docker_started_at: Option<String>,
+}
+
+pub fn row(conn: &Connection) -> Result<WorkerRow> {
+    Ok(conn.query_row(
+        "SELECT generation, state, container_name, container_id, image, docker_started_at FROM worker WHERE id = 1",
+        [],
+        |r| {
+            Ok(WorkerRow {
+                generation: r.get(0)?,
+                state: r.get(1)?,
+                container_name: r.get(2)?,
+                container_id: r.get(3)?,
+                image: r.get(4)?,
+                docker_started_at: r.get(5)?,
+            })
+        },
+    )?)
+}
+
+fn name_for(orb_id: &str, generation: i64) -> String {
+    format!("orbd-{orb_id}-w{generation}")
+}
+
+fn create(p: &OrbPaths, orb_id: &str, generation: i64, name: &str, image: &str) -> Result<String> {
+    let uid = unsafe { libc::getuid() };
+    let gid = unsafe { libc::getgid() };
+    let spool = format!("{}:/spool", p.spool().canonicalize()?.display());
+    let code = format!("{}:/opt/worker:ro", p.worker_code().canonicalize()?.display());
+    let generation_s = generation.to_string();
+    let lbl_orb = format!("orbd.orb={orb_id}");
+    let lbl_gen = format!("orbd.generation={generation_s}");
+    let lbl_dig = format!("orbd.worker_digest={}", worker_digest());
+    let user = format!("{uid}:{gid}");
+    let id = docker(&[
+        "create", "--name", name, "--label", &lbl_orb, "--label", &lbl_gen, "--label", &lbl_dig,
+        "--init", "--user", &user, "--network", "none", "--memory", "512m", "--pids-limit", "512",
+        "--restart", "no", "-v", &spool, "-v", &code, "-e", "SPOOL=/spool", image,
+        "bun", "/opt/worker/worker.ts",
+    ])?;
+    Ok(id)
+}
+
+fn verify_identity(c: &docker::Container, orb_id: &str, generation: i64) -> Result<()> {
+    let lo = c.labels.get("orbd.orb").map(String::as_str);
+    let lg = c.labels.get("orbd.generation").map(String::as_str);
+    if lo != Some(orb_id) || lg != Some(&generation.to_string()) {
+        bail!(
+            "container {} identity mismatch: labels orb={lo:?} gen={lg:?}, expected orb={orb_id} gen={generation}",
+            c.id
+        );
+    }
+    Ok(())
+}
+
+/// Ensure the orb's single worker container exists, has the recorded identity,
+/// and is running. Returns the container id.
+///
+/// Crash safety: the generation and deterministic name are committed *before*
+/// `docker create`; Docker's name uniqueness then makes a retried create
+/// impossible to duplicate, and a crash after create is repaired by adopting
+/// the container by name.
+pub fn ensure(conn: &Connection, p: &OrbPaths, orb_id: &str) -> Result<String> {
+    install_code(p)?;
+    let w = row(conn)?;
+    let image = match &w.image {
+        Some(i) => i.clone(),
+        None => {
+            let wanted = std::env::var("ORBD_WORKER_IMAGE").unwrap_or_else(|_| DEFAULT_IMAGE.into());
+            docker::resolve_image(&wanted)?.0
+        }
+    };
+    let mut id: Option<String> = None;
+    let mut generation = w.generation;
+    match w.state.as_str() {
+        "Created" | "Stopped" => {
+            let cid = w.container_id.clone().context("worker row missing container id")?;
+            match docker::inspect(&cid)? {
+                Some(c) => {
+                    verify_identity(&c, orb_id, generation)?;
+                    id = Some(c.id);
+                }
+                None => {
+                    eprintln!("orbd: worker container {cid} vanished; creating a new generation");
+                }
+            }
+        }
+        "Creating" => {
+            let name = w.container_name.clone().context("creating row missing name")?;
+            if let Some(c) = docker::inspect(&name)? {
+                verify_identity(&c, orb_id, generation)?;
+                eprintln!("orbd: adopting container {} created before a crash", &c.id[..12]);
+                record_created(conn, generation, &c.id)?;
+                id = Some(c.id);
+            } else {
+                let cid = create(p, orb_id, generation, &name, &image)?;
+                crash::point("docker.after_create");
+                record_created(conn, generation, &cid)?;
+                id = Some(cid);
+            }
+        }
+        _ => {}
+    }
+    let id = match id {
+        Some(id) => id,
+        None => {
+            generation += 1;
+            let name = name_for(orb_id, generation);
+            conn.execute(
+                "UPDATE worker SET generation = ?1, state = 'Creating', container_name = ?2,
+                   container_id = NULL, image = ?3, worker_digest = ?4, updated_at = ?5 WHERE id = 1",
+                params![generation, name, image, worker_digest(), now_ms()],
+            )?;
+            crash::point("docker.before_create");
+            let cid = create(p, orb_id, generation, &name, &image)?;
+            crash::point("docker.after_create");
+            record_created(conn, generation, &cid)?;
+            cid
+        }
+    };
+    // Exactly one container may carry this orb's label.
+    let all = docker::list_by_label("orbd.orb", orb_id)?;
+    if all.len() != 1 || all[0] != id {
+        bail!("orb {orb_id} has {} labelled containers {:?}; expected only {id}", all.len(), all);
+    }
+    let c = docker::inspect(&id)?.context("container disappeared")?;
+    if !c.running {
+        docker(&["start", &id])?;
+        crash::point("docker.after_start");
+        let c = docker::inspect(&id)?.context("container disappeared after start")?;
+        conn.execute(
+            "UPDATE worker SET state = 'Created', docker_started_at = ?1, updated_at = ?2 WHERE id = 1",
+            params![c.started_at, now_ms()],
+        )?;
+        wait_boot(p, c.started_at_ms())?;
+    }
+    Ok(id)
+}
+
+fn record_created(conn: &Connection, generation: i64, id: &str) -> Result<()> {
+    let n = conn.execute(
+        "UPDATE worker SET state = 'Created', container_id = ?1, updated_at = ?2 WHERE id = 1 AND generation = ?3",
+        params![id, now_ms(), generation],
+    )?;
+    if n != 1 {
+        bail!("worker generation changed under us");
+    }
+    Ok(())
+}
+
+impl docker::Container {
+    pub fn started_at_ms(&self) -> i64 {
+        // RFC3339 with nanoseconds; we only need a lower bound, so parse coarsely via `date`.
+        std::process::Command::new("date")
+            .args(["-d", &self.started_at, "+%s%3N"])
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(0)
+    }
+}
+
+/// Wait until a worker boot newer than `since_ms` is heartbeating.
+pub fn wait_boot(p: &OrbPaths, since_ms: i64) -> Result<String> {
+    let deadline = now_ms() + 30_000;
+    while now_ms() < deadline {
+        if let Some(hb) = read_heartbeat(p) {
+            if hb.at >= since_ms && now_ms() - hb.at < 2_000 {
+                return Ok(hb.boot_id);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    bail!("worker did not heartbeat within 30s")
+}
+
+pub fn stop(conn: &Connection) -> Result<()> {
+    let w = row(conn)?;
+    if let Some(id) = w.container_id {
+        if docker::inspect(&id)?.is_some_and(|c| c.running) {
+            docker(&["stop", "-t", "5", &id])?;
+        }
+        conn.execute("UPDATE worker SET state = 'Stopped', updated_at = ?1 WHERE id = 1", [now_ms()])?;
+    }
+    Ok(())
+}

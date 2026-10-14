@@ -1,0 +1,108 @@
+# Failure matrix
+
+Every row is exercised by an automated test against the real stack: the orbd binary, SQLite
+WAL, a Docker container running Bun, and real host processes. Each row lists the test that
+proves it. Crashes are real `SIGKILL`s: injected ones are self-delivered via `ORBD_CRASH_AT`,
+and external ones come from the test harness or `docker kill`. Tests append one line per row
+to `target/failure-matrix.log` when they pass. That file is the raw evidence for this table.
+
+"Executions" counts lines in the worker's execution ledger (`spool/ledger/executions.log`).
+The job appends one line when it starts, before it has any effect.
+
+## Task path: supervisor crash injection (`tests/crash.rs`)
+
+| Crash point | Durable state at crash | Recovery | Outcome |
+|---|---|---|---|
+| `claim.before_commit` | Pending (tx rolled back) | normal claim | Completed, 1 execution |
+| `claim.after_commit` | Claimed, token T, nothing in spool | `RequeueNeverDispatched`: fence revoked, T retired | Completed with token > T, 1 execution |
+| `dispatch.after_fence` | Claimed, fence file only | same as above | Completed with new token, 1 execution |
+| `dispatch.after_inbox` (worker took it first) | Claimed; job in `claimed/<t>-<T>@boot` | `Attach` to the live worker boot | Completed with T, 1 execution |
+| `dispatch.after_inbox` (worker held) | Claimed; job still in `inbox/` | `RevokeInbox`: atomic rename to `revoked/` wins, T retired | Re-dispatched with new token, 1 execution, T never executed |
+| `dispatch.after_commit` | Dispatched | `Attach` / `ProcessReceipt` | Completed, 1 execution |
+| `complete.before_commit` | Running; receipt in outbox | `ProcessReceipt` | Completed, 1 execution |
+| `complete.after_commit` | Completed, `artifacts_promoted=0` | idempotent promotion on start | artifacts present, digests match |
+| `complete.mid_promotion` | Completed, 1 of 2 artifacts promoted | idempotent promotion | both artifacts present, digests match |
+
+## Docker identity (`tests/crash.rs`)
+
+| Crash point | Containers after crash | Recovery | Outcome |
+|---|---|---|---|
+| `docker.before_create` (generation recorded, `Creating`) | 0 | create with the deterministic name | 1 container, generation 1 |
+| `docker.after_create` (container exists, id not recorded) | 1 | adopt by name after verifying `orbd.orb` / `orbd.generation` labels | 1 container, generation 1 |
+| `docker.after_start` | 1 | identity verified, reused | 1 container, generation 1 |
+
+Every `ensure` also checks that exactly one container carries the orb's label. If not, it
+fails closed.
+
+## Worker and receipts (`tests/faults.rs`)
+
+| Failure | Outcome |
+|---|---|
+| `docker kill` of the worker container mid-task, after a partial effect | Task **Paused** ("worker boot A took the job but worker is now boot B; outcome unknown"). Partial artifact **not** promoted. The **same** container is restarted. The task is never replayed |
+| Worker process crashes itself after an effect | Paused, never replayed. Only `orbd task requeue` re-runs it, with a new token |
+| Receipt: garbage bytes | Paused (`corrupt receipt: envelope`), quarantined, nothing promoted |
+| Receipt: truncated | Paused, quarantined, nothing promoted |
+| Receipt: checksum mismatch | Paused, quarantined, nothing promoted |
+| Receipt: body names a different token than its file | Paused, quarantined, nothing promoted |
+| Receipt OK but staged artifact tampered after digest | Paused (`artifact verification failed`), nothing promoted |
+| Receipt truncated on disk while the supervisor is dead | Paused on recovery, nothing promoted |
+
+## Fencing (`tests/faults.rs`, unit tests)
+
+| Failure | Outcome |
+|---|---|
+| Stale job file for a retired token reaches the worker | Worker reads `fence/<task>`, rejects **before executing** (executions unchanged), receipt quarantined |
+| Forged success receipt plus staged artifact for a never-current token | Quarantined as stale; artifact **not** promoted; task row untouched |
+| Stale token tries complete, pause, or requeue (unit) | Every transition returns false and the row is unchanged |
+| Superseded supervisor epoch tries to write (unit) | `FencedError`; the row is unchanged |
+| Tokens across requeue (unit) | Strictly increasing |
+
+## Deadlines (`tests/faults.rs`)
+
+| Failure | Outcome |
+|---|---|
+| Job ignores SIGTERM and spins forever; supervisor SIGKILLed right after dispatch | With **no supervisor running**, the worker SIGKILLs the job's process group at the wall-clock deadline (receipt `finished_at` within 2 s of `deadline_at`); `docker top` shows no job process. The restarted supervisor commits **TimedOut** |
+| Deadline passes before any worker takes the job (worker held) | Inbox revoked, **TimedOut**, 0 executions |
+| A live worker holds a job past deadline + 5 s grace with no receipt (unit, decision table) | Paused, not replayed |
+
+## Hooks and activation (`tests/hooks_services.rs`, `tests/crash.rs`)
+
+| Failure | Outcome |
+|---|---|
+| Setup exits 3 | `ProvisionFailed`; exit code and stderr tail persisted; `up` refuses (fail closed); no container created; `orbd provision` re-runs it after the fix |
+| Setup present but not executable | `NotExecutable` → `ProvisionFailed` |
+| Setup exceeds its 1 s timeout and backgrounds a child in its own process group (`set -m`) | `TimedOut` after ~1.2 s; the whole **session** is killed, so no survivor (group-only cleanup leaks both children; verified) |
+| Supervisor dies during setup (`setup.running`) | Run marked `Crashed`, orphaned hook session killed; `up` refuses; `provision` re-runs (attempt 2) |
+| Resume exits 7 | `ActivationFailed`; services stopped; tasks stay Pending; next `up` continues the **same** epoch (attempt 2) |
+| Resume hangs past its 1 s timeout | `TimedOut` → `ActivationFailed` |
+| Supervisor dies during resume (`resume.running`) | Same epoch continued; resume re-run once |
+| Supervisor dies after resume succeeded (`activate.after_resume`) | Same epoch continued; resume **not** re-run |
+| Host restart / wake (boot id changed, all processes gone, container stopped) | New epoch; resume runs; service restored; same container restarted |
+
+## Services (`tests/hooks_services.rs`, `tests/crash.rs`)
+
+| Failure | Outcome |
+|---|---|
+| Supervisor dies right after spawning a service (`service.after_spawn`) | Next supervisor adopts it through the service flock (same PID); no second instance |
+| A second `orbd up` while one is running | Refused by the supervisor flock |
+| Service process SIGKILLed | Restarted (on-failure), `restarts=1`, one instance |
+| Health endpoint returns 503 | Unhealthy after 3 probes; restarted |
+| More than `max_restarts` crashes | `Failed`; a required service blocks dispatch (task stays Pending); reactivation restores it and the task completes |
+
+## Required test (`tests/lifecycle.rs`)
+
+Create → setup (once) → activate (resume epoch 1, service healthy) → task on worker →
+SIGKILL supervisor (worker and service survive) → reconnect (same container, same service
+PID, **no** resume) → task Completed (1 execution, artifact digest verified) → deactivate
+(drain, service stopped, container stopped but kept) → reactivate (epoch 2, resume ran,
+service restored on the same port with a new PID, same container) → second task Completed →
+all artifacts verified. Setup still ran only once. The secret given to resume is absent from
+the DB, the WAL, the logs, and `prepared/`.
+
+## Known gaps (not covered)
+
+- Docker daemon restart while a task runs. Expected to follow the worker-crash path (container
+  stops, task Paused), but not tested.
+- Disk full and SQLite I/O errors.
+- A hook or service that calls `setsid` itself escapes session cleanup.
+- Multiple concurrent in-flight tasks. The supervisor dispatches one at a time.

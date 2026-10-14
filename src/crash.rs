@@ -1,0 +1,36 @@
+//! Deterministic crash injection. `ORBD_CRASH_AT=<point>` makes the supervisor
+//! SIGKILL itself the first time it reaches that point, emulating power loss or
+//! an OOM kill: no destructors, no flushes, no rollback handlers.
+//! Every injected crash is announced on stderr so tests can confirm it fired.
+
+pub const POINTS: &[&str] = &[
+    "claim.before_commit",
+    "claim.after_commit",
+    "docker.before_create",
+    "docker.after_create",
+    "docker.after_start",
+    "dispatch.after_fence",
+    "dispatch.after_inbox",
+    "dispatch.after_commit",
+    "complete.before_commit",
+    "complete.after_commit",
+    "complete.mid_promotion",
+    "setup.running",
+    "resume.running",
+    "activate.after_resume",
+    "service.after_spawn",
+];
+
+pub fn point(name: &str) {
+    debug_assert!(POINTS.contains(&name), "unknown crash point {name}");
+    if let Ok(at) = std::env::var("ORBD_CRASH_AT") {
+        if at == name {
+            eprintln!("ORBD_CRASH_INJECTED {name}");
+            unsafe {
+                libc::kill(libc::getpid(), libc::SIGKILL);
+            }
+            // SIGKILL is not deliverable-later; we never get here.
+            std::process::abort();
+        }
+    }
+}
