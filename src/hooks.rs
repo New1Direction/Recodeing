@@ -86,7 +86,12 @@ pub struct HookCall<'a> {
 }
 
 pub fn run(conn: &Connection, p: &OrbPaths, project: &Path, call: HookCall) -> Result<HookResult> {
-    let script = project.join(".agents").join(call.kind);
+    let mut script = project.join(".agents").join(call.kind);
+    // A project without its own setup may be provisioned by its reviewed
+    // registry spec, placed in the orb's runtime dir by the host.
+    if call.kind == "setup" && !script.exists() && p.runtime().join("project-setup").exists() {
+        script = p.runtime().join("project-setup");
+    }
     let attempt: i64 = conn.query_row(
         "SELECT count(*) + 1 FROM hook_runs WHERE kind = ?1 AND activation_epoch IS ?2",
         params![call.kind, call.epoch],

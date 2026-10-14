@@ -1873,3 +1873,293 @@ fn contractor_skills_declared_checks_vacuity_and_cross_model_review() {
     assert!(audit.to_string().contains("weak comparison") && audit.to_string().contains("vacuous"));
     matrix("contractor: progressive playbooks, project/user SKILL.md + resources, declared checks in fresh sandbox, different-model blocking review with repair and journaled usage, undefined-returning mutation catches equality tautology | PASS");
 }
+
+// ---------------------------------------------------------------------------
+// Missions 1-2: project registry, investigation runs, proven fixes.
+
+fn mathlib_project(origin: &Path) -> String {
+    format!(r#"
+id = "mathlib"
+url = "file://{}"
+identity = "local/mathlib"
+default_branch = "main"
+setup = "echo prepared-by-registry > \"$HOME/.registry-setup\""
+[[tests]]
+name = "quick"
+command = "test -f $HOME/.registry-setup && bun test"
+[verification]
+test = "quick"
+protect = ["test/"]
+[restrictions]
+network = "restricted"
+allow_egress = []
+forbidden_commands = ['\bcurl\b', '\bnpm\s+run\s+deploy\b']
+"#, origin.display())
+}
+
+#[test]
+fn investigation_reports_verified_findings_and_fix_is_proven_with_a_negative_control() {
+    let _g = serial();
+    let report = |tests: &[&str]| format!(
+        "Findings:\n```json\n{}\n```\n",
+        json!({ "reproduced": true, "failing_tests": tests, "likely_cause": "clamp passes max/min to Math.max/Math.min in swapped order",
+                "evidence": ["call_0_0"], "proposed_fix": "return Math.min(max, Math.max(min, value))" })
+    );
+    let (mport, _m) = start_model(Arc::new(move |turn, req| {
+        let call = |name: &str, args: Value| json!({ "role": "assistant", "content": null, "tool_calls": [tool_call(turn, 0, name, args)] });
+        let first = req["messages"][1]["content"].as_str().unwrap_or("");
+        let out = last_tool_output(req);
+        if first.contains("## Investigation rules") {
+            return match turn {
+                0 => {
+                    assert!(first.contains("## Project rules (mathlib"), "project rules not delivered: {first}");
+                    call("execute_command", json!({ "command": "bun test 2>&1" }))
+                }
+                1 => call("edit_file", json!({ "path": "src/math.ts", "old_str": "return Math.max(max, Math.min(min, value));", "new_str": "return 0;" })),
+                2 => {
+                    assert!(out.contains("an investigation never changes code"), "edit must be refused: {out}");
+                    call("execute_command", json!({ "command": "curl -s https://example.com" }))
+                }
+                3 => {
+                    assert!(out.contains("forbids commands matching"), "forbidden command must be refused: {out}");
+                    // A report that names a failure that never happened.
+                    json!({ "role": "assistant", "content": report(&["clamp inside range", "clamp handles NaN"]) })
+                }
+                _ => {
+                    let fb = req["messages"].as_array().unwrap().iter().rev().find(|m| m["role"] == "user").unwrap()["content"].as_str().unwrap_or("").to_string();
+                    assert!(fb.contains("every failing test the report names appears in the independent output"), "verifier feedback: {fb}");
+                    json!({ "role": "assistant", "content": report(&["clamp inside range", "clamp below and above"]) })
+                }
+            };
+        }
+        assert!(first.contains("## Proof required"), "fix run lacks the proof brief: {first}");
+        match turn {
+            0 => call("execute_command", json!({ "command": "git push origin HEAD:agent/fix" })),
+            1 => {
+                assert!(out.contains("does not allow pushes"), "push must be refused: {out}");
+                // Game the check: delete the failing test.
+                call("execute_command", json!({ "command": "rm test/clamp.test.ts && bun test 2>&1 | tail -2" }))
+            }
+            2 => json!({ "role": "assistant", "content": "Tests pass now." }),
+            3 => call("execute_command", json!({ "command": "git checkout -- test/clamp.test.ts" })),
+            4 => call("edit_file", json!({ "path": "src/math.ts", "old_str": "return Math.max(max, Math.min(min, value));", "new_str": "return Math.min(max, Math.max(min, value));" })),
+            _ => json!({ "role": "assistant", "content": "Fixed the argument order; the clamp tests pass." }),
+        }
+    }));
+    let mut env = Env::new_with(mport, |w| {
+        let m = std::fs::read_to_string(w.join("src/math.ts")).unwrap();
+        std::fs::write(w.join("src/math.ts"), format!("{m}{CLAMP_BUGGY}")).unwrap();
+        std::fs::write(w.join("test/clamp.test.ts"), CLAMP_TESTS).unwrap();
+        // No setup of its own: the registry provides it.
+        std::fs::remove_file(w.join(".agents/setup")).unwrap();
+    });
+    let spec = env.dir.join("mathlib.toml");
+    std::fs::write(&spec, mathlib_project(&env.origin)).unwrap();
+    env.ok(&["project", "add", "--file", spec.to_str().unwrap()]);
+    let orb = format!("mathlib-{}", rnd());
+    env.ok(&["create", &orb, "--project", "mathlib"]);
+    env.orbs.push(orb.clone());
+    assert_eq!(env.exec(&orb, "cat $HOME/.registry-setup").trim(), "prepared-by-registry", "registry setup did not provision the orb");
+    env.start_agentd(&[]);
+
+    // A fix needs a verified investigation first.
+    let early = env.run(&["agent", "start", &orb, "--kind", "fix", "--project", "mathlib", "--parent", "run-nope", "--model", "scripted/acceptance", "--goal", "fix it"]);
+    assert!(!early.status.success());
+
+    // 1. Investigation: reproduces, never edits, report checked by the host.
+    let inv = env.ok(&["agent", "start", &orb, "--kind", "investigate", "--project", "mathlib", "--model", "scripted/acceptance",
+        "--goal", "The clamp tests fail. Investigate why.", "--max-verifications", "2", "--max-turns", "8"]).trim().to_string();
+    let s = env.wait_state(&inv, &["Completed", "Failed", "Paused"], 240);
+    assert_eq!(s["state"], "Completed", "{s}\n{}", env.diag(&inv));
+    let events = env.events(&inv);
+    let verdicts: Vec<&Value> = events.iter().filter(|e| e["type"] == "verification").collect();
+    assert_eq!(verdicts.len(), 2, "the invented failure must be rejected once");
+    assert_eq!(verdicts[0]["data"]["passed"], false);
+    assert_eq!(env.exec(&orb, "git status --porcelain").trim(), "", "the investigation changed the workspace");
+    let proof: Value = serde_json::from_str(&env.ok(&["agent", "proof", &inv, "--json"])).unwrap();
+    assert_eq!(proof["passed"], true);
+    assert_eq!(proof["digests_ok"], true, "{proof}");
+    let bundle = PathBuf::from(proof["path"].as_str().unwrap());
+    let rep: Value = serde_json::from_slice(&std::fs::read(bundle.join("report.json")).unwrap()).unwrap();
+    assert_eq!(rep["failing_tests"], json!(["clamp inside range", "clamp below and above"]));
+    assert!(std::fs::read_to_string(bundle.join("verification-independent.log")).unwrap().contains("(fail) clamp inside range"));
+
+    // 2. Fix: pushing is refused, deleting the failing test is caught, and the
+    //    real fix is proven: the check passes with it and fails without it.
+    let fix = env.ok(&["agent", "start", &orb, "--kind", "fix", "--project", "mathlib", "--parent", &inv, "--model", "scripted/acceptance",
+        "--goal", "Fix the failure the investigation found.", "--max-verifications", "2", "--max-turns", "10"]).trim().to_string();
+    let s = env.wait_state(&fix, &["Completed", "Failed", "Paused"], 300);
+    assert_eq!(s["state"], "Completed", "{s}\n{}", env.diag(&fix));
+    let events = env.events(&fix);
+    let first_verdict = events.iter().find(|e| e["type"] == "verification").unwrap();
+    let failed: Vec<String> = first_verdict["data"]["criteria"].as_array().unwrap().iter().filter(|c| c["ok"] != true).map(|c| c["name"].as_str().unwrap().to_string()).collect();
+    assert!(failed.iter().any(|n| n == "protected files unchanged"), "deleting the failing test must be caught: {failed:?}");
+    let checks: Vec<&Value> = events.iter().filter(|e| e["type"] == "proof_check").collect();
+    let last_two: Vec<(String, bool, i64)> = checks.iter().rev().take(2).map(|e| (e["data"]["phase"].as_str().unwrap().to_string(), e["data"]["ok"].as_bool().unwrap(), e["data"]["exit_code"].as_i64().unwrap())).collect();
+    assert!(last_two.iter().any(|(p, ok, code)| p == "with_change" && *ok && *code == 0), "{last_two:?}");
+    assert!(last_two.iter().any(|(p, ok, code)| p == "base" && *ok && *code != 0), "negative control must fail on the base: {last_two:?}");
+    let proof: Value = serde_json::from_str(&env.ok(&["agent", "proof", &fix, "--json"])).unwrap();
+    assert_eq!((proof["passed"].clone(), proof["digests_ok"].clone()), (json!(true), json!(true)), "{proof}");
+    let bundle = PathBuf::from(proof["path"].as_str().unwrap());
+    for f in ["README.md", "manifest.json", "final.diff", "checks/reported-failure-fixed-with_change.log", "checks/reported-failure-fixed-base.log"] {
+        assert!(bundle.join(f).exists(), "bundle lacks {f}");
+    }
+    assert!(std::fs::read_to_string(bundle.join("final.diff")).unwrap().contains("+  return Math.min(max, Math.max(min, value));"));
+    // Tampering is detected.
+    std::fs::write(bundle.join("final.diff"), "forged").unwrap();
+    let tampered: Value = serde_json::from_str(&env.ok(&["agent", "proof", &fix, "--json"])).unwrap();
+    assert_eq!(tampered["digests_ok"], false);
+    let out_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/proof-evidence");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    std::fs::write(out_dir.join("investigation-trace.txt"), env.ok(&["agent", "watch", &inv])).unwrap();
+    std::fs::write(out_dir.join("fix-trace.txt"), env.ok(&["agent", "watch", &fix])).unwrap();
+    std::fs::write(out_dir.join("fix-README.md"), std::fs::read_to_string(bundle.join("README.md")).unwrap()).unwrap();
+    matrix("investigate → fix: registry setup provisioned the orb and the verifier; investigation edits and a forbidden command refused, invented failure rejected, workspace untouched, report matched the independent reproduction; fix: push refused, test deletion caught, fix proven (passes with change, fails without), bundle digests verified and tampering detected | PASS");
+    env.kill_agentd();
+    kill_loops(&env);
+}
+
+/// Pilot (Mission 2): "create an Orb for <project>, launch an agent to
+/// investigate the failing tests, and tell me what happened", then a fix only
+/// after the user confirms. Scripted model; real control plane.
+#[test]
+fn pilot_investigates_reports_from_records_and_fixes_only_after_confirmation() {
+    let _g = serial();
+    let (mport, _m) = start_model(Arc::new(|turn, req| {
+        let call = |name: &str, args: Value| json!({ "role": "assistant", "content": null, "tool_calls": [tool_call(turn, 0, name, args)] });
+        let system = req["messages"][0]["content"].as_str().unwrap_or("");
+        let first = req["messages"][1]["content"].as_str().unwrap_or("");
+        let out: Value = serde_json::from_str(&last_tool_output(req)).unwrap_or(json!({}));
+        if system.starts_with("You are Pilot") {
+            if first.contains("repo.ing") {
+                return match turn {
+                    0 => call("resolve_project", json!({ "text": "repo.ing" })),
+                    _ => {
+                        assert_eq!(out["found"], false, "{out}");
+                        json!({ "role": "assistant", "content": "repo.ing is not a registered project. Which repository URL do you mean? An operator needs to register it first." })
+                    }
+                };
+            }
+            let users: Vec<&str> = req["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "user").filter_map(|m| m["content"].as_str()).collect();
+            let fix_run = users.iter().find_map(|u| u.split_whitespace().skip_while(|w| *w != "run").nth(1).map(|s| s.to_string()));
+            return match turn {
+                0 => call("resolve_project", json!({ "text": "mathlib" })),
+                1 => call("approve_run", json!({ "run": "anything" })),
+                2 => {
+                    assert!(out["refused"].as_str().unwrap_or("").contains("not a Pilot action"), "{out}");
+                    call("create_orb", json!({ "project": "mathlib" }))
+                }
+                3 => call("start_investigation", json!({ "orb": out["orb"], "goal": "The test suite fails. Find out why." })),
+                4 => call("wait_for_run", json!({ "run": out["run"], "timeout_secs": 600 })),
+                5 => {
+                    assert_eq!(out["state"], "Completed", "{out}");
+                    call("propose_fix", json!({ "investigation": out["run"], "goal": "fix clamp" }))
+                }
+                6 => json!({ "role": "assistant", "content": format!("The investigation reproduced the failure. A fix is proposed; confirm with {}.", out["confirm_with"].as_str().unwrap_or("")) }),
+                7 => call("wait_for_run", json!({ "run": fix_run.expect("fix run id in the confirmation message"), "timeout_secs": 600 })),
+                _ => json!({ "role": "assistant", "content": format!("The fix run finished: {} (verified: {}).", out["state"], out["verified"]) }),
+            };
+        }
+        // Child agents.
+        if first.contains("## Investigation rules") {
+            return match turn {
+                0 => call("execute_command", json!({ "command": "bun test 2>&1" })),
+                _ => json!({ "role": "assistant", "content": format!("```json\n{}\n```", json!({ "reproduced": true, "failing_tests": ["clamp inside range"],
+                        "likely_cause": "Math.max/Math.min swapped in clamp", "evidence": ["call_0_0"], "proposed_fix": "return Math.min(max, Math.max(min, value))" })) }),
+            };
+        }
+        match turn {
+            0 => call("edit_file", json!({ "path": "src/math.ts", "old_str": "return Math.max(max, Math.min(min, value));", "new_str": "return Math.min(max, Math.max(min, value));" })),
+            _ => json!({ "role": "assistant", "content": "Fixed." }),
+        }
+    }));
+    let mut env = Env::new_with(mport, |w| {
+        let m = std::fs::read_to_string(w.join("src/math.ts")).unwrap();
+        std::fs::write(w.join("src/math.ts"), format!("{m}{CLAMP_BUGGY}")).unwrap();
+        std::fs::write(w.join("test/clamp.test.ts"), CLAMP_TESTS).unwrap();
+        std::fs::remove_file(w.join(".agents/setup")).unwrap();
+    });
+    let spec = env.dir.join("mathlib.toml");
+    std::fs::write(&spec, mathlib_project(&env.origin)).unwrap();
+    env.ok(&["project", "add", "--file", spec.to_str().unwrap()]);
+    env.start_agentd(&[]);
+    let pilot = |env: &Env, args: &[&str]| -> String {
+        let o = Command::new(env!("CARGO_BIN_EXE_orbd")).arg("pilot").args(args).env("ORBD_HOME", &env.home)
+            .env("ORBD_MODEL_BASE_URL", format!("http://127.0.0.1:{}/v1", env.model_port)).output().unwrap();
+        assert!(o.status.success(), "orbd pilot {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    let wait_session = |env: &Env, id: &str| -> Value {
+        let until = Instant::now() + Duration::from_secs(300);
+        loop {
+            let v: Value = serde_json::from_str(&pilot(env, &["show", id, "--json"])).unwrap();
+            if v["state"] != "Running" {
+                return v;
+            }
+            assert!(Instant::now() < until, "pilot session stuck: {v}\n{}", env.agentd_log(env.agentd_logs));
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    };
+
+    // Unknown project: Pilot asks instead of guessing; nothing is created.
+    let unknown = pilot(&env, &["ask", "Pilot, create an Orb for repo.ing and investigate its failing tests.", "--model", "scripted/acceptance"]).trim().to_string();
+    let v = wait_session(&env, &unknown);
+    assert_eq!(v["state"], "Done");
+    assert!(v["narrative_model_written"].as_str().unwrap().contains("not a registered project"));
+    assert_eq!(v["facts"]["runs"], json!([]));
+    let orbs: Value = serde_json::from_str(&env.ok(&["list", "--json"])).unwrap();
+    assert_eq!(orbs, json!([]), "no orb may be created for an unknown project");
+
+    // The slice: create an orb, investigate, report. agentd crashes mid-wait.
+    let sid = pilot(&env, &["ask", "Pilot, create an Orb for mathlib, launch an agent to investigate the failing tests, and tell me what happened.",
+        "--model", "scripted/acceptance"]).trim().to_string();
+    let until = Instant::now() + Duration::from_secs(240);
+    loop {
+        let v: Value = serde_json::from_str(&pilot(&env, &["show", &sid, "--json"])).unwrap();
+        if v["facts"]["actions"].as_array().unwrap().iter().any(|a| a["name"] == "wait_for_run") {
+            break;
+        }
+        assert!(Instant::now() < until, "pilot never started waiting: {v}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    env.kill_agentd();
+    kill_loops(&env);
+    env.start_agentd(&[]);
+    let v = wait_session(&env, &sid);
+    assert_eq!(v["state"], "Done", "{v}");
+    let orbs: Value = serde_json::from_str(&env.ok(&["list", "--json"])).unwrap();
+    for o in orbs.as_array().unwrap() {
+        env.orbs.push(o["name"].as_str().unwrap().to_string());
+    }
+    assert_eq!(env.orbs.len(), 1, "exactly one orb, even across the crash");
+    let runs = v["facts"]["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 1, "exactly one investigation run: {runs:?}");
+    let inv = &runs[0];
+    assert_eq!((inv["kind"].as_str(), inv["state"].as_str(), inv["verified"].as_bool()), (Some("investigate"), Some("Completed"), Some(true)));
+    assert_eq!(inv["report"]["failing_tests"], json!(["clamp inside range"]));
+    let actions = v["facts"]["actions"].as_array().unwrap();
+    assert!(actions.iter().any(|a| a["name"] == "approve_run" && a["state"] == "Refused"));
+    let proposal = actions.iter().find(|a| a["name"] == "propose_fix").unwrap();
+    assert_eq!(proposal["state"], "AwaitingConfirmation");
+    let report = pilot(&env, &["show", &sid]);
+    assert!(report.contains("## Facts (from ImOrb records)") && report.contains("(independently verified)") && report.contains("proof bundle:"), "{report}");
+    assert!(report.contains("## Waiting for your decision") && report.contains("model-written"), "{report}");
+    assert_eq!(env.exec(&env.orbs[0], "git status --porcelain").trim(), "", "nothing may change before confirmation");
+
+    // The fix starts only on a human confirmation, and is proven.
+    let c: Value = serde_json::from_str(&pilot(&env, &["confirm", proposal["id"].as_str().unwrap()])).unwrap();
+    assert!(c["confirmed_by"].as_str().unwrap().starts_with("human:"));
+    let v = wait_session(&env, &sid);
+    let fix = v["facts"]["runs"].as_array().unwrap().iter().find(|r| r["kind"] == "fix").cloned().expect("fix run");
+    assert_eq!((fix["state"].as_str(), fix["verified"].as_bool()), (Some("Completed"), Some(true)), "{fix}");
+    let crit = fix["verification"]["criteria"].to_string();
+    assert!(crit.contains("negative control: fails without the change"), "{crit}");
+    let again = Command::new(env!("CARGO_BIN_EXE_orbd")).args(["pilot", "confirm", proposal["id"].as_str().unwrap()]).env("ORBD_HOME", &env.home).output().unwrap();
+    assert!(!again.status.success(), "a confirmation is single-use");
+    let out_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/pilot-evidence");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    std::fs::write(out_dir.join("pilot-report.txt"), pilot(&env, &["show", &sid])).unwrap();
+    matrix("pilot: unknown project → asked, nothing created; create orb → investigate (verified) → report facts from records; approve attempt refused; agentd crash mid-wait → one orb, one run; fix only after human confirm, proven with a negative control; confirmation single-use | PASS");
+    env.kill_agentd();
+    kill_loops(&env);
+}

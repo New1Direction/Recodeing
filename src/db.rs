@@ -18,11 +18,35 @@ pub fn open(path: &Path) -> Result<Connection> {
 pub fn open_with(path: &Path, migrations: &[(&str, &str)]) -> Result<Connection> {
     let conn = Connection::open(path).with_context(|| format!("open {}", path.display()))?;
     conn.busy_timeout(std::time::Duration::from_secs(10))?;
-    conn.pragma_update(None, "journal_mode", "WAL")?;
-    conn.pragma_update(None, "synchronous", "FULL")?;
-    conn.pragma_update(None, "foreign_keys", "ON")?;
-    migrate_with(&conn, migrations)?;
-    Ok(conn)
+    // Several processes may open a fresh database at once. SQLite can report
+    // BUSY without consulting the busy handler (switching to WAL, upgrading a
+    // read lock), so retry the whole idempotent setup for a bounded time.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let mut pause = 5u64;
+    loop {
+        let res = (|| -> Result<()> {
+            conn.pragma_update(None, "journal_mode", "WAL")?;
+            conn.pragma_update(None, "synchronous", "FULL")?;
+            conn.pragma_update(None, "foreign_keys", "ON")?;
+            migrate_with(&conn, migrations)
+        })();
+        match res {
+            Ok(()) => return Ok(conn),
+            Err(e) if is_busy(&e) && std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(pause));
+                pause = (pause * 2).min(200);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// True if an error is SQLite BUSY/LOCKED (another connection holds a lock).
+pub fn is_busy(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| {
+        matches!(c.downcast_ref::<rusqlite::Error>(), Some(rusqlite::Error::SqliteFailure(f, _))
+            if matches!(f.code, rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked))
+    })
 }
 
 /// Applies pending migrations; `PRAGMA user_version` is the applied count.

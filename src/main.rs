@@ -76,6 +76,40 @@ enum Cmd {
         #[command(subcommand)]
         op: ThreadOp,
     },
+    /// Pilot: ask in natural language; it acts through the control plane, investigation first.
+    Pilot {
+        #[arg(long, env = "ORBD_HOME")]
+        home: Option<PathBuf>,
+        #[command(subcommand)]
+        op: PilotOp,
+    },
+}
+
+#[derive(Subcommand)]
+enum PilotOp {
+    /// Start a session (agentd drives it). Prints the session id, or the report with --wait.
+    Ask {
+        request: String,
+        /// OpenRouter model id (through the host's gateway).
+        #[arg(long, env = "ORBD_PILOT_MODEL")]
+        model: String,
+        #[arg(long, default_value_t = 30)]
+        max_turns: i64,
+        #[arg(long, default_value_t = 1.0)]
+        max_usd: f64,
+        /// Wait for the session to finish its turn and print the report.
+        #[arg(long)]
+        wait: bool,
+    },
+    Show {
+        session: String,
+        #[arg(long)]
+        json: bool,
+    },
+    List,
+    /// Confirm a proposed action (e.g. a fix run). A human decision, recorded with your user.
+    Confirm { action: String },
+    Decline { action: String },
 }
 
 #[derive(Subcommand)]
@@ -199,8 +233,11 @@ enum HostOp {
     Create {
         name: String,
         /// Local git repository path, or a git URL (e.g. https://github.com/owner/repo).
+        #[arg(long, required_unless_present = "project")]
+        repo: Option<String>,
+        /// A registered project: its URL, default branch and setup are used.
         #[arg(long)]
-        repo: String,
+        project: Option<String>,
         /// Branch or tag to check out when --repo is a URL.
         #[arg(long = "ref")]
         git_ref: Option<String>,
@@ -239,6 +276,11 @@ enum HostOp {
     Service {
         #[command(subcommand)]
         op: ServiceOp,
+    },
+    /// Project registry: reviewed specs (projects/*.toml) of repositories agents work on.
+    Project {
+        #[command(subcommand)]
+        op: ProjectOp,
     },
     /// Inspect the shared project contract in an orb (AGENTS.md, CLAUDE.md, .agents/, scripts/, docs/).
     Contract {
@@ -375,8 +417,8 @@ enum AgentOp {
         /// OpenRouter model id, e.g. anthropic/claude-... or openai/...
         #[arg(long)]
         model: String,
-        /// Command that must pass for the task to count as done.
-        #[arg(long)]
+        /// Command that must pass for the task to count as done (default: the project's verification test).
+        #[arg(long, default_value = "")]
         verify: String,
         /// Paths whose existing files the agent must not change (restored before independent verification).
         #[arg(long, value_delimiter = ',')]
@@ -424,6 +466,24 @@ enum AgentOp {
         /// Start from another run/thread's engine-neutral context.
         #[arg(long)]
         handoff_from: Option<String>,
+        /// change | investigate (read, run, report; never edits) | fix (needs --parent).
+        #[arg(long, default_value = "change")]
+        kind: String,
+        /// Registered project whose rules apply (orbd host project add).
+        #[arg(long)]
+        project: Option<String>,
+        /// For a fix run: the completed investigation it must resolve.
+        #[arg(long)]
+        parent: Option<String>,
+        /// Proof contract JSON file: {"criteria": [{id, description, command, expect, negative_control}]}.
+        #[arg(long)]
+        proof: Option<PathBuf>,
+    },
+    /// Show a run's proof bundle (and re-check its digests).
+    Proof {
+        run: String,
+        #[arg(long)]
+        json: bool,
     },
     List,
     Status { run: String },
@@ -459,6 +519,19 @@ enum AgentOp {
     },
     /// Print the evidence receipt path and contents.
     Receipt { run: String },
+}
+
+#[derive(Subcommand)]
+enum ProjectOp {
+    /// Load (or update) a project from a reviewed TOML spec.
+    Add {
+        #[arg(long)]
+        file: PathBuf,
+    },
+    List,
+    Show { id: String },
+    /// Resolve free text (name, owner/repo, URL) to a registered project.
+    Resolve { text: String },
 }
 
 #[derive(Subcommand)]
@@ -662,6 +735,7 @@ fn main() -> Result<()> {
         }
         Cmd::Host { home, op } => host_cmd(home.unwrap_or_else(Host::default_home), op)?,
         Cmd::Thread { home, op } => thread_cmd(home.unwrap_or_else(Host::default_home), op)?,
+        Cmd::Pilot { home, op } => pilot_cmd(home.unwrap_or_else(Host::default_home), op)?,
         Cmd::CrashPoints => {
             for c in orbd::crash::POINTS {
                 println!("{c}");
@@ -684,8 +758,14 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
             let (tag, id) = h.ensure_base_image()?;
             println!("base template {tag} ({id}); network {}", orbd::host::NETWORK);
         }
-        HostOp::Create { name, repo, git_ref, size, no_snapshot } => {
-            let r = h.create_from(&name, &repo, git_ref.as_deref(), &size, !no_snapshot)?;
+        HostOp::Create { name, repo, project, git_ref, size, no_snapshot } => {
+            let r = match project.as_deref() {
+                Some(p) => {
+                    let (spec, _) = orbd::projects::must(&h.conn, p)?;
+                    h.create_for_project(&name, &spec, git_ref.as_deref(), &size, !no_snapshot)?
+                }
+                None => h.create_from(&name, &repo.ok_or_else(|| anyhow::anyhow!("--repo or --project is required"))?, git_ref.as_deref(), &size, !no_snapshot)?,
+            };
             println!("orb {} {} (container {}, {})", r.name, r.state, &r.container_id.unwrap_or_default()[..12],
                 match &r.restored_from { Some(k) => format!("restored from snapshot {k}"), None => "provisioned by setup".into() });
         }
@@ -724,6 +804,21 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
         }
         HostOp::Submit { name, payload, timeout_ms } => println!("{}", h.submit(&name, &payload, timeout_ms)?),
         HostOp::Service { op } => service_cmd(&h, op)?,
+        HostOp::Project { op } => match op {
+            ProjectOp::Add { file } => {
+                let spec = orbd::projects::add(&h.conn, &std::fs::read_to_string(&file)?)?;
+                println!("project {} ({}) registered", spec.id, spec.identity);
+            }
+            ProjectOp::List => println!("{}", serde_json::to_string_pretty(&orbd::projects::list(&h.conn)?)?),
+            ProjectOp::Show { id } => {
+                let (spec, sha) = orbd::projects::must(&h.conn, &id)?;
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "spec": spec, "spec_sha256": sha }))?);
+            }
+            ProjectOp::Resolve { text } => match orbd::projects::resolve(&h.conn, &text)? {
+                Some(id) => println!("{id}"),
+                None => bail!("no registered project matches {text:?}; register it with `orbd host project add --file projects/<id>.toml`"),
+            },
+        },
         HostOp::Contract { orb_name } => println!("{}", serde_json::to_string_pretty(&orbd::contract::inspect(&h, &orb_name)?)?),
         HostOp::PortalOpen { orb_name, service, base } => {
             use orbd::orbservices;
@@ -794,15 +889,32 @@ fn agent_cmd(h: &Host, op: AgentOp) -> Result<()> {
     let conn = &h.conn;
     match op {
         AgentOp::Start { orb_name: orb, goal, model, verify, protect, require, permissions, push_remote, push_prefix, max_turns,
-                         max_tool_calls, max_tokens, max_usd, max_verifications, deadline_secs, tool_timeout_secs, root_goal, network, max_runner_jobs, verify_runner, allow_egress, engine, handoff_from } => {
+                         max_tool_calls, max_tokens, max_usd, max_verifications, deadline_secs, tool_timeout_secs, root_goal, network, max_runner_jobs, verify_runner, allow_egress, engine, handoff_from, kind, project, parent, proof } => {
+            let proof_contract = proof.map(|p| -> Result<serde_json::Value> { Ok(serde_json::from_str(&std::fs::read_to_string(&p)?)?) }).transpose()?;
             let id = coder::create_run(h, &coder::RunSpec {
                 orb, goal, model, verify_command: verify, protect, require, permissions, push_remote, push_prefix,
                 max_turns, max_tool_calls, max_tokens, max_usd, max_verifications, deadline_secs, tool_timeout_secs,
                 root_goal_id: root_goal, network, max_runner_jobs,
                 verify_runner: verify_runner.map(|v| serde_json::from_str(&v)).transpose()?,
-                allow_egress, engine, handoff_from,
+                allow_egress, engine, handoff_from, kind, project, parent_run: parent, proof_contract,
             })?;
             println!("{id}");
+        }
+        AgentOp::Proof { run, json } => {
+            let row: Option<(i64, String, String, bool)> = conn.query_row(
+                "SELECT seq, path, manifest_sha256, passed FROM proof_bundles WHERE run_id = ?1 ORDER BY seq DESC LIMIT 1", [&run],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).ok();
+            let Some((seq, path, sha, passed)) = row else { bail!("run {run} has no proof bundle yet") };
+            let dir = PathBuf::from(&path);
+            let tampered = orbd::proof::verify_bundle(&dir)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "run": run, "attempt": seq, "path": path, "manifest_sha256": sha,
+                    "passed": passed, "digests_ok": tampered.is_empty(), "tampered": tampered,
+                    "manifest": serde_json::from_slice::<serde_json::Value>(&std::fs::read(dir.join("manifest.json"))?)? }))?);
+            } else {
+                print!("{}", std::fs::read_to_string(dir.join("README.md"))?);
+                println!("\nBundle: {path}\nManifest sha256: {sha}\nDigests: {}", if tampered.is_empty() { "all files match".to_string() } else { format!("MISMATCH {tampered:?}") });
+            }
         }
         AgentOp::List => {
             let mut st = conn.prepare("SELECT id, orb, state, turns, tool_calls, cost_usd, substr(goal, 1, 60) FROM agent_runs ORDER BY created_at")?;
@@ -913,6 +1025,42 @@ fn runner_cmd(h: &Host, op: RunnerOp) -> Result<()> {
             std::fs::write(&out, runners::read_blob(&h.home, &sha256)?)?;
             println!("{} verified ({sha256})", out.display());
         }
+    }
+    Ok(())
+}
+
+fn pilot_cmd(home: PathBuf, op: PilotOp) -> Result<()> {
+    use orbd::coder::pilot;
+    let h = Host::open(&home)?;
+    match op {
+        PilotOp::Ask { request, model, max_turns, max_usd, wait } => {
+            let id = pilot::ask(&h.conn, &pilot::Ask { request, model, max_turns, max_usd, by: operator() })?;
+            if !wait {
+                println!("{id}");
+                return Ok(());
+            }
+            loop {
+                let v = pilot::show(&h.conn, &id)?;
+                if v["state"] != "Running" {
+                    print!("{}", pilot::render(&v));
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+        }
+        PilotOp::Show { session, json } => {
+            let v = pilot::show(&h.conn, &session)?;
+            if json { println!("{}", serde_json::to_string_pretty(&v)?) } else { print!("{}", pilot::render(&v)) }
+        }
+        PilotOp::List => {
+            let mut st = h.conn.prepare("SELECT id, state, substr(request, 1, 70) FROM pilot_sessions ORDER BY created_at")?;
+            for r in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))? {
+                let (id, st, req) = r?;
+                println!("{id}  {st:<8} {req}");
+            }
+        }
+        PilotOp::Confirm { action } => println!("{}", serde_json::to_string_pretty(&pilot::decide(&h, &action, true, &operator())?)?),
+        PilotOp::Decline { action } => println!("{}", serde_json::to_string_pretty(&pilot::decide(&h, &action, false, &operator())?)?),
     }
     Ok(())
 }

@@ -14,6 +14,8 @@ pub mod orbservices;
 pub mod paths;
 pub mod portal;
 pub mod procs;
+pub mod projects;
+pub mod proof;
 pub mod runners;
 pub mod services;
 pub mod skills;

@@ -208,6 +208,21 @@ test of their own.
 | Review unconfigured | Explicit review_skipped event; no fabricated model approval |
 | Actual model quality, alternate test runners/languages, dynamic imports | **Unverified/unsupported**; scripted provider tests establish orchestration, not real model capability or universal mutation coverage |
 
+## Proof-driven runs and Pilot (`tests/agent.rs`, `proof`/`projects` unit tests)
+
+| Scenario | Outcome |
+|---|---|
+| Investigation tries to edit a file or run a destructive command | Refused ("an investigation never changes code"); the workspace is checked unchanged at verification |
+| Command matches a project's forbidden pattern; push or effect on a project that forbids it | Refused before reaching the orb |
+| Investigation report names a failure the independent run did not show, cites non-existent evidence, or misstates reproduction | Verification fails with the reason; the agent must correct the report |
+| Fix "passes" by deleting the failing test | Caught: protected files unchanged, plus independent and proof checks fail (protected paths restored) |
+| Proof check passes with the change; negative control fails without it | Required for a fix run (`reported-failure-fixed`) |
+| A proof bundle file modified after the fact | `agent proof` reports MISMATCH (re-hashed against the manifest) |
+| Pilot asked about an unregistered project | Asks the user; nothing created |
+| Pilot model calls a non-existent "approve" action | Refused and recorded |
+| agentd killed while Pilot waits on a run | Resumes; exactly one orb and one run |
+| Fix proposed by Pilot | Starts only on `orbd pilot confirm`; the confirmation is single-use |
+
 ## Known gaps (not covered)
 
 - Docker daemon restart while a task runs. Expected to follow the worker-crash path (container

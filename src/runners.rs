@@ -103,7 +103,7 @@ pub fn create_enrollment(h: &Host, name: &str, ttl_secs: i64) -> Result<String> 
 }
 
 pub fn revoke(h: &Host, runner: &str) -> Result<usize> {
-    let tx = h.conn.unchecked_transaction()?;
+    let tx = rusqlite::Transaction::new_unchecked(&h.conn, rusqlite::TransactionBehavior::Immediate)?;
     let id: String = tx
         .query_row("SELECT id FROM runners WHERE id = ?1 OR name = ?1", [runner], |r| r.get(0))
         .optional()?
@@ -162,7 +162,7 @@ pub fn submit(conn: &Connection, r: &JobRequest) -> Result<String> {
     let id = format!("job-{}", hex::encode(proto::random_bytes::<5>()));
     let now = now_ms();
     let deadline = r.deadline_at.unwrap_or(now + r.timeout_secs * 1000 + 600_000);
-    let tx = conn.unchecked_transaction()?;
+    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
     tx.execute(
         "INSERT INTO runner_jobs (id, client_key, root_goal_id, run_id, orb, requirements, operation, args, note, source_sha256,
            source_size, source_identity, state, max_attempts, deadline_at, timeout_secs, limits, created_at, updated_at)
@@ -309,7 +309,7 @@ fn lease_one(conn: &Connection, runner_id: &str, name: &str, caps: &Capabilities
     if busy >= caps.max_concurrent.max(1) as i64 || slots <= 0 {
         return Ok(None);
     }
-    let tx = conn.unchecked_transaction()?;
+    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
     let mut st = tx.prepare("SELECT id, requirements, operation FROM runner_jobs WHERE state = 'Queued' ORDER BY created_at")?;
     let queued: Vec<(String, String, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
     drop(st);
@@ -425,7 +425,7 @@ impl Server {
             return err(400, "bad runner name");
         }
         let res = (|| -> Result<Reply> {
-            let tx = conn.unchecked_transaction()?;
+            let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
             let row: Option<(String, i64, Option<i64>)> = tx
                 .query_row("SELECT name, expires_at, used_at FROM runner_enrollments WHERE token_hash = ?1", [sha256_hex(secret.as_bytes())], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                 .optional()?;
@@ -454,7 +454,7 @@ impl Server {
         let caps: Capabilities = serde_json::from_value(v["capabilities"].clone()).unwrap_or_default();
         let locals: Vec<LocalJob> = serde_json::from_value(v["local_jobs"].clone()).unwrap_or_default();
         let now = now_ms();
-        let tx = conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
         tx.execute("UPDATE runners SET capabilities = ?1, last_seen_at = ?2 WHERE id = ?3", params![serde_json::to_string(&caps)?, now, c.id])?;
         let (mut cancel, mut forget) = (vec![], vec![]);
         for l in &locals {
@@ -570,7 +570,7 @@ impl Server {
             return Ok(err(409, "stale fence"));
         }
         let from = v["from_seq"].as_i64().unwrap_or(0);
-        let tx = conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
         for (i, e) in v["events"].as_array().cloned().unwrap_or_default().iter().take(5000).enumerate() {
             let line = e["line"].as_str().unwrap_or("");
             // seq is allocated inside the INSERT (never collides); the only
@@ -607,7 +607,7 @@ impl Server {
                 return Ok(err(400, &format!("artifact {} is missing or does not match its digest", a.name)));
             }
         }
-        let tx = conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
         if j["state"] == "Stalled" {
             // The result can arrive before the next heartbeat: the runner is back either way.
             event(&tx, job, "runner_reconnected", Some(r.fence_token), Some(&c.id), json!({ "runner_status": "delivered result" }))?;

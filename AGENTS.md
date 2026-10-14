@@ -25,6 +25,11 @@ merge; agents propose them with `propose_improvement`, never by editing this fil
 - Allocate per-run sequence numbers inside the INSERT (`INSERT … SELECT max(seq)+1 …`),
   never read-then-write: the CLI, agentd and the gateway write the same run concurrently.
   Regression test: `coder::tests::concurrent_event_writers_never_collide`.
+- Write transactions use `BEGIN IMMEDIATE`
+  (`Transaction::new_unchecked(conn, TransactionBehavior::Immediate)`); a deferred
+  read-then-write can fail with BUSY immediately under concurrent writers (docs/incidents.md).
+- Anything an agent's commands need must exist in the same environment the verifier uses:
+  same HOME, same snapshot. Never set up tools only inside a live orb.
 - Apply isolation (network restriction, egress grants, tokens) before work becomes visible
   to a supervisor. Make it visible in the same transaction that records the isolation
   events. Regression check: the ordering assertion in Test 3.

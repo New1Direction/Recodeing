@@ -313,7 +313,7 @@ fn messages(ctx: &Ctx, run_id: &str, headers: &HashMap<String, String>, mut body
         return Ok(api_error(400, "invalid_request_error", why));
     };
     {
-        let tx = conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
         check_lease(&tx, ctx.epoch)?;
         let bad = ingest_tool_results(&tx, &run, &body)?;
         tx.commit()?;
@@ -346,7 +346,7 @@ fn messages(ctx: &Ctx, run_id: &str, headers: &HashMap<String, String>, mut body
     let body_s = body.to_string();
     let seq: i64;
     {
-        let tx = conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
         check_lease(&tx, ctx.epoch)?;
         // Claude Code may make calls in parallel: allocate seq inside the INSERT.
         seq = tx.query_row(
@@ -367,7 +367,7 @@ fn messages(ctx: &Ctx, run_id: &str, headers: &HashMap<String, String>, mut body
     let res = upstream(&ctx.home, &body, headers);
     crash::point("engine.model.after_upstream");
     let fail = |status: Option<u16>, err: &str| -> Result<()> {
-        let tx = conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
         check_lease(&tx, ctx.epoch)?;
         tx.execute(
             "UPDATE engine_calls SET state = 'Failed', upstream_status = ?1, error = ?2, finished_at = ?3 WHERE run_id = ?4 AND seq = ?5",
@@ -407,7 +407,7 @@ fn messages(ctx: &Ctx, run_id: &str, headers: &HashMap<String, String>, mut body
     };
     let (pt, ct, cost) = usage_cost(&resp["usage"], p_in, p_out);
     let resp_s = resp.to_string();
-    let tx = conn.unchecked_transaction()?;
+    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
     check_lease(&tx, ctx.epoch)?;
     tx.execute(
         "UPDATE engine_calls SET state = 'Completed', upstream_status = 200, response = ?1, prompt_tokens = ?2, completion_tokens = ?3,

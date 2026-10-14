@@ -4,6 +4,36 @@ Each entry records the symptom, the root cause, the fix and the regression check
 it. Rules that came out of an entry live in [AGENTS.md](../AGENTS.md), which changes only by
 reviewed merge.
 
+## 2026-10-14: agent commands ran with HOME=/tmp
+
+- **Symptom:** in the new fix-run test, the verification command passed in the fresh sandbox
+  but failed inside the orb. A file that setup wrote under `$HOME` was missing for agent
+  commands.
+- **Root cause:** the worker starts each job with only `PATH`, `WORKER_BOOT` and `SPOOL`, so
+  agent tools fell back to `HOME=/tmp`. Setup and the independent verifier use the orb user's
+  home (`/home/orb`). Anything installed under HOME (toolchains, caches) was invisible to the
+  agent.
+- **Fix:** jobs inherit `HOME` and `LANG` from the worker (`worker/worker.ts`).
+- **Regression check:** the investigate/fix acceptance test, whose approved test command
+  depends on a file setup writes under `$HOME`.
+
+## 2026-10-14: transient "database is locked" on concurrent writes and first opens
+
+- **Symptom:** the unit test `concurrent_first_opens_migrate_once` failed about one run in
+  three after two migrations were added. agentd logged "verification … failed to run:
+  database is locked" and retried.
+- **Root cause:** SQLite returns BUSY without consulting the busy timeout when a *deferred*
+  transaction that has read must upgrade to a write after another connection committed (WAL),
+  and in some lock transitions on first open, such as switching to WAL. Longer migrations
+  widened the window.
+- **Fix:**
+  - journal and verification writes use `BEGIN IMMEDIATE`, which takes the write lock up front
+    and honours the busy timeout;
+  - opening a database retries its idempotent setup (pragmas and migrations) on BUSY for up
+    to 15 s.
+- **Regression test:** `db::tests::concurrent_first_opens_migrate_once` had 0 failures in 25
+  runs after the fix (about 1 in 3 before).
+
 ## 2026-10-14: duplicate event sequence numbers (since Spike 002)
 
 - **Symptom:** in the full suite, `agent start` failed with
