@@ -23,6 +23,7 @@ struct Served {
     calls: Arc<Mutex<Vec<(usize, String, i64, i64, f64)>>>,
     /// Authorization header of every chat request ("" if absent).
     auth: Arc<Mutex<Vec<String>>>,
+    workspaces: Arc<Mutex<Vec<String>>>,
 }
 
 /// Prices the scripted provider charges (USD per token), published like OpenRouter's /models.
@@ -50,6 +51,7 @@ fn start_model(script: Script) -> (u16, Served) {
                 let mut len = 0usize;
                 let mut first = String::new();
                 let mut auth = String::new();
+                let mut workspace = String::new();
                 loop {
                     let mut line = String::new();
                     if r.read_line(&mut line).unwrap_or(0) == 0 {
@@ -64,6 +66,11 @@ fn start_model(script: Script) -> (u16, Served) {
                     if line.to_ascii_lowercase().starts_with("authorization:") {
                         auth = line[14..].trim().to_string();
                     }
+                    if let Some((name, value)) = line.split_once(':') {
+                        if name.eq_ignore_ascii_case("anthropic-workspace-id") {
+                            workspace = value.trim().to_string();
+                        }
+                    }
                     if line == "\r\n" {
                         break;
                     }
@@ -76,6 +83,7 @@ fn start_model(script: Script) -> (u16, Served) {
                     return;
                 }
                 served.auth.lock().unwrap().push(auth);
+                served.workspaces.lock().unwrap().push(workspace);
                 let mut body = vec![0u8; len];
                 r.read_exact(&mut body).unwrap();
                 let req: Value = serde_json::from_slice(&body).unwrap();
@@ -832,6 +840,7 @@ fn anthropic_compat_uses_host_key_and_accounts_token_cost() {
         assert!(c.wait().unwrap().success());
     }
     let settings = [("ORBD_MODEL_PROVIDER", "anthropic"), ("ORBD_ALLOW_KEY_TO_CUSTOM_BASE", "1"),
+        ("ANTHROPIC_WORKSPACE_ID", "wrkspc_acceptance_fixture"),
         ("ANTHROPIC_API_KEY", ""), ("ORBD_PRICE_IN_PER_MTOK", "1"), ("ORBD_PRICE_OUT_PER_MTOK", "5")];
     env.start_agentd(&settings);
     let run = env.ok(&["agent", "start", &orb, "--goal", "write note", "--model", "anthropic/compat",
@@ -841,6 +850,7 @@ fn anthropic_compat_uses_host_key_and_accounts_token_cost() {
     assert!(served.auth.lock().unwrap().iter().all(|a| a == "Bearer fake-anthropic-key"));
     let calls = served.calls.lock().unwrap().clone();
     assert_eq!(calls.len(), 2);
+    assert_eq!(*served.workspaces.lock().unwrap(), vec!["wrkspc_acceptance_fixture"; 2]);
     let expected: f64 = calls.iter().map(|(_, _, pt, ct, _)| (*pt as f64 + 5.0 * *ct as f64) / 1e6).sum();
     assert!((s["usage"]["cost_usd"].as_f64().unwrap() - expected).abs() < 1e-9, "{s}");
 
@@ -885,7 +895,7 @@ fn agent_credentials_stay_on_host() {
     let mode = std::fs::metadata(env.home.join("credentials.env")).unwrap().permissions();
     assert_eq!(std::os::unix::fs::PermissionsExt::mode(&mode) & 0o777, 0o600);
 
-    env.start_agentd(&[("ORBD_ALLOW_KEY_TO_CUSTOM_BASE", "1")]);
+    env.start_agentd(&[("ORBD_ALLOW_KEY_TO_CUSTOM_BASE", "1"), ("ANTHROPIC_WORKSPACE_ID", "must-not-reach-openrouter")]);
     let run = env.ok(&["agent", "start", &orb, "--goal", "inspect", "--model", "scripted/creds", "--verify", "test -f note.txt"]).trim().to_string();
     env.wait_event(&run, "first dispatch", 60, |e| e["type"] == "tool_dispatched");
     let loop_pid = std::fs::read_to_string(env.home.join("agent").join(&run).join("loop.pid")).unwrap();
@@ -900,6 +910,7 @@ fn agent_credentials_stay_on_host() {
     assert!(!orb_secrets.contains(KEY));
     // The host gateway did use it.
     assert!(served.auth.lock().unwrap().iter().all(|a| a == &format!("Bearer {KEY}")), "{:?}", served.auth.lock().unwrap());
+    assert!(served.workspaces.lock().unwrap().iter().all(String::is_empty));
     // And never sends it to a non-OpenRouter base unless explicitly allowed.
     env.kill_agentd();
     env.start_agentd(&[]);

@@ -232,6 +232,7 @@ test of their own.
 | Anthropic selected with both providers' credentials stored | Only the Anthropic host credential is sent; the same test checks the upstream Authorization header |
 | Anthropic prices absent or next request cannot fit the spend ceiling | No request reaches the scripted provider; same test. Live Anthropic authentication, inference, and recovery remain unverified until the paid gate runs |
 | Anthropic free preflight returns an HTTP error or an unexpected model | Fail without generation and retain the raw API response in the credential-scanned evidence. A simulated HTTP 401 regression check lost the response before the fix and preserved it afterward; success and model-mismatch controls were also checked |
+| Anthropic personal/service-account key is not workspace-scoped | Real preflight returned HTTP 400 requiring `anthropic-workspace-id`. `ANTHROPIC_WORKSPACE_ID` now supplies the header in preflight and inference; existing provider tests check the selected workspace and absence on OpenRouter requests |
 
 ## Known gaps (not covered)
 
