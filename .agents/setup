@@ -13,7 +13,16 @@ fi
 # shellcheck disable=SC1091
 source "$HOME/.cargo/env"
 
-if ! command -v docker >/dev/null 2>&1; then
+# A C toolchain: the Rust linker and the bundled SQLite need it.
+if ! command -v cc >/dev/null 2>&1; then
+  step "installing a C toolchain"
+  sudo apt-get update
+  sudo apt-get install -y --no-install-recommends build-essential pkg-config
+fi
+
+# Inside an ImOrb orb (ORB_ID is set by the setup hook) there is no Docker
+# daemon to talk to; only the unit tests run there.
+if [ -z "${ORB_ID:-}" ] && ! command -v docker >/dev/null 2>&1; then
   step "installing Docker engine"
   sudo install -m 0755 -d /etc/apt/keyrings
   sudo curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc

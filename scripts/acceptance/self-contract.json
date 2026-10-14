@@ -1,0 +1,17 @@
+{
+  "criteria": [
+    {
+      "id": "ssh-url-resolves",
+      "description": "a registered project resolves from its SSH clone URL (black box, through the real CLI); fails on the original code",
+      "command": "set -e; H=$(mktemp -d); printf 'id = \"demo\"\\nurl = \"https://github.com/acme/demo\"\\nidentity = \"github.com/acme/demo\"\\ndefault_branch = \"main\"\\n[[tests]]\\nname = \"t\"\\ncommand = \"true\"\\n[verification]\\ntest = \"t\"\\n[restrictions]\\n' > $H/demo.toml; cargo run -q --offline --locked --bin orbd -- host --home $H project add --file $H/demo.toml >/dev/null; for u in git@github.com:acme/demo.git git@github.com:acme/demo; do test \"$(cargo run -q --offline --locked --bin orbd -- host --home $H project resolve $u)\" = demo; done",
+      "expect": "pass",
+      "negative_control": true
+    },
+    {
+      "id": "unknown-ssh-url-not-guessed",
+      "description": "an SSH URL of an unregistered repository still resolves to nothing",
+      "command": "set -e; H=$(mktemp -d); printf 'id = \"demo\"\\nurl = \"https://github.com/acme/demo\"\\nidentity = \"github.com/acme/demo\"\\ndefault_branch = \"main\"\\n[[tests]]\\nname = \"t\"\\ncommand = \"true\"\\n[verification]\\ntest = \"t\"\\n[restrictions]\\n' > $H/demo.toml; cargo run -q --offline --locked --bin orbd -- host --home $H project add --file $H/demo.toml >/dev/null; ! cargo run -q --offline --locked --bin orbd -- host --home $H project resolve git@github.com:other/demo.git",
+      "expect": "pass"
+    }
+  ]
+}
