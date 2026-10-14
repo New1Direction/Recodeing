@@ -177,6 +177,24 @@ enum HostOp {
         #[arg(long, default_value_t = 60_000)]
         timeout_ms: i64,
     },
+    /// Dynamic (agent-created) services inside an orb.
+    Service {
+        #[command(subcommand)]
+        op: ServiceOp,
+    },
+    /// Ensure a service is running+healthy and print its authenticated portal URL.
+    PortalOpen {
+        #[arg(long = "orb-name")]
+        orb_name: String,
+        service: String,
+        #[arg(long, default_value = "http://localhost:7600")]
+        base: String,
+    },
+    /// Scoped, auditable egress for orbs.
+    Egress {
+        #[command(subcommand)]
+        op: EgressOp,
+    },
     /// Print authenticated portal URLs for a service.
     PortalUrl {
         name: String,
@@ -334,6 +352,9 @@ enum AgentOp {
         /// Require a passing runner job before completion, e.g. '{"operation":"swift_test","runner":"m4"}'.
         #[arg(long)]
         verify_runner: Option<String>,
+        /// Host suffixes the orb may reach through the auditing egress proxy (e.g. registry.npmjs.org).
+        #[arg(long, value_delimiter = ',')]
+        allow_egress: Vec<String>,
     },
     List,
     Status { run: String },
@@ -377,6 +398,55 @@ enum SecretOp {
     Set { name: String },
     Unset { name: String },
     List,
+}
+
+#[derive(Subcommand)]
+enum ServiceOp {
+    Register {
+        #[arg(long = "orb-name")]
+        orb_name: String,
+        name: String,
+        #[arg(long)]
+        command: String,
+        #[arg(long, default_value = ".")]
+        cwd: String,
+        #[arg(long)]
+        port: u16,
+        #[arg(long)]
+        health: Option<String>,
+        #[arg(long, value_parser = parse_kv)]
+        env: Vec<(String, String)>,
+        #[arg(long, default_value = "on-failure")]
+        restart: String,
+        /// Start and wait for health after registering.
+        #[arg(long)]
+        start: bool,
+    },
+    Start { #[arg(long = "orb-name")] orb_name: String, name: String },
+    Stop { #[arg(long = "orb-name")] orb_name: String, name: String },
+    Restart { #[arg(long = "orb-name")] orb_name: String, name: String },
+    List { #[arg(long = "orb-name")] orb_name: String },
+    Logs { #[arg(long = "orb-name")] orb_name: String, name: String, #[arg(long, default_value_t = 8192)] max: usize },
+}
+
+#[derive(Subcommand)]
+enum EgressOp {
+    /// Run the allowlisting proxy (default bind: the internal network gateway).
+    Serve { #[arg(long)] bind: Option<String> },
+    /// Grant an orb egress to host suffixes for a time (e.g. registry.npmjs.org).
+    Grant {
+        #[arg(long = "orb-name")]
+        orb_name: String,
+        #[arg(long, value_delimiter = ',')]
+        allow: Vec<String>,
+        #[arg(long)]
+        reason: Option<String>,
+        #[arg(long, default_value_t = 3600)]
+        ttl_secs: i64,
+    },
+    Revoke { id: String },
+    /// Show the audit log of proxied connections.
+    Log { #[arg(long = "orb-name")] orb_name: Option<String>, #[arg(long, default_value_t = 50)] limit: usize },
 }
 
 #[derive(Subcommand)]
@@ -533,6 +603,10 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+fn parse_kv(s: &str) -> Result<(String, String), String> {
+    s.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())).ok_or_else(|| "expected KEY=VALUE".into())
+}
+
 fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
     let h = Host::open(&home)?;
     match op {
@@ -580,6 +654,23 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
             std::process::exit(st.code().unwrap_or(1));
         }
         HostOp::Submit { name, payload, timeout_ms } => println!("{}", h.submit(&name, &payload, timeout_ms)?),
+        HostOp::Service { op } => service_cmd(&h, op)?,
+        HostOp::PortalOpen { orb_name, service, base } => {
+            use orbd::orbservices;
+            orbservices::start(&h, &orb_name, &service)?;
+            if !orbservices::wait_healthy(&h, &orb_name, &service, 60)? {
+                bail!("service {service} did not become healthy; see `orbd host service logs --orb-name {orb_name} {service}`");
+            }
+            let (a, b) = orbd::portal::portal_urls(&h.must(&orb_name)?, &service, &base)?;
+            println!("{a}\n{b}");
+        }
+        HostOp::Egress { op } => match op {
+            EgressOp::Serve { bind } => orbd::egress::serve(&home, bind.as_deref())?,
+            EgressOp::Grant { orb_name, allow, reason, ttl_secs } =>
+                println!("{}", orbd::egress::grant(&h, &orb_name, None, &allow, reason.as_deref(), "operator", ttl_secs)?),
+            EgressOp::Revoke { id } => println!("{}", if orbd::egress::revoke(&h, &id)? { "revoked" } else { "not active" }),
+            EgressOp::Log { orb_name, limit } => println!("{}", serde_json::to_string_pretty(&orbd::egress::recent_log(&h, orb_name.as_deref(), limit)?)?),
+        },
         HostOp::PortalUrl { name, service, base } => {
             let (a, b) = orbd::portal::portal_urls(&h.must(&name)?, &service, &base)?;
             println!("{a}\n{b}");
@@ -633,12 +724,13 @@ fn agent_cmd(h: &Host, op: AgentOp) -> Result<()> {
     let conn = &h.conn;
     match op {
         AgentOp::Start { orb_name: orb, goal, model, verify, protect, require, permissions, push_remote, push_prefix, max_turns,
-                         max_tool_calls, max_tokens, max_usd, max_verifications, deadline_secs, tool_timeout_secs, root_goal, network, max_runner_jobs, verify_runner } => {
+                         max_tool_calls, max_tokens, max_usd, max_verifications, deadline_secs, tool_timeout_secs, root_goal, network, max_runner_jobs, verify_runner, allow_egress } => {
             let id = coder::create_run(h, &coder::RunSpec {
                 orb, goal, model, verify_command: verify, protect, require, permissions, push_remote, push_prefix,
                 max_turns, max_tool_calls, max_tokens, max_usd, max_verifications, deadline_secs, tool_timeout_secs,
                 root_goal_id: root_goal, network, max_runner_jobs,
                 verify_runner: verify_runner.map(|v| serde_json::from_str(&v)).transpose()?,
+                allow_egress,
             })?;
             println!("{id}");
         }
@@ -772,6 +864,28 @@ fn thread_cmd(home: PathBuf, op: ThreadOp) -> Result<()> {
         ThreadOp::Link { kind, id, thread, url, title, body } =>
             println!("{}", threads::record_link(c, thread.as_deref(), &kind, &id, url.as_deref(), title.as_deref(), body.as_deref(), "operator-cli")?),
         ThreadOp::Reindex { id } => println!("indexed {} doc(s)", threads::reindex(c, &id)?),
+    }
+    Ok(())
+}
+
+fn service_cmd(h: &Host, op: ServiceOp) -> Result<()> {
+    use orbd::orbservices::{self, Spec};
+    match op {
+        ServiceOp::Register { orb_name, name, command, cwd, port, health, env, restart, start } => {
+            let spec = Spec { command, cwd, port, health, env: env.into_iter().collect(), restart };
+            orbservices::register(h, &orb_name, &name, &spec, "operator", None)?;
+            println!("registered {name} (port {port})");
+            if start {
+                orbservices::start(h, &orb_name, &name)?;
+                let ok = orbservices::wait_healthy(h, &orb_name, &name, 60)?;
+                println!("{}", if ok { "healthy" } else { "not healthy (see logs)" });
+            }
+        }
+        ServiceOp::Start { orb_name, name } => { orbservices::start(h, &orb_name, &name)?; println!("{}", if orbservices::wait_healthy(h, &orb_name, &name, 60)? { "healthy" } else { "started (not healthy yet)" }); }
+        ServiceOp::Stop { orb_name, name } => { orbservices::stop(h, &orb_name, &name)?; println!("stopped"); }
+        ServiceOp::Restart { orb_name, name } => { orbservices::stop(h, &orb_name, &name)?; orbservices::start(h, &orb_name, &name)?; println!("{}", if orbservices::wait_healthy(h, &orb_name, &name, 60)? { "healthy" } else { "restarted" }); }
+        ServiceOp::List { orb_name } => println!("{}", serde_json::to_string_pretty(&orbservices::all(h, &orb_name)?)?),
+        ServiceOp::Logs { orb_name, name, max } => print!("{}", orbservices::logs(h, &orb_name, &name, max)?),
     }
     Ok(())
 }

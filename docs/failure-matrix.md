@@ -150,6 +150,19 @@ test of their own.
 | Swift 6.4 colour codes in non-TTY output | Stripped before parsing; diagnostics extracted (bug found with a real `swift build`) |
 | Agent delegates swift_test; partition plus agentd SIGKILL mid-job | Continues from both results; runner verification passes; each runner job runs once |
 
+## Malleable orbs and scoped egress (`tests/agent.rs` Test 3, `egress` unit tests)
+
+| Scenario | Outcome |
+|---|---|
+| Restricted run fetches a host outside its grant (`example.com`) | 403 from the proxy; logged `deny` |
+| CONNECT from an unknown source IP, or to a private/loopback target | 403; logged (code path only, no dedicated test) |
+| Package install via the allowlisted registry | Succeeds; logged `allow`; the base snapshot is unchanged (a second orb from it has no package, file or service) |
+| Install fails behind a shell pipe | The test uses `pipefail` (bug found: `\| tail` had masked a failed install as exit 0) |
+| Stale proxy from a killed test holds port 7720 | New proxy fails loudly on bind; proxy and portal now exit when their `host.db` is gone (bug found) |
+| Service crashes or never becomes healthy | `register_service` returns `healthy: false` with the log tail (seen while debugging Test 3, no dedicated test) |
+| Orb stopped, then a Portal request arrives | Portal wakes the orb; reconcile restarts the desired-Running service; 200 again |
+| Portal request with a wrong token | 401 |
+
 ## Known gaps (not covered)
 
 - Docker daemon restart while a task runs. Expected to follow the worker-crash path (container

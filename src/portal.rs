@@ -19,7 +19,7 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAX_HEAD: usize = 64 * 1024;
 
@@ -135,6 +135,7 @@ impl Portal {
     pub fn serve(self: Arc<Self>, bind: &str) -> Result<()> {
         let listener = TcpListener::bind(bind).with_context(|| format!("bind {bind}"))?;
         eprintln!("orbd portal listening on http://{}", listener.local_addr()?);
+        crate::util::exit_when_home_gone(&self.home);
         for conn in listener.incoming() {
             let Ok(conn) = conn else { continue };
             let me = self.clone();
@@ -148,12 +149,16 @@ impl Portal {
     }
 
     fn upstream(&self, host: &Host, r: &OrbRec, service: &str) -> Result<(String, u16)> {
-        let conn = host.orb_db(r)?;
-        let port: Option<i64> = conn
-            .query_row("SELECT port FROM services WHERE name = ?1", [service], |row| row.get(0))
-            .ok()
-            .flatten();
-        let port = port.with_context(|| format!("orb {} has no service {service}", r.name))? as u16;
+        // Dynamic (agent-registered) services live in host.db; fall back to
+        // the orb's declared services for its own orb.db services.
+        let port: u16 = match crate::orbservices::port_of(host, &r.name, service)? {
+            Some(p) => p,
+            None => {
+                let conn = host.orb_db(r)?;
+                let port: Option<i64> = conn.query_row("SELECT port FROM services WHERE name = ?1", [service], |row| row.get(0)).ok().flatten();
+                port.with_context(|| format!("orb {} has no service {service}", r.name))? as u16
+            }
+        };
         let mut cache = self.ip_cache.lock().unwrap();
         if let Some((ip, at)) = cache.get(&r.name) {
             if now_ms() - at < 5_000 {
@@ -224,7 +229,9 @@ impl Portal {
         }
 
         // --- wake on access
+        let mut woke = false;
         let rec = if rec.state == "Suspended" || rec.state == "Stopped" {
+            woke = true;
             let _g = self.wake_lock.lock().unwrap();
             let fresh = host.must(&rec.name)?;
             if fresh.state != "Running" {
@@ -251,7 +258,16 @@ impl Portal {
             }
         };
         let addr = format!("{ip}:{port}").parse()?;
-        let mut up = match TcpStream::connect_timeout(&addr, Duration::from_secs(3)) {
+        // Right after a wake, services are still being (re)started by
+        // reconcile: give them a bounded grace period instead of a 502.
+        let grace = Instant::now() + if woke { Duration::from_secs(30) } else { Duration::ZERO };
+        let connected = loop {
+            match TcpStream::connect_timeout(&addr, Duration::from_secs(3)) {
+                Err(_) if Instant::now() < grace => std::thread::sleep(Duration::from_millis(250)),
+                r => break r,
+            }
+        };
+        let mut up = match connected {
             Ok(s) => s,
             Err(e) => {
                 respond(&mut client, 502, "Bad Gateway", &[], &format!("service {} in orb {} is not accepting connections: {e}\n", route.service, rec.name));

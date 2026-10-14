@@ -34,6 +34,7 @@ pub const HOST_MIGRATIONS: &[(&str, &str)] = &[
     ("0003_validation", include_str!("../migrations/host/0003_validation.sql")),
     ("0004_runners", include_str!("../migrations/host/0004_runners.sql")),
     ("0005_threads", include_str!("../migrations/host/0005_threads.sql")),
+    ("0006_services", include_str!("../migrations/host/0006_services.sql")),
 ];
 pub const NETWORK: &str = "orbd-net";
 /// No-egress network: the host can reach orbs on it, orbs cannot reach out.
@@ -697,6 +698,7 @@ impl Host {
                 self.set(&r.name, "state", &"Running")?;
                 self.set(&r.name, "error", &rusqlite::types::Null)?;
                 self.event(&r.name, "started", &format!("epoch {epoch}"));
+                let _ = crate::orbservices::reconcile(self, &r.name);
                 Ok(())
             }
             Err(e) => {
@@ -732,6 +734,8 @@ impl Host {
             docker(&["stop", "-t", "90", cid])?;
         }
         self.clear_secrets(&r);
+        // Dynamic services die with the container; mark them stopped (desired kept).
+        self.conn.execute("UPDATE orb_services SET state = 'Stopped', updated_at = ?1 WHERE orb = ?2", params![now_ms(), name])?;
         self.set(name, "state", &"Stopped")?;
         self.event(name, "stopped", "");
         Ok(())
@@ -748,6 +752,7 @@ impl Host {
         docker(&["pause", r.container_id.as_deref().unwrap()])?;
         self.clear_secrets(&r);
         self.set(name, "state", &"Suspended")?;
+        self.conn.execute("UPDATE orb_services SET state = 'Stopped', updated_at = ?1 WHERE orb = ?2", params![now_ms(), name])?;
         self.event(name, "suspended", "");
         Ok(())
     }
@@ -766,6 +771,7 @@ impl Host {
         orb::request_wake(&conn)?;
         let epoch = self.wait_active(r, before, 60)?;
         self.set(&r.name, "state", &"Running")?;
+        let _ = crate::orbservices::reconcile(self, &r.name);
         self.event(&r.name, "woke", &format!("epoch {epoch}"));
         Ok(())
     }
@@ -787,6 +793,7 @@ impl Host {
         if dir.exists() {
             std::fs::remove_dir_all(&dir).with_context(|| format!("remove {}", dir.display()))?;
         }
+        self.conn.execute("DELETE FROM orb_services WHERE orb = ?1", [name])?;
         self.conn.execute("DELETE FROM orbs WHERE name = ?1", [name])?;
         self.event(name, "destroyed", "");
         Ok(())

@@ -166,7 +166,7 @@ function bounded(s: string): string {
   return `${s.slice(0, half)}\n... (${s.length - MAX_STREAM} bytes elided) ...\n${s.slice(-half)}`;
 }
 
-async function executeCommand(root: string, args: any, timeoutSecs: number): Promise<ToolResult> {
+async function executeCommand(root: string, args: any, timeoutSecs: number, execEnv?: Record<string, string>): Promise<ToolResult> {
   const command = args?.command;
   if (typeof command !== "string" || command.trim() === "") throw new ToolError("command must be a non-empty string");
   const limit = Math.max(1, Math.min(Number(args?.timeout_secs ?? timeoutSecs) || timeoutSecs, timeoutSecs));
@@ -177,7 +177,8 @@ async function executeCommand(root: string, args: any, timeoutSecs: number): Pro
     cwd: realpathSync(root),
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
-    env: { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", HOME: process.env.HOME ?? "/tmp", LANG: "C.UTF-8", CI: "1", TERM: "dumb", NO_COLOR: "1" },
+    // execEnv (e.g. a scoped egress proxy) is injected by the host, never by the model.
+    env: { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", HOME: process.env.HOME ?? "/tmp", LANG: "C.UTF-8", CI: "1", TERM: "dumb", NO_COLOR: "1", ...(execEnv ?? {}) },
   });
   let out = "";
   let err = "";
@@ -319,7 +320,7 @@ export async function runAgentTool(spec: any, staging: string): Promise<ToolResu
           case "list_files": return listFiles(root, spec.args);
           case "read_file": return readFile(root, spec.args);
           case "edit_file": return editFile(root, spec.args, staging);
-          case "execute_command": return await executeCommand(root, spec.args, timeout);
+          case "execute_command": return await executeCommand(root, spec.args, timeout, spec.exec_env);
           default: return { is_error: true, output: `tool not found: ${spec.name}` };
         }
       default:

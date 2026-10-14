@@ -692,6 +692,10 @@ pub fn runnerd(home: &Path, bind: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn is_private_ip(ip: &std::net::IpAddr) -> bool {
+    is_private(ip)
+}
+
 fn is_private(ip: &std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(v) => v.is_private() || v.octets()[0] == 100 && (64..128).contains(&v.octets()[1]), // RFC1918 + CGNAT (Tailscale)

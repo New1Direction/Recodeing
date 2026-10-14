@@ -61,3 +61,17 @@ pub fn boot_id() -> String {
     let path = std::env::var("ORBD_BOOT_ID_FILE").unwrap_or_else(|_| "/proc/sys/kernel/random/boot_id".into());
     std::fs::read_to_string(path).map(|s| s.trim().to_string()).unwrap_or_else(|_| "unknown".into())
 }
+
+/// Long-lived host daemons (portal, egress proxy) exit once their home's
+/// host.db is gone, so a deleted home (e.g. a killed test run) cannot leave
+/// a stale daemon holding a well-known port with an orphaned database.
+pub fn exit_when_home_gone(home: &Path) {
+    let db = home.join("host.db");
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        if !db.exists() {
+            eprintln!("orbd: {} is gone; exiting", db.display());
+            std::process::exit(0);
+        }
+    });
+}

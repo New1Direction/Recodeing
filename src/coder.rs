@@ -85,6 +85,8 @@ pub struct RunSpec {
     pub root_goal_id: Option<String>,
     /// "restricted" (no outbound network for the orb during the run) or "full".
     pub network: String,
+    /// Host suffixes the orb may reach through the auditing egress proxy.
+    pub allow_egress: Vec<String>,
     pub max_runner_jobs: i64,
     /// Runner check required before completion, e.g. {"operation":"swift_test","runner":"m4"}.
     pub verify_runner: Option<Value>,
@@ -274,6 +276,10 @@ pub fn create_run(h: &Host, s: &RunSpec) -> Result<String> {
     if s.network == "restricted" {
         crate::host::set_orb_egress(&h.must(&s.orb)?, false)?;
         emit(&h.conn, &id, &root, "network_restricted", json!({ "orb": s.orb, "egress": false }))?;
+    }
+    if !s.allow_egress.is_empty() {
+        let gid = crate::egress::grant(h, &s.orb, Some(&id), &s.allow_egress, Some("agent run"), "operator", s.deadline_secs + 600)?;
+        emit(&h.conn, &id, &root, "egress_granted", json!({ "orb": s.orb, "allow": s.allow_egress, "grant": gid, "via": "auditing proxy" }))?;
     }
     Ok(id)
 }
@@ -723,6 +729,8 @@ pub fn classify(run: &Run, name: &str, args_s: &str, client_problem: Option<&str
         "read_thread" => req(&["thread_id"]),
         "find_related_changes" => req(&["target"]),
         "get_decision_history" => (s("query").is_none() && s("thread_id").is_none()).then(|| "need query or thread_id".to_string()),
+        "service_status" => None,
+        "register_service" => req(&["name", "command"]).or_else(|| args.get("port").and_then(|v| v.as_u64()).is_none().then(|| "port (number) required".to_string())),
         "delegate_job" => req(&["operation"]).or_else(|| {
             let op = s("operation").unwrap_or("");
             let a = args.get("args").cloned().unwrap_or(json!({}));
@@ -736,7 +744,7 @@ pub fn classify(run: &Run, name: &str, args_s: &str, client_problem: Option<&str
     }
     let class = match name {
         "list_files" | "read_file" => "read",
-        "list_runners" | "search_threads" | "read_thread" | "find_related_changes" | "get_decision_history" => "host",
+        "list_runners" | "search_threads" | "read_thread" | "find_related_changes" | "get_decision_history" | "service_status" | "register_service" => "host",
         "delegate_job" => "delegate",
         "edit_file" => "mutate",
         _ => {
@@ -854,11 +862,17 @@ impl ToolCtx<'_> {
     }
 
     fn payload(&self, row: &ToolRow) -> Value {
-        json!({ "agent_tool": {
+        let mut p = json!({ "agent_tool": {
             "op": "tool", "name": row.name, "args": serde_json::from_str::<Value>(&row.args).unwrap_or(json!({})),
             "root": PROJECT_ROOT, "timeout_secs": self.run.tool_timeout_secs,
             "run": self.run.id, "root_goal_id": self.run.root_goal_id, "call_id": row.call_id,
-        }})
+        }});
+        if row.name == "execute_command" {
+            if let Ok(Some(env)) = self.host().and_then(|h| crate::egress::proxy_env(&h, &self.run.orb)) {
+                p["agent_tool"]["exec_env"] = json!(env);
+            }
+        }
+        p
     }
 
     /// Submit (idempotently) and return the orb task id.
@@ -1159,6 +1173,32 @@ impl ToolCtx<'_> {
                 }
             }
             "find_related_changes" => threads::find_related_changes(c, s("target"), lim(20)),
+            "service_status" => {
+                let h = Host::open(&self.ctx.home)?;
+                Ok(json!(crate::orbservices::all(&h, &self.run.orb)?))
+            }
+            "register_service" => {
+                let h = Host::open(&self.ctx.home)?;
+                let env: std::collections::BTreeMap<String, String> = args.get("env").and_then(|v| v.as_object()).map(|o| o.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect()).unwrap_or_default();
+                let spec = crate::orbservices::Spec {
+                    command: s("command").to_string(),
+                    cwd: args.get("cwd").and_then(|v| v.as_str()).unwrap_or(".").to_string(),
+                    port: args.get("port").and_then(|v| v.as_u64()).context("port required")? as u16,
+                    health: args.get("health").and_then(|v| v.as_str()).map(str::to_string),
+                    env,
+                    restart: args.get("restart").and_then(|v| v.as_str()).unwrap_or("on-failure").to_string(),
+                };
+                crate::orbservices::register(&h, &self.run.orb, s("name"), &spec, &format!("agent:{}", self.run.id), Some(&self.run.id))?;
+                crate::orbservices::start(&h, &self.run.orb, s("name"))?;
+                let healthy = crate::orbservices::wait_healthy(&h, &self.run.orb, s("name"), 60)?;
+                let base = std::env::var("ORBD_PORTAL_BASE").unwrap_or_else(|_| "http://localhost:7600".into());
+                let (host_url, path_url) = crate::portal::portal_urls(&h.must(&self.run.orb)?, s("name"), &base).unwrap_or_default();
+                self.tx(|c| self.emit(c, "service_registered", json!({ "orb": self.run.orb, "name": s("name"), "port": spec.port, "healthy": healthy, "portal": path_url })))?;
+                Ok(json!({ "name": s("name"), "port": spec.port, "healthy": healthy,
+                    "note": if healthy { "service is healthy and reachable through the portal" } else { "service did not become healthy within 60s; check logs and the command/port" },
+                    "portal_url_host_style": host_url, "portal_url_path_style": path_url,
+                    "logs_tail": crate::orbservices::logs(&h, &self.run.orb, s("name"), 1500).unwrap_or_default() }))
+            }
             "get_decision_history" => {
                 let t = args.get("thread_id").and_then(|v| v.as_str());
                 Ok(json!({ "decisions": threads::get_decision_history(c, s("query"), t)? }))

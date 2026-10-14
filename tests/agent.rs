@@ -1032,3 +1032,129 @@ fn historical_reasoning_cites_real_evidence_and_refuses_to_fabrication() {
     env.kill_agentd();
     kill_loops(&env);
 }
+
+// ---------------------------------------------------------------------------
+// Spike 002C.2 acceptance: malleable orb — install a dep (scoped egress),
+// build an app, run a service, preview it through an authenticated portal,
+// and prove the base snapshot is not contaminated.
+
+const APP_TS: &str = r#"import ms from "ms";
+const port = Number(process.env.PORT);
+Bun.serve({ port, hostname: "0.0.0.0", fetch(req) {
+  const u = new URL(req.url);
+  if (u.pathname === "/healthz") return new Response("ok");
+  return new Response(`<!doctype html><title>Dashboard</title><h1>Spending dashboard</h1><p>window: ${ms(86400000)}</p>`, { headers: { "content-type": "text/html" } });
+}});
+"#;
+
+fn portal_get(port: u16, host: &str, path: &str, token: &str) -> (u16, String) {
+    use std::io::{Read, Write};
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n");
+    s.write_all(req.as_bytes()).unwrap();
+    let mut out = String::new();
+    let _ = s.read_to_string(&mut out);
+    let code = out.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+    (code, out)
+}
+
+#[test]
+fn malleable_orb_installs_builds_serves_and_previews_without_contaminating_base() {
+    let _g = serial();
+    const PORT: u16 = 4310;
+    let script: Script = Arc::new(|turn, req| {
+        let out = last_tool_output(req);
+        let call = |n: &str, a: Value| json!({ "role": "assistant", "content": null, "tool_calls": [tool_call(turn, 0, n, a)] });
+        match turn {
+            0 => call("execute_command", json!({ "command": "set -o pipefail; bun add ms@2.1.3 2>&1 | tail -5", "timeout_secs": 120 })),
+            1 => {
+                assert!(out.contains("exit_code: 0"), "bun add should succeed via the egress proxy: {out}");
+                // While the run is restricted, a non-allowlisted host must be unreachable.
+                call("execute_command", json!({ "command": "curl -s -o /dev/null -w 'code=%{http_code}' --max-time 8 https://example.com; echo \" exit=$?\"" }))
+            }
+            2 => {
+                assert!(!out.contains("code=200"), "non-allowlisted egress must be blocked during the run: {out}");
+                call("edit_file", json!({ "path": "app.ts", "old_str": "", "new_str": APP_TS }))
+            }
+            3 => call("register_service", json!({ "name": "dash", "command": "bun run app.ts", "port": PORT, "health": "/healthz" })),
+            4 => {
+                assert!(out.contains("\"healthy\": true"), "service must be healthy: {out}");
+                json!({ "role": "assistant", "content": "Installed ms, wrote app.ts, and registered the dash service; preview is live." })
+            }
+            _ => json!({ "role": "assistant", "content": "done" }),
+        }
+    });
+    let (mport, _served) = start_model(script);
+    let mut env = Env::new(mport);
+    let orb = env.create_orb("mally");
+
+    let mut egress = KillOnDrop(env.cmd(&["egress", "serve"]).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap());
+    let portal_port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut portal = KillOnDrop(env.cmd(&["serve", "--bind", &format!("127.0.0.1:{portal_port}")]).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap());
+    std::thread::sleep(Duration::from_millis(800));
+    for (what, d) in [("egress proxy", &mut egress), ("portal", &mut portal)] {
+        if let Some(st) = d.0.try_wait().unwrap() {
+            let mut err = String::new();
+            let _ = std::io::Read::read_to_string(d.0.stderr.as_mut().unwrap(), &mut err);
+            panic!("{what} exited ({st}): {err}");
+        }
+    }
+
+    env.start_agentd(&[]);
+    let run = env.ok(&["agent", "start", &orb, "--model", "scripted/mally", "--verify", "test -f app.ts",
+        "--goal", "Build a small spending dashboard web app (install 'ms', write app.ts, run it as a service), and give me a preview URL.",
+        "--allow-egress", "registry.npmjs.org", "--max-turns", "12", "--deadline-secs", "600"]).trim().to_string();
+    let s = env.wait_state(&run, &["Completed", "Failed", "Paused"], 240);
+    assert_eq!(s["state"], "Completed", "{s}\n{}", env.diag(&run));
+
+    assert_eq!(env.exec(&orb, "test -d node_modules/ms && echo yes || echo no").trim(), "yes", "ms not installed in the orb");
+    assert!(!std::path::Path::new("node_modules/ms").exists(), "dependency leaked onto the control host");
+
+    let log: Value = serde_json::from_str(&env.ok(&["egress", "log", "--orb-name", &orb])).unwrap();
+    assert!(log.as_array().unwrap().iter().any(|e| e["decision"] == "allow" && e["host"].as_str().unwrap().ends_with("npmjs.org")), "egress audit missing npm allow: {log}");
+    let log2: Value = serde_json::from_str(&env.ok(&["egress", "log", "--orb-name", &orb])).unwrap();
+    assert!(log2.as_array().unwrap().iter().any(|e| e["decision"] == "deny" && e["host"] == "example.com"), "deny not audited: {log2}");
+
+    let token = env.ok(&["portal-url", &orb, "dash"]).lines().next().unwrap().split("orb_token=").nth(1).unwrap().trim().to_string();
+    let host = format!("dash--{orb}.localhost");
+    assert_eq!(portal_get(portal_port, &host, "/", "wrong-token").0, 401);
+    let (code, body) = portal_get(portal_port, &host, "/", &token);
+    assert_eq!(code, 200, "{body}");
+    assert!(body.contains("Spending dashboard"), "portal did not serve the app: {body}");
+    assert!(env.ok(&["portal-open", "--orb-name", &orb, "dash"]).contains("dash--"));
+
+    // The service survives an orb stop: a portal request wakes the orb and
+    // reconcile restarts the desired-Running service.
+    env.ok(&["stop", &orb]);
+    let list: Value = serde_json::from_str(&env.ok(&["list", "--json"])).unwrap();
+    assert!(list.to_string().contains("Stopped"), "orb not stopped: {list}");
+    let (code, body2) = portal_get(portal_port, &host, "/", &token);
+    assert_eq!(code, 200, "service not restarted after wake: {body2}");
+    assert!(body2.contains("Spending dashboard"));
+
+    let orb2 = env.create_orb("mally");
+    assert_eq!(env.exec(&orb2, "test -d node_modules/ms && echo yes || echo no").trim(), "no", "task-specific install leaked into the base snapshot");
+    assert_eq!(env.exec(&orb2, "test -f app.ts && echo yes || echo no").trim(), "no");
+    assert!(!env.ok(&["service", "list", "--orb-name", &orb2]).contains("dash"), "service leaked to the new orb");
+
+    let out_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/malleable-evidence");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    std::fs::write(out_dir.join("preview.html"), &body).unwrap();
+    std::fs::write(out_dir.join("egress-log.json"), serde_json::to_string_pretty(&log2).unwrap()).unwrap();
+    std::fs::write(out_dir.join("trace.txt"), env.ok(&["agent", "watch", &run])).unwrap();
+    matrix("malleable orb: agent installed ms via scoped egress (npm allowed, example.com denied+audited), wrote app.ts, registered the dash service (healthy), served it through the authenticated portal (200, token-gated); a second orb from the same snapshot had no ms/app.ts/service | PASS");
+
+    env.kill_agentd();
+    kill_loops(&env);
+}
+
+/// Child process killed when the test ends, pass or panic.
+struct KillOnDrop(Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}

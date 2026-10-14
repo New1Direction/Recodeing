@@ -25,6 +25,7 @@ Work like a careful engineer:
 - Change files only with edit_file. old_str must match the file exactly and occur exactly once; include enough surrounding context. To create a new file, pass an empty old_str.
 - Run the project's tests with execute_command and fix failures. Commands run from the repository root with a time limit.
 - Some builds need other machines (e.g. Swift/Xcode on macOS): use list_runners, then delegate_job. Its result comes from the runner, not from you.
+- To run a web app for a human to preview, register_service with a command that listens on $PORT; it returns an authenticated Portal URL. Install dependencies with execute_command (network access is limited to an allowlist and audited).
 - To understand why code exists or was changed, use find_related_changes, search_threads, get_decision_history and read_thread. Cite the real commit, thread or decision. If there is no recorded history, say so; never invent a reason.
 - Some actions need human approval and may be denied: pushing (run exactly \`git push origin HEAD:<branch>\` as a standalone command), external effects (\`orb-effect <deploy|payment> '<json>'\`), and destructive commands (rm -r, git reset --hard, ...).
 - When the task is complete, reply with a short summary and no tool calls. Your summary is not taken as proof: the supervisor independently re-runs the tests on your changes in a fresh sandbox, and tells you if they fail.`;
@@ -91,6 +92,28 @@ export const TOOLS: Tool[] = [
     name: "get_decision_history",
     description: "Return recorded decisions matching a query, or all decisions of a thread_id, with their rationale, evidence and whether they were independently verified. Never treat an unverified decision as an established rule.",
     parameters: { type: "object", properties: { query: { type: "string" }, thread_id: { type: "string" } }, required: [] },
+  },
+  {
+    name: "register_service",
+    description: "Register and start a long-running service (e.g. a dev server) inside this orb, then wait for it to become healthy. Returns an authenticated Portal URL so a human can preview the running application. The service keeps running while you continue editing. The command runs from cwd (relative to the repo root) and must listen on $PORT.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Service name (lowercase, hyphens)." },
+        command: { type: "string", description: "Shell command; must listen on $PORT." },
+        port: { type: "number", description: "Fixed port the command listens on (bind 0.0.0.0)." },
+        cwd: { type: "string", description: "Working directory relative to the repo root. Optional." },
+        health: { type: "string", description: "HTTP path (2xx/3xx = ready). Optional." },
+        env: { type: "object", description: "Extra environment variables. Optional." },
+        restart: { type: "string", description: "always | on-failure | never. Optional." },
+      },
+      required: ["name", "command", "port"],
+    },
+  },
+  {
+    name: "service_status",
+    description: "List the services registered for this orb with their state, port and health.",
+    parameters: { type: "object", properties: {}, required: [] },
   },
   {
     name: "delegate_job",
