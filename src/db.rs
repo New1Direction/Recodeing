@@ -8,6 +8,7 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
     ("0003_services", include_str!("../migrations/0003_services.sql")),
     ("0004_snapshots", include_str!("../migrations/0004_snapshots.sql")),
     ("0005_platform", include_str!("../migrations/0005_platform.sql")),
+    ("0006_agent_tasks", include_str!("../migrations/0006_agent_tasks.sql")),
 ];
 
 pub fn open(path: &Path) -> Result<Connection> {

@@ -118,6 +118,19 @@ pub fn submit(conn: &Connection, payload: &str, timeout_ms: i64) -> Result<i64> 
     Ok(conn.last_insert_rowid())
 }
 
+/// Idempotent submit: the same `client_key` always yields the same task, so a
+/// caller that crashes between "submit" and "record the id" cannot duplicate work.
+pub fn submit_keyed(conn: &Connection, client_key: &str, payload: &str, timeout_ms: i64) -> Result<i64> {
+    serde_json::from_str::<serde_json::Value>(payload)?;
+    let now = now_ms();
+    conn.execute(
+        "INSERT INTO tasks (payload, timeout_ms, state, client_key, created_at, updated_at)
+         VALUES (?1, ?2, 'Pending', ?3, ?4, ?4) ON CONFLICT (client_key) WHERE client_key IS NOT NULL DO NOTHING",
+        params![payload, timeout_ms, client_key, now],
+    )?;
+    Ok(conn.query_row("SELECT id FROM tasks WHERE client_key = ?1", [client_key], |r| r.get(0))?)
+}
+
 #[derive(Clone, Debug)]
 pub struct Claim {
     pub task_id: i64,

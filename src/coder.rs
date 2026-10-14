@@ -1,0 +1,1955 @@
+//! Autonomous coding agent: the Rust supervisor (`orbd host agentd`).
+//!
+//! Responsibilities split:
+//! * `agent/loop.ts` (Bun, on the host, no credentials) owns the reasoning
+//!   loop: prompt, tool schemas, parsing and validating tool calls.
+//! * This module is the authority. It journals every model request and
+//!   response, every tool intent and result, usage and cost; enforces budgets,
+//!   permissions and approvals; is the only holder of the model API key (the
+//!   gateway); executes irreversible effects exactly once; and decides
+//!   completion by independent verification, never by the agent's message.
+//! * Tools execute inside the orb sandbox as fenced orb tasks (Spike 001
+//!   machinery), so a dead supervisor does not stop or duplicate them.
+//!
+//! Everything lives in host.db, which the sandbox cannot write.
+use crate::crash;
+use crate::host::{Host, OrbRec, HOST_MIGRATIONS};
+use crate::procs;
+use crate::spool::ArtifactRef;
+use crate::util::{atomic_write, nonce, now_ms, sha256_file, sha256_hex};
+use crate::{db, tasks};
+use anyhow::{anyhow, bail, Context, Result};
+use regex::Regex;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+pub const LOOP_TS: &str = include_str!("../agent/loop.ts");
+const PROJECT_ROOT: &str = "/workspace/project";
+const LONG_POLL_MS: i64 = 15_000;
+
+pub fn hconn(home: &Path) -> Result<Connection> {
+    db::open_with(&home.join("host.db"), HOST_MIGRATIONS)
+}
+
+pub fn run_dir(home: &Path, run: &str) -> PathBuf {
+    home.join("agent").join(run)
+}
+
+fn excerpt(s: &str, n: usize) -> String {
+    if s.len() <= n {
+        return s.to_string();
+    }
+    let mut end = n;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}… ({} more bytes)", &s[..end], s.len() - end)
+}
+
+pub fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+// ---------------------------------------------------------------------------
+// Runs
+
+#[derive(Debug, Clone)]
+pub struct RunSpec {
+    pub orb: String,
+    pub goal: String,
+    pub model: String,
+    pub verify_command: String,
+    pub protect: Vec<String>,
+    pub require: Vec<String>,
+    pub permissions: String,
+    pub push_remote: Option<String>,
+    pub push_prefix: String,
+    pub max_turns: i64,
+    pub max_tool_calls: i64,
+    pub max_tokens: i64,
+    pub max_usd: f64,
+    pub max_verifications: i64,
+    pub deadline_secs: i64,
+    pub tool_timeout_secs: i64,
+    pub root_goal_id: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Run {
+    pub id: String,
+    pub root_goal_id: String,
+    pub orb: String,
+    pub goal: String,
+    pub model: String,
+    pub state: String,
+    pub state_reason: Option<String>,
+    pub permissions: String,
+    pub base_commit: String,
+    pub verify_command: String,
+    pub protect: Vec<String>,
+    pub require: Vec<String>,
+    pub push_remote: Option<String>,
+    pub push_prefix: String,
+    pub max_turns: i64,
+    pub max_tool_calls: i64,
+    pub max_tokens: i64,
+    pub max_usd: f64,
+    pub max_verifications: i64,
+    pub deadline_at: i64,
+    pub tool_timeout_secs: i64,
+    pub turns: i64,
+    pub tool_calls: i64,
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+    pub cost_usd: f64,
+    pub lost_model_calls: i64,
+    pub verifications: i64,
+    pub pause_requested: bool,
+    pub cancel_requested: bool,
+    pub receipt_path: Option<String>,
+}
+
+pub const PERMISSIONS: &[&str] = &["read-only", "standard", "autonomous"];
+
+pub fn load(conn: &Connection, id: &str) -> Result<Run> {
+    conn.query_row("SELECT * FROM agent_runs WHERE id = ?1", [id], |r| {
+        let arr = |s: String| serde_json::from_str::<Vec<String>>(&s).unwrap_or_default();
+        Ok(Run {
+            id: r.get("id")?,
+            root_goal_id: r.get("root_goal_id")?,
+            orb: r.get("orb")?,
+            goal: r.get("goal")?,
+            model: r.get("model")?,
+            state: r.get("state")?,
+            state_reason: r.get("state_reason")?,
+            permissions: r.get("permissions")?,
+            base_commit: r.get("base_commit")?,
+            verify_command: r.get("verify_command")?,
+            protect: arr(r.get("protect_paths")?),
+            require: arr(r.get("require_paths")?),
+            push_remote: r.get("push_remote")?,
+            push_prefix: r.get("push_prefix")?,
+            max_turns: r.get("max_turns")?,
+            max_tool_calls: r.get("max_tool_calls")?,
+            max_tokens: r.get("max_tokens")?,
+            max_usd: r.get("max_usd")?,
+            max_verifications: r.get("max_verifications")?,
+            deadline_at: r.get("deadline_at")?,
+            tool_timeout_secs: r.get("tool_timeout_secs")?,
+            turns: r.get("turns")?,
+            tool_calls: r.get("tool_calls")?,
+            prompt_tokens: r.get("prompt_tokens")?,
+            completion_tokens: r.get("completion_tokens")?,
+            cost_usd: r.get("cost_usd")?,
+            lost_model_calls: r.get("lost_model_calls")?,
+            verifications: r.get("verifications")?,
+            pause_requested: r.get::<_, i64>("pause_requested")? != 0,
+            cancel_requested: r.get::<_, i64>("cancel_requested")? != 0,
+            receipt_path: r.get("receipt_path")?,
+        })
+    })
+    .optional()?
+    .with_context(|| format!("no agent run {id}"))
+}
+
+pub fn emit(conn: &Connection, run: &str, root: &str, ty: &str, data: Value) -> Result<i64> {
+    let seq: i64 = conn.query_row(
+        "SELECT coalesce(max(seq), 0) + 1 FROM agent_events WHERE run_id = ?1",
+        [run],
+        |r| r.get(0),
+    )?;
+    conn.execute(
+        "INSERT INTO agent_events (run_id, seq, root_goal_id, at, type, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![run, seq, root, now_ms(), ty, data.to_string()],
+    )?;
+    Ok(seq)
+}
+
+fn append_msg(conn: &Connection, run: &str, role: &str, content: Option<&str>, tool_calls: Option<&Value>, tool_call_id: Option<&str>) -> Result<i64> {
+    let seq: i64 = conn.query_row("SELECT coalesce(max(seq), 0) + 1 FROM agent_messages WHERE run_id = ?1", [run], |r| r.get(0))?;
+    conn.execute(
+        "INSERT INTO agent_messages (run_id, seq, role, content, tool_calls, tool_call_id, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![run, seq, role, content, tool_calls.map(|v| v.to_string()), tool_call_id, now_ms()],
+    )?;
+    Ok(seq)
+}
+
+/// The conversation in OpenAI chat format (the session state).
+pub fn history(conn: &Connection, run: &str) -> Result<Vec<Value>> {
+    let mut st = conn.prepare("SELECT role, content, tool_calls, tool_call_id FROM agent_messages WHERE run_id = ?1 ORDER BY seq")?;
+    let rows = st.query_map([run], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?))
+    })?;
+    let mut out = vec![];
+    for row in rows {
+        let (role, content, tcs, tcid) = row?;
+        let mut m = json!({ "role": role, "content": content });
+        if let Some(t) = tcs {
+            m["tool_calls"] = serde_json::from_str(&t)?;
+        }
+        if let Some(id) = tcid {
+            m["tool_call_id"] = json!(id);
+        }
+        out.push(m);
+    }
+    Ok(out)
+}
+
+fn assistant_turns(conn: &Connection, run: &str) -> Result<i64> {
+    Ok(conn.query_row("SELECT count(*) FROM agent_messages WHERE run_id = ?1 AND role = 'assistant'", [run], |r| r.get(0))?)
+}
+
+pub fn create_run(h: &Host, s: &RunSpec) -> Result<String> {
+    if !PERMISSIONS.contains(&s.permissions.as_str()) {
+        bail!("permissions must be one of {PERMISSIONS:?}");
+    }
+    if s.goal.trim().is_empty() || s.verify_command.trim().is_empty() {
+        bail!("a goal and a verification command are required");
+    }
+    let rec = h.must(&s.orb)?;
+    if rec.state != "Running" {
+        h.start(&s.orb)?;
+    }
+    let base = rec.repo_commit.clone().filter(|c| !c.is_empty()).context("orb has no recorded source commit")?;
+    let id = format!("run-{}", &nonce()[..10]);
+    let root = s.root_goal_id.clone().unwrap_or_else(|| format!("goal-{}", &nonce()[..10]));
+    let now = now_ms();
+    let tx = h.conn.unchecked_transaction()?;
+    tx.execute(
+        "INSERT INTO agent_runs (id, root_goal_id, orb, goal, model, state, permissions, base_commit, verify_command,
+           protect_paths, require_paths, push_remote, push_prefix, max_turns, max_tool_calls, max_tokens, max_usd,
+           max_verifications, deadline_at, tool_timeout_secs, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'Running', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?20)",
+        params![id, root, s.orb, s.goal, s.model, s.permissions, base, s.verify_command,
+                serde_json::to_string(&s.protect)?, serde_json::to_string(&s.require)?, s.push_remote, s.push_prefix,
+                s.max_turns, s.max_tool_calls, s.max_tokens, s.max_usd, s.max_verifications,
+                now + s.deadline_secs * 1000, s.tool_timeout_secs, now],
+    )?;
+    append_msg(&tx, &id, "user", Some(&s.goal), None, None)?;
+    emit(&tx, &id, &root, "run_started", json!({
+        "orb": s.orb, "goal": s.goal, "model": s.model, "base_commit": base, "permissions": s.permissions,
+        "verify_command": s.verify_command,
+        "budgets": { "max_turns": s.max_turns, "max_tool_calls": s.max_tool_calls, "max_tokens": s.max_tokens,
+                     "max_usd": s.max_usd, "deadline_secs": s.deadline_secs },
+    }))?;
+    tx.commit()?;
+    std::fs::create_dir_all(run_dir(&h.home, &id))?;
+    Ok(id)
+}
+
+// ---------------------------------------------------------------------------
+// Lease (fencing for the agent supervisor itself)
+
+pub struct Lease {
+    _lock: File,
+    pub epoch: i64,
+}
+
+fn acquire_lease(home: &Path, conn: &Connection) -> Result<Lease> {
+    let Some(lock) = procs::try_flock(&home.join("agentd.lock"))? else {
+        bail!("another agentd is running for {}", home.display());
+    };
+    let epoch = conn.query_row(
+        "UPDATE agent_lease SET epoch = epoch + 1, owner_pid = ?1, heartbeat_at = ?2 WHERE id = 1 RETURNING epoch",
+        params![std::process::id(), now_ms()],
+        |r| r.get(0),
+    )?;
+    Ok(Lease { _lock: lock, epoch })
+}
+
+fn check_lease(conn: &Connection, epoch: i64) -> Result<()> {
+    let cur: i64 = conn.query_row("SELECT epoch FROM agent_lease WHERE id = 1", [], |r| r.get(0))?;
+    if cur != epoch {
+        return Err(tasks::FencedError(format!("agentd epoch {epoch} superseded by {cur}")).into());
+    }
+    Ok(())
+}
+
+pub struct Ctx {
+    pub home: PathBuf,
+    pub epoch: i64,
+    verifying: Mutex<HashSet<String>>,
+}
+
+fn set_state(conn: &Connection, epoch: i64, run: &Run, state: &str, reason: Option<&str>) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    check_lease(&tx, epoch)?;
+    let terminal = matches!(state, "Completed" | "Failed" | "Cancelled");
+    tx.execute(
+        "UPDATE agent_runs SET state = ?1, state_reason = ?2, updated_at = ?3,
+           finished_at = CASE WHEN ?4 THEN ?3 ELSE finished_at END WHERE id = ?5",
+        params![state, reason, now_ms(), terminal, run.id],
+    )?;
+    emit(&tx, &run.id, &run.root_goal_id, &format!("run_{}", state.to_lowercase()), json!({ "reason": reason }))?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn budget_block(run: &Run) -> Option<String> {
+    let tokens = run.prompt_tokens + run.completion_tokens;
+    if run.turns >= run.max_turns {
+        return Some(format!("max model turns ({}) reached", run.max_turns));
+    }
+    if tokens >= run.max_tokens {
+        return Some(format!("max tokens ({}) reached ({tokens} used)", run.max_tokens));
+    }
+    if run.cost_usd >= run.max_usd {
+        return Some(format!("max spend ${:.4} reached (${:.4} used)", run.max_usd, run.cost_usd));
+    }
+    if now_ms() > run.deadline_at {
+        return Some("wall-clock deadline passed".into());
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------
+// Model gateway: the only place the API key exists.
+
+pub mod gateway {
+    use super::*;
+
+    pub fn base_url() -> String {
+        std::env::var("ORBD_MODEL_BASE_URL").unwrap_or_else(|_| "https://openrouter.ai/api/v1".into())
+    }
+
+    fn api_key(home: &Path) -> Option<String> {
+        if let Ok(k) = std::env::var("OPENROUTER_API_KEY") {
+            if !k.is_empty() {
+                return Some(k);
+            }
+        }
+        Host::open(home).ok()?.secrets().into_iter().find(|(k, _)| k == "ORB_SECRET_OPENROUTER_API_KEY").map(|(_, v)| v)
+    }
+
+    pub fn call(home: &Path, body: &Value) -> Result<Value> {
+        let base = base_url();
+        let key = api_key(home);
+        if key.is_none() && base.contains("openrouter.ai") {
+            bail!("no OpenRouter API key configured (orbd host secret set OPENROUTER_API_KEY)");
+        }
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(300)))
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let mut req = agent
+            .post(format!("{}/chat/completions", base.trim_end_matches('/')))
+            .header("X-Title", "orbd")
+            .header("HTTP-Referer", "https://github.com/orbd");
+        if let Some(k) = key {
+            req = req.header("Authorization", format!("Bearer {k}"));
+        }
+        let mut resp = req.send_json(body).map_err(|e| anyhow!("model request failed: {e}"))?;
+        let status = resp.status().as_u16();
+        let text = resp.body_mut().read_to_string().map_err(|e| anyhow!("reading model response: {e}"))?;
+        if status != 200 {
+            bail!("model upstream HTTP {status}: {}", excerpt(&text, 500));
+        }
+        let v: Value = serde_json::from_str(&text).with_context(|| format!("model response is not JSON: {}", excerpt(&text, 200)))?;
+        if let Some(err) = v.get("error") {
+            bail!("model upstream error: {err}");
+        }
+        if v["choices"][0]["message"].is_null() {
+            bail!("model response has no message: {}", excerpt(&text, 300));
+        }
+        Ok(v)
+    }
+
+    /// Cost from OpenRouter's `usage.cost`, else optional per-Mtok prices.
+    pub fn cost(usage: &Value) -> f64 {
+        if let Some(c) = usage["cost"].as_f64() {
+            return c;
+        }
+        let p_in: f64 = std::env::var("ORBD_PRICE_IN_PER_MTOK").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+        let p_out: f64 = std::env::var("ORBD_PRICE_OUT_PER_MTOK").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+        usage["prompt_tokens"].as_f64().unwrap_or(0.0) * p_in / 1e6 + usage["completion_tokens"].as_f64().unwrap_or(0.0) * p_out / 1e6
+    }
+}
+
+fn completed_response(conn: &Connection, run: &str, turn: i64) -> Result<Option<Value>> {
+    let r: Option<String> = conn
+        .query_row(
+            "SELECT response FROM model_calls WHERE run_id = ?1 AND turn = ?2 AND state = 'Completed'",
+            params![run, turn],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(r.map(|s| serde_json::from_str(&s)).transpose()?)
+}
+
+fn h_model(ctx: &Ctx, b: &Value) -> Result<Value> {
+    let conn = hconn(&ctx.home)?;
+    let run_id = b["run"].as_str().context("run")?;
+    let turn = b["turn"].as_i64().context("turn")?;
+    let run = load(&conn, run_id)?;
+    if let Some(resp) = completed_response(&conn, run_id, turn)? {
+        return Ok(json!({ "response": resp, "replayed": true }));
+    }
+    if run.state != "Running" {
+        return Ok(json!({ "stop": run.state }));
+    }
+    let expected = assistant_turns(&conn, run_id)?;
+    if turn != expected {
+        return Ok(json!({ "error": format!("turn {turn} is not the next turn ({expected})") }));
+    }
+    if let Some(why) = budget_block(&run) {
+        set_state(&conn, ctx.epoch, &run, "Failed", Some(&format!("budget exceeded: {why}")))?;
+        return Ok(json!({ "stop": "Failed", "reason": why }));
+    }
+    let failures: i64 = conn.query_row(
+        "SELECT count(*) FROM model_calls WHERE run_id = ?1 AND turn = ?2 AND state = 'Failed'",
+        params![run_id, turn],
+        |r| r.get(0),
+    )?;
+    if failures >= 3 {
+        set_state(&conn, ctx.epoch, &run, "Failed", Some("model upstream failed 3 times for one turn"))?;
+        return Ok(json!({ "stop": "Failed" }));
+    }
+    let req = &b["request"];
+    let sent: Vec<Value> = req["messages"].as_array().cloned().unwrap_or_default().into_iter().filter(|m| m["role"] != "system").collect();
+    if sent != history(&conn, run_id)? {
+        return Ok(json!({ "error": "request history does not match the journal" }));
+    }
+    let used = run.prompt_tokens + run.completion_tokens;
+    let max_out = req["max_tokens"].as_i64().unwrap_or(4096).min(run.max_tokens - used).max(1);
+    let body = json!({
+        "model": run.model,
+        "messages": req["messages"],
+        "tools": req["tools"],
+        "tool_choice": req.get("tool_choice").cloned().unwrap_or(json!("auto")),
+        "max_tokens": max_out,
+        "usage": { "include": true },
+    });
+    let body_s = body.to_string();
+    let attempt: i64 = conn.query_row(
+        "SELECT coalesce(max(attempt), 0) + 1 FROM model_calls WHERE run_id = ?1 AND turn = ?2",
+        params![run_id, turn],
+        |r| r.get(0),
+    )?;
+    {
+        let tx = conn.unchecked_transaction()?;
+        check_lease(&tx, ctx.epoch)?;
+        tx.execute(
+            "INSERT INTO model_calls (run_id, turn, attempt, state, request, request_sha256, started_at)
+             VALUES (?1, ?2, ?3, 'Sent', ?4, ?5, ?6)",
+            params![run_id, turn, attempt, body_s, sha256_hex(body_s.as_bytes()), now_ms()],
+        )?;
+        emit(&tx, run_id, &run.root_goal_id, "model_request", json!({
+            "turn": turn, "attempt": attempt, "messages": sent.len() + 1, "max_tokens": max_out,
+            "request_sha256": sha256_hex(body_s.as_bytes()),
+        }))?;
+        tx.commit()?;
+    }
+    crash::point("agent.model.before_upstream");
+    let started = now_ms();
+    let res = gateway::call(&ctx.home, &body);
+    crash::point("agent.model.after_upstream");
+    let mut resp = match res {
+        Ok(v) => v,
+        Err(e) => {
+            let tx = conn.unchecked_transaction()?;
+            check_lease(&tx, ctx.epoch)?;
+            tx.execute(
+                "UPDATE model_calls SET state = 'Failed', error = ?1, finished_at = ?2 WHERE run_id = ?3 AND turn = ?4 AND attempt = ?5",
+                params![format!("{e:#}"), now_ms(), run_id, turn, attempt],
+            )?;
+            emit(&tx, run_id, &run.root_goal_id, "model_error", json!({ "turn": turn, "attempt": attempt, "error": format!("{e:#}") }))?;
+            tx.commit()?;
+            return Ok(json!({ "error": format!("{e:#}") }));
+        }
+    };
+    // Normalise tool call ids so the journal is self-consistent.
+    let mut msg = resp["choices"][0]["message"].clone();
+    if let Some(tcs) = msg["tool_calls"].as_array_mut() {
+        for (i, tc) in tcs.iter_mut().enumerate() {
+            if tc["id"].as_str().unwrap_or("").is_empty() {
+                tc["id"] = json!(format!("call_{turn}_{i}"));
+            }
+            tc["type"] = json!("function");
+        }
+        resp["choices"][0]["message"]["tool_calls"] = msg["tool_calls"].clone();
+    }
+    let tool_calls = msg["tool_calls"].as_array().filter(|a| !a.is_empty()).map(|a| Value::Array(a.clone()));
+    let content = msg["content"].as_str().map(str::to_string);
+    let usage = resp["usage"].clone();
+    let pt = usage["prompt_tokens"].as_i64().unwrap_or(0);
+    let ct = usage["completion_tokens"].as_i64().unwrap_or(0);
+    let cost = gateway::cost(&usage);
+    let resp_s = resp.to_string();
+    let tx = conn.unchecked_transaction()?;
+    check_lease(&tx, ctx.epoch)?;
+    tx.execute(
+        "UPDATE model_calls SET state = 'Completed', response = ?1, prompt_tokens = ?2, completion_tokens = ?3,
+           cost_usd = ?4, upstream_id = ?5, finished_at = ?6 WHERE run_id = ?7 AND turn = ?8 AND attempt = ?9",
+        params![resp_s, pt, ct, cost, resp["id"].as_str(), now_ms(), run_id, turn, attempt],
+    )?;
+    tx.execute(
+        "UPDATE agent_runs SET turns = turns + 1, prompt_tokens = prompt_tokens + ?1, completion_tokens = completion_tokens + ?2,
+           cost_usd = cost_usd + ?3, updated_at = ?4 WHERE id = ?5",
+        params![pt, ct, cost, now_ms(), run_id],
+    )?;
+    append_msg(&tx, run_id, "assistant", content.as_deref(), tool_calls.as_ref(), None)?;
+    let calls: Vec<Value> = tool_calls.as_ref().and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().map(|tc| json!({
+        "id": tc["id"], "name": tc["function"]["name"], "arguments": excerpt(tc["function"]["arguments"].as_str().unwrap_or(""), 500),
+    })).collect();
+    emit(&tx, run_id, &run.root_goal_id, "model_response", json!({
+        "turn": turn, "attempt": attempt, "content": content.as_deref().map(|c| excerpt(c, 2000)), "tool_calls": calls,
+        "usage": { "prompt_tokens": pt, "completion_tokens": ct, "cost_usd": cost },
+        "latency_ms": now_ms() - started, "response_sha256": sha256_hex(resp_s.as_bytes()),
+    }))?;
+    tx.commit()?;
+    Ok(json!({ "response": resp }))
+}
+
+// ---------------------------------------------------------------------------
+// Tool classification and permissions
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    GitPush { src: String, dst: String },
+    Connector { kind: String, params: Value },
+}
+
+fn re(s: &str) -> Regex {
+    Regex::new(s).unwrap()
+}
+
+static DESTRUCTIVE: OnceLock<Vec<Regex>> = OnceLock::new();
+
+pub fn is_destructive(cmd: &str) -> bool {
+    let pats = DESTRUCTIVE.get_or_init(|| {
+        [
+            r"(?i)\brm\s+(-[a-z]*[rf][a-z]*\s+)*-[a-z]*r",
+            r"(?i)\brm\s+--recursive",
+            r"(?i)\bgit\s+reset\s+--hard",
+            r"(?i)\bgit\s+clean\s+-[a-z]*f",
+            r"(?i)\bgit\s+checkout\s+(--\s+)?\.(\s|$)",
+            r"(?i)\bgit\s+(branch|tag)\s+-[dD]\b",
+            r"(?i)\bmkfs",
+            r"(?i)\bdd\s+if=",
+            r"(?i)\bshred\b",
+            r"(?i)\bdrop\s+(table|database|schema)\b",
+            r"(?i)\btruncate\b",
+            r"(?i)\bch(mod|own)\s+-[a-z]*r",
+            r":\(\)\s*\{",
+            r">\s*/dev/(sd|nvme|hd)",
+        ]
+        .iter()
+        .map(|s| re(s))
+        .collect()
+    });
+    pats.iter().any(|p| p.is_match(cmd))
+}
+
+/// `git push` and `orb-effect` are external effects. They must be standalone
+/// commands so the broker, not the sandbox, performs them.
+pub fn parse_effect(cmd: &str) -> Option<Result<Effect, String>> {
+    let c = cmd.trim();
+    let push_anywhere = re(r"\bgit\s+push\b").is_match(c);
+    let effect_anywhere = re(r"\borb-effect\b").is_match(c);
+    if !push_anywhere && !effect_anywhere {
+        return None;
+    }
+    let compound = re(r"[;&|`$<>()\n]").is_match(c);
+    if compound {
+        return Some(Err("git push / orb-effect must be issued as a standalone command (no pipes, chaining or substitution)".into()));
+    }
+    if let Some(rest) = c.strip_prefix("orb-effect") {
+        let rest = rest.trim();
+        let (kind, json_s) = rest.split_once(char::is_whitespace).unwrap_or((rest, "{}"));
+        let json_s = json_s.trim().trim_matches('\'');
+        return Some(match serde_json::from_str::<Value>(json_s) {
+            Ok(params) if re(r"^[a-z][a-z0-9_-]{0,31}$").is_match(kind) => Ok(Effect::Connector { kind: kind.into(), params }),
+            Ok(_) => Err(format!("invalid effect kind {kind:?}")),
+            Err(e) => Err(format!("orb-effect parameters must be JSON: {e}")),
+        });
+    }
+    let words: Vec<&str> = c.split_whitespace().collect();
+    if words.len() < 2 || words[0] != "git" || words[1] != "push" {
+        return Some(Err("git push must be issued as a standalone command".into()));
+    }
+    let args: Vec<&str> = words[2..].iter().copied().filter(|w| !w.starts_with('-')).collect();
+    if words[2..].iter().any(|w| w.starts_with('-')) {
+        return Some(Err("git push flags are not supported by the push broker (no --force, --delete, ...)".into()));
+    }
+    let spec = match args.as_slice() {
+        [_remote, spec] => *spec,
+        _ => return Some(Err("use: git push origin <src>:<branch>".into())),
+    };
+    let (src, dst) = spec.split_once(':').unwrap_or((spec, spec));
+    let dst = dst.trim_start_matches("refs/heads/");
+    if src.is_empty() || dst.is_empty() {
+        return Some(Err("use: git push origin <src>:<branch>".into()));
+    }
+    Some(Ok(Effect::GitPush { src: src.into(), dst: dst.into() }))
+}
+
+/// Commands whose interrupted execution can be retried without changing the outcome.
+pub fn safe_to_retry(cmd: &str, verify: &str) -> bool {
+    let c = cmd.trim();
+    if c == verify.trim() {
+        return true;
+    }
+    !re(r"[;&|`$<>]").is_match(c)
+        && re(r"^(ls|cat|head|tail|wc|grep|rg|find|pwd|echo|git (status|diff|log|show)|bun test|cargo test|npm test|pytest)(\s|$)").is_match(c)
+}
+
+pub fn is_test_command(cmd: &str, verify: &str) -> bool {
+    cmd.contains(verify.trim()) || re(r"\b(test|tests|pytest|jest|vitest)\b").is_match(cmd)
+}
+
+/// (passed, failed) counts from common runners' summaries.
+pub fn parse_test_counts(out: &str) -> (Option<i64>, Option<i64>) {
+    let grab = |p: &str| re(p).captures_iter(out).last().and_then(|c| c[1].parse().ok());
+    let bun = (grab(r"(?m)^\s*(\d+) pass\b"), grab(r"(?m)^\s*(\d+) fail\b"));
+    if bun.0.is_some() || bun.1.is_some() {
+        return bun;
+    }
+    let cargo = (grab(r"test result: \w+\. (\d+) passed"), grab(r"(\d+) failed;"));
+    if cargo.0.is_some() {
+        return cargo;
+    }
+    (grab(r"(\d+) passed"), grab(r"(\d+) failed"))
+}
+
+/// (class, problem). `problem` means the call is rejected with an error result.
+pub fn classify(run: &Run, name: &str, args_s: &str, client_problem: Option<&str>) -> (String, Option<String>) {
+    let args: Value = match serde_json::from_str(if args_s.is_empty() { "{}" } else { args_s }) {
+        Ok(v) => v,
+        Err(_) => return ("invalid".into(), Some("arguments are not valid JSON".into())),
+    };
+    let s = |k: &str| args.get(k).and_then(|v| v.as_str());
+    let req = |ks: &[&str]| ks.iter().find(|k| s(k).is_none()).map(|k| format!("missing or non-string argument: {k}"));
+    let problem = match name {
+        "list_files" => args.get("path").filter(|v| !v.is_string()).map(|_| "path must be a string".to_string()),
+        "read_file" => req(&["path"]),
+        "edit_file" => req(&["path", "old_str", "new_str"]),
+        "execute_command" => req(&["command"]),
+        other => Some(format!("tool not found: {other}")),
+    };
+    if let Some(p) = problem.or(client_problem.map(str::to_string)) {
+        return ("invalid".into(), Some(p));
+    }
+    let class = match name {
+        "list_files" | "read_file" => "read",
+        "edit_file" => "mutate",
+        _ => {
+            let cmd = s("command").unwrap_or("");
+            match parse_effect(cmd) {
+                Some(Err(e)) => return ("invalid".into(), Some(e)),
+                Some(Ok(_)) => "privileged",
+                None if is_destructive(cmd) => "destructive",
+                None => "exec",
+            }
+        }
+    };
+    if run.permissions == "read-only" && class != "read" {
+        return (class.into(), Some(format!("permission denied: {name} is not allowed in a read-only run")));
+    }
+    (class.into(), None)
+}
+
+// ---------------------------------------------------------------------------
+// Tool execution
+
+#[derive(Debug, Clone)]
+struct ToolRow {
+    call_id: String,
+    name: String,
+    args: String,
+    class: String,
+    state: String,
+    attempt: i64,
+    orb_task_id: Option<i64>,
+    result: Option<String>,
+    is_error: Option<i64>,
+}
+
+fn tool_row(conn: &Connection, run: &str, call: &str) -> Result<Option<ToolRow>> {
+    Ok(conn
+        .query_row(
+            "SELECT call_id, name, args, class, state, attempt, orb_task_id, result, is_error FROM agent_tool_calls WHERE run_id = ?1 AND call_id = ?2",
+            params![run, call],
+            |r| {
+                Ok(ToolRow {
+                    call_id: r.get(0)?,
+                    name: r.get(1)?,
+                    args: r.get(2)?,
+                    class: r.get(3)?,
+                    state: r.get(4)?,
+                    attempt: r.get(5)?,
+                    orb_task_id: r.get(6)?,
+                    result: r.get(7)?,
+                    is_error: r.get(8)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+/// The call must be one the model actually made, in the latest assistant turn.
+fn find_call(conn: &Connection, run: &str, call_id: &str) -> Result<(i64, Value)> {
+    let (seq, tcs): (i64, Option<String>) = conn.query_row(
+        "SELECT seq, tool_calls FROM agent_messages WHERE run_id = ?1 AND role = 'assistant' ORDER BY seq DESC LIMIT 1",
+        [run],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let calls: Vec<Value> = tcs.map(|t| serde_json::from_str(&t)).transpose()?.unwrap_or_default();
+    let call = calls.into_iter().find(|c| c["id"] == call_id).with_context(|| format!("{call_id} is not a tool call of the latest model turn"))?;
+    let turn = assistant_turns(conn, run)? - 1;
+    let _ = seq;
+    Ok((turn, call))
+}
+
+enum Step {
+    Done(Value),
+    Pending,
+    Stop(String),
+}
+
+struct ToolCtx<'a> {
+    ctx: &'a Ctx,
+    conn: &'a Connection,
+    run: &'a Run,
+}
+
+impl ToolCtx<'_> {
+    fn host(&self) -> Result<Host> {
+        Host::open(&self.ctx.home)
+    }
+
+    fn orb(&self) -> Result<(Host, OrbRec, Connection)> {
+        let h = self.host()?;
+        let mut rec = h.must(&self.run.orb)?;
+        if rec.state != "Running" {
+            h.start(&rec.name)?;
+            rec = h.must(&self.run.orb)?;
+        }
+        let oc = h.orb_db(&rec)?;
+        Ok((h, rec, oc))
+    }
+
+    fn tx<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let tx = self.conn.unchecked_transaction()?;
+        check_lease(&tx, self.ctx.epoch)?;
+        let v = f(&tx)?;
+        tx.commit()?;
+        Ok(v)
+    }
+
+    fn emit(&self, c: &Connection, ty: &str, data: Value) -> Result<()> {
+        emit(c, &self.run.id, &self.run.root_goal_id, ty, data)?;
+        Ok(())
+    }
+
+    fn payload(&self, row: &ToolRow) -> Value {
+        json!({ "agent_tool": {
+            "op": "tool", "name": row.name, "args": serde_json::from_str::<Value>(&row.args).unwrap_or(json!({})),
+            "root": PROJECT_ROOT, "timeout_secs": self.run.tool_timeout_secs,
+            "run": self.run.id, "root_goal_id": self.run.root_goal_id, "call_id": row.call_id,
+        }})
+    }
+
+    /// Submit (idempotently) and return the orb task id.
+    fn submit(&self, oc: &Connection, key: &str, payload: &Value, timeout_ms: i64) -> Result<i64> {
+        tasks::submit_keyed(oc, key, &payload.to_string(), timeout_ms)
+    }
+
+    fn complete(&self, row: &ToolRow, result: &Value, task: Option<&tasks::Task>) -> Result<Step> {
+        let is_error = result["is_error"].as_bool().unwrap_or(true);
+        let output = result["output"].as_str().unwrap_or("").to_string();
+        let content = if is_error { format!("ERROR: {output}") } else { output.clone() };
+        let result_s = result.to_string();
+        let sha = sha256_hex(result_s.as_bytes());
+        self.tx(|c| {
+            c.execute(
+                "UPDATE agent_tool_calls SET state = 'Completed', is_error = ?1, result = ?2, result_sha256 = ?3,
+                   fence_token = ?4, artifacts = ?5, finished_at = ?6 WHERE run_id = ?7 AND call_id = ?8",
+                params![is_error, result_s, sha, task.and_then(|t| t.fence_token), task.and_then(|t| t.artifacts.clone()),
+                        now_ms(), self.run.id, row.call_id],
+            )?;
+            append_msg(c, &self.run.id, "tool", Some(&content), None, Some(&row.call_id))?;
+            self.emit(c, "tool_result", json!({
+                "call_id": row.call_id, "name": row.name, "is_error": is_error, "output": excerpt(&output, 2000),
+                "result_sha256": sha, "orb_task_id": task.map(|t| t.id), "fence_token": task.and_then(|t| t.fence_token),
+            }))?;
+            let data = &result["data"];
+            if row.name == "edit_file" && !is_error {
+                self.emit(c, "diff", json!({
+                    "call_id": row.call_id, "path": data["path"], "created": data["created"],
+                    "pre_sha256": data["pre_sha256"], "post_sha256": data["post_sha256"],
+                    "patch": excerpt(data["diff"].as_str().unwrap_or(""), 8000),
+                }))?;
+            }
+            if row.name == "execute_command" {
+                let args: Value = serde_json::from_str(&row.args).unwrap_or(json!({}));
+                let cmd = args["command"].as_str().unwrap_or("");
+                if is_test_command(cmd, &self.run.verify_command) {
+                    let (p, f) = parse_test_counts(&output);
+                    self.emit(c, "test_result", json!({
+                        "call_id": row.call_id, "phase": "agent", "command": cmd, "exit_code": data["exit_code"],
+                        "timed_out": data["timed_out"], "passed": p, "failed": f,
+                    }))?;
+                }
+            }
+            Ok(())
+        })?;
+        Ok(Step::Done(json!({ "is_error": is_error, "output": output })))
+    }
+
+    fn ambiguous(&self, row: &ToolRow, why: &str) -> Result<Step> {
+        let reason = format!("ambiguous interrupted tool call {} ({}): {why}", row.call_id, row.name);
+        self.tx(|c| {
+            c.execute(
+                "UPDATE agent_tool_calls SET state = 'Ambiguous', finished_at = ?1 WHERE run_id = ?2 AND call_id = ?3",
+                params![now_ms(), self.run.id, row.call_id],
+            )?;
+            c.execute(
+                "UPDATE agent_runs SET state = 'Paused', state_reason = ?1, updated_at = ?2 WHERE id = ?3",
+                params![reason, now_ms(), self.run.id],
+            )?;
+            self.emit(c, "tool_ambiguous", json!({ "call_id": row.call_id, "name": row.name, "reason": why }))?;
+            self.emit(c, "run_paused", json!({ "reason": reason }))?;
+            Ok(())
+        })?;
+        Ok(Step::Stop("Paused".into()))
+    }
+
+    fn retry(&self, row: &ToolRow, why: &str) -> Result<Step> {
+        self.tx(|c| {
+            c.execute(
+                "UPDATE agent_tool_calls SET state = 'Intent', attempt = attempt + 1, orb_task_id = NULL WHERE run_id = ?1 AND call_id = ?2",
+                params![self.run.id, row.call_id],
+            )?;
+            self.emit(c, "tool_retry", json!({ "call_id": row.call_id, "name": row.name, "attempt": row.attempt + 1, "reason": why }))
+        })?;
+        Ok(Step::Pending)
+    }
+
+    fn dispatch(&self, row: &ToolRow) -> Result<Step> {
+        let (_h, _rec, oc) = self.orb()?;
+        let key = format!("agent:{}:{}:{}", self.run.id, row.call_id, row.attempt);
+        let tid = self.submit(&oc, &key, &self.payload(row), (self.run.tool_timeout_secs + 30) * 1000)?;
+        crash::point("agent.tool.after_dispatch");
+        self.tx(|c| {
+            c.execute(
+                "UPDATE agent_tool_calls SET state = 'Dispatched', orb_task_id = ?1 WHERE run_id = ?2 AND call_id = ?3",
+                params![tid, self.run.id, row.call_id],
+            )?;
+            self.emit(c, "tool_dispatched", json!({ "call_id": row.call_id, "orb_task_id": tid, "client_key": key }))
+        })?;
+        Ok(Step::Pending)
+    }
+
+    /// Wait for an orb task; Ok(None) while running. On completion returns the
+    /// verified result.json (sha checked against the fenced receipt).
+    fn task_result(&self, tid: i64) -> Result<Option<(tasks::Task, Result<Value, String>)>> {
+        let (h, rec, oc) = self.orb()?;
+        let t = tasks::get(&oc, tid)?.context("orb task vanished")?;
+        match t.state.as_str() {
+            "Completed" if t.artifacts_promoted == 1 => {
+                let arts: Vec<ArtifactRef> = serde_json::from_str(t.artifacts.as_deref().unwrap_or("[]"))?;
+                let dir = h.orb_paths(&rec).artifacts().join(tid.to_string());
+                let Some(a) = arts.iter().find(|a| a.name == "result.json") else {
+                    return Ok(Some((t, Err("tool produced no result".into()))));
+                };
+                let path = dir.join("result.json");
+                if sha256_file(&path)? != a.sha256 {
+                    return Ok(Some((t, Err("result.json does not match its fenced receipt digest".into()))));
+                }
+                let v: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+                Ok(Some((t, Ok(v))))
+            }
+            "Completed" | "Pending" | "Claimed" | "Dispatched" | "Running" => Ok(None),
+            "Failed" => Ok(Some((t.clone(), Err(format!("tool executor failed: {}", t.result.unwrap_or_default()))))),
+            "TimedOut" => Ok(Some((t, Err("the sandbox killed the tool at its deadline".into())))),
+            "Paused" => Ok(Some((t.clone(), Err(format!("PAUSED:{}", t.paused_reason.unwrap_or_default()))))),
+            other => Ok(Some((t.clone(), Err(format!("orb task ended {other}"))))),
+        }
+    }
+
+    fn poll_dispatched(&self, row: &ToolRow) -> Result<Step> {
+        let tid = row.orb_task_id.context("dispatched without task")?;
+        let Some((task, res)) = self.task_result(tid)? else { return Ok(Step::Pending) };
+        match res {
+            Ok(v) => self.complete(row, &v, Some(&task)),
+            Err(e) if e.starts_with("PAUSED:") => self.resolve_interrupted(row, &task, &e[7..]),
+            Err(e) if e.contains("fenced receipt") => self.ambiguous(row, &e),
+            Err(e) => self.complete(row, &json!({ "is_error": true, "output": e }), Some(&task)),
+        }
+    }
+
+    /// The sandbox lost track of the tool (worker died mid-call). Decide by
+    /// effect class whether the outcome is knowable; otherwise fail closed.
+    fn resolve_interrupted(&self, row: &ToolRow, task: &tasks::Task, why: &str) -> Result<Step> {
+        match row.class.as_str() {
+            "read" => self.retry(row, &format!("read-only call interrupted ({why}); safe to repeat")),
+            "mutate" => {
+                let (h, rec, oc) = self.orb()?;
+                let token = task.fence_token.unwrap_or(0);
+                let intent_path = h.orb_paths(&rec).staging().join(task.id.to_string()).join(token.to_string()).join("intent.json");
+                let Ok(bytes) = std::fs::read(&intent_path) else {
+                    return self.retry(row, "edit interrupted before its intent was recorded: file untouched");
+                };
+                let intent: Value = serde_json::from_slice(&bytes)?;
+                let key = format!("agent:{}:{}:{}:probe", self.run.id, row.call_id, row.attempt);
+                let probe = json!({ "agent_tool": { "op": "probe_hash", "root": PROJECT_ROOT, "path": intent["path"] } });
+                let pid = self.submit(&oc, &key, &probe, 60_000)?;
+                let Some((_, res)) = self.task_result(pid)? else { return Ok(Step::Pending) };
+                let now = res.map_err(|e| anyhow!("probe failed: {e}"))?["data"]["sha256"].clone();
+                if now == intent["post_sha256"] {
+                    self.complete(row, &json!({ "is_error": false, "output": "OK", "data": {
+                        "path": intent["path"], "recovered": "edit verified as applied after an interrupted execution" } }), Some(task))
+                } else if now == intent["pre_sha256"] {
+                    self.retry(row, "edit verified as not applied; repeating it")
+                } else {
+                    self.ambiguous(row, "file matches neither the pre- nor the post-edit hash")
+                }
+            }
+            _ => {
+                let args: Value = serde_json::from_str(&row.args).unwrap_or(json!({}));
+                let cmd = args["command"].as_str().unwrap_or("");
+                if row.class == "exec" && safe_to_retry(cmd, &self.run.verify_command) {
+                    self.retry(row, &format!("read-only/test command interrupted ({why}); safe to repeat"))
+                } else {
+                    self.ambiguous(row, &format!("command may have partially run: {why}"))
+                }
+            }
+        }
+    }
+
+    fn request_approval(&self, row: &ToolRow, kind: &str, summary: &str, payload: Value) -> Result<Step> {
+        let id = format!("apr-{}", &nonce()[..8]);
+        let ps = payload.to_string();
+        self.tx(|c| {
+            c.execute(
+                "INSERT INTO agent_approvals (id, run_id, call_id, kind, summary, payload, payload_sha256, state, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'Pending', ?8) ON CONFLICT (run_id, call_id) DO NOTHING",
+                params![id, self.run.id, row.call_id, kind, summary, ps, sha256_hex(ps.as_bytes()), now_ms()],
+            )?;
+            c.execute(
+                "UPDATE agent_tool_calls SET state = 'AwaitingApproval' WHERE run_id = ?1 AND call_id = ?2",
+                params![self.run.id, row.call_id],
+            )?;
+            c.execute(
+                "UPDATE agent_runs SET state = 'AwaitingApproval', state_reason = ?1, updated_at = ?2 WHERE id = ?3 AND state = 'Running'",
+                params![format!("approval {id}: {summary}"), now_ms(), self.run.id],
+            )?;
+            self.emit(c, "approval_requested", json!({ "approval_id": id, "call_id": row.call_id, "kind": kind, "summary": summary, "payload": payload }))
+        })?;
+        Ok(Step::Pending)
+    }
+
+    fn start(&self, row: &ToolRow) -> Result<Step> {
+        let args: Value = serde_json::from_str(&row.args).unwrap_or(json!({}));
+        match row.class.as_str() {
+            "privileged" => {
+                let cmd = args["command"].as_str().unwrap_or("");
+                match parse_effect(cmd) {
+                    Some(Ok(Effect::GitPush { src, dst })) => {
+                        let Some(remote) = &self.run.push_remote else {
+                            return self.complete(row, &json!({ "is_error": true, "output": "pushes are not enabled for this run" }), None);
+                        };
+                        if !dst.starts_with(&self.run.push_prefix) {
+                            return self.complete(row, &json!({ "is_error": true, "output": format!("push denied by policy: branch must start with {}", self.run.push_prefix) }), None);
+                        }
+                        let _ = remote;
+                        self.tx(|c| {
+                            c.execute("UPDATE agent_tool_calls SET state = 'Probing' WHERE run_id = ?1 AND call_id = ?2", params![self.run.id, row.call_id])?;
+                            Ok(())
+                        })?;
+                        let _ = src;
+                        Ok(Step::Pending)
+                    }
+                    Some(Ok(Effect::Connector { kind, params: p })) => {
+                        if effects::connector(&self.ctx.home, &kind)?.is_none() {
+                            return self.complete(row, &json!({ "is_error": true, "output": format!("no connector is configured for effect {kind:?}") }), None);
+                        }
+                        self.request_approval(row, &kind, &format!("{kind} {}", excerpt(&p.to_string(), 200)), json!({ "kind": kind, "params": p }))
+                    }
+                    _ => self.complete(row, &json!({ "is_error": true, "output": "unparseable effect" }), None),
+                }
+            }
+            "destructive" if self.run.permissions != "autonomous" => {
+                let cmd = args["command"].as_str().unwrap_or("").to_string();
+                self.request_approval(row, "destructive_command", &format!("run destructive command in sandbox: {}", excerpt(&cmd, 200)), json!({ "command": cmd }))
+            }
+            _ => self.dispatch(row),
+        }
+    }
+
+    fn poll_probe(&self, row: &ToolRow) -> Result<Step> {
+        let args: Value = serde_json::from_str(&row.args).unwrap_or(json!({}));
+        let Some(Ok(Effect::GitPush { src, dst })) = parse_effect(args["command"].as_str().unwrap_or("")) else {
+            bail!("probing a non-push call");
+        };
+        let (h, rec, oc) = self.orb()?;
+        let key = format!("agent:{}:{}:bundle", self.run.id, row.call_id);
+        let tid = self.submit(&oc, &key, &json!({ "agent_tool": { "op": "git_bundle", "root": PROJECT_ROOT, "rev": src } }), 120_000)?;
+        let Some((_t, res)) = self.task_result(tid)? else { return Ok(Step::Pending) };
+        let v = match res {
+            Ok(v) if !v["is_error"].as_bool().unwrap_or(true) => v,
+            Ok(v) => return self.complete(row, &v, None),
+            Err(e) => return self.complete(row, &json!({ "is_error": true, "output": format!("could not prepare push: {e}") }), None),
+        };
+        let bundle = h.orb_paths(&rec).artifacts().join(tid.to_string()).join("push.bundle");
+        let payload = json!({
+            "kind": "git_push", "remote": self.run.push_remote, "branch": dst, "commit": v["data"]["commit"],
+            "stat": v["data"]["stat"], "bundle": bundle, "bundle_sha256": sha256_file(&bundle)?,
+        });
+        let summary = format!("push {} to {} ({})", excerpt(v["data"]["commit"].as_str().unwrap_or(""), 12), dst, self.run.push_remote.as_deref().unwrap_or(""));
+        self.request_approval(row, "git_push", &summary, payload)
+    }
+
+    fn poll_approval(&self, row: &ToolRow) -> Result<Step> {
+        let (state, kind, payload, reason): (String, String, String, Option<String>) = self.conn.query_row(
+            "SELECT state, kind, payload, reason FROM agent_approvals WHERE run_id = ?1 AND call_id = ?2",
+            params![self.run.id, row.call_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+        match state.as_str() {
+            "Pending" => Ok(Step::Pending),
+            "Denied" => self.complete(row, &json!({ "is_error": true, "output": format!("denied by a human reviewer: {}", reason.unwrap_or_default()) }), None),
+            _ if kind == "destructive_command" => self.dispatch(row),
+            _ => effects::execute(self, row, &kind, &serde_json::from_str(&payload)?),
+        }
+    }
+
+    fn advance(&self, call_id: &str, client_problem: Option<&str>) -> Result<Step> {
+        let row = match tool_row(self.conn, &self.run.id, call_id)? {
+            Some(r) => r,
+            None => {
+                if self.run.state != "Running" {
+                    return Ok(Step::Stop(self.run.state.clone()));
+                }
+                let (turn, call) = find_call(self.conn, &self.run.id, call_id)?;
+                if self.run.tool_calls >= self.run.max_tool_calls {
+                    let why = format!("budget exceeded: max tool calls ({}) reached", self.run.max_tool_calls);
+                    set_state(self.conn, self.ctx.epoch, self.run, "Failed", Some(&why))?;
+                    return Ok(Step::Stop("Failed".into()));
+                }
+                let name = call["function"]["name"].as_str().unwrap_or("").to_string();
+                let args = call["function"]["arguments"].as_str().unwrap_or("").to_string();
+                let (class, problem) = classify(self.run, &name, &args, client_problem);
+                self.tx(|c| {
+                    c.execute(
+                        "INSERT INTO agent_tool_calls (run_id, call_id, turn, name, args, class, state, started_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'Intent', ?7)",
+                        params![self.run.id, call_id, turn, name, args, class, now_ms()],
+                    )?;
+                    c.execute("UPDATE agent_runs SET tool_calls = tool_calls + 1, updated_at = ?1 WHERE id = ?2", params![now_ms(), self.run.id])?;
+                    let args_v: Value = serde_json::from_str(&args).unwrap_or(json!(excerpt(&args, 500)));
+                    self.emit(c, "tool_call", json!({ "call_id": call_id, "turn": turn, "name": name, "args": args_v, "class": class }))
+                })?;
+                crash::point("agent.tool.after_intent");
+                let row = tool_row(self.conn, &self.run.id, call_id)?.unwrap();
+                if let Some(p) = problem {
+                    return self.complete(&row, &json!({ "is_error": true, "output": p }), None);
+                }
+                row
+            }
+        };
+        match row.state.as_str() {
+            "Completed" => {
+                let v: Value = serde_json::from_str(row.result.as_deref().unwrap_or("{}"))?;
+                Ok(Step::Done(json!({ "is_error": row.is_error.unwrap_or(1) != 0, "output": v["output"], "recorded": true })))
+            }
+            "Ambiguous" => Ok(Step::Stop("Paused".into())),
+            "Intent" => self.start(&row),
+            "Probing" => self.poll_probe(&row),
+            "AwaitingApproval" => self.poll_approval(&row),
+            "Dispatched" => self.poll_dispatched(&row),
+            other => bail!("unknown tool state {other}"),
+        }
+    }
+}
+
+fn h_tool(ctx: &Ctx, b: &Value) -> Result<Value> {
+    let run_id = b["run"].as_str().context("run")?;
+    let call_id = b["call_id"].as_str().context("call_id")?;
+    let client_problem = b["client_validation"].as_str();
+    let until = now_ms() + LONG_POLL_MS;
+    loop {
+        let conn = hconn(&ctx.home)?;
+        let run = load(&conn, run_id)?;
+        let tc = ToolCtx { ctx, conn: &conn, run: &run };
+        match tc.advance(call_id, client_problem)? {
+            Step::Done(v) => return Ok(v),
+            Step::Stop(s) => return Ok(json!({ "stop": s })),
+            Step::Pending if now_ms() > until => return Ok(json!({ "pending": true })),
+            Step::Pending => std::thread::sleep(Duration::from_millis(150)),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Irreversible effects: approved, then executed by the host exactly once.
+
+pub mod effects {
+    use super::*;
+
+    pub fn connector(home: &Path, kind: &str) -> Result<Option<(String, Option<String>)>> {
+        let path = home.join("connectors.toml");
+        if !path.exists() {
+            return Ok(None);
+        }
+        let v: toml::Value = toml::from_str(&std::fs::read_to_string(&path)?)?;
+        let Some(c) = v.get("connectors").and_then(|c| c.get(kind)) else { return Ok(None) };
+        let cmd = c.get("command").and_then(|x| x.as_str()).context("connector command")?.to_string();
+        let status = c.get("status").and_then(|x| x.as_str()).map(str::to_string);
+        Ok(Some((cmd, status)))
+    }
+
+    enum Reconcile {
+        Applied(String),
+        NotApplied,
+        Unknown(String),
+    }
+
+    fn git(args: &[&str]) -> Result<String> {
+        let o = Command::new("git").args(args).output()?;
+        if !o.status.success() {
+            bail!("git {}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim());
+        }
+        Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
+    }
+
+    fn connector_io(cmd: &str, input: &Value, key: &str) -> Result<(bool, String)> {
+        let mut child = Command::new("bash")
+            .arg("-c")
+            .arg(cmd)
+            .env("ORBD_IDEMPOTENCY_KEY", key)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        child.stdin.take().unwrap().write_all(input.to_string().as_bytes())?;
+        let o = child.wait_with_output()?;
+        Ok((o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)).trim().to_string()))
+    }
+
+    fn reconcile(home: &Path, kind: &str, p: &Value, input: &Value, key: &str) -> Result<Reconcile> {
+        if kind == "git_push" {
+            let remote = p["remote"].as_str().context("remote")?;
+            let branch = p["branch"].as_str().context("branch")?;
+            let out = git(&["ls-remote", remote, &format!("refs/heads/{branch}")])?;
+            let sha = out.split_whitespace().next().unwrap_or("");
+            return Ok(if sha == p["commit"].as_str().unwrap_or("-") {
+                Reconcile::Applied(format!("remote {branch} already at {sha}"))
+            } else {
+                Reconcile::NotApplied
+            });
+        }
+        let Some((_, Some(status))) = connector(home, kind)? else {
+            return Ok(Reconcile::Unknown(format!("connector {kind} has no status command")));
+        };
+        let (ok, out) = connector_io(&status, input, key)?;
+        Ok(match (ok, out.lines().next().unwrap_or("")) {
+            (true, "done") => Reconcile::Applied(out),
+            (true, "absent") => Reconcile::NotApplied,
+            _ => Reconcile::Unknown(format!("status said: {out}")),
+        })
+    }
+
+    fn perform(home: &Path, run: &Run, kind: &str, p: &Value, input: &Value, key: &str) -> Result<(bool, String)> {
+        if kind == "git_push" {
+            let mirror = run_dir(home, &run.id).join("push.git");
+            if !mirror.exists() {
+                git(&["init", "-q", "--bare", &mirror.to_string_lossy()])?;
+            }
+            let m = mirror.to_string_lossy().to_string();
+            let bundle = p["bundle"].as_str().context("bundle")?;
+            if sha256_file(Path::new(bundle))? != p["bundle_sha256"].as_str().unwrap_or("") {
+                bail!("push bundle changed after approval");
+            }
+            git(&["-C", &m, "fetch", "-q", bundle, "+refs/orbd/push:refs/orbd/push"])?;
+            let commit = p["commit"].as_str().context("commit")?;
+            if git(&["-C", &m, "rev-parse", "refs/orbd/push"])? != commit {
+                bail!("bundle does not contain the approved commit");
+            }
+            let remote = p["remote"].as_str().context("remote")?;
+            let branch = p["branch"].as_str().context("branch")?;
+            let o = Command::new("git").args(["-C", &m, "push", "-q", remote, &format!("{commit}:refs/heads/{branch}")]).output()?;
+            let msg = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)).trim().to_string();
+            return Ok((o.status.success(), if o.status.success() { format!("pushed {commit} to {remote} {branch}") } else { msg }));
+        }
+        let (cmd, _) = connector(home, kind)?.context("connector disappeared")?;
+        connector_io(&cmd, input, key)
+    }
+
+    pub(super) fn execute(tc: &ToolCtx, row: &ToolRow, kind: &str, p: &Value) -> Result<Step> {
+        let run = tc.run;
+        let key = format!("{}:{}", run.id, row.call_id);
+        let input = json!({ "kind": kind, "params": p.get("params").cloned().unwrap_or(p.clone()), "idempotency_key": key, "run": run.id });
+        let existing: Option<(String, Option<String>)> = tc.conn.query_row(
+            "SELECT state, result FROM agent_effects WHERE idempotency_key = ?1", [&key], |r| Ok((r.get(0)?, r.get(1)?)),
+        ).optional()?;
+        match existing {
+            Some((s, res)) if s == "Done" => return tc.complete(row, &json!({ "is_error": false, "output": res.unwrap_or_default() }), None),
+            Some((s, res)) if s == "Failed" => return tc.complete(row, &json!({ "is_error": true, "output": res.unwrap_or_default() }), None),
+            Some((s, _)) if s == "Ambiguous" => return Ok(Step::Stop("Paused".into())),
+            Some(_) => {
+                // Executing: we may have crashed during or after the effect.
+                match reconcile(&tc.ctx.home, kind, p, &input, &key)? {
+                    Reconcile::Applied(msg) => return finish(tc, row, &key, true, &format!("{msg} (reconciled after interruption; not re-executed)"), false),
+                    Reconcile::NotApplied => {}
+                    Reconcile::Unknown(why) => {
+                        tc.tx(|c| {
+                            c.execute("UPDATE agent_effects SET state = 'Ambiguous', result = ?1 WHERE idempotency_key = ?2", params![why, key])?;
+                            Ok(())
+                        })?;
+                        return tc.ambiguous(row, &format!("external effect {kind} may have happened: {why}"));
+                    }
+                }
+            }
+            None => {
+                tc.tx(|c| {
+                    c.execute(
+                        "INSERT INTO agent_effects (idempotency_key, run_id, call_id, kind, params, state, created_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, 'Executing', ?6)",
+                        params![key, run.id, row.call_id, kind, p.to_string(), now_ms()],
+                    )?;
+                    tc.emit(c, "effect_started", json!({ "idempotency_key": key, "kind": kind }))
+                })?;
+            }
+        }
+        crash::point("effect.before_execute");
+        tc.tx(|c| {
+            c.execute("UPDATE agent_effects SET executions = executions + 1 WHERE idempotency_key = ?1", [&key])?;
+            Ok(())
+        })?;
+        let (ok, out) = perform(&tc.ctx.home, run, kind, p, &input, &key).unwrap_or_else(|e| (false, format!("{e:#}")));
+        crash::point("effect.after_execute");
+        finish(tc, row, &key, ok, &out, true)
+    }
+
+    fn finish(tc: &ToolCtx, row: &ToolRow, key: &str, ok: bool, out: &str, executed_now: bool) -> Result<Step> {
+        tc.tx(|c| {
+            c.execute(
+                "UPDATE agent_effects SET state = ?1, result = ?2, finished_at = ?3 WHERE idempotency_key = ?4",
+                params![if ok { "Done" } else { "Failed" }, out, now_ms(), key],
+            )?;
+            tc.emit(c, "effect_executed", json!({ "idempotency_key": key, "ok": ok, "result": excerpt(out, 1000), "executed_now": executed_now }))
+        })?;
+        tc.complete(row, &json!({ "is_error": !ok, "output": out }), None)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Completion: never the agent's word; independent verification decides.
+
+fn h_finish(ctx: &Arc<Ctx>, b: &Value) -> Result<Value> {
+    let run_id = b["run"].as_str().context("run")?.to_string();
+    let until = now_ms() + LONG_POLL_MS;
+    loop {
+        let conn = hconn(&ctx.home)?;
+        let run = load(&conn, &run_id)?;
+        match run.state.as_str() {
+            "Running" => {
+                let h = history(&conn, &run_id)?;
+                let last = h.last().cloned().unwrap_or(json!({}));
+                if last["role"] != "assistant" || last["tool_calls"].is_array() {
+                    return Ok(json!({ "status": "continue" }));
+                }
+                if run.verifications >= run.max_verifications {
+                    set_state(&conn, ctx.epoch, &run, "Failed", Some("verification attempts exhausted"))?;
+                    return Ok(json!({ "stop": "Failed" }));
+                }
+                let tx = conn.unchecked_transaction()?;
+                check_lease(&tx, ctx.epoch)?;
+                tx.execute(
+                    "UPDATE agent_runs SET state = 'Verifying', final_message = ?1, updated_at = ?2 WHERE id = ?3",
+                    params![last["content"].as_str(), now_ms(), run_id],
+                )?;
+                emit(&tx, &run_id, &run.root_goal_id, "final_message", json!({ "content": last["content"], "note": "not accepted as success until verified" }))?;
+                tx.commit()?;
+                spawn_verification(ctx, &run_id);
+            }
+            "Verifying" => spawn_verification(ctx, &run_id),
+            "Completed" => return Ok(json!({ "status": "completed" })),
+            other => return Ok(json!({ "stop": other })),
+        }
+        if now_ms() > until {
+            return Ok(json!({ "pending": true }));
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+fn spawn_verification(ctx: &Arc<Ctx>, run: &str) {
+    if !ctx.verifying.lock().unwrap().insert(run.to_string()) {
+        return;
+    }
+    let ctx2 = ctx.clone();
+    let run = run.to_string();
+    std::thread::spawn(move || {
+        if let Err(e) = verify(&ctx2, &run) {
+            eprintln!("agentd: verification of {run} failed to run: {e:#}");
+            if let Ok(conn) = hconn(&ctx2.home) {
+                if let Ok(r) = load(&conn, &run) {
+                    let _ = emit(&conn, &run, &r.root_goal_id, "verification_error", json!({ "error": format!("{e:#}") }));
+                }
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        ctx2.verifying.lock().unwrap().remove(&run);
+    });
+}
+
+/// Submit an orb task (idempotently) and wait for its result.
+fn orb_task_wait(tc: &ToolCtx, key: &str, payload: Value, timeout_ms: i64) -> Result<(tasks::Task, Value)> {
+    for attempt in 0..3 {
+        let (_h, _rec, oc) = tc.orb()?;
+        let k = if attempt == 0 { key.to_string() } else { format!("{key}:retry{attempt}") };
+        let tid = tc.submit(&oc, &k, &payload, timeout_ms)?;
+        loop {
+            if let Some((t, r)) = tc.task_result(tid)? {
+                match r {
+                    Ok(v) => return Ok((t, v)),
+                    Err(e) if e.starts_with("PAUSED:") => break, // verification steps are safe to repeat
+                    Err(e) => bail!("{key}: {e}"),
+                }
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+    bail!("{key}: interrupted three times")
+}
+
+fn independent_check(h: &Host, rec: &OrbRec, run: &Run, seq: i64, diff: &Path) -> Result<(i64, String, String)> {
+    let snapshot = rec.env_key.as_deref().and_then(|k| h.lookup_snapshot(k).ok().flatten()).map(|(img, _)| img);
+    let (image, have_source) = match snapshot {
+        Some(img) => (img, true),
+        None => (rec.image.clone().context("orb has no image")?, false),
+    };
+    let name = format!("orbd-verify-{}-{seq}", run.id);
+    let _ = crate::docker::docker(&["rm", "-f", &name]);
+    let stage = run_dir(&h.home, &run.id).join(format!("verify-{seq}"));
+    let _ = std::fs::remove_dir_all(&stage);
+    std::fs::create_dir_all(&stage)?;
+    std::fs::copy(diff, stage.join("final.diff"))?;
+    let restore: String = run
+        .protect
+        .iter()
+        .map(|p| format!("git checkout -q {} -- {} 2>/dev/null || true\n", run.base_commit, shell_quote(p)))
+        .collect();
+    let setup = if have_source { "" } else { "[ -x .agents/setup ] && ./.agents/setup >/tmp/setup.log 2>&1\n" };
+    let script = format!(
+        "set -e\ncd {PROJECT_ROOT}\ngit checkout -q -f {base}\ngit clean -fdq\n{setup}\
+         if [ -s /tmp/orbd-verify/final.diff ]; then git apply --binary --whitespace=nowarn /tmp/orbd-verify/final.diff; fi\n{restore}\
+         echo \"[orbd-verify] fresh sandbox, base {base}, $(git status --porcelain | wc -l) changed paths\"\nset +e\n\
+         timeout {t} bash -c {cmd}\ncode=$?\necho \"[orbd-verify] exit $code\"\nexit $code\n",
+        base = run.base_commit,
+        t = 900,
+        cmd = shell_quote(&run.verify_command),
+    );
+    let uid = unsafe { libc::getuid() };
+    let gid = unsafe { libc::getgid() };
+    let user = format!("{uid}:{gid}");
+    let mut args = vec!["create", "--name", &name, "--label", "orbd.verify=1", "--user", &user, "--cpus", "1", "--memory", "1g", "--pids-limit", "512"];
+    if have_source {
+        args.extend(["--network", "none"]);
+    }
+    args.extend([image.as_str(), "bash", "-c", &script]);
+    crate::docker::docker(&args)?;
+    if !have_source {
+        // No prepared snapshot: copy a clean clone of the source in.
+        let tmp = stage.join("src");
+        let st = Command::new("git").args(["clone", "-q", "--no-hardlinks"]).arg(&rec.repo).arg(tmp.join("project")).status()?;
+        if !st.success() {
+            bail!("clone for verification failed");
+        }
+        let mut tar = Command::new("tar").arg("-C").arg(&tmp).args(["-cf", "-", "project"]).stdout(Stdio::piped()).spawn()?;
+        let o = Command::new("docker").args(["cp", "-", &format!("{name}:/workspace/")]).stdin(tar.stdout.take().unwrap()).output()?;
+        tar.wait()?;
+        if !o.status.success() {
+            bail!("docker cp: {}", String::from_utf8_lossy(&o.stderr));
+        }
+    }
+    let o = Command::new("docker").args(["cp", &stage.to_string_lossy(), &format!("{name}:/tmp/orbd-verify")]).output()?;
+    if !o.status.success() {
+        bail!("docker cp diff: {}", String::from_utf8_lossy(&o.stderr));
+    }
+    let out = Command::new("timeout").args(["960", "docker", "start", "-a", &name]).output()?;
+    let code: i64 = crate::docker::docker(&["inspect", "-f", "{{.State.ExitCode}}", &name])?.parse().unwrap_or(-1);
+    let _ = crate::docker::docker(&["rm", "-f", &name]);
+    let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    Ok((code, excerpt(&log, 16_000), image))
+}
+
+fn verify(ctx: &Arc<Ctx>, run_id: &str) -> Result<()> {
+    let conn = hconn(&ctx.home)?;
+    let run = load(&conn, run_id)?;
+    if run.state != "Verifying" {
+        return Ok(());
+    }
+    let seq = run.verifications + 1;
+    let tc = ToolCtx { ctx, conn: &conn, run: &run };
+    tc.tx(|c| tc.emit(c, "verification_started", json!({ "seq": seq, "command": run.verify_command })))?;
+    // 1. The project's tests inside the orb.
+    let (t1, v1) = orb_task_wait(&tc, &format!("agent:{run_id}:verify{seq}:tests"), json!({ "agent_tool": {
+        "op": "tool", "name": "execute_command", "args": { "command": run.verify_command }, "root": PROJECT_ROOT, "timeout_secs": 900 } }), 960_000)?;
+    let in_orb_exit = v1["data"]["exit_code"].as_i64();
+    let in_orb_log = v1["output"].as_str().unwrap_or("").to_string();
+    let (p, f) = parse_test_counts(&in_orb_log);
+    tc.tx(|c| tc.emit(c, "test_result", json!({ "phase": "verification_in_orb", "command": run.verify_command, "exit_code": in_orb_exit, "passed": p, "failed": f, "orb_task_id": t1.id, "fence_token": t1.fence_token })))?;
+    crash::point("agent.verify.running");
+    // 2. The final diff and modified files.
+    let (t2, v2) = orb_task_wait(&tc, &format!("agent:{run_id}:verify{seq}:diff"), json!({ "agent_tool": { "op": "export_diff", "root": PROJECT_ROOT, "base": run.base_commit } }), 120_000)?;
+    if v2["is_error"].as_bool().unwrap_or(true) {
+        bail!("diff export failed: {}", v2["output"]);
+    }
+    let h = Host::open(&ctx.home)?;
+    let rec = h.must(&run.orb)?;
+    let art = h.orb_paths(&rec).artifacts().join(t2.id.to_string());
+    let diff_path = run_dir(&ctx.home, run_id).join(format!("final-{seq}.diff"));
+    std::fs::copy(art.join("final.diff"), &diff_path)?;
+    let diff_sha = sha256_file(&diff_path)?;
+    let modified: Vec<Value> = serde_json::from_slice(&std::fs::read(art.join("modified.json"))?)?;
+    let paths: Vec<String> = modified.iter().filter_map(|m| m["path"].as_str().map(str::to_string)).collect();
+    tc.tx(|c| tc.emit(c, "diff", json!({ "phase": "final", "seq": seq, "files": modified, "diff_sha256": diff_sha, "patch": excerpt(&std::fs::read_to_string(&diff_path).unwrap_or_default(), 8000) })))?;
+    // 3. Independent re-run in a fresh sandbox: clean base + diff, protected paths restored.
+    let (ind_exit, ind_log, image) = independent_check(&h, &rec, &run, seq, &diff_path)?;
+    let (ip, ifl) = parse_test_counts(&ind_log);
+    tc.tx(|c| tc.emit(c, "test_result", json!({ "phase": "verification_independent", "command": run.verify_command, "exit_code": ind_exit, "passed": ip, "failed": ifl, "image": image })))?;
+    // 4. Completion criteria.
+    let base_tracked = |p: &str| run.protect.iter().any(|pp| p.starts_with(pp.as_str()));
+    let protected_modified: Vec<&Value> = modified.iter().filter(|m| m["status"] != "A" && base_tracked(m["path"].as_str().unwrap_or(""))).collect();
+    let mut criteria = vec![
+        json!({ "name": "tests pass inside the orb", "ok": in_orb_exit == Some(0), "detail": format!("exit {in_orb_exit:?}") }),
+        json!({ "name": "tests pass in a fresh independent sandbox", "ok": ind_exit == 0, "detail": format!("exit {ind_exit}") }),
+        json!({ "name": "the change is non-empty", "ok": !paths.is_empty(), "detail": format!("{} files", paths.len()) }),
+        json!({ "name": "protected files unchanged", "ok": protected_modified.is_empty(), "detail": protected_modified }),
+    ];
+    for r in &run.require {
+        criteria.push(json!({ "name": format!("modifies {r}"), "ok": paths.iter().any(|p| p.starts_with(r.as_str())) }));
+    }
+    let passed = criteria.iter().all(|c| c["ok"] == true);
+    let failed_names: Vec<String> = criteria.iter().filter(|c| c["ok"] != true).map(|c| c["name"].as_str().unwrap_or("").to_string()).collect();
+    tc.tx(|c| {
+        c.execute(
+            "INSERT OR REPLACE INTO agent_verifications (run_id, seq, passed, in_orb_exit, in_orb_log, independent_exit, independent_log,
+               diff_sha256, modified_files, criteria, image, started_at, finished_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
+            params![run_id, seq, passed, in_orb_exit, excerpt(&in_orb_log, 16000), ind_exit, ind_log, diff_sha,
+                    serde_json::to_string(&modified)?, serde_json::to_string(&criteria)?, image, now_ms()],
+        )?;
+        c.execute("UPDATE agent_runs SET verifications = ?1, diff_path = ?2, diff_sha256 = ?3, updated_at = ?4 WHERE id = ?5",
+            params![seq, diff_path.to_string_lossy(), diff_sha, now_ms(), run_id])?;
+        tc.emit(c, "verification", json!({ "seq": seq, "passed": passed, "criteria": criteria, "image": image }))?;
+        if passed {
+            c.execute("UPDATE agent_runs SET state = 'Completed', state_reason = 'independently verified', finished_at = ?1 WHERE id = ?2", params![now_ms(), run_id])?;
+        } else {
+            let msg = format!(
+                "Independent verification #{seq} failed: {}.\n\nIn-orb `{}` exit {:?}:\n{}\n\nFresh-sandbox run exit {}:\n{}",
+                failed_names.join("; "), run.verify_command, in_orb_exit, excerpt(&in_orb_log, 3000), ind_exit, excerpt(&ind_log, 3000)
+            );
+            append_msg(c, run_id, "user", Some(&msg), None, None)?;
+            c.execute("UPDATE agent_runs SET state = 'Running', state_reason = 'verification failed; continuing' WHERE id = ?1", [run_id])?;
+        }
+        Ok(())
+    })?;
+    if passed {
+        write_receipt(&ctx.home, ctx.epoch, run_id)?;
+    }
+    Ok(())
+}
+
+/// Evidence receipt: everything needed to audit the run, content-addressed.
+pub fn write_receipt(home: &Path, epoch: i64, run_id: &str) -> Result<PathBuf> {
+    let conn = hconn(home)?;
+    let run = load(&conn, run_id)?;
+    let q = |sql: &str| -> Result<Vec<Value>> {
+        let mut st = conn.prepare(sql)?;
+        let cols: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
+        let rows = st.query_map([run_id], |r| {
+            let mut m = serde_json::Map::new();
+            for (i, c) in cols.iter().enumerate() {
+                let v: rusqlite::types::Value = r.get(i)?;
+                m.insert(c.clone(), match v {
+                    rusqlite::types::Value::Null => Value::Null,
+                    rusqlite::types::Value::Integer(i) => i.into(),
+                    rusqlite::types::Value::Real(f) => f.into(),
+                    rusqlite::types::Value::Text(t) => serde_json::from_str::<Value>(&t).ok().filter(|v| v.is_array() || v.is_object()).unwrap_or(Value::String(t)),
+                    rusqlite::types::Value::Blob(_) => "<blob>".into(),
+                });
+            }
+            Ok(Value::Object(m))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    };
+    let h = Host::open(home)?;
+    let rec = h.must(&run.orb)?;
+    let worker_identity: Option<String> = h.orb_db(&rec).ok().and_then(|c| c.query_row("SELECT container_id FROM worker WHERE id = 1", [], |r| r.get(0)).ok());
+    let transcript = serde_json::to_string(&history(&conn, run_id)?)?;
+    let receipt = json!({
+        "receipt_version": 1,
+        "run": run.id, "root_goal_id": run.root_goal_id, "orb": run.orb, "goal": run.goal, "model": run.model,
+        "state": run.state, "base_commit": run.base_commit,
+        "sandbox": { "orb_container": rec.container_id, "worker_identity": worker_identity },
+        "usage": { "turns": run.turns, "tool_calls": run.tool_calls, "prompt_tokens": run.prompt_tokens,
+                   "completion_tokens": run.completion_tokens, "cost_usd": run.cost_usd, "lost_model_calls": run.lost_model_calls },
+        "model_calls": q("SELECT turn, attempt, state, request_sha256, prompt_tokens, completion_tokens, cost_usd, upstream_id FROM model_calls WHERE run_id = ?1 ORDER BY turn, attempt")?,
+        "tool_calls": q("SELECT call_id, turn, name, class, state, attempt, orb_task_id, fence_token, is_error, result_sha256 FROM agent_tool_calls WHERE run_id = ?1 ORDER BY started_at")?,
+        "approvals": q("SELECT id, kind, state, decided_by, payload_sha256 FROM agent_approvals WHERE run_id = ?1")?,
+        "effects": q("SELECT idempotency_key, kind, state, executions, result FROM agent_effects WHERE run_id = ?1")?,
+        "verifications": q("SELECT seq, passed, in_orb_exit, independent_exit, diff_sha256, modified_files, criteria, image FROM agent_verifications WHERE run_id = ?1 ORDER BY seq")?,
+        "diff": { "path": run_dir(home, run_id).join(format!("final-{}.diff", run.verifications)), "sha256": conn.query_row("SELECT diff_sha256 FROM agent_runs WHERE id = ?1", [run_id], |r| r.get::<_, Option<String>>(0))? },
+        "transcript_sha256": sha256_hex(transcript.as_bytes()),
+        "messages": conn.query_row("SELECT count(*) FROM agent_messages WHERE run_id = ?1", [run_id], |r| r.get::<_, i64>(0))?,
+        "events": conn.query_row("SELECT count(*) FROM agent_events WHERE run_id = ?1", [run_id], |r| r.get::<_, i64>(0))?,
+        "issued_at": now_ms(),
+    });
+    let path = run_dir(home, run_id).join("receipt.json");
+    let bytes = serde_json::to_vec_pretty(&receipt)?;
+    atomic_write(&path, &bytes)?;
+    let sha = sha256_hex(&bytes);
+    let tx = conn.unchecked_transaction()?;
+    check_lease(&tx, epoch)?;
+    tx.execute("UPDATE agent_runs SET receipt_path = ?1, receipt_sha256 = ?2 WHERE id = ?3", params![path.to_string_lossy(), sha, run_id])?;
+    emit(&tx, run_id, &run.root_goal_id, "run_completed", json!({ "receipt": path, "receipt_sha256": sha, "usage": receipt["usage"] }))?;
+    tx.commit()?;
+    Ok(path)
+}
+
+// ---------------------------------------------------------------------------
+// HTTP over a Unix socket (loop <-> supervisor)
+
+fn read_request(s: &mut UnixStream) -> Result<(String, Value)> {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let head_end = loop {
+        let n = s.read(&mut chunk)?;
+        if n == 0 {
+            bail!("eof");
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break i + 4;
+        }
+        if buf.len() > 64 * 1024 {
+            bail!("header too large");
+        }
+    };
+    let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
+    let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
+    let len: usize = head
+        .lines()
+        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap_or(0)))
+        .unwrap_or(0);
+    let mut body = buf[head_end..].to_vec();
+    while body.len() < len {
+        let n = s.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&chunk[..n]);
+    }
+    Ok((path, if body.is_empty() { json!({}) } else { serde_json::from_slice(&body)? }))
+}
+
+fn respond(s: &mut UnixStream, code: u16, v: &Value) {
+    let body = v.to_string();
+    let _ = s.write_all(format!("HTTP/1.1 {code} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+}
+
+fn h_state(ctx: &Ctx, b: &Value) -> Result<Value> {
+    let conn = hconn(&ctx.home)?;
+    let id = b["run"].as_str().context("run")?;
+    let run = load(&conn, id)?;
+    Ok(json!({
+        "state": run.state, "reason": run.state_reason, "model": run.model, "root_goal_id": run.root_goal_id,
+        "turn": assistant_turns(&conn, id)?, "messages": history(&conn, id)?,
+        "usage": { "turns": run.turns, "tool_calls": run.tool_calls, "tokens": run.prompt_tokens + run.completion_tokens, "cost_usd": run.cost_usd },
+        "limits": { "max_turns": run.max_turns, "max_tool_calls": run.max_tool_calls, "max_tokens": run.max_tokens, "max_usd": run.max_usd, "deadline_at": run.deadline_at },
+    }))
+}
+
+fn handle(ctx: Arc<Ctx>, mut s: UnixStream) {
+    let res = read_request(&mut s).and_then(|(path, body)| match path.as_str() {
+        "/v1/state" => h_state(&ctx, &body),
+        "/v1/model" => h_model(&ctx, &body),
+        "/v1/tool" => h_tool(&ctx, &body),
+        "/v1/finish" => h_finish(&ctx, &body),
+        other => Err(anyhow!("no route {other}")),
+    });
+    match res {
+        Ok(v) => respond(&mut s, 200, &v),
+        Err(e) => {
+            if e.downcast_ref::<tasks::FencedError>().is_some() {
+                eprintln!("agentd: fenced ({e}); exiting");
+                std::process::exit(3);
+            }
+            respond(&mut s, 500, &json!({ "error": format!("{e:#}") }));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Supervision of loop processes and runs
+
+fn loop_lock(home: &Path, run: &str) -> PathBuf {
+    run_dir(home, run).join("loop.lock")
+}
+
+fn kill_loop(home: &Path, run: &str) {
+    if let Ok(pid) = std::fs::read_to_string(run_dir(home, run).join("loop.pid")) {
+        if let Ok(pid) = pid.trim().parse::<i32>() {
+            if procs::flock_held(&loop_lock(home, run)).unwrap_or(false) {
+                procs::terminate_session(pid, 2000);
+            }
+        }
+    }
+}
+
+fn ensure_loop(home: &Path, run: &str) -> Result<()> {
+    std::fs::create_dir_all(run_dir(home, run))?;
+    let Some(lock) = procs::try_flock(&loop_lock(home, run))? else { return Ok(()) }; // alive: adopt
+    let log = std::fs::OpenOptions::new().create(true).append(true).open(run_dir(home, run).join("loop.log"))?;
+    let mut cmd = Command::new("bun");
+    cmd.arg(home.join("runtime").join("agent-loop.ts"))
+        .env_clear()
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HOME", run_dir(home, run))
+        .env("ORBD_AGENTD_SOCK", home.join("agentd.sock"))
+        .env("ORBD_RUN", run)
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log);
+    let fd = lock.as_raw_fd();
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let flags = libc::fcntl(fd, libc::F_GETFD);
+            if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let child = cmd.spawn().context("spawn agent loop (bun)")?;
+    drop(lock);
+    atomic_write(&run_dir(home, run).join("loop.pid"), child.id().to_string().as_bytes())?;
+    std::mem::forget(child);
+    Ok(())
+}
+
+fn reconcile_once(ctx: &Arc<Ctx>) -> Result<()> {
+    let conn = hconn(&ctx.home)?;
+    let n = conn.execute("UPDATE agent_lease SET heartbeat_at = ?1 WHERE id = 1 AND epoch = ?2", params![now_ms(), ctx.epoch])?;
+    if n != 1 {
+        eprintln!("agentd: lease lost; exiting");
+        std::process::exit(3);
+    }
+    let mut st = conn.prepare("SELECT id FROM agent_runs WHERE state IN ('Running','AwaitingApproval','Verifying')")?;
+    let ids: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    for id in ids {
+        let run = load(&conn, &id)?;
+        if run.cancel_requested {
+            set_state(&conn, ctx.epoch, &run, "Cancelled", Some("cancelled by operator"))?;
+            kill_loop(&ctx.home, &id);
+            continue;
+        }
+        if run.pause_requested {
+            conn.execute("UPDATE agent_runs SET pause_requested = 0 WHERE id = ?1", [&id])?;
+            set_state(&conn, ctx.epoch, &run, "Paused", Some("paused by operator"))?;
+            kill_loop(&ctx.home, &id);
+            continue;
+        }
+        if now_ms() > run.deadline_at {
+            set_state(&conn, ctx.epoch, &run, "Failed", Some("wall-clock deadline exceeded"))?;
+            kill_loop(&ctx.home, &id);
+            continue;
+        }
+        match run.state.as_str() {
+            "Running" => ensure_loop(&ctx.home, &id)?,
+            "Verifying" => spawn_verification(ctx, &id),
+            _ => {}
+        }
+    }
+    let mut st = conn.prepare("SELECT id FROM agent_runs WHERE state = 'Completed' AND receipt_path IS NULL")?;
+    let ids: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    for id in ids {
+        write_receipt(&ctx.home, ctx.epoch, &id)?;
+    }
+    for id in conn
+        .prepare("SELECT id FROM agent_runs WHERE state IN ('Completed','Failed','Cancelled','Paused')")?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .flatten()
+    {
+        if procs::flock_held(&loop_lock(&ctx.home, &id)).unwrap_or(false) {
+            kill_loop(&ctx.home, &id);
+        }
+    }
+    procs::reap_any();
+    Ok(())
+}
+
+pub fn agentd(home: &Path) -> Result<()> {
+    let conn = hconn(home)?;
+    let lease = acquire_lease(home, &conn)?;
+    eprintln!("agentd: epoch {} pid {}", lease.epoch, std::process::id());
+    std::fs::create_dir_all(home.join("runtime"))?;
+    atomic_write(&home.join("runtime").join("agent-loop.ts"), LOOP_TS.as_bytes())?;
+    // Model calls in flight when the previous supervisor died: billed upstream
+    // (maybe), never recorded. Account for them; the turn will be re-asked.
+    let mut st = conn.prepare("SELECT run_id, turn, attempt FROM model_calls WHERE state = 'Sent'")?;
+    let lost: Vec<(String, i64, i64)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+    for (run, turn, attempt) in lost {
+        let tx = conn.unchecked_transaction()?;
+        check_lease(&tx, lease.epoch)?;
+        tx.execute("UPDATE model_calls SET state = 'Lost', finished_at = ?1 WHERE run_id = ?2 AND turn = ?3 AND attempt = ?4", params![now_ms(), run, turn, attempt])?;
+        tx.execute("UPDATE agent_runs SET lost_model_calls = lost_model_calls + 1 WHERE id = ?1", [&run])?;
+        let root: String = tx.query_row("SELECT root_goal_id FROM agent_runs WHERE id = ?1", [&run], |r| r.get(0))?;
+        emit(&tx, &run, &root, "model_call_lost", json!({ "turn": turn, "attempt": attempt, "note": "supervisor died with the request in flight; usage unknown" }))?;
+        tx.commit()?;
+    }
+    for id in conn.prepare("SELECT id, root_goal_id FROM agent_runs WHERE state IN ('Running','AwaitingApproval','Verifying')")?
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.flatten()
+    {
+        emit(&conn, &id.0, &id.1, "supervisor_attached", json!({ "epoch": lease.epoch, "pid": std::process::id() }))?;
+    }
+    let sock = home.join("agentd.sock");
+    let _ = std::fs::remove_file(&sock);
+    let listener = UnixListener::bind(&sock)?;
+    std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600))?;
+    let ctx = Arc::new(Ctx { home: home.to_path_buf(), epoch: lease.epoch, verifying: Mutex::new(HashSet::new()) });
+    let rctx = ctx.clone();
+    std::thread::spawn(move || loop {
+        if let Err(e) = reconcile_once(&rctx) {
+            eprintln!("agentd: reconcile: {e:#}");
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    });
+    for s in listener.incoming() {
+        let Ok(s) = s else { continue };
+        let c = ctx.clone();
+        std::thread::spawn(move || handle(c, s));
+    }
+    drop(lease);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Operator actions (CLI). These are human decisions, recorded with the user.
+
+pub fn decide_approval(conn: &Connection, id: &str, approve: bool, reason: Option<&str>) -> Result<()> {
+    let (run_id, state): (String, String) = conn
+        .query_row("SELECT run_id, state FROM agent_approvals WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?
+        .with_context(|| format!("no approval {id}"))?;
+    if state != "Pending" {
+        bail!("approval {id} is already {state}");
+    }
+    let run = load(conn, &run_id)?;
+    let who = std::env::var("USER").unwrap_or_else(|_| "operator".into());
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE agent_approvals SET state = ?1, decided_by = ?2, reason = ?3, decided_at = ?4 WHERE id = ?5 AND state = 'Pending'",
+        params![if approve { "Approved" } else { "Denied" }, who, reason, now_ms(), id],
+    )?;
+    let pending: i64 = tx.query_row("SELECT count(*) FROM agent_approvals WHERE run_id = ?1 AND state = 'Pending'", [&run_id], |r| r.get(0))?;
+    if pending == 0 {
+        tx.execute("UPDATE agent_runs SET state = 'Running', state_reason = NULL WHERE id = ?1 AND state = 'AwaitingApproval'", [&run_id])?;
+    }
+    emit(&tx, &run_id, &run.root_goal_id, "approval_decided", json!({ "approval_id": id, "approved": approve, "by": who, "reason": reason }))?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn request_flag(conn: &Connection, run: &str, flag: &str) -> Result<()> {
+    let col = match flag {
+        "pause" => "pause_requested",
+        "cancel" => "cancel_requested",
+        _ => bail!("unknown flag"),
+    };
+    let n = conn.execute(&format!("UPDATE agent_runs SET {col} = 1 WHERE id = ?1 AND state IN ('Running','AwaitingApproval','Verifying','Paused')"), [run])?;
+    if n == 0 {
+        bail!("run {run} is not active");
+    }
+    if flag == "cancel" {
+        conn.execute("UPDATE agent_runs SET state = 'Cancelled', state_reason = 'cancelled by operator', finished_at = ?1 WHERE id = ?2 AND state = 'Paused'", params![now_ms(), run])?;
+    }
+    Ok(())
+}
+
+/// Resume a paused run; ambiguous tool calls must be resolved first.
+pub fn resume(conn: &Connection, run_id: &str, resolve: Option<(&str, &str)>) -> Result<()> {
+    let run = load(conn, run_id)?;
+    if run.state != "Paused" {
+        bail!("run {run_id} is {}", run.state);
+    }
+    let tx = conn.unchecked_transaction()?;
+    if let Some((call, how)) = resolve {
+        let row = tool_row(&tx, run_id, call)?.with_context(|| format!("no tool call {call}"))?;
+        if row.state != "Ambiguous" {
+            bail!("tool call {call} is {}, not Ambiguous", row.state);
+        }
+        match how {
+            "retry" => {
+                tx.execute("UPDATE agent_tool_calls SET state = 'Intent', attempt = attempt + 1, orb_task_id = NULL WHERE run_id = ?1 AND call_id = ?2", params![run_id, call])?;
+            }
+            "fail" | "applied" => {
+                let out = if how == "fail" { "ERROR: the operator marked this interrupted call as failed; inspect the workspace before continuing" } else { "OK (the operator confirmed this interrupted call took effect)" };
+                tx.execute(
+                    "UPDATE agent_tool_calls SET state = 'Completed', is_error = ?1, result = ?2, finished_at = ?3 WHERE run_id = ?4 AND call_id = ?5",
+                    params![how == "fail", json!({ "is_error": how == "fail", "output": out }).to_string(), now_ms(), run_id, call],
+                )?;
+                append_msg(&tx, run_id, "tool", Some(out), None, Some(call))?;
+                tx.execute("UPDATE agent_effects SET state = ?1 WHERE run_id = ?2 AND call_id = ?3 AND state = 'Ambiguous'", params![if how == "fail" { "Failed" } else { "Done" }, run_id, call])?;
+            }
+            other => bail!("resolution must be retry, fail or applied (got {other})"),
+        }
+        emit(&tx, run_id, &run.root_goal_id, "operator_resolved", json!({ "call_id": call, "resolution": how }))?;
+    }
+    let ambiguous: i64 = tx.query_row("SELECT count(*) FROM agent_tool_calls WHERE run_id = ?1 AND state = 'Ambiguous'", [run_id], |r| r.get(0))?;
+    if ambiguous > 0 {
+        bail!("run has {ambiguous} ambiguous tool call(s); resume with --resolve <call_id>=retry|fail|applied");
+    }
+    tx.execute("UPDATE agent_runs SET state = 'Running', state_reason = NULL, pause_requested = 0, updated_at = ?1 WHERE id = ?2", params![now_ms(), run_id])?;
+    emit(&tx, run_id, &run.root_goal_id, "run_resumed", json!({}))?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Persistent sessions: continue a finished run's conversation with a new instruction.
+pub fn continue_run(conn: &Connection, run_id: &str, message: &str, extra_secs: i64) -> Result<()> {
+    let run = load(conn, run_id)?;
+    if !matches!(run.state.as_str(), "Completed" | "Failed") {
+        bail!("only Completed or Failed runs can be continued (run is {})", run.state);
+    }
+    let tx = conn.unchecked_transaction()?;
+    append_msg(&tx, run_id, "user", Some(message), None, None)?;
+    tx.execute(
+        "UPDATE agent_runs SET state = 'Running', state_reason = NULL, receipt_path = NULL, finished_at = NULL,
+           deadline_at = max(deadline_at, ?1), updated_at = ?2 WHERE id = ?3",
+        params![now_ms() + extra_secs * 1000, now_ms(), run_id],
+    )?;
+    emit(&tx, run_id, &run.root_goal_id, "run_continued", json!({ "message": message }))?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn format_event(ty: &str, d: &Value) -> String {
+    let s = |v: &Value| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string());
+    match ty {
+        "model_response" => {
+            let calls: Vec<String> = d["tool_calls"].as_array().cloned().unwrap_or_default().iter().map(|c| format!("{}({})", s(&c["name"]), excerpt(&s(&c["arguments"]), 80))).collect();
+            format!("turn {} · {} tok in/{} out · ${:.5}{}{}", d["turn"], d["usage"]["prompt_tokens"], d["usage"]["completion_tokens"],
+                d["usage"]["cost_usd"].as_f64().unwrap_or(0.0),
+                d["content"].as_str().map(|c| format!(" · \"{}\"", excerpt(c, 120))).unwrap_or_default(),
+                if calls.is_empty() { String::new() } else { format!(" → {}", calls.join(", ")) })
+        }
+        "tool_call" => format!("{} {} [{}] {}", s(&d["call_id"]), s(&d["name"]), s(&d["class"]), excerpt(&d["args"].to_string(), 160)),
+        "tool_result" => format!("{} {} {}{}", s(&d["call_id"]), if d["is_error"] == true { "ERROR" } else { "ok" },
+            excerpt(&s(&d["output"]).replace('\n', " ⏎ "), 160), d["orb_task_id"].as_i64().map(|t| format!(" (orb task {t}, fence {})", d["fence_token"])).unwrap_or_default()),
+        "diff" => format!("{} {}", d["path"].as_str().map(str::to_string).unwrap_or_else(|| format!("{} files", d["files"].as_array().map(|a| a.len()).unwrap_or(0))),
+            excerpt(&s(&d["patch"]).replace('\n', " ⏎ "), 160)),
+        "test_result" => format!("{} `{}` exit {} · {} passed · {} failed", s(&d["phase"]), s(&d["command"]), d["exit_code"], d["passed"], d["failed"]),
+        "verification" => format!("#{} passed={} {}", d["seq"], d["passed"], d["criteria"].as_array().cloned().unwrap_or_default().iter()
+            .map(|c| format!("[{}] {}", if c["ok"] == true { "✓" } else { "✗" }, s(&c["name"]))).collect::<Vec<_>>().join(" ")),
+        _ => excerpt(&d.to_string(), 200),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(perms: &str) -> Run {
+        Run {
+            id: "r".into(), root_goal_id: "g".into(), orb: "o".into(), goal: "x".into(), model: "m".into(), state: "Running".into(),
+            state_reason: None, permissions: perms.into(), base_commit: "b".into(), verify_command: "bun test".into(), protect: vec![],
+            require: vec![], push_remote: None, push_prefix: "agent/".into(), max_turns: 1, max_tool_calls: 1, max_tokens: 1, max_usd: 1.0,
+            max_verifications: 1, deadline_at: 0, tool_timeout_secs: 1, turns: 0, tool_calls: 0, prompt_tokens: 0, completion_tokens: 0,
+            cost_usd: 0.0, lost_model_calls: 0, verifications: 0, pause_requested: false, cancel_requested: false, receipt_path: None,
+        }
+    }
+
+    fn class(perms: &str, name: &str, args: &str) -> (String, Option<String>) {
+        classify(&run(perms), name, args, None)
+    }
+
+    #[test]
+    fn classifies_tools_and_commands() {
+        assert_eq!(class("standard", "read_file", r#"{"path":"a"}"#).0, "read");
+        assert_eq!(class("standard", "edit_file", r#"{"path":"a","old_str":"","new_str":"x"}"#).0, "mutate");
+        assert_eq!(class("standard", "execute_command", r#"{"command":"bun test"}"#).0, "exec");
+        for c in ["rm -rf build", "rm -r x", "git reset --hard HEAD~1", "git clean -fdx", "git checkout .", "chmod -R 777 .", "DROP TABLE users", "dd if=/dev/zero of=x"] {
+            assert_eq!(class("standard", "execute_command", &json!({ "command": c }).to_string()).0, "destructive", "{c}");
+        }
+        for c in ["rm file.txt", "git checkout -b agent/x", "ls -la", "grep -r foo ."] {
+            assert_eq!(class("standard", "execute_command", &json!({ "command": c }).to_string()).0, "exec", "{c}");
+        }
+        assert_eq!(class("standard", "execute_command", r#"{"command":"git push origin HEAD:agent/x"}"#).0, "privileged");
+        assert_eq!(class("standard", "execute_command", r#"{"command":"orb-effect payment '{\"amount\":1}'"}"#).0, "privileged");
+        // Effects hidden inside compound commands are rejected outright.
+        for c in ["git add . && git push origin HEAD:agent/x", "echo $(git push origin x)", "true; orb-effect deploy '{}'", "git push --force origin HEAD:agent/x"] {
+            let (k, p) = class("standard", "execute_command", &json!({ "command": c }).to_string());
+            assert_eq!(k, "invalid", "{c}");
+            assert!(p.is_some());
+        }
+        // Validation and permissions.
+        assert!(class("standard", "read_file", "{}").1.unwrap().contains("missing"));
+        assert!(class("standard", "nope", "{}").1.unwrap().contains("tool not found"));
+        assert!(class("standard", "read_file", "{not json").1.unwrap().contains("not valid JSON"));
+        assert!(class("read-only", "edit_file", r#"{"path":"a","old_str":"","new_str":"x"}"#).1.unwrap().contains("permission denied"));
+        assert!(class("read-only", "read_file", r#"{"path":"a"}"#).1.is_none());
+    }
+
+    #[test]
+    fn parses_push_refspecs() {
+        assert_eq!(parse_effect("git push origin HEAD:agent/x"), Some(Ok(Effect::GitPush { src: "HEAD".into(), dst: "agent/x".into() })));
+        assert_eq!(parse_effect("git push origin agent/y"), Some(Ok(Effect::GitPush { src: "agent/y".into(), dst: "agent/y".into() })));
+        assert_eq!(parse_effect("git push origin HEAD:refs/heads/agent/z"), Some(Ok(Effect::GitPush { src: "HEAD".into(), dst: "agent/z".into() })));
+        assert!(matches!(parse_effect("git push"), Some(Err(_))));
+        assert_eq!(parse_effect("git status"), None);
+    }
+
+    #[test]
+    fn retry_safety_and_test_parsing() {
+        assert!(safe_to_retry("bun test", "bun test"));
+        assert!(safe_to_retry("git status", "make check"));
+        assert!(!safe_to_retry("git status > out.txt", "make check"));
+        assert!(!safe_to_retry("sleep 5 && echo x > f", "bun test"));
+        assert!(!safe_to_retry("npm install", "bun test"));
+        assert_eq!(parse_test_counts(" 3 pass\n 2 fail\nRan 5 tests"), (Some(3), Some(2)));
+        assert_eq!(parse_test_counts("test result: ok. 7 passed; 0 failed; 0 ignored"), (Some(7), Some(0)));
+        assert_eq!(parse_test_counts("==== 4 passed, 1 failed in 0.1s"), (Some(4), Some(1)));
+    }
+
+    #[test]
+    fn budgets_block_in_order() {
+        let mut r = run("standard");
+        r.max_turns = 5;
+        r.max_tokens = 100;
+        r.max_usd = 1.0;
+        r.deadline_at = now_ms() + 60_000;
+        assert!(budget_block(&r).is_none());
+        r.cost_usd = 1.0;
+        assert!(budget_block(&r).unwrap().contains("spend"));
+        r.cost_usd = 0.0;
+        r.prompt_tokens = 100;
+        assert!(budget_block(&r).unwrap().contains("tokens"));
+        r.prompt_tokens = 0;
+        r.turns = 5;
+        assert!(budget_block(&r).unwrap().contains("turns"));
+        r.turns = 0;
+        r.deadline_at = now_ms() - 1;
+        assert!(budget_block(&r).unwrap().contains("deadline"));
+    }
+}

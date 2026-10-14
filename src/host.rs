@@ -28,7 +28,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-pub const HOST_MIGRATIONS: &[(&str, &str)] = &[("0001_host", include_str!("../migrations/host/0001_host.sql"))];
+pub const HOST_MIGRATIONS: &[(&str, &str)] = &[
+    ("0001_host", include_str!("../migrations/host/0001_host.sql")),
+    ("0002_agent", include_str!("../migrations/host/0002_agent.sql")),
+];
 pub const NETWORK: &str = "orbd-net";
 pub const SNAPSHOT_REPO: &str = "orbd-snapshot";
 
@@ -72,6 +75,11 @@ pub fn size(name: &str) -> Result<Size> {
 pub struct Host {
     pub home: PathBuf,
     pub conn: Connection,
+    pending_source_url: std::cell::RefCell<Option<String>>,
+}
+
+pub fn is_url(s: &str) -> bool {
+    s.contains("://") || (s.starts_with("git@") && s.contains(':'))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -90,6 +98,7 @@ pub struct OrbRec {
     pub container_name: String,
     pub container_id: Option<String>,
     pub state_dir: String,
+    pub source_url: Option<String>,
     #[serde(skip)]
     pub portal_token: String,
     pub error: Option<String>,
@@ -111,6 +120,7 @@ fn rec(r: &rusqlite::Row) -> rusqlite::Result<OrbRec> {
         container_name: r.get("container_name")?,
         container_id: r.get("container_id")?,
         state_dir: r.get("state_dir")?,
+        source_url: r.get("source_url")?,
         portal_token: r.get("portal_token")?,
         error: r.get("error")?,
     })
@@ -140,7 +150,7 @@ impl Host {
         std::fs::create_dir_all(home.join("orbs"))?;
         std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o700))?;
         let conn = db::open_with(&home.join("host.db"), HOST_MIGRATIONS)?;
-        Ok(Host { home: home.to_path_buf(), conn })
+        Ok(Host { home: home.to_path_buf(), conn, pending_source_url: std::cell::RefCell::new(None) })
     }
 
     pub fn event(&self, orb: &str, event: &str, detail: &str) {
@@ -295,6 +305,42 @@ impl Host {
 
     /// Create (or resume an interrupted create of) an orb. Every step is
     /// recorded before moving on, so a crash at any point resumes here.
+    /// Create from a local path or a git URL (https://github.com/..., git@..., file://...).
+    /// URLs are cloned into a host cache first; the orb's `origin` is the URL.
+    pub fn create_from(&self, name: &str, source: &str, git_ref: Option<&str>, size_name: &str, use_snapshots: bool) -> Result<OrbRec> {
+        if !is_url(source) {
+            return self.create(name, Path::new(source), size_name, use_snapshots);
+        }
+        validate_name(name)?;
+        let cache = self.home.join("repos").join(&crate::util::sha256_hex(format!("{source}#{}", git_ref.unwrap_or("")).as_bytes())[..16]);
+        if cache.join(".git").exists() {
+            let st = Command::new("git").arg("-C").arg(&cache).args(["fetch", "-q", "origin"]).status()?;
+            if !st.success() {
+                bail!("git fetch {source} failed");
+            }
+            let target = git_ref.map(|r| format!("origin/{r}")).unwrap_or_else(|| "origin/HEAD".into());
+            let st = Command::new("git").arg("-C").arg(&cache).args(["reset", "-q", "--hard", &target]).status()?;
+            if !st.success() {
+                bail!("git reset to {target} failed");
+            }
+        } else {
+            std::fs::create_dir_all(cache.parent().unwrap())?;
+            let mut c = Command::new("git");
+            c.args(["clone", "-q"]);
+            if let Some(r) = git_ref {
+                c.args(["--branch", r]);
+            }
+            let st = c.arg(source).arg(&cache).env("GIT_TERMINAL_PROMPT", "0").status()?;
+            if !st.success() {
+                bail!("git clone {source} failed");
+            }
+        }
+        self.pending_source_url.replace(Some(source.to_string()));
+        let r = self.create(name, &cache, size_name, use_snapshots);
+        self.pending_source_url.replace(None);
+        r
+    }
+
     pub fn create(&self, name: &str, repo: &Path, size_name: &str, use_snapshots: bool) -> Result<OrbRec> {
         validate_name(name)?;
         let sz = size(size_name)?;
@@ -315,7 +361,9 @@ impl Host {
                     params![name, format!("{name}-{}", &nonce()[..6]), sz.name, repo.to_string_lossy(),
                             format!("orbd-{name}"), state_dir.to_string_lossy(), nonce(), now_ms()],
                 )?;
-                self.event(name, "registered", &repo.to_string_lossy());
+                let url = self.pending_source_url.borrow().clone();
+                self.conn.execute("UPDATE orbs SET source_url = ?1 WHERE name = ?2", params![url, name])?;
+                self.event(name, "registered", &url.unwrap_or_else(|| repo.to_string_lossy().into_owned()));
                 self.must(name)?
             }
         };
@@ -437,6 +485,10 @@ impl Host {
         let st = Command::new("git").args(["clone", "-q", "--no-hardlinks"]).arg(repo).arg(tmp.join("project")).status()?;
         if !st.success() {
             bail!("git clone {} failed", repo.display());
+        }
+        let url: Option<String> = self.conn.query_row("SELECT source_url FROM orbs WHERE name = ?1", [&r.name], |row| row.get(0))?;
+        if let Some(url) = url {
+            Command::new("git").arg("-C").arg(tmp.join("project")).args(["remote", "set-url", "origin", &url]).status()?;
         }
         let mut tar = Command::new("tar").arg("-C").arg(&tmp).args(["-cf", "-", "project"]).stdout(Stdio::piped()).spawn()?;
         let cp = Command::new("docker")

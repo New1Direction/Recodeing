@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod coder;
 pub mod config;
 pub mod crash;
 pub mod db;

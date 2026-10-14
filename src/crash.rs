@@ -21,6 +21,13 @@ pub const POINTS: &[&str] = &[
     "service.after_spawn",
     "host.after_container_create",
     "host.after_provision",
+    "agent.model.before_upstream",
+    "agent.model.after_upstream",
+    "agent.tool.after_intent",
+    "agent.tool.after_dispatch",
+    "agent.verify.running",
+    "effect.before_execute",
+    "effect.after_execute",
 ];
 
 pub fn point(name: &str) {

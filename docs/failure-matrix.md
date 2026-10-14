@@ -115,6 +115,26 @@ the DB, the WAL, the logs, and `prepared/`.
 | Setup leaves `~/.netrc` | Snapshot rejected by the credential audit; orb still runs |
 | Setup script changed and committed | New key, snapshot miss, setup ran, second snapshot |
 
+## Coding agent (`tests/agent.rs`)
+
+| Scenario | Outcome |
+|---|---|
+| agentd **and** the in-orb supervisor SIGKILLed during `sleep 6 && bun test` | The loop and worker survive; the new agentd attaches; the command ran once; the provider was asked each of the 10 turns once; tokens and cost equal the provider's; 20 messages intact; same worker identity; independently verified; receipt written |
+| Non-unique `edit_file` anchor | Rejected ("matches 2 times"); the agent retried with a unique anchor |
+| Approved `git push`, crash at `effect.after_execute` | Reconciled via `git ls-remote`, not re-pushed; the remote received one push |
+| Approved payment, crash at `effect.after_execute` | Reconciled via the connector's `status`; connector invoked once |
+| Push to `main` / push chained after `&&` / `rm -rf build` | Denied by branch policy / rejected as not standalone / denied by a human |
+| Turn, tool-call and spend budgets | Run Failed naming the budget; no provider call beyond the turn limit |
+| Read-only run edits; the model claims "All done, tests pass!" | Permission denied; two failed independent verifications; run Failed |
+| Worker killed mid `sleep 5 && echo > out.txt` | Run Paused (ambiguous); no model turns; resume refused until resolved; then Completed |
+| Cancel mid-command; 4 s deadline | Cancelled / Failed(deadline); loop processes stopped |
+
+Agent crash points: `agent.model.before_upstream`, `agent.model.after_upstream`,
+`agent.tool.after_intent`, `agent.tool.after_dispatch`, `agent.verify.running`,
+`effect.before_execute`, `effect.after_execute`. Only the `effect.*` points have dedicated
+tests; the others are recovered by the same journal paths, but have not been exercised in a
+test of their own.
+
 ## Known gaps (not covered)
 
 - Docker daemon restart while a task runs. Expected to follow the worker-crash path (container

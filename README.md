@@ -1,4 +1,10 @@
-# orbd: Spike 001, The Immortal Orb (+ Spike 002, your own orb platform)
+# orbd: Spike 001, The Immortal Orb (+ Spike 002, your own orb platform and coding agent)
+
+> **Coding agent:** `orbd host agentd` and `orbd host agent start <orb> --goal "…"` run an
+> autonomous coding agent in an orb. A first-party Bun loop does the reasoning. Rust is the
+> authority: it is the OpenRouter gateway, keeps the journal, enforces budgets and approvals,
+> and runs independent verification. The four tools run sandboxed. See
+> **[docs/agent.md](docs/agent.md)**.
 
 > **Spike 002:** `orbd host …` runs many sandboxed orbs on one machine. It covers per-orb
 > containers with resource limits, a base template, real snapshots (`docker commit` after
@@ -191,7 +197,7 @@ the worker publish a faulty receipt.
 ## Tests
 
 ```bash
-cargo test          # 15 unit + 16 end-to-end tests; needs a running Docker daemon
+cargo test          # 19 unit + 21 end-to-end tests (+1 ignored live-model test); needs Docker
 ```
 
 The end-to-end tests use the real binary, real Docker (`oven/bun:1-alpine`, pinned by digest
@@ -210,6 +216,7 @@ three consecutive green runs. After Spike 002 the full suite runs in about 91 s 
 | `tests/crash.rs` | 4 | all supervisor crash points, deterministic inbox revoke, Docker create crashes, hook and activation crashes |
 | `tests/faults.rs` | 4 | worker crash, corrupt receipts, deadlines without a supervisor, stale tokens |
 | `tests/hooks_services.rs` | 5 | fail-closed setup and resume, bounded hooks, service restart, health, single instance, boot-id wake |
+| `tests/agent.rs` | 5 (+1 ignored) | coding-agent acceptance with supervisor kills, exactly-once effects with approvals, budgets, permissions, fail-closed ambiguity, cancel/deadline, orb from GitHub, TypeScript tool and loop tests |
 | `tests/platform.rs` | 2 | sandboxed create, limits, portal auth and routing, supervisor crash in the sandbox, suspend and stop with portal wake, snapshot restore, snapshot content audit, host crash resume, setup failure, credential audit, key invalidation |
 
 In an Amp orb, `.agents/setup` installs Rust (and Docker if missing) and builds the tests.
@@ -218,15 +225,17 @@ In an Amp orb, `.agents/setup` installs Rust (and Docker if missing) and builds 
 ## Layout
 
 ```
-src/        host.rs (registry, sandboxes, snapshots, lifecycle)  portal.rs (auth proxy)  agent.rs (sandbox entrypoint)
+src/        coder.rs (agent supervisor: gateway, journal, tools, approvals, effects, verification)
+            host.rs (registry, sandboxes, snapshots, lifecycle)  portal.rs (auth proxy)  agent.rs (sandbox entrypoint)
             supervisor.rs (activation, loop, deactivation)  tasks.rs (state machine, fencing, decisions)
             spool.rs (mailbox, receipts, promotion)  worker.rs (Docker identity)  hooks.rs  services.rs
             snapshot.rs  orb.rs (create/provision/lease)  config.rs  docker.rs  procs.rs  crash.rs  db.rs
 migrations/ 0001_baseline 0002_lifecycle 0003_services 0004_snapshots 0005_platform   (per orb)
             host/0001_host   (host registry)
-worker/     worker.ts (persistent loop), job.ts (one execution)  — embedded into the binary
+worker/     worker.ts (persistent loop), job.ts (one execution), agent_tools.ts (sandboxed tools) — embedded
+agent/      loop.ts (the agent loop, run by agentd on the host) — embedded
 tests/      common/ harness, fixtures/project (setup, resume, orbd.toml, Bun web service)
-docs/       platform.md, failure-matrix.md, snapshot-contract.md
+docs/       agent.md, platform.md, failure-matrix.md, snapshot-contract.md
 ```
 
 ## Limitations (honest list)

@@ -226,7 +226,7 @@ fn platform_lifecycle_snapshots_portals() {
     let t = p.ok(&["submit", &a, &common::write_payload("a.txt", "from the sandbox", 3000)]).trim().parse::<i64>().unwrap();
     p.wait("task running", 30, || p.task(&a, t)["state"] == "Running");
     let worker_before = p.status(&a)["orb"]["worker"]["container_id"].clone();
-    p.exec(&a, "pkill -KILL -f 'orbd --orb /orb/state up'");
+    p.exec(&a, "pkill -KILL -f '[o]rbd --orb /orb/state up'");
     p.wait("task completed", 40, || p.task(&a, t)["state"] == "Completed");
     let st = p.status(&a);
     assert_eq!(st["orb"]["worker"]["container_id"], worker_before, "worker must be reconnected, not replaced");

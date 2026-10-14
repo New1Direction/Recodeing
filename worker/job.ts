@@ -12,6 +12,14 @@ const boot = process.env.WORKER_BOOT;
 // prove no duplicate execution.
 appendFileSync(`${SPOOL}/ledger/executions.log`, `${job.task_id} ${job.fence_token} ${boot} ${Date.now()}\n`);
 
+if (job.payload?.agent_tool) {
+  // Agent tool call: result (and any intent/diff files) go to staging.
+  const { runAgentTool } = await import("./agent_tools.ts");
+  const result = await runAgentTool(job.payload.agent_tool, staging);
+  writeFileSync(`${staging}/result.json`, JSON.stringify(result));
+  process.exit(0);
+}
+
 for (const step of job.payload?.steps ?? []) {
   switch (step.op) {
     case "write":

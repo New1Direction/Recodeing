@@ -1,0 +1,201 @@
+# orbd coding agent (Spike 002)
+
+An autonomous coding agent that runs inside ImOrb orbs. We own the loop. There is no agent
+framework and no extra control plane.
+
+| Layer | What it does |
+|---|---|
+| **Bun/TypeScript** `agent/loop.ts` (about 200 lines, on the host, no credentials) | The reasoning loop. It loads the task and conversation, builds the request (system prompt plus four tool schemas), calls the model through the gateway, parses and validates tool calls, executes them through the supervisor, feeds results back, and continues until the model stops calling tools. |
+| **Rust** `orbd host agentd` (`src/coder.rs`) | The authority. It is the trusted OpenRouter gateway (it alone holds the key). It journals model requests and responses, tool intent before execution, results with hashes, usage and cost. It also enforces budgets and permissions, holds approvals, executes irreversible effects exactly once, and verifies completion independently. |
+| **Docker orb** | Tools run in the orb sandbox as fenced orb tasks on the existing worker (`worker/agent_tools.ts`). |
+| **SQLite** `~/.orbd/host.db` | Runs, messages (the session), model calls, tool calls, approvals, effects, verifications, events. The sandbox cannot write it. |
+
+```diagram
+┌──────────────── host ─────────────────────────────────────────────────────────────┐
+│ bun agent-loop.ts ──unix socket──▶ orbd host agentd (Rust)                         │
+│   prompt, schemas, parse,            ├─ /v1/model → journal → budget → OpenRouter  │
+│   validate, iterate                  ├─ /v1/tool  → intent → policy/approval →     │
+│                                      │              orb task (fenced) → result     │
+│                                      ├─ /v1/finish → independent verification      │
+│                                      └─ host.db (runs, messages, model_calls,      │
+│                                         agent_tool_calls, approvals, effects,      │
+│                                         verifications, events)                    │
+│   effect broker: git push / connectors (credentials stay on the host)             │
+└──────────────────────────────────────┬────────────────────────────────────────────┘
+                                        │ orb tasks (client_key, fence tokens)
+┌──────────── orb container ────────────▼────────────────────────────────────────────┐
+│ orbd up → worker → job.ts → agent_tools.ts: list_files · read_file · edit_file ·     │
+│ execute_command, confined to /workspace/project                                     │
+└──────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+## Use it
+
+```bash
+printf '%s' "$KEY" | orbd host secret set OPENROUTER_API_KEY   # held by the gateway only
+orbd host create calc --repo https://github.com/owner/repo [--ref main]
+orbd host agentd &                                              # the supervisor
+orbd host agent start calc --model <openrouter-model-id> \
+    --goal "Add clamp(value,min,max) to src/math.ts with tests; make bun test pass" \
+    --verify "bun test" --protect test/math.test.ts --require src/,test/ \
+    --max-turns 30 --max-usd 0.50 --deadline-secs 1800
+orbd host agent watch <run> --follow        # model messages, tool calls, diffs, test results
+orbd host agent approvals                   # pending pushes / payments / destructive commands
+orbd host agent approve <apr-id>   |   orbd host agent deny <apr-id> --reason "…"
+orbd host agent pause|resume|cancel <run>  # resume --resolve <call>=retry|fail|applied
+orbd host agent continue <run> "also handle NaN"   # persistent session
+orbd host agent receipt <run>              # evidence receipt (JSON)
+```
+
+`ORBD_MODEL_BASE_URL` points the gateway at any OpenAI-compatible endpoint. The default is
+`https://openrouter.ai/api/v1`. The tests point it at a scripted server.
+
+## Tools
+
+These follow the [How to Build an Agent](https://ampcode.com/notes/how-to-build-an-agent)
+tools, hardened.
+
+| Tool | Behavior |
+|---|---|
+| `list_files(path?)` | JSON array; directories end in `/`; `.git` and `node_modules` are not descended into; capped at 2000 entries; symlinks that leave the workspace are marked. |
+| `read_file(path)` | Contents up to 256 KiB, with the file's sha256. |
+| `edit_file(path, old_str, new_str)` | `old_str` must match **exactly once**: zero matches gives "not found", more than one gives "matches N times". An empty `old_str` only creates a missing file. Writes are atomic (temp file plus rename). An intent record with pre- and post-edit sha256 is written to staging **first**. |
+| `execute_command(command, timeout_secs?)` | `bash -c` in the repo root, in its own process group. Wall-clock timeout (capped by the run), `ulimit -t` (CPU) and `-f` (1 GiB files), container cgroup limits, scrubbed environment, stdout and stderr capped at 32 KiB each. |
+
+Every path is resolved inside `/workspace/project`. Absolute paths, `..` escapes, NUL bytes,
+symlinks leading outside, writes through symlinks, and writes under `.git` are all rejected
+(`worker/agent_tools.test.ts`).
+
+## Durability and the journal
+
+- **Model calls.** A `model_calls` row is written as `Sent` before the request leaves, and
+  becomes `Completed` with the response, usage and cost.
+  - A turn that already has a completed response is replayed from the journal, never re-asked.
+  - A `Sent` row found after a supervisor crash becomes `Lost` and is counted in
+    `lost_model_calls`; that turn is asked again.
+  - The gateway rejects a request whose history does not match the journal. Tool-call ids
+    are normalized.
+- **Tool calls.** The intent is recorded first, keyed by `(run, call_id)`. Only calls present
+  in the latest journaled assistant turn are accepted, and arguments come from the journal,
+  not from the loop.
+  - Dispatch uses a deterministic `client_key` (`agent:<run>:<call>:<attempt>`), so "submit,
+    crash, submit again" yields the same orb task.
+  - Results are read from the orb task's fenced receipt artifact. Their sha256 is checked
+    against the receipt and recorded with the fence token.
+- **The loop holds no state.** After any restart (loop, agentd, or the in-orb supervisor) it
+  reloads the conversation. Completed tool calls return their recorded result. In-flight ones
+  re-attach to the same orb task.
+- **Interrupted calls.** When the sandbox loses a call (worker killed), the outcome is decided
+  by effect class:
+  - `read`: retried.
+  - `edit_file`: the intent is checked against the file's hash. The post-edit hash means it
+    was applied and is completed; the pre-edit hash means it was not and is retried; anything
+    else is **ambiguous**.
+  - Commands: only test and read-only commands are retried. Anything else is **ambiguous**.
+  - An ambiguous outcome sets the run to **Paused**, and no model turn runs until an operator
+    resolves it with `resume --resolve <call>=retry|fail|applied`.
+- **Supervisor lease.** agentd holds an `flock` plus an epoch in `agent_lease`, and every
+  write checks the epoch. Every run, event and orb-task payload carries the `root_goal_id`.
+
+## Budgets and limits
+
+The gateway enforces these before each model call. A run that hits one is **Failed** with the
+budget named:
+
+- `--max-turns`
+- `--max-tokens` (also caps `max_tokens` per call)
+- `--max-usd` (from OpenRouter's `usage.cost`)
+- `--deadline-secs` (also checked every 500 ms)
+
+The tool-call path enforces `--max-tool-calls`. `pause`, `resume` and `cancel` are explicit
+operator flags, and they stop the loop process.
+
+## Approvals and irreversible effects
+
+| Request (via `execute_command`) | Handling |
+|---|---|
+| `git push origin <src>:<branch>` | The sandbox bundles the commit; a human approves the exact commit, branch and remote; the **host** pushes with host credentials. The remote is fixed per run (`--push-remote`) and the branch must start with `--push-prefix`. Pushes with flags or inside compound commands are rejected. |
+| `orb-effect <kind> '<json>'` (deploy, payment, …) | The connector is configured on the host in `~/.orbd/connectors.toml` (`command`, optional `status`). It is approved, then run once with `ORBD_IDEMPOTENCY_KEY`. |
+| Destructive commands (`rm -r`, `git reset --hard`, `git clean -f`, `DROP TABLE`, …) | Approved, then run in the sandbox. Under `--permissions autonomous` they run without approval. |
+
+An effect is recorded as `Executing` before it runs.
+- If the supervisor dies after the effect but before recording it, recovery **reconciles**
+  instead of repeating it: `git ls-remote` for pushes, the connector's `status` command for
+  others.
+- With no way to reconcile, the effect is ambiguous and the run is Paused.
+
+The test crashes agentd at `effect.after_execute` for both a push and a payment. The remote
+received one push and the connector was invoked once.
+
+## Verification (completion is never the agent's word)
+
+When the model stops calling tools, the run enters `Verifying`:
+
+1. The project's tests run **inside the orb**, with exit code and bounded log recorded.
+2. The **diff and modified files** relative to the base commit are exported, with the diff's
+   sha256 recorded.
+3. **Independent re-run.** A fresh container is created from the orb's prepared snapshot,
+   using `--network none` when a snapshot exists. It checks out the base commit, applies the
+   diff, restores protected paths (`--protect`), and runs the verify command.
+4. **Criteria:**
+   - the tests pass in both places;
+   - the diff is non-empty;
+   - protected files are unchanged;
+   - every `--require` path is touched.
+
+If verification fails, the findings are sent to the model as a new message and the loop
+continues, up to `--max-verifications`. If it passes, the run is **Completed** and an
+**evidence receipt** is written to `~/.orbd/agent/<run>/receipt.json`, with its sha256
+stored. The receipt includes usage, every model call (request hash), every tool call (orb
+task, fence token, result hash), approvals, effects, verification criteria, the diff hash and
+path, the transcript hash, and the worker identity.
+
+## Events
+
+These are streamed through `agent_events` and `orbd host agent watch --follow`:
+
+- Run lifecycle: `run_started`, `run_paused`, `run_resumed`, `run_failed`, `run_cancelled`,
+  `run_completed`.
+- Model: `model_request`, `model_response`, `model_error`, `model_call_lost`.
+- Tools: `tool_call`, `tool_dispatched`, `tool_result`, `tool_retry`, `tool_ambiguous`,
+  `diff`, `test_result`.
+- Approvals and effects: `approval_requested`, `approval_decided`, `effect_started`,
+  `effect_executed`.
+- Verification: `final_message`, `verification_started`, `verification`.
+- Supervision: `supervisor_attached`, `operator_resolved`.
+
+Events are at message granularity, not token-by-token streaming.
+
+## Evidence (tests/agent.rs)
+
+| Test | What it proves |
+|---|---|
+| `agent_acceptance_survives_supervisor_kill` | The orb is created from a git URL. The agent lists, reads, makes a non-unique edit (rejected) and retries it, writes tests, sees `bun test` fail, fixes the bug, and re-runs. While `sleep 6 && bun test` runs, **both agentd and the in-orb supervisor are SIGKILLed** and agentd is restarted. Result: Completed. Each of the 9 tool calls ran once in the sandbox. The provider was asked each of the 10 turns exactly once. Tokens and cost equal the provider's numbers. 20 messages survived. Same worker identity. Independent verification passed in the snapshot sandbox. Diff and receipt are produced. |
+| `agent_effects_need_approval_and_happen_exactly_once` | An approved push and an approved payment each survive a crash at `effect.after_execute` with exactly one execution. A push to `main` is denied by policy, a chained push is rejected, and `rm -rf` is denied by a human. |
+| `agent_budgets_permissions_and_fail_closed` | Turn, tool-call and spend budgets each fail the run (no provider call beyond the limit). In a read-only run the edit is denied, the false "All done" is rejected twice by verification, and the run fails. A worker killed mid-command gives Paused (ambiguous) and no model turns until resolved. Cancel and the deadline stop the loop. |
+| `orb_from_github_repository` | A real `https://github.com/octocat/Hello-World` orb, with `origin` set to the GitHub URL. |
+| `typescript_unit_tests` | Sandbox path and symlink rules, edit uniqueness, command bounds, loop schema validation. |
+| `live_openrouter_coding_task` (ignored) | The same task against a real OpenRouter model. Needs `OPENROUTER_API_KEY` and `ORBD_LIVE_MODEL`. **Not run here: no key.** |
+
+## Limitations
+
+- **The acceptance model is scripted.** No OpenRouter key was available, so the real-model
+  path (`live_openrouter_coding_task`) is written but has not been run. The gateway speaks
+  OpenRouter's chat-completions protocol, but it was exercised only against the scripted
+  server.
+- **Destructive-command detection is pattern-based.** It is advisory: an agent can obfuscate a
+  command. The real boundary is the sandbox, which has no host credentials, no Docker socket,
+  and is a disposable snapshot-backed workspace. External effects are only possible through
+  the broker.
+- **Tool results come from the orb's own receipt store.** Untrusted code in the sandbox runs
+  as the orb user, which can write `orb.db` and the spool, so it could feed the agent forged
+  tool results. That can mislead the agent, but it cannot fake completion, approvals, budgets
+  or external effects: those are decided on the host and by the independent verifier.
+- **Sandbox network is open** (setup needs it). The independent verifier runs with
+  `--network none` only when a snapshot exists.
+- **One tool call executes at a time per run.** Runs are independent of each other.
+- **No token-level streaming.** Events are emitted per message, tool call, diff and test result.
+- **Cost of lost calls is unknown.** A model call lost in a crash is counted (`lost_model_calls`)
+  but its cost is not, because the provider's response never arrived.
+- **The loop runs on the host as the host user.** It is first-party code with a scrubbed
+  environment. It never executes model output; tools run only in the sandbox.

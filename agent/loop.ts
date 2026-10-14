@@ -1,0 +1,183 @@
+// orbd agent loop: a minimal, first-party coding-agent loop (no framework).
+//
+//   load task + conversation  ->  call model with tool definitions  ->
+//   parse + validate tool calls  ->  execute via the supervisor  ->
+//   return structured results  ->  repeat, until the model stops calling
+//   tools; then ask the supervisor to verify independently.
+//
+// This process holds no state and no credentials. Everything durable (the
+// conversation, model calls, tool intents and results, budgets, approvals)
+// lives in the Rust supervisor (`orbd host agentd`), which it reaches over a
+// Unix socket. The loop can be killed at any point: on restart it reloads the
+// conversation and continues. Model turns already answered are replayed from
+// the journal, and tool calls already executed return their recorded result,
+// so nothing is executed twice.
+
+import { existsSync } from "node:fs";
+
+const SOCK = process.env.ORBD_AGENTD_SOCK!;
+const RUN = process.env.ORBD_RUN!;
+
+export const SYSTEM_PROMPT = `You are an autonomous coding agent working inside an isolated sandbox that contains a git checkout of the project.
+
+Work like a careful engineer:
+- Explore with list_files and read_file before changing code.
+- Change files only with edit_file. old_str must match the file exactly and occur exactly once; include enough surrounding context. To create a new file, pass an empty old_str.
+- Run the project's tests with execute_command and fix failures. Commands run from the repository root with a time limit.
+- Some actions need human approval and may be denied: pushing (run exactly \`git push origin HEAD:<branch>\` as a standalone command), external effects (\`orb-effect <deploy|payment> '<json>'\`), and destructive commands (rm -r, git reset --hard, ...).
+- When the task is complete, reply with a short summary and no tool calls. Your summary is not taken as proof: the supervisor independently re-runs the tests on your changes in a fresh sandbox, and tells you if they fail.`;
+
+type Tool = { name: string; description: string; parameters: { type: "object"; properties: Record<string, any>; required: string[] } };
+
+export const TOOLS: Tool[] = [
+  {
+    name: "list_files",
+    description: "List files and directories recursively under a path relative to the repository root (default: the root). Directories end with '/'. Large directories such as .git and node_modules are not descended into.",
+    parameters: { type: "object", properties: { path: { type: "string", description: "Relative directory path. Optional." } }, required: [] },
+  },
+  {
+    name: "read_file",
+    description: "Read the contents of a file at a path relative to the repository root. Do not use this on directories.",
+    parameters: { type: "object", properties: { path: { type: "string", description: "Relative file path." } }, required: ["path"] },
+  },
+  {
+    name: "edit_file",
+    description: "Edit a text file by replacing old_str with new_str. old_str must occur exactly once in the file. If the file does not exist and old_str is empty, the file is created with new_str as its content (parent directories are created).",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Relative file path." },
+        old_str: { type: "string", description: "Exact text to replace; must match exactly once. Empty to create a new file." },
+        new_str: { type: "string", description: "Replacement text." },
+      },
+      required: ["path", "old_str", "new_str"],
+    },
+  },
+  {
+    name: "execute_command",
+    description: "Run a bash command in the repository root inside the sandbox and return exit code, stdout and stderr (bounded). Use it to run tests and builds.",
+    parameters: {
+      type: "object",
+      properties: {
+        command: { type: "string", description: "The bash command." },
+        timeout_secs: { type: "number", description: "Optional time limit in seconds (capped by the run's limit)." },
+      },
+      required: ["command"],
+    },
+  },
+];
+
+/** Validate a model tool call against our schemas. Returns an error string or null. */
+export function validateToolCall(tc: any): string | null {
+  const tool = TOOLS.find((t) => t.name === tc?.function?.name);
+  if (!tool) return `tool not found: ${tc?.function?.name}`;
+  let args: any;
+  try {
+    args = JSON.parse(tc.function.arguments || "{}");
+  } catch {
+    return "arguments are not valid JSON";
+  }
+  if (typeof args !== "object" || args === null || Array.isArray(args)) return "arguments must be a JSON object";
+  for (const r of tool.parameters.required) if (!(r in args)) return `missing required argument: ${r}`;
+  for (const [k, v] of Object.entries(args)) {
+    const spec = tool.parameters.properties[k];
+    if (!spec) return `unknown argument: ${k}`;
+    if (spec.type === "string" && typeof v !== "string") return `argument ${k} must be a string`;
+    if (spec.type === "number" && typeof v !== "number") return `argument ${k} must be a number`;
+  }
+  return null;
+}
+
+function log(msg: string) {
+  console.log(`${new Date().toISOString()} [loop ${RUN}] ${msg}`);
+}
+
+/** POST to the supervisor. Retries while the supervisor is down or restarting. */
+async function api(path: string, body: unknown): Promise<any> {
+  const until = Date.now() + 10 * 60 * 1000;
+  let delay = 200;
+  while (true) {
+    try {
+      const r = await fetch(`http://agentd${path}`, {
+        method: "POST",
+        unix: SOCK,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      } as any);
+      const j = await r.json();
+      if (r.status >= 500) throw new Error(j.error ?? `HTTP ${r.status}`);
+      return j;
+    } catch (e) {
+      if (Date.now() > until) throw e;
+      // Our supervisor's home is gone (deleted or moved): nothing to resume.
+      if (!existsSync(SOCK) && Date.now() > until - 9 * 60 * 1000) throw e;
+      log(`supervisor unavailable (${(e as Error).message}); retrying`);
+      await Bun.sleep(delay);
+      delay = Math.min(delay * 2, 2000);
+    }
+  }
+}
+
+/** Long-poll an idempotent endpoint until it reports a result. */
+async function untilDone(path: string, body: unknown): Promise<any> {
+  while (true) {
+    const r = await api(path, body);
+    if (!r.pending) return r;
+  }
+}
+
+export async function main() {
+  log("start");
+  let modelErrors = 0;
+  while (true) {
+    const st = await api("/v1/state", { run: RUN });
+    if (st.state !== "Running") {
+      log(`run is ${st.state}${st.reason ? ` (${st.reason})` : ""}; exiting`);
+      return;
+    }
+    const msgs: any[] = st.messages;
+    const last = msgs[msgs.length - 1];
+    if (last?.role === "assistant" && last.tool_calls?.length) {
+      const answered = new Set(msgs.filter((m) => m.role === "tool").map((m) => m.tool_call_id));
+      const pending = last.tool_calls.filter((tc: any) => !answered.has(tc.id));
+      if (pending.length > 0) {
+        for (const tc of pending) {
+          const problem = validateToolCall(tc);
+          log(`tool ${tc.function?.name} ${tc.id}${problem ? ` (invalid: ${problem})` : ""}`);
+          const r = await untilDone("/v1/tool", { run: RUN, call_id: tc.id, client_validation: problem });
+          if (r.stop) break;
+        }
+        continue;
+      }
+    } else if (last?.role === "assistant") {
+      log("final message; requesting independent verification");
+      const r = await untilDone("/v1/finish", { run: RUN });
+      log(`verification: ${r.status ?? r.stop}`);
+      continue;
+    }
+    const request = {
+      model: st.model,
+      messages: [{ role: "system", content: SYSTEM_PROMPT }, ...msgs],
+      tools: TOOLS.map((t) => ({ type: "function", function: t })),
+      tool_choice: "auto",
+      max_tokens: 4096,
+    };
+    const r = await untilDone("/v1/model", { run: RUN, turn: st.turn, request });
+    if (r.error) {
+      modelErrors++;
+      log(`model error: ${r.error}`);
+      await Bun.sleep(Math.min(1000 * 2 ** modelErrors, 15000));
+      continue;
+    }
+    modelErrors = 0;
+    const calls = r.response?.choices?.[0]?.message?.tool_calls ?? [];
+    log(`turn ${st.turn}: ${calls.length} tool call(s)${r.replayed ? " (replayed from journal)" : ""}`);
+  }
+}
+
+if (import.meta.main) {
+  main().catch((e) => {
+    log(`fatal: ${e?.stack ?? e}`);
+    process.exit(1);
+  });
+}

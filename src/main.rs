@@ -78,8 +78,12 @@ enum HostOp {
     /// Create an orb from a git repository (committed HEAD).
     Create {
         name: String,
+        /// Local git repository path, or a git URL (e.g. https://github.com/owner/repo).
         #[arg(long)]
-        repo: PathBuf,
+        repo: String,
+        /// Branch or tag to check out when --repo is a URL.
+        #[arg(long = "ref")]
+        git_ref: Option<String>,
         #[arg(long, default_value = "small")]
         size: String,
         /// Always run setup; never restore or publish snapshots.
@@ -127,11 +131,98 @@ enum HostOp {
         #[command(subcommand)]
         op: SnapOp,
     },
+    /// The agent supervisor: model gateway, tool journal, approvals, verification.
+    Agentd,
+    /// Autonomous coding agent runs.
+    Agent {
+        #[command(subcommand)]
+        op: AgentOp,
+    },
     /// Host secret store; values reach only resume hooks, at start and wake.
     Secret {
         #[command(subcommand)]
         op: SecretOp,
     },
+}
+
+#[derive(Subcommand)]
+enum AgentOp {
+    /// Start a coding task in an orb (natural-language goal).
+    Start {
+        #[arg(value_name = "ORB")]
+        orb_name: String,
+        #[arg(long)]
+        goal: String,
+        /// OpenRouter model id, e.g. anthropic/claude-... or openai/...
+        #[arg(long)]
+        model: String,
+        /// Command that must pass for the task to count as done.
+        #[arg(long)]
+        verify: String,
+        /// Paths whose existing files the agent must not change (restored before independent verification).
+        #[arg(long, value_delimiter = ',')]
+        protect: Vec<String>,
+        /// Paths the change must touch, e.g. src/,test/
+        #[arg(long, value_delimiter = ',')]
+        require: Vec<String>,
+        #[arg(long, default_value = "standard")]
+        permissions: String,
+        /// Remote the push broker may push to (pushes are disabled without it).
+        #[arg(long)]
+        push_remote: Option<String>,
+        #[arg(long, default_value = "agent/")]
+        push_prefix: String,
+        #[arg(long, default_value_t = 40)]
+        max_turns: i64,
+        #[arg(long, default_value_t = 120)]
+        max_tool_calls: i64,
+        #[arg(long, default_value_t = 1_000_000)]
+        max_tokens: i64,
+        #[arg(long, default_value_t = 5.0)]
+        max_usd: f64,
+        #[arg(long, default_value_t = 3)]
+        max_verifications: i64,
+        #[arg(long, default_value_t = 3600)]
+        deadline_secs: i64,
+        #[arg(long, default_value_t = 300)]
+        tool_timeout_secs: i64,
+        #[arg(long)]
+        root_goal: Option<String>,
+    },
+    List,
+    Status { run: String },
+    /// Print the event stream (model messages, tool calls, diffs, test results, approvals).
+    Watch {
+        run: String,
+        #[arg(long)]
+        follow: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    Approvals,
+    Approve { id: String },
+    Deny {
+        id: String,
+        #[arg(long, default_value = "denied")]
+        reason: String,
+    },
+    Pause { run: String },
+    Cancel { run: String },
+    /// Resume a paused run; ambiguous calls need --resolve <call_id>=retry|fail|applied.
+    Resume {
+        run: String,
+        #[arg(long)]
+        resolve: Option<String>,
+    },
+    /// Continue a finished session with a new instruction.
+    Continue {
+        run: String,
+        message: String,
+        #[arg(long, default_value_t = 3600)]
+        extra_secs: i64,
+    },
+    /// Print the evidence receipt path and contents.
+    Receipt { run: String },
 }
 
 #[derive(Subcommand)]
@@ -303,8 +394,8 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
             let (tag, id) = h.ensure_base_image()?;
             println!("base template {tag} ({id}); network {}", orbd::host::NETWORK);
         }
-        HostOp::Create { name, repo, size, no_snapshot } => {
-            let r = h.create(&name, &repo, &size, !no_snapshot)?;
+        HostOp::Create { name, repo, git_ref, size, no_snapshot } => {
+            let r = h.create_from(&name, &repo, git_ref.as_deref(), &size, !no_snapshot)?;
             println!("orb {} {} (container {}, {})", r.name, r.state, &r.container_id.unwrap_or_default()[..12],
                 match &r.restored_from { Some(k) => format!("restored from snapshot {k}"), None => "provisioned by setup".into() });
         }
@@ -347,6 +438,8 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
             println!("{a}\n{b}");
         }
         HostOp::Serve { bind } => orbd::portal::Portal::new(home).serve(&bind)?,
+        HostOp::Agentd => orbd::coder::agentd(&home)?,
+        HostOp::Agent { op } => agent_cmd(&h, op)?,
         HostOp::Secret { op } => match op {
             SecretOp::Set { name } => {
                 let mut v = String::new();
@@ -372,6 +465,90 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
             SnapOp::Delete { key } => println!("deleted {}", h.delete_snapshot(&key)?),
             SnapOp::Gc => println!("removed {} expired snapshots", h.gc_snapshots()?),
         },
+    }
+    Ok(())
+}
+
+fn agent_cmd(h: &Host, op: AgentOp) -> Result<()> {
+    use orbd::coder;
+    let conn = &h.conn;
+    match op {
+        AgentOp::Start { orb_name: orb, goal, model, verify, protect, require, permissions, push_remote, push_prefix, max_turns,
+                         max_tool_calls, max_tokens, max_usd, max_verifications, deadline_secs, tool_timeout_secs, root_goal } => {
+            let id = coder::create_run(h, &coder::RunSpec {
+                orb, goal, model, verify_command: verify, protect, require, permissions, push_remote, push_prefix,
+                max_turns, max_tool_calls, max_tokens, max_usd, max_verifications, deadline_secs, tool_timeout_secs,
+                root_goal_id: root_goal,
+            })?;
+            println!("{id}");
+        }
+        AgentOp::List => {
+            let mut st = conn.prepare("SELECT id, orb, state, turns, tool_calls, cost_usd, substr(goal, 1, 60) FROM agent_runs ORDER BY created_at")?;
+            let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, f64>(5)?, r.get::<_, String>(6)?)))?;
+            for row in rows {
+                let (id, orb, state, t, tc, cost, goal) = row?;
+                println!("{id}  {orb:<16} {state:<16} turns={t:<3} tools={tc:<4} ${cost:.4}  {goal}");
+            }
+        }
+        AgentOp::Status { run } => {
+            let r = coder::load(conn, &run)?;
+            let approvals: Vec<(String, String, String)> = conn.prepare("SELECT id, state, summary FROM agent_approvals WHERE run_id = ?1")?
+                .query_map([&run], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+            println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                "run": r.id, "root_goal_id": r.root_goal_id, "orb": r.orb, "state": r.state, "reason": r.state_reason,
+                "model": r.model, "goal": r.goal,
+                "usage": { "turns": r.turns, "tool_calls": r.tool_calls, "prompt_tokens": r.prompt_tokens,
+                           "completion_tokens": r.completion_tokens, "cost_usd": r.cost_usd, "lost_model_calls": r.lost_model_calls,
+                           "verifications": r.verifications },
+                "limits": { "max_turns": r.max_turns, "max_tool_calls": r.max_tool_calls, "max_tokens": r.max_tokens, "max_usd": r.max_usd,
+                            "deadline_at": r.deadline_at },
+                "approvals": approvals, "receipt": r.receipt_path,
+            }))?);
+        }
+        AgentOp::Watch { run, follow, json } => {
+            let mut last = 0i64;
+            loop {
+                let mut st = conn.prepare("SELECT seq, at, type, data FROM agent_events WHERE run_id = ?1 AND seq > ?2 ORDER BY seq")?;
+                let rows: Vec<(i64, i64, String, String)> = st.query_map(rusqlite::params![run, last], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
+                for (seq, at, ty, data) in rows {
+                    last = seq;
+                    if json {
+                        println!("{}", serde_json::json!({ "seq": seq, "at": at, "type": ty, "data": serde_json::from_str::<serde_json::Value>(&data)? }));
+                    } else {
+                        let d: serde_json::Value = serde_json::from_str(&data)?;
+                        println!("{seq:>4} {:>13} {ty:<20} {}", at, coder::format_event(&ty, &d));
+                    }
+                }
+                let state: String = conn.query_row("SELECT state FROM agent_runs WHERE id = ?1", [&run], |r| r.get(0))?;
+                if !follow || matches!(state.as_str(), "Completed" | "Failed" | "Cancelled") {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+        }
+        AgentOp::Approvals => {
+            let mut st = conn.prepare("SELECT id, run_id, kind, summary, payload_sha256 FROM agent_approvals WHERE state = 'Pending' ORDER BY created_at")?;
+            for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))? {
+                let (id, run, kind, summary, sha) = row?;
+                println!("{id}  {run}  {kind}  {summary}  (payload sha256 {})", &sha[..12]);
+            }
+        }
+        AgentOp::Approve { id } => { coder::decide_approval(conn, &id, true, None)?; println!("{id} approved"); }
+        AgentOp::Deny { id, reason } => { coder::decide_approval(conn, &id, false, Some(&reason))?; println!("{id} denied"); }
+        AgentOp::Pause { run } => { coder::request_flag(conn, &run, "pause")?; println!("pause requested"); }
+        AgentOp::Cancel { run } => { coder::request_flag(conn, &run, "cancel")?; println!("cancel requested"); }
+        AgentOp::Resume { run, resolve } => {
+            let res = resolve.as_deref().map(|r| r.split_once('=').ok_or_else(|| anyhow::anyhow!("use --resolve <call_id>=retry|fail|applied"))).transpose()?;
+            coder::resume(conn, &run, res)?;
+            println!("{run} resumed");
+        }
+        AgentOp::Continue { run, message, extra_secs } => { coder::continue_run(conn, &run, &message, extra_secs)?; println!("{run} continuing"); }
+        AgentOp::Receipt { run } => {
+            let r = coder::load(conn, &run)?;
+            let p = r.receipt_path.ok_or_else(|| anyhow::anyhow!("run {run} has no receipt (state {})", r.state))?;
+            println!("{p}");
+            println!("{}", std::fs::read_to_string(&p)?);
+        }
     }
     Ok(())
 }

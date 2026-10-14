@@ -14,15 +14,17 @@ use rusqlite::{params, Connection};
 
 pub const WORKER_TS: &str = include_str!("../worker/worker.ts");
 pub const JOB_TS: &str = include_str!("../worker/job.ts");
+pub const AGENT_TOOLS_TS: &str = include_str!("../worker/agent_tools.ts");
 pub const DEFAULT_IMAGE: &str = "oven/bun:1-alpine";
 
 pub fn worker_digest() -> String {
-    sha256_hex(format!("{WORKER_TS}\0{JOB_TS}").as_bytes())
+    sha256_hex(format!("{WORKER_TS}\0{JOB_TS}\0{AGENT_TOOLS_TS}").as_bytes())
 }
 
 pub fn install_code(p: &OrbPaths) -> Result<()> {
     atomic_write(&p.worker_code().join("worker.ts"), WORKER_TS.as_bytes())?;
     atomic_write(&p.worker_code().join("job.ts"), JOB_TS.as_bytes())?;
+    atomic_write(&p.worker_code().join("agent_tools.ts"), AGENT_TOOLS_TS.as_bytes())?;
     Ok(())
 }
 
