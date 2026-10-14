@@ -1,6 +1,11 @@
 # Full ImOrb test suite on GitHub-hosted runners: proof that the project
 # builds and passes outside Amp. Live-model and real-hardware tests stay
 # ignored (they need credentials or a Mac and are reported as unverified).
+#
+# Each test binary is its own step with its own timeout, and resource usage
+# is printed between steps: if a runner dies mid-suite (run 38608342590 lost
+# its runner after 46 minutes and kept no log), the completed steps' results
+# survive and the failing binary is identifiable.
 name: ci
 on:
   push:
@@ -14,9 +19,17 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: never
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: free disk (preinstalled SDKs the suite never uses)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h / ; free -m ; nproc
       - uses: dtolnay/rust-toolchain@stable
       - uses: oven-sh/setup-bun@v2
         with:
@@ -27,10 +40,35 @@ jobs:
       # The official Claude Code client, unmodified. The engine tests run it
       # against a local scripted model; no Anthropic credential is used.
       - run: npm install -g @anthropic-ai/claude-code
-      - run: docker info --format '{{.ServerVersion}}'
+      - run: docker info --format '{{.ServerVersion}} cgroup={{.CgroupVersion}}'
       - run: cargo build --locked --tests
-      - run: cargo test --locked -- --test-threads=1
-      - run: cd agent && bun test
-      - run: cd worker && bun test
+      - name: resources after build
+        run: df -h / ; free -m ; du -sh target
+      - name: unit tests
+        timeout-minutes: 10
+        run: cargo test --locked --lib --bins
+      - name: e2e lifecycle + hooks/services
+        timeout-minutes: 15
+        run: cargo test --locked --test lifecycle --test hooks_services -- --test-threads=1
+      - name: e2e crash + faults
+        timeout-minutes: 15
+        run: cargo test --locked --test crash --test faults -- --test-threads=1
+      - name: e2e platform
+        timeout-minutes: 15
+        run: cargo test --locked --test platform -- --test-threads=1
+      - name: e2e runners
+        timeout-minutes: 15
+        run: cargo test --locked --test runners -- --test-threads=1
+      - name: resources before agent suite
+        if: always()
+        run: df -h / ; free -m ; docker system df
+      - name: e2e agent (coding agent, engines, threads, proof, pilot)
+        timeout-minutes: 40
+        run: cargo test --locked --test agent -- --test-threads=1
+      - name: TypeScript suites
+        run: (cd agent && bun test) && (cd worker && bun test)
+      - name: resources at the end
+        if: always()
+        run: df -h / ; free -m ; docker system df ; docker ps -a --format '{{.Names}} {{.Status}}' | head -20
       - if: always()
         run: cat target/failure-matrix.log 2>/dev/null || true
