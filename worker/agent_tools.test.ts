@@ -79,3 +79,29 @@ test("list_files marks directories and outside symlinks", async () => {
   expect(items).toContain("src/a.ts");
   expect(items).toContain("leak.txt -> (outside workspace)");
 });
+
+test("source export is deterministic, honors .gitignore, and round-trips", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const repo = join(root, "..", "srcrepo");
+  mkdirSync(join(repo, "Sources/M"), { recursive: true });
+  writeFileSync(join(repo, "Package.swift"), "// swift-tools-version:5.9\n");
+  writeFileSync(join(repo, "Sources/M/M.swift"), "public let x = 1\n");
+  writeFileSync(join(repo, ".gitignore"), ".build/\n");
+  mkdirSync(join(repo, ".build"), { recursive: true });
+  writeFileSync(join(repo, ".build/junk"), "ignored");
+  for (const a of [["init", "-q"], ["add", "-A"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x"]]) spawnSync("git", a, { cwd: repo });
+  writeFileSync(join(repo, "Sources/M/New.swift"), "public let y = 2\n"); // untracked, not ignored
+  const s1 = join(root, "..", "st1"), s2 = join(root, "..", "st2");
+  mkdirSync(s1); mkdirSync(s2);
+  const a = await runAgentTool({ op: "export_source", root: repo }, s1);
+  const b = await runAgentTool({ op: "export_source", root: repo }, s2);
+  expect(a.is_error).toBe(false);
+  expect(a.data!.sha256).toBe(b.data!.sha256);
+  expect((a.data!.identity as any).dirty).toBe(true);
+  const listing = spawnSync("tar", ["-tf", join(s1, "source.tar")], { encoding: "utf8" }).stdout;
+  expect(listing.split("\n").filter(Boolean)).toEqual([".gitignore", "Package.swift", "Sources/M/M.swift", "Sources/M/New.swift"]);
+  const out = join(root, "..", "untar");
+  mkdirSync(out);
+  expect(spawnSync("tar", ["-xf", join(s1, "source.tar"), "-C", out]).status).toBe(0);
+  expect(readFileSync(join(out, "Sources/M/New.swift"), "utf8")).toBe("public let y = 2\n");
+});

@@ -85,6 +85,9 @@ pub struct RunSpec {
     pub root_goal_id: Option<String>,
     /// "restricted" (no outbound network for the orb during the run) or "full".
     pub network: String,
+    pub max_runner_jobs: i64,
+    /// Runner check required before completion, e.g. {"operation":"swift_test","runner":"m4"}.
+    pub verify_runner: Option<Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -119,6 +122,9 @@ pub struct Run {
     pub lost_cost_upper_usd: f64,
     pub network: String,
     pub network_restored: bool,
+    pub max_runner_jobs: i64,
+    pub runner_jobs: i64,
+    pub verify_runner: Option<Value>,
     pub verifications: i64,
     pub pause_requested: bool,
     pub cancel_requested: bool,
@@ -161,6 +167,9 @@ pub fn load(conn: &Connection, id: &str) -> Result<Run> {
             lost_cost_upper_usd: r.get("lost_cost_upper_usd")?,
             network: r.get("network")?,
             network_restored: r.get::<_, i64>("network_restored")? != 0,
+            max_runner_jobs: r.get("max_runner_jobs")?,
+            runner_jobs: r.get("runner_jobs")?,
+            verify_runner: r.get::<_, Option<String>>("verify_runner")?.and_then(|s| serde_json::from_str(&s).ok()),
             verifications: r.get("verifications")?,
             pause_requested: r.get::<_, i64>("pause_requested")? != 0,
             cancel_requested: r.get::<_, i64>("cancel_requested")? != 0,
@@ -223,6 +232,10 @@ pub fn create_run(h: &Host, s: &RunSpec) -> Result<String> {
     if !PERMISSIONS.contains(&s.permissions.as_str()) {
         bail!("permissions must be one of {PERMISSIONS:?}");
     }
+    if let Some(v) = &s.verify_runner {
+        let op = v["operation"].as_str().context("verify_runner needs an operation")?;
+        orbd_runner::ops::plan(op, v.get("args").unwrap_or(&json!({})), Path::new("/v"), Path::new("/o")).map_err(|e| anyhow!("verify_runner: {e}"))?;
+    }
     if !matches!(s.network.as_str(), "restricted" | "full") {
         bail!("network must be restricted or full");
     }
@@ -241,12 +254,13 @@ pub fn create_run(h: &Host, s: &RunSpec) -> Result<String> {
     tx.execute(
         "INSERT INTO agent_runs (id, root_goal_id, orb, goal, model, state, permissions, base_commit, verify_command,
            protect_paths, require_paths, push_remote, push_prefix, max_turns, max_tool_calls, max_tokens, max_usd,
-           max_verifications, deadline_at, tool_timeout_secs, created_at, updated_at, network)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'Running', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?20, ?21)",
+           max_verifications, deadline_at, tool_timeout_secs, created_at, updated_at, network, max_runner_jobs, verify_runner)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'Running', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?20, ?21, ?22, ?23)",
         params![id, root, s.orb, s.goal, s.model, s.permissions, base, s.verify_command,
                 serde_json::to_string(&s.protect)?, serde_json::to_string(&s.require)?, s.push_remote, s.push_prefix,
                 s.max_turns, s.max_tool_calls, s.max_tokens, s.max_usd, s.max_verifications,
-                now + s.deadline_secs * 1000, s.tool_timeout_secs, now, s.network],
+                now + s.deadline_secs * 1000, s.tool_timeout_secs, now, s.network, s.max_runner_jobs,
+                s.verify_runner.as_ref().map(|v| v.to_string())],
     )?;
     append_msg(&tx, &id, "user", Some(&s.goal), None, None)?;
     emit(&tx, &id, &root, "run_started", json!({
@@ -704,6 +718,13 @@ pub fn classify(run: &Run, name: &str, args_s: &str, client_problem: Option<&str
         "read_file" => req(&["path"]),
         "edit_file" => req(&["path", "old_str", "new_str"]),
         "execute_command" => req(&["command"]),
+        "list_runners" => None,
+        "delegate_job" => req(&["operation"]).or_else(|| {
+            let op = s("operation").unwrap_or("");
+            let a = args.get("args").cloned().unwrap_or(json!({}));
+            orbd_runner::ops::plan(op, &a, Path::new("/v"), Path::new("/o")).err().map(|e| format!("{e}"))
+                .or_else(|| args.get("runner").filter(|v| !v.is_string()).map(|_| "runner must be a string".into()))
+        }),
         other => Some(format!("tool not found: {other}")),
     };
     if let Some(p) = problem.or(client_problem.map(str::to_string)) {
@@ -711,6 +732,8 @@ pub fn classify(run: &Run, name: &str, args_s: &str, client_problem: Option<&str
     }
     let class = match name {
         "list_files" | "read_file" => "read",
+        "list_runners" => "host",
+        "delegate_job" => "delegate",
         "edit_file" => "mutate",
         _ => {
             let cmd = s("command").unwrap_or("");
@@ -742,12 +765,15 @@ struct ToolRow {
     orb_task_id: Option<i64>,
     result: Option<String>,
     is_error: Option<i64>,
+    runner_job_id: Option<String>,
+    mirrored_seq: i64,
 }
 
 fn tool_row(conn: &Connection, run: &str, call: &str) -> Result<Option<ToolRow>> {
     Ok(conn
         .query_row(
-            "SELECT call_id, name, args, class, state, attempt, orb_task_id, result, is_error FROM agent_tool_calls WHERE run_id = ?1 AND call_id = ?2",
+            "SELECT call_id, name, args, class, state, attempt, orb_task_id, result, is_error, runner_job_id, mirrored_seq
+             FROM agent_tool_calls WHERE run_id = ?1 AND call_id = ?2",
             params![run, call],
             |r| {
                 Ok(ToolRow {
@@ -760,6 +786,8 @@ fn tool_row(conn: &Connection, run: &str, call: &str) -> Result<Option<ToolRow>>
                     orb_task_id: r.get(6)?,
                     result: r.get(7)?,
                     is_error: r.get(8)?,
+                    runner_job_id: r.get(9)?,
+                    mirrored_seq: r.get(10)?,
                 })
             },
         )
@@ -1022,6 +1050,16 @@ impl ToolCtx<'_> {
     fn start(&self, row: &ToolRow) -> Result<Step> {
         let args: Value = serde_json::from_str(&row.args).unwrap_or(json!({}));
         match row.class.as_str() {
+            "host" => {
+                let runners = crate::runners::runners_json(self.conn)?;
+                let view: Vec<Value> = runners.iter().filter(|r| r["state"] == "Active").map(|r| json!({
+                    "runner": r["name"], "id": r["id"], "online": r["online"], "os": r["os"], "os_version": r["os_version"],
+                    "arch": r["arch"], "operations": r["operations"], "toolchains": r["toolchains"], "busy": r["busy"],
+                    "max_concurrent": r["max_concurrent"],
+                })).collect();
+                self.complete(row, &json!({ "is_error": false, "output": serde_json::to_string_pretty(&view)? }), None)
+            }
+            "delegate" => self.delegate(row, &args),
             "privileged" => {
                 let cmd = args["command"].as_str().unwrap_or("");
                 match parse_effect(cmd) {
@@ -1094,6 +1132,96 @@ impl ToolCtx<'_> {
         }
     }
 
+    /// Submit a delegated job: export the orb's working tree (content-addressed),
+    /// then an idempotent runner job keyed by this call. Budgets stay on the host.
+    fn delegate(&self, row: &ToolRow, args: &Value) -> Result<Step> {
+        if self.run.runner_jobs >= self.run.max_runner_jobs {
+            return self.complete(row, &json!({ "is_error": true, "output": format!("budget: max delegated runner jobs ({}) reached", self.run.max_runner_jobs) }), None);
+        }
+        let op = args["operation"].as_str().unwrap_or("");
+        let h = self.host()?;
+        let limits = orbd_runner::proto::Limits::default();
+        let key = format!("agent:{}:{}", self.run.id, row.call_id);
+        let source = crate::runners::export_orb_source(&h, &self.run.orb, &format!("{key}:source"), limits.max_source_bytes)?;
+        let mut req = json!({ "runner": args.get("runner").and_then(|v| v.as_str()) });
+        if op.starts_with("xcodebuild") {
+            req["os"] = json!("macos");
+        }
+        let timeout = args["timeout_secs"].as_i64().unwrap_or(900).clamp(10, 3600);
+        let job = crate::runners::submit(self.conn, &crate::runners::JobRequest {
+            client_key: Some(key),
+            root_goal_id: self.run.root_goal_id.clone(),
+            run_id: Some(self.run.id.clone()),
+            orb: Some(self.run.orb.clone()),
+            operation: op.into(),
+            args: args.get("args").cloned().unwrap_or(json!({})),
+            note: Some(format!("delegated by agent run {} ({})", self.run.id, row.call_id)),
+            requirements: req,
+            source: source.clone(),
+            timeout_secs: timeout,
+            deadline_at: Some((now_ms() + timeout * 1000 + 120_000).min(self.run.deadline_at)),
+            max_attempts: 2,
+            limits,
+        })?;
+        self.tx(|c| {
+            c.execute(
+                "UPDATE agent_tool_calls SET state = 'Delegated', runner_job_id = ?1 WHERE run_id = ?2 AND call_id = ?3",
+                params![job, self.run.id, row.call_id],
+            )?;
+            c.execute("UPDATE agent_runs SET runner_jobs = runner_jobs + 1 WHERE id = ?1", [&self.run.id])?;
+            self.emit(c, "runner_job_submitted", json!({ "call_id": row.call_id, "job_id": job, "operation": op, "source": source }))
+        })?;
+        Ok(Step::Pending)
+    }
+
+    fn poll_delegated(&self, row: &ToolRow) -> Result<Step> {
+        let job = row.runner_job_id.clone().context("delegated without a job")?;
+        // Mirror the runner job's durable history into the agent's event stream.
+        let evs = crate::runners::events_since(self.conn, &job, row.mirrored_seq, false)?;
+        if let Some(last) = evs.last().and_then(|e| e["seq"].as_i64()) {
+            self.tx(|c| {
+                for e in &evs {
+                    self.emit(c, "runner_event", json!({ "call_id": row.call_id, "job_id": job, "type": e["type"], "fence_token": e["fence_token"],
+                        "runner_id": e["runner_id"], "data": e["data"] }))?;
+                }
+                c.execute("UPDATE agent_tool_calls SET mirrored_seq = ?1 WHERE run_id = ?2 AND call_id = ?3", params![last, self.run.id, row.call_id])?;
+                Ok(())
+            })?;
+        }
+        let j = crate::runners::job_json(self.conn, &job)?;
+        match j["state"].as_str().unwrap_or("") {
+            "Completed" => {
+                let r = &j["result"];
+                let h = self.host()?;
+                // Artifacts are re-verified from the content-addressed store.
+                let arts: Vec<Value> = r["artifacts"].as_array().cloned().unwrap_or_default().iter().map(|a| {
+                    let ok = crate::runners::read_blob(&h.home, a["sha256"].as_str().unwrap_or("")).map(|b| b.len() as u64 == a["size"].as_u64().unwrap_or(u64::MAX)).unwrap_or(false);
+                    json!({ "name": a["name"], "sha256": a["sha256"], "size": a["size"], "verified": ok })
+                }).collect();
+                let runner = crate::runners::runners_json(self.conn)?.into_iter().find(|x| x["id"] == j["runner_id"]).unwrap_or(json!({}));
+                let diags: Vec<Value> = r["diagnostics"].as_array().cloned().unwrap_or_default().into_iter().take(20).collect();
+                let summary = json!({
+                    "job_id": job, "status": r["status"], "exit_code": r["exit_code"], "duration_ms": r["duration_ms"],
+                    "tests": r["tests"], "diagnostics": diags, "argv": r["argv"],
+                    "runner": { "name": runner["name"], "id": j["runner_id"], "os": runner["os"], "os_version": runner["os_version"], "arch": runner["arch"] },
+                    "source": { "sha256": j["source_sha256"], "identity": j["source_identity"] },
+                    "artifacts": arts, "attempt": j["attempt"], "fence_token": j["fence_token"],
+                    "log_tail": excerpt(r["log_tail"].as_str().unwrap_or(""), 3000),
+                });
+                let res = self.complete(row, &json!({ "is_error": false, "output": serde_json::to_string_pretty(&summary)?, "data": summary }), None)?;
+                self.tx(|c| self.emit(c, "test_result", json!({
+                    "phase": "runner", "call_id": row.call_id, "job_id": job, "command": r["argv"], "exit_code": r["exit_code"],
+                    "passed": r["tests"]["passed"], "failed": r["tests"]["failed"], "runner": runner["name"],
+                })))?;
+                Ok(res)
+            }
+            s @ ("TimedOut" | "Interrupted" | "Cancelled") => {
+                self.complete(row, &json!({ "is_error": true, "output": format!("delegated job {job} ended {s} without a result") }), None)
+            }
+            _ => Ok(Step::Pending),
+        }
+    }
+
     fn advance(&self, call_id: &str, client_problem: Option<&str>) -> Result<Step> {
         let row = match tool_row(self.conn, &self.run.id, call_id)? {
             Some(r) => r,
@@ -1138,6 +1266,7 @@ impl ToolCtx<'_> {
             "Probing" => self.poll_probe(&row),
             "AwaitingApproval" => self.poll_approval(&row),
             "Dispatched" => self.poll_dispatched(&row),
+            "Delegated" => self.poll_delegated(&row),
             other => bail!("unknown tool state {other}"),
         }
     }
@@ -1491,6 +1620,42 @@ fn verify(ctx: &Arc<Ctx>, run_id: &str) -> Result<()> {
     let (ind_exit, ind_log, image) = independent_check(&h, &rec, &run, seq, &diff_path)?;
     let (ip, ifl) = parse_test_counts(&ind_log);
     tc.tx(|c| tc.emit(c, "test_result", json!({ "phase": "verification_independent", "command": run.verify_command, "exit_code": ind_exit, "passed": ip, "failed": ifl, "image": image })))?;
+    // 3b. Optional independent check on a runner (e.g. the real Mac).
+    let mut runner_check: Option<(bool, String)> = None;
+    if let Some(vr) = &run.verify_runner {
+        let op = vr["operation"].as_str().unwrap_or("");
+        let key = format!("agent:{run_id}:verify{seq}:runner");
+        let limits = orbd_runner::proto::Limits::default();
+        let source = crate::runners::export_orb_source(&h, &run.orb, &format!("{key}:source"), limits.max_source_bytes)?;
+        let mut req = json!({ "runner": vr.get("runner").and_then(|v| v.as_str()) });
+        if op.starts_with("xcodebuild") {
+            req["os"] = json!("macos");
+        }
+        let job = crate::runners::submit(&conn, &crate::runners::JobRequest {
+            client_key: Some(key), root_goal_id: run.root_goal_id.clone(), run_id: Some(run.id.clone()), orb: Some(run.orb.clone()),
+            operation: op.into(), args: vr.get("args").cloned().unwrap_or(json!({})), note: Some("independent verification".into()),
+            requirements: req, source: source.clone(), timeout_secs: 1800, deadline_at: Some(run.deadline_at), max_attempts: 2, limits,
+        })?;
+        tc.tx(|c| tc.emit(c, "verification_runner_submitted", json!({ "seq": seq, "job_id": job, "operation": op, "source": source })))?;
+        loop {
+            let j = crate::runners::job_json(&conn, &job)?;
+            match j["state"].as_str().unwrap_or("") {
+                "Completed" => {
+                    let r = &j["result"];
+                    let ok = r["status"] == "succeeded";
+                    tc.tx(|c| tc.emit(c, "test_result", json!({ "phase": "verification_runner", "job_id": job, "command": r["argv"], "exit_code": r["exit_code"],
+                        "passed": r["tests"]["passed"], "failed": r["tests"]["failed"], "runner_id": j["runner_id"] })))?;
+                    runner_check = Some((ok, format!("job {job} on {} {}", j["runner_id"].as_str().unwrap_or(""), r["status"])));
+                    break;
+                }
+                s @ ("TimedOut" | "Interrupted" | "Cancelled") => {
+                    runner_check = Some((false, format!("job {job} ended {s}")));
+                    break;
+                }
+                _ => std::thread::sleep(Duration::from_millis(500)),
+            }
+        }
+    }
     // 4. Completion criteria.
     let base_tracked = |p: &str| run.protect.iter().any(|pp| p.starts_with(pp.as_str()));
     let protected_modified: Vec<&Value> = modified.iter().filter(|m| m["status"] != "A" && base_tracked(m["path"].as_str().unwrap_or(""))).collect();
@@ -1500,6 +1665,9 @@ fn verify(ctx: &Arc<Ctx>, run_id: &str) -> Result<()> {
         json!({ "name": "the change is non-empty", "ok": !paths.is_empty(), "detail": format!("{} files", paths.len()) }),
         json!({ "name": "protected files unchanged", "ok": protected_modified.is_empty(), "detail": protected_modified }),
     ];
+    if let Some((ok, detail)) = &runner_check {
+        criteria.push(json!({ "name": format!("runner check {} passes", run.verify_runner.as_ref().map(|v| v["operation"].to_string()).unwrap_or_default()), "ok": ok, "detail": detail }));
+    }
     for r in &run.require {
         criteria.push(json!({ "name": format!("modifies {r}"), "ok": paths.iter().any(|p| p.starts_with(r.as_str())) }));
     }
@@ -1968,7 +2136,7 @@ mod tests {
             state_reason: None, permissions: perms.into(), base_commit: "b".into(), verify_command: "bun test".into(), protect: vec![],
             require: vec![], push_remote: None, push_prefix: "agent/".into(), max_turns: 1, max_tool_calls: 1, max_tokens: 1, max_usd: 1.0,
             max_verifications: 1, deadline_at: 0, tool_timeout_secs: 1, turns: 0, tool_calls: 0, prompt_tokens: 0, completion_tokens: 0,
-            cost_usd: 0.0, lost_model_calls: 0, lost_cost_upper_usd: 0.0, network: "full".into(), network_restored: false, verifications: 0, pause_requested: false, cancel_requested: false, receipt_path: None,
+            cost_usd: 0.0, lost_model_calls: 0, lost_cost_upper_usd: 0.0, network: "full".into(), network_restored: false, max_runner_jobs: 1, runner_jobs: 0, verify_runner: None, verifications: 0, pause_requested: false, cancel_requested: false, receipt_path: None,
         }
     }
 

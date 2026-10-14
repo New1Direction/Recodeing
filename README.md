@@ -1,5 +1,10 @@
 # orbd: Spike 001, The Immortal Orb (+ Spike 002, your own orb platform and coding agent)
 
+> **Remote runners:** `orbd-runner` (`runner/`) connects machines you own, starting with an
+> M4 Mac, to the control host (`orbd host runnerd`). It uses signed Ed25519 identities and runs
+> durable, fenced jobs for allowlisted Swift, Xcode and bun builds and tests. Orb agents
+> delegate through `delegate_job`. See **[docs/runners.md](docs/runners.md)**.
+>
 > **Coding agent:** `orbd host agentd` and `orbd host agent start <orb> --goal "…"` run an
 > autonomous coding agent in an orb. A first-party Bun loop does the reasoning. Rust is the
 > authority: it is the OpenRouter gateway, keeps the journal, enforces budgets and approvals,
@@ -225,7 +230,8 @@ In an Amp orb, `.agents/setup` installs Rust (and Docker if missing) and builds 
 ## Layout
 
 ```
-src/        coder.rs (agent supervisor: gateway, journal, tools, approvals, effects, verification)
+src/        runners.rs (runner service: enrollment, auth, leases, blobs, relay)
+            coder.rs (agent supervisor: gateway, journal, tools, approvals, effects, verification)
             host.rs (registry, sandboxes, snapshots, lifecycle)  portal.rs (auth proxy)  agent.rs (sandbox entrypoint)
             supervisor.rs (activation, loop, deactivation)  tasks.rs (state machine, fencing, decisions)
             spool.rs (mailbox, receipts, promotion)  worker.rs (Docker identity)  hooks.rs  services.rs
@@ -235,7 +241,8 @@ migrations/ 0001_baseline 0002_lifecycle 0003_services 0004_snapshots 0005_platf
 worker/     worker.ts (persistent loop), job.ts (one execution), agent_tools.ts (sandboxed tools) — embedded
 agent/      loop.ts (the agent loop, run by agentd on the host) — embedded
 tests/      common/ harness, fixtures/project (setup, resume, orbd.toml, Bun web service)
-docs/       agent.md, platform.md, failure-matrix.md, snapshot-contract.md
+docs/       runners.md, agent.md, platform.md, failure-matrix.md, snapshot-contract.md
+runner/     orbd-runner crate (pure Rust; protocol, daemon, allowlisted ops, strict tar)
 ```
 
 ## Limitations (honest list)

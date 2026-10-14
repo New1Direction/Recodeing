@@ -237,6 +237,68 @@ function gitBundle(root: string, rev: string, staging: string): ToolResult {
   return { is_error: false, output: commit, data: { commit, stat: (stat.stdout ?? "").slice(0, 4000) } };
 }
 
+/** Deterministic ustar of the working tree (tracked + untracked, honoring
+ *  .gitignore): sorted, mtime 0, uid/gid 0, modes 644/755. Same tree, same
+ *  bytes, same sha256. Symlinks and files outside the tree are skipped. */
+function exportSource(root: string, staging: string, maxBytes: number): ToolResult {
+  const ls = spawnSync("git", ["ls-files", "-co", "--exclude-standard", "-z"], { cwd: root, encoding: "buffer", maxBuffer: 64 * 1024 * 1024 });
+  if (ls.status !== 0) throw new ToolError(`git ls-files failed: ${ls.stderr}`);
+  const names = ls.stdout.toString("utf8").split("\0").filter(Boolean).sort();
+  const blocks: Buffer[] = [];
+  const skipped: string[] = [];
+  let total = 0;
+  const realRoot = realpathSync(root);
+  const header = (name: string, size: number, mode: number) => {
+    const h = Buffer.alloc(512, 0);
+    let prefix = "";
+    let base = name;
+    if (Buffer.byteLength(name) > 100) {
+      const cut = name.lastIndexOf("/", 155);
+      if (cut <= 0 || Buffer.byteLength(name.slice(cut + 1)) > 100) throw new ToolError(`path too long for ustar: ${name}`);
+      prefix = name.slice(0, cut);
+      base = name.slice(cut + 1);
+    }
+    h.write(base, 0, 100, "utf8");
+    h.write(mode.toString(8).padStart(7, "0") + "\0", 100, "ascii");
+    h.write("0000000\0", 108, "ascii");
+    h.write("0000000\0", 116, "ascii");
+    h.write(size.toString(8).padStart(11, "0") + "\0", 124, "ascii");
+    h.write("00000000000\0", 136, "ascii");
+    h.write("        ", 148, "ascii");
+    h.write("0", 156, "ascii");
+    h.write("ustar\0", 257, "ascii");
+    h.write("00", 263, "ascii");
+    h.write(prefix, 345, 155, "utf8");
+    let sum = 0;
+    for (const b of h) sum += b;
+    h.write(sum.toString(8).padStart(6, "0") + "\0 ", 148, "ascii");
+    return h;
+  };
+  for (const name of names) {
+    const abs = join(realRoot, name);
+    let st;
+    try { st = lstatSync(abs); } catch { continue; } // deleted but tracked
+    if (!st.isFile()) { skipped.push(name); continue; }
+    const data = readFileSync(abs);
+    total += data.length;
+    if (total > maxBytes) throw new ToolError(`source exceeds ${maxBytes} bytes`);
+    blocks.push(header(name, data.length, st.mode & 0o111 ? 0o755 : 0o644), data, Buffer.alloc((512 - (data.length % 512)) % 512, 0));
+  }
+  blocks.push(Buffer.alloc(1024, 0));
+  const tar = Buffer.concat(blocks);
+  writeFileSync(`${staging}/source.tar`, tar);
+  // Working-tree identity: HEAD, the tree of the exact exported content, dirtiness.
+  const idx = join("/tmp", `orbd-idx-${randomBytes(6).toString("hex")}`);
+  const env = { ...process.env, GIT_INDEX_FILE: idx };
+  spawnSync("git", ["read-tree", "HEAD"], { cwd: root, env });
+  spawnSync("git", ["add", "-A"], { cwd: root, env });
+  const tree = spawnSync("git", ["write-tree"], { cwd: root, env, encoding: "utf8" }).stdout.trim();
+  const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim();
+  const headTree = spawnSync("git", ["rev-parse", "HEAD^{tree}"], { cwd: root, encoding: "utf8" }).stdout.trim();
+  const identity = { head, worktree_tree: tree, dirty: tree !== headTree, files: names.length - skipped.length, skipped };
+  return { is_error: false, output: `${identity.files} files, ${tar.length} bytes`, data: { sha256: sha256(tar), size: tar.length, identity } };
+}
+
 function probeHash(root: string, path: string): ToolResult {
   const p = resolveInside(root, path);
   const h = existsSync(p) ? sha256(readFileSync(p)) : null;
@@ -251,6 +313,7 @@ export async function runAgentTool(spec: any, staging: string): Promise<ToolResu
       case "probe_hash": return probeHash(root, spec.path);
       case "export_diff": return exportDiff(root, spec.base, staging);
       case "git_bundle": return gitBundle(root, spec.rev, staging);
+      case "export_source": return exportSource(root, staging, spec.max_bytes ?? 256 * 1024 * 1024);
       case "tool":
         switch (spec.name) {
           case "list_files": return listFiles(root, spec.args);

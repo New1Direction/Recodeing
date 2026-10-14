@@ -10,6 +10,7 @@ pub mod orb;
 pub mod paths;
 pub mod portal;
 pub mod procs;
+pub mod runners;
 pub mod services;
 pub mod snapshot;
 pub mod spool;

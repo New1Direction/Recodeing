@@ -135,6 +135,21 @@ Agent crash points: `agent.model.before_upstream`, `agent.model.after_upstream`,
 tests; the others are recovered by the same journal paths, but have not been exercised in a
 test of their own.
 
+## Remote runners (`tests/runners.rs`, `runner/` unit tests)
+
+| Scenario | Outcome |
+|---|---|
+| Enrollment token reused / expired / pinned to a different host key | Refused / refused / refused by the runner |
+| Replayed nonce, tampered body, unsigned request, revoked runner | 401, 401, 401, 403; a revoked runner exits; jobs requeued |
+| Network partition longer than the lease while a job runs | Stalled (never re-leased) → reconnect → one result; attempt 1; one execution in the runner journal |
+| Runner SIGKILL mid-job | Restart kills the orphaned process group and reports interrupted; host re-leases with a higher fence; old fence gets 409 |
+| Runner dies during a long-poll and is offered a job | Offer never accepted → expires → requeued without using an attempt (bug found and fixed: accept-before-run) |
+| Jobs submitted while no runner is online; duplicate client key | Queued, then each runs once; the duplicate returns the same job; at most `max_concurrent` leases |
+| Stale-fence result or artifact; artifact digest mismatch; oversized artifact | 409 / 400 / 413 |
+| Two processes opening a fresh host.db at once | Migrations serialized with BEGIN IMMEDIATE (bug found in the rehearsal; regression test fails on the old code) |
+| Swift 6.4 colour codes in non-TTY output | Stripped before parsing; diagnostics extracted (bug found with a real `swift build`) |
+| Agent delegates swift_test; partition plus agentd SIGKILL mid-job | Continues from both results; runner verification passes; each runner job runs once |
+
 ## Known gaps (not covered)
 
 - Docker daemon restart while a task runs. Expected to follow the worker-crash path (container
@@ -142,5 +157,7 @@ test of their own.
 - Disk full and SQLite I/O errors.
 - A hook or service that calls `setsid` itself escapes session cleanup.
 - Multiple concurrent in-flight tasks. The supervisor dispatches one at a time.
+- Runners: no test on real macOS (no Mac was available); `sandbox-exec` and `xcodebuild` are
+  untested; there are no host crash points inside runnerd itself.
 - Platform: a host crash during `docker commit`, a portal connection storm, a Docker daemon
   restart with suspended orbs, and disk exhaustion from snapshots.

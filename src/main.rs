@@ -133,6 +133,16 @@ enum HostOp {
     },
     /// The agent supervisor: model gateway, tool journal, approvals, verification.
     Agentd,
+    /// Runner service for machines you own (private address only).
+    Runnerd {
+        #[arg(long, default_value = "127.0.0.1:7700")]
+        bind: String,
+    },
+    /// Remote runners: enrollment, identities, delegated jobs.
+    Runner {
+        #[command(subcommand)]
+        op: RunnerOp,
+    },
     /// Autonomous coding agent runs.
     Agent {
         #[command(subcommand)]
@@ -147,6 +157,67 @@ enum HostOp {
     Secret {
         #[command(subcommand)]
         op: SecretOp,
+    },
+}
+
+#[derive(Subcommand)]
+enum RunnerOp {
+    /// Create a one-time enrollment token for a new runner.
+    Token {
+        #[arg(long)]
+        name: String,
+        #[arg(long, default_value_t = 900)]
+        ttl_secs: i64,
+    },
+    List,
+    /// Revoke a runner's identity; its unfinished jobs are requeued or ended.
+    Revoke { runner: String },
+    /// Export an orb's working tree and run an allowlisted operation on a runner.
+    Submit {
+        #[arg(long = "orb-name")]
+        orb_name: String,
+        /// swift_build | swift_test | xcodebuild_build | xcodebuild_test | bun_test
+        #[arg(long)]
+        op: String,
+        #[arg(long, default_value = "{}")]
+        args: String,
+        /// Runner id or name; otherwise any runner that supports the operation.
+        #[arg(long)]
+        runner: Option<String>,
+        #[arg(long)]
+        os: Option<String>,
+        #[arg(long, default_value_t = 900)]
+        timeout_secs: i64,
+        #[arg(long, default_value_t = 2)]
+        max_attempts: i64,
+        #[arg(long)]
+        key: Option<String>,
+        #[arg(long)]
+        root_goal: Option<String>,
+    },
+    Jobs,
+    /// A job with its full event history.
+    Job {
+        id: String,
+        #[arg(long)]
+        log: bool,
+    },
+    Cancel { id: String },
+    /// Expose runnerd on a private address (e.g. a Tailscale IP); pausable for partition tests.
+    Relay {
+        #[arg(long)]
+        listen: String,
+        #[arg(long, default_value = "127.0.0.1:7700")]
+        to: String,
+        /// While this file exists the relay drops connections (simulated disconnect).
+        #[arg(long)]
+        pause_file: Option<PathBuf>,
+    },
+    /// Fetch a verified artifact (sha256 checked) to a file.
+    Artifact {
+        sha256: String,
+        #[arg(long)]
+        out: PathBuf,
     },
 }
 
@@ -196,6 +267,11 @@ enum AgentOp {
         /// restricted: no outbound network for the orb while the run is active.
         #[arg(long, default_value = "restricted")]
         network: String,
+        #[arg(long, default_value_t = 5)]
+        max_runner_jobs: i64,
+        /// Require a passing runner job before completion, e.g. '{"operation":"swift_test","runner":"m4"}'.
+        #[arg(long)]
+        verify_runner: Option<String>,
     },
     List,
     Status { run: String },
@@ -447,6 +523,8 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
         }
         HostOp::Serve { bind } => orbd::portal::Portal::new(home).serve(&bind)?,
         HostOp::Agentd => orbd::coder::agentd(&home)?,
+        HostOp::Runnerd { bind } => orbd::runners::runnerd(&home, &bind)?,
+        HostOp::Runner { op } => runner_cmd(&h, op)?,
         HostOp::Agent { op } => agent_cmd(&h, op)?,
         HostOp::Credential { op } => match op {
             SecretOp::Set { name } => {
@@ -492,11 +570,12 @@ fn agent_cmd(h: &Host, op: AgentOp) -> Result<()> {
     let conn = &h.conn;
     match op {
         AgentOp::Start { orb_name: orb, goal, model, verify, protect, require, permissions, push_remote, push_prefix, max_turns,
-                         max_tool_calls, max_tokens, max_usd, max_verifications, deadline_secs, tool_timeout_secs, root_goal, network } => {
+                         max_tool_calls, max_tokens, max_usd, max_verifications, deadline_secs, tool_timeout_secs, root_goal, network, max_runner_jobs, verify_runner } => {
             let id = coder::create_run(h, &coder::RunSpec {
                 orb, goal, model, verify_command: verify, protect, require, permissions, push_remote, push_prefix,
                 max_turns, max_tool_calls, max_tokens, max_usd, max_verifications, deadline_secs, tool_timeout_secs,
-                root_goal_id: root_goal, network,
+                root_goal_id: root_goal, network, max_runner_jobs,
+                verify_runner: verify_runner.map(|v| serde_json::from_str(&v)).transpose()?,
             })?;
             println!("{id}");
         }
@@ -567,6 +646,47 @@ fn agent_cmd(h: &Host, op: AgentOp) -> Result<()> {
             let p = r.receipt_path.ok_or_else(|| anyhow::anyhow!("run {run} has no receipt (state {})", r.state))?;
             println!("{p}");
             println!("{}", std::fs::read_to_string(&p)?);
+        }
+    }
+    Ok(())
+}
+
+fn runner_cmd(h: &Host, op: RunnerOp) -> Result<()> {
+    use orbd::runners;
+    match op {
+        RunnerOp::Token { name, ttl_secs } => println!("{}", runners::create_enrollment(h, &name, ttl_secs)?),
+        RunnerOp::List => println!("{}", serde_json::to_string_pretty(&runners::runners_json(&h.conn)?)?),
+        RunnerOp::Revoke { runner } => println!("revoked; {} unfinished job(s) requeued or ended", runners::revoke(h, &runner)?),
+        RunnerOp::Submit { orb_name, op, args, runner, os, timeout_secs, max_attempts, key, root_goal } => {
+            let key = key.unwrap_or_else(|| format!("cli:{}", hex::encode(orbd_runner::proto::random_bytes::<6>())));
+            let limits = orbd_runner::proto::Limits::default();
+            let source = runners::export_orb_source(h, &orb_name, &format!("{key}:source"), limits.max_source_bytes)?;
+            let id = runners::submit(&h.conn, &runners::JobRequest {
+                client_key: Some(key.clone()),
+                root_goal_id: root_goal.unwrap_or_else(|| format!("goal-{key}")),
+                run_id: None, orb: Some(orb_name), operation: op, args: serde_json::from_str(&args)?, note: None,
+                requirements: serde_json::json!({ "runner": runner, "os": os }),
+                source, timeout_secs, deadline_at: None, max_attempts, limits,
+            })?;
+            println!("{id}");
+        }
+        RunnerOp::Jobs => {
+            let mut st = h.conn.prepare("SELECT id, state, operation, runner_id, attempt, fence_token FROM runner_jobs ORDER BY created_at")?;
+            for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, i64>(4)?, r.get::<_, Option<i64>>(5)?)))? {
+                let (id, st, op, rn, at, f) = row?;
+                println!("{id}  {st:<11} {op:<16} runner={} attempt={at} fence={f:?}", rn.unwrap_or_default());
+            }
+        }
+        RunnerOp::Job { id, log } => {
+            let mut j = runners::job_json(&h.conn, &id)?;
+            j["events"] = serde_json::Value::Array(runners::events_since(&h.conn, &id, 0, log)?);
+            println!("{}", serde_json::to_string_pretty(&j)?);
+        }
+        RunnerOp::Cancel { id } => println!("{}", if runners::cancel(&h.conn, &id, "operator")? { "cancelled" } else { "not active" }),
+        RunnerOp::Relay { listen, to, pause_file } => runners::relay(&listen, &to, pause_file.as_deref())?,
+        RunnerOp::Artifact { sha256, out } => {
+            std::fs::write(&out, runners::read_blob(&h.home, &sha256)?)?;
+            println!("{} verified ({sha256})", out.display());
         }
     }
     Ok(())

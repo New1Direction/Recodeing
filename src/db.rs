@@ -32,15 +32,57 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     migrate_with(conn, MIGRATIONS)
 }
 
+/// Safe against concurrent first opens by several processes: each migration
+/// takes the write lock (BEGIN IMMEDIATE) and re-reads the version under it.
 pub fn migrate_with(conn: &Connection, migrations: &[(&str, &str)]) -> Result<()> {
-    let applied: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    for (i, (name, sql)) in migrations.iter().enumerate().skip(applied as usize) {
-        let tx = conn.unchecked_transaction()?;
-        tx.execute_batch(sql).with_context(|| format!("migration {name}"))?;
-        tx.pragma_update(None, "user_version", (i + 1) as i64)?;
-        tx.commit()?;
+    for (i, (name, sql)) in migrations.iter().enumerate() {
+        let applied: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if applied > i as i64 {
+            continue;
+        }
+        conn.execute_batch("BEGIN IMMEDIATE")?;
+        let res = (|| -> Result<()> {
+            let applied: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+            if applied > i as i64 {
+                return Ok(()); // another process got there first
+            }
+            conn.execute_batch(sql).with_context(|| format!("migration {name}"))?;
+            conn.pragma_update(None, "user_version", (i + 1) as i64)?;
+            Ok(())
+        })();
+        match res {
+            Ok(()) => conn.execute_batch("COMMIT")?,
+            Err(e) => {
+                let _ = conn.execute_batch("ROLLBACK");
+                return Err(e);
+            }
+        }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn concurrent_first_opens_migrate_once() {
+        for round in 0..5 {
+            let dir = std::env::temp_dir().join(format!("orbd-mig-{}-{round}", crate::util::nonce()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("h.db");
+            let threads: Vec<_> = (0..6)
+                .map(|_| {
+                    let p = path.clone();
+                    std::thread::spawn(move || super::open_with(&p, crate::host::HOST_MIGRATIONS).map(|_| ()).map_err(|e| format!("{e:#}")))
+                })
+                .collect();
+            for t in threads {
+                t.join().unwrap().unwrap();
+            }
+            let c = super::open_with(&path, crate::host::HOST_MIGRATIONS).unwrap();
+            assert_eq!(super::schema_version(&c).unwrap(), crate::host::HOST_MIGRATIONS.len() as i64);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
 }
 
 pub fn schema_version(conn: &Connection) -> Result<i64> {

@@ -24,6 +24,7 @@ Work like a careful engineer:
 - Explore with list_files and read_file before changing code.
 - Change files only with edit_file. old_str must match the file exactly and occur exactly once; include enough surrounding context. To create a new file, pass an empty old_str.
 - Run the project's tests with execute_command and fix failures. Commands run from the repository root with a time limit.
+- Some builds need other machines (e.g. Swift/Xcode on macOS): use list_runners, then delegate_job. Its result comes from the runner, not from you.
 - Some actions need human approval and may be denied: pushing (run exactly \`git push origin HEAD:<branch>\` as a standalone command), external effects (\`orb-effect <deploy|payment> '<json>'\`), and destructive commands (rm -r, git reset --hard, ...).
 - When the task is complete, reply with a short summary and no tool calls. Your summary is not taken as proof: the supervisor independently re-runs the tests on your changes in a fresh sandbox, and tells you if they fail.`;
 
@@ -65,6 +66,25 @@ export const TOOLS: Tool[] = [
       required: ["command"],
     },
   },
+  {
+    name: "list_runners",
+    description: "List the machines (runners) that can run delegated build/test jobs, with their OS, architecture, toolchains, supported operations and whether they are online.",
+    parameters: { type: "object", properties: {}, required: [] },
+  },
+  {
+    name: "delegate_job",
+    description: "Run an allowlisted build or test operation on a runner (e.g. a Mac for Swift/Xcode). The current working tree of this repository is sent as the source. Waits for the result and returns status, exit code, test counts, compiler diagnostics, a log tail and verified artifacts. Operations: swift_build {configuration?, product?}, swift_test {filter?}, xcodebuild_build/xcodebuild_test {project|workspace, scheme, configuration?}, bun_test {filter?}.",
+    parameters: {
+      type: "object",
+      properties: {
+        operation: { type: "string", description: "One of swift_build, swift_test, xcodebuild_build, xcodebuild_test, bun_test." },
+        args: { type: "object", description: "Operation arguments (see description)." },
+        runner: { type: "string", description: "Runner name or id. Optional; otherwise any capable runner." },
+        timeout_secs: { type: "number", description: "Optional time limit in seconds." },
+      },
+      required: ["operation"],
+    },
+  },
 ];
 
 /** Validate a model tool call against our schemas. Returns an error string or null. */
@@ -84,6 +104,7 @@ export function validateToolCall(tc: any): string | null {
     if (!spec) return `unknown argument: ${k}`;
     if (spec.type === "string" && typeof v !== "string") return `argument ${k} must be a string`;
     if (spec.type === "number" && typeof v !== "number") return `argument ${k} must be a number`;
+    if (spec.type === "object" && (typeof v !== "object" || v === null || Array.isArray(v))) return `argument ${k} must be an object`;
   }
   return null;
 }
