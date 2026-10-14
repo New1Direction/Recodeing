@@ -719,6 +719,10 @@ pub fn classify(run: &Run, name: &str, args_s: &str, client_problem: Option<&str
         "edit_file" => req(&["path", "old_str", "new_str"]),
         "execute_command" => req(&["command"]),
         "list_runners" => None,
+        "search_threads" => req(&["query"]),
+        "read_thread" => req(&["thread_id"]),
+        "find_related_changes" => req(&["target"]),
+        "get_decision_history" => (s("query").is_none() && s("thread_id").is_none()).then(|| "need query or thread_id".to_string()),
         "delegate_job" => req(&["operation"]).or_else(|| {
             let op = s("operation").unwrap_or("");
             let a = args.get("args").cloned().unwrap_or(json!({}));
@@ -732,7 +736,7 @@ pub fn classify(run: &Run, name: &str, args_s: &str, client_problem: Option<&str
     }
     let class = match name {
         "list_files" | "read_file" => "read",
-        "list_runners" => "host",
+        "list_runners" | "search_threads" | "read_thread" | "find_related_changes" | "get_decision_history" => "host",
         "delegate_job" => "delegate",
         "edit_file" => "mutate",
         _ => {
@@ -1051,13 +1055,11 @@ impl ToolCtx<'_> {
         let args: Value = serde_json::from_str(&row.args).unwrap_or(json!({}));
         match row.class.as_str() {
             "host" => {
-                let runners = crate::runners::runners_json(self.conn)?;
-                let view: Vec<Value> = runners.iter().filter(|r| r["state"] == "Active").map(|r| json!({
-                    "runner": r["name"], "id": r["id"], "online": r["online"], "os": r["os"], "os_version": r["os_version"],
-                    "arch": r["arch"], "operations": r["operations"], "toolchains": r["toolchains"], "busy": r["busy"],
-                    "max_concurrent": r["max_concurrent"],
-                })).collect();
-                self.complete(row, &json!({ "is_error": false, "output": serde_json::to_string_pretty(&view)? }), None)
+                let out = self.host_tool(&row.name, &args);
+                match out {
+                    Ok(v) => self.complete(row, &json!({ "is_error": false, "output": serde_json::to_string_pretty(&v)? }), None),
+                    Err(e) => self.complete(row, &json!({ "is_error": true, "output": format!("{e:#}") }), None),
+                }
             }
             "delegate" => self.delegate(row, &args),
             "privileged" => {
@@ -1129,6 +1131,39 @@ impl ToolCtx<'_> {
             "Denied" => self.complete(row, &json!({ "is_error": true, "output": format!("denied by a human reviewer: {}", reason.unwrap_or_default()) }), None),
             _ if kind == "destructive_command" => self.dispatch(row),
             _ => effects::execute(self, row, &kind, &serde_json::from_str(&payload)?),
+        }
+    }
+
+    /// Read-only host tools: runner discovery and thread/knowledge retrieval.
+    /// They read host.db; they never touch the sandbox or credentials.
+    fn host_tool(&self, name: &str, args: &Value) -> Result<Value> {
+        use crate::threads;
+        let c = self.conn;
+        let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("");
+        let lim = |d: usize| args.get("limit").and_then(|v| v.as_u64()).map(|n| (n as usize).min(50)).unwrap_or(d);
+        match name {
+            "list_runners" => {
+                let runners = crate::runners::runners_json(c)?;
+                Ok(json!(runners.iter().filter(|r| r["state"] == "Active").map(|r| json!({
+                    "runner": r["name"], "id": r["id"], "online": r["online"], "os": r["os"], "os_version": r["os_version"],
+                    "arch": r["arch"], "operations": r["operations"], "toolchains": r["toolchains"], "busy": r["busy"], "max_concurrent": r["max_concurrent"],
+                })).collect::<Vec<_>>()))
+            }
+            "search_threads" => Ok(json!({ "query": s("query"), "results": threads::search(c, s("query"), lim(15))? })),
+            "read_thread" => {
+                // full=false returns the engine-neutral context; full=true the timeline.
+                if args.get("full").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    threads::show(c, s("thread_id"))
+                } else {
+                    threads::context(c, s("thread_id"))
+                }
+            }
+            "find_related_changes" => threads::find_related_changes(c, s("target"), lim(20)),
+            "get_decision_history" => {
+                let t = args.get("thread_id").and_then(|v| v.as_str());
+                Ok(json!({ "decisions": threads::get_decision_history(c, s("query"), t)? }))
+            }
+            other => bail!("unknown host tool {other}"),
         }
     }
 
@@ -1942,6 +1977,13 @@ fn reconcile_once(ctx: &Arc<Ctx>) -> Result<()> {
     let ids: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
     for id in ids {
         write_receipt(&ctx.home, ctx.epoch, &id)?;
+    }
+    // Keep the searchable thread index current for all known runs.
+    let mut st = conn.prepare("SELECT id FROM agent_runs")?;
+    let all: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    drop(st);
+    for id in all {
+        let _ = crate::threads::reindex(&conn, &id);
     }
     for id in conn
         .prepare("SELECT id FROM agent_runs WHERE state IN ('Completed','Failed','Cancelled','Paused')")?

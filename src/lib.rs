@@ -16,5 +16,6 @@ pub mod snapshot;
 pub mod spool;
 pub mod supervisor;
 pub mod tasks;
+pub mod threads;
 pub mod util;
 pub mod worker;

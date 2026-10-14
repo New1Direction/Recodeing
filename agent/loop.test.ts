@@ -3,8 +3,8 @@ import { TOOLS, validateToolCall } from "./loop.ts";
 
 const call = (name: string, args: unknown) => ({ id: "c", type: "function", function: { name, arguments: typeof args === "string" ? args : JSON.stringify(args) } });
 
-test("the four workspace tools plus the two runner tools", () => {
-  expect(TOOLS.map((t) => t.name).sort()).toEqual(["delegate_job", "edit_file", "execute_command", "list_files", "list_runners", "read_file"]);
+test("workspace, runner, and thread/knowledge tools", () => {
+  expect(TOOLS.map((t) => t.name).sort()).toEqual(["delegate_job", "edit_file", "execute_command", "find_related_changes", "get_decision_history", "list_files", "list_runners", "read_file", "read_thread", "search_threads"]);
 });
 
 test("tool calls are validated against the schemas", () => {

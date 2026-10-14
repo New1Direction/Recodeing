@@ -168,6 +168,12 @@ impl Env {
         self.cmd(args).output().unwrap()
     }
 
+    fn thread_ok(&self, args: &[&str]) -> String {
+        let o = Command::new(env!("CARGO_BIN_EXE_orbd")).arg("thread").args(args).env("ORBD_HOME", &self.home).output().unwrap();
+        assert!(o.status.success(), "orbd thread {args:?}:\n{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    }
+
     fn ok(&self, args: &[&str]) -> String {
         let o = self.run(args);
         assert!(o.status.success(), "orbd host {args:?}:\n{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
@@ -933,4 +939,96 @@ fn agent_sandbox_network_restricted_during_runs() {
     assert!(out2.contains("DNS-OK"), "{out2}");
     matrix("agent: default restricted network | PASS | sandbox had no DNS and no outbound TCP during the run; offline `bun test` passed; egress restored afterwards; --network full opts out");
     env.kill_agentd();
+}
+
+// ---------------------------------------------------------------------------
+// Spike 002C.1 acceptance: historical reasoning ("why did we do this?").
+
+#[test]
+fn historical_reasoning_cites_real_evidence_and_refuses_to_fabrication() {
+    let _g = serial();
+    // The agent investigates history, then answers. Its answer depends on what
+    // the retrieval tools actually returned (empty => "no recorded reason").
+    let script: Script = Arc::new(|turn, req| {
+        let out = last_tool_output(req);
+        let call = |n: &str, a: Value| json!({ "role": "assistant", "content": null, "tool_calls": [tool_call(turn, 0, n, a)] });
+        match turn {
+            0 if req["messages"].as_array().unwrap().iter().any(|m| m["content"].as_str().unwrap_or("").contains("parseAmount")) =>
+                call("find_related_changes", json!({ "target": "src/math.ts" })),
+            0 => call("find_related_changes", json!({ "target": "src/ghost.ts" })),
+            1 => {
+                let v: Value = serde_json::from_str(&out).unwrap_or(json!({}));
+                if v["commits"].as_array().map(|a| a.is_empty()).unwrap_or(true) {
+                    // Nothing found: do not call more tools, answer honestly.
+                    json!({ "role": "assistant", "content": "No recorded reason: there is no thread, commit, or decision about that in ImOrb's history." })
+                } else {
+                    call("get_decision_history", json!({ "query": "parseAmount" }))
+                }
+            }
+            2 => {
+                let v: Value = serde_json::from_str(&out).unwrap_or(json!({}));
+                let d = &v["decisions"][0];
+                json!({ "role": "assistant", "content": format!("parseAmount rejects negatives because: {}. Evidence: decision {} and {:?}.",
+                    d["rationale"].as_str().unwrap_or(""), d["id"].as_str().unwrap_or(""), d["evidence"]) })
+            }
+            _ => json!({ "role": "assistant", "content": "done" }),
+        }
+    });
+    let (port, _served) = start_model(script);
+    let mut env = Env::new(port);
+    let orb = env.create_orb("hist");
+    // A real commit in the orb with a specific, explainable behaviour.
+    env.exec(&orb, "printf '\nexport function parseAmount(s){const n=Number(s); if(n<0) throw new Error(\"negative\"); return n;}\n' >> src/math.ts && git add -A && git -c user.email=a@a -c user.name=a commit -q -m 'Add parseAmount: reject negatives to prevent ledger underflow (issue #42)'");
+    let sha = env.exec(&orb, "git rev-parse HEAD").trim().to_string();
+    // Record the history: thread, commits, decision, external issue link.
+    env.thread_ok(&["ingest-git", "--orb-name", &orb, "--thread", "t-ledger", "--max", "5"]);
+    env.thread_ok(&["decision", "--thread", "t-ledger", "--summary", "parseAmount rejects negative inputs",
+        "--rationale", "A negative amount caused a ledger underflow incident; rejecting negatives at parse time prevents recurrence.",
+        "--evidence", &format!("[{{\"kind\":\"commit\",\"ref\":\"{sha}\"}},{{\"kind\":\"issue\",\"ref\":\"#42\"}}]")]);
+    env.thread_ok(&["link", "--kind", "github_issue", "--id", "owner/repo#42", "--thread", "t-ledger",
+        "--title", "Ledger underflow on negative amount", "--body", "Negative amounts caused an underflow in the ledger."]);
+
+    // Retrieval works directly (CLI "why").
+    let why: Value = serde_json::from_str(&env.thread_ok(&["why", "src/math.ts"])).unwrap();
+    assert!(why["commits"].as_array().unwrap().iter().any(|c| c["commit_sha"].as_str().unwrap().starts_with(&sha[..12])), "{why}");
+    assert_eq!(why["decisions"][0]["summary"], "parseAmount rejects negative inputs");
+    // Search finds the commit by content.
+    let found: Value = serde_json::from_str(&env.thread_ok(&["search", "parseAmount ledger underflow"])).unwrap();
+    assert!(found.as_array().unwrap().iter().any(|r| r["provenance"]["commit_sha"].as_str().map(|s| s.starts_with(&sha[..12])).unwrap_or(false)), "{found}");
+
+    env.start_agentd(&[]);
+    // Positive: the agent explains with cited evidence.
+    let run = env.ok(&["agent", "start", &orb, "--model", "scripted/history", "--verify", "true",
+        "--goal", "Why does parseAmount reject negative inputs? Use the history tools and cite real evidence."]).trim().to_string();
+    let s = env.wait_state(&run, &["Completed", "Failed", "Paused"], 120);
+    assert_eq!(s["state"], "Completed", "{s}
+{}", env.diag(&run));
+    let ev = env.events(&run);
+    let out = |call: &str| ev.iter().find(|e| e["type"] == "tool_result" && e["data"]["call_id"] == call).unwrap()["data"]["output"].as_str().unwrap().to_string();
+    assert!(out("call_0_0").contains(&sha[..12]) && out("call_0_0").contains("parseAmount"), "find_related_changes must return the real commit: {}", out("call_0_0"));
+    assert!(out("call_1_0").contains("underflow"), "get_decision_history must return the real rationale: {}", out("call_1_0"));
+    let answer = ev.iter().find(|e| e["type"] == "final_message").unwrap()["data"]["content"].as_str().unwrap().to_string();
+    assert!(answer.contains("underflow") && answer.contains("dec-"), "answer must cite the decision: {answer}");
+
+    // Negative: no history -> the agent says so, having invented nothing.
+    let run2 = env.ok(&["agent", "start", &orb, "--model", "scripted/history", "--verify", "true",
+        "--goal", "Why does the ghost subsystem exist?"]).trim().to_string();
+    let s2 = env.wait_state(&run2, &["Completed", "Failed", "Paused"], 120);
+    assert_eq!(s2["state"], "Completed", "{s2}");
+    let ev2 = env.events(&run2);
+    let find2 = ev2.iter().find(|e| e["type"] == "tool_result" && e["data"]["call_id"] == "call_0_0").unwrap()["data"]["output"].as_str().unwrap().to_string();
+    let v: Value = serde_json::from_str(&find2).unwrap();
+    assert!(v["commits"].as_array().unwrap().is_empty() && v["decisions"].as_array().unwrap().is_empty(), "retrieval must return nothing to invent from: {find2}");
+    let answer2 = ev2.iter().find(|e| e["type"] == "final_message").unwrap()["data"]["content"].as_str().unwrap().to_string();
+    assert!(answer2.to_lowercase().contains("no recorded reason"), "{answer2}");
+    assert!(!answer2.contains("dec-"), "must not cite a fabricated decision: {answer2}");
+
+    let out_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/thread-evidence");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    std::fs::write(out_dir.join("why.json"), serde_json::to_string_pretty(&why).unwrap()).unwrap();
+    std::fs::write(out_dir.join("positive-trace.txt"), env.ok(&["agent", "watch", &run])).unwrap();
+    std::fs::write(out_dir.join("negative-trace.txt"), env.ok(&["agent", "watch", &run2])).unwrap();
+    matrix(&format!("historical reasoning: \"why does parseAmount reject negatives?\" | PASS | find_related_changes returned commit {} + thread t-ledger; get_decision_history returned the underflow rationale; answer cited decision; negative query returned empty retrieval and a \"no recorded reason\" answer with no fabricated citation", &sha[..12]));
+    env.kill_agentd();
+    kill_loops(&env);
 }

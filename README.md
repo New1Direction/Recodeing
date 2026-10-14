@@ -1,5 +1,10 @@
 # orbd: Spike 001, The Immortal Orb (+ Spike 002, your own orb platform and coding agent)
 
+> **Threads:** `orbd thread search|show|context|why` and the agent tools `search_threads`,
+> `read_thread`, `find_related_changes`, `get_decision_history` make past work searchable
+> (FTS5, secrets redacted) and answer "why does this exist?" with cited evidence.
+> See **[docs/threads.md](docs/threads.md)**.
+>
 > **Remote runners:** `orbd-runner` (`runner/`) connects machines you own, starting with an
 > M4 Mac, to the control host (`orbd host runnerd`). It uses signed Ed25519 identities and runs
 > durable, fenced jobs for allowlisted Swift, Xcode and bun builds and tests. Orb agents
@@ -241,7 +246,7 @@ migrations/ 0001_baseline 0002_lifecycle 0003_services 0004_snapshots 0005_platf
 worker/     worker.ts (persistent loop), job.ts (one execution), agent_tools.ts (sandboxed tools) — embedded
 agent/      loop.ts (the agent loop, run by agentd on the host) — embedded
 tests/      common/ harness, fixtures/project (setup, resume, orbd.toml, Bun web service)
-docs/       runners.md, agent.md, platform.md, failure-matrix.md, snapshot-contract.md
+docs/       threads.md, runners.md, agent.md, platform.md, failure-matrix.md, snapshot-contract.md
 runner/     orbd-runner crate (pure Rust; protocol, daemon, allowlisted ops, strict tar)
 ```
 

@@ -25,6 +25,7 @@ Work like a careful engineer:
 - Change files only with edit_file. old_str must match the file exactly and occur exactly once; include enough surrounding context. To create a new file, pass an empty old_str.
 - Run the project's tests with execute_command and fix failures. Commands run from the repository root with a time limit.
 - Some builds need other machines (e.g. Swift/Xcode on macOS): use list_runners, then delegate_job. Its result comes from the runner, not from you.
+- To understand why code exists or was changed, use find_related_changes, search_threads, get_decision_history and read_thread. Cite the real commit, thread or decision. If there is no recorded history, say so; never invent a reason.
 - Some actions need human approval and may be denied: pushing (run exactly \`git push origin HEAD:<branch>\` as a standalone command), external effects (\`orb-effect <deploy|payment> '<json>'\`), and destructive commands (rm -r, git reset --hard, ...).
 - When the task is complete, reply with a short summary and no tool calls. Your summary is not taken as proof: the supervisor independently re-runs the tests on your changes in a fresh sandbox, and tells you if they fail.`;
 
@@ -70,6 +71,26 @@ export const TOOLS: Tool[] = [
     name: "list_runners",
     description: "List the machines (runners) that can run delegated build/test jobs, with their OS, architecture, toolchains, supported operations and whether they are online.",
     parameters: { type: "object", properties: {}, required: [] },
+  },
+  {
+    name: "search_threads",
+    description: "Full-text search ImOrb's durable thread history (past agent work: messages, tool calls, diffs, test results, decisions, commits). Returns matches with provenance pointing to the authoritative event. Use this to find out whether something was done before and why.",
+    parameters: { type: "object", properties: { query: { type: "string" }, limit: { type: "number" } }, required: ["query"] },
+  },
+  {
+    name: "read_thread",
+    description: "Read a thread by id. By default returns engine-neutral context (goal, status, verified decisions, changed files, commits). Pass full=true for the full event timeline.",
+    parameters: { type: "object", properties: { thread_id: { type: "string" }, full: { type: "boolean" } }, required: ["thread_id"] },
+  },
+  {
+    name: "find_related_changes",
+    description: "Given a repository path or a commit sha, return the commits that touched it, the threads that produced them, and the decisions recorded in those threads. The core of answering \"why does this exist?\". Returns real evidence only; empty when there is no recorded history.",
+    parameters: { type: "object", properties: { target: { type: "string", description: "A repo-relative path or a commit sha." }, limit: { type: "number" } }, required: ["target"] },
+  },
+  {
+    name: "get_decision_history",
+    description: "Return recorded decisions matching a query, or all decisions of a thread_id, with their rationale, evidence and whether they were independently verified. Never treat an unverified decision as an established rule.",
+    parameters: { type: "object", properties: { query: { type: "string" }, thread_id: { type: "string" } }, required: [] },
   },
   {
     name: "delegate_job",

@@ -69,6 +69,68 @@ enum Cmd {
         #[command(subcommand)]
         op: HostOp,
     },
+    /// Searchable threads: the durable history of agent work.
+    Thread {
+        #[arg(long, env = "ORBD_HOME")]
+        home: Option<PathBuf>,
+        #[command(subcommand)]
+        op: ThreadOp,
+    },
+}
+
+#[derive(Subcommand)]
+enum ThreadOp {
+    List {
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+    },
+    Show { id: String },
+    /// Engine-neutral context export for a thread.
+    Context { id: String },
+    Search {
+        query: String,
+        #[arg(long, default_value_t = 15)]
+        limit: usize,
+    },
+    /// "Why does this exist?": commits, threads and decisions for a path or commit.
+    Why { target: String },
+    /// Index commits from an orb's git history into a thread.
+    IngestGit {
+        #[arg(long = "orb-name")]
+        orb_name: String,
+        #[arg(long)]
+        thread: String,
+        #[arg(long, default_value_t = 50)]
+        max: usize,
+    },
+    /// Record a decision with evidence (never auto-promoted to shared rules).
+    Decision {
+        #[arg(long)]
+        thread: String,
+        #[arg(long)]
+        summary: String,
+        #[arg(long)]
+        rationale: String,
+        #[arg(long, default_value = "[]")]
+        evidence: String,
+    },
+    /// Link external context (github_commit|github_pr|github_issue|doc).
+    Link {
+        #[arg(long)]
+        kind: String,
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        thread: Option<String>,
+        #[arg(long)]
+        url: Option<String>,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        body: Option<String>,
+    },
+    /// Rebuild the search index for a thread.
+    Reindex { id: String },
 }
 
 #[derive(Subcommand)]
@@ -460,6 +522,7 @@ fn main() -> Result<()> {
             println!("wake request {}", orb::request_wake(&conn)?);
         }
         Cmd::Host { home, op } => host_cmd(home.unwrap_or_else(Host::default_home), op)?,
+        Cmd::Thread { home, op } => thread_cmd(home.unwrap_or_else(Host::default_home), op)?,
         Cmd::CrashPoints => {
             for c in orbd::crash::POINTS {
                 println!("{c}");
@@ -688,6 +751,27 @@ fn runner_cmd(h: &Host, op: RunnerOp) -> Result<()> {
             std::fs::write(&out, runners::read_blob(&h.home, &sha256)?)?;
             println!("{} verified ({sha256})", out.display());
         }
+    }
+    Ok(())
+}
+
+fn thread_cmd(home: PathBuf, op: ThreadOp) -> Result<()> {
+    use orbd::threads;
+    let h = Host::open(&home)?;
+    let c = &h.conn;
+    let pp = |v: &serde_json::Value| println!("{}", serde_json::to_string_pretty(v).unwrap());
+    match op {
+        ThreadOp::List { limit } => pp(&serde_json::json!(threads::list_threads(c, limit)?)),
+        ThreadOp::Show { id } => pp(&threads::show(c, &id)?),
+        ThreadOp::Context { id } => pp(&threads::context(c, &id)?),
+        ThreadOp::Search { query, limit } => pp(&serde_json::json!(threads::search(c, &query, limit)?)),
+        ThreadOp::Why { target } => pp(&threads::find_related_changes(c, &target, 20)?),
+        ThreadOp::IngestGit { orb_name, thread, max } => println!("indexed {} commit(s)", threads::ingest_git(&h, &orb_name, &thread, max)?),
+        ThreadOp::Decision { thread, summary, rationale, evidence } =>
+            println!("{}", threads::record_decision(c, &thread, &summary, &rationale, serde_json::from_str(&evidence)?, "operator")?),
+        ThreadOp::Link { kind, id, thread, url, title, body } =>
+            println!("{}", threads::record_link(c, thread.as_deref(), &kind, &id, url.as_deref(), title.as_deref(), body.as_deref(), "operator-cli")?),
+        ThreadOp::Reindex { id } => println!("indexed {} doc(s)", threads::reindex(c, &id)?),
     }
     Ok(())
 }
