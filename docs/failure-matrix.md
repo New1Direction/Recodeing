@@ -223,6 +223,12 @@ test of their own.
 | agentd killed while Pilot waits on a run | Resumes; exactly one orb and one run |
 | Fix proposed by Pilot | Starts only on `orbd pilot confirm`; the confirmation is single-use |
 
+## Independent acceptance workflow
+
+| Scenario | Outcome |
+|---|---|
+| `runner.temp` referenced in job-level `env` | GitHub rejects the workflow before creating jobs. Initialize paths in a step using `RUNNER_TEMP` and `GITHUB_ENV` instead. Regression check: `actionlint -shellcheck='' .github/workflows/*.yml` fails on the original and passes after the correction; paid execution remains untested pending credential confirmation |
+
 ## Known gaps (not covered)
 
 - Docker daemon restart while a task runs. Expected to follow the worker-crash path (container
