@@ -1,7 +1,7 @@
 //! Spike 002: sandboxed orbs, real snapshots, many orbs, portals.
 //! Real Docker, real `docker commit`, real HTTP through the portal proxy.
 mod common;
-use common::{matrix, pids_with_argv, require_docker, serial};
+use common::{matrix, require_docker, serial};
 use serde_json::Value;
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -200,7 +200,7 @@ fn platform_lifecycle_snapshots_portals() {
     assert!(!env.contains(SECRET), "secret in container env");
     let procs = p.exec(&a, "ps -eo args");
     assert!(procs.contains("orbd agent") && procs.contains("orbd --orb /orb/state up") && procs.contains("worker.ts") && procs.contains("bun server.ts"), "{procs}");
-    assert!(pids_with_argv(&["bun", "server.ts"]).len() == 1, "service must run inside the sandbox only");
+    assert_eq!(p.exec(&a, "ps -eo args | grep -cx 'bun server.ts'").trim(), "1", "exactly one service inside the sandbox");
 
     // --- portal
     let port = p.serve();

@@ -311,3 +311,13 @@ pub fn pids_with_argv(argv: &[&str]) -> Vec<i32> {
         (cmd == want).then_some(pid)
     }).collect()
 }
+
+/// Like `pids_with_argv`, restricted to processes whose working directory is `cwd`
+/// (other orbs, e.g. sandboxed ones, run the same command elsewhere).
+pub fn pids_with_argv_in(argv: &[&str], cwd: &Path) -> Vec<i32> {
+    let want = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    pids_with_argv(argv)
+        .into_iter()
+        .filter(|pid| std::fs::read_link(format!("/proc/{pid}/cwd")).map(|c| c == want).unwrap_or(false))
+        .collect()
+}

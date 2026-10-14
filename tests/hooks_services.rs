@@ -159,7 +159,7 @@ fn service_restart_policy_health_and_single_instance() {
     orb.wait_active(2);
     assert_eq!(orb.service("web")["state"], "Running");
     orb.wait_task(t, &["Completed"], 30);
-    assert_eq!(pids_with_argv(&["bun", "server.ts"]).len(), 1, "exactly one service process");
+    assert_eq!(pids_with_argv_in(&["bun", "server.ts"], &orb.project.join("app")).len(), 1, "exactly one service process");
     s.sigkill();
     matrix("second supervisor started concurrently | PASS | refused by supervisor flock");
     matrix("service process killed | PASS | restarted (on-failure), restarts=1, single instance");
