@@ -44,5 +44,5 @@ scripts/check.sh --full   # build, all Rust tests, both Bun suites
 
 | Date | Check | Result |
 |---|---|---|
-| 2026-10-14 | Bundle of all refs created and verified; fresh clone from it, built and tested with a clean environment (no Amp variables or credentials, fresh `CARGO_HOME`) | See the latest entry in [roadmap.md](roadmap.md). This still ran on Amp-provided compute |
+| 2026-10-14 | `git bundle --all` of `e194ab0` (14 commits, all refs) verified. A fresh clone from the bundle was built and tested under `env -i` with 9 variables (HOME, CARGO_HOME, RUSTUP_HOME, PATH, USER, LANG, ORBD_CLAUDE_BIN), so no Amp, GitHub or model credentials. A fresh `CARGO_HOME` meant all crates came from crates.io | **69 passed, 0 failed, 5 ignored**; both Bun suites passed; no test skipped (the engine tests used the real `claude` binary). This still ran on Amp-provided compute |
 | pending | GitHub Actions run of `ci.yml` on GitHub-hosted runners | Waiting for the GitHub repository |

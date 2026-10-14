@@ -38,6 +38,8 @@ pub const LOOP_TS: &str = include_str!("../agent/loop.ts");
 
 #[path = "engine.rs"]
 pub mod engine;
+#[path = "pilot.rs"]
+pub mod pilot;
 const PROJECT_ROOT: &str = "/workspace/project";
 const LONG_POLL_MS: i64 = 15_000;
 
@@ -97,7 +99,19 @@ pub struct RunSpec {
     pub engine: String,
     /// A previous run/thread whose engine-neutral context starts this run.
     pub handoff_from: Option<String>,
+    /// change | investigate | fix (see `KINDS`).
+    pub kind: String,
+    /// Registered project whose rules (tests, network, restrictions) apply.
+    pub project: Option<String>,
+    /// For a fix run: the completed investigation it must resolve.
+    pub parent_run: Option<String>,
+    /// Explicit proof contract (src/proof.rs), as JSON.
+    pub proof_contract: Option<Value>,
 }
+
+/// change: make a change and prove it. investigate: read, run and report;
+/// never edits. fix: a change that must prove an investigated failure is gone.
+pub const KINDS: &[&str] = &["change", "investigate", "fix"];
 
 pub const ENGINES: &[&str] = &["orbd", "claude-code"];
 
@@ -143,6 +157,11 @@ pub struct Run {
     pub engine: String,
     pub engine_session: Option<String>,
     pub handoff_from: Option<String>,
+    pub kind: String,
+    pub project: Option<String>,
+    pub parent_run: Option<String>,
+    /// Snapshot of the project restrictions the run was created under.
+    pub restrictions: Option<Value>,
 }
 
 pub const PERMISSIONS: &[&str] = &["read-only", "standard", "autonomous"];
@@ -191,6 +210,10 @@ pub fn load(conn: &Connection, id: &str) -> Result<Run> {
             engine: r.get("engine")?,
             engine_session: r.get("engine_session")?,
             handoff_from: r.get("handoff_from")?,
+            kind: r.get("kind")?,
+            project: r.get("project")?,
+            parent_run: r.get("parent_run")?,
+            restrictions: r.get::<_, Option<String>>("restrictions")?.and_then(|s| serde_json::from_str(&s).ok()),
         })
     })
     .optional()?
@@ -245,7 +268,117 @@ fn assistant_turns(conn: &Connection, run: &str) -> Result<i64> {
     Ok(conn.query_row("SELECT count(*) FROM agent_messages WHERE run_id = ?1 AND role = 'assistant'", [run], |r| r.get(0))?)
 }
 
-pub fn create_run(h: &Host, s: &RunSpec) -> Result<String> {
+/// Apply the run kind and the project's rules to a requested run. Project
+/// rules are a floor: a caller can tighten them, never loosen them.
+fn effective_spec(h: &Host, spec: &RunSpec) -> Result<(RunSpec, Option<Value>, Option<String>)> {
+    let mut e = spec.clone();
+    if !KINDS.contains(&e.kind.as_str()) {
+        bail!("kind must be one of {KINDS:?}");
+    }
+    if let Some(c) = &e.proof_contract {
+        let c: crate::proof::Contract = serde_json::from_value(c.clone()).context("proof contract")?;
+        c.validate()?;
+    }
+    let mut notes = vec![];
+    let mut restrictions = None;
+    if let Some(pid) = &spec.project {
+        let (p, sha) = crate::projects::must(&h.conn, pid)?;
+        let orb_project: Option<String> = h.conn.query_row("SELECT project FROM orbs WHERE name = ?1", [&spec.orb], |r| r.get(0)).optional()?.flatten();
+        if orb_project.as_deref() != Some(pid.as_str()) {
+            bail!("orb {} was not created for project {pid} (orbd host create <name> --project {pid})", spec.orb);
+        }
+        if e.verify_command.trim().is_empty() {
+            e.verify_command = p.verification_test().command.clone();
+        } else if !p.tests.iter().any(|t| t.command == e.verify_command) {
+            bail!("the verification command must be one of project {pid}'s approved tests: {:?}", p.tests.iter().map(|t| &t.command).collect::<Vec<_>>());
+        }
+        if p.restrictions.network == "restricted" {
+            e.network = "restricted".into();
+        }
+        for x in &e.allow_egress {
+            if !p.restrictions.allow_egress.contains(x) {
+                bail!("egress to {x} is outside project {pid}'s allowlist {:?}", p.restrictions.allow_egress);
+            }
+        }
+        if e.allow_egress.is_empty() {
+            e.allow_egress = p.restrictions.allow_egress.clone();
+        }
+        if !p.restrictions.push {
+            e.push_remote = None;
+        }
+        for x in &p.verification.protect {
+            if !e.protect.contains(x) {
+                e.protect.push(x.clone());
+            }
+        }
+        restrictions = Some(json!({
+            "project": pid, "spec_sha256": sha, "network": e.network, "allow_egress": e.allow_egress,
+            "forbidden_commands": p.restrictions.forbidden_commands, "effects": p.restrictions.effects, "push": p.restrictions.push,
+        }));
+        notes.push(format!(
+            "## Project rules ({pid}, spec {})\n- Approved tests: {}\n- Never run: {}\n- Network: {} (egress only to {:?}); pushes {}; external effects {}.{}",
+            &sha[..12], p.tests.iter().map(|t| format!("`{}` ({})", t.command, t.name)).collect::<Vec<_>>().join(", "),
+            if p.restrictions.forbidden_commands.is_empty() { "-".to_string() } else { p.restrictions.forbidden_commands.join(" | ") },
+            e.network, e.allow_egress, if p.restrictions.push { "allowed with approval" } else { "forbidden" },
+            if p.restrictions.effects.is_empty() { "forbidden".to_string() } else { format!("only {:?}, with approval", p.restrictions.effects) },
+            p.restrictions.notes.as_deref().map(|n| format!("\n- {n}")).unwrap_or_default(),
+        ));
+    }
+    if e.verify_command.trim().is_empty() {
+        bail!("a verification command is required (or a --project whose verification profile supplies one)");
+    }
+    match e.kind.as_str() {
+        "investigate" => {
+            if e.proof_contract.is_some() || e.parent_run.is_some() {
+                bail!("an investigation has no proof contract or parent; it is checked against an independent reproduction");
+            }
+            e.permissions = "standard".into();
+            e.push_remote = None;
+            notes.push(format!(
+                "## Investigation rules\nThis is an investigation: read files, search threads, run tests and bounded diagnostic commands. \
+                 You must not change any file. Edits are refused, and the host checks that the workspace is unchanged. \
+                 The host will independently run `{}` at the base commit in a fresh sandbox and check your report against that run.\n\
+                 Finish with a final message that contains exactly one ```json block:\n\
+                 {{\"reproduced\": true|false, \"failing_tests\": [\"exact test names as the runner printed them\"], \
+                 \"likely_cause\": \"...\", \"evidence\": [\"ids of your tool calls whose output supports this, e.g. call_2_0\"], \
+                 \"proposed_fix\": \"...\"}}\nName only failures you saw in command output. A fix needs a separate, approved run.",
+                e.verify_command
+            ));
+        }
+        "fix" => {
+            let parent = e.parent_run.clone().context("a fix run needs --parent <investigation run>")?;
+            let pr = load(&h.conn, &parent)?;
+            let report = crate::proof::investigation_report(&h.conn, &parent)?
+                .with_context(|| format!("{parent} is not a completed, verified investigation"))?;
+            if !report.reproduced {
+                bail!("investigation {parent} did not reproduce a failure; there is nothing to prove fixed");
+            }
+            if pr.project != e.project || pr.orb != e.orb {
+                bail!("a fix run must use the investigation's project and orb ({:?}, {})", pr.project, pr.orb);
+            }
+            e.verify_command = pr.verify_command.clone();
+            if e.handoff_from.is_none() {
+                e.handoff_from = Some(parent.clone());
+            }
+            notes.push(format!(
+                "## Proof required\nInvestigation {parent} reproduced: {:?}. Likely cause: {}. Proposed fix: {}.\n\
+                 The host will check, in fresh sandboxes: `{}` passes with your change, and fails without it (negative control). \
+                 Change only what the fix needs.",
+                report.failing_tests, report.likely_cause, report.proposed_fix, e.verify_command
+            ));
+        }
+        _ => {
+            if e.parent_run.is_some() {
+                bail!("--parent is only for fix runs");
+            }
+        }
+    }
+    Ok((e, restrictions, if notes.is_empty() { None } else { Some(notes.join("\n\n")) }))
+}
+
+pub fn create_run(h: &Host, spec: &RunSpec) -> Result<String> {
+    let (eff, restrictions, kind_note) = effective_spec(h, spec)?;
+    let s = &eff;
     if !PERMISSIONS.contains(&s.permissions.as_str()) {
         bail!("permissions must be one of {PERMISSIONS:?}");
     }
@@ -259,8 +392,8 @@ pub fn create_run(h: &Host, s: &RunSpec) -> Result<String> {
     if !ENGINES.contains(&s.engine.as_str()) {
         bail!("engine must be one of {ENGINES:?}");
     }
-    if s.goal.trim().is_empty() || s.verify_command.trim().is_empty() {
-        bail!("a goal and a verification command are required");
+    if s.goal.trim().is_empty() {
+        bail!("a goal is required");
     }
     let rec = h.must(&s.orb)?;
     // One agent per working tree: never let two runs mutate one orb at once.
@@ -291,10 +424,13 @@ pub fn create_run(h: &Host, s: &RunSpec) -> Result<String> {
     // Shared, reviewed project instructions (AGENTS.md + skills index), the
     // same text for every engine.
     let instructions = crate::contract::instructions(h, &s.orb).ok().flatten();
-    let goal_text = match &instructions {
+    let mut goal_text = match &instructions {
         Some((section, _)) => format!("{}\n\n{section}", s.goal),
         None => s.goal.clone(),
     };
+    if let Some(n) = &kind_note {
+        goal_text.push_str(&format!("\n\n{n}"));
+    }
     let first_message = match &handoff {
         Some(c) => format!(
             "{}\n\n## Handoff context (from thread {}; engine-neutral, recorded by ImOrb)\n\
@@ -326,18 +462,20 @@ pub fn create_run(h: &Host, s: &RunSpec) -> Result<String> {
         false => Some(crate::egress::grant(h, &s.orb, Some(&id), &s.allow_egress, Some("agent run"), "operator", s.deadline_secs + 600)?),
     };
     let now = now_ms();
-    let tx = h.conn.unchecked_transaction()?;
+    let tx = rusqlite::Transaction::new_unchecked(&h.conn, rusqlite::TransactionBehavior::Immediate)?;
     tx.execute(
         "INSERT INTO agent_runs (id, root_goal_id, orb, goal, model, state, permissions, base_commit, verify_command,
            protect_paths, require_paths, push_remote, push_prefix, max_turns, max_tool_calls, max_tokens, max_usd,
            max_verifications, deadline_at, tool_timeout_secs, created_at, updated_at, network, max_runner_jobs, verify_runner,
-           engine, handoff_from)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'Running', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?20, ?21, ?22, ?23, ?24, ?25)",
+           engine, handoff_from, kind, project, parent_run, proof_contract, restrictions)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'Running', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?20, ?21, ?22, ?23, ?24, ?25,
+           ?26, ?27, ?28, ?29, ?30)",
         params![id, root, s.orb, s.goal, s.model, s.permissions, base, s.verify_command,
                 serde_json::to_string(&s.protect)?, serde_json::to_string(&s.require)?, s.push_remote, s.push_prefix,
                 s.max_turns, s.max_tool_calls, s.max_tokens, s.max_usd, s.max_verifications,
                 now + s.deadline_secs * 1000, s.tool_timeout_secs, now, s.network, s.max_runner_jobs,
-                s.verify_runner.as_ref().map(|v| v.to_string()), s.engine, s.handoff_from],
+                s.verify_runner.as_ref().map(|v| v.to_string()), s.engine, s.handoff_from,
+                s.kind, s.project, s.parent_run, s.proof_contract.as_ref().map(|v| v.to_string()), restrictions.as_ref().map(|v| v.to_string())],
     )?;
     append_msg(&tx, &id, "user", Some(&first_message), None, None)?;
     if let Some(src) = &s.handoff_from {
@@ -346,6 +484,7 @@ pub fn create_run(h: &Host, s: &RunSpec) -> Result<String> {
     emit(&tx, &id, &root, "run_started", json!({
         "orb": s.orb, "goal": s.goal, "model": s.model, "base_commit": base, "permissions": s.permissions,
         "verify_command": s.verify_command, "network": s.network, "engine": s.engine,
+        "kind": s.kind, "project": s.project, "parent_run": s.parent_run, "proof_contract": s.proof_contract, "restrictions": restrictions,
         "contract": instructions.as_ref().map(|(_, c)| c.clone()),
         "budgets": { "max_turns": s.max_turns, "max_tool_calls": s.max_tool_calls, "max_tokens": s.max_tokens,
                      "max_usd": s.max_usd, "deadline_secs": s.deadline_secs },
@@ -394,10 +533,11 @@ pub struct Ctx {
     pub home: PathBuf,
     pub epoch: i64,
     verifying: Mutex<HashSet<String>>,
+    pilots: Mutex<HashSet<String>>,
 }
 
 fn set_state(conn: &Connection, epoch: i64, run: &Run, state: &str, reason: Option<&str>) -> Result<()> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
     check_lease(&tx, epoch)?;
     let terminal = matches!(state, "Completed" | "Failed" | "Cancelled");
     tx.execute(
@@ -604,7 +744,7 @@ fn h_model(ctx: &Ctx, b: &Value) -> Result<Value> {
         |r| r.get(0),
     )?;
     {
-        let tx = conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
         check_lease(&tx, ctx.epoch)?;
         tx.execute(
             "INSERT INTO model_calls (run_id, turn, attempt, state, request, request_sha256, started_at, reserved_usd)
@@ -624,7 +764,7 @@ fn h_model(ctx: &Ctx, b: &Value) -> Result<Value> {
     let mut resp = match res {
         Ok(v) => v,
         Err(e) => {
-            let tx = conn.unchecked_transaction()?;
+            let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
             check_lease(&tx, ctx.epoch)?;
             tx.execute(
                 "UPDATE model_calls SET state = 'Failed', error = ?1, finished_at = ?2 WHERE run_id = ?3 AND turn = ?4 AND attempt = ?5",
@@ -653,7 +793,7 @@ fn h_model(ctx: &Ctx, b: &Value) -> Result<Value> {
     let ct = usage["completion_tokens"].as_i64().unwrap_or(0);
     let cost = gateway::cost(&usage);
     let resp_s = resp.to_string();
-    let tx = conn.unchecked_transaction()?;
+    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
     check_lease(&tx, ctx.epoch)?;
     tx.execute(
         "UPDATE model_calls SET state = 'Completed', response = ?1, prompt_tokens = ?2, completion_tokens = ?3,
@@ -840,6 +980,32 @@ pub fn classify(run: &Run, name: &str, args_s: &str, client_problem: Option<&str
     if run.permissions == "read-only" && class != "read" {
         return (class.into(), Some(format!("permission denied: {name} is not allowed in a read-only run")));
     }
+    if run.kind == "investigate" && matches!(class, "mutate" | "destructive" | "privileged") {
+        return (class.into(), Some(format!("permission denied: an investigation never changes code or the outside world ({name} is {class}); report a proposed fix instead")));
+    }
+    // Project restrictions (snapshot taken when the run was created).
+    if let Some(r) = &run.restrictions {
+        let cmd = s("command").unwrap_or("");
+        if !cmd.is_empty() {
+            for pat in r["forbidden_commands"].as_array().cloned().unwrap_or_default() {
+                let pat = pat.as_str().unwrap_or("");
+                if Regex::new(pat).map(|re| re.is_match(cmd)).unwrap_or(true) {
+                    return (class.into(), Some(format!("permission denied: project {} forbids commands matching {pat:?}", r["project"].as_str().unwrap_or(""))));
+                }
+            }
+        }
+        if class == "privileged" {
+            match parse_effect(cmd) {
+                Some(Ok(Effect::GitPush { .. })) if r["push"] != true => {
+                    return (class.into(), Some(format!("permission denied: project {} does not allow pushes", r["project"].as_str().unwrap_or(""))));
+                }
+                Some(Ok(Effect::Connector { kind, .. })) if !r["effects"].as_array().is_some_and(|a| a.iter().any(|k| k == kind.as_str())) => {
+                    return (class.into(), Some(format!("permission denied: project {} does not allow {kind} effects (no financial or production actions)", r["project"].as_str().unwrap_or(""))));
+                }
+                _ => {}
+            }
+        }
+    }
     (class.into(), None)
 }
 
@@ -929,7 +1095,7 @@ impl ToolCtx<'_> {
     }
 
     fn tx<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(&self.conn, rusqlite::TransactionBehavior::Immediate)?;
         check_lease(&tx, self.ctx.epoch)?;
         let v = f(&tx)?;
         tx.commit()?;
@@ -1627,7 +1793,7 @@ fn h_finish(ctx: &Arc<Ctx>, b: &Value) -> Result<Value> {
                     set_state(&conn, ctx.epoch, &run, "Failed", Some("verification attempts exhausted"))?;
                     return Ok(json!({ "stop": "Failed" }));
                 }
-                let tx = conn.unchecked_transaction()?;
+                let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
                 check_lease(&tx, ctx.epoch)?;
                 tx.execute(
                     "UPDATE agent_runs SET state = 'Verifying', final_message = ?1, updated_at = ?2 WHERE id = ?3",
@@ -1820,15 +1986,45 @@ fn verify(ctx: &Arc<Ctx>, run_id: &str) -> Result<()> {
             }
         }
     }
+    // 3c. Proof contract (explicit, or derived for a fix run): each criterion
+    //     re-checked in fresh sandboxes, negative controls on the base.
+    let contract = crate::proof::contract_for(&conn, &run)?;
+    let checks = match &contract {
+        Some(c) => crate::proof::evaluate(&h, &rec, &run, seq, &diff_path, c)?,
+        None => vec![],
+    };
+    for c in &checks {
+        tc.tx(|x| tc.emit(x, "proof_check", json!({ "seq": seq, "id": c.id, "phase": c.phase, "command": c.command, "expected": c.expected,
+            "exit_code": c.exit_code, "ok": c.ok, "detail": c.detail })))?;
+    }
     // 4. Completion criteria.
     let base_tracked = |p: &str| run.protect.iter().any(|pp| p.starts_with(pp.as_str()));
     let protected_modified: Vec<&Value> = modified.iter().filter(|m| m["status"] != "A" && base_tracked(m["path"].as_str().unwrap_or(""))).collect();
-    let mut criteria = vec![
-        json!({ "name": "tests pass inside the orb", "ok": in_orb_exit == Some(0), "detail": format!("exit {in_orb_exit:?}") }),
-        json!({ "name": "tests pass in a fresh independent sandbox", "ok": ind_exit == 0, "detail": format!("exit {ind_exit}") }),
-        json!({ "name": "the change is non-empty", "ok": !paths.is_empty(), "detail": format!("{} files", paths.len()) }),
-        json!({ "name": "protected files unchanged", "ok": protected_modified.is_empty(), "detail": protected_modified }),
-    ];
+    let mut report_json: Option<Value> = None;
+    let mut criteria = if run.kind == "investigate" {
+        // An investigation proves a finding, not a fix: the workspace is
+        // untouched and every claim matches the host's own reproduction.
+        let final_msg: Option<String> = conn.query_row("SELECT final_message FROM agent_runs WHERE id = ?1", [run_id], |r| r.get(0))?;
+        let report = crate::proof::parse_report(final_msg.as_deref().unwrap_or(""));
+        let mut v = vec![
+            json!({ "name": "no source changes (investigations never edit)", "ok": paths.is_empty(), "detail": format!("{} changed files", paths.len()) }),
+            json!({ "name": "the failure was reproduced independently in a fresh sandbox", "ok": true, "detail": format!("`{}` exit {ind_exit}", run.verify_command) }),
+        ];
+        v.extend(crate::proof::check_report(&conn, run_id, &report, ind_exit, &ind_log)?);
+        report_json = report.ok().map(|r| serde_json::to_value(r)).transpose()?;
+        v
+    } else {
+        vec![
+            json!({ "name": "tests pass inside the orb", "ok": in_orb_exit == Some(0), "detail": format!("exit {in_orb_exit:?}") }),
+            json!({ "name": "tests pass in a fresh independent sandbox", "ok": ind_exit == 0, "detail": format!("exit {ind_exit}") }),
+            json!({ "name": "the change is non-empty", "ok": !paths.is_empty(), "detail": format!("{} files", paths.len()) }),
+            json!({ "name": "protected files unchanged", "ok": protected_modified.is_empty(), "detail": protected_modified }),
+        ]
+    };
+    for c in &checks {
+        let what = if c.phase == "base" { "negative control: fails without the change" } else { "holds with the change" };
+        criteria.push(json!({ "name": format!("proof {} ({what})", c.id), "ok": c.ok, "detail": c.detail }));
+    }
     if let Some((ok, detail)) = &runner_check {
         criteria.push(json!({ "name": format!("runner check {} passes", run.verify_runner.as_ref().map(|v| v["operation"].to_string()).unwrap_or_default()), "ok": ok, "detail": detail }));
     }
@@ -1837,6 +2033,11 @@ fn verify(ctx: &Arc<Ctx>, run_id: &str) -> Result<()> {
     }
     let passed = criteria.iter().all(|c| c["ok"] == true);
     let failed_names: Vec<String> = criteria.iter().filter(|c| c["ok"] != true).map(|c| c["name"].as_str().unwrap_or("").to_string()).collect();
+    let (bundle, bundle_sha) = crate::proof::write_bundle(&ctx.home, &conn, &run, &crate::proof::BundleInput {
+        seq, passed, criteria: &criteria, checks: &checks, contract: contract.as_ref(), diff: &diff_path,
+        in_orb: (in_orb_exit, &in_orb_log), independent: (ind_exit, &ind_log, &image), report: report_json.as_ref(),
+    })?;
+    tc.tx(|c| tc.emit(c, "proof_bundle", json!({ "seq": seq, "path": bundle, "manifest_sha256": bundle_sha, "passed": passed })))?;
     tc.tx(|c| {
         c.execute(
             "INSERT OR REPLACE INTO agent_verifications (run_id, seq, passed, in_orb_exit, in_orb_log, independent_exit, independent_log,
@@ -1907,6 +2108,8 @@ pub fn write_receipt(home: &Path, epoch: i64, run_id: &str) -> Result<PathBuf> {
         "approvals": q("SELECT id, kind, state, decided_by, payload_sha256 FROM agent_approvals WHERE run_id = ?1")?,
         "effects": q("SELECT idempotency_key, kind, state, executions, result FROM agent_effects WHERE run_id = ?1")?,
         "verifications": q("SELECT seq, passed, in_orb_exit, independent_exit, diff_sha256, modified_files, criteria, image FROM agent_verifications WHERE run_id = ?1 ORDER BY seq")?,
+        "kind": run.kind, "project": run.project, "parent_run": run.parent_run, "restrictions": run.restrictions,
+        "proof_bundles": q("SELECT seq, path, manifest_sha256, passed FROM proof_bundles WHERE run_id = ?1 ORDER BY seq")?,
         "diff": { "path": run_dir(home, run_id).join(format!("final-{}.diff", run.verifications)), "sha256": conn.query_row("SELECT diff_sha256 FROM agent_runs WHERE id = ?1", [run_id], |r| r.get::<_, Option<String>>(0))? },
         "transcript_sha256": sha256_hex(transcript.as_bytes()),
         "messages": conn.query_row("SELECT count(*) FROM agent_messages WHERE run_id = ?1", [run_id], |r| r.get::<_, i64>(0))?,
@@ -1917,7 +2120,7 @@ pub fn write_receipt(home: &Path, epoch: i64, run_id: &str) -> Result<PathBuf> {
     let bytes = serde_json::to_vec_pretty(&receipt)?;
     atomic_write(&path, &bytes)?;
     let sha = sha256_hex(&bytes);
-    let tx = conn.unchecked_transaction()?;
+    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
     check_lease(&tx, epoch)?;
     tx.execute("UPDATE agent_runs SET receipt_path = ?1, receipt_sha256 = ?2 WHERE id = ?3", params![path.to_string_lossy(), sha, run_id])?;
     emit(&tx, run_id, &run.root_goal_id, "run_completed", json!({ "receipt": path, "receipt_sha256": sha, "usage": receipt["usage"] }))?;
@@ -2137,6 +2340,9 @@ fn reconcile_once(ctx: &Arc<Ctx>) -> Result<()> {
         // An engine's capability token dies with its run.
         engine::revoke_token(&conn, &id)?;
     }
+    if let Err(e) = pilot::tick(ctx) {
+        eprintln!("agentd: pilot: {e:#}");
+    }
     procs::reap_any();
     Ok(())
 }
@@ -2154,7 +2360,7 @@ pub fn agentd(home: &Path) -> Result<()> {
     let mut st = conn.prepare("SELECT run_id, turn, attempt, reserved_usd FROM model_calls WHERE state = 'Sent'")?;
     let lost: Vec<(String, i64, i64, Option<f64>)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
     for (run, turn, attempt, reserved) in lost {
-        let tx = conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
         check_lease(&tx, lease.epoch)?;
         let r = load(&tx, &run)?;
         // Unknown usage: charge the reservation (or, without one, everything left).
@@ -2174,7 +2380,7 @@ pub fn agentd(home: &Path) -> Result<()> {
     let _ = std::fs::remove_file(&sock);
     let listener = UnixListener::bind(&sock)?;
     std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600))?;
-    let ctx = Arc::new(Ctx { home: home.to_path_buf(), epoch: lease.epoch, verifying: Mutex::new(HashSet::new()) });
+    let ctx = Arc::new(Ctx { home: home.to_path_buf(), epoch: lease.epoch, verifying: Mutex::new(HashSet::new()), pilots: Mutex::new(HashSet::new()) });
     let port = engine::serve(ctx.clone())?;
     eprintln!("agentd: engine gateway on 127.0.0.1:{port}");
     let rctx = ctx.clone();
@@ -2206,7 +2412,7 @@ pub fn decide_approval(conn: &Connection, id: &str, approve: bool, reason: Optio
     }
     let run = load(conn, &run_id)?;
     let who = std::env::var("USER").unwrap_or_else(|_| "operator".into());
-    let tx = conn.unchecked_transaction()?;
+    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
     tx.execute(
         "UPDATE agent_approvals SET state = ?1, decided_by = ?2, reason = ?3, decided_at = ?4 WHERE id = ?5 AND state = 'Pending'",
         params![if approve { "Approved" } else { "Denied" }, who, reason, now_ms(), id],
@@ -2242,7 +2448,7 @@ pub fn resume(conn: &Connection, run_id: &str, resolve: Option<(&str, &str)>) ->
     if run.state != "Paused" {
         bail!("run {run_id} is {}", run.state);
     }
-    let tx = conn.unchecked_transaction()?;
+    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
     if let Some((call, how)) = resolve {
         let row = tool_row(&tx, run_id, call)?.with_context(|| format!("no tool call {call}"))?;
         if row.state != "Ambiguous" {
@@ -2281,7 +2487,7 @@ pub fn continue_run(conn: &Connection, run_id: &str, message: &str, extra_secs: 
     if !matches!(run.state.as_str(), "Completed" | "Failed") {
         bail!("only Completed or Failed runs can be continued (run is {})", run.state);
     }
-    let tx = conn.unchecked_transaction()?;
+    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
     append_msg(&tx, run_id, "user", Some(message), None, None)?;
     tx.execute(
         "UPDATE agent_runs SET state = 'Running', state_reason = NULL, receipt_path = NULL, finished_at = NULL, network_restored = 0,
@@ -2362,6 +2568,7 @@ mod tests {
             require: vec![], push_remote: None, push_prefix: "agent/".into(), max_turns: 1, max_tool_calls: 1, max_tokens: 1, max_usd: 1.0,
             max_verifications: 1, deadline_at: 0, tool_timeout_secs: 1, turns: 0, tool_calls: 0, prompt_tokens: 0, completion_tokens: 0,
             cost_usd: 0.0, lost_model_calls: 0, lost_cost_upper_usd: 0.0, network: "full".into(), network_restored: false, max_runner_jobs: 1, runner_jobs: 0, verify_runner: None, verifications: 0, pause_requested: false, cancel_requested: false, receipt_path: None, engine: "orbd".into(), engine_session: None, handoff_from: None,
+            kind: "change".into(), project: None, parent_run: None, restrictions: None,
         }
     }
 

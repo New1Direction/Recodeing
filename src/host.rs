@@ -37,6 +37,8 @@ pub const HOST_MIGRATIONS: &[(&str, &str)] = &[
     ("0006_services", include_str!("../migrations/host/0006_services.sql")),
     ("0007_engines", include_str!("../migrations/host/0007_engines.sql")),
     ("0008_knowledge", include_str!("../migrations/host/0008_knowledge.sql")),
+    ("0009_projects_proof", include_str!("../migrations/host/0009_projects_proof.sql")),
+    ("0010_pilot", include_str!("../migrations/host/0010_pilot.sql")),
 ];
 pub const NETWORK: &str = "orbd-net";
 /// No-egress network: the host can reach orbs on it, orbs cannot reach out.
@@ -86,6 +88,7 @@ pub struct Host {
     pub home: PathBuf,
     pub conn: Connection,
     pending_source_url: std::cell::RefCell<Option<String>>,
+    pending_project: std::cell::RefCell<Option<String>>,
 }
 
 pub fn is_url(s: &str) -> bool {
@@ -160,7 +163,7 @@ impl Host {
         std::fs::create_dir_all(home.join("orbs"))?;
         std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o700))?;
         let conn = db::open_with(&home.join("host.db"), HOST_MIGRATIONS)?;
-        Ok(Host { home: home.to_path_buf(), conn, pending_source_url: std::cell::RefCell::new(None) })
+        Ok(Host { home: home.to_path_buf(), conn, pending_source_url: std::cell::RefCell::new(None), pending_project: std::cell::RefCell::new(None) })
     }
 
     pub fn event(&self, orb: &str, event: &str, detail: &str) {
@@ -372,7 +375,7 @@ impl Host {
                             format!("orbd-{name}"), state_dir.to_string_lossy(), nonce(), now_ms()],
                 )?;
                 let url = self.pending_source_url.borrow().clone();
-                self.conn.execute("UPDATE orbs SET source_url = ?1 WHERE name = ?2", params![url, name])?;
+                self.conn.execute("UPDATE orbs SET source_url = ?1, project = ?2 WHERE name = ?3", params![url, self.pending_project.borrow().clone(), name])?;
                 self.event(name, "registered", &url.unwrap_or_else(|| repo.to_string_lossy().into_owned()));
                 self.must(name)?
             }
@@ -399,7 +402,7 @@ impl Host {
             let note = if r.restored_from.is_some() {
                 "restored from snapshot; nothing to publish".to_string()
             } else if r.env_cacheable == Some(true) && use_snapshots {
-                let key = self.env_key_for(&repo)?;
+                let key = self.env_key_for(&repo, self.project_setup(name, &repo)?.as_deref())?;
                 match self.publish_snapshot(&r, &key) {
                     Ok(tag) => format!("published snapshot {tag}"),
                     Err(e) => format!("snapshot not published: {e:#}"),
@@ -423,21 +426,54 @@ impl Host {
         self.must(name)
     }
 
-    fn env_key_for(&self, repo: &Path) -> Result<snapshot::EnvKey> {
+    fn env_key_for(&self, repo: &Path, project_setup: Option<&str>) -> Result<snapshot::EnvKey> {
         let (_, base_id) = self.ensure_base_image()?;
         let cfg = Config::load(repo)?;
-        snapshot::compute(repo, &base_id, &format!("{:?}", cfg.hooks))
+        // A registry-supplied setup is an input of the environment like the
+        // repo's own: it is part of the key, so its snapshot is its own.
+        let hooks = match project_setup {
+            Some(s) => format!("{:?}|project-setup:{}", cfg.hooks, crate::util::sha256_hex(s.as_bytes())),
+            None => format!("{:?}", cfg.hooks),
+        };
+        snapshot::compute(repo, &base_id, &hooks)
+    }
+
+    /// Create an orb for a registered project: its URL and default branch,
+    /// and its registry setup when the repository has no `.agents/setup`.
+    pub fn create_for_project(&self, name: &str, spec: &crate::projects::Spec, git_ref: Option<&str>, size_name: &str, use_snapshots: bool) -> Result<OrbRec> {
+        self.pending_project.replace(Some(spec.id.clone()));
+        let r = self.create_from(name, &spec.url, Some(git_ref.unwrap_or(&spec.default_branch)), size_name, use_snapshots);
+        self.pending_project.replace(None);
+        r
+    }
+
+    /// The registry setup that provisions this orb, if any.
+    fn project_setup(&self, name: &str, repo: &Path) -> Result<Option<String>> {
+        if repo.join(".agents/setup").exists() {
+            return Ok(None);
+        }
+        let project: Option<String> = self.conn.query_row("SELECT project FROM orbs WHERE name = ?1", [name], |r| r.get(0)).optional()?.flatten();
+        let Some(p) = project else { return Ok(None) };
+        Ok(crate::projects::get(&self.conn, &p)?.and_then(|(s, _)| s.setup).filter(|s| !s.trim().is_empty()))
     }
 
     fn step_create_container(&self, r: &OrbRec, repo: &Path, sz: Size, use_snapshots: bool) -> Result<()> {
         self.ensure_network()?;
         let (base_tag, _) = self.ensure_base_image()?;
-        let key = self.env_key_for(repo)?;
+        let project_setup = self.project_setup(&r.name, repo)?;
+        let key = self.env_key_for(repo, project_setup.as_deref())?;
         let hit = if use_snapshots && key.cacheable { self.lookup_snapshot(&key.key)? } else { None };
         let image = hit.as_ref().map(|(img, _)| img.clone()).unwrap_or(base_tag);
         let restored = hit.as_ref().map(|_| key.key.clone());
         let p = OrbPaths::new(&r.state_dir);
         p.ensure()?;
+        if let Some(setup) = &project_setup {
+            // Runs as the setup hook during provisioning (src/hooks.rs), from
+            // the orb's state dir: the workspace stays a clean checkout.
+            let path = p.runtime().join("project-setup");
+            atomic_write(&path, format!("#!/usr/bin/env bash\n# registry setup for project (orbd host project)\nset -euo pipefail\n{setup}\n").as_bytes())?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        }
         let exe = std::env::current_exe()?.canonicalize()?;
         let existing = docker::inspect(&r.container_name)?;
         let cid = match existing {

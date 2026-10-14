@@ -1,4 +1,4 @@
-# Spike 003C: ImOrb Pilot (design and gap analysis, not implemented)
+# Spike 003C: ImOrb Pilot
 
 Pilot is meant to become the natural-language control interface for ImOrb: a personal
 coordinator, in the spirit of Amp's Puck, that turns a request into real control-plane
@@ -9,8 +9,37 @@ First vertical slice:
 > "Pilot, create an Orb for repo.ing, launch an agent to investigate the failing tests, and
 > tell me what happened."
 
-This document records **what ImOrb already provides** that Pilot must reuse, and **what is
-missing**. Nothing here is built yet.
+## Status (2026-10-14): first slice implemented, scripted model only
+
+`orbd pilot ask "<request>" --model <openrouter-id> [--wait]`, plus `pilot show|list`, and
+`pilot confirm|decline <action>`.
+
+- **Where it runs:** Pilot runs inside agentd, using the host's OpenRouter gateway (its key
+  never leaves the host). Sessions, messages and actions are journaled in host.db and resume
+  after a crash.
+- **Tools:** typed only: `resolve_project`, `list_projects`, `create_orb`,
+  `start_investigation`, `wait_for_run`, `run_status`, `search_threads`, `propose_fix`.
+- **Refusals:** there is no approve, push, deploy, destroy or credential action, and a model
+  asking for one is refused and recorded.
+- **Unregistered projects:** Pilot asks the user rather than guessing. Fixes start only through
+  `orbd pilot confirm`, a recorded human decision. Each confirmation is single-use.
+- **Reports:** a facts block is rendered from records (runs, verification criteria, reports,
+  proof bundles, pending decisions). The model's summary comes after it, labelled as
+  model-written.
+
+Verified by `pilot_investigates_reports_from_records_and_fixes_only_after_confirmation`. It
+covers the unknown project, the slice itself, a refused approve, an agentd crash mid-wait (one
+orb and one run afterwards), the confirmation gate, a proven fix, and the single-use
+confirmation.
+
+**Not yet verified with a real model.** The OpenRouter path is the same code the live agent test
+uses, but no key has been available.
+
+Gaps 1–4 and 6–7 below are now implemented (see [proof.md](proof.md)). Gap 5 is partial: model
+calls count turns and cost against a session budget, but a call lost in a crash is re-asked
+without recording its cost. Gaps 8 (push notifications) and 9 (Portal chat UI) remain.
+
+The original gap analysis follows.
 
 ## 1. What exists today (to reuse, not rebuild)
 

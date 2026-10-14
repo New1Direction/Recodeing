@@ -39,4 +39,9 @@ See [security-limitations.md](security-limitations.md). The two largest are:
 
 | Spike | Scope | Status |
 |---|---|---|
-| 003C | **Pilot**: a natural-language coordinator over the control plane | Design and gap analysis in [pilot.md](pilot.md); no implementation yet |
+| M0 | Independence from Amp | Hidden Amp dependency removed; CI for outside-Amp runs; verified bundle; clean-room build and test green. **Open:** the GitHub mirror needs the owner to create `New1Direction/ImOrb` ([independence.md](independence.md)) |
+| M1–M2 | Proof contracts, proof bundles, project registry, `investigate` and `fix` runs | Done with a scripted model ([proof.md](proof.md)) |
+| 003C | **Pilot** first slice | Done with a scripted model ([pilot.md](pilot.md)); **real model unverified** |
+| M3 | Amp behavioral research | [research/amp-behavior.md](research/amp-behavior.md) |
+| M4 | Proof-first Changes pane | Not started |
+| Gate | A real model completes a real task on ImOrb or repo.ing, with no Amp involvement | **Blocked:** no model API key, and it must run off Amp (GitHub Actions or your machine). Candidate task: repo.ing `tests/stock-readiness.test.mjs:466`, which fails in a clean orb (output starts with a `bigint: Failed to load bindings` warning) |

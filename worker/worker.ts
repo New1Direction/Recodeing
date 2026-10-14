@@ -102,7 +102,9 @@ async function run(file: string) {
     const child = spawn(process.execPath, [JOB_TS, claimed, staging], {
       detached: true, // own process group: deadline kills every descendant
       stdio: ["ignore", "pipe", "pipe"],
-      env: { PATH: process.env.PATH, WORKER_BOOT: BOOT, SPOOL },
+      // HOME must match setup and the independent verifier (the orb user's
+      // home): toolchains and caches installed there must be visible to tools.
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, LANG: process.env.LANG ?? "C.UTF-8", WORKER_BOOT: BOOT, SPOOL },
     });
     let output = "";
     child.stdout.on("data", (d) => (output = (output + d).slice(-2000)));

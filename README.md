@@ -3,6 +3,13 @@
 > **Status:** see [docs/roadmap.md](docs/roadmap.md) (delivered spikes, unverified live tests,
 > next: Pilot) and [docs/security-limitations.md](docs/security-limitations.md).
 >
+> **Proof-driven runs and Pilot:** a project registry (`projects/*.toml`) and
+> `investigate`/`fix` runs. Investigations never edit, and their reports are checked against an
+> independent reproduction. Fixes must pass with the change and fail without it (negative
+> control). Every attempt writes a hashed proof bundle (`orbd host agent proof`).
+> `orbd pilot ask "…"` coordinates this in natural language and fixes only after you confirm.
+> See [docs/proof.md](docs/proof.md) and [docs/pilot.md](docs/pilot.md).
+>
 > **Threads:** `orbd thread search|show|context|why` and the agent tools `search_threads`,
 > `read_thread`, `find_related_changes`, `get_decision_history` make past work searchable
 > (FTS5, secrets redacted) and answer "why does this exist?" with cited evidence.

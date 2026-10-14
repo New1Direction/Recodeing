@@ -190,6 +190,21 @@ test of their own.
 | A restricted run's first tool call arrives before isolation is applied | Bug found in the full suite: the run was visible as Running before the network restriction and egress grant. Now applied before the run row is committed; events recorded in the same transaction; restored if creation fails |
 | CLI and agentd append events for one run at the same moment | Bug found (since Spike 002): both picked the same seq, `UNIQUE constraint failed`. Seq is now allocated inside the INSERT for events, messages, engine calls and runner job events. The unit regression test fails on the old code |
 
+## Proof-driven runs and Pilot (`tests/agent.rs`, `proof`/`projects` unit tests)
+
+| Scenario | Outcome |
+|---|---|
+| Investigation tries to edit a file or run a destructive command | Refused ("an investigation never changes code"); the workspace is checked unchanged at verification |
+| Command matches a project's forbidden pattern; push or effect on a project that forbids it | Refused before reaching the orb |
+| Investigation report names a failure the independent run did not show, cites non-existent evidence, or misstates reproduction | Verification fails with the reason; the agent must correct the report |
+| Fix "passes" by deleting the failing test | Caught: protected files unchanged, plus independent and proof checks fail (protected paths restored) |
+| Proof check passes with the change; negative control fails without it | Required for a fix run (`reported-failure-fixed`) |
+| A proof bundle file modified after the fact | `agent proof` reports MISMATCH (re-hashed against the manifest) |
+| Pilot asked about an unregistered project | Asks the user; nothing created |
+| Pilot model calls a non-existent "approve" action | Refused and recorded |
+| agentd killed while Pilot waits on a run | Resumes; exactly one orb and one run |
+| Fix proposed by Pilot | Starts only on `orbd pilot confirm`; the confirmation is single-use |
+
 ## Known gaps (not covered)
 
 - Docker daemon restart while a task runs. Expected to follow the worker-crash path (container

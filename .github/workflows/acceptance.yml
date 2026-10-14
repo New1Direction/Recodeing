@@ -1,0 +1,42 @@
+# Real-model acceptance gate, run outside Amp on demand. Spends real money
+# (bounded by max_usd). Never runs automatically.
+name: acceptance-gate
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: OpenRouter model id (e.g. anthropic/claude-...)
+        required: true
+      max_usd:
+        description: Spend ceiling (USD) for the Pilot session; each child run is capped at 2 USD
+        default: "3"
+      allow_fix:
+        description: Pre-authorize Pilot's proposed fix run (your explicit confirmation)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.10
+      - run: scripts/acceptance-gate.sh
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          MODEL: ${{ inputs.model }}
+          MAX_USD: ${{ inputs.max_usd }}
+          ALLOW_FIX: ${{ inputs.allow_fix }}
+          OUT: ${{ runner.temp }}/evidence
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-evidence
+          path: ${{ runner.temp }}/evidence
