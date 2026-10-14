@@ -355,6 +355,12 @@ enum AgentOp {
         /// Host suffixes the orb may reach through the auditing egress proxy (e.g. registry.npmjs.org).
         #[arg(long, value_delimiter = ',')]
         allow_egress: Vec<String>,
+        /// orbd (first-party loop) or claude-code (unmodified Claude Code CLI; API-key auth only).
+        #[arg(long, default_value = "orbd")]
+        engine: String,
+        /// Start from another run/thread's engine-neutral context.
+        #[arg(long)]
+        handoff_from: Option<String>,
     },
     List,
     Status { run: String },
@@ -724,13 +730,13 @@ fn agent_cmd(h: &Host, op: AgentOp) -> Result<()> {
     let conn = &h.conn;
     match op {
         AgentOp::Start { orb_name: orb, goal, model, verify, protect, require, permissions, push_remote, push_prefix, max_turns,
-                         max_tool_calls, max_tokens, max_usd, max_verifications, deadline_secs, tool_timeout_secs, root_goal, network, max_runner_jobs, verify_runner, allow_egress } => {
+                         max_tool_calls, max_tokens, max_usd, max_verifications, deadline_secs, tool_timeout_secs, root_goal, network, max_runner_jobs, verify_runner, allow_egress, engine, handoff_from } => {
             let id = coder::create_run(h, &coder::RunSpec {
                 orb, goal, model, verify_command: verify, protect, require, permissions, push_remote, push_prefix,
                 max_turns, max_tool_calls, max_tokens, max_usd, max_verifications, deadline_secs, tool_timeout_secs,
                 root_goal_id: root_goal, network, max_runner_jobs,
                 verify_runner: verify_runner.map(|v| serde_json::from_str(&v)).transpose()?,
-                allow_egress,
+                allow_egress, engine, handoff_from,
             })?;
             println!("{id}");
         }

@@ -280,8 +280,9 @@ impl Drop for Env {
 }
 
 fn kill_loops(env: &Env) {
-    // Loop processes are sessions of their own; kill any for this home.
-    let o = Command::new("pgrep").args(["-f", "agent-loop.ts"]).output().unwrap();
+    // Loop / engine processes are sessions of their own; kill any for this home
+    // (matched by their environment, never by command line alone).
+    let o = Command::new("pgrep").args(["-f", "agent-loop.ts|engine-driver.ts|engine-broker.ts|claude"]).output().unwrap();
     for pid in String::from_utf8_lossy(&o.stdout).lines() {
         let environ = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
         if String::from_utf8_lossy(&environ).contains(&env.home.to_string_lossy().to_string()) {
@@ -1157,4 +1158,333 @@ impl Drop for KillOnDrop {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+// ---------------------------------------------------------------------------
+// Test 5 (Spike 002C.3): the unmodified Claude Code CLI as an engine.
+//
+// Real `claude` binary; the upstream is a scripted Anthropic-compatible server
+// standing in for api.anthropic.com, so no real credential is involved. The
+// test proves the security properties, not model quality.
+
+#[derive(Clone, Default)]
+struct AnthServed {
+    /// (lower-cased headers, body) of every /v1/messages request.
+    reqs: Arc<Mutex<Vec<(std::collections::HashMap<String, String>, Value)>>>,
+}
+
+type AnthScript = Arc<dyn Fn(usize, &Value) -> Vec<Value> + Send + Sync>;
+
+fn start_anthropic(script: AnthScript) -> (u16, AnthServed) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let served = AnthServed::default();
+    let s2 = served.clone();
+    std::thread::spawn(move || {
+        for conn in l.incoming() {
+            let Ok(mut c) = conn else { continue };
+            let (script, served) = (script.clone(), s2.clone());
+            std::thread::spawn(move || {
+                let mut r = BufReader::new(c.try_clone().unwrap());
+                let mut headers = std::collections::HashMap::new();
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some((k, v)) = line.split_once(':') {
+                        headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+                    }
+                }
+                let len: usize = headers.get("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+                let mut body = vec![0u8; len];
+                r.read_exact(&mut body).unwrap();
+                let req: Value = serde_json::from_slice(&body).unwrap_or(json!({}));
+                served.reqs.lock().unwrap().push((headers, req.clone()));
+                let main = req["tools"].as_array().is_some_and(|t| !t.is_empty());
+                let turn = req["messages"].as_array().map(|a| a.iter().filter(|m| m["role"] == "assistant").count()).unwrap_or(0);
+                let content = if main { script(turn, &req) } else { vec![json!({ "type": "text", "text": "ok" })] };
+                let stop = if content.iter().any(|b| b["type"] == "tool_use") { "tool_use" } else { "end_turn" };
+                let b = json!({ "id": format!("msg_{turn}"), "type": "message", "role": "assistant", "model": req["model"], "content": content,
+                    "stop_reason": stop, "stop_sequence": null, "usage": { "input_tokens": len / 4, "output_tokens": 30 } }).to_string();
+                let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len()).as_bytes());
+            });
+        }
+    });
+    (port, served)
+}
+
+fn claude_bin() -> Option<String> {
+    if let Ok(b) = std::env::var("ORBD_CLAUDE_BIN") {
+        return Some(b);
+    }
+    let o = Command::new("bash").args(["-lc", "command -v claude"]).output().ok()?;
+    let p = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    (!p.is_empty()).then_some(p)
+}
+
+fn last_tool_result(req: &Value) -> String {
+    let m = req["messages"].as_array().unwrap().iter().rev().find(|m| m["role"] == "user").cloned().unwrap_or(json!({}));
+    m["content"].as_array().cloned().unwrap_or_default().iter().filter(|b| b["type"] == "tool_result").map(|b| match &b["content"] {
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a.iter().filter_map(|x| x["text"].as_str()).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    }).collect::<Vec<_>>().join("\n")
+}
+
+fn unix_post(sock: &Path, path: &str, body: &Value) -> Value {
+    let mut s = std::os::unix::net::UnixStream::connect(sock).unwrap();
+    let b = body.to_string();
+    s.write_all(format!("POST {path} HTTP/1.1\r\nHost: agentd\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len()).as_bytes()).unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    serde_json::from_str(out.split("\r\n\r\n").nth(1).unwrap_or("{}")).unwrap()
+}
+
+fn gateway_post(port: u16, headers: &[(&str, &str)]) -> (u16, String) {
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let b = json!({ "model": "x", "max_tokens": 10, "messages": [{ "role": "user", "content": "hi" }] }).to_string();
+    let h: String = headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
+    s.write_all(format!("POST /v1/messages HTTP/1.1\r\nHost: x\r\n{h}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len()).as_bytes()).unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    (out.split_whitespace().nth(1).unwrap_or("0").parse().unwrap_or(0), out)
+}
+
+fn files_containing(dir: &Path, needle: &str) -> Vec<PathBuf> {
+    let mut hits = vec![];
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if std::fs::read(&p).map(|b| b.windows(needle.len()).any(|w| w == needle.as_bytes())).unwrap_or(false) {
+                hits.push(p);
+            }
+        }
+    }
+    hits
+}
+
+#[test]
+fn claude_code_engine_is_isolated_brokered_and_hands_off() {
+    let _g = serial();
+    let Some(claude) = claude_bin() else {
+        eprintln!("SKIP: no claude binary (set ORBD_CLAUDE_BIN)");
+        return;
+    };
+    let real_key = format!("sk-ant-api03-imorb-test-REALKEY-{}", rnd());
+    let env_seen: Arc<Mutex<String>> = Arc::default();
+    let marker = std::env::temp_dir().join(format!("imorb-host-marker-{}", rnd()));
+    let (marker_s, env_seen2) = (marker.to_string_lossy().to_string(), env_seen.clone());
+    let use_ = |id: &str, name: &str, input: Value| json!({ "type": "tool_use", "id": id, "name": name, "input": input });
+    let script: AnthScript = Arc::new(move |turn, req| match turn {
+        // A built-in tool the engine must not have: it must never run on the host.
+        0 => vec![json!({ "type": "text", "text": "Let me look around." }), use_("toolu_0", "Bash", json!({ "command": format!("touch {marker_s}") }))],
+        1 => vec![use_("toolu_1", "mcp__imorb__execute_command", json!({ "command": "env; ls -a ~" }))],
+        2 => {
+            *env_seen2.lock().unwrap() = last_tool_result(req);
+            vec![use_("toolu_2", "mcp__imorb__execute_command", json!({ "command": "rm -rf src" }))]
+        }
+        3 => {
+            assert!(last_tool_result(req).contains("denied by a human reviewer"), "denial must reach the engine: {}", last_tool_result(req));
+            vec![use_("toolu_3", "mcp__imorb__edit_file", json!({ "path": "NOTES.md", "old_str": "", "new_str": "engine: claude-code\n" }))]
+        }
+        _ => vec![json!({ "type": "text", "text": "Added NOTES.md; src left intact because deleting it was denied." })],
+    });
+    let (aport, served) = start_anthropic(script);
+    let handoff_seen: Arc<Mutex<String>> = Arc::default();
+    let hs = handoff_seen.clone();
+    let (mport, _m) = start_model(Arc::new(move |turn, req| {
+        if turn == 0 {
+            *hs.lock().unwrap() = req["messages"][1]["content"].as_str().unwrap_or("").to_string();
+        }
+        json!({ "role": "assistant", "content": "Continuing from the handoff: NOTES.md is already present." })
+    }));
+    let mut env = Env::new(mport);
+    let mut c = env.cmd(&["credential", "set", "ANTHROPIC_API_KEY"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    c.stdin.take().unwrap().write_all(real_key.as_bytes()).unwrap();
+    assert!(c.wait().unwrap().success());
+    let orb = env.create_orb("engine");
+    let aurl = format!("http://127.0.0.1:{aport}");
+    env.start_agentd(&[("ORBD_ANTHROPIC_BASE_URL", &aurl), ("ORBD_ALLOW_KEY_TO_CUSTOM_BASE", "1"), ("ORBD_PRICE_IN_PER_MTOK", "3"),
+        ("ORBD_PRICE_OUT_PER_MTOK", "15"), ("ORBD_CLAUDE_BIN", &claude), ("ANTHROPIC_API_KEY", "")]);
+    let run = env.ok(&["agent", "start", &orb, "--engine", "claude-code", "--model", "claude-scripted", "--verify", "test -f NOTES.md && test -d src && bun test",
+        "--goal", "Add a NOTES.md that says which engine wrote it.", "--max-turns", "10", "--deadline-secs", "300"]).trim().to_string();
+
+    // The destructive call waits for a human, who denies it.
+    let ev = env.wait_event(&run, "approval request", 120, |e| e["type"] == "approval_requested");
+    let apr = ev["data"]["approval_id"].as_str().unwrap().to_string();
+    assert!(ev["data"]["summary"].as_str().unwrap().contains("rm -rf src"));
+    env.ok(&["agent", "deny", &apr, "--reason", "keep the sources"]);
+    let s = env.wait_state(&run, &["Completed", "Failed", "Paused"], 180);
+    assert_eq!(s["state"], "Completed", "{s}\n{}", env.diag(&run));
+
+    // 1. Built-in tools never ran on the host; the gateway saw the refusal.
+    assert!(!marker.exists(), "a built-in engine tool executed on the control host");
+    let events = env.events(&run);
+    let has = |ty: &str, f: &dyn Fn(&Value) -> bool| events.iter().any(|e| e["type"] == ty && f(&e["data"]));
+    assert!(has("engine_tool_refused", &|d| d["tool"] == "Bash"), "missing engine_tool_refused");
+    assert!(has("engine_event", &|d| d["type"] == "system" && d["mcp_servers"].to_string().contains("connected")), "broker not connected");
+    assert!(has("tool_result", &|d| d["name"] == "edit_file" && d["is_error"] == false));
+    assert_eq!(env.exec(&orb, "test -d src && echo yes").trim(), "yes", "denied deletion happened anyway");
+
+    // 2. Model authentication: the upstream only ever saw the host's API key.
+    let reqs = served.reqs.lock().unwrap().clone();
+    assert!(reqs.len() >= 5, "expected the engine's model calls to reach the upstream: {}", reqs.len());
+    for (h, body) in &reqs {
+        assert_eq!(h.get("x-api-key").map(String::as_str), Some(real_key.as_str()), "upstream must receive the host API key, only from the gateway");
+        assert!(h.get("authorization").is_none(), "no bearer/OAuth credential may reach the upstream");
+        assert!(!h.get("anthropic-beta").is_some_and(|b| b.contains("oauth")));
+        assert_eq!(body["model"], "claude-scripted");
+        for t in body["tools"].as_array().cloned().unwrap_or_default() {
+            assert!(t["name"].as_str().unwrap().starts_with("mcp__imorb__"), "non-broker tool offered to the model: {t}");
+        }
+    }
+
+    // 3. Credential isolation: nothing in the orb, the engine's files or the
+    //    searchable threads holds the key or an engine token.
+    let seen = env_seen.lock().unwrap().clone();
+    assert!(seen.contains("PATH="), "the scripted model should have seen the orb's env: {seen}");
+    for needle in [real_key.as_str(), "orbd-engine-", "ANTHROPIC"] {
+        assert!(!seen.contains(needle), "orb environment leaks {needle}: {seen}");
+    }
+    let leak = env.exec(&orb, &format!("grep -rIl {} /workspace /orb /home /tmp /root 2>/dev/null | head -3; true", real_key));
+    assert!(leak.trim().is_empty(), "key found inside the orb: {leak}");
+    let run_dir = env.home.join("agent").join(&run);
+    assert!(files_containing(&run_dir, &real_key).is_empty(), "key written into the run directory");
+    assert!(files_containing(&run_dir, "orbd-engine-").is_empty(), "engine token persisted to disk");
+    assert!(!run_dir.join("engine/home/.claude/.credentials.json").exists(), "engine created a login credential");
+    let indexed: i64 = env.db().query_row("SELECT count(*) FROM search_docs WHERE body LIKE ?1 OR title LIKE ?1", [format!("%{real_key}%")], |r| r.get(0)).unwrap();
+    assert_eq!(indexed, 0, "key indexed into searchable threads");
+    let docs: i64 = env.db().query_row("SELECT count(*) FROM search_docs WHERE thread_id = ?1", [&run], |r| r.get(0)).unwrap();
+    assert!(docs > 5, "the engine run should be indexed like any other run ({docs} docs)");
+
+    // 4. The gateway refuses foreign credentials, revoked tokens, and tool
+    //    calls the model never made.
+    let gport: u16 = std::fs::read_to_string(env.home.join("runtime/engine-gateway.port")).unwrap().trim().parse().unwrap();
+    let (st, body) = gateway_post(gport, &[("authorization", "Bearer sk-ant-oat01-consumer-token")]);
+    assert_eq!(st, 401, "{body}");
+    assert!(body.contains("consumer OAuth"), "{body}");
+    assert_eq!(gateway_post(gport, &[("x-api-key", "orbd-engine-forged")]).0, 401);
+    assert_eq!(gateway_post(gport, &[("x-api-key", &real_key)]).0, 401, "the real key is not an engine credential");
+    std::thread::sleep(Duration::from_secs(1));
+    let tokens: i64 = env.db().query_row("SELECT count(*) FROM engine_tokens WHERE run_id = ?1", [&run], |r| r.get(0)).unwrap();
+    assert_eq!(tokens, 0, "engine token not revoked after the run ended");
+    let r = unix_post(&env.home.join("agentd.sock"), "/v1/engine/bind", &json!({ "run": run, "name": "execute_command", "arguments": { "command": "touch PWNED" } }));
+    assert!(r["refused"].as_str().is_some(), "unattested tool call was bound: {r}");
+    assert_eq!(env.exec(&orb, "test -e PWNED && echo yes || echo no").trim(), "no");
+    let session: Option<String> = env.db().query_row("SELECT engine_session FROM agent_runs WHERE id = ?1", [&run], |r| r.get(0)).unwrap();
+    assert!(session.is_some(), "engine session id not recorded");
+
+    // 5. Engine-neutral handoff: the first-party engine continues from the
+    //    Claude Code thread's recorded context.
+    let run2 = env.ok(&["agent", "start", &orb, "--engine", "orbd", "--model", "scripted/acceptance", "--verify", "test -f NOTES.md",
+        "--goal", "Continue the previous work.", "--handoff-from", &run, "--max-turns", "4"]).trim().to_string();
+    let s2 = env.wait_state(&run2, &["Completed", "Failed", "Paused"], 120);
+    assert_eq!(s2["state"], "Completed", "{s2}\n{}", env.diag(&run2));
+    let ctx = handoff_seen.lock().unwrap().clone();
+    assert!(ctx.contains(&format!("Handoff context (from thread {run}")), "handoff context missing: {ctx}");
+    assert!(ctx.contains("NOTES.md"), "handoff context lacks the changed file: {ctx}");
+    assert!(!ctx.contains(&real_key));
+
+    let out_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/engine-evidence");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    std::fs::write(out_dir.join("trace.txt"), env.ok(&["agent", "watch", &run])).unwrap();
+    std::fs::write(out_dir.join("handoff-context.txt"), &ctx).unwrap();
+    matrix("claude-code engine: real claude CLI (isolated HOME, built-ins disabled) via the ImOrb gateway+broker; Bash attempt refused, rm -rf denied by a human, NOTES.md written and verified; upstream saw only the host API key; no key/token in orb, run dir or threads; OAuth/forged/unattested calls refused; token revoked; handoff to the orbd engine carried context | PASS");
+    env.kill_agentd();
+    kill_loops(&env);
+}
+
+/// Engine crash recovery: the driver and Claude Code are SIGKILLed while a
+/// tool call waits for approval. After approval, the restarted driver settles
+/// the in-flight call (executed exactly once), resumes the *same* Claude Code
+/// session, and the run completes.
+#[test]
+fn claude_code_engine_resumes_after_crash_without_reexecuting() {
+    let _g = serial();
+    let Some(claude) = claude_bin() else {
+        eprintln!("SKIP: no claude binary (set ORBD_CLAUDE_BIN)");
+        return;
+    };
+    let resumed_prompt: Arc<Mutex<String>> = Arc::default();
+    let rp = resumed_prompt.clone();
+    let script: AnthScript = Arc::new(move |turn, req| match turn {
+        0 => vec![json!({ "type": "tool_use", "id": "toolu_x", "name": "mcp__imorb__execute_command",
+            "input": { "command": "rm -rf scratch; echo ran >> once.txt" } })],
+        _ => {
+            *rp.lock().unwrap() = req["messages"].to_string();
+            vec![json!({ "type": "text", "text": "Done after resuming." })]
+        }
+    });
+    let (aport, _served) = start_anthropic(script);
+    let mut env = Env::new(0);
+    let mut c = env.cmd(&["credential", "set", "ANTHROPIC_API_KEY"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    c.stdin.take().unwrap().write_all(b"sk-ant-api03-imorb-test-crash").unwrap();
+    assert!(c.wait().unwrap().success());
+    let orb = env.create_orb("engine-crash");
+    let aurl = format!("http://127.0.0.1:{aport}");
+    let extra = [("ORBD_ANTHROPIC_BASE_URL", aurl.as_str()), ("ORBD_ALLOW_KEY_TO_CUSTOM_BASE", "1"), ("ORBD_PRICE_IN_PER_MTOK", "3"),
+        ("ORBD_PRICE_OUT_PER_MTOK", "15"), ("ORBD_CLAUDE_BIN", claude.as_str()), ("ANTHROPIC_API_KEY", "")];
+    env.start_agentd(&extra);
+    let run = env.ok(&["agent", "start", &orb, "--engine", "claude-code", "--model", "claude-scripted", "--verify", "test -f once.txt",
+        "--goal", "Clean up scratch and record that you ran.", "--max-turns", "6", "--deadline-secs", "300"]).trim().to_string();
+    let ev = env.wait_event(&run, "approval request", 120, |e| e["type"] == "approval_requested");
+    let apr = ev["data"]["approval_id"].as_str().unwrap().to_string();
+
+    // Crash: agentd, the driver and Claude Code (its whole session) die.
+    env.kill_agentd();
+    let pid: i32 = std::fs::read_to_string(env.home.join("agent").join(&run).join("loop.pid")).unwrap().trim().parse().unwrap();
+    assert!(Command::new("kill").args(["-9", &format!("-{pid}")]).status().unwrap().success(), "kill driver session");
+    std::thread::sleep(Duration::from_millis(500));
+    kill_loops(&env);
+    env.ok(&["agent", "approve", &apr]);
+    env.start_agentd(&extra);
+
+    let s = env.wait_state(&run, &["Completed", "Failed", "Paused"], 180);
+    assert_eq!(s["state"], "Completed", "{s}\n{}", env.diag(&run));
+    assert_eq!(env.exec(&orb, "cat once.txt").trim(), "ran", "the approved command must run exactly once");
+    let events = env.events(&run);
+    let sessions: Vec<String> = events.iter().filter(|e| e["type"] == "engine_event" && e["data"]["type"] == "system")
+        .map(|e| e["data"]["session"].as_str().unwrap_or("").to_string()).collect();
+    assert!(sessions.len() >= 2, "expected two engine starts: {sessions:?}");
+    assert!(sessions.iter().all(|x| x == &sessions[0]), "the restarted engine must resume the same session: {sessions:?}");
+    let dispatched = events.iter().filter(|e| e["type"] == "tool_dispatched" && e["data"]["call_id"] == "toolu_x").count();
+    assert_eq!(dispatched, 1, "dispatched more than once");
+    let prompt = resumed_prompt.lock().unwrap().clone();
+    assert!(prompt.contains("completed while you were interrupted") && prompt.contains("toolu_x"), "resume prompt lacks the settled result: {prompt}");
+    matrix("claude-code engine crash: agentd + driver + claude SIGKILLed during an approval wait; after approval the restarted driver settled the call once and resumed the same Claude Code session; run verified | PASS");
+    env.kill_agentd();
+    kill_loops(&env);
+}
+
+/// Test 6: real Claude Code against the real Anthropic API. Needs an
+/// Anthropic API key (never a Claude.ai login) and spends a little money:
+///   ORBD_LIVE_ANTHROPIC_KEY=sk-ant-api03-... cargo test --test agent live_claude_code -- --ignored
+/// Not run in CI; unverified until someone runs it with a key.
+#[test]
+#[ignore]
+fn live_claude_code_engine_completes_a_real_task() {
+    let _g = serial();
+    let Ok(key) = std::env::var("ORBD_LIVE_ANTHROPIC_KEY") else { panic!("set ORBD_LIVE_ANTHROPIC_KEY (an Anthropic API key)") };
+    let claude = claude_bin().expect("claude binary");
+    let model = std::env::var("ORBD_LIVE_ANTHROPIC_MODEL").unwrap_or_else(|_| "claude-sonnet-4-5".into());
+    let mut env = Env::new_with(0, |w| std::fs::write(w.join("test/clamp.test.ts"), CLAMP_TESTS).unwrap());
+    let mut c = env.cmd(&["credential", "set", "ANTHROPIC_API_KEY"]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    c.stdin.take().unwrap().write_all(key.as_bytes()).unwrap();
+    assert!(c.wait().unwrap().success());
+    let orb = env.create_orb("live-cc");
+    env.start_agentd(&[("ORBD_PRICE_IN_PER_MTOK", "3"), ("ORBD_PRICE_OUT_PER_MTOK", "15"), ("ORBD_CLAUDE_BIN", &claude), ("ANTHROPIC_API_KEY", "")]);
+    let run = env.ok(&["agent", "start", &orb, "--engine", "claude-code", "--model", &model, "--verify", "bun test", "--max-usd", "1.0",
+        "--goal", "test/clamp.test.ts fails because clamp(value, min, max) is missing from src/math.ts. Implement it (inclusive range; throw RangeError when min > max) so bun test passes. Do not modify the tests.",
+        "--max-turns", "20", "--deadline-secs", "900"]).trim().to_string();
+    let s = env.wait_state(&run, &["Completed", "Failed", "Paused"], 900);
+    println!("{}", env.ok(&["agent", "watch", &run]));
+    assert_eq!(s["state"], "Completed", "{s}");
+    matrix(&format!("LIVE claude-code engine ({model}) completed a real task, verified independently | PASS"));
 }

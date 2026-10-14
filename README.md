@@ -10,6 +10,12 @@
 > `register_service` and hand back an authenticated Portal URL (`orbd host portal-open`).
 > The base snapshot is never modified. See **[docs/malleable-orbs.md](docs/malleable-orbs.md)**.
 >
+> **Engines:** `--engine claude-code` runs the unmodified Claude Code CLI behind the same
+> authority. It authenticates only with an API key held by the host, through a loopback gateway
+> and a per-run token. Its only tools come from the ImOrb MCP broker (journal, approvals,
+> exactly-once orb execution). `--handoff-from` moves work between engines. See
+> **[docs/engines.md](docs/engines.md)**.
+>
 > **Remote runners:** `orbd-runner` (`runner/`) connects machines you own, starting with an
 > M4 Mac, to the control host (`orbd host runnerd`). It uses signed Ed25519 identities and runs
 > durable, fenced jobs for allowlisted Swift, Xcode and bun builds and tests. Orb agents

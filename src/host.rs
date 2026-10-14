@@ -35,6 +35,7 @@ pub const HOST_MIGRATIONS: &[(&str, &str)] = &[
     ("0004_runners", include_str!("../migrations/host/0004_runners.sql")),
     ("0005_threads", include_str!("../migrations/host/0005_threads.sql")),
     ("0006_services", include_str!("../migrations/host/0006_services.sql")),
+    ("0007_engines", include_str!("../migrations/host/0007_engines.sql")),
 ];
 pub const NETWORK: &str = "orbd-net";
 /// No-egress network: the host can reach orbs on it, orbs cannot reach out.

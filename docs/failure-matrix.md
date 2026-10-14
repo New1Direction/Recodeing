@@ -163,6 +163,21 @@ test of their own.
 | Orb stopped, then a Portal request arrives | Portal wakes the orb; reconcile restarts the desired-Running service; 200 again |
 | Portal request with a wrong token | 401 |
 
+## Claude Code engine (`tests/agent.rs` engine tests, `engine` unit tests)
+
+| Scenario | Outcome |
+|---|---|
+| Model asks for a built-in tool (`Bash`) | Claude Code refuses it (built-ins disabled); the gateway records `engine_tool_refused`; nothing runs on the host |
+| A request offers a non-broker tool (built-in, server tool, other MCP) | Gateway refuses the request (unit test) |
+| A non-broker tool reports success | Run fails closed (code path; no dedicated test) |
+| Broker call the model never made (forged or replayed) | Refused, `engine_tool_unattested`; not executed |
+| Consumer OAuth bearer, forged engine token, the real key used as an engine token | 401 |
+| Engine token after the run ends / after a driver restart | Revoked / rotated |
+| agentd + driver + claude SIGKILLed during an approval wait | Approved call settled exactly once; same session resumed with `--resume`; verified |
+| Broker not connected at engine start | Driver kills the engine and fails the run (code path; no dedicated test) |
+| No prices configured for engine calls | Gateway fails the run rather than spend without a ceiling (code path) |
+| Real Claude Code against the real Anthropic API | **Unverified**: no API key available (ignored Test 6) |
+
 ## Known gaps (not covered)
 
 - Docker daemon restart while a task runs. Expected to follow the worker-crash path (container

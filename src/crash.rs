@@ -28,6 +28,8 @@ pub const POINTS: &[&str] = &[
     "agent.verify.running",
     "effect.before_execute",
     "effect.after_execute",
+    "engine.model.before_upstream",
+    "engine.model.after_upstream",
 ];
 
 pub fn point(name: &str) {

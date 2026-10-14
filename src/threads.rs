@@ -406,9 +406,41 @@ pub fn context(conn: &Connection, id: &str) -> Result<Value> {
         let mut st = conn.prepare("SELECT kind, summary FROM agent_approvals WHERE run_id = ?1 AND state = 'Pending'")?;
         st.query_map([id], |r| Ok(json!({ "kind": r.get::<_, String>(0)?, "summary": r.get::<_, String>(1)? })))?.collect::<rusqlite::Result<_>>()?
     };
+    let engine: String = conn
+        .query_row("SELECT engine FROM agent_runs WHERE id = ?1", [id], |r| r.get(0))
+        .optional()?
+        .unwrap_or_else(|| "none".into());
+    // Failures still relevant to whoever continues: failed checks, model
+    // errors, ambiguous calls, refused engine actions (most recent last).
+    let failures: Vec<Value> = timeline
+        .iter()
+        .filter(|e| {
+            let d = &e["data"];
+            match e["type"].as_str().unwrap_or("") {
+                "test_result" => d["exit_code"].as_i64().is_some_and(|c| c != 0) || d["failed"].as_i64().is_some_and(|f| f > 0),
+                "verification" => d["passed"] == false,
+                "model_error" | "tool_ambiguous" | "engine_tool_refused" | "engine_tool_unattested" | "engine_request_refused" | "run_failed" => true,
+                _ => false,
+            }
+        })
+        .map(|e| json!({ "type": e["type"], "seq": e["seq"], "data": redact(&excerpt(&e["data"].to_string(), 600)) }))
+        .collect();
+    let failures = failures[failures.len().saturating_sub(8)..].to_vec();
+    let recent_tools: Vec<Value> = timeline
+        .iter()
+        .filter(|e| e["type"] == "tool_call")
+        .map(|e| json!({ "seq": e["seq"], "name": e["data"]["name"], "args": redact(&excerpt(&e["data"]["args"].to_string(), 200)) }))
+        .collect();
+    let recent_tools = recent_tools[recent_tools.len().saturating_sub(15)..].to_vec();
     Ok(json!({
         "thread_id": id, "root_goal_id": full["root_goal_id"], "orb": full["orb"],
-        "goal": full["run"]["goal"], "engine": "bun/openrouter", "model": full["run"]["model"],
+        "goal": full["run"]["goal"], "engine": engine, "model": full["run"]["model"],
+        "project_instructions": {
+            "files": ["AGENTS.md", "CLAUDE.md", ".agents/skills/", "scripts/", "docs/"],
+            "note": "Reviewed shared instructions live in Git, in the workspace. Read them there; they are not copied here so they cannot drift.",
+        },
+        "outstanding_failures": failures,
+        "recent_tool_calls": recent_tools,
         "status": full["run"]["state"], "usage": { "turns": full["run"]["turns"], "tool_calls": full["run"]["tool_calls"], "cost_usd": full["run"]["cost_usd"] },
         "verified_decisions": full["decisions"].as_array().unwrap_or(&vec![]).iter().filter(|d| d["verified"] == true).cloned().collect::<Vec<_>>(),
         "recorded_decisions": full["decisions"],
