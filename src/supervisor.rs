@@ -2,7 +2,6 @@
 //! receipt commit, service supervision, deactivation.
 use crate::config::Config;
 use crate::crash;
-use crate::docker;
 use crate::hooks::{self, HookCall};
 use crate::orb::{self, Lease, OrbRow};
 use crate::paths::OrbPaths;
@@ -59,6 +58,9 @@ pub struct Supervisor {
     last_renew: i64,
     container_id: String,
     opts: UpOpts,
+    cfg: Config,
+    last_tick: i64,
+    grace_until: i64,
 }
 
 macro_rules! log {
@@ -80,7 +82,7 @@ impl Supervisor {
         let mut s = Supervisor {
             spool: Spool::new(p.clone()),
             conn, p, lease, orb, services, worker_boot: None, last_docker_check: 0, last_renew: 0,
-            container_id: String::new(), opts,
+            container_id: String::new(), opts, cfg: cfg.clone(), last_tick: 0, grace_until: 0,
         };
         s.bring_up(&cfg)?;
         Ok(s)
@@ -114,6 +116,7 @@ impl Supervisor {
                     "INSERT INTO activations (epoch, reason, boot_id, state, started_at) VALUES (?1, ?2, ?3, 'Activating', ?4)",
                     params![epoch, reason, boot, now_ms()],
                 )?;
+                self.conn.execute("UPDATE orb SET handled_wake_seq = wake_seq WHERE id = 1", [])?;
                 self.activate(cfg, epoch, &boot)?;
             }
             Plan::ContinueEpoch(reason) => {
@@ -189,6 +192,9 @@ impl Supervisor {
         loop {
             self.tick()?;
             let o = orb::row(&self.conn)?;
+            if o.wake_seq > o.handled_wake_seq && o.desired_state == "Active" {
+                self.warm_wake(o.wake_seq)?;
+            }
             if o.desired_state == "Inactive" {
                 log!(self, "deactivation requested");
                 self.drain()?;
@@ -200,15 +206,46 @@ impl Supervisor {
         }
     }
 
+    /// Warm wake after the sandbox was frozen (`docker unpause`): processes
+    /// survived, but this is still a genuine wake, so it gets a new activation
+    /// epoch: resume runs, and services are ensured (adopted if alive).
+    fn warm_wake(&mut self, seq: i64) -> Result<()> {
+        let epoch = self.orb.activation_epoch + 1;
+        log!(self, "warm wake request {seq}: starting activation epoch {epoch}");
+        let boot = boot_id();
+        self.conn.execute(
+            "UPDATE orb SET activation_epoch = ?1, activation_state = 'Activating', handled_wake_seq = ?2, updated_at = ?3",
+            params![epoch, seq, now_ms()],
+        )?;
+        self.conn.execute(
+            "INSERT INTO activations (epoch, reason, boot_id, state, started_at) VALUES (?1, 'warm wake after suspend', ?2, 'Activating', ?3)",
+            params![epoch, boot, now_ms()],
+        )?;
+        let cfg = self.cfg.clone();
+        self.activate(&cfg, epoch, &boot)?;
+        self.orb = orb::row(&self.conn)?;
+        Ok(())
+    }
+
     pub fn tick(&mut self) -> Result<()> {
         let now = now_ms();
+        if self.last_tick > 0 && now - self.last_tick > 5_000 {
+            // We were frozen (suspend) or starved: give the worker and
+            // services a moment to catch up before judging staleness.
+            log!(self, "clock jumped {}ms since last tick (suspended?); grace period", now - self.last_tick);
+            self.grace_until = now + 5_000;
+            self.last_docker_check = 0;
+        }
+        self.last_tick = now;
         if now - self.last_renew > 1000 {
             orb::renew_lease(&self.conn, &self.lease)?;
             self.last_renew = now;
         }
         self.check_worker()?;
         self.process_outbox()?;
-        self.reconcile_in_flight()?;
+        if now > self.grace_until {
+            self.reconcile_in_flight()?;
+        }
         self.promote_pending()?;
         self.services.tick(&self.conn, self.orb.activation_epoch)?;
         crate::procs::reap_any();
@@ -225,22 +262,20 @@ impl Supervisor {
             return Ok(());
         }
         self.last_docker_check = now;
-        let c = docker::inspect(&self.container_id)?;
-        let running = c.as_ref().is_some_and(|c| c.running);
+        let running = worker::is_running(&self.p, &self.container_id)?;
         let stale_for = hb.as_ref().map(|h| now - h.at).unwrap_or(i64::MAX);
         if running && fresh {
             self.worker_boot = hb.map(|h| h.boot_id);
             return Ok(());
         }
-        if running && stale_for > 10_000 {
-            log!(self, "worker heartbeat stale for {stale_for}ms; killing hung container");
-            let _ = docker::docker(&["kill", &self.container_id]);
+        if running && stale_for > 10_000 && now > self.grace_until {
+            log!(self, "worker heartbeat stale for {stale_for}ms; killing hung worker");
+            worker::kill(&self.p, &self.container_id);
         } else if running {
             return Ok(()); // briefly stale; give it time
         }
         if self.worker_boot.is_some() {
-            log!(self, "worker container is down (exit {:?}); restarting same container",
-                c.as_ref().map(|c| c.exit_code));
+            log!(self, "worker {} is down; restarting it", self.container_id);
         }
         self.worker_boot = None;
         self.container_id = worker::ensure(&self.conn, &self.p, &self.orb.orb_id)?;
@@ -426,7 +461,7 @@ impl Supervisor {
             }
         }
         self.services.stop_all(&self.conn, "orb deactivation")?;
-        worker::stop(&self.conn)?;
+        worker::stop(&self.conn, &self.p)?;
         let epoch = orb::row(&self.conn)?.activation_epoch;
         self.conn.execute(
             "UPDATE activations SET state = 'Deactivated', finished_at = ?1 WHERE epoch = ?2",
@@ -459,6 +494,7 @@ pub fn deactivate(p: &OrbPaths, wait_ms: i64) -> Result<String> {
     let mut s = Supervisor {
         spool: Spool::new(p.clone()), conn, p: p.clone(), lease, orb: o, services, worker_boot: None,
         last_docker_check: 0, last_renew: 0, container_id, opts: UpOpts { drain_ms: 0 },
+        cfg: Config::default(), last_tick: 0, grace_until: 0,
     };
     s.deactivate_now()?;
     Ok("no supervisor running; deactivated directly".into())

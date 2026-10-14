@@ -1,10 +1,13 @@
+pub mod agent;
 pub mod config;
 pub mod crash;
 pub mod db;
 pub mod docker;
 pub mod hooks;
+pub mod host;
 pub mod orb;
 pub mod paths;
+pub mod portal;
 pub mod procs;
 pub mod services;
 pub mod snapshot;

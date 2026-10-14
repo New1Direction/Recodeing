@@ -1,9 +1,9 @@
 # Snapshot contract (Spike 001D, design only)
 
-Status: **contract defined, not implemented.** `orbd` computes and records the
-environment cache key and a planned manifest at provisioning time. No snapshot
-data is captured, uploaded, or restored. `ManifestOnlyStore::restore` returns an
-error on purpose.
+Status: **implemented for sandboxed orbs (Spike 002)** with `docker commit`, keyed by
+this contract's environment key. See [platform.md](platform.md). In the standalone
+`orbd up` mode, `orbd` still only records the key and a planned manifest, and
+`ManifestOnlyStore::restore` returns an error on purpose.
 
 Code: `src/snapshot.rs`. Schema: `migrations/0004_snapshots.sql`.
 

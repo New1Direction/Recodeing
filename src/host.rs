@@ -1,0 +1,721 @@
+//! Host control plane (Spike 002): many sandboxed orbs on one machine.
+//!
+//! * Each orb is one Docker container built from a base template image (or a
+//!   snapshot of one), with resource limits, on a private bridge network.
+//! * Inside, `orbd agent` runs the per-orb supervisor (`orbd up`) with the
+//!   worker as a local process. The orb's durable task state stays in its own
+//!   SQLite file on a host bind mount, so the host can read it and it never
+//!   enters a snapshot.
+//! * Snapshots are `docker commit`s of a stopped orb right after a successful
+//!   `.agents/setup`, before resume or any credential, keyed by the
+//!   content-addressed environment key.
+//! * Lifecycle: create, start, stop (cold), suspend (freeze), wake, destroy.
+use crate::agent::PROVISION_ONLY;
+use crate::config::Config;
+use crate::crash;
+use crate::docker::{self, docker};
+use crate::paths::OrbPaths;
+use crate::procs;
+use crate::snapshot;
+use crate::util::{atomic_write, nonce, now_ms};
+use crate::{db, orb, tasks};
+use anyhow::{bail, Context, Result};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+use std::fs::File;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+pub const HOST_MIGRATIONS: &[(&str, &str)] = &[("0001_host", include_str!("../migrations/host/0001_host.sql"))];
+pub const NETWORK: &str = "orbd-net";
+pub const SNAPSHOT_REPO: &str = "orbd-snapshot";
+
+/// Orb base template. Built per host uid/gid so bind-mounted state stays
+/// owned by the host user; passwordless sudo like an Amp orb.
+pub const BASE_DOCKERFILE: &str = r#"FROM oven/bun:1-debian
+ARG ORB_UID=1000
+ARG ORB_GID=1000
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends sudo git ca-certificates curl procps \
+ && rm -rf /var/lib/apt/lists/* \
+ && (getent group "$ORB_GID" >/dev/null || groupadd -g "$ORB_GID" orb) \
+ && useradd -o -u "$ORB_UID" -g "$ORB_GID" -d /home/orb -M -s /bin/bash orb \
+ && mkdir -p /home/orb /workspace/project /orb/state /run/orb /opt/orbd \
+ && chown "$ORB_UID:$ORB_GID" /home/orb /workspace /workspace/project /orb \
+ && echo 'ALL ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/orb && chmod 0440 /etc/sudoers.d/orb
+ENV HOME=/home/orb
+WORKDIR /workspace/project
+"#;
+
+#[derive(Debug, Clone, Copy)]
+pub struct Size {
+    pub name: &'static str,
+    pub cpus: &'static str,
+    pub memory: &'static str,
+    pub pids: &'static str,
+}
+
+pub const SIZES: &[Size] = &[
+    Size { name: "small", cpus: "1", memory: "1g", pids: "512" },
+    Size { name: "medium", cpus: "2", memory: "2g", pids: "1024" },
+    Size { name: "large", cpus: "4", memory: "4g", pids: "2048" },
+];
+
+pub fn size(name: &str) -> Result<Size> {
+    SIZES.iter().copied().find(|s| s.name == name).with_context(|| {
+        format!("unknown size {name}; one of {:?}", SIZES.iter().map(|s| s.name).collect::<Vec<_>>())
+    })
+}
+
+pub struct Host {
+    pub home: PathBuf,
+    pub conn: Connection,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OrbRec {
+    pub name: String,
+    pub orb_id: String,
+    pub state: String,
+    pub step: String,
+    pub size: String,
+    pub repo: String,
+    pub repo_commit: Option<String>,
+    pub image: Option<String>,
+    pub env_key: Option<String>,
+    pub env_cacheable: Option<bool>,
+    pub restored_from: Option<String>,
+    pub container_name: String,
+    pub container_id: Option<String>,
+    pub state_dir: String,
+    #[serde(skip)]
+    pub portal_token: String,
+    pub error: Option<String>,
+}
+
+fn rec(r: &rusqlite::Row) -> rusqlite::Result<OrbRec> {
+    Ok(OrbRec {
+        name: r.get("name")?,
+        orb_id: r.get("orb_id")?,
+        state: r.get("state")?,
+        step: r.get("step")?,
+        size: r.get("size")?,
+        repo: r.get("repo")?,
+        repo_commit: r.get("repo_commit")?,
+        image: r.get("image")?,
+        env_key: r.get("env_key")?,
+        env_cacheable: r.get::<_, Option<i64>>("env_cacheable")?.map(|v| v != 0),
+        restored_from: r.get("restored_from")?,
+        container_name: r.get("container_name")?,
+        container_id: r.get("container_id")?,
+        state_dir: r.get("state_dir")?,
+        portal_token: r.get("portal_token")?,
+        error: r.get("error")?,
+    })
+}
+
+pub fn validate_name(name: &str) -> Result<()> {
+    crate::config::validate_service_name(name).map_err(|_| {
+        anyhow::anyhow!("invalid orb name {name:?}: lowercase letters, digits, hyphens; start alphanumeric; max 32")
+    })?;
+    if name.contains("--") {
+        bail!("orb names may not contain '--' (reserved for portal host names)");
+    }
+    Ok(())
+}
+
+/// Holds a per-orb lifecycle lock; released when dropped (or if we die).
+pub struct OrbLock(#[allow(dead_code)] File);
+
+impl Host {
+    pub fn default_home() -> PathBuf {
+        std::env::var("ORBD_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".orbd"))
+    }
+
+    pub fn open(home: &Path) -> Result<Host> {
+        std::fs::create_dir_all(home.join("orbs"))?;
+        std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o700))?;
+        let conn = db::open_with(&home.join("host.db"), HOST_MIGRATIONS)?;
+        Ok(Host { home: home.to_path_buf(), conn })
+    }
+
+    pub fn event(&self, orb: &str, event: &str, detail: &str) {
+        let _ = self.conn.execute(
+            "INSERT INTO host_events (at, orb, event, detail) VALUES (?1, ?2, ?3, ?4)",
+            params![now_ms(), orb, event, detail],
+        );
+    }
+
+    pub fn get(&self, name: &str) -> Result<Option<OrbRec>> {
+        Ok(self.conn.query_row("SELECT * FROM orbs WHERE name = ?1", [name], rec).optional()?)
+    }
+
+    pub fn must(&self, name: &str) -> Result<OrbRec> {
+        self.get(name)?.with_context(|| format!("no orb named {name}"))
+    }
+
+    pub fn list(&self) -> Result<Vec<OrbRec>> {
+        let mut st = self.conn.prepare("SELECT * FROM orbs ORDER BY created_at")?;
+        let v = st.query_map([], rec)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(v)
+    }
+
+    fn set(&self, name: &str, col: &str, val: &dyn rusqlite::ToSql) -> Result<()> {
+        self.conn.execute(
+            &format!("UPDATE orbs SET {col} = ?1, updated_at = ?2 WHERE name = ?3"),
+            params![val, now_ms(), name],
+        )?;
+        Ok(())
+    }
+
+    pub fn lock(&self, name: &str) -> Result<OrbLock> {
+        let path = self.home.join("orbs").join(format!("{name}.lock"));
+        let deadline = now_ms() + 120_000;
+        loop {
+            if let Some(f) = procs::try_flock(&path)? {
+                return Ok(OrbLock(f));
+            }
+            if now_ms() > deadline {
+                bail!("orb {name} is locked by another lifecycle operation");
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    pub fn orb_paths(&self, r: &OrbRec) -> OrbPaths {
+        OrbPaths::new(&r.state_dir)
+    }
+
+    /// Opens the orb's own SQLite state (shared with the in-sandbox supervisor).
+    pub fn orb_db(&self, r: &OrbRec) -> Result<Connection> {
+        orb::open(&self.orb_paths(r))
+    }
+
+    // -----------------------------------------------------------------------
+    // Templates
+
+    pub fn ensure_network(&self) -> Result<()> {
+        if docker(&["network", "inspect", NETWORK]).is_err() {
+            docker(&["network", "create", "--driver", "bridge", "--label", "orbd.host=1", NETWORK])?;
+        }
+        Ok(())
+    }
+
+    /// Builds (once) and returns (tag, immutable image id) of the base template.
+    pub fn ensure_base_image(&self) -> Result<(String, String)> {
+        let uid = unsafe { libc::getuid() };
+        let gid = unsafe { libc::getgid() };
+        let digest = crate::util::sha256_hex(format!("{BASE_DOCKERFILE}{uid}:{gid}").as_bytes());
+        let tag = format!("orbd-base:{}", &digest[..12]);
+        if docker(&["image", "inspect", &tag]).is_err() {
+            eprintln!("orbd: building base template {tag} (first use only)");
+            let mut child = Command::new("docker")
+                .args(["build", "-q", "-t", &tag, "--label", "orbd.base=1"])
+                .arg(format!("--build-arg=ORB_UID={uid}"))
+                .arg(format!("--build-arg=ORB_GID={gid}"))
+                .arg("-")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .spawn()?;
+            std::io::Write::write_all(&mut child.stdin.take().unwrap(), BASE_DOCKERFILE.as_bytes())?;
+            if !child.wait()?.success() {
+                bail!("base image build failed");
+            }
+        }
+        let id = docker(&["image", "inspect", "--format", "{{.Id}}", &tag])?;
+        Ok((tag, id))
+    }
+
+    // -----------------------------------------------------------------------
+    // Snapshots
+
+    pub fn lookup_snapshot(&self, key: &str) -> Result<Option<(String, String)>> {
+        let row: Option<(String, String)> = self
+            .conn
+            .query_row(
+                "SELECT image, image_id FROM snapshots WHERE env_key = ?1 AND expires_at > ?2",
+                params![key, now_ms()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        // The registry row is only valid while the image still exists.
+        Ok(row.filter(|(image, _)| docker(&["image", "inspect", image]).is_ok()))
+    }
+
+    fn publish_snapshot(&self, r: &OrbRec, key: &snapshot::EnvKey) -> Result<String> {
+        let cid = r.container_id.as_deref().context("no container")?;
+        let tag = format!("{SNAPSHOT_REPO}:{}", &key.key.trim_start_matches("sha256:")[..16]);
+        docker(&[
+            "commit",
+            "--change", &format!("LABEL orbd.snapshot={}", key.key),
+            "--change", "LABEL orbd.orb=",
+            cid, &tag,
+        ])?;
+        if let Err(e) = audit_image(&tag) {
+            let _ = docker(&["rmi", &tag]);
+            bail!("snapshot rejected by credential audit: {e:#}");
+        }
+        let image_id = docker(&["image", "inspect", "--format", "{{.Id}}", &tag])?;
+        self.conn.execute(
+            "INSERT INTO snapshots (env_key, image, image_id, source_orb, components, created_at, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(env_key) DO UPDATE SET image = ?2, image_id = ?3, source_orb = ?4, created_at = ?6, expires_at = ?7",
+            params![key.key, tag, image_id, r.name, serde_json::to_string(&key.components)?, now_ms(),
+                    now_ms() + snapshot::SNAPSHOT_TTL_MS],
+        )?;
+        Ok(tag)
+    }
+
+    pub fn delete_snapshot(&self, key_or_prefix: &str) -> Result<usize> {
+        let mut st = self.conn.prepare("SELECT env_key, image FROM snapshots WHERE env_key LIKE ?1 || '%' OR image = ?1")?;
+        let rows: Vec<(String, String)> =
+            st.query_map([key_or_prefix], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        for (key, image) in &rows {
+            let _ = docker(&["rmi", image]);
+            self.conn.execute("DELETE FROM snapshots WHERE env_key = ?1", [key])?;
+        }
+        Ok(rows.len())
+    }
+
+    pub fn gc_snapshots(&self) -> Result<usize> {
+        let mut st = self.conn.prepare("SELECT env_key FROM snapshots WHERE expires_at <= ?1")?;
+        let keys: Vec<String> = st.query_map([now_ms()], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        for k in &keys {
+            self.delete_snapshot(k)?;
+        }
+        Ok(keys.len())
+    }
+
+    // -----------------------------------------------------------------------
+    // Lifecycle
+
+    /// Create (or resume an interrupted create of) an orb. Every step is
+    /// recorded before moving on, so a crash at any point resumes here.
+    pub fn create(&self, name: &str, repo: &Path, size_name: &str, use_snapshots: bool) -> Result<OrbRec> {
+        validate_name(name)?;
+        let sz = size(size_name)?;
+        let _lock = self.lock(name)?;
+        let repo = repo.canonicalize().with_context(|| format!("repo {}", repo.display()))?;
+        let r = match self.get(name)? {
+            Some(r) if r.step == "Started" => bail!("orb {name} already exists ({})", r.state),
+            Some(r) if r.state == "Failed" => bail!("orb {name} failed ({}); destroy it first", r.error.unwrap_or_default()),
+            Some(r) => {
+                eprintln!("orbd: resuming interrupted create of {name} at step {}", r.step);
+                r
+            }
+            None => {
+                let state_dir = self.home.join("orbs").join(name).join("state");
+                self.conn.execute(
+                    "INSERT INTO orbs (name, orb_id, state, step, size, repo, container_name, state_dir, portal_token,
+                       created_at, updated_at) VALUES (?1, ?2, 'Creating', 'Registered', ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+                    params![name, format!("{name}-{}", &nonce()[..6]), sz.name, repo.to_string_lossy(),
+                            format!("orbd-{name}"), state_dir.to_string_lossy(), nonce(), now_ms()],
+                )?;
+                self.event(name, "registered", &repo.to_string_lossy());
+                self.must(name)?
+            }
+        };
+        let mut r = r;
+        if r.step == "Registered" {
+            self.step_create_container(&r, &repo, sz, use_snapshots)?;
+            crash::point("host.after_container_create");
+            r = self.must(name)?;
+        }
+        if r.step == "ContainerCreated" {
+            if r.restored_from.is_none() {
+                self.copy_source(&r, &repo)?;
+            }
+            self.set(name, "step", &"SourceCopied")?;
+            r = self.must(name)?;
+        }
+        if r.step == "SourceCopied" {
+            self.step_provision(&r)?;
+            crash::point("host.after_provision");
+            r = self.must(name)?;
+        }
+        if r.step == "Provisioned" {
+            let note = if r.restored_from.is_some() {
+                "restored from snapshot; nothing to publish".to_string()
+            } else if r.env_cacheable == Some(true) && use_snapshots {
+                let key = self.env_key_for(&repo)?;
+                match self.publish_snapshot(&r, &key) {
+                    Ok(tag) => format!("published snapshot {tag}"),
+                    Err(e) => format!("snapshot not published: {e:#}"),
+                }
+            } else {
+                "environment not cacheable (dirty tree) or snapshots disabled".to_string()
+            };
+            self.event(name, "snapshot", &note);
+            eprintln!("orbd: {note}");
+            self.set(name, "step", &"Snapshotted")?;
+            r = self.must(name)?;
+        }
+        if r.step == "Snapshotted" {
+            self.start_locked(&r)?;
+            self.set(name, "step", &"Started")?;
+        }
+        self.must(name)
+    }
+
+    fn env_key_for(&self, repo: &Path) -> Result<snapshot::EnvKey> {
+        let (_, base_id) = self.ensure_base_image()?;
+        let cfg = Config::load(repo)?;
+        snapshot::compute(repo, &base_id, &format!("{:?}", cfg.hooks))
+    }
+
+    fn step_create_container(&self, r: &OrbRec, repo: &Path, sz: Size, use_snapshots: bool) -> Result<()> {
+        self.ensure_network()?;
+        let (base_tag, _) = self.ensure_base_image()?;
+        let key = self.env_key_for(repo)?;
+        let hit = if use_snapshots && key.cacheable { self.lookup_snapshot(&key.key)? } else { None };
+        let image = hit.as_ref().map(|(img, _)| img.clone()).unwrap_or(base_tag);
+        let restored = hit.as_ref().map(|_| key.key.clone());
+        let p = OrbPaths::new(&r.state_dir);
+        p.ensure()?;
+        let exe = std::env::current_exe()?.canonicalize()?;
+        let existing = docker::inspect(&r.container_name)?;
+        let cid = match existing {
+            Some(c) if c.labels.get("orbd.orb").map(String::as_str) == Some(&r.name) => {
+                eprintln!("orbd: adopting container {} created before a crash", &c.id[..12]);
+                c.id
+            }
+            Some(c) => bail!("container name {} is taken by an unrelated container {}", r.container_name, c.id),
+            None => {
+                let uid = unsafe { libc::getuid() };
+                let gid = unsafe { libc::getgid() };
+                docker(&[
+                    "create", "--name", &r.container_name,
+                    "--label", &format!("orbd.orb={}", r.name),
+                    "--label", "orbd.host=1",
+                    "--hostname", &r.name,
+                    "--init",
+                    "--user", &format!("{uid}:{gid}"),
+                    "--network", NETWORK,
+                    "--cpus", sz.cpus, "--memory", sz.memory, "--pids-limit", sz.pids,
+                    "--tmpfs", "/run/orb:mode=1777",
+                    "-v", &format!("{}:/orb/state", p.root.canonicalize()?.display()),
+                    "-v", &format!("{}:/opt/orbd/orbd:ro", exe.display()),
+                    // Never secrets here: container env is baked into `docker commit` images.
+                    "-e", &format!("ORB_NAME={}", r.name),
+                    "-e", &format!("ORB_ID={}", r.orb_id),
+                    "-e", "ORBD_ORB=/orb/state",
+                    "-e", "ORBD_WORKER_MODE=local",
+                    "-e", "ORBD_SECRETS_FILE=/orb/state/runtime/secrets.env",
+                    "-e", "ORBD_BOOT_ID_FILE=/run/orb/boot_id",
+                    "-e", &format!("ORBD_RESTORED_FROM={}", restored.clone().unwrap_or_default()),
+                    "-e", "HOME=/home/orb",
+                    &image,
+                    "/opt/orbd/orbd", "agent",
+                ])?
+            }
+        };
+        let commit = Command::new("git").arg("-C").arg(repo).args(["rev-parse", "HEAD"]).output()?;
+        self.conn.execute(
+            "UPDATE orbs SET step = 'ContainerCreated', container_id = ?1, image = ?2, env_key = ?3, env_cacheable = ?4,
+               restored_from = ?5, repo_commit = ?6, updated_at = ?7 WHERE name = ?8",
+            params![cid, image, key.key, key.cacheable as i64, restored,
+                    String::from_utf8_lossy(&commit.stdout).trim(), now_ms(), r.name],
+        )?;
+        if let Some(k) = &restored {
+            self.conn.execute("UPDATE snapshots SET uses = uses + 1 WHERE env_key = ?1", [k])?;
+        }
+        self.event(&r.name, "container_created", &format!("image={image} restored={}", restored.is_some()));
+        Ok(())
+    }
+
+    /// Copies a clean clone of the repository's committed HEAD (with .git) into
+    /// the sandbox. Uncommitted host changes are deliberately not copied.
+    fn copy_source(&self, r: &OrbRec, repo: &Path) -> Result<()> {
+        let cid = r.container_id.as_deref().unwrap();
+        let tmp = self.home.join("orbs").join(&r.name).join("clone");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp)?;
+        let st = Command::new("git").args(["clone", "-q", "--no-hardlinks"]).arg(repo).arg(tmp.join("project")).status()?;
+        if !st.success() {
+            bail!("git clone {} failed", repo.display());
+        }
+        let mut tar = Command::new("tar").arg("-C").arg(&tmp).args(["-cf", "-", "project"]).stdout(Stdio::piped()).spawn()?;
+        let cp = Command::new("docker")
+            .args(["cp", "-", &format!("{cid}:/workspace/")])
+            .stdin(tar.stdout.take().unwrap())
+            .output()?;
+        tar.wait()?;
+        if !cp.status.success() {
+            bail!("docker cp: {}", String::from_utf8_lossy(&cp.stderr));
+        }
+        std::fs::remove_dir_all(&tmp)?;
+        self.event(&r.name, "source_copied", &r.repo);
+        Ok(())
+    }
+
+    /// First boot in provision-only mode: the agent creates the orb state, runs
+    /// `.agents/setup` (or records the restored snapshot) and exits, leaving a
+    /// stopped container that is safe to commit.
+    fn step_provision(&self, r: &OrbRec) -> Result<()> {
+        let cid = r.container_id.as_deref().unwrap();
+        let p = self.orb_paths(r);
+        let running = docker::inspect(cid)?.is_some_and(|c| c.running);
+        if !running {
+            atomic_write(&p.root.join(PROVISION_ONLY), b"")?;
+            docker(&["start", cid])?;
+        }
+        let out = Command::new("docker").args(["wait", cid]).output()?;
+        let code = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let conn = self.orb_db(r).context("orb state was not created")?;
+        let o = orb::row(&conn)?;
+        if o.provision_state != "Provisioned" {
+            let why = format!("provisioning failed (agent exit {code}); see `orbd host status {}`", r.name);
+            self.set(&r.name, "state", &"Failed")?;
+            self.set(&r.name, "error", &why)?;
+            self.event(&r.name, "provision_failed", &why);
+            bail!("{why}");
+        }
+        self.set(&r.name, "step", &"Provisioned")?;
+        self.event(&r.name, "provisioned", o.provision_source.as_deref().unwrap_or(""));
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // Secrets: a host-only store (0600) delivered to an orb's resume hook on
+    // every start and wake, whichever process (CLI or portal) performs it.
+
+    fn secrets_path(&self) -> PathBuf {
+        self.home.join("secrets.env")
+    }
+
+    pub fn secret_name(name: &str) -> Result<String> {
+        let full = if name.starts_with(crate::hooks::SECRET_PREFIX) { name.to_string() } else { format!("{}{name}", crate::hooks::SECRET_PREFIX) };
+        if !full.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
+            bail!("secret names are UPPER_SNAKE_CASE");
+        }
+        Ok(full)
+    }
+
+    pub fn secrets(&self) -> Vec<(String, String)> {
+        std::fs::read_to_string(self.secrets_path())
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
+            .collect()
+    }
+
+    fn save_secrets(&self, v: &[(String, String)]) -> Result<()> {
+        let body: String = v.iter().map(|(k, val)| format!("{k}={val}\n")).collect();
+        atomic_write(&self.secrets_path(), body.as_bytes())?;
+        std::fs::set_permissions(self.secrets_path(), std::fs::Permissions::from_mode(0o600))?;
+        Ok(())
+    }
+
+    pub fn set_secret(&self, name: &str, value: &str) -> Result<String> {
+        let k = Self::secret_name(name)?;
+        if value.contains('\n') {
+            bail!("secret values may not contain newlines");
+        }
+        let mut v: Vec<_> = self.secrets().into_iter().filter(|(e, _)| *e != k).collect();
+        v.push((k.clone(), value.to_string()));
+        self.save_secrets(&v)?;
+        Ok(k)
+    }
+
+    pub fn unset_secret(&self, name: &str) -> Result<bool> {
+        let k = Self::secret_name(name)?;
+        let before = self.secrets();
+        let v: Vec<_> = before.iter().filter(|(e, _)| *e != k).cloned().collect();
+        self.save_secrets(&v)?;
+        Ok(v.len() != before.len())
+    }
+
+    fn write_secrets(&self, r: &OrbRec) -> Result<()> {
+        let p = self.orb_paths(r);
+        // Store first, then the caller's ORB_SECRET_* environment overrides.
+        let mut all = self.secrets();
+        for (k, v) in std::env::vars().filter(|(k, _)| k.starts_with(crate::hooks::SECRET_PREFIX)) {
+            all.retain(|(e, _)| *e != k);
+            all.push((k, v));
+        }
+        let body: String = all.into_iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+        let path = p.runtime().join("secrets.env");
+        atomic_write(&path, body.as_bytes())?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        Ok(())
+    }
+
+    fn clear_secrets(&self, r: &OrbRec) {
+        let _ = std::fs::remove_file(self.orb_paths(r).runtime().join("secrets.env"));
+    }
+
+    fn wait_active(&self, r: &OrbRec, after_epoch: i64, secs: u64) -> Result<i64> {
+        let cid = r.container_id.as_deref().unwrap();
+        let until = now_ms() + secs as i64 * 1000;
+        while now_ms() < until {
+            if let Ok(conn) = self.orb_db(r) {
+                let o = orb::row(&conn)?;
+                if o.activation_state == "Active" && o.activation_epoch > after_epoch {
+                    return Ok(o.activation_epoch);
+                }
+            }
+            if !docker::inspect(cid)?.is_some_and(|c| c.running) {
+                bail!("orb container exited during activation; see `orbd host status {}`", r.name);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        bail!("orb {} did not become active within {secs}s", r.name)
+    }
+
+    fn epoch(&self, r: &OrbRec) -> i64 {
+        self.orb_db(r).and_then(|c| orb::row(&c)).map(|o| o.activation_epoch).unwrap_or(0)
+    }
+
+    fn start_locked(&self, r: &OrbRec) -> Result<()> {
+        let cid = r.container_id.as_deref().context("no container")?;
+        let c = docker::inspect(cid)?.context("orb container is gone")?;
+        if c.running {
+            return Ok(());
+        }
+        let before = self.epoch(r);
+        if let Ok(conn) = self.orb_db(r) {
+            conn.execute("UPDATE orb SET desired_state = 'Active' WHERE id = 1", [])?;
+        }
+        self.write_secrets(r)?;
+        docker(&["start", cid])?;
+        match self.wait_active(r, before, 120) {
+            Ok(epoch) => {
+                self.set(&r.name, "state", &"Running")?;
+                self.set(&r.name, "error", &rusqlite::types::Null)?;
+                self.event(&r.name, "started", &format!("epoch {epoch}"));
+                Ok(())
+            }
+            Err(e) => {
+                self.set(&r.name, "error", &format!("{e:#}"))?;
+                Err(e)
+            }
+        }
+    }
+
+    pub fn start(&self, name: &str) -> Result<()> {
+        let _l = self.lock(name)?;
+        let r = self.must(name)?;
+        match r.state.as_str() {
+            "Suspended" => self.wake_locked(&r),
+            "Running" | "Stopped" => self.start_locked(&r),
+            other => bail!("cannot start orb in state {other}"),
+        }
+    }
+
+    /// Cold stop: graceful deactivation inside (drain, stop services and
+    /// worker), then the container stops. Processes do not survive.
+    pub fn stop(&self, name: &str) -> Result<()> {
+        let _l = self.lock(name)?;
+        let r = self.must(name)?;
+        let cid = r.container_id.as_deref().context("no container")?;
+        if docker::inspect(cid)?.is_some_and(|c| c.running) {
+            if r.state == "Suspended" {
+                docker(&["unpause", cid])?;
+            }
+            if let Ok(conn) = self.orb_db(&r) {
+                conn.execute("UPDATE orb SET desired_state = 'Inactive' WHERE id = 1", [])?;
+            }
+            docker(&["stop", "-t", "90", cid])?;
+        }
+        self.clear_secrets(&r);
+        self.set(name, "state", &"Stopped")?;
+        self.event(name, "stopped", "");
+        Ok(())
+    }
+
+    /// Suspend: freeze every process in the sandbox (cgroup freezer). Memory,
+    /// worker and services are kept; runtime credentials are withdrawn.
+    pub fn suspend(&self, name: &str) -> Result<()> {
+        let _l = self.lock(name)?;
+        let r = self.must(name)?;
+        if r.state != "Running" {
+            bail!("only a Running orb can be suspended (is {})", r.state);
+        }
+        docker(&["pause", r.container_id.as_deref().unwrap()])?;
+        self.clear_secrets(&r);
+        self.set(name, "state", &"Suspended")?;
+        self.event(name, "suspended", "");
+        Ok(())
+    }
+
+    fn wake_locked(&self, r: &OrbRec) -> Result<()> {
+        if r.state == "Stopped" {
+            return self.start_locked(r);
+        }
+        if r.state != "Suspended" {
+            return Ok(());
+        }
+        let before = self.epoch(r);
+        self.write_secrets(r)?;
+        docker(&["unpause", r.container_id.as_deref().unwrap()])?;
+        let conn = self.orb_db(r)?;
+        orb::request_wake(&conn)?;
+        let epoch = self.wait_active(r, before, 60)?;
+        self.set(&r.name, "state", &"Running")?;
+        self.event(&r.name, "woke", &format!("epoch {epoch}"));
+        Ok(())
+    }
+
+    pub fn wake(&self, name: &str) -> Result<()> {
+        let _l = self.lock(name)?;
+        let r = self.must(name)?;
+        self.wake_locked(&r)
+    }
+
+    pub fn destroy(&self, name: &str) -> Result<()> {
+        let _l = self.lock(name)?;
+        let r = self.must(name)?;
+        let _ = docker(&["rm", "-f", &r.container_name]);
+        if let Some(cid) = &r.container_id {
+            let _ = docker(&["rm", "-f", cid]);
+        }
+        let dir = self.home.join("orbs").join(name);
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).with_context(|| format!("remove {}", dir.display()))?;
+        }
+        self.conn.execute("DELETE FROM orbs WHERE name = ?1", [name])?;
+        self.event(name, "destroyed", "");
+        Ok(())
+    }
+
+    pub fn submit(&self, name: &str, payload: &str, timeout_ms: i64) -> Result<i64> {
+        let r = self.must(name)?;
+        let conn = self.orb_db(&r)?;
+        tasks::submit(&conn, payload, timeout_ms)
+    }
+
+    /// Bridge-network address of a running orb.
+    pub fn orb_ip(&self, r: &OrbRec) -> Result<String> {
+        let cid = r.container_id.as_deref().context("no container")?;
+        let ip = docker(&["inspect", "-f", &format!("{{{{(index .NetworkSettings.Networks \"{NETWORK}\").IPAddress}}}}"), cid])?;
+        if ip.is_empty() || ip == "<no value>" {
+            bail!("orb {} has no address (not running?)", r.name);
+        }
+        Ok(ip)
+    }
+}
+
+/// Refuse to publish a snapshot that carries credential material.
+pub fn audit_image(image: &str) -> Result<()> {
+    let script = r#"find /home /root /workspace -xdev \( \
+        -path '*/.ssh/*' -o -name '.netrc' -o -name '.git-credentials' -o -name '.pypirc' \
+        -o -path '*/.aws/credentials' -o -path '*/.docker/config.json' -o -path '*/.config/gh/hosts.yml' \
+        -o -name '.env' -o -name '*.pem' -o -name 'id_rsa*' -o -name 'id_ed25519*' \
+        -o \( -name '.npmrc' -a -exec grep -q '_authToken' {} \; \) \
+      \) -print 2>/dev/null | grep -v '^/workspace/project/.git/' | head -20"#;
+    let out = Command::new("docker")
+        .args(["run", "--rm", "--network", "none", "--entrypoint", "sh", image, "-c", script])
+        .output()?;
+    if !out.status.success() {
+        bail!("audit could not run: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    let found = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !found.is_empty() {
+        bail!("credential-like files in image: {}", found.replace('\n', ", "));
+    }
+    Ok(())
+}

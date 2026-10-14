@@ -3,6 +3,7 @@ use clap::{Parser, Subcommand};
 use orbd::config::Config;
 use orbd::paths::OrbPaths;
 use orbd::supervisor::{self, Supervisor, UpOpts};
+use orbd::host::Host;
 use orbd::{db, docker, orb, services, snapshot, tasks, worker};
 use std::path::PathBuf;
 
@@ -57,6 +58,95 @@ enum Cmd {
     SnapshotKey,
     /// List crash injection points (ORBD_CRASH_AT=<point>).
     CrashPoints,
+    /// Sandbox entrypoint: provision, then keep the supervisor running.
+    Agent,
+    /// Ask the running supervisor for a warm wake (new activation epoch).
+    RequestWake,
+    /// Host control plane: many sandboxed orbs, snapshots, portals.
+    Host {
+        #[arg(long, env = "ORBD_HOME")]
+        home: Option<PathBuf>,
+        #[command(subcommand)]
+        op: HostOp,
+    },
+}
+
+#[derive(Subcommand)]
+enum HostOp {
+    /// Build the base template image and the orb network.
+    Init,
+    /// Create an orb from a git repository (committed HEAD).
+    Create {
+        name: String,
+        #[arg(long)]
+        repo: PathBuf,
+        #[arg(long, default_value = "small")]
+        size: String,
+        /// Always run setup; never restore or publish snapshots.
+        #[arg(long)]
+        no_snapshot: bool,
+    },
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Host record plus the orb's own state (hooks, services, tasks).
+    Status {
+        name: String,
+    },
+    Start { name: String },
+    Stop { name: String },
+    Suspend { name: String },
+    Wake { name: String },
+    Destroy { name: String },
+    /// Run a command inside the orb (default: interactive bash).
+    Exec {
+        name: String,
+        #[arg(trailing_var_arg = true)]
+        cmd: Vec<String>,
+    },
+    Submit {
+        name: String,
+        payload: String,
+        #[arg(long, default_value_t = 60_000)]
+        timeout_ms: i64,
+    },
+    /// Print authenticated portal URLs for a service.
+    PortalUrl {
+        name: String,
+        service: String,
+        #[arg(long, default_value = "http://localhost:7600")]
+        base: String,
+    },
+    /// Run the portal proxy.
+    Serve {
+        #[arg(long, default_value = "127.0.0.1:7600")]
+        bind: String,
+    },
+    Snapshots {
+        #[command(subcommand)]
+        op: SnapOp,
+    },
+    /// Host secret store; values reach only resume hooks, at start and wake.
+    Secret {
+        #[command(subcommand)]
+        op: SecretOp,
+    },
+}
+
+#[derive(Subcommand)]
+enum SecretOp {
+    /// Value is read from stdin so it stays out of shell history and argv.
+    Set { name: String },
+    Unset { name: String },
+    List,
+}
+
+#[derive(Subcommand)]
+enum SnapOp {
+    List,
+    Delete { key: String },
+    Gc,
 }
 
 #[derive(Subcommand)]
@@ -189,6 +279,12 @@ fn main() -> Result<()> {
             let k = snapshot::compute(&o.project_dir, &image_id, &format!("{:?}", cfg.hooks))?;
             println!("{}", serde_json::to_string_pretty(&k)?);
         }
+        Cmd::Agent => std::process::exit(orbd::agent::run(p)?),
+        Cmd::RequestWake => {
+            let conn = orb::open(&p)?;
+            println!("wake request {}", orb::request_wake(&conn)?);
+        }
+        Cmd::Host { home, op } => host_cmd(home.unwrap_or_else(Host::default_home), op)?,
         Cmd::CrashPoints => {
             for c in orbd::crash::POINTS {
                 println!("{c}");
@@ -196,5 +292,86 @@ fn main() -> Result<()> {
         }
     }
     let _ = services::probe; // keep public API referenced
+    Ok(())
+}
+
+fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
+    let h = Host::open(&home)?;
+    match op {
+        HostOp::Init => {
+            h.ensure_network()?;
+            let (tag, id) = h.ensure_base_image()?;
+            println!("base template {tag} ({id}); network {}", orbd::host::NETWORK);
+        }
+        HostOp::Create { name, repo, size, no_snapshot } => {
+            let r = h.create(&name, &repo, &size, !no_snapshot)?;
+            println!("orb {} {} (container {}, {})", r.name, r.state, &r.container_id.unwrap_or_default()[..12],
+                match &r.restored_from { Some(k) => format!("restored from snapshot {k}"), None => "provisioned by setup".into() });
+        }
+        HostOp::List { json } => {
+            let all = h.list()?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&all)?);
+            } else {
+                println!("{:<20} {:<10} {:<7} {:<12} {}", "NAME", "STATE", "SIZE", "SOURCE", "REPO");
+                for r in all {
+                    let src = if r.restored_from.is_some() { "snapshot" } else { "setup" };
+                    println!("{:<20} {:<10} {:<7} {:<12} {}", r.name, r.state, r.size, src, r.repo);
+                }
+            }
+        }
+        HostOp::Status { name } => {
+            let r = h.must(&name)?;
+            let inner = status_json(&h.orb_paths(&r)).unwrap_or(serde_json::Value::Null);
+            println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "host": r, "orb": inner }))?);
+        }
+        HostOp::Start { name } => { h.start(&name)?; println!("{name} running"); }
+        HostOp::Stop { name } => { h.stop(&name)?; println!("{name} stopped"); }
+        HostOp::Suspend { name } => { h.suspend(&name)?; println!("{name} suspended"); }
+        HostOp::Wake { name } => { h.wake(&name)?; println!("{name} running"); }
+        HostOp::Destroy { name } => { h.destroy(&name)?; println!("{name} destroyed"); }
+        HostOp::Exec { name, cmd } => {
+            let r = h.must(&name)?;
+            let cid = r.container_id.unwrap_or_default();
+            let tty = unsafe { libc::isatty(0) } == 1;
+            let mut args = vec!["exec".to_string(), "-i".into()];
+            if tty { args.push("-t".into()); }
+            args.extend(["-w".into(), "/workspace/project".into(), cid]);
+            if cmd.is_empty() { args.push("bash".into()); } else { args.extend(cmd); }
+            let st = std::process::Command::new("docker").args(&args).status()?;
+            std::process::exit(st.code().unwrap_or(1));
+        }
+        HostOp::Submit { name, payload, timeout_ms } => println!("{}", h.submit(&name, &payload, timeout_ms)?),
+        HostOp::PortalUrl { name, service, base } => {
+            let (a, b) = orbd::portal::portal_urls(&h.must(&name)?, &service, &base)?;
+            println!("{a}\n{b}");
+        }
+        HostOp::Serve { bind } => orbd::portal::Portal::new(home).serve(&bind)?,
+        HostOp::Secret { op } => match op {
+            SecretOp::Set { name } => {
+                let mut v = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut v)?;
+                println!("set {}", h.set_secret(&name, v.trim_end_matches('\n'))?);
+            }
+            SecretOp::Unset { name } => println!("{}", if h.unset_secret(&name)? { "removed" } else { "not set" }),
+            SecretOp::List => {
+                for (k, _) in h.secrets() {
+                    println!("{k}");
+                }
+            }
+        },
+        HostOp::Snapshots { op } => match op {
+            SnapOp::List => {
+                let mut st = h.conn.prepare("SELECT env_key, image, source_orb, uses, created_at, expires_at FROM snapshots ORDER BY created_at")?;
+                let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?)))?;
+                for row in rows {
+                    let (k, img, src, uses) = row?;
+                    println!("{k}  {img}  from={src} uses={uses}");
+                }
+            }
+            SnapOp::Delete { key } => println!("deleted {}", h.delete_snapshot(&key)?),
+            SnapOp::Gc => println!("removed {} expired snapshots", h.gc_snapshots()?),
+        },
+    }
     Ok(())
 }

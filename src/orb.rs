@@ -20,12 +20,16 @@ pub struct OrbRow {
     pub activation_epoch: i64,
     pub activation_boot_id: Option<String>,
     pub desired_state: String,
+    pub provision_source: Option<String>,
+    pub wake_seq: i64,
+    pub handled_wake_seq: i64,
 }
 
 pub fn row(conn: &Connection) -> Result<OrbRow> {
     conn.query_row(
         "SELECT orb_id, project_dir, provision_state, activation_state, activation_epoch,
-                activation_boot_id, desired_state FROM orb WHERE id = 1",
+                activation_boot_id, desired_state, provision_source, wake_seq, handled_wake_seq
+         FROM orb WHERE id = 1",
         [],
         |r| {
             Ok(OrbRow {
@@ -36,6 +40,9 @@ pub fn row(conn: &Connection) -> Result<OrbRow> {
                 activation_epoch: r.get(4)?,
                 activation_boot_id: r.get(5)?,
                 desired_state: r.get(6)?,
+                provision_source: r.get(7)?,
+                wake_seq: r.get(8)?,
+                handled_wake_seq: r.get(9)?,
             })
         },
     )
@@ -129,14 +136,17 @@ pub fn provision(conn: &Connection, p: &OrbPaths) -> Result<String> {
     let cfg = Config::load(&orb.project_dir)?;
     conn.execute("UPDATE orb SET provision_state = 'Provisioning', updated_at = ?1", [now_ms()])?;
 
-    // Environment key before setup runs: the key names the *inputs*.
-    let image = std::env::var("ORBD_WORKER_IMAGE").unwrap_or_else(|_| worker::DEFAULT_IMAGE.into());
-    let (pinned, image_id) = docker::resolve_image(&image)?;
-    conn.execute(
-        "UPDATE worker SET image = coalesce(image, ?1) WHERE id = 1",
-        [&pinned],
-    )?;
-    let key = snapshot::compute(&orb.project_dir, &image_id, &hook_config_text(&cfg))?;
+    // Environment key before setup runs: the key names the *inputs*. In a
+    // sandboxed orb (local worker mode) the host computes the key and owns
+    // snapshots, and there is no Docker inside the sandbox.
+    let key = if worker::local_mode() {
+        None
+    } else {
+        let image = std::env::var("ORBD_WORKER_IMAGE").unwrap_or_else(|_| worker::DEFAULT_IMAGE.into());
+        let (pinned, image_id) = docker::resolve_image(&image)?;
+        conn.execute("UPDATE worker SET image = coalesce(image, ?1) WHERE id = 1", [&pinned])?;
+        Some(snapshot::compute(&orb.project_dir, &image_id, &hook_config_text(&cfg))?)
+    };
 
     let res = hooks::run(
         conn,
@@ -155,10 +165,15 @@ pub fn provision(conn: &Connection, p: &OrbPaths) -> Result<String> {
         conn.execute("UPDATE orb SET provision_state = 'ProvisionFailed', updated_at = ?1", [now_ms()])?;
         bail!("setup {} (exit {:?}); orb fails closed — see `orbd status`", res.status, res.exit_code);
     }
+    let setup_digest = snapshot::setup_digest(&orb.project_dir)?;
     conn.execute(
-        "UPDATE orb SET provision_state = 'Provisioned', setup_digest = ?1, env_key = ?2, updated_at = ?3",
-        params![key.components.setup_digest, key.key, now_ms()],
+        "UPDATE orb SET provision_state = 'Provisioned', provision_source = 'setup', setup_digest = ?1,
+           env_key = ?2, updated_at = ?3",
+        params![setup_digest, key.as_ref().map(|k| k.key.clone()), now_ms()],
     )?;
+    let Some(key) = key else {
+        return Ok(format!("Provisioned (setup {})", res.status));
+    };
     let manifest = snapshot::plan_manifest(&key, &orb.project_dir);
     let store = ManifestOnlyStore { conn };
     let note = match snapshot::check_not_inside(&manifest, p).and_then(|_| store.publish(&key, &manifest)) {
@@ -166,4 +181,23 @@ pub fn provision(conn: &Connection, p: &OrbPaths) -> Result<String> {
         Err(e) => format!("no snapshot planned: {e}"),
     };
     Ok(format!("Provisioned (setup {}); {note}", res.status))
+}
+
+/// Provisioning satisfied by a restored snapshot: setup is not run.
+pub fn mark_restored(conn: &Connection, env_key: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE orb SET provision_state = 'Provisioned', provision_source = ?1, env_key = ?2, updated_at = ?3
+         WHERE provision_state <> 'Provisioned'",
+        params![format!("snapshot:{env_key}"), env_key, now_ms()],
+    )?;
+    Ok(())
+}
+
+/// Ask the running supervisor for a warm wake (new activation epoch).
+pub fn request_wake(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "UPDATE orb SET wake_seq = wake_seq + 1, updated_at = ?1 WHERE id = 1 RETURNING wake_seq",
+        [now_ms()],
+        |r| r.get(0),
+    )?)
 }

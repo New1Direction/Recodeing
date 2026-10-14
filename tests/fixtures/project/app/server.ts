@@ -4,7 +4,7 @@ mkdirSync("../.state", { recursive: true });
 appendFileSync("../.state/web-starts.log", `${process.pid} epoch=${process.env.ORB_ACTIVATION_EPOCH} ${Date.now()}\n`);
 Bun.serve({
   port: Number(process.env.PORT),
-  hostname: "127.0.0.1",
+  hostname: "0.0.0.0", // reachable by the portal proxy from outside the sandbox
   fetch(req) {
     const url = new URL(req.url);
     if (url.pathname === "/healthz") {
@@ -12,6 +12,9 @@ Bun.serve({
       return existsSync("../.state/unhealthy") ? new Response("sick", { status: 503 }) : new Response("ok");
     }
     if (url.pathname === "/pid") return new Response(String(process.pid));
+    if (url.pathname === "/headers") {
+      return Response.json({ cookie: req.headers.get("cookie"), authorization: req.headers.get("authorization"), path: url.pathname + url.search });
+    }
     return new Response(`${process.env.GREETING} (pid ${process.pid})`);
   },
 });

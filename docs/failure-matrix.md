@@ -99,6 +99,22 @@ service restored on the same port with a new PID, same container) → second tas
 all artifacts verified. Setup still ran only once. The secret given to resume is absent from
 the DB, the WAL, the logs, and `prepared/`.
 
+## Platform: sandboxed orbs (`tests/platform.rs`)
+
+| Scenario | Outcome |
+|---|---|
+| Create from a repo | Setup runs inside the sandbox; the snapshot is committed from the stopped provision-only container; limits are 1 CPU, 1 GiB, 512 pids; no secret in container env |
+| Portal auth | 401 with no token, a wrong token, or another orb's token; `?orb_token` gives 302 plus a cookie; the token is stripped before the service; host and path routing both work |
+| `pkill -KILL` of the supervisor inside the sandbox mid-task | The agent restarts it; same worker; epoch unchanged; resume not run; 1 execution; artifact promoted |
+| Suspended orb receives a portal request | Warm wake: same service PID, new epoch, resume ran with secrets from the host store |
+| Stopped orb receives a portal request | Cold start: same container, new epoch, workspace disk and artifacts persisted |
+| Second orb from the same repo | Restored from the snapshot (no setup row; setup output present; previous orb's runtime state absent); separate container and token |
+| Snapshot image contents | Secret value absent (grep; a negative control finds a planted copy); `.state` absent; `/orb/state` empty; setup output present |
+| Host crash at `host.after_container_create` / `host.after_provision` | Re-running `create` resumes from the recorded step: 1 sandbox, setup once |
+| Setup exits 4 inside the sandbox | Orb Failed, exit code and log persisted, no snapshot |
+| Setup leaves `~/.netrc` | Snapshot rejected by the credential audit; orb still runs |
+| Setup script changed and committed | New key, snapshot miss, setup ran, second snapshot |
+
 ## Known gaps (not covered)
 
 - Docker daemon restart while a task runs. Expected to follow the worker-crash path (container
@@ -106,3 +122,5 @@ the DB, the WAL, the logs, and `prepared/`.
 - Disk full and SQLite I/O errors.
 - A hook or service that calls `setsid` itself escapes session cleanup.
 - Multiple concurrent in-flight tasks. The supervisor dispatches one at a time.
+- Platform: a host crash during `docker commit`, a portal connection storm, a Docker daemon
+  restart with suspended orbs, and disk exhaustion from snapshots.

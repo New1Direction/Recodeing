@@ -1,4 +1,10 @@
-# orbd: Spike 001, The Immortal Orb
+# orbd: Spike 001, The Immortal Orb (+ Spike 002, your own orb platform)
+
+> **Spike 002:** `orbd host …` runs many sandboxed orbs on one machine. It covers per-orb
+> containers with resource limits, a base template, real snapshots (`docker commit` after
+> setup, restored on a key hit), suspend and wake, an authenticated portal proxy that wakes
+> orbs on access, and a host secret store. See **[docs/platform.md](docs/platform.md)**. The
+> rest of this README describes the per-orb supervisor that runs inside each sandbox.
 
 A single-host control plane that keeps an "orb" (a project environment plus a persistent
 worker) correct across crashes, worker death, and deactivate/wake cycles.
@@ -147,7 +153,9 @@ stop_grace_ms = 3000
 
 ### Snapshot contract (Phase D)
 
-Design only. See [docs/snapshot-contract.md](docs/snapshot-contract.md).
+The contract is in [docs/snapshot-contract.md](docs/snapshot-contract.md). For sandboxed orbs
+it is **implemented in Spike 002** with `docker commit` (see docs/platform.md). For the
+standalone `orbd up` mode below, it is still design only:
 
 - Provisioning computes a content-addressed key over: the repo tree, the setup digest
   (including mode bits), lockfile digests, the base image id, the hook config, and the platform.
@@ -183,7 +191,7 @@ the worker publish a faulty receipt.
 ## Tests
 
 ```bash
-cargo test          # 13 unit + 14 end-to-end tests; needs a running Docker daemon
+cargo test          # 15 unit + 16 end-to-end tests; needs a running Docker daemon
 ```
 
 The end-to-end tests use the real binary, real Docker (`oven/bun:1-alpine`, pinned by digest
@@ -191,16 +199,18 @@ at provisioning), and real processes. They run one at a time within each test bi
 passing failure scenario appends a row to `target/failure-matrix.log`. The human-readable
 version is [docs/failure-matrix.md](docs/failure-matrix.md).
 
-Last verified in an Amp orb (Debian 12, Docker 29.9, Bun 1.4.3, Rust 1.99): three consecutive
-full runs, all green, about 72 s each, 39 matrix rows each, no leaked containers or processes.
+Last verified in an Amp orb (Debian 12, Docker 29.9, Bun 1.4.3, Rust 1.99). Spike 001 had
+three consecutive green runs. After Spike 002 the full suite runs in about 91 s and produces
+50 matrix rows, with no leaked containers.
 
 | Binary | Tests | Covers |
 |---|---|---|
-| `lib` (unit) | 13 | fencing, epoch fencing, recovery decision table, receipt validation, rename race, idempotent promotion, config validation, activation plan, env key, manifest checks |
+| `lib` (unit) | 15 | fencing, epoch fencing, recovery decision table, receipt validation, rename race, idempotent promotion, config validation, activation plan, env key, manifest checks, portal routing and token handling |
 | `tests/lifecycle.rs` | 1 | the required end-to-end flow |
 | `tests/crash.rs` | 4 | all supervisor crash points, deterministic inbox revoke, Docker create crashes, hook and activation crashes |
 | `tests/faults.rs` | 4 | worker crash, corrupt receipts, deadlines without a supervisor, stale tokens |
 | `tests/hooks_services.rs` | 5 | fail-closed setup and resume, bounded hooks, service restart, health, single instance, boot-id wake |
+| `tests/platform.rs` | 2 | sandboxed create, limits, portal auth and routing, supervisor crash in the sandbox, suspend and stop with portal wake, snapshot restore, snapshot content audit, host crash resume, setup failure, credential audit, key invalidation |
 
 In an Amp orb, `.agents/setup` installs Rust (and Docker if missing) and builds the tests.
 `.agents/resume` starts `dockerd` as the supervised orb service `docker-daemon`.
@@ -208,13 +218,15 @@ In an Amp orb, `.agents/setup` installs Rust (and Docker if missing) and builds 
 ## Layout
 
 ```
-src/        supervisor.rs (activation, loop, deactivation)  tasks.rs (state machine, fencing, decisions)
+src/        host.rs (registry, sandboxes, snapshots, lifecycle)  portal.rs (auth proxy)  agent.rs (sandbox entrypoint)
+            supervisor.rs (activation, loop, deactivation)  tasks.rs (state machine, fencing, decisions)
             spool.rs (mailbox, receipts, promotion)  worker.rs (Docker identity)  hooks.rs  services.rs
             snapshot.rs  orb.rs (create/provision/lease)  config.rs  docker.rs  procs.rs  crash.rs  db.rs
-migrations/ 0001_baseline 0002_lifecycle 0003_services 0004_snapshots   (PRAGMA user_version)
+migrations/ 0001_baseline 0002_lifecycle 0003_services 0004_snapshots 0005_platform   (per orb)
+            host/0001_host   (host registry)
 worker/     worker.ts (persistent loop), job.ts (one execution)  — embedded into the binary
 tests/      common/ harness, fixtures/project (setup, resume, orbd.toml, Bun web service)
-docs/       failure-matrix.md, snapshot-contract.md
+docs/       platform.md, failure-matrix.md, snapshot-contract.md
 ```
 
 ## Limitations (honest list)
@@ -231,3 +243,5 @@ docs/       failure-matrix.md, snapshot-contract.md
 - Hook and service bookkeeping is not epoch-fenced; the supervisor flock alone ensures a
   single writer. Task transitions are fenced by both the flock and the epoch.
 - No TUI, dashboard, model integration, Kubernetes, or multi-host scheduling, as required.
+- Platform limits (container isolation, plaintext 0600 secrets and tokens, no portal TLS,
+  single host) are listed in docs/platform.md.

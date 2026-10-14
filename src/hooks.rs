@@ -197,6 +197,19 @@ pub fn run(conn: &Connection, p: &OrbPaths, project: &Path, call: HookCall) -> R
 /// Secrets for resume: `ORB_SECRET_*` from the supervisor's own environment.
 /// They are passed to the resume hook's process only; never to setup, never to
 /// the database, never to disk by orbd.
+/// In a sandbox, the host delivers them as a `KEY=VALUE` file on a host-only
+/// bind mount (`ORBD_SECRETS_FILE`), never as container environment (which
+/// `docker commit` would bake into snapshot images).
 pub fn runtime_secrets() -> Vec<(String, String)> {
-    std::env::vars().filter(|(k, _)| k.starts_with(SECRET_PREFIX)).collect()
+    let mut v: Vec<(String, String)> = std::env::vars().filter(|(k, _)| k.starts_with(SECRET_PREFIX)).collect();
+    if let Ok(path) = std::env::var("ORBD_SECRETS_FILE") {
+        for line in std::fs::read_to_string(path).unwrap_or_default().lines() {
+            if let Some((k, val)) = line.split_once('=') {
+                if k.starts_with(SECRET_PREFIX) && !v.iter().any(|(e, _)| e == k) {
+                    v.push((k.to_string(), val.to_string()));
+                }
+            }
+        }
+    }
+    v
 }

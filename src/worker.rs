@@ -4,7 +4,11 @@ use crate::crash;
 use crate::docker::{self, docker};
 use crate::paths::OrbPaths;
 use crate::spool::read_heartbeat;
+use crate::procs;
 use crate::util::{atomic_write, now_ms, sha256_hex};
+use std::os::fd::AsRawFd;
+use std::os::unix::process::CommandExt;
+use std::process::{Command, Stdio};
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection};
 
@@ -93,6 +97,9 @@ fn verify_identity(c: &docker::Container, orb_id: &str, generation: i64) -> Resu
 /// the container by name.
 pub fn ensure(conn: &Connection, p: &OrbPaths, orb_id: &str) -> Result<String> {
     install_code(p)?;
+    if local_mode() {
+        return ensure_local(conn, p);
+    }
     let w = row(conn)?;
     let image = match &w.image {
         Some(i) => i.clone(),
@@ -206,8 +213,18 @@ pub fn wait_boot(p: &OrbPaths, since_ms: i64) -> Result<String> {
     bail!("worker did not heartbeat within 30s")
 }
 
-pub fn stop(conn: &Connection) -> Result<()> {
+pub fn stop(conn: &Connection, p: &OrbPaths) -> Result<()> {
     let w = row(conn)?;
+    if let Some(id) = w.container_id.as_deref().filter(|i| i.starts_with("local:")) {
+        if let Some(pid) = local_pid(id) {
+            procs::terminate_session(pid, 5000);
+        }
+        if procs::flock_held(&lock_path(p))? {
+            bail!("local worker still holds its lock after stop");
+        }
+        conn.execute("UPDATE worker SET state = 'Stopped', updated_at = ?1 WHERE id = 1", [now_ms()])?;
+        return Ok(());
+    }
     if let Some(id) = w.container_id {
         if docker::inspect(&id)?.is_some_and(|c| c.running) {
             docker(&["stop", "-t", "5", &id])?;
@@ -215,4 +232,85 @@ pub fn stop(conn: &Connection) -> Result<()> {
         conn.execute("UPDATE worker SET state = 'Stopped', updated_at = ?1 WHERE id = 1", [now_ms()])?;
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Local mode (`ORBD_WORKER_MODE=local`): the worker is a process inside the
+// orb sandbox instead of a nested container. Identity is the worker flock
+// (held by the worker process for its whole life) plus (pid, start time).
+
+pub fn local_mode() -> bool {
+    std::env::var("ORBD_WORKER_MODE").as_deref() == Ok("local")
+}
+
+fn lock_path(p: &OrbPaths) -> std::path::PathBuf {
+    p.worker_state().join("worker.lock")
+}
+
+fn local_pid(id: &str) -> Option<i32> {
+    id.strip_prefix("local:")?.split(':').next()?.parse().ok()
+}
+
+fn ensure_local(conn: &Connection, p: &OrbPaths) -> Result<String> {
+    let Some(lock) = procs::try_flock(&lock_path(p))? else {
+        // Alive: reconnect to the same worker process.
+        return Ok(row(conn)?.container_id.unwrap_or_else(|| "local:unknown".into()));
+    };
+    let out = std::fs::OpenOptions::new().create(true).append(true).open(p.worker_state().join("worker.out"))?;
+    let mut cmd = Command::new("bun");
+    cmd.arg(p.worker_code().join("worker.ts"))
+        .env_clear()
+        .env("SPOOL", p.spool())
+        .stdin(Stdio::null())
+        .stdout(out.try_clone()?)
+        .stderr(out);
+    for k in crate::hooks::ENV_ALLOWLIST {
+        if let Ok(v) = std::env::var(k) {
+            cmd.env(k, v);
+        }
+    }
+    let fd = lock.as_raw_fd();
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let flags = libc::fcntl(fd, libc::F_GETFD);
+            if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let since = now_ms();
+    let child = cmd.spawn().context("spawn local worker (bun)")?;
+    drop(lock);
+    let pid = child.id() as i32;
+    let id = format!("local:{pid}:{}", procs::start_time(pid).unwrap_or(0));
+    conn.execute(
+        "UPDATE worker SET generation = generation + 1, state = 'Created', container_name = 'local',
+           container_id = ?1, image = 'local', docker_started_at = ?2, updated_at = ?2 WHERE id = 1",
+        params![id, since],
+    )?;
+    std::mem::forget(child); // reaped by reap_any (or by PID 1 if we die)
+    wait_boot(p, since)?;
+    Ok(id)
+}
+
+/// Is the worker identified by `id` alive?
+pub fn is_running(p: &OrbPaths, id: &str) -> Result<bool> {
+    if id.starts_with("local:") {
+        return procs::flock_held(&lock_path(p));
+    }
+    Ok(docker::inspect(id)?.is_some_and(|c| c.running))
+}
+
+/// Forcefully kill a hung worker.
+pub fn kill(p: &OrbPaths, id: &str) {
+    if let Some(pid) = local_pid(id) {
+        procs::terminate_session(pid, 0);
+        let _ = p;
+    } else {
+        let _ = docker(&["kill", id]);
+    }
 }

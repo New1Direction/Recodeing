@@ -16,6 +16,7 @@ import {
 const SPOOL = process.env.SPOOL ?? "/spool";
 const POLL_MS = Number(process.env.WORKER_POLL_MS ?? 100);
 const BOOT = randomBytes(8).toString("hex");
+const JOB_TS = new URL("./job.ts", import.meta.url).pathname;
 let busy: string | null = null;
 
 function atomicWrite(path: string, data: string) {
@@ -98,7 +99,7 @@ async function run(file: string) {
     mkdirSync(staging, { recursive: true });
     // No `timeout(1)` wrapper: busybox timeout forks a watcher that escapes the
     // process group and later SIGKILLs a PID that may have been reused.
-    const child = spawn("bun", ["/opt/worker/job.ts", claimed, staging], {
+    const child = spawn(process.execPath, [JOB_TS, claimed, staging], {
       detached: true, // own process group: deadline kills every descendant
       stdio: ["ignore", "pipe", "pipe"],
       env: { PATH: process.env.PATH, WORKER_BOOT: BOOT, SPOOL },

@@ -19,6 +19,8 @@ pub const POINTS: &[&str] = &[
     "resume.running",
     "activate.after_resume",
     "service.after_spawn",
+    "host.after_container_create",
+    "host.after_provision",
 ];
 
 pub fn point(name: &str) {
