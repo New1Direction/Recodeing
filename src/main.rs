@@ -519,6 +519,18 @@ enum AgentOp {
     },
     /// Print the evidence receipt path and contents.
     Receipt { run: String },
+    /// Queue an instruction for the next complete turn (first-party engine only).
+    Steer { run: String, message: String },
+    /// Print the complete verified diff, checking its recorded hash.
+    Diff { run: String },
+    /// Record human acceptance/rejection; never applies, pushes or deploys.
+    Review {
+        run: String,
+        #[arg(value_parser = ["accept", "reject"])]
+        decision: String,
+        #[arg(long)]
+        reason: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -978,6 +990,19 @@ fn agent_cmd(h: &Host, op: AgentOp) -> Result<()> {
             println!("{run} resumed");
         }
         AgentOp::Continue { run, message, extra_secs } => { coder::continue_run(conn, &run, &message, extra_secs)?; println!("{run} continuing"); }
+        AgentOp::Steer { run, message } => { println!("queued instruction {}", coder::steer(conn, &run, &message)?); }
+        AgentOp::Review { run, decision, reason } => {
+            coder::review_result(conn, &run, decision == "accept", &reason)?;
+            println!("{run}: {decision} recorded (no apply, push or deploy)");
+        }
+        AgentOp::Diff { run } => {
+            let (path, sha): (Option<String>, Option<String>) = conn.query_row("SELECT diff_path, diff_sha256 FROM agent_runs WHERE id = ?1", [&run], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let path = path.ok_or_else(|| anyhow::anyhow!("no verification diff yet; use watch for live edits"))?;
+            let bytes = std::fs::read(&path)?;
+            if Some(orbd::util::sha256_hex(&bytes)) != sha { bail!("diff hash mismatch"); }
+            use std::io::Write;
+            std::io::stdout().write_all(&bytes)?;
+        }
         AgentOp::Receipt { run } => {
             let r = coder::load(conn, &run)?;
             let p = r.receipt_path.ok_or_else(|| anyhow::anyhow!("run {run} has no receipt (state {})", r.state))?;

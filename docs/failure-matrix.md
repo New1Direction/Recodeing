@@ -210,13 +210,23 @@ test of their own.
 | Scenario | Outcome |
 |---|---|
 | Self-acceptance requests a four-CPU `large` container on a two-CPU GitHub runner | Docker rejects creation before agent startup or model spending (run `38641478805`). The self gate uses `medium` (two CPUs, 2 GiB); the existing self-acceptance workflow is the end-to-end regression check |
-| Rust installed by setup is absent from non-login command PATH | Self run `38643147688` consumed its 15 turns diagnosing `cargo: command not found`; it passed unit tests only after sourcing Cargo's environment and never reached independent verification. ImOrb setup now snapshots Rust tool links in `/usr/local/bin`. The self gate runs the exact unit command in a new non-login shell before any model call; retry spending is capped at $0.31 after $0.187825 already accounted |
-| `runner.temp` referenced in job-level `env` | GitHub rejects the workflow before creating jobs. Initialize paths in a step using `RUNNER_TEMP` and `GITHUB_ENV` instead. Regression check: `actionlint -shellcheck='' .github/workflows/*.yml` fails on the original and passes after the correction; paid execution remains untested pending credential confirmation |
+| Rust installed by setup is absent from non-login command PATH | Self run `38643147688` consumed its 15 turns diagnosing `cargo: command not found`; it passed unit tests only after sourcing Cargo's environment and never reached independent verification. Setup now snapshots Rust tool links in `/usr/local/bin`. Retry `38645205767` passed with a $0.31 cap; total historical self spend $0.329257. New runs have fresh bounded budgets, not the historical retry override |
+| `runner.temp` referenced in job-level `env` | GitHub rejects the workflow before creating jobs. Initialize paths in a step using `RUNNER_TEMP` and `GITHUB_ENV` instead. Regression check: `actionlint -shellcheck='' .github/workflows/*.yml` fails on the original and passes after the correction; subsequent fixture and self acceptance ran successfully on GitHub |
 | Anthropic compatibility response has token counts but no `usage.cost` | Account from explicit input/output prices; never interpret missing USD as free. `anthropic_compat_uses_host_key_and_accounts_token_cost` uses asymmetric prices and checks the journal total |
 | Anthropic selected with both providers' credentials stored | Only the Anthropic host credential is sent; the same test checks the upstream Authorization header |
-| Anthropic prices absent or next request cannot fit the spend ceiling | No request reaches the scripted provider; same test. Live Anthropic authentication, inference, and recovery remain unverified until the paid gate runs |
+| Anthropic prices absent or next request cannot fit the spend ceiling | No request reaches the scripted provider; same test. Live authentication, inference, and supervisor recovery passed in fixture run `38640926651` and self retry `38645205767`; real provider billing remains unverified |
 | Anthropic free preflight returns an HTTP error or an unexpected model | Fail without generation and retain the raw API response in the credential-scanned evidence. A simulated HTTP 401 regression check lost the response before the fix and preserved it afterward; success and model-mismatch controls were also checked |
 | Anthropic personal/service-account key is not workspace-scoped | Real preflight returned HTTP 400 requiring `anthropic-workspace-id`. `ANTHROPIC_WORKSPACE_ID` now supplies the header in preflight and inference; existing provider tests check the selected workspace and absence on OpenRouter requests |
+
+## Trusted cutover workflow
+
+| Scenario | Outcome |
+|---|---|
+| A human steers while multiple tool calls are outstanding | Queue durably; deliver once, in order, only after all tool results and in-flight model responses are journaled. `operator_steering_waits_for_all_tools_and_review_binds_evidence` covers partial results, pause/resume, repeated reads and unchanged budget; real-model steering is not yet exercised |
+| Human accepts a failed run or a changed receipt, diff or proof manifest | Refused. The same regression test covers each boundary, including an empty rewritten manifest; rejection remains recordable and neither decision creates an external effect |
+| Campaign setup fails before creating an agent run | Retain `SetupFailedOrEvidenceMissing`, unknown usage, pending human review; never invent a completed task. Campaign jobs have not yet run |
+| A paid Actions job is rerun, the source commit lacks green CI, or a budget exceeds its bound | Refuse before inference. A fresh campaign dispatch requires a new spending decision; ten jobs at $0.50 maximum each, no automatic reruns. Workflow integration awaits GitHub CI |
+| Amp repairs a candidate task or evidence is incomplete | The attempt cannot count toward independent cutover; retain failure, spending and interventions. Human review and provenance audit are separate from automated completion |
 
 ## Known gaps (not covered)
 

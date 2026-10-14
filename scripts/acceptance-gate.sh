@@ -15,13 +15,28 @@
 #   MAX_USD=0.50, MAX_TURNS=15, MAX_TOOL_CALLS=30, DEADLINE_SECS=900.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-MODE="${MODE:?MODE=preflight|fixture|self}"
+MODE="${MODE:?MODE=preflight|fixture|self|campaign}"
+if [ "$MODE" = campaign ]; then
+  MODE=$(python3 scripts/acceptance/dogfood.py mode "${DOGFOOD_TASK:?campaign task required}")
+else
+  unset DOGFOOD_TASK
+fi
 MODEL="${MODEL:-claude-haiku-4-5-20251001}"
 [ "$MODEL" = claude-haiku-4-5-20251001 ] || { echo "gate prices are pinned to Claude Haiku 4.5"; exit 2; }
 # Standard uncached pricing, verified against Anthropic's pricing documentation.
 # The compatibility API has no prompt caching; reported tokens determine cost.
 export ORBD_MODEL_PROVIDER=anthropic ORBD_PRICE_IN_PER_MTOK=1 ORBD_PRICE_OUT_PER_MTOK=5
 MAX_USD="${MAX_USD:-0.50}"; MAX_TURNS="${MAX_TURNS:-15}"; MAX_TOOL_CALLS="${MAX_TOOL_CALLS:-30}"; DEADLINE_SECS="${DEADLINE_SECS:-900}"
+python3 - "$MAX_USD" "$MAX_TURNS" "$MAX_TOOL_CALLS" "$DEADLINE_SECS" <<'PY'
+from decimal import Decimal
+import sys
+usd = Decimal(sys.argv[1])
+if not usd.is_finite() or not 0 < usd <= Decimal('0.50'):
+    sys.exit('budget must be finite and at most $0.50')
+for value, ceiling in zip(sys.argv[2:], (15, 30, 900)):
+    if not 0 < int(value) <= ceiling:
+        sys.exit('turn/tool/deadline limit exceeds the bounded gate')
+PY
 OUT="${OUT:-$PWD/acceptance-evidence}"
 export ORBD_HOME="${ORBD_HOME:-$(mktemp -d)/orbd}"
 mkdir -p "$ORBD_HOME" "$OUT"
@@ -67,6 +82,7 @@ WORK="$(mktemp -d)"
 if [ "$MODE" = fixture ]; then
   # A disposable repository: the fixture, as a fresh git repo with one commit.
   cp -r scripts/acceptance/fixture "$WORK/src"
+  if [ -n "${DOGFOOD_TASK:-}" ]; then python3 scripts/acceptance/dogfood.py prepare "$DOGFOOD_TASK" "$WORK" "$OUT"; fi
   git -C "$WORK/src" init -q -b main
   git -C "$WORK/src" add -A
   git -C "$WORK/src" -c user.email=gate@imorb -c user.name=gate commit -qm "fixture: clamp with a bug"
@@ -94,11 +110,16 @@ TOML
   GOAL="The clamp tests in test/clamp.test.ts fail. Find the bug in src/math.ts and fix it so that \`bun test\` passes. Do not modify existing tests."
 else
   # ImOrb itself, from the exact commit under test.
+  if [ -n "${DOGFOOD_TASK:-}" ]; then python3 scripts/acceptance/dogfood.py prepare "$DOGFOOD_TASK" "$WORK" "$OUT"; fi
   git clone -q --bare "$PWD" "$WORK/origin.git"
   sed "s#^url = .*#url = \"file://$WORK/origin.git\"#" projects/imorb.toml > "$WORK/project.toml"
   # Private-repository GitHub runners have two CPUs; large requires four.
   PROJECT=imorb; SIZE=medium; CONTRACT=scripts/acceptance/self-contract.json; TOOL_TIMEOUT=300
   GOAL="\`orbd host project resolve\` (src/projects.rs, fn resolve) accepts a project id, owner/name, or an https URL, but not an SSH clone URL. Make it also resolve SSH URLs of the form git@github.com:owner/name.git (with or without .git) to the same project, and keep refusing anything that is not registered. Add a unit test in src/projects.rs. Verify with \`cargo test --lib --offline --locked\` (there is no Docker in this sandbox; do not run the end-to-end tests)."
+fi
+if [ -n "${DOGFOOD_TASK:-}" ]; then
+  GOAL=$(cat "$WORK/goal.txt")
+  CONTRACT="$WORK/contract.json"
 fi
 "$B" host project add --file "$WORK/project.toml"
 log "creating orb (provisioning: setup + snapshot)"
@@ -113,7 +134,7 @@ fi
 AGENTD=$!
 trap 'kill $AGENTD 2>/dev/null || true' EXIT
 sleep 1
-RUN=$("$B" host agent start gate --project "$PROJECT" --model "$MODEL" --proof "$CONTRACT" --goal "$GOAL" \
+RUN=$("$B" host agent start gate --project "$PROJECT" --engine orbd --model "$MODEL" --proof "$CONTRACT" --goal "$GOAL" \
   --max-usd "$MAX_USD" --max-turns "$MAX_TURNS" --max-tool-calls "$MAX_TOOL_CALLS" --deadline-secs "$DEADLINE_SECS" \
   --tool-timeout-secs "$TOOL_TIMEOUT" --max-verifications 2)
 log "run $RUN started ($MODEL, \$$MAX_USD, $MAX_TURNS turns, $MAX_TOOL_CALLS tool calls, ${DEADLINE_SECS}s)"

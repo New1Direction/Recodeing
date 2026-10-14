@@ -8,13 +8,19 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "preflight (free key/model check), fixture (paid: fix a bug in a disposable repo), self (paid: change ImOrb itself)"
+        description: "preflight (free), fixture/self or one campaign task ($0.50; $5 cohort maximum)"
         type: choice
-        options: [preflight, fixture, self]
+        options: [preflight, fixture, self, campaign]
         default: preflight
+      campaign_task:
+        description: "Campaign task: start with 1 (fixture), then 7 (ImOrb); audit before continuing"
+        type: choice
+        options: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']
+        default: '1'
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: acceptance-gate
@@ -26,23 +32,40 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        task: ${{ fromJSON(inputs.mode == 'campaign' && format('[{0}]', inputs.campaign_task) || '[0]') }}
     env:
       MODEL: claude-haiku-4-5-20251001
       ANTHROPIC_WORKSPACE_ID: wrkspc_016DuEp5xd2ZKnjoZpu1XMvA
-      # The first self run spent $0.187825; keep its retry under $0.50 total.
-      MAX_USD: ${{ inputs.mode == 'self' && '0.31' || '0.50' }}
+      # New runs have new budgets. Historical acceptance costs live in docs/independence.md.
+      MAX_USD: "0.50"
+      DOGFOOD_TASK: ${{ matrix.task }}
       MAX_TURNS: "15"
       MAX_TOOL_CALLS: "30"
       DEADLINE_SECS: "900"
     steps:
+      - name: refuse paid job reruns
+        if: inputs.mode != 'preflight' && github.run_attempt != 1
+        run: echo 'No automatic budget reset. Review the ledger before authorizing a new dispatch.'; exit 1
       - name: initialize evidence paths
         run: |
           echo "ORBD_HOME=$RUNNER_TEMP/orbd" >> "$GITHUB_ENV"
           echo "OUT=$RUNNER_TEMP/evidence" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - name: require green source CI before inference
+        if: inputs.mode != 'preflight'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --json status,conclusion \
+            | jq -e 'any(.[]; .status == "completed" and .conclusion == "success")'
       - uses: dtolnay/rust-toolchain@stable
       - uses: oven-sh/setup-bun@v2
         with:
@@ -52,8 +75,11 @@ jobs:
         env:
           MODE: ${{ inputs.mode }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      - name: record campaign outcome, including setup failures
+        if: always() && inputs.mode == 'campaign' && env.OUT != ''
+        run: python3 scripts/acceptance/dogfood.py record "$DOGFOOD_TASK" "$OUT"
       - name: scan evidence for the credential
-        if: always()
+        if: always() && env.OUT != ''
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
@@ -70,9 +96,10 @@ jobs:
           if [ "$leaks" = 1 ]; then echo "CREDENTIAL FOUND OUTSIDE THE HOST CREDENTIAL STORE (files listed above)"; rm -rf "$OUT"; exit 1; fi
           echo "credential scan clean: not in evidence, ImOrb home (outside credentials.env) or the orb"
       - name: upload evidence
-        if: always()
+        if: always() && env.OUT != ''
         uses: actions/upload-artifact@v4
         with:
-          name: acceptance-evidence-${{ inputs.mode }}
+          name: acceptance-evidence-${{ inputs.mode }}${{ matrix.task != 0 && format('-{0}', matrix.task) || '' }}
           path: ${{ runner.temp }}/evidence
+          retention-days: 90
           if-no-files-found: warn

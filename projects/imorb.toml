@@ -8,12 +8,12 @@ default_branch = "main"
 
 [[tests]]
 name = "unit"
-command = "cargo test --lib --offline --locked"
+command = "cargo test --lib --offline --locked && (cd agent && bun test) && (cd worker && bun test)"
 timeout_secs = 1200
 
 [verification]
 test = "unit"
-protect = ["tests/", "migrations/"]
+protect = ["tests/", "migrations/", "scripts/acceptance/"]
 
 [restrictions]
 network = "restricted"
