@@ -1,0 +1,17 @@
+{
+  "criteria": [
+    {
+      "id": "clamp-fixed",
+      "description": "the clamp tests pass with the change and fail on the original code",
+      "command": "bun test test/clamp.test.ts",
+      "expect": "pass",
+      "negative_control": true
+    },
+    {
+      "id": "no-regressions",
+      "description": "the whole suite passes with the change",
+      "command": "bun test",
+      "expect": "pass"
+    }
+  ]
+}

@@ -1884,7 +1884,10 @@ pub(crate) fn independent_check(h: &Host, rec: &OrbRec, run: &Run, seq: i64, dif
     let uid = unsafe { libc::getuid() };
     let gid = unsafe { libc::getgid() };
     let user = format!("{uid}:{gid}");
-    let mut args = vec!["create", "--name", &name, "--label", "orbd.verify=1", "--user", &user, "--cpus", "1", "--memory", "1g", "--pids-limit", "512"];
+    // The verifier gets the same resources as the orb it checks: a project
+    // whose tests need a 2-4 GB build must not fail verification for lack of memory.
+    let sz = crate::host::size(&rec.size).unwrap_or(crate::host::SIZES[0]);
+    let mut args = vec!["create", "--name", &name, "--label", "orbd.verify=1", "--user", &user, "--cpus", sz.cpus, "--memory", sz.memory, "--pids-limit", sz.pids];
     if have_source {
         args.extend(["--network", "none"]);
     }
