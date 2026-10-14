@@ -127,6 +127,10 @@ orbd host agent watch <run> --follow
 
 ## Limits
 
+> **Security limitation (blocking for untrusted prompts or repositories):** the engine runs
+> unsandboxed, as the same Unix user as agentd. See
+> [security-limitations.md §1](security-limitations.md).
+
 - The engine is a trusted host process. It is not sandboxed by the OS; containment comes from
   disabled built-ins, the gateway's tool policy and the broker.
 - Running it under a separate OS user or a seccomp/bwrap profile would add defence in depth and

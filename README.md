@@ -1,5 +1,8 @@
 # orbd: Spike 001, The Immortal Orb (+ Spike 002, your own orb platform and coding agent)
 
+> **Status:** see [docs/roadmap.md](docs/roadmap.md) (delivered spikes, unverified live tests,
+> next: Pilot) and [docs/security-limitations.md](docs/security-limitations.md).
+>
 > **Threads:** `orbd thread search|show|context|why` and the agent tools `search_threads`,
 > `read_thread`, `find_related_changes`, `get_decision_history` make past work searchable
 > (FTS5, secrets redacted) and answer "why does this exist?" with cited evidence.

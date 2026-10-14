@@ -116,6 +116,10 @@ Every lifecycle command takes a per-orb `flock`, so concurrent CLI and portal wa
 
 ## Security model and limits (read this)
 
+The current, explicit list, with observed evidence, is in
+[security-limitations.md](security-limitations.md): the unsandboxed Claude Code engine, host
+services reachable from orbs, and raw-socket capability inside orbs.
+
 - **Isolation is a container, not a VM.** Orbs get their own PID, mount and network
   namespaces, cgroup limits, and a non-root user with passwordless sudo inside. Like Amp
   orbs, they should be treated as trusted-code sandboxes. A container escape is a host

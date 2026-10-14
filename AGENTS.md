@@ -22,6 +22,12 @@ merge; agents propose them with `propose_improvement`, never by editing this fil
   key held by the host (credential store), never inside an orb.
 - Do not mask a failing command behind a pipe in tests (`set -o pipefail`).
 - Long-lived test daemons must die with their home (`util::exit_when_home_gone`).
+- Allocate per-run sequence numbers inside the INSERT (`INSERT … SELECT max(seq)+1 …`),
+  never read-then-write: the CLI, agentd and the gateway write the same run concurrently.
+  Regression test: `coder::tests::concurrent_event_writers_never_collide`.
+- Apply isolation (network restriction, egress grants, tokens) before work becomes visible
+  to a supervisor. Make it visible in the same transaction that records the isolation
+  events. Regression check: the ordering assertion in Test 3.
 
 ## Conventions
 
