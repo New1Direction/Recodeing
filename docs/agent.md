@@ -56,6 +56,9 @@ orbd host agent receipt <run>              # evidence receipt (JSON)
 [OpenAI-compatible API](https://platform.claude.com/docs/en/cli-sdks-libraries/libraries/openai-sdk)
 at `https://api.anthropic.com/v1`. It reads only `ANTHROPIC_API_KEY` from the host environment
 or host credential store. OpenRouter remains the default provider for existing users.
+For a key not scoped to one workspace, set `ANTHROPIC_WORKSPACE_ID` to the intended
+workspace ID. Free preflight and the Anthropic gateway both send `anthropic-workspace-id`;
+OpenRouter requests never receive this header. Omit it for a workspace-scoped key.
 This evaluation API supports function tools but not prompt caching; it is not a claim of
 production readiness for all Anthropic features. Claude Code and subscription OAuth are not
 used by this acceptance path.

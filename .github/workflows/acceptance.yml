@@ -28,6 +28,7 @@ jobs:
     timeout-minutes: 60
     env:
       MODEL: claude-haiku-4-5-20251001
+      ANTHROPIC_WORKSPACE_ID: wrkspc_016DuEp5xd2ZKnjoZpu1XMvA
       MAX_USD: "0.50"
       MAX_TURNS: "15"
       MAX_TOOL_CALLS: "30"

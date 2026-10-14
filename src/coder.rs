@@ -653,6 +653,13 @@ pub mod gateway {
             .header("HTTP-Referer", "https://github.com/orbd");
         if let Some(k) = key {
             req = req.header("Authorization", format!("Bearer {k}"));
+            if credential == "ANTHROPIC_API_KEY" {
+                if let Ok(workspace) = std::env::var("ANTHROPIC_WORKSPACE_ID") {
+                    if !workspace.is_empty() {
+                        req = req.header("anthropic-workspace-id", workspace);
+                    }
+                }
+            }
         }
         let mut resp = req.send_json(body).map_err(|e| anyhow!("model request failed: {e}"))?;
         let status = resp.status().as_u16();

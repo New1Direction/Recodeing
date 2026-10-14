@@ -30,14 +30,18 @@ log() { printf '[gate %s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 # ---------------------------------------------------------------- preflight
 preflight() {
   [ -n "${ANTHROPIC_API_KEY:-}" ] || { echo "ANTHROPIC_API_KEY is not set (add it as a repository secret)"; exit 1; }
+  local -a workspace_headers=()
+  if [ -n "${ANTHROPIC_WORKSPACE_ID:-}" ]; then
+    workspace_headers=(-H "anthropic-workspace-id: $ANTHROPIC_WORKSPACE_ID")
+  fi
   # Neither endpoint generates tokens. The key is read from stdin, never argv.
   printf 'x-api-key: %s\n' "$ANTHROPIC_API_KEY" \
-    | curl -sS --fail-with-body --max-time 30 -H @- -H 'anthropic-version: 2023-06-01' "https://api.anthropic.com/v1/models/$MODEL" \
+    | curl -sS --fail-with-body --max-time 30 -H @- "${workspace_headers[@]}" -H 'anthropic-version: 2023-06-01' "https://api.anthropic.com/v1/models/$MODEL" \
       -o "$OUT/preflight-model-response.json"
   jq -e --arg m "$MODEL" 'select(.id == $m) | {model: .id, key_accepted: true, input_usd_per_mtok: 1, output_usd_per_mtok: 5}' "$OUT/preflight-model-response.json" \
     | tee "$OUT/preflight-model.json"
   printf 'x-api-key: %s\n' "$ANTHROPIC_API_KEY" \
-    | curl -sS --fail-with-body --max-time 30 -H @- -H 'anthropic-version: 2023-06-01' -H 'content-type: application/json' \
+    | curl -sS --fail-with-body --max-time 30 -H @- "${workspace_headers[@]}" -H 'anthropic-version: 2023-06-01' -H 'content-type: application/json' \
       https://api.anthropic.com/v1/messages/count_tokens \
       --data "$(jq -nc --arg m "$MODEL" '{model: $m, messages: [{role: "user", content: "Tool compatibility check"}], tools: [{name: "acceptance_probe", description: "No execution", input_schema: {type: "object", properties: {}}}]}')" \
       -o "$OUT/preflight-tools-response.json"
