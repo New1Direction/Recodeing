@@ -13,6 +13,14 @@ fi
 # shellcheck disable=SC1091
 source "$HOME/.cargo/env"
 
+# ImOrb commands and independent verification use non-login shells. Setup's
+# PATH export does not survive into them; snapshot durable tool entry points.
+if [ -n "${ORB_ID:-}" ]; then
+  for tool in cargo rustc rustdoc rustup; do
+    sudo ln -sfn "$HOME/.cargo/bin/$tool" "/usr/local/bin/$tool"
+  done
+fi
+
 # A C toolchain: the Rust linker and the bundled SQLite need it.
 if ! command -v cc >/dev/null 2>&1; then
   step "installing a C toolchain"

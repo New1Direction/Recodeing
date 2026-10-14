@@ -104,6 +104,11 @@ fi
 log "creating orb (provisioning: setup + snapshot)"
 "$B" host create gate --project "$PROJECT" --size "$SIZE"
 
+if [ "$MODE" = self ]; then
+  # Fail without spending if setup left Rust unavailable to non-login shells.
+  "$B" host exec gate -- bash -c 'cargo test --lib --offline --locked' > "$OUT/pre-agent-tests.log" 2>&1
+fi
+
 "$B" host agentd > "$OUT/agentd-1.log" 2>&1 &
 AGENTD=$!
 trap 'kill $AGENTD 2>/dev/null || true' EXIT

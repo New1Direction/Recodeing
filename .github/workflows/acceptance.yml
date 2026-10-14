@@ -29,7 +29,8 @@ jobs:
     env:
       MODEL: claude-haiku-4-5-20251001
       ANTHROPIC_WORKSPACE_ID: wrkspc_016DuEp5xd2ZKnjoZpu1XMvA
-      MAX_USD: "0.50"
+      # The first self run spent $0.187825; keep its retry under $0.50 total.
+      MAX_USD: ${{ inputs.mode == 'self' && '0.31' || '0.50' }}
       MAX_TURNS: "15"
       MAX_TOOL_CALLS: "30"
       DEADLINE_SECS: "900"
