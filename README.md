@@ -16,6 +16,12 @@
 > exactly-once orb execution). `--handoff-from` moves work between engines. See
 > **[docs/engines.md](docs/engines.md)**.
 >
+> **Shared knowledge:** every orb gets the project contract and its own branch. The contract is
+> `AGENTS.md`, `CLAUDE.md`, `.agents/`, `scripts/` and `docs/`, and its digest is recorded.
+> Only one agent may work in a tree at a time. Failed runs become structured investigations.
+> Proposed regression tests must fail on the broken change and pass on the fix. Changes reach
+> shared instructions only through human review. See **[docs/knowledge.md](docs/knowledge.md)**.
+>
 > **Remote runners:** `orbd-runner` (`runner/`) connects machines you own, starting with an
 > M4 Mac, to the control host (`orbd host runnerd`). It uses signed Ed25519 identities and runs
 > durable, fenced jobs for allowlisted Swift, Xcode and bun builds and tests. Orb agents
@@ -218,7 +224,8 @@ the worker publish a faulty receipt.
 ## Tests
 
 ```bash
-cargo test          # 19 unit + 21 end-to-end tests (+1 ignored live-model test); needs Docker
+cargo test          # 36 unit + 33 end-to-end tests (+5 ignored live/remote tests); needs Docker
+scripts/check.sh    # fast: build, unit and TypeScript tests (--full for everything)
 ```
 
 The end-to-end tests use the real binary, real Docker (`oven/bun:1-alpine`, pinned by digest
@@ -237,7 +244,7 @@ three consecutive green runs. After Spike 002 the full suite runs in about 91 s 
 | `tests/crash.rs` | 4 | all supervisor crash points, deterministic inbox revoke, Docker create crashes, hook and activation crashes |
 | `tests/faults.rs` | 4 | worker crash, corrupt receipts, deadlines without a supervisor, stale tokens |
 | `tests/hooks_services.rs` | 5 | fail-closed setup and resume, bounded hooks, service restart, health, single instance, boot-id wake |
-| `tests/agent.rs` | 5 (+1 ignored) | coding-agent acceptance with supervisor kills, exactly-once effects with approvals, budgets, permissions, fail-closed ambiguity, cancel/deadline, orb from GitHub, TypeScript tool and loop tests |
+| `tests/agent.rs` | 15 (+2 ignored) | coding-agent acceptance with supervisor kills, exactly-once effects with approvals, budgets, permissions, fail-closed ambiguity, cancel/deadline, orb from GitHub, TypeScript tool and loop tests; 002C Tests 1–5 (history, shared knowledge, malleable orbs, crash recovery, Claude Code engine isolation + crash/resume) and failure learning; live OpenRouter and live Claude Code ignored (unverified) |
 | `tests/platform.rs` | 2 | sandboxed create, limits, portal auth and routing, supervisor crash in the sandbox, suspend and stop with portal wake, snapshot restore, snapshot content audit, host crash resume, setup failure, credential audit, key invalidation |
 
 In an Amp orb, `.agents/setup` installs Rust (and Docker if missing) and builds the tests.

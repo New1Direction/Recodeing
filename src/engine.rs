@@ -344,13 +344,16 @@ fn messages(ctx: &Ctx, run_id: &str, headers: &HashMap<String, String>, mut body
     }
     let reserved = prompt_upper + max_out as f64 * p_out;
     let body_s = body.to_string();
-    let seq: i64 = conn.query_row("SELECT coalesce(max(seq), 0) + 1 FROM engine_calls WHERE run_id = ?1", [run_id], |r| r.get(0))?;
+    let seq: i64;
     {
         let tx = conn.unchecked_transaction()?;
         check_lease(&tx, ctx.epoch)?;
-        tx.execute(
-            "INSERT INTO engine_calls (run_id, seq, state, main_turn, request_sha256, reserved_usd, started_at) VALUES (?1, ?2, 'Sent', ?3, ?4, ?5, ?6)",
-            params![run_id, seq, main as i64, sha256_hex(body_s.as_bytes()), reserved, now_ms()],
+        // Claude Code may make calls in parallel: allocate seq inside the INSERT.
+        seq = tx.query_row(
+            "INSERT INTO engine_calls (run_id, seq, state, main_turn, request_sha256, reserved_usd, started_at)
+             SELECT ?1, coalesce(max(seq), 0) + 1, 'Sent', ?2, ?3, ?4, ?5 FROM engine_calls WHERE run_id = ?1 RETURNING seq",
+            params![run_id, main as i64, sha256_hex(body_s.as_bytes()), reserved, now_ms()],
+            |r| r.get(0),
         )?;
         emit(&tx, run_id, &run.root_goal_id, "model_request", json!({
             "engine": "claude-code", "call": seq, "main_turn": main, "turn": if main { Some(assistant_turns(&tx, run_id)?) } else { None },

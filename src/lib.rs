@@ -1,11 +1,13 @@
 pub mod agent;
 pub mod coder;
 pub mod config;
+pub mod contract;
 pub mod crash;
 pub mod db;
 pub mod docker;
 pub mod egress;
 pub mod hooks;
+pub mod learning;
 pub mod host;
 pub mod orb;
 pub mod orbservices;

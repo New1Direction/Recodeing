@@ -36,6 +36,7 @@ pub const HOST_MIGRATIONS: &[(&str, &str)] = &[
     ("0005_threads", include_str!("../migrations/host/0005_threads.sql")),
     ("0006_services", include_str!("../migrations/host/0006_services.sql")),
     ("0007_engines", include_str!("../migrations/host/0007_engines.sql")),
+    ("0008_knowledge", include_str!("../migrations/host/0008_knowledge.sql")),
 ];
 pub const NETWORK: &str = "orbd-net";
 /// No-egress network: the host can reach orbs on it, orbs cannot reach out.
@@ -413,6 +414,10 @@ impl Host {
         }
         if r.step == "Snapshotted" {
             self.start_locked(&r)?;
+            // Its own branch, and a record of the instructions it started with.
+            let c = crate::contract::init_workspace(self, name)?;
+            self.event(name, "contract", &format!("branch={} digest={} problems={}", c["branch"].as_str().unwrap_or(""),
+                c["digest"].as_str().unwrap_or(""), c["problems"].as_array().map_or(0, |p| p.len())));
             self.set(name, "step", &"Started")?;
         }
         self.must(name)

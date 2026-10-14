@@ -1109,6 +1109,10 @@ fn malleable_orb_installs_builds_serves_and_previews_without_contaminating_base(
     let s = env.wait_state(&run, &["Completed", "Failed", "Paused"], 240);
     assert_eq!(s["state"], "Completed", "{s}\n{}", env.diag(&run));
 
+    // Isolation is in place before anything can run: both events precede the first tool.
+    let evs = env.events(&run);
+    let pos = |ty: &str| evs.iter().position(|e| e["type"] == ty).unwrap_or(usize::MAX);
+    assert!(pos("network_restricted") < pos("tool_dispatched") && pos("egress_granted") < pos("tool_dispatched"), "a tool ran before isolation was applied");
     assert_eq!(env.exec(&orb, "test -d node_modules/ms && echo yes || echo no").trim(), "yes", "ms not installed in the orb");
     assert!(!std::path::Path::new("node_modules/ms").exists(), "dependency leaked onto the control host");
 
@@ -1487,4 +1491,281 @@ fn live_claude_code_engine_completes_a_real_task() {
     println!("{}", env.ok(&["agent", "watch", &run]));
     assert_eq!(s["state"], "Completed", "{s}");
     matrix(&format!("LIVE claude-code engine ({model}) completed a real task, verified independently | PASS"));
+}
+
+// ---------------------------------------------------------------------------
+// Spike 002C.4: shared knowledge contract (Test 2) and failure learning.
+
+fn add_contract(w: &Path) {
+    let write = |p: &str, s: &str| {
+        let f = w.join(p);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, s).unwrap();
+    };
+    write("AGENTS.md", "# Agent instructions for mathlib\n\n- Run `scripts/check.sh` before you finish.\n- Every bug fix gets a regression test in test/.\n");
+    write("CLAUDE.md", "All project instructions live in @AGENTS.md (shared by every engine).\n");
+    write(".agents/skills/testing/SKILL.md", "---\nname: testing\ndescription: Write bun:test regression tests for mathlib\n---\n\nPut tests in test/<topic>.test.ts; run scripts/check.sh.\n");
+    write("scripts/check.sh", "#!/bin/sh\nset -e\nexec bun test\n");
+    write(".agents/setup", "#!/bin/sh\nset -e\nmkdir -p \"$HOME/.cache/mathlib\" && echo prepared > \"$HOME/.cache/mathlib/stamp\"\n");
+    write("docs/decisions.md", "# Decisions\n");
+    for x in ["scripts/check.sh", ".agents/setup"] {
+        Command::new("chmod").arg("755").arg(w.join(x)).status().unwrap();
+    }
+}
+
+const REG_TEST: &str = "import { expect, test } from \"bun:test\";\nimport { add } from \"../src/math.ts\";\n\ntest(\"add is commutative (regression)\", () => {\n  expect(add(2, 3)).toBe(add(3, 2));\n});\n";
+const NEW_RULE: &str = "- Name regression tests after the behaviour they pin down.\n";
+
+#[test]
+fn shared_knowledge_is_inherited_isolated_and_updated_only_by_reviewed_merge() {
+    let _g = serial();
+    let (mport, _m) = start_model(Arc::new(|turn, req| {
+        let call = |name: &str, args: Value| json!({ "role": "assistant", "content": null, "tool_calls": [tool_call(turn, 0, name, args)] });
+        match turn {
+            0 => {
+                let first = req["messages"][1]["content"].as_str().unwrap_or("");
+                assert!(first.contains("Project instructions (AGENTS.md") && first.contains("Every bug fix gets a regression test"), "AGENTS.md not delivered: {first}");
+                assert!(first.contains("testing (.agents/skills/testing/SKILL.md)"), "skills index not delivered: {first}");
+                call("edit_file", json!({ "path": "test/regression.test.ts", "old_str": "", "new_str": REG_TEST }))
+            }
+            1 => call("execute_command", json!({ "command": "scripts/check.sh" })),
+            2 => call("propose_improvement", json!({ "kind": "agents_rule", "path": "AGENTS.md", "mode": "append", "text": NEW_RULE,
+                "rationale": "The regression test added in this thread was easier to review with a descriptive name." })),
+            3 => {
+                assert!(last_tool_output(req).contains("\"state\": \"Proposed\""), "{}", last_tool_output(req));
+                json!({ "role": "assistant", "content": "Added a regression test and proposed a naming rule for review." })
+            }
+            _ => json!({ "role": "assistant", "content": "done" }),
+        }
+    }));
+    let mut env = Env::new_with(mport, add_contract);
+    let a = env.create_orb("know-a");
+    let b = env.create_orb("know-b");
+
+    // 1. Identical standardized instructions and setup; separate branches.
+    let contract = |env: &Env, o: &str| -> Value { serde_json::from_str(&env.ok(&["contract", "--orb-name", o])).unwrap() };
+    let (ca, cb) = (contract(&env, &a), contract(&env, &b));
+    assert_eq!(ca["digest"], cb["digest"], "orbs of one commit must start with identical instructions");
+    assert_eq!(ca["problems"], json!([]), "{ca}");
+    assert_eq!(ca["skills"][0]["name"], "testing");
+    assert_eq!(ca["branch"], format!("orb/{a}"));
+    assert_eq!(cb["branch"], format!("orb/{b}"));
+    for o in [&a, &b] {
+        assert_eq!(env.exec(o, "cat $HOME/.cache/mathlib/stamp").trim(), "prepared", "setup did not prepare {o}");
+    }
+    let sb: Value = serde_json::from_str(&env.ok(&["status", &b])).unwrap();
+    assert!(sb["host"]["restored_from"].is_string(), "second orb should reuse the content-addressed snapshot: {sb}");
+
+    // 2. One orb proposes and verifies a regression test; one agent per tree.
+    env.start_agentd(&[]);
+    let run = env.ok(&["agent", "start", &a, "--model", "scripted/acceptance", "--verify", "scripts/check.sh && test -f test/regression.test.ts",
+        "--goal", "Add a regression test for add().", "--max-turns", "8"]).trim().to_string();
+    let second = env.run(&["agent", "start", &a, "--model", "scripted/acceptance", "--verify", "true", "--goal", "concurrent"]);
+    assert!(!second.status.success() && String::from_utf8_lossy(&second.stderr).contains("one agent per working tree"),
+        "a second agent on the same working tree must be refused: {}", String::from_utf8_lossy(&second.stderr));
+    let s = env.wait_state(&run, &["Completed", "Failed", "Paused"], 180);
+    assert_eq!(s["state"], "Completed", "{s}\n{}", env.diag(&run));
+    assert_eq!(env.exec(&b, "test -e test/regression.test.ts && echo yes || echo no").trim(), "no", "orb B's workspace was touched by orb A's run");
+
+    // 3. The agent's rule is only a proposal: nothing changed in the shared files.
+    let props: Value = serde_json::from_str(&env.thread_ok(&["proposals"])).unwrap();
+    let prop = props.as_array().unwrap().iter().find(|p| p["kind"] == "agents_rule").cloned().expect("agent proposal recorded");
+    assert_eq!(prop["state"], "Proposed");
+    assert_eq!(prop["created_by"], format!("agent:{run}"));
+    assert!(!env.exec(&a, "cat AGENTS.md").contains("Name regression tests"), "an unreviewed agent conclusion reached AGENTS.md");
+    let approved: Value = serde_json::from_str(&env.thread_ok(&["proposal-approve", prop["id"].as_str().unwrap(), "--note", "reviewed"])).unwrap();
+    let patch = approved["patch"].as_str().unwrap().to_string();
+
+    // 4. Reviewed merge (a human applies the verified change and the approved patch).
+    let diff_path: String = env.db().query_row("SELECT diff_path FROM agent_runs WHERE id = ?1", [&run], |r| r.get(0)).unwrap();
+    let merge = env.dir.join("merge");
+    assert!(Command::new("git").args(["clone", "-q"]).arg(&env.origin).arg(&merge).status().unwrap().success());
+    git(&merge, &["apply", &diff_path]);
+    git(&merge, &["apply", &patch]);
+    git(&merge, &["add", "-A"]);
+    git(&merge, &["-c", "user.email=reviewer@t", "-c", "user.name=reviewer", "commit", "-qm", "Merge reviewed regression test and AGENTS.md rule"]);
+    git(&merge, &["push", "-q", "origin", "HEAD:main"]);
+
+    // 5. A recreated orb receives the updated knowledge.
+    env.ok(&["destroy", &b]);
+    env.orbs.retain(|o| o != &b);
+    let b2 = env.create_orb("know-b");
+    let cb2 = contract(&env, &b2);
+    assert_ne!(cb2["digest"], cb["digest"], "the merged instructions must change the contract digest");
+    assert!(env.exec(&b2, "cat AGENTS.md").contains("Name regression tests"), "merged rule missing in the new orb");
+    assert!(env.exec(&b2, "scripts/check.sh 2>&1").contains("3 pass"), "merged regression test not present/passing in the new orb");
+    assert_eq!(cb2["branch"], format!("orb/{b2}"));
+    matrix("shared knowledge: two orbs of one commit got identical contract digests + setup (second from snapshot) on separate branches; a second agent on one tree was refused; the agent's AGENTS.md rule stayed a proposal until human approval; after a reviewed merge a recreated orb received the new rule and regression test | PASS");
+    env.kill_agentd();
+    kill_loops(&env);
+}
+
+#[test]
+fn failure_learning_investigates_and_verifies_a_regression_test_before_review() {
+    let _g = serial();
+    let (mport, _m) = start_model(Arc::new(|turn, req| {
+        let call = |name: &str, args: Value| json!({ "role": "assistant", "content": null, "tool_calls": [tool_call(turn, 0, name, args)] });
+        let goal = req["messages"][1]["content"].as_str().unwrap_or("");
+        if goal.starts_with("Fix clamp") {
+            return match turn {
+                0 => call("edit_file", json!({ "path": "src/math.ts", "old_str": "return Math.max(max, Math.min(min, value));", "new_str": "return Math.min(max, Math.max(min, value));" })),
+                _ => json!({ "role": "assistant", "content": "Fixed the argument order." }),
+            };
+        }
+        match turn {
+            0 => call("edit_file", json!({ "path": "src/math.ts", "old_str": "  return a - b;\n}\n", "new_str": format!("  return a - b;\n}}{CLAMP_BUGGY}") })),
+            1 => call("edit_file", json!({ "path": "test/clamp.test.ts", "old_str": "", "new_str": CLAMP_TESTS })),
+            _ => json!({ "role": "assistant", "content": "clamp added." }),
+        }
+    }));
+    let mut env = Env::new(mport);
+    let orb = env.create_orb("learn");
+    env.start_agentd(&[]);
+    let broken = env.ok(&["agent", "start", &orb, "--model", "scripted/acceptance", "--verify", "bun test", "--max-verifications", "1",
+        "--goal", "Add clamp(value, min, max) to src/math.ts with tests.", "--max-turns", "6"]).trim().to_string();
+    let s = env.wait_state(&broken, &["Completed", "Failed", "Paused"], 180);
+    assert_eq!(s["state"], "Failed", "the buggy change must fail verification: {s}");
+    let fixed = env.ok(&["agent", "start", &orb, "--model", "scripted/acceptance", "--verify", "bun test",
+        "--goal", "Fix clamp: tests fail.", "--max-turns", "4"]).trim().to_string();
+    let s = env.wait_state(&fixed, &["Completed", "Failed", "Paused"], 180);
+    assert_eq!(s["state"], "Completed", "{s}\n{}", env.diag(&fixed));
+
+    // 1-5. A structured investigation, linked to the thread and the change.
+    let inv: Value = serde_json::from_str(&env.thread_ok(&["investigate", &broken, "--assumption",
+        "clamp's Math.max/Math.min were swapped; the agent assumed the order without a test for in-range values"])).unwrap();
+    let iid = inv["id"].as_str().unwrap().to_string();
+    let failed = inv["1_what_failed"].as_array().unwrap();
+    assert!(failed.iter().any(|f| f["type"] == "verification" && f["provenance"]["run_id"] == broken.as_str()), "{inv}");
+    let changed = inv["2_introduced_by"]["changed_paths"].to_string();
+    assert!(changed.contains("src/math.ts") && changed.contains("test/clamp.test.ts"), "{inv}");
+    assert!(inv["2_introduced_by"]["final_diff"]["sha256"].is_string());
+    assert!(inv["3_goal"].as_str().unwrap().starts_with("Add clamp"));
+    assert_eq!(inv["4_context_available"]["engine"], "orbd");
+    let hits: Value = serde_json::from_str(&env.thread_ok(&["search", "swapped assumed order"])).unwrap();
+    assert!(hits.as_array().unwrap().iter().any(|h| h["source"] == "investigation" && h["thread_id"] == broken.as_str()), "investigation not searchable: {hits}");
+
+    // 6. Proposals: a real regression test passes trusted verification; a
+    //    test that cannot detect the bug fails it and cannot be approved.
+    let good = env.dir.join("good.ts");
+    std::fs::write(&good, "import { expect, test } from \"bun:test\";\nimport { clamp } from \"../src/math.ts\";\n\ntest(\"clamp keeps in-range values (regression)\", () => {\n  expect(clamp(5, 0, 10)).toBe(5);\n});\n").unwrap();
+    let useless = env.dir.join("useless.ts");
+    std::fs::write(&useless, "import { expect, test } from \"bun:test\";\n\ntest(\"tautology\", () => {\n  expect(1).toBe(1);\n});\n").unwrap();
+    let propose = |path: &str, file: &Path| env.thread_ok(&["propose", "--investigation", &iid, "--kind", "regression_test", "--path", path,
+        "--file", file.to_str().unwrap(), "--rationale", "pin the clamp argument order"]).trim().to_string();
+    let p_good = propose("test/clamp_regression.test.ts", &good);
+    let p_useless = propose("test/tautology_regression.test.ts", &useless);
+    let approve_early = Command::new(env!("CARGO_BIN_EXE_orbd")).args(["thread", "proposal-approve", &p_good]).env("ORBD_HOME", &env.home).output().unwrap();
+    assert!(!approve_early.status.success(), "an unverified regression test must not be approvable");
+
+    let v: Value = serde_json::from_str(&env.thread_ok(&["proposal-verify", &p_good, "--broken-run", &broken, "--fixed-run", &fixed,
+        "--command", "bun test test/clamp_regression.test.ts"])).unwrap();
+    assert_eq!(v["passed"], true, "{v}");
+    assert_ne!(v["broken"]["exit_code"], 0, "the regression test must fail on the broken change: {v}");
+    assert_eq!(v["fixed"]["exit_code"], 0, "the regression test must pass on the fix: {v}");
+    let v2: Value = serde_json::from_str(&env.thread_ok(&["proposal-verify", &p_useless, "--broken-run", &broken, "--fixed-run", &fixed,
+        "--command", "bun test test/tautology_regression.test.ts"])).unwrap();
+    assert_eq!(v2["passed"], false, "a test that passes on the broken change proves nothing: {v2}");
+    let o = Command::new(env!("CARGO_BIN_EXE_orbd")).args(["thread", "proposal-approve", &p_useless]).env("ORBD_HOME", &env.home).output().unwrap();
+    assert!(!o.status.success(), "a proposal that failed verification must not be approvable");
+
+    let approved: Value = serde_json::from_str(&env.thread_ok(&["proposal-approve", &p_good, "--note", "reviewed: pins the bug"])).unwrap();
+    let patch = approved["patch"].as_str().unwrap();
+    let check = env.dir.join("check");
+    assert!(Command::new("git").args(["clone", "-q"]).arg(&env.origin).arg(&check).status().unwrap().success());
+    git(&check, &["apply", "--check", patch]);
+    let shown: Value = serde_json::from_str(&env.thread_ok(&["investigation", &iid])).unwrap();
+    let states: Vec<&str> = shown["6_proposals"].as_array().unwrap().iter().map(|p| p["state"].as_str().unwrap()).collect();
+    assert_eq!(states, vec!["Approved", "VerificationFailed"], "{shown}");
+    assert_eq!(env.exec(&orb, "test -e test/clamp_regression.test.ts && echo yes || echo no").trim(), "no", "approval must not apply anything to a workspace");
+    let out_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/learning-evidence");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    std::fs::write(out_dir.join("investigation.json"), serde_json::to_string_pretty(&shown).unwrap()).unwrap();
+    std::fs::write(out_dir.join("verification.json"), serde_json::to_string_pretty(&v).unwrap()).unwrap();
+    matrix("failure learning: failed run investigated (failure, change, goal, context, stated assumption; linked + searchable); regression test verified to fail on the broken change and pass on the fix in fresh sandboxes; a tautological test failed verification; unverified/failed proposals not approvable; approval only exported a patch | PASS");
+    env.kill_agentd();
+    kill_loops(&env);
+}
+
+/// Test 4 (002C): the supervisor dies during a running task while the orb
+/// itself crashes. Durable history survives, the service is reconciled, the
+/// interrupted command is never silently re-run (it waits for a human), and
+/// the thread stays complete.
+#[test]
+fn crash_during_task_reconciles_services_and_keeps_history_complete() {
+    let _g = serial();
+    const APP: &str = "Bun.serve({ port: Number(process.env.PORT), hostname: \"0.0.0.0\", fetch(req) {\n  return new Response(new URL(req.url).pathname === \"/healthz\" ? \"ok\" : \"dashboard v1\");\n} });\n";
+    let (mport, _m) = start_model(Arc::new(|turn, req| {
+        let call = |name: &str, args: Value| json!({ "role": "assistant", "content": null, "tool_calls": [tool_call(turn, 0, name, args)] });
+        match turn {
+            0 => call("edit_file", json!({ "path": "app.ts", "old_str": "", "new_str": APP })),
+            1 => call("register_service", json!({ "name": "dash", "command": "bun run app.ts", "port": 4320, "health": "/healthz" })),
+            2 => {
+                assert!(last_tool_output(req).contains("\"healthy\": true"), "{}", last_tool_output(req));
+                call("execute_command", json!({ "command": "echo started >> runs.txt; sleep 30; echo finished >> runs.txt" }))
+            }
+            _ => json!({ "role": "assistant", "content": format!("Resumed after the crash; the long command reported: {}", last_tool_output(req)) }),
+        }
+    }));
+    let mut env = Env::new(mport);
+    let orb = env.create_orb("crash");
+    env.start_agentd(&[]);
+    let run = env.ok(&["agent", "start", &orb, "--model", "scripted/acceptance", "--verify", "test -f app.ts",
+        "--goal", "Serve a dashboard, then run the long job.", "--max-turns", "8"]).trim().to_string();
+    env.wait_event(&run, "long command dispatched", 120, |e| e["type"] == "tool_dispatched" && e["data"]["call_id"] == "call_2_0");
+    std::thread::sleep(Duration::from_millis(800));
+
+    // Crash: the supervisor, then the orb's container (hard), mid-command.
+    env.kill_agentd();
+    let st: Value = serde_json::from_str(&env.ok(&["status", &orb])).unwrap();
+    let cid = st["host"]["container_id"].as_str().unwrap().to_string();
+    assert!(Command::new("docker").args(["kill", &cid]).output().unwrap().status.success());
+    let before: Vec<Value> = env.events(&run);
+    env.ok(&["start", &orb]);
+    env.start_agentd(&[]);
+
+    // The interrupted command's outcome is unknowable: the run pauses for a human.
+    let s = env.wait_state(&run, &["Paused", "Completed", "Failed"], 120);
+    assert_eq!(s["state"], "Paused", "{s}\n{}", env.diag(&run));
+    assert!(s["reason"].as_str().unwrap_or("").contains("call_2_0") && s["reason"].as_str().unwrap_or("").contains("outcome unknown"), "{s}");
+    assert_eq!(env.exec(&orb, "cat runs.txt").trim(), "started", "the interrupted command must not be re-run automatically");
+
+    // Service state was reconciled on start.
+    let svc: Value = serde_json::from_str(&env.ok(&["service", "list", "--orb-name", &orb])).unwrap();
+    assert!(svc.to_string().contains("\"dash\""), "{svc}");
+    let until = Instant::now() + Duration::from_secs(30);
+    while env.exec(&orb, "curl -s localhost:4320/ || true").trim() != "dashboard v1" {
+        assert!(Instant::now() < until, "service not reconciled after the crash: {svc}");
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    // A human resolves it; the run finishes and is verified.
+    env.ok(&["agent", "resume", &run, "--resolve", "call_2_0=fail"]);
+    let s = env.wait_state(&run, &["Completed", "Failed", "Paused"], 120);
+    assert_eq!(s["state"], "Completed", "{s}\n{}", env.diag(&run));
+    assert_eq!(env.exec(&orb, "cat runs.txt").trim(), "started", "resolution must not execute the command");
+
+    // History: nothing lost or duplicated, and the thread mirrors the journal.
+    let events = env.events(&run);
+    assert!(events.len() > before.len());
+    for (i, e) in events.iter().enumerate() {
+        assert_eq!(e["seq"].as_i64().unwrap(), i as i64 + 1, "event sequence has a gap or duplicate");
+    }
+    for (a, b) in before.iter().zip(&events) {
+        assert_eq!(a, b, "events written before the crash changed");
+    }
+    let dispatched = events.iter().filter(|e| e["type"] == "tool_dispatched" && e["data"]["call_id"] == "call_2_0").count();
+    assert_eq!(dispatched, 1, "the interrupted command was dispatched again");
+    for ty in ["supervisor_attached", "tool_ambiguous", "operator_resolved", "run_completed"] {
+        assert!(events.iter().any(|e| e["type"] == ty), "missing {ty}");
+    }
+    let shown: Value = serde_json::from_str(&env.thread_ok(&["show", &run])).unwrap();
+    assert_eq!(shown["timeline"].as_array().unwrap().len(), events.len(), "thread timeline incomplete");
+    let ctx: Value = serde_json::from_str(&env.thread_ok(&["context", &run])).unwrap();
+    assert_eq!(ctx["status"], "Completed");
+    assert!(ctx["outstanding_failures"].to_string().contains("tool_ambiguous"), "{ctx}");
+    let hits: Value = serde_json::from_str(&env.thread_ok(&["search", "operator resolved"])).unwrap();
+    assert!(hits.as_array().unwrap().iter().any(|h| h["thread_id"] == run.as_str()), "{hits}");
+    matrix("crash during task: agentd SIGKILLed + orb container killed mid-command; service dash reconciled on start; interrupted command paused (not replayed), resolved by a human, run verified; events contiguous and unchanged, thread timeline complete | PASS");
+    env.kill_agentd();
+    kill_loops(&env);
 }

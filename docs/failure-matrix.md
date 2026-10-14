@@ -178,6 +178,18 @@ test of their own.
 | No prices configured for engine calls | Gateway fails the run rather than spend without a ceiling (code path) |
 | Real Claude Code against the real Anthropic API | **Unverified**: no API key available (ignored Test 6) |
 
+## Shared knowledge and failure learning (`tests/agent.rs`, `learning` unit tests)
+
+| Scenario | Outcome |
+|---|---|
+| Second agent run started on an orb whose tree has an active run | Refused ("one agent per working tree") |
+| Agent proposes an AGENTS.md rule | Recorded as Proposed; AGENTS.md untouched; needs human approval, which only exports a patch |
+| Regression test that passes on the broken change | VerificationFailed; cannot be approved |
+| Regression test approved before verification | Refused |
+| agentd SIGKILLed + orb container killed mid-command | Command not replayed; run Paused (outcome unknown); human resolves; service reconciled on start; events contiguous and unchanged; thread complete |
+| A restricted run's first tool call arrives before isolation is applied | Bug found in the full suite: the run was visible as Running before the network restriction and egress grant. Now applied before the run row is committed; events recorded in the same transaction; restored if creation fails |
+| CLI and agentd append events for one run at the same moment | Bug found (since Spike 002): both picked the same seq, `UNIQUE constraint failed`. Seq is now allocated inside the INSERT for events, messages, engine calls and runner job events. The unit regression test fails on the old code |
+
 ## Known gaps (not covered)
 
 - Docker daemon restart while a task runs. Expected to follow the worker-crash path (container

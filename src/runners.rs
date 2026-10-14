@@ -124,10 +124,11 @@ pub fn revoke(h: &Host, runner: &str) -> Result<usize> {
 // Jobs
 
 pub fn event(conn: &Connection, job: &str, ty: &str, fence: Option<i64>, runner: Option<&str>, data: Value) -> Result<()> {
-    let seq: i64 = conn.query_row("SELECT coalesce(max(seq), 0) + 1 FROM runner_job_events WHERE job_id = ?1", [job], |r| r.get(0))?;
+    // Sequence allocated inside the INSERT: safe against concurrent writers.
     conn.execute(
-        "INSERT INTO runner_job_events (job_id, seq, at, fence_token, runner_id, type, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![job, seq, now_ms(), fence, runner, ty, data.to_string()],
+        "INSERT INTO runner_job_events (job_id, seq, at, fence_token, runner_id, type, data)
+         SELECT ?1, coalesce(max(seq), 0) + 1, ?2, ?3, ?4, ?5, ?6 FROM runner_job_events WHERE job_id = ?1",
+        params![job, now_ms(), fence, runner, ty, data.to_string()],
     )?;
     Ok(())
 }
@@ -572,11 +573,13 @@ impl Server {
         let tx = conn.unchecked_transaction()?;
         for (i, e) in v["events"].as_array().cloned().unwrap_or_default().iter().take(5000).enumerate() {
             let line = e["line"].as_str().unwrap_or("");
-            let seq: i64 = tx.query_row("SELECT coalesce(max(seq), 0) + 1 FROM runner_job_events WHERE job_id = ?1", [job], |r| r.get(0))?;
+            // seq is allocated inside the INSERT (never collides); the only
+            // conflict left is a re-sent line (same fence + line_seq): skipped.
             tx.execute(
-                "INSERT INTO runner_job_events (job_id, seq, at, fence_token, runner_id, type, line_seq, data) VALUES (?1, ?2, ?3, ?4, ?5, 'log', ?6, ?7)
+                "INSERT INTO runner_job_events (job_id, seq, at, fence_token, runner_id, type, line_seq, data)
+                 SELECT ?1, coalesce(max(seq), 0) + 1, ?2, ?3, ?4, 'log', ?5, ?6 FROM runner_job_events WHERE job_id = ?1
                  ON CONFLICT DO NOTHING",
-                params![job, seq, now_ms(), fence, c.id, from + i as i64, json!({ "line": &line[..line.len().min(2000)] }).to_string()],
+                params![job, now_ms(), fence, c.id, from + i as i64, json!({ "line": &line[..line.len().min(2000)] }).to_string()],
             )?;
         }
         tx.commit()?;

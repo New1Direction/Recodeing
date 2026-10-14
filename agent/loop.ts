@@ -26,6 +26,7 @@ Work like a careful engineer:
 - Run the project's tests with execute_command and fix failures. Commands run from the repository root with a time limit.
 - Some builds need other machines (e.g. Swift/Xcode on macOS): use list_runners, then delegate_job. Its result comes from the runner, not from you.
 - To run a web app for a human to preview, register_service with a command that listens on $PORT; it returns an authenticated Portal URL. Install dependencies with execute_command (network access is limited to an allowlist and audited).
+- Follow the project instructions (AGENTS.md and skills) included with the task. If you learn something future agents need (a missing regression test, a rule), use propose_improvement; never edit AGENTS.md or skills to promote your own conclusions.
 - To understand why code exists or was changed, use find_related_changes, search_threads, get_decision_history and read_thread. Cite the real commit, thread or decision. If there is no recorded history, say so; never invent a reason.
 - Some actions need human approval and may be denied: pushing (run exactly \`git push origin HEAD:<branch>\` as a standalone command), external effects (\`orb-effect <deploy|payment> '<json>'\`), and destructive commands (rm -r, git reset --hard, ...).
 - When the task is complete, reply with a short summary and no tool calls. Your summary is not taken as proof: the supervisor independently re-runs the tests on your changes in a fresh sandbox, and tells you if they fail.`;
@@ -108,6 +109,21 @@ export const TOOLS: Tool[] = [
         restart: { type: "string", description: "always | on-failure | never. Optional." },
       },
       required: ["name", "command", "port"],
+    },
+  },
+  {
+    name: "propose_improvement",
+    description: "Propose a change to shared engineering knowledge (a regression test, a rule in AGENTS.md, a skill, a script or a doc) for human review. It is recorded with this thread as evidence and is NOT applied: regression tests must pass verification and a human must approve before anything reaches the shared project. Use it when you learn something future agents should not have to rediscover.",
+    parameters: {
+      type: "object",
+      properties: {
+        kind: { type: "string", description: "regression_test | agents_rule | skill | script | doc" },
+        path: { type: "string", description: "Repo-relative path (agents_rule: AGENTS.md; skill: .agents/skills/...; script: scripts/...; doc: docs/...)." },
+        mode: { type: "string", description: "create | append | replace (relative to the committed version of the file)." },
+        text: { type: "string", description: "The new file content (create/replace) or the text to append." },
+        rationale: { type: "string", description: "Why, with the evidence from this thread." },
+      },
+      required: ["kind", "path", "mode", "text", "rationale"],
     },
   },
   {

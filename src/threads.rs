@@ -91,7 +91,7 @@ pub fn ensure_agent_thread(conn: &Connection, run_id: &str) -> Result<()> {
     Ok(())
 }
 
-fn doc(conn: &Connection, thread: &str, root: &str, source: &str, ref_id: Option<&str>, at: i64, title: &str, body: &str, prov: Value) -> Result<()> {
+pub fn doc(conn: &Connection, thread: &str, root: &str, source: &str, ref_id: Option<&str>, at: i64, title: &str, body: &str, prov: Value) -> Result<()> {
     conn.execute(
         "INSERT INTO search_docs (thread_id, root_goal_id, source, ref_id, at, title, body, provenance)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)

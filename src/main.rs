@@ -131,6 +131,64 @@ enum ThreadOp {
     },
     /// Rebuild the search index for a thread.
     Reindex { id: String },
+    /// Structured investigation of a failed run (what failed, which change,
+    /// goal, available context, assumption, proposals), linked to its thread.
+    Investigate {
+        run: String,
+        /// The assumption that proved wrong, if known (otherwise left open).
+        #[arg(long)]
+        assumption: Option<String>,
+    },
+    Investigation { id: String },
+    /// Record the incorrect assumption for an investigation (human judgement).
+    Assume { id: String, text: String },
+    /// Propose a regression test / AGENTS.md rule / skill / script / doc (never auto-applied).
+    Propose {
+        #[arg(long)]
+        investigation: Option<String>,
+        #[arg(long)]
+        thread: Option<String>,
+        #[arg(long)]
+        kind: String,
+        #[arg(long)]
+        path: String,
+        /// create | append | replace
+        #[arg(long, default_value = "create")]
+        mode: String,
+        /// File holding the new content / text to append.
+        #[arg(long)]
+        file: PathBuf,
+        /// Orb whose committed source is the base for append/replace.
+        #[arg(long = "orb-name")]
+        orb_name: Option<String>,
+        #[arg(long)]
+        rationale: String,
+    },
+    Proposals {
+        #[arg(long)]
+        investigation: Option<String>,
+    },
+    /// Trusted verification: the check must fail on the broken run's change and pass on the fixed run's.
+    ProposalVerify {
+        id: String,
+        #[arg(long)]
+        broken_run: String,
+        #[arg(long)]
+        fixed_run: String,
+        #[arg(long)]
+        command: String,
+    },
+    /// Human review: approval exports a patch for a reviewed merge (nothing is applied or pushed).
+    ProposalApprove {
+        id: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    ProposalReject {
+        id: String,
+        #[arg(long)]
+        note: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -181,6 +239,11 @@ enum HostOp {
     Service {
         #[command(subcommand)]
         op: ServiceOp,
+    },
+    /// Inspect the shared project contract in an orb (AGENTS.md, CLAUDE.md, .agents/, scripts/, docs/).
+    Contract {
+        #[arg(long = "orb-name")]
+        orb_name: String,
     },
     /// Ensure a service is running+healthy and print its authenticated portal URL.
     PortalOpen {
@@ -661,6 +724,7 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
         }
         HostOp::Submit { name, payload, timeout_ms } => println!("{}", h.submit(&name, &payload, timeout_ms)?),
         HostOp::Service { op } => service_cmd(&h, op)?,
+        HostOp::Contract { orb_name } => println!("{}", serde_json::to_string_pretty(&orbd::contract::inspect(&h, &orb_name)?)?),
         HostOp::PortalOpen { orb_name, service, base } => {
             use orbd::orbservices;
             orbservices::start(&h, &orb_name, &service)?;
@@ -853,6 +917,10 @@ fn runner_cmd(h: &Host, op: RunnerOp) -> Result<()> {
     Ok(())
 }
 
+fn operator() -> String {
+    format!("human:{}", std::env::var("USER").unwrap_or_else(|_| "operator".into()))
+}
+
 fn thread_cmd(home: PathBuf, op: ThreadOp) -> Result<()> {
     use orbd::threads;
     let h = Host::open(&home)?;
@@ -870,6 +938,21 @@ fn thread_cmd(home: PathBuf, op: ThreadOp) -> Result<()> {
         ThreadOp::Link { kind, id, thread, url, title, body } =>
             println!("{}", threads::record_link(c, thread.as_deref(), &kind, &id, url.as_deref(), title.as_deref(), body.as_deref(), "operator-cli")?),
         ThreadOp::Reindex { id } => println!("indexed {} doc(s)", threads::reindex(c, &id)?),
+        ThreadOp::Investigate { run, assumption } => {
+            let iid = orbd::learning::investigate(c, &run, assumption.as_deref(), &operator())?;
+            pp(&orbd::learning::show_investigation(c, &iid)?);
+        }
+        ThreadOp::Investigation { id } => pp(&orbd::learning::show_investigation(c, &id)?),
+        ThreadOp::Assume { id, text } => { orbd::learning::set_assumption(c, &id, &text)?; println!("recorded"); }
+        ThreadOp::Propose { investigation, thread, kind, path, mode, file, orb_name, rationale } => {
+            let text = anyhow::Context::with_context(std::fs::read_to_string(&file), || format!("read {}", file.display()))?;
+            let base = match &orb_name { Some(o) => orbd::learning::committed_file(&h, o, &path)?, None => None };
+            println!("{}", orbd::learning::propose(c, investigation.as_deref(), thread.as_deref(), &kind, &path, base, &mode, &text, &rationale, &operator())?);
+        }
+        ThreadOp::Proposals { investigation } => pp(&serde_json::json!(orbd::learning::list_proposals(c, investigation.as_deref())?)),
+        ThreadOp::ProposalVerify { id, broken_run, fixed_run, command } => pp(&orbd::learning::verify(&h, &id, &broken_run, &fixed_run, &command)?),
+        ThreadOp::ProposalApprove { id, note } => pp(&orbd::learning::review(&h, &id, true, &operator(), note.as_deref())?),
+        ThreadOp::ProposalReject { id, note } => pp(&orbd::learning::review(&h, &id, false, &operator(), Some(&note))?),
     }
     Ok(())
 }
