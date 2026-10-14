@@ -1,8 +1,9 @@
 # ImOrb roadmap
 
-Status as of 2026-10-14. "Done" means implemented, covered by the passing suite, and pushed
-to `origin/main`. "Unverified" means the code and test exist but the test has never been run
-against the real external service.
+Status as of 2026-10-14. Delivered platform work is tested and published; the independent
+acceptance baseline is GitHub `main` at [2c326e4](https://github.com/New1Direction/ImOrb/commit/2c326e45dd9c7af5b05bcfce8b2622e8f748d551).
+The Amp-hosted `origin` is unchanged. "Unverified" means no real external-service or hardware
+result exists. Cutover publication is authorized; paid tasks require green source CI.
 
 ## Delivered
 
@@ -39,9 +40,49 @@ See [security-limitations.md](security-limitations.md). The two largest are:
 
 | Spike | Scope | Status |
 |---|---|---|
-| M0 | Independence from Amp | Hidden Amp dependency removed; CI for outside-Amp runs; verified bundle; clean-room build and test green. **Open:** the GitHub mirror needs the owner to create `New1Direction/ImOrb` ([independence.md](independence.md)) |
+| M0 | Independence from Amp | GitHub mirror exists; independent CI green: 75 Rust + 7 Bun passed, 5 explicitly ignored. Recovery evidence preserved ([independence.md](independence.md)) |
 | M1–M2 | Proof contracts, proof bundles, project registry, `investigate` and `fix` runs | Done with a scripted model ([proof.md](proof.md)) |
 | 003C | **Pilot** first slice | Done with a scripted model ([pilot.md](pilot.md)); **real model unverified** |
 | M3 | Amp behavioral research | [research/amp-behavior.md](research/amp-behavior.md) |
-| M4 | Proof-first Changes pane | Not started |
-| Gate | A real model completes a real task on ImOrb or repo.ing, with no Amp involvement | **Blocked:** no model API key, and it must run off Amp (GitHub Actions or your machine). Candidate task: repo.ing `tests/stock-readiness.test.mjs:466`, which fails in a clean orb (output starts with a `bigint: Failed to load bindings` warning) |
+| M4 | Proof-first Changes pane | Deferred: use the CLI, not a new UI platform |
+| Gate | A real model completes a real task on ImOrb, outside Amp | **Passed:** Anthropic Haiku 4.5, fixture + ImOrb self-development on GitHub; fresh-sandbox checks, negative controls, and supervisor recovery. Amp prepared/dispatched the harness, but did not execute or repair the successful agent task |
+
+## Cutover sprint: reliable trusted use before more features
+
+No new platform features beyond the minimum operator workflow. The CLI supports start,
+watch, queued first-party steering, pause/resume/cancel, verified diff/proof inspection,
+and recorded human accept/reject. Acceptance does not apply a patch or authorize a push.
+See [independence.md](independence.md#trusted-coding-workflow).
+
+The first cohort is defined in `scripts/acceptance/dogfood.py`: six synthetic fixture
+faults (sum, mean, median, stable uniqueness, chunking, slug normalization), then four
+ImOrb defects (empty verification commands, HTTP project resolution, masked pipeline
+failures, unpinned proof manifests). No task creates a broader platform feature.
+
+**Campaign status at publication: 0/10 started, 0/10 accepted.** Harness and operator changes need
+independent CI before dispatch. Prior acceptance tasks are
+not counted again. Each fresh task is capped at $0.50, 15 turns, 30 tools and 900 seconds;
+the cohort is capped at $5 including failures. Dispatch tasks individually: fixture 1,
+then ImOrb 7, report evidence and infrastructure problems before the remaining eight.
+No automatic reruns or silent budget resets. Stop on a failed security boundary,
+ambiguous execution, or untrustworthy budget accounting.
+Every job retains `ledger.json`, raw usage, failures/retries, elapsed time, interventions,
+diffs and proof. Missing evidence is unknown, never a zero-cost success. Synthetic results
+must be reported separately from ImOrb results; neither proves general everyday reliability.
+
+Migration gates, in order:
+
+1. Publish/check the CLI and campaign harness, then run the cohort on disposable GitHub
+   runners using the first-party engine and no production credentials.
+2. Human-review all ten results and evidence. Report completion and acceptance rates,
+   first-attempt success, total spend (including failures), elapsed time and interventions.
+   Amp-assisted repair disqualifies that attempt; do not replace its failure in the ledger.
+3. Before using a persistent host with sensitive services, fix host-network isolation:
+   deny orb-to-host access except authenticated broker paths, and test forbidden and
+   permitted paths on a disposable host. This remains **blocking**, not implemented here.
+4. Before remote or untrusted use, sandbox the external engine away from `ORBD_HOME`
+   and enforce its network boundary. Until then use `--engine orbd`; do not treat disabling
+   Claude Code tools as a sandbox. No broader remote rollout before both security gates pass.
+
+Amp remains a fallback for platform maintenance, not a benchmark task executor or rescuer.
+`orbd-demo` is excluded; no recovery, restart or cleanup is authorized by this sprint.

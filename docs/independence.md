@@ -7,8 +7,8 @@ records what still depends on Amp, and how to recover without it.
 
 | Dependency | Kind | Status |
 |---|---|---|
-| Canonical Git remote (`origin`, Amp-hosted) | Hosting | **Open.** A private GitHub mirror (`New1Direction/ImOrb`) is planned. The repo must be created by the owner, because this environment's GitHub token cannot create repositories. Until then a verified `git bundle` is the off-Amp backup |
-| Development compute (Amp orb) | Environment | Development so far ran in an Amp orb. The suite is set up to run on GitHub Actions (`.github/workflows/ci.yml`) and on any Linux host with Docker, Rust and Bun |
+| Git remotes | Hosting | **Independent source available:** private `New1Direction/ImOrb` on GitHub contains the acceptance baseline. The Amp-hosted `origin` stays unchanged; no remote was silently repointed |
+| Development compute | Environment | Full source CI and real-model fixture/self-development passed on GitHub-hosted runners. Amp remains available for platform maintenance, but cannot execute or repair tasks counted toward cutover |
 | `.agents/resume` used `amp orb service` to start Docker | **Hidden build/test dependency** | **Fixed.** It now uses an already-running daemon, systemd, `amp` only if present, or a plain background `dockerd` |
 | `.agents/setup` | Environment | No Amp dependency. It uses rustup and Docker's Debian repository |
 | Engineering conversation history (Amp threads) | Knowledge | The reasoning behind each spike lives in Amp threads, linked by `Amp-Thread-ID` commit trailers. Reviewed outcomes are in Git (`docs/`, `AGENTS.md`); the conversations themselves are not exported. Treat the trailers as optional references |
@@ -19,7 +19,7 @@ records what still depends on Amp, and how to recover without it.
 
 ## Recovery without Amp
 
-From GitHub, once the mirror exists:
+From the existing private GitHub repository (with your own GitHub access):
 
 ```bash
 git clone git@github.com:New1Direction/ImOrb.git && cd ImOrb
@@ -47,3 +47,99 @@ scripts/check.sh --full   # build, all Rust tests, both Bun suites
 | 2026-10-14 | `git bundle --all` of `e194ab0` (14 commits, all refs) verified. A fresh clone from the bundle was built and tested under `env -i` with 9 variables (HOME, CARGO_HOME, RUSTUP_HOME, PATH, USER, LANG, ORBD_CLAUDE_BIN), so no Amp, GitHub or model credentials. A fresh `CARGO_HOME` meant all crates came from crates.io | **69 passed, 0 failed, 5 ignored**; both Bun suites passed; no test skipped (the engine tests used the real `claude` binary). This still ran on Amp-provided compute |
 | 2026-10-14 | GitHub mirror `github.com/New1Direction/ImOrb` (private) created by the owner. All refs pushed (`main` at `b2ad946`, no tags exist). A fresh clone from GitHub matches local: 16 commits, same root commit `a6a990c`, same tree `c20ea4f9…`, and `git fsck` is clean | **Pass** |
 | 2026-10-14 | GitHub Actions `ci` run [38608342590](https://github.com/New1Direction/ImOrb/actions/runs/38608342590) on `b2ad946`, `ubuntu-24.04` runner | **Failed, no test results.** Checkout, Rust, Bun, Node, the official Claude Code client (npm) and Docker all set up, and `cargo build --locked --tests` succeeded in 68 s, so the **build is proven outside Amp**. `cargo test` started at 17:39:49 and never completed. At 18:25:23 GitHub ended the job with "The hosted runner lost communication with the server" (killed runner process, CPU/memory starvation, or blocked network). GitHub kept no job log (404), so no per-test result exists. The suite takes about 12 min locally, so the runner was in trouble long before it died. Cause not yet identified. `ci.yml` now runs one step per test binary with its own timeout, and prints memory/disk/Docker usage between steps. The next run will name the failing binary even if the runner dies again |
+| 2026-10-14 | Source CI [38644115725](https://github.com/New1Direction/ImOrb/actions/runs/38644115725), baseline [2c326e4](https://github.com/New1Direction/ImOrb/commit/2c326e45dd9c7af5b05bcfce8b2622e8f748d551) | **75 Rust + 7 Bun passed; 5 ignored.** End sample: 6918 MiB available, 29 GiB free disk, no swap used. These samples do not diagnose the earlier lost runner |
+| 2026-10-14 | Free Anthropic preflight [38640846744](https://github.com/New1Direction/ImOrb/actions/runs/38640846744) | Pinned `claude-haiku-4-5-20251001` and tool schema accepted; no generation |
+| 2026-10-14 | Fixture [38640926651](https://github.com/New1Direction/ImOrb/actions/runs/38640926651) | **Completed:** 5 Bun tests, fresh-sandbox verification, expected base failure. 5 model calls, 6 tools, $0.024013 |
+| 2026-10-14 | Self setup [38641478805](https://github.com/New1Direction/ImOrb/actions/runs/38641478805) | Four-CPU container rejected on two-CPU runner before inference; changed the gate to `medium` |
+| 2026-10-14 | First paid self attempt [38643147688](https://github.com/New1Direction/ImOrb/actions/runs/38643147688) | **Failed:** 15-turn cap after diagnosing missing non-login Rust PATH; $0.187825. No independent completion receipt. Preserved, not hidden by retry |
+| 2026-10-14 | Self retry [38645205767](https://github.com/New1Direction/ImOrb/actions/runs/38645205767) | **Completed:** 35 ImOrb + 5 runner unit tests, real CLI SSH checks, fresh-sandbox negative control, unknown-project refusal. 10 calls, 10 tools; $0.141432 |
+
+The gate is complete for those bounded tasks, not general autonomy. The self patch is
+evidence-only, not merged. Amp fixed the preparation harness and dispatched GitHub jobs;
+ImOrb executed, recovered and verified each task. Historical self spend is **$0.329257**
+including the failed attempt, under its $0.50 ceiling. The temporary retry limit was $0.31.
+Future normal runs use a fresh explicit $0.50 ceiling; history is not rewritten. All costs
+are calculated from raw reported tokens at $1/M input and $5/M output, not billing receipts.
+
+### Preserved evidence and offline audit
+
+`docs/evidence/real-model-acceptance-2026-10-14.tar.gz` preserves source CI logs/resource
+samples, free preflight, failures, traces, raw model usage, proposed diffs and proof bundles.
+SHA-256: `d5b95d1236314d548d93568d4f4eeebc048341be9a616b99b275cbbaa3b6885b`.
+Keep this archive with the repository rather than relying on expiring Actions artifacts.
+
+After extracting into a temporary directory, run:
+
+```bash
+python3 scripts/acceptance/audit-evidence.py <extracted-job>/artifacts/acceptance-evidence-<mode>/run
+```
+
+The offline audit rehashes the receipt against `run_completed`, the manifest against the
+receipt's pinned hash, and all ten files in each successful proof bundle. Raw response
+token counts and recorded costs agree. Fixture events 6→7→8 and self-retry events 9→10→11
+show dispatch→new supervisor→result for the same orb task, with one recorded dispatch/result
+per call. This establishes journal continuity, not an independently exported worker ledger.
+The inspected negative-control logs fail for the intended reasons: incorrect clamp output
+and an unrecognized registered SSH URL, not a build or environment failure. Changed-code
+checks pass and unknown repositories remain refused. Provider dollar billing is unverified.
+
+## Trusted coding workflow
+
+Use a dedicated disposable Linux host with Docker, Rust, Python and Bun, without production
+credentials or sensitive services listening on host interfaces. Until isolation is fixed,
+do not use a shared production machine, untrusted repository, or the external Claude Code
+engine. Install the API key in the host credential store via stdin, never chat or command
+arguments. With the Anthropic provider and prices configured as in `scripts/acceptance-gate.sh`:
+
+```bash
+orbd host project add --file projects/imorb.toml
+orbd host create work --project imorb --size medium
+# Run `orbd host agentd` under the host's service manager, not under Amp.
+orbd host agent start work --project imorb --engine orbd \
+  --model claude-haiku-4-5-20251001 --goal '<bounded task>' --proof '<contract.json>' \
+  --max-usd 0.50 --max-turns 15 --max-tool-calls 30 --deadline-secs 900
+orbd host agent watch <run> --follow
+orbd host agent steer <run> 'Keep the public API unchanged'
+orbd host agent pause <run>     # resume/cancel are explicit operator decisions
+orbd host agent resume <run>
+orbd host agent diff <run>
+orbd host agent proof <run> --json
+orbd host agent receipt <run>
+orbd host agent review <run> accept --reason 'Reviewed diff, receipt and behavior checks'
+# Or: orbd host agent review <run> reject --reason 'Explain what is missing'
+```
+
+Steering is queued durably until all outstanding model/tool work is journaled. It does not
+interrupt a tool, approve effects, unpause a run, or raise its budget. Completed/failed
+sessions use `continue` with the existing spend/turn limits. Review records the human's
+decision bound to receipt/diff hashes; acceptance rechecks proof and does not merge, apply,
+push or deploy anything. `agent approve/deny` remains a different command for pending effects.
+
+## Ten-task cutover campaign
+
+The cohort and blockers are in [roadmap.md](roadmap.md#cutover-sprint-reliable-trusted-use-before-more-features).
+The `mode=campaign` workflow runs one selected task per isolated GitHub job, from the
+trusted source commit. Six synthetic fixtures and four actual ImOrb defects are separate
+categories. Each has protected behavior checks and a negative control. No prior accepted
+patch is silently applied, and no agent can push/deploy. The harness owns crash injection
+and restart. Amp may observe/download evidence, never execute or repair a counted task.
+
+The owner authorized publication and a $5-maximum cohort, contingent on full independent
+CI. Start with task 1 (fixture), audit its evidence, then task 7 (ImOrb). Report both before
+continuing the remaining eight. Stop on a security failure, ambiguous execution, or
+untrustworthy accounting. After green CI, dispatch each task explicitly:
+
+```bash
+gh workflow run acceptance.yml --repo New1Direction/ImOrb --ref main -f mode=campaign -f campaign_task=1
+```
+
+Paid job reruns are refused. Record each dispatch against the cohort; never redispatch an
+attempt or exceed $5 including failures. `ledger.json` records status, failure
+reason, model usage/reservations, model/tool retries, elapsed time since task preparation,
+tool failures and operator interventions. Download all ten artifacts, audit the proof and
+execution provenance, then record human review before counting benchmark success. Do not
+turn missing evidence into a pass or exclude failed attempts from costs/denominators.
+
+The migration is blocked on campaign execution/review and on host-network/engine isolation
+for broader use. `orbd-demo` remains untouched; its [separate incident](https://github.com/New1Direction/ImOrb/issues/1)
+does not authorize recovery. No new platform feature should displace these blockers.

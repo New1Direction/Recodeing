@@ -5,7 +5,7 @@ Usage: export-evidence.py <host.db> <run-id> <out-dir>
 
 Writes model_calls.json (every request, the provider's raw response and usage,
 cost and reservation per call), transcript.json (the conversation), tool_calls.json,
-events.json, verifications.json, proof_bundles.json, approvals.json, effects.json,
+events.json, verifications.json, proof_bundles.json, approvals.json, steering.json, effects.json,
 run.json and a usage summary. host.db holds no model credentials (those live
 in credentials.env, which is never exported).
 """
@@ -44,6 +44,7 @@ dump("events.json", rows("SELECT seq, at, type, data FROM agent_events WHERE run
 dump("verifications.json", rows("SELECT * FROM agent_verifications WHERE run_id = ? ORDER BY seq"))
 dump("proof_bundles.json", rows("SELECT * FROM proof_bundles WHERE run_id = ? ORDER BY seq"))
 dump("approvals.json", rows("SELECT * FROM agent_approvals WHERE run_id = ?"))
+dump("steering.json", rows("SELECT * FROM agent_steering WHERE run_id = ? ORDER BY id"))
 dump("effects.json", rows("SELECT * FROM agent_effects WHERE run_id = ?"))
 
 completed = [x for x in calls if x.get("state") == "Completed"]

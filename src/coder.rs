@@ -1858,6 +1858,10 @@ fn h_finish(ctx: &Arc<Ctx>, b: &Value) -> Result<Value> {
                 }
                 let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
                 check_lease(&tx, ctx.epoch)?;
+                let pending: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_steering WHERE run_id = ?1 AND delivered_at IS NULL)", [&run_id], |r| r.get(0))?;
+                if pending {
+                    return Ok(json!({ "status": "continue" }));
+                }
                 tx.execute(
                     "UPDATE agent_runs SET state = 'Verifying', final_message = ?1, updated_at = ?2 WHERE id = ?3",
                     params![last["content"].as_str(), now_ms(), run_id],
@@ -2285,6 +2289,7 @@ fn respond(s: &mut UnixStream, code: u16, v: &Value) {
 fn h_state(ctx: &Ctx, b: &Value) -> Result<Value> {
     let conn = hconn(&ctx.home)?;
     let id = b["run"].as_str().context("run")?;
+    deliver_steering(&conn, id)?;
     let run = load(&conn, id)?;
     Ok(json!({
         "state": run.state, "reason": run.state_reason, "model": run.model, "root_goal_id": run.root_goal_id,
@@ -2515,6 +2520,74 @@ pub fn agentd(home: &Path) -> Result<()> {
 // ---------------------------------------------------------------------------
 // Operator actions (CLI). These are human decisions, recorded with the user.
 
+/// Queue a human instruction without interrupting or replaying an in-flight tool.
+pub fn steer(conn: &Connection, run_id: &str, message: &str) -> Result<i64> {
+    if message.trim().is_empty() { bail!("steering message must not be empty"); }
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let run = load(&tx, run_id)?;
+    if run.engine != "orbd" || !matches!(run.state.as_str(), "Running" | "Paused" | "AwaitingApproval") {
+        bail!("steering requires an active first-party run; finished runs use continue");
+    }
+    let who = std::env::var("USER").unwrap_or_else(|_| "operator".into());
+    tx.execute("INSERT INTO agent_steering (run_id, message, requested_by, created_at) VALUES (?1, ?2, ?3, ?4)", params![run_id, message, who, now_ms()])?;
+    let id = tx.last_insert_rowid();
+    emit(&tx, run_id, &run.root_goal_id, "steering_queued", json!({ "id": id, "message": message, "by": who }))?;
+    tx.commit()?;
+    Ok(id)
+}
+
+fn deliver_steering(conn: &Connection, run_id: &str) -> Result<()> {
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let run = load(&tx, run_id)?;
+    if run.state != "Running" || run.engine != "orbd" { return Ok(()); }
+    let sent: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM model_calls WHERE run_id = ?1 AND state = 'Sent')", [run_id], |r| r.get(0))?;
+    if sent { return Ok(()); }
+    let messages = history(&tx, run_id)?;
+    let answered: HashSet<&str> = messages.iter().filter_map(|m| m["tool_call_id"].as_str()).collect();
+    for m in &messages {
+        if let Some(calls) = m["tool_calls"].as_array() {
+            if calls.iter().any(|c| !answered.contains(c["id"].as_str().unwrap_or(""))) { return Ok(()); }
+        }
+    }
+    let pending: Vec<(i64, String)> = tx.prepare("SELECT id, message FROM agent_steering WHERE run_id = ?1 AND delivered_at IS NULL ORDER BY id")?
+        .query_map([run_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+    for (id, message) in pending {
+        append_msg(&tx, run_id, "user", Some(&message), None, None)?;
+        tx.execute("UPDATE agent_steering SET delivered_at = ?1 WHERE id = ?2", params![now_ms(), id])?;
+        emit(&tx, run_id, &run.root_goal_id, "steering_delivered", json!({ "id": id }))?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Review records intent only: it never applies a patch, pushes, or deploys.
+pub fn review_result(conn: &Connection, run_id: &str, accept: bool, reason: &str) -> Result<()> {
+    if reason.trim().is_empty() { bail!("review needs a reason"); }
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let run = load(&tx, run_id)?;
+    if !matches!(run.state.as_str(), "Completed" | "Failed" | "Cancelled") { bail!("review requires a finished run"); }
+    let (receipt_sha, diff_sha): (Option<String>, Option<String>) = tx.query_row("SELECT receipt_sha256, diff_sha256 FROM agent_runs WHERE id = ?1", [run_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    if accept {
+        if run.state != "Completed" { bail!("only independently completed results can be accepted"); }
+        let path = run.receipt_path.as_ref().context("receipt is not ready yet")?;
+        if Some(sha256_file(Path::new(path))?) != receipt_sha { bail!("receipt hash mismatch"); }
+        let receipt: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        let diff = receipt["diff"]["path"].as_str().context("receipt has no diff")?;
+        if Some(sha256_file(Path::new(diff))?) != diff_sha { bail!("diff hash mismatch"); }
+        let (path, sha, passed): (String, String, bool) = tx.query_row("SELECT path, manifest_sha256, passed FROM proof_bundles WHERE run_id = ?1 ORDER BY seq DESC LIMIT 1", [run_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let dir = Path::new(&path);
+        if !passed || sha256_file(&dir.join("manifest.json"))? != sha || !crate::proof::verify_bundle(dir)?.is_empty() { bail!("proof failed or has been modified"); }
+    }
+    let who = std::env::var("USER").unwrap_or_else(|_| "operator".into());
+    emit(&tx, run_id, &run.root_goal_id, "result_reviewed", json!({
+        "decision": if accept { "accept" } else { "reject" }, "reason": reason, "by": who,
+        "receipt_sha256": receipt_sha, "diff_sha256": diff_sha, "state": run.state,
+        "note": "human review only; no apply, push or deploy",
+    }))?;
+    tx.commit()?;
+    Ok(())
+}
+
 pub fn decide_approval(conn: &Connection, id: &str, approve: bool, reason: Option<&str>) -> Result<()> {
     let (run_id, state): (String, String) = conn
         .query_row("SELECT run_id, state FROM agent_approvals WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -2637,6 +2710,59 @@ pub fn format_event(ty: &str, d: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn operator_steering_waits_for_all_tools_and_review_binds_evidence() {
+        let dir = std::env::temp_dir().join(format!("orbd-operator-{}", nonce()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let c = db::open_with(&dir.join("host.db"), HOST_MIGRATIONS).unwrap();
+        c.execute("INSERT INTO agent_runs (id, root_goal_id, orb, goal, model, state, permissions, base_commit, verify_command,
+            max_turns, max_tool_calls, max_tokens, max_usd, max_verifications, deadline_at, tool_timeout_secs, created_at, updated_at)
+            VALUES ('r','g','o','goal','model','Running','standard','base','true',15,30,100000,0.5,2,9999999999999,60,0,0)", []).unwrap();
+        let ctx = Ctx { home: dir.clone(), epoch: 0, verifying: Mutex::default(), pilots: Mutex::default() };
+        append_msg(&c, "r", "assistant", None, Some(&json!([{"id":"a"},{"id":"b"}])), None).unwrap();
+        steer(&c, "r", "keep the API stable").unwrap();
+        steer(&c, "r", "include the boundary case").unwrap();
+        assert!(steer(&c, "r", " ").is_err());
+        assert!(review_result(&c, "r", true, "too early").is_err());
+        append_msg(&c, "r", "tool", Some("first result"), None, Some("a")).unwrap();
+        assert_eq!(h_state(&ctx, &json!({"run":"r"})).unwrap()["messages"].as_array().unwrap().len(), 2);
+        append_msg(&c, "r", "tool", Some("second result"), None, Some("b")).unwrap();
+        c.execute("UPDATE agent_runs SET state='Paused' WHERE id='r'", []).unwrap();
+        assert_eq!(h_state(&ctx, &json!({"run":"r"})).unwrap()["messages"].as_array().unwrap().len(), 3);
+        resume(&c, "r", None).unwrap();
+        let messages = h_state(&ctx, &json!({"run":"r"})).unwrap()["messages"].clone();
+        assert_eq!(messages[3]["content"], "keep the API stable");
+        assert_eq!(messages[4]["content"], "include the boundary case");
+        assert_eq!(h_state(&ctx, &json!({"run":"r"})).unwrap()["messages"], messages, "instructions must not redeliver");
+        assert_eq!(load(&c, "r").unwrap().max_usd, 0.5, "steering never increases budget");
+        c.execute("UPDATE agent_runs SET state='Failed' WHERE id='r'", []).unwrap();
+        assert!(review_result(&c, "r", true, "failed").is_err());
+        review_result(&c, "r", false, "needs a new attempt").unwrap();
+        assert!(steer(&c, "r", "late").is_err());
+
+        let diff = dir.join("final.diff");
+        std::fs::write(&diff, "reviewed patch").unwrap();
+        let receipt = dir.join("receipt.json");
+        std::fs::write(&receipt, json!({"diff":{"path":diff}}).to_string()).unwrap();
+        let manifest = json!({"files":[{"path":"final.diff","sha256":sha256_file(&diff).unwrap()}]}).to_string();
+        std::fs::write(dir.join("manifest.json"), &manifest).unwrap();
+        c.execute("INSERT INTO proof_bundles VALUES ('r',1,?1,?2,1,0)", params![dir.to_str(), sha256_hex(manifest.as_bytes())]).unwrap();
+        c.execute("UPDATE agent_runs SET state='Completed', receipt_path=?1, receipt_sha256=?2, diff_path=?3, diff_sha256=?4 WHERE id='r'",
+            params![receipt.to_str(), sha256_file(&receipt).unwrap(), diff.to_str(), sha256_file(&diff).unwrap()]).unwrap();
+        review_result(&c, "r", true, "reviewed proof and patch").unwrap();
+        assert_eq!(load(&c, "r").unwrap().state, "Completed");
+        assert_eq!(c.query_row("SELECT count(*) FROM agent_effects", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        std::fs::write(dir.join("manifest.json"), "{\"files\":[]}").unwrap();
+        assert!(review_result(&c, "r", true, "tampered manifest").is_err());
+        std::fs::write(dir.join("manifest.json"), manifest).unwrap();
+        std::fs::write(&diff, "different patch").unwrap();
+        assert!(review_result(&c, "r", true, "tampered diff").is_err());
+        std::fs::write(&receipt, "{}").unwrap();
+        assert!(review_result(&c, "r", true, "tampered receipt").is_err());
+        assert_eq!(c.query_row("SELECT count(*) FROM agent_events WHERE type='result_reviewed'", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     /// Regression: the CLI (create_run) and agentd append events for the same
     /// run on different connections; sequence allocation must not race.
