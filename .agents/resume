@@ -6,6 +6,11 @@
 #   * inside an Amp orb: run dockerd as a supervised orb service;
 #   * otherwise: start dockerd in the background with its log in /tmp.
 set -euo pipefail
+# Inside an ImOrb orb (ORB_ID is set by the hook runner) there is no Docker
+# daemon; only the unit tests run there.
+if [ -n "${ORB_ID:-}" ]; then
+  exit 0
+fi
 if docker info >/dev/null 2>&1; then
   exit 0
 fi
