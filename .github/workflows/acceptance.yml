@@ -32,9 +32,11 @@ jobs:
       MAX_TURNS: "15"
       MAX_TOOL_CALLS: "30"
       DEADLINE_SECS: "900"
-      ORBD_HOME: ${{ runner.temp }}/orbd
-      OUT: ${{ runner.temp }}/evidence
     steps:
+      - name: initialize evidence paths
+        run: |
+          echo "ORBD_HOME=$RUNNER_TEMP/orbd" >> "$GITHUB_ENV"
+          echo "OUT=$RUNNER_TEMP/evidence" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           ref: main
