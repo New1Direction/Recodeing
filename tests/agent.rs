@@ -86,11 +86,15 @@ fn start_model(script: Script) -> (u16, Served) {
                 let cost = pt as f64 * P_IN + ct as f64 * P_OUT;
                 let sha = format!("{:x}", body.len());
                 served.calls.lock().unwrap().push((turn, sha, pt, ct, cost));
-                let resp = json!({
+                let mut resp = json!({
                     "id": format!("gen-{turn}"), "model": req["model"], "object": "chat.completion",
                     "choices": [{ "index": 0, "message": message, "finish_reason": "stop" }],
                     "usage": { "prompt_tokens": pt, "completion_tokens": ct, "total_tokens": pt + ct, "cost": cost },
                 });
+                // Anthropic's OpenAI compatibility API reports tokens, not USD.
+                if req["model"] == "anthropic/compat" {
+                    resp["usage"].as_object_mut().unwrap().remove("cost");
+                }
                 let b = resp.to_string();
                 let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len()).as_bytes());
             });
@@ -809,6 +813,52 @@ fn write_then_finish(file: &'static str) -> Script {
         0 => json!({ "role": "assistant", "content": null, "tool_calls": [tool_call(0, 0, "edit_file", json!({ "path": file, "old_str": "", "new_str": "ok\n" }))] }),
         _ => json!({ "role": "assistant", "content": "done" }),
     })
+}
+
+#[test]
+fn anthropic_compat_uses_host_key_and_accounts_token_cost() {
+    let _g = serial();
+    let script: Script = Arc::new(|turn, _| match turn {
+        0 => json!({ "role": "assistant", "content": null, "tool_calls": [tool_call(0, 0, "edit_file",
+            json!({ "path": "note.txt", "old_str": "", "new_str": "anthropic compatibility\n" }))] }),
+        _ => json!({ "role": "assistant", "content": "done" }),
+    });
+    let (port, served) = start_model(script);
+    let mut env = Env::new(port);
+    let orb = env.create_orb("anthropic");
+    for (name, key) in [("ANTHROPIC_API_KEY", "fake-anthropic-key"), ("OPENROUTER_API_KEY", "wrong-provider-key")] {
+        let mut c = env.cmd(&["credential", "set", name]).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        c.stdin.take().unwrap().write_all(key.as_bytes()).unwrap();
+        assert!(c.wait().unwrap().success());
+    }
+    let settings = [("ORBD_MODEL_PROVIDER", "anthropic"), ("ORBD_ALLOW_KEY_TO_CUSTOM_BASE", "1"),
+        ("ANTHROPIC_API_KEY", ""), ("ORBD_PRICE_IN_PER_MTOK", "1"), ("ORBD_PRICE_OUT_PER_MTOK", "5")];
+    env.start_agentd(&settings);
+    let run = env.ok(&["agent", "start", &orb, "--goal", "write note", "--model", "anthropic/compat",
+        "--verify", "grep -qx 'anthropic compatibility' note.txt", "--max-usd", "0.50"]).trim().to_string();
+    let s = env.wait_state(&run, &["Completed", "Failed"], 120);
+    assert_eq!(s["state"], "Completed", "{s}");
+    assert!(served.auth.lock().unwrap().iter().all(|a| a == "Bearer fake-anthropic-key"));
+    let calls = served.calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 2);
+    let expected: f64 = calls.iter().map(|(_, _, pt, ct, _)| (*pt as f64 + 5.0 * *ct as f64) / 1e6).sum();
+    assert!((s["usage"]["cost_usd"].as_f64().unwrap() - expected).abs() < 1e-9, "{s}");
+
+    // A budget below the next request's reservation must never reach upstream.
+    let run = env.ok(&["agent", "start", &orb, "--goal", "no budget", "--model", "anthropic/compat",
+        "--verify", "true", "--max-usd", "0.000001"]).trim().to_string();
+    let s = env.wait_state(&run, &["Failed"], 60);
+    assert!(s["reason"].as_str().unwrap().contains("ceiling"), "{s}");
+    assert_eq!(served.calls.lock().unwrap().len(), 2);
+    env.kill_agentd();
+    // Without explicit prices, refuse even with a valid host credential.
+    env.start_agentd(&[("ORBD_MODEL_PROVIDER", "anthropic"), ("ORBD_ALLOW_KEY_TO_CUSTOM_BASE", "1"),
+        ("ANTHROPIC_API_KEY", ""), ("ORBD_PRICE_IN_PER_MTOK", ""), ("ORBD_PRICE_OUT_PER_MTOK", "")]);
+    let run = env.ok(&["agent", "start", &orb, "--goal", "no prices", "--model", "anthropic/compat",
+        "--verify", "true"]).trim().to_string();
+    env.wait_state(&run, &["Failed"], 60);
+    assert_eq!(served.calls.lock().unwrap().len(), 2);
+    matrix("Anthropic compatibility | PASS | correct host key, token-based USD cost, independent verification, underfunded/unpriced calls never sent");
 }
 
 #[test]
