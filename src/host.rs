@@ -861,11 +861,18 @@ impl Host {
 }
 
 /// Refuse to publish a snapshot that carries credential material.
+///
+/// Key-shaped files (`*.pem`, `id_*`, `.env`) inside public package caches
+/// (`~/.cargo/registry`, `~/.cargo/git`, `node_modules`) are exempt: they are
+/// verbatim registry downloads (crate test vectors and the like), and setup
+/// never has secrets. Credential stores (.ssh, .netrc, git/gh/aws/docker
+/// credentials, npm auth tokens) are refused everywhere.
 pub fn audit_image(image: &str) -> Result<()> {
     let script = r#"find /home /root /workspace -xdev \( \
         -path '*/.ssh/*' -o -name '.netrc' -o -name '.git-credentials' -o -name '.pypirc' \
         -o -path '*/.aws/credentials' -o -path '*/.docker/config.json' -o -path '*/.config/gh/hosts.yml' \
-        -o -name '.env' -o -name '*.pem' -o -name 'id_rsa*' -o -name 'id_ed25519*' \
+        -o \( \( -name '.env' -o -name '*.pem' -o -name 'id_rsa*' -o -name 'id_ed25519*' \) \
+               -a -not \( -path '*/.cargo/registry/*' -o -path '*/.cargo/git/*' -o -path '*/node_modules/*' \) \) \
         -o \( -name '.npmrc' -a -exec grep -q '_authToken' {} \; \) \
       \) -print 2>/dev/null | grep -v '^/workspace/project/.git/' | head -20"#;
     let out = Command::new("docker")
