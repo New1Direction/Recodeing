@@ -231,6 +231,7 @@ test of their own.
 | Anthropic compatibility response has token counts but no `usage.cost` | Account from explicit input/output prices; never interpret missing USD as free. `anthropic_compat_uses_host_key_and_accounts_token_cost` uses asymmetric prices and checks the journal total |
 | Anthropic selected with both providers' credentials stored | Only the Anthropic host credential is sent; the same test checks the upstream Authorization header |
 | Anthropic prices absent or next request cannot fit the spend ceiling | No request reaches the scripted provider; same test. Live Anthropic authentication, inference, and recovery remain unverified until the paid gate runs |
+| Anthropic free preflight returns an HTTP error or an unexpected model | Fail without generation and retain the raw API response in the credential-scanned evidence. A simulated HTTP 401 regression check lost the response before the fix and preserved it afterward; success and model-mismatch controls were also checked |
 
 ## Known gaps (not covered)
 
