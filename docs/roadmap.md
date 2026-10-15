@@ -1,9 +1,9 @@
 # ImOrb roadmap
 
-Status as of 2026-10-14. Delivered platform work is tested and published; the independent
-acceptance baseline is GitHub `main` at [2c326e4](https://github.com/New1Direction/ImOrb/commit/2c326e45dd9c7af5b05bcfce8b2622e8f748d551).
+Status as of 2026-10-15. The published cutover baseline is GitHub `main` at
+[2aa2241](https://github.com/New1Direction/ImOrb/commit/2aa2241398f607703e9aa9312633db78f0d88ce4).
 The Amp-hosted `origin` is unchanged. "Unverified" means no real external-service or hardware
-result exists. Cutover publication is authorized; paid tasks require green source CI.
+result exists. The paid campaign is suspended; blocker repairs require review before push.
 
 ## Delivered
 
@@ -59,11 +59,20 @@ faults (sum, mean, median, stable uniqueness, chunking, slug normalization), the
 ImOrb defects (empty verification commands, HTTP project resolution, masked pipeline
 failures, unpinned proof manifests). No task creates a broader platform feature.
 
-**Campaign status at publication: 0/10 started, 0/10 accepted.** Harness and operator changes need
-independent CI before dispatch. Prior acceptance tasks are
-not counted again. Each fresh task is capped at $0.50, 15 turns, 30 tools and 900 seconds;
-the cohort is capped at $5 including failures. Dispatch tasks individually: fixture 1,
-then ImOrb 7, report evidence and infrastructure problems before the remaining eight.
+**Campaign suspended: 1/10 attempted, 0 accepted, 0 clean cutover passes.** Fixture #1's
+behavior was independently verified, but crash-recovery acceptance failed: the historical
+dispatch trigger killed inference instead of an active tool, and the run automatically
+retried a paid model request. Human review is pending; no genuine ImOrb task has run.
+Completed-response cost is $0.024906, lost-call upper reservation $0.031755, conservatively
+accounted total $0.056661. The lost request's actual charge is unknown. Preserve this failed
+attempt and its costs; never replace it with a clean rerun or reset the $5 cohort budget.
+See [the accounting record](independence.md#campaign-suspended-after-fixture-1).
+
+Do not dispatch task #7 or repeat fixture #1. First review the fail-closed recovery repair,
+then publish and pass the full independent Rust/Bun/Docker CI suite. Only after green CI,
+request authorization for **exactly one** new bounded paid acceptance, not the remaining
+campaign. Each fresh task remains capped at $0.50, 15 turns, 30 tools and 900 seconds;
+the cohort remains capped at $5 including unsuccessful attempts and reservations.
 No automatic reruns or silent budget resets. Stop on a failed security boundary,
 ambiguous execution, or untrustworthy budget accounting.
 Every job retains `ledger.json`, raw usage, failures/retries, elapsed time, interventions,
@@ -72,8 +81,9 @@ must be reported separately from ImOrb results; neither proves general everyday 
 
 Migration gates, in order:
 
-1. Publish/check the CLI and campaign harness, then run the cohort on disposable GitHub
-   runners using the first-party engine and no production credentials.
+1. Review and independently validate the no-automatic-model-retry repair and deterministic
+   worker barrier with scripted providers. Obtain separate authorization for one paid
+   acceptance after green CI; retain the suspended cohort and original failed attempt.
 2. Human-review all ten results and evidence. Report completion and acceptance rates,
    first-attempt success, total spend (including failures), elapsed time and interventions.
    Amp-assisted repair disqualifies that attempt; do not replace its failure in the ledger.

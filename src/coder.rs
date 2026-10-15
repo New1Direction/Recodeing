@@ -708,6 +708,28 @@ fn completed_response(conn: &Connection, run: &str, turn: i64) -> Result<Option<
     Ok(r.map(|s| serde_json::from_str(&s)).transpose()?)
 }
 
+// Caller holds an IMMEDIATE transaction and the current supervisor lease.
+fn lose_model_call(conn: &Connection, run: &str, turn: i64, attempt: i64, why: &str) -> Result<()> {
+    let r = load(conn, run)?;
+    let reserved: Option<f64> = conn.query_row("SELECT reserved_usd FROM model_calls WHERE run_id = ?1 AND turn = ?2 AND attempt = ?3", params![run, turn, attempt], |r| r.get(0))?;
+    let upper = reserved.unwrap_or((r.max_usd - r.cost_usd - r.lost_cost_upper_usd).max(0.0));
+    if conn.execute("UPDATE model_calls SET state = 'Lost', cost_usd = NULL, error = coalesce(error || '; ', '') || ?1, finished_at = ?2 WHERE run_id = ?3 AND turn = ?4 AND attempt = ?5 AND state IN ('Sent','Failed')", params![why, now_ms(), run, turn, attempt])? == 0 {
+        return Ok(());
+    }
+    conn.execute("UPDATE agent_runs SET lost_model_calls = lost_model_calls + 1, lost_cost_upper_usd = lost_cost_upper_usd + ?1 WHERE id = ?2", params![upper, run])?;
+    let reason = format!("model turn {turn} attempt {attempt} uncertain; use agent retry-model to authorize new spending");
+    conn.execute("UPDATE agent_runs SET state = 'Paused', state_reason = ?1, updated_at = ?2 WHERE id = ?3 AND state NOT IN ('Completed','Cancelled')", params![reason, now_ms(), run])?;
+    emit(conn, run, &r.root_goal_id, "model_call_lost", json!({"turn":turn,"attempt":attempt,"charged_upper_bound_usd":upper,"actual_cost_usd":null,"reason":why}))?;
+    if !matches!(r.state.as_str(), "Completed" | "Cancelled") {
+        emit(conn, run, &r.root_goal_id, "run_paused", json!({"reason":reason}))?;
+    }
+    Ok(())
+}
+
+fn unresolved_model(conn: &Connection, run: &str) -> Result<bool> {
+    Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM model_calls WHERE run_id = ?1 AND turn = ?2 AND (state = 'Sent' OR (state IN ('Lost','Failed') AND retry_authorized_at IS NULL)) AND attempt = (SELECT max(attempt) FROM model_calls WHERE run_id = ?1 AND turn = ?2))", params![run, assistant_turns(conn, run)?], |r| r.get(0))?)
+}
+
 fn h_model(ctx: &Ctx, b: &Value) -> Result<Value> {
     model_call(ctx, b, None)
 }
@@ -715,7 +737,11 @@ fn h_model(ctx: &Ctx, b: &Value) -> Result<Value> {
 // Review calls use the ordinary durable model journal and spend accounting,
 // but never enter the writer's assistant history or execute reviewer tools.
 fn model_call(ctx: &Ctx, b: &Value, reviewer: Option<&str>) -> Result<Value> {
-    let conn = hconn(&ctx.home)?;
+    let db = hconn(&ctx.home)?;
+    // Admission and attempt allocation share a write transaction. Two clients
+    // cannot dispatch the same turn, or consume an operator grant twice.
+    let conn = rusqlite::Transaction::new_unchecked(&db, rusqlite::TransactionBehavior::Immediate)?;
+    check_lease(&conn, ctx.epoch)?;
     let run_id = b["run"].as_str().context("run")?;
     let turn = b["turn"].as_i64().context("turn")?;
     if reviewer.is_none() && turn < 0 {
@@ -736,18 +762,23 @@ fn model_call(ctx: &Ctx, b: &Value, reviewer: Option<&str>) -> Result<Value> {
     if reviewer.is_none() && turn != expected {
         return Ok(json!({ "error": format!("turn {turn} is not the next turn ({expected})") }));
     }
-    if let Some(why) = budget_block(&run) {
-        set_state(&conn, ctx.epoch, &run, "Failed", Some(&format!("budget exceeded: {why}")))?;
-        return Ok(json!({ "stop": "Failed", "reason": why }));
+    let previous: Option<(String, Option<i64>, String)> = conn.query_row(
+        "SELECT state, retry_authorized_at, request_sha256 FROM model_calls WHERE run_id = ?1 AND turn = ?2 ORDER BY attempt DESC LIMIT 1",
+        params![run_id, turn], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    ).optional()?;
+    if let Some((state, authorization, _)) = &previous {
+        if state == "Sent" { return Ok(json!({ "pending": true })); }
+        if authorization.is_none() {
+            conn.execute("UPDATE agent_runs SET state = 'Paused', state_reason = 'model attempt requires explicit retry authorization' WHERE id = ?1", [run_id])?;
+            emit(&conn, run_id, &run.root_goal_id, "run_paused", json!({"reason":"unresolved model attempt", "turn":turn}))?;
+            conn.commit()?;
+            return Ok(json!({ "stop": "Paused" }));
+        }
     }
-    let failures: i64 = conn.query_row(
-        "SELECT count(*) FROM model_calls WHERE run_id = ?1 AND turn = ?2 AND state = 'Failed'",
-        params![run_id, turn],
-        |r| r.get(0),
-    )?;
-    if failures >= 3 {
-        set_state(&conn, ctx.epoch, &run, "Failed", Some("model upstream failed 3 times for one turn"))?;
-        return Ok(json!({ "stop": "Failed" }));
+    if let Some(why) = budget_block(&run) {
+        conn.commit()?;
+        set_state(&db, ctx.epoch, &run, "Failed", Some(&format!("budget exceeded: {why}")))?;
+        return Ok(json!({ "stop": "Failed", "reason": why }));
     }
     let req = &b["request"];
     let sent: Vec<Value> = req["messages"].as_array().cloned().unwrap_or_default().into_iter().filter(|m| m["role"] != "system").collect();
@@ -773,11 +804,18 @@ fn model_call(ctx: &Ctx, b: &Value, reviewer: Option<&str>) -> Result<Value> {
             let afford = if p_out > 0.0 { ((remaining - prompt_upper) / p_out).floor() } else { f64::MAX };
             if prompt_upper > remaining || afford < 1.0 {
                 let why = format!("the next model call could exceed the spend ceiling (${remaining:.6} left, prompt alone up to ${prompt_upper:.6})");
-                set_state(&conn, ctx.epoch, &run, "Failed", Some(&format!("budget exceeded: {why}")))?;
+                conn.commit()?;
+                set_state(&db, ctx.epoch, &run, "Failed", Some(&format!("budget exceeded: {why}")))?;
                 return Ok(json!({ "stop": "Failed", "reason": why }));
             }
             max_out = max_out.min(afford.min(i64::MAX as f64) as i64);
             prompt_upper + max_out as f64 * p_out
+        }
+        None if gateway::provider()?.0 == "ANTHROPIC_API_KEY" => {
+            // A known local refusal is not a dispatched/ambiguous attempt.
+            conn.commit()?;
+            set_state(&db, ctx.epoch, &run, "Failed", Some("Anthropic model prices are not configured; no request dispatched"))?;
+            return Ok(json!({"stop":"Failed", "reason":"model prices required"}));
         }
         None => remaining.max(0.0),
     };
@@ -794,25 +832,26 @@ fn model_call(ctx: &Ctx, b: &Value, reviewer: Option<&str>) -> Result<Value> {
         body.as_object_mut().unwrap().remove("tool_choice");
     }
     let body_s = body.to_string();
+    if previous.as_ref().is_some_and(|(_, _, sha)| *sha != sha256_hex(body_s.as_bytes())) {
+        let reason = "replacement request does not match the authorized request hash";
+        conn.execute("UPDATE agent_runs SET state = 'Paused', state_reason = ?1 WHERE id = ?2", params![reason, run_id])?;
+        emit(&conn, run_id, &run.root_goal_id, "run_paused", json!({"reason":reason,"turn":turn}))?;
+        conn.commit()?;
+        return Ok(json!({"stop":"Paused", "error":reason}));
+    }
     let attempt: i64 = conn.query_row(
-        "SELECT coalesce(max(attempt), 0) + 1 FROM model_calls WHERE run_id = ?1 AND turn = ?2",
-        params![run_id, turn],
+        "INSERT INTO model_calls (run_id, turn, attempt, state, request, request_sha256, started_at, reserved_usd)
+         SELECT ?1, ?2, coalesce(max(attempt), 0) + 1, 'Sent', ?3, ?4, ?5, ?6
+         FROM model_calls WHERE run_id = ?1 AND turn = ?2 RETURNING attempt",
+        params![run_id, turn, body_s, sha256_hex(body_s.as_bytes()), now_ms(), reserved],
         |r| r.get(0),
     )?;
-    {
-        let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
-        check_lease(&tx, ctx.epoch)?;
-        tx.execute(
-            "INSERT INTO model_calls (run_id, turn, attempt, state, request, request_sha256, started_at, reserved_usd)
-             VALUES (?1, ?2, ?3, 'Sent', ?4, ?5, ?6, ?7)",
-            params![run_id, turn, attempt, body_s, sha256_hex(body_s.as_bytes()), now_ms(), reserved],
-        )?;
-        emit(&tx, run_id, &run.root_goal_id, "model_request", json!({
+    emit(&conn, run_id, &run.root_goal_id, "model_request", json!({
             "turn": turn, "attempt": attempt, "messages": sent.len() + 1, "max_tokens": max_out, "reserved_usd": reserved,
             "request_sha256": sha256_hex(body_s.as_bytes()),
-        }))?;
-        tx.commit()?;
-    }
+    }))?;
+    conn.commit()?;
+    let conn = db;
     crash::point("agent.model.before_upstream");
     let started = now_ms();
     let res = gateway::call(&ctx.home, &body);
@@ -822,13 +861,9 @@ fn model_call(ctx: &Ctx, b: &Value, reviewer: Option<&str>) -> Result<Value> {
         Err(e) => {
             let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
             check_lease(&tx, ctx.epoch)?;
-            tx.execute(
-                "UPDATE model_calls SET state = 'Failed', error = ?1, finished_at = ?2 WHERE run_id = ?3 AND turn = ?4 AND attempt = ?5",
-                params![format!("{e:#}"), now_ms(), run_id, turn, attempt],
-            )?;
-            emit(&tx, run_id, &run.root_goal_id, "model_error", json!({ "turn": turn, "attempt": attempt, "error": format!("{e:#}") }))?;
+            lose_model_call(&tx, run_id, turn, attempt, &format!("{e:#}"))?;
             tx.commit()?;
-            return Ok(json!({ "error": format!("{e:#}") }));
+            return Ok(json!({ "stop": "Paused", "error": format!("{e:#}") }));
         }
     };
     // Normalise tool call ids so the journal is self-consistent.
@@ -845,12 +880,24 @@ fn model_call(ctx: &Ctx, b: &Value, reviewer: Option<&str>) -> Result<Value> {
     let tool_calls = msg["tool_calls"].as_array().filter(|a| !a.is_empty()).map(|a| Value::Array(a.clone()));
     let content = msg["content"].as_str().map(str::to_string);
     let usage = resp["usage"].clone();
-    let pt = usage["prompt_tokens"].as_i64().unwrap_or(0);
-    let ct = usage["completion_tokens"].as_i64().unwrap_or(0);
-    let cost = gateway::cost(&usage);
+    let pt = usage["prompt_tokens"].as_i64().filter(|n| *n >= 0);
+    let ct = usage["completion_tokens"].as_i64().filter(|n| *n >= 0);
+    let priced = ["ORBD_PRICE_IN_PER_MTOK", "ORBD_PRICE_OUT_PER_MTOK"].iter().all(|k|
+        std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok()).is_some_and(|p| p.is_finite() && p >= 0.0));
+    let cost = usage.get("cost").map(|v| v.as_f64()).unwrap_or_else(|| priced.then(|| gateway::cost(&usage)))
+        .filter(|c| c.is_finite() && *c >= 0.0);
     let resp_s = resp.to_string();
     let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
     check_lease(&tx, ctx.epoch)?;
+    let (Some(pt), Some(ct), Some(cost)) = (pt, ct, cost) else {
+        // Keep the received evidence, but never turn missing billing into $0
+        // or release the reservation. No assistant turn is committed/replayed.
+        tx.execute("UPDATE model_calls SET response = ?1, upstream_id = ?2 WHERE run_id = ?3 AND turn = ?4 AND attempt = ?5",
+            params![resp_s, resp["id"].as_str(), run_id, turn, attempt])?;
+        lose_model_call(&tx, run_id, turn, attempt, "response usage/cost missing or invalid; actual provider charge unknown")?;
+        tx.commit()?;
+        return Ok(json!({"stop":"Paused", "error":"unknown model usage/cost"}));
+    };
     tx.execute(
         "UPDATE model_calls SET state = 'Completed', response = ?1, prompt_tokens = ?2, completion_tokens = ?3,
            cost_usd = ?4, upstream_id = ?5, finished_at = ?6 WHERE run_id = ?7 AND turn = ?8 AND attempt = ?9",
@@ -2473,20 +2520,17 @@ pub fn agentd(home: &Path) -> Result<()> {
     atomic_write(&home.join("runtime").join("agent-loop.ts"), LOOP_TS.as_bytes())?;
     atomic_write(&home.join("runtime").join("engine-broker.ts"), engine::BROKER_TS.as_bytes())?;
     atomic_write(&home.join("runtime").join("engine-driver.ts"), engine::DRIVER_TS.as_bytes())?;
-    // Model calls in flight when the previous supervisor died: billed upstream
-    // (maybe), never recorded. Account for them; the turn will be re-asked.
-    let mut st = conn.prepare("SELECT run_id, turn, attempt, reserved_usd FROM model_calls WHERE state = 'Sent'")?;
-    let lost: Vec<(String, i64, i64, Option<f64>)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
-    for (run, turn, attempt, reserved) in lost {
+    // Uncertain execution is never permission for another paid request.
+    let mut st = conn.prepare("SELECT run_id, turn, attempt, state FROM model_calls WHERE state IN ('Sent','Failed')")?;
+    let lost: Vec<(String, i64, i64, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
+    for (run, turn, attempt, state) in lost {
         let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
         check_lease(&tx, lease.epoch)?;
-        let r = load(&tx, &run)?;
-        // Unknown usage: charge the reservation (or, without one, everything left).
-        let charge = reserved.unwrap_or((r.max_usd - r.cost_usd - r.lost_cost_upper_usd).max(0.0));
-        tx.execute("UPDATE model_calls SET state = 'Lost', cost_usd = NULL, finished_at = ?1 WHERE run_id = ?2 AND turn = ?3 AND attempt = ?4", params![now_ms(), run, turn, attempt])?;
-        tx.execute("UPDATE agent_runs SET lost_model_calls = lost_model_calls + 1, lost_cost_upper_usd = lost_cost_upper_usd + ?1 WHERE id = ?2", params![charge, run])?;
-        emit(&tx, &run, &r.root_goal_id, "model_call_lost", json!({ "turn": turn, "attempt": attempt, "charged_upper_bound_usd": charge,
-            "note": "supervisor died with the request in flight; real usage unknown, so the reserved upper bound is charged against the budget" }))?;
+        lose_model_call(&tx, &run, turn, attempt, if state == "Sent" {
+            "supervisor died with request outstanding; actual provider charge unknown"
+        } else {
+            "legacy failed request retained conservatively; actual provider charge unknown"
+        })?;
         tx.commit()?;
     }
     for id in conn.prepare("SELECT id, root_goal_id FROM agent_runs WHERE state IN ('Running','AwaitingApproval','Verifying')")?
@@ -2540,8 +2584,9 @@ fn deliver_steering(conn: &Connection, run_id: &str) -> Result<()> {
     let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     let run = load(&tx, run_id)?;
     if run.state != "Running" || run.engine != "orbd" { return Ok(()); }
-    let sent: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM model_calls WHERE run_id = ?1 AND state = 'Sent')", [run_id], |r| r.get(0))?;
-    if sent { return Ok(()); }
+    // A replacement grant binds to the original request, not queued steering.
+    let attempted: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM model_calls WHERE run_id = ?1 AND turn = ?2)", params![run_id, assistant_turns(&tx, run_id)?], |r| r.get(0))?;
+    if attempted { return Ok(()); }
     let messages = history(&tx, run_id)?;
     let answered: HashSet<&str> = messages.iter().filter_map(|m| m["tool_call_id"].as_str()).collect();
     for m in &messages {
@@ -2628,13 +2673,36 @@ pub fn request_flag(conn: &Connection, run: &str, flag: &str) -> Result<()> {
     Ok(())
 }
 
-/// Resume a paused run; ambiguous tool calls must be resolved first.
+/// Authorize exactly one successor attempt. Never clears a lost reservation.
+pub fn retry_model(conn: &Connection, run_id: &str, turn: i64, attempt: i64, reason: &str) -> Result<()> {
+    if reason.trim().is_empty() { bail!("model retry needs a reason"); }
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let run = load(&tx, run_id)?;
+    if run.engine != "orbd" || run.state != "Paused" || turn != assistant_turns(&tx, run_id)? { bail!("model retry requires the paused first-party run's unresolved turn"); }
+    let (latest, state, reserved, granted, sha): (i64, String, Option<f64>, Option<i64>, String) = tx.query_row(
+        "SELECT attempt, state, reserved_usd, retry_authorized_at, request_sha256 FROM model_calls WHERE run_id = ?1 AND turn = ?2 ORDER BY attempt DESC LIMIT 1", params![run_id, turn], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
+    if latest != attempt || state != "Lost" || granted.is_some() { bail!("not a recovered unresolved model attempt; restart agentd to recover legacy failures first"); }
+    if let Some(why) = budget_block(&run) { bail!("cannot authorize model retry: {why}"); }
+    let reserve = reserved.context("no known reservation for replacement")?;
+    if reserve > run.max_usd - run.cost_usd - run.lost_cost_upper_usd { bail!("remaining cumulative budget cannot cover replacement reservation"); }
+    let tools: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_tool_calls WHERE run_id = ?1 AND state = 'Ambiguous')", [run_id], |r| r.get(0))?;
+    if tools { bail!("interrupted tools require their own resolution; model authorization does not resolve them"); }
+    let who = std::env::var("USER").unwrap_or_else(|_| "operator".into());
+    tx.execute("UPDATE model_calls SET retry_authorized_by = ?1, retry_authorized_at = ?2, retry_reason = ?3 WHERE run_id = ?4 AND turn = ?5 AND attempt = ?6", params![who, now_ms(), reason, run_id, turn, attempt])?;
+    tx.execute("UPDATE agent_runs SET state = 'Running', state_reason = NULL, pause_requested = 0, updated_at = ?1 WHERE id = ?2", params![now_ms(),run_id])?;
+    emit(&tx, run_id, &run.root_goal_id, "model_retry_authorized", json!({"turn":turn,"previous_attempt":attempt,"next_attempt":attempt+1,"request_sha256":sha,"by":who,"reason":reason,"lost_cost_upper_usd":run.lost_cost_upper_usd}))?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Resume a paused run; model spending is a separate operator authorization.
 pub fn resume(conn: &Connection, run_id: &str, resolve: Option<(&str, &str)>) -> Result<()> {
-    let run = load(conn, run_id)?;
+    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
+    let run = load(&tx, run_id)?;
     if run.state != "Paused" {
         bail!("run {run_id} is {}", run.state);
     }
-    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
+    if unresolved_model(&tx, run_id)? { bail!("unresolved model request: use agent retry-model, not tool --resolve"); }
     if let Some((call, how)) = resolve {
         let row = tool_row(&tx, run_id, call)?.with_context(|| format!("no tool call {call}"))?;
         if row.state != "Ambiguous" {
@@ -2669,11 +2737,12 @@ pub fn resume(conn: &Connection, run_id: &str, resolve: Option<(&str, &str)>) ->
 
 /// Persistent sessions: continue a finished run's conversation with a new instruction.
 pub fn continue_run(conn: &Connection, run_id: &str, message: &str, extra_secs: i64) -> Result<()> {
-    let run = load(conn, run_id)?;
+    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
+    let run = load(&tx, run_id)?;
     if !matches!(run.state.as_str(), "Completed" | "Failed") {
         bail!("only Completed or Failed runs can be continued (run is {})", run.state);
     }
-    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
+    if unresolved_model(&tx, run_id)? { bail!("unresolved model request; continue cannot authorize model spending"); }
     append_msg(&tx, run_id, "user", Some(message), None, None)?;
     tx.execute(
         "UPDATE agent_runs SET state = 'Running', state_reason = NULL, receipt_path = NULL, finished_at = NULL, network_restored = 0,

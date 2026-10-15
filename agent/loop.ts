@@ -194,6 +194,9 @@ async function api(path: string, body: unknown): Promise<any> {
       if (r.status >= 500) throw new Error(j.error ?? `HTTP ${r.status}`);
       return j;
     } catch (e) {
+      // Never resend a potentially paid request on a transport error. The
+      // supervisor journal decides whether it completed or requires an operator.
+      if (path === "/v1/model") throw e;
       if (Date.now() > until) throw e;
       // Our supervisor's home is gone (deleted or moved): nothing to resume.
       if (!existsSync(SOCK) && Date.now() > until - 9 * 60 * 1000) throw e;
@@ -209,12 +212,12 @@ async function untilDone(path: string, body: unknown): Promise<any> {
   while (true) {
     const r = await api(path, body);
     if (!r.pending) return r;
+    await Bun.sleep(200);
   }
 }
 
 export async function main() {
   log("start");
-  let modelErrors = 0;
   while (true) {
     const st = await api("/v1/state", { run: RUN });
     if (st.state !== "Running") {
@@ -249,13 +252,10 @@ export async function main() {
       max_tokens: 4096,
     };
     const r = await untilDone("/v1/model", { run: RUN, turn: st.turn, request });
-    if (r.error) {
-      modelErrors++;
-      log(`model error: ${r.error}`);
-      await Bun.sleep(Math.min(1000 * 2 ** modelErrors, 15000));
-      continue;
+    if (r.error || r.stop) {
+      log(`model stopped: ${r.stop ?? r.error}; no automatic paid retry`);
+      return;
     }
-    modelErrors = 0;
     const calls = r.response?.choices?.[0]?.message?.tool_calls ?? [];
     log(`turn ${st.turn}: ${calls.length} tool call(s)${r.replayed ? " (replayed from journal)" : ""}`);
   }

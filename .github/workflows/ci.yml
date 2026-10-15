@@ -72,3 +72,12 @@ jobs:
         run: df -h / ; free -m ; docker system df ; docker ps -a --format '{{.Names}} {{.Status}}' | head -20
       - if: always()
         run: cat target/failure-matrix.log 2>/dev/null || true
+      - name: preserve scripted recovery evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scripted-recovery-${{ github.sha }}
+          path: |
+            target/recovery-evidence/
+            target/failure-matrix.log
+          if-no-files-found: warn

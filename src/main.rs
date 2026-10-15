@@ -510,6 +510,16 @@ enum AgentOp {
         #[arg(long)]
         resolve: Option<String>,
     },
+    /// Authorize one new paid attempt after an uncertain model request; preserves all costs.
+    RetryModel {
+        run: String,
+        #[arg(long)]
+        turn: i64,
+        #[arg(long)]
+        attempt: i64,
+        #[arg(long)]
+        reason: String,
+    },
     /// Continue a finished session with a new instruction.
     Continue {
         run: String,
@@ -988,6 +998,10 @@ fn agent_cmd(h: &Host, op: AgentOp) -> Result<()> {
             let res = resolve.as_deref().map(|r| r.split_once('=').ok_or_else(|| anyhow::anyhow!("use --resolve <call_id>=retry|fail|applied"))).transpose()?;
             coder::resume(conn, &run, res)?;
             println!("{run} resumed");
+        }
+        AgentOp::RetryModel { run, turn, attempt, reason } => {
+            coder::retry_model(conn, &run, turn, attempt, &reason)?;
+            println!("{run}: one replacement for model turn {turn} attempt {attempt} authorized; prior reservations retained");
         }
         AgentOp::Continue { run, message, extra_secs } => { coder::continue_run(conn, &run, &message, extra_secs)?; println!("{run} continuing"); }
         AgentOp::Steer { run, message } => { println!("queued instruction {}", coder::steer(conn, &run, &message)?); }

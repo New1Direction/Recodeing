@@ -130,6 +130,10 @@ if [ "$MODE" = self ]; then
   "$B" host exec gate -- bash -c 'cargo test --lib --offline --locked' > "$OUT/pre-agent-tests.log" 2>&1
 fi
 
+BARRIER_COMMAND=$(python3 scripts/acceptance/tool-barrier.py prepare "$ORBD_HOME" gate "$OUT/tool-recovery")
+GOAL="First use execute_command with timeout_secs=120 to run this exact bounded recovery probe (it waits for the test controller and changes no repository files):
+$BARRIER_COMMAND
+After it returns, do this task: $GOAL"
 "$B" host agentd > "$OUT/agentd-1.log" 2>&1 &
 AGENTD=$!
 trap 'kill $AGENTD 2>/dev/null || true' EXIT
@@ -141,19 +145,22 @@ log "run $RUN started ($MODEL, \$$MAX_USD, $MAX_TURNS turns, $MAX_TOOL_CALLS too
 echo "$RUN" > "$OUT/run-id"
 
 # ---------------------------------------------------------------- crash recovery
-# Kill the supervisor (SIGKILL) once the first tool call is in flight, then
-# restart it: the run must continue from its journal without re-executing.
-for _ in $(seq 1 600); do
-  if "$B" host agent watch "$RUN" --json | jq -e 'select(.type == "tool_dispatched")' >/dev/null 2>&1; then break; fi
-  st=$("$B" host agent status "$RUN" | jq -r .state)
-  case "$st" in Completed|Failed|Cancelled|Paused) break;; esac
-  sleep 0.5
-done
-if kill -0 "$AGENTD" 2>/dev/null; then
-  kill -9 "$AGENTD"; log "SIGKILLed agentd during the run (crash-recovery check)"
-  sleep 3
+# No historical dispatch counts as execution. The command fsyncs its start
+# marker and stays behind a bounded barrier until the new supervisor is ready.
+RECOVERY_OK=0
+if python3 scripts/acceptance/tool-barrier.py wait "$ORBD_HOME" gate "$OUT/tool-recovery" "$RUN"; then
+  kill -9 "$AGENTD"; log "SIGKILLed agentd while the worker command is held at its barrier"
+  wait "$AGENTD" 2>/dev/null || true
   "$B" host agentd > "$OUT/agentd-2.log" 2>&1 &
   AGENTD=$!
+  sleep 1
+  if python3 scripts/acceptance/tool-barrier.py release "$ORBD_HOME" gate "$OUT/tool-recovery" "$RUN"; then
+    RECOVERY_OK=1
+  fi
+fi
+if [ "$RECOVERY_OK" != 1 ]; then
+  log "recovery barrier failed; no arbitrary crash or paid retry; pausing and preserving evidence"
+  "$B" host agent pause "$RUN" || true
 fi
 
 # ---------------------------------------------------------------- wait
@@ -176,7 +183,9 @@ rm -rf "$OUT/run/files/engine"   # engine homes are never relevant here and neve
 "$B" host exec gate -- bash -c 'git -C /workspace/project diff --stat; git -C /workspace/project status --short' > "$OUT/run/workspace.txt" 2>&1 || true
 jq '{state, reason, usage}' "$OUT/run/status.json"
 
-if [ "$st" = Completed ] && jq -e '.passed == true and .digests_ok == true' "$OUT/run/proof.json" >/dev/null; then
+if [ "$RECOVERY_OK" = 1 ] && [ "$st" = Completed ] \
+  && python3 scripts/acceptance/tool-barrier.py verify "$ORBD_HOME" gate "$OUT/tool-recovery" "$RUN" \
+  && jq -e '.passed == true and .digests_ok == true' "$OUT/run/proof.json" >/dev/null; then
   log "GATE PASSED: independently verified; proof bundle digests intact"
 else
   log "GATE NOT PASSED (state $st); see the evidence"
