@@ -207,3 +207,36 @@ The earlier repair passed independent CI on
 77 Rust and 8 Bun tests, 5 explicit ignores. The combined harness must pass its own source
 CI before its one paid dispatch. Its real-model result remains unverified until evidence
 is downloaded, rehashed and audited; a failed job must not be rerun automatically.
+
+### Combined recovery result and evidence-export repair
+
+The combined harness passed independent [CI](https://github.com/New1Direction/ImOrb/actions/runs/38669103776)
+(77 Rust + 8 Bun tests; 5 ignored), but its one authorized
+[paid run](https://github.com/New1Direction/ImOrb/actions/runs/38670100067) **failed**.
+Run `run-c66e4f879c` exhausted 15 model turns without edits after repeatedly looking
+for tests under `/orb` rather than the repository root. Independent coding verification
+was not reached; human review remains pending. This is not a clean campaign success.
+
+The audited journal shows one Lost call, one explicit replacement authorization, 15
+Completed responses, no further uncertain calls or unapproved replacements, and one
+completed barrier command with unchanged worker identity across supervisor epochs 2–3.
+Completed-response token-priced cost was **$0.083870**, with **$0.031771** retained as
+the lost-call upper reservation: **$0.115641** conservatively accounted. The lost call's
+actual charge remains unknown. Fixture #1 remains exactly **$0.056661**, including its
+automatic-retry violation; combined conservative accounting is **$0.172302**.
+
+Coding failure exposed an evidence-export bug: the model completion check exited before
+the final worker verifier, which was also gated on coding success. The paid artifact
+therefore lacks the raw final worker receipt and artifact hashes. Its runner is gone;
+these historical files cannot be reconstructed or claimed as verified. The original
+evidence bundle's SHA256 is `137c07e8d21cbc9277c834c257319d3ae6ae64583a73d24345733949f6958b19`.
+
+The gate now runs independent recovery checks through `scripts/acceptance/finalize.sh`.
+A failed coding/model check cannot skip exporting a completed worker receipt; individual
+check logs and `finalization.json` retain the failure. Overall acceptance still requires
+Completed coding, both recovery checks and valid independent proof. The deterministic
+Docker regression exercises both Completed and turn-limit Failed runs with scripted
+providers, checking receipt/artifact hashes and no model calls during finalization.
+This repair does not qualify the paid coding task or repair its path-selection behavior.
+The one-test paid authorization is consumed. No paid rerun, tasks 2–10 or demo recovery
+is authorized by this repair; a new paid attempt requires separate owner approval.

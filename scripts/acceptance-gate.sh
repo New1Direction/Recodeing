@@ -238,14 +238,4 @@ export_run
 EXPORTED=1
 jq '{state, reason, usage}' "$OUT/run/status.json"
 
-if [ "$MODEL_RECOVERY" = 1 ]; then
-  python3 scripts/acceptance/model-recovery.py verify "$ORBD_HOME" "$RUN" "$OUT/model-recovery"
-fi
-if [ "$RECOVERY_OK" = 1 ] && [ "$st" = Completed ] \
-  && python3 scripts/acceptance/tool-barrier.py verify "$ORBD_HOME" gate "$OUT/tool-recovery" "$RUN" \
-  && jq -e '.passed == true and .digests_ok == true' "$OUT/run/proof.json" >/dev/null; then
-  log "GATE PASSED: independently verified; proof bundle digests intact"
-else
-  log "GATE NOT PASSED (state $st); see the evidence"
-  exit 1
-fi
+bash scripts/acceptance/finalize.sh "$ORBD_HOME" gate "$OUT" "$RUN" "$MODEL_RECOVERY" "$RECOVERY_OK"
