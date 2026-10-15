@@ -265,11 +265,14 @@ uses an actual Docker worker. Local validation is not the independent GitHub del
 | Legacy Failed request after upgrade | Conservatively recovered once; original error/request preserved, no automatic spending |
 | Supervisor reconnect with a real active tool | Durable command-start marker, live PID and worker heartbeat before crash; same container/start time, boot, task, attempt and fence after reconnect; one execution and one successful hashed result |
 | Barrier absent, timed out, completed, or identity changed | Test fails without an arbitrary crash or barrier release; historical dispatch alone is insufficient |
+| Combined recovery acceptance | One injected model loss must pause before the owner-authorized identity-bound replacement; then a real active tool survives supervisor reconnect in the same run. `agent_tool_barrier_survives_supervisor_reconnect` and the read-only model checkpoint verifier cover this with a scripted provider. An absent injected-retry grant refuses before inference; an additional uncertain call fails acceptance |
 | Bun receives a model error or HTTP 502 | One request then exit; published-code negative control retries instead |
 | Fixture #1 history | Behavior verified, crash-recovery acceptance failed, automatic paid retry violation; human review pending. $0.024906 completed-response cost + $0.031755 upper reservation = $0.056661 conservative total; lost-call actual charge unknown |
 | Engine crash test terminates its runner | Locally reproduced: procps-ng 4.0.2 parses `kill -9 -<pid>` as `kill(-1, SIGKILL)`, not the intended process group. A no-op signal interceptor proves the bad target without sending signals; cgroup `oom_kill=0`. The test now verifies driver ownership/session, uses `procs::kill_group`, and asserts the exact driver died. The repaired real-engine test passes. This does not establish the cause of the earlier GitHub runner loss, whose logs are unavailable |
 
-Paid repair acceptance and independent CI of this unpublished repair remain **unverified**.
+The first repair passed independent GitHub CI on `f94af65` (77 Rust + 8 Bun, 5 ignored).
+The new combined harness and paid recovery acceptance require their own validation; do
+not treat the earlier green CI or historical paid fixture as that result.
 Pilot and external-engine paid recovery are outside this first-party repair and remain
 unqualified for the campaign; host-network isolation and engine sandboxing are still blockers.
 

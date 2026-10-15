@@ -183,3 +183,27 @@ for broader use. No direct `orbd-demo` command or recovery was performed, but th
 broad signal may have affected same-user processes; its state was not assessed or repaired.
 Its [separate incident](https://github.com/New1Direction/ImOrb/issues/1) does not authorize
 recovery. No new platform feature should displace these blockers.
+
+### One bounded combined recovery acceptance
+
+The owner approved `claude-haiku-4-5-20251001` and a **cumulative $0.50** for one new
+recovery acceptance, including lost reservations and one explicitly authorized replacement.
+This is not campaign task 1 again, nor permission for tasks 2–10. The historical $0.056661
+remains unchanged; record the new recovery result separately and add its conservative
+accounting to the original $5 total.
+
+`acceptance.yml` mode `recovery` requires both `authorize_injected_retry=true` and an owner
+approval reference. The controller injects loss of **only turn 0, attempt 1**, proves Paused
+and ordinary-resume refusal, saves the request/hash/reservation, then invokes `retry-model`
+once for that exact run/turn/attempt under the dispatch's owner grant. This preauthorized
+test intervention is not an automatic retry policy: any additional uncertain call stops.
+The same run then crosses the active-worker barrier, survives another supervisor crash,
+and must produce one completed tool result and independent fixture proof. No budget,
+deadline, reservation or attempt history is reset. The fixture fixes clamp; it is not a
+new genuine ImOrb defect or a human-accepted campaign result.
+
+The earlier repair passed independent CI on
+[f94af65](https://github.com/New1Direction/ImOrb/commit/f94af65eea3d446198db8401dcf9b1015b15a228):
+77 Rust and 8 Bun tests, 5 explicit ignores. The combined harness must pass its own source
+CI before its one paid dispatch. Its real-model result remains unverified until evidence
+is downloaded, rehashed and audited; a failed job must not be rerun automatically.
