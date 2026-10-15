@@ -96,3 +96,19 @@ Migration gates, in order:
 
 Amp remains a fallback for platform maintenance, not a benchmark task executor or rescuer.
 `orbd-demo` is excluded; no recovery, restart or cleanup is authorized by this sprint.
+
+## Sequential post-gate hardening: planned tests, not new features
+
+Start only after the bounded recovery gate is audited. Review and pass one stage before
+starting the next; do not execute benchmark tasks in parallel with platform repairs.
+
+| Order | Boundary | Required tests / exit condition |
+|---|---|---|
+| 1 | Host-network and external-engine isolation | Disposable host canaries: deny orb-to-host IPv4/IPv6 and metadata, cross-orb grant spoofing, engine reads of host credentials, and unauthorized engine egress. Keep authenticated broker/proxy paths working. Extend `tests/platform.rs` and `tests/agent.rs`; no untrusted rollout before denied and allowed cases pass |
+| 2 | Accounting across every model entry point | Crash before dispatch, during response and before commit; missing usage, repeated restart, stale grant and insufficient budget. Preserve all reservations, unknown costs and task denominators, including Pilot/engine paths before enabling paid use there |
+| 3 | Persistent scheduling | Specify durable occurrence IDs and missed-run policy before implementation. Test duplicate delivery, restart, overdue work, cancellation and America/Edmonton DST gaps/folds. A schedule never supplies missing spending/retry authorization |
+| 4 | Remote runners | Extend `tests/runners.rs` on real authorized hardware: partition/reconnect, revocation, stale fencing, exact process-group termination, forged/duplicate results, artifact hashes and protected source boundaries. Linux substitutes do not qualify macOS |
+| 5 | Bounded soak/recovery | Scripted providers first: repeated crashes, disk pressure and reconnects; sample RSS, disk, file descriptors and processes. Reconcile every attempt, reservation, result and intervention. Any unexplained duplicate, lost reservation or resource growth blocks release |
+
+These stages do not authorize deployments, production access, additional paid tasks,
+or recovery of `orbd-demo`. Each paid expansion requires a separate owner decision.

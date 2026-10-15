@@ -8,10 +8,17 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "preflight (free), fixture/self or one campaign task ($0.50; $5 cohort maximum)"
+        description: "preflight (free), recovery, fixture/self or one campaign task ($0.50; $5 cohort maximum)"
         type: choice
-        options: [preflight, fixture, self, campaign]
+        options: [preflight, recovery, fixture, self, campaign]
         default: preflight
+      authorize_injected_retry:
+        description: "Owner authorizes ONE replacement of recovery's deliberately lost turn 0 attempt 1, within the same $0.50"
+        type: boolean
+        default: false
+      recovery_approval:
+        description: "Owner approval reference/reason for that one injected replacement (recovery only)"
+        type: string
       campaign_task:
         description: "Campaign task: start with 1 (fixture), then 7 (ImOrb); audit before continuing"
         type: choice
@@ -74,6 +81,8 @@ jobs:
         run: scripts/acceptance-gate.sh
         env:
           MODE: ${{ inputs.mode }}
+          AUTHORIZE_INJECTED_RETRY: ${{ inputs.authorize_injected_retry }}
+          RECOVERY_APPROVAL: ${{ inputs.recovery_approval }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       - name: record campaign outcome, including setup failures
         if: always() && inputs.mode == 'campaign' && env.OUT != ''

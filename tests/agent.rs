@@ -1097,12 +1097,22 @@ fn agent_tool_barrier_survives_supervisor_reconnect() {
     let prepared = probe(&env, "prepare", "");
     assert!(prepared.status.success(), "{}", String::from_utf8_lossy(&prepared.stderr));
     *command.lock().unwrap() = String::from_utf8(prepared.stdout).unwrap().trim_end().into();
-    env.start_agentd(&[]);
+    env.start_agentd(&[("ORBD_CRASH_AT", "agent.model.after_upstream")]);
     // No worker start means timeout, never permission to kill the supervisor.
     let missing = probe(&env, "wait", "nonexistent-run");
     assert!(!missing.status.success() && String::from_utf8_lossy(&missing.stderr).contains("barrier timeout"));
     assert!(env.agentd.as_mut().unwrap().try_wait().unwrap().is_none());
-    let run = env.ok(&["agent", "start", &orb, "--model", "scripted/acceptance", "--goal", "barrier probe", "--verify", "test -f barrier-result.txt"]).trim().to_string();
+    let run = env.ok(&["agent", "start", &orb, "--model", "scripted/acceptance", "--goal", "barrier probe", "--max-usd", "0.50", "--verify", "test -f barrier-result.txt"]).trim().to_string();
+    assert!(wait_exit(&mut env.agentd, 30));
+    env.start_agentd(&[]);
+    env.wait_state(&run, &["Paused"], 10);
+    let model_probe = |env: &Env, op: &str| Command::new("python3").arg("scripts/acceptance/model-recovery.py").arg(op)
+        .arg(&env.home).arg(&run).arg(out.join("model-recovery")).output().unwrap();
+    let checkpoint = model_probe(&env, "checkpoint");
+    assert!(checkpoint.status.success(), "{}", String::from_utf8_lossy(&checkpoint.stderr));
+    assert_eq!(served.calls.lock().unwrap().len(), 1, "checkpoint must not authorize spending");
+    assert!(!env.run(&["agent", "resume", &run]).status.success());
+    env.ok(&["agent", "retry-model", &run, "--turn", "0", "--attempt", "1", "--reason", "explicit scripted combined-recovery authorization"]);
     let ready = probe(&env, "wait", &run);
     assert!(ready.status.success(), "{}", String::from_utf8_lossy(&ready.stderr));
     let before = std::fs::read(out.join("before.json")).unwrap();
@@ -1116,7 +1126,7 @@ fn agent_tool_barrier_survives_supervisor_reconnect() {
     env.start_agentd(&[]);
     let reconnected = probe(&env, "check", &run);
     assert!(reconnected.status.success(), "{}", String::from_utf8_lossy(&reconnected.stderr));
-    assert_eq!(served.calls.lock().unwrap().len(), 1, "no model request while the tool is held");
+    assert_eq!(served.calls.lock().unwrap().len(), 2, "no model request while the tool is held");
     let mut wrong: Value = serde_json::from_slice(&before).unwrap();
     wrong["fence"] = json!(-1);
     std::fs::write(out.join("before.json"), wrong.to_string()).unwrap();
@@ -1129,8 +1139,10 @@ fn agent_tool_barrier_survives_supervisor_reconnect() {
     let verified = probe(&env, "verify", &run);
     assert!(verified.status.success(), "{}", String::from_utf8_lossy(&verified.stderr));
     assert!(!probe(&env, "check", &run).status.success(), "historical completion is not an active barrier");
-    assert_eq!(s["usage"]["lost_model_calls"], 0);
-    matrix("agent: deterministic command barrier | PASS | durable worker start, timeout and stale-marker controls; same container/start time, worker boot, task, attempt and fence across reconnect; one execution and one fenced result");
+    let verified_model = model_probe(&env, "verify");
+    assert!(verified_model.status.success(), "{}", String::from_utf8_lossy(&verified_model.stderr));
+    assert_eq!(s["usage"]["lost_model_calls"], 1);
+    matrix("agent: combined model/tool recovery | PASS | injected first model loss pauses; explicit replacement; reservation retained; durable worker start, timeout and stale-marker controls; same container/start time, worker boot, task, attempt and fence across reconnect; one execution and one fenced result");
 }
 
 #[test]

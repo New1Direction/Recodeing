@@ -15,7 +15,16 @@
 #   MAX_USD=0.50, MAX_TURNS=15, MAX_TOOL_CALLS=30, DEADLINE_SECS=900.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-MODE="${MODE:?MODE=preflight|fixture|self|campaign}"
+MODE="${MODE:?MODE=preflight|fixture|self|campaign|recovery}"
+MODEL_RECOVERY=0
+if [ "$MODE" = recovery ]; then
+  # A dispatch must carry an explicit owner grant for this one injected loss.
+  # This is not permission to retry any other failed/uncertain model request.
+  [ "${AUTHORIZE_INJECTED_RETRY:-false}" = true ] || { echo "explicit injected-retry authorization required before spending"; exit 2; }
+  : "${RECOVERY_APPROVAL:?owner approval reference required}"
+  MODEL_RECOVERY=1
+  MODE=fixture
+fi
 if [ "$MODE" = campaign ]; then
   MODE=$(python3 scripts/acceptance/dogfood.py mode "${DOGFOOD_TASK:?campaign task required}")
 else
@@ -41,6 +50,27 @@ OUT="${OUT:-$PWD/acceptance-evidence}"
 export ORBD_HOME="${ORBD_HOME:-$(mktemp -d)/orbd}"
 mkdir -p "$ORBD_HOME" "$OUT"
 log() { printf '[gate %s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
+
+export_run() {
+  mkdir -p "$OUT/run"
+  "$B" host agent status "$RUN" > "$OUT/run/status.json"
+  "$B" host agent watch "$RUN" > "$OUT/run/trace.txt"
+  "$B" host agent watch "$RUN" --json > "$OUT/run/events.jsonl"
+  "$B" host agent proof "$RUN" --json > "$OUT/run/proof.json" 2>/dev/null || echo '{"note": "no proof bundle"}' > "$OUT/run/proof.json"
+  python3 scripts/acceptance/export-evidence.py "$ORBD_HOME/host.db" "$RUN" "$OUT/run"
+  cp -r "$ORBD_HOME/agent/$RUN"/. "$OUT/run/files/" 2>/dev/null || true
+  rm -rf "$OUT/run/files/engine"
+  "$B" host exec gate -- bash -c 'git -C /workspace/project diff --stat; git -C /workspace/project status --short' > "$OUT/run/workspace.txt" 2>&1 || true
+}
+
+finish() {
+  rc=$?
+  trap - EXIT
+  if [ -n "${RUN:-}" ] && [ "${EXPORTED:-0}" != 1 ]; then export_run || true; fi
+  # AGENTD is a child spawned below, never a PID supplied by a run/model.
+  if [[ "${AGENTD:-}" =~ ^[0-9]+$ ]] && [ "$AGENTD" -gt 1 ]; then kill "$AGENTD" 2>/dev/null || true; fi
+  exit "$rc"
+}
 
 # ---------------------------------------------------------------- preflight
 preflight() {
@@ -134,15 +164,47 @@ BARRIER_COMMAND=$(python3 scripts/acceptance/tool-barrier.py prepare "$ORBD_HOME
 GOAL="First use execute_command with timeout_secs=120 to run this exact bounded recovery probe (it waits for the test controller and changes no repository files):
 $BARRIER_COMMAND
 After it returns, do this task: $GOAL"
-"$B" host agentd > "$OUT/agentd-1.log" 2>&1 &
+if [ "$MODEL_RECOVERY" = 1 ]; then
+  ORBD_CRASH_AT=agent.model.after_upstream "$B" host agentd > "$OUT/agentd-1.log" 2>&1 &
+else
+  "$B" host agentd > "$OUT/agentd-1.log" 2>&1 &
+fi
 AGENTD=$!
-trap 'kill $AGENTD 2>/dev/null || true' EXIT
+trap finish EXIT
 sleep 1
 RUN=$("$B" host agent start gate --project "$PROJECT" --engine orbd --model "$MODEL" --proof "$CONTRACT" --goal "$GOAL" \
   --max-usd "$MAX_USD" --max-turns "$MAX_TURNS" --max-tool-calls "$MAX_TOOL_CALLS" --deadline-secs "$DEADLINE_SECS" \
   --tool-timeout-secs "$TOOL_TIMEOUT" --max-verifications 2)
 log "run $RUN started ($MODEL, \$$MAX_USD, $MAX_TURNS turns, $MAX_TOOL_CALLS tool calls, ${DEADLINE_SECS}s)"
 echo "$RUN" > "$OUT/run-id"
+
+if [ "$MODEL_RECOVERY" = 1 ]; then
+  # Crash only the initial supervisor, after the first provider call returns but
+  # before its response can be committed. Unknown billing retains its reservation.
+  for _ in $(seq 1 330); do
+    if ! kill -0 "$AGENTD" 2>/dev/null; then break; fi
+    sleep 1
+  done
+  if kill -0 "$AGENTD" 2>/dev/null; then log "model fault point not reached; stopping"; exit 1; fi
+  wait "$AGENTD" 2>/dev/null || true
+  grep -q 'ORBD_CRASH_INJECTED agent.model.after_upstream' "$OUT/agentd-1.log"
+  "$B" host agentd > "$OUT/agentd-model-recovery.log" 2>&1 &
+  AGENTD=$!
+  for _ in $(seq 1 30); do
+    [ "$("$B" host agent status "$RUN" | jq -r .state)" = Paused ] && break
+    sleep 0.1
+  done
+  python3 scripts/acceptance/model-recovery.py checkpoint "$ORBD_HOME" "$RUN" "$OUT/model-recovery"
+  if "$B" host agent resume "$RUN" > "$OUT/model-recovery/resume-refused.log" 2>&1; then
+    log "ordinary resume incorrectly authorized model spending"; exit 1
+  fi
+  # Materialize the owner grant for this exact run/turn/attempt. No retry loop:
+  # budget refusal, another loss, or a changed request ends acceptance.
+  jq -n --arg run "$RUN" --arg approval "$RECOVERY_APPROVAL" --arg actor "${GITHUB_ACTOR:-operator}" \
+    --arg sha "${GITHUB_SHA:-local-scripted}" --arg job "${GITHUB_RUN_ID:-local-scripted}" \
+    '{run:$run,turn:0,attempt:1,approval:$approval,actor:$actor,source_sha:$sha,workflow_run:$job,max_usd:0.50}' > "$OUT/model-recovery/owner-grant.json"
+  "$B" host agent retry-model "$RUN" --turn 0 --attempt 1 --reason "$RECOVERY_APPROVAL" > "$OUT/model-recovery/authorization.log"
+fi
 
 # ---------------------------------------------------------------- crash recovery
 # No historical dispatch counts as execution. The command fsyncs its start
@@ -172,17 +234,13 @@ done
 log "run $RUN ended: $st"
 
 # ---------------------------------------------------------------- evidence
-mkdir -p "$OUT/run"
-"$B" host agent status "$RUN" > "$OUT/run/status.json"
-"$B" host agent watch "$RUN" > "$OUT/run/trace.txt"
-"$B" host agent watch "$RUN" --json > "$OUT/run/events.jsonl"
-"$B" host agent proof "$RUN" --json > "$OUT/run/proof.json" 2>/dev/null || echo '{"note": "no proof bundle"}' > "$OUT/run/proof.json"
-python3 scripts/acceptance/export-evidence.py "$ORBD_HOME/host.db" "$RUN" "$OUT/run"
-cp -r "$ORBD_HOME/agent/$RUN"/. "$OUT/run/files/" 2>/dev/null || true
-rm -rf "$OUT/run/files/engine"   # engine homes are never relevant here and never uploaded
-"$B" host exec gate -- bash -c 'git -C /workspace/project diff --stat; git -C /workspace/project status --short' > "$OUT/run/workspace.txt" 2>&1 || true
+export_run
+EXPORTED=1
 jq '{state, reason, usage}' "$OUT/run/status.json"
 
+if [ "$MODEL_RECOVERY" = 1 ]; then
+  python3 scripts/acceptance/model-recovery.py verify "$ORBD_HOME" "$RUN" "$OUT/model-recovery"
+fi
 if [ "$RECOVERY_OK" = 1 ] && [ "$st" = Completed ] \
   && python3 scripts/acceptance/tool-barrier.py verify "$ORBD_HOME" gate "$OUT/tool-recovery" "$RUN" \
   && jq -e '.passed == true and .digests_ok == true' "$OUT/run/proof.json" >/dev/null; then
