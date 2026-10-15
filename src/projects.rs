@@ -93,6 +93,11 @@ impl Spec {
         if !self.tests.iter().any(|t| t.name == self.verification.test) {
             bail!("verification.test {:?} is not one of the approved tests", self.verification.test);
         }
+        for test in &self.tests {
+            if test.command.trim().is_empty() {
+                bail!("test command for {:?} cannot be empty or whitespace-only", test.name);
+            }
+        }
         for p in &self.restrictions.forbidden_commands {
             Regex::new(p).with_context(|| format!("forbidden_commands: bad regex {p:?}"))?;
         }
@@ -229,5 +234,27 @@ forbidden_commands = ['npm\s+run\s+(worker|deploy)', '\bgit\s+push\b']
         let (got, sha) = must(&c, "demo").unwrap();
         assert_eq!(got.verification_test().command, "node --test");
         assert_eq!(sha, sha256_hex(SPEC.as_bytes()));
+    }
+
+    #[test]
+    fn reject_empty_and_whitespace_only_test_commands() {
+        // Valid command should pass
+        assert!(parse(SPEC).is_ok(), "valid command should pass");
+
+        // Empty command should fail
+        let empty = SPEC.replace(r#"command = "node --test""#, r#"command = """#);
+        assert!(parse(&empty).is_err(), "empty command should be rejected");
+
+        // Whitespace-only command should fail
+        let whitespace = SPEC.replace(r#"command = "node --test""#, r#"command = "   ""#);
+        assert!(parse(&whitespace).is_err(), "whitespace-only command should be rejected");
+
+        // Tab-only command should fail
+        let tabs = SPEC.replace(r#"command = "node --test""#, r#"command = "\t\t""#);
+        assert!(parse(&tabs).is_err(), "tab-only command should be rejected");
+
+        // Command with valid text should pass
+        let valid = SPEC.replace(r#"command = "node --test""#, r#"command = "  npm test  ""#);
+        assert!(parse(&valid).is_ok(), "command with valid text should pass even with surrounding whitespace");
     }
 }
