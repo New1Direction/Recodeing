@@ -143,7 +143,7 @@ TOML
 else
   # ImOrb itself, from the exact commit under test.
   if [ -n "${DOGFOOD_TASK:-}" ]; then python3 scripts/acceptance/dogfood.py prepare "$DOGFOOD_TASK" "$WORK" "$OUT"; fi
-  git clone -q --bare "$PWD" "$WORK/origin.git"
+  python3 scripts/acceptance/prepare-source.py "$PWD" "$WORK/origin.git" "${GITHUB_SHA:-$(git rev-parse HEAD)}" > "$OUT/source-preparation.json"
   sed "s#^url = .*#url = \"file://$WORK/origin.git\"#" projects/imorb.toml > "$WORK/project.toml"
   # Private-repository GitHub runners have two CPUs; large requires four.
   PROJECT=imorb; SIZE=medium; CONTRACT=scripts/acceptance/self-contract.json; TOOL_TIMEOUT=300

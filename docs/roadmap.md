@@ -59,20 +59,23 @@ faults (sum, mean, median, stable uniqueness, chunking, slug normalization), the
 ImOrb defects (empty verification commands, HTTP project resolution, masked pipeline
 failures, unpinned proof manifests). No task creates a broader platform feature.
 
-**Campaign suspended: 1/10 attempted, 0 accepted, 0 clean cutover passes.** Fixture #1's
+**Campaign suspended: 2/10 dispatched, 1 reached inference, 0 accepted campaign results.** Fixture #1's
 behavior was independently verified, but crash-recovery acceptance failed: the historical
 dispatch trigger killed inference instead of an active tool, and the run automatically
 retried a paid model request. Human review is pending; no genuine ImOrb task has run.
 Completed-response cost is $0.024906, lost-call upper reservation $0.031755, conservatively
 accounted total $0.056661. The lost request's actual charge is unknown. Preserve this failed
-attempt and its costs; never replace it with a clean rerun or reset the $5 cohort budget.
+attempt and its costs; never replace it with a clean rerun or reset accounting.
 See [the accounting record](independence.md#campaign-suspended-after-fixture-1).
 
-Do not dispatch task #7 or repeat fixture #1. First review the fail-closed recovery repair,
-then publish and pass the full independent Rust/Bun/Docker CI suite. Only after green CI,
-request authorization for **exactly one** new bounded paid acceptance, not the remaining
-campaign. Each fresh task remains capped at $0.50, 15 turns, 30 tools and 900 seconds;
-the cohort remains capped at $5 including unsuccessful attempts and reservations.
+The owner accepted the separate first-party recovery gate (run 38765812255). Task #7 then
+failed preparation before inference: its detached-SHA bare source lacked the registered
+`main` branch. It produced no candidate and added $0 model cost. Review the source-preparation
+repair before publication and independent CI; redispatch requires separate authorization.
+Do not repeat fixture #1 or substitute another task. Each authorized task remains capped
+at $0.50, 15 turns, 30 tools and 900 seconds. The owner raised the total Anthropic campaign
+ceiling to $40, including the preserved **$0.242334**; **$39.757666** remains. This is a credit
+ceiling, not permission for further dispatches, retries, pushes, merges or deployments.
 No automatic reruns or silent budget resets. Stop on a failed security boundary,
 ambiguous execution, or untrustworthy budget accounting.
 Every job retains `ledger.json`, raw usage, failures/retries, elapsed time, interventions,
@@ -81,9 +84,9 @@ must be reported separately from ImOrb results; neither proves general everyday 
 
 Migration gates, in order:
 
-1. Review and independently validate the no-automatic-model-retry repair and deterministic
-   worker barrier with scripted providers. Obtain separate authorization for one paid
-   acceptance after green CI; retain the suspended cohort and original failed attempt.
+1. The bounded first-party recovery gate is accepted. Resolve task #7's preparation blocker,
+   review and independently validate the repair, then obtain a new dispatch authorization.
+   Preserve both campaign failures and the consumed model-retry grant.
 2. Human-review all ten results and evidence. Report completion and acceptance rates,
    first-attempt success, total spend (including failures), elapsed time and interventions.
    Amp-assisted repair disqualifies that attempt; do not replace its failure in the ledger.
