@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Default)]
 struct Served {
-    /// (turn, request body sha, prompt tokens, completion tokens, cost) per answered request.
+    /// (turn, canonical request JSON sha, prompt tokens, completion tokens, cost) per answered request.
     calls: Arc<Mutex<Vec<(usize, String, i64, i64, f64)>>>,
     /// Authorization header of every chat request ("" if absent).
     auth: Arc<Mutex<Vec<String>>>,
@@ -88,11 +88,14 @@ fn start_model(script: Script) -> (u16, Served) {
                 r.read_exact(&mut body).unwrap();
                 let req: Value = serde_json::from_slice(&body).unwrap();
                 let turn = req["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "assistant").count();
-                let message = script(turn, &req);
+                let mut message = script(turn, &req);
+                // A scripted provider can return malformed/missing usage without
+                // changing the independent accounting of what it received.
+                let usage_override = message.as_object_mut().and_then(|m| m.remove("_test_usage"));
                 let pt = (body.len() / 4) as i64;
                 let ct = 40 + turn as i64;
                 let cost = pt as f64 * P_IN + ct as f64 * P_OUT;
-                let sha = format!("{:x}", body.len());
+                let sha = orbd::util::sha256_hex(req.to_string().as_bytes());
                 served.calls.lock().unwrap().push((turn, sha, pt, ct, cost));
                 let mut resp = json!({
                     "id": format!("gen-{turn}"), "model": req["model"], "object": "chat.completion",
@@ -103,6 +106,7 @@ fn start_model(script: Script) -> (u16, Served) {
                 if req["model"] == "anthropic/compat" {
                     resp["usage"].as_object_mut().unwrap().remove("cost");
                 }
+                if let Some(usage) = usage_override { resp["usage"] = usage; }
                 let b = resp.to_string();
                 let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len()).as_bytes());
             });
@@ -284,7 +288,6 @@ impl Drop for Env {
             let _ = self.run(&["destroy", &o]);
         }
         let _ = self.run(&["snapshots", "delete", "sha256:"]);
-        let _ = Command::new("pkill").args(["-f", &format!("ORBD_RUN=.*{}", self.dir.display())]).status();
         if std::env::var("ORBD_KEEP_E2E").is_err() {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
@@ -816,13 +819,6 @@ then add one more test case to test/clamp.test.ts. Do not modify test/math.test.
 // ---------------------------------------------------------------------------
 // Spike 002B validation (no live model needed)
 
-fn write_then_finish(file: &'static str) -> Script {
-    Arc::new(move |turn, _| match turn {
-        0 => json!({ "role": "assistant", "content": null, "tool_calls": [tool_call(0, 0, "edit_file", json!({ "path": file, "old_str": "", "new_str": "ok\n" }))] }),
-        _ => json!({ "role": "assistant", "content": "done" }),
-    })
-}
-
 #[test]
 fn anthropic_compat_uses_host_key_and_accounts_token_cost() {
     let _g = serial();
@@ -925,46 +921,216 @@ fn agent_credentials_stay_on_host() {
 #[test]
 fn agent_interrupted_model_requests_are_charged_conservatively() {
     let _g = serial();
-    let (port, served) = start_model(write_then_finish("f.txt"));
-    let mut env = Env::new(port);
-    let orb = env.create_orb("lost");
-    for point in ["agent.model.after_upstream", "agent.model.before_upstream"] {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let hold = Arc::new(AtomicBool::new(false));
+    let holding = hold.clone();
+    let bad_usage = Arc::new(AtomicBool::new(false));
+    let bad = bad_usage.clone();
+    let upstream_error = Arc::new(AtomicBool::new(false));
+    let failing = upstream_error.clone();
+    let (port, served) = start_model(Arc::new(move |turn, _| {
+        while holding.load(Ordering::SeqCst) { std::thread::sleep(Duration::from_millis(10)); }
+        if failing.swap(false, Ordering::SeqCst) { return Value::Null; }
+        let mut message = json!({"role":"assistant","tool_calls":[tool_call(turn,0,"read_file",json!({"path":"unused"}))]});
+        if bad.swap(false, Ordering::SeqCst) { message["_test_usage"] = Value::Null; }
+        message
+    }));
+    // Model authority needs a real supervisor/loop/provider, but no worker.
+    // Seed only the run precondition; the returned read cannot execute because
+    // no orb exists. The separate barrier test exercises actual Docker work.
+    let dir = std::env::temp_dir().join(format!("orbd-model-{}", rnd()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut env = Env { home: dir.join("home"), origin: dir.join("origin.git"), dir, orbs: vec![], agentd: None, model_port: port, agentd_logs: 0 };
+    env.ok(&["agent", "list"]);
+    for point in ["agent.model.after_upstream", "agent.model.before_upstream", "outstanding", "unknown_usage", "legacy_failure", "upstream_error"] {
         let before = served.calls.lock().unwrap().len();
-        env.start_agentd(&[("ORBD_CRASH_AT", point)]);
-        let run = env.ok(&["agent", "start", &orb, "--goal", "write f.txt", "--model", "scripted/lost", "--verify", "test -f f.txt", "--max-usd", "1"]).trim().to_string();
-        assert!(wait_exit(&mut env.agentd, 60), "agentd should crash at {point}");
+        let received = served.auth.lock().unwrap().len();
+        let undispatched = matches!(point, "agent.model.before_upstream" | "legacy_failure");
+        hold.store(point == "outstanding", Ordering::SeqCst);
+        bad_usage.store(point == "unknown_usage", Ordering::SeqCst);
+        upstream_error.store(point == "upstream_error", Ordering::SeqCst);
+        let run = format!("model-{}", rnd());
+        env.db().execute("INSERT INTO agent_runs (id, root_goal_id, orb, goal, model, state, permissions, base_commit, verify_command,
+            max_turns, max_tool_calls, max_tokens, max_usd, max_verifications, deadline_at, tool_timeout_secs, created_at, updated_at)
+            VALUES (?1,?1,'absent','read unused','scripted/lost','Running','standard','base','true',15,30,100000,1,2,9999999999999,60,0,0)", [&run]).unwrap();
+        env.db().execute("INSERT INTO agent_messages (run_id,seq,role,content,created_at) VALUES (?1,1,'user','read unused',0)", [&run]).unwrap();
+        env.start_agentd(&[("ORBD_CRASH_AT", if point == "legacy_failure" { "agent.model.before_upstream" } else { point })]);
+        if point == "outstanding" {
+            let until = Instant::now() + Duration::from_secs(30);
+            while served.auth.lock().unwrap().len() == received {
+                assert!(Instant::now() < until, "provider never received request");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            env.kill_agentd();
+            hold.store(false, Ordering::SeqCst);
+        } else if !matches!(point, "unknown_usage" | "upstream_error") {
+            assert!(wait_exit(&mut env.agentd, 60), "agentd should crash at {point}");
+        } else {
+            env.wait_state(&run, &["Paused"], 10);
+            env.kill_agentd();
+        }
+        if point == "legacy_failure" {
+            env.db().execute("UPDATE model_calls SET state='Failed', error='original legacy error' WHERE run_id=?1", [&run]).unwrap();
+        }
         env.start_agentd(&[]);
-        let s = env.wait_state(&run, &["Completed", "Failed"], 120);
-        assert_eq!(s["state"], "Completed", "{s}");
+        let paused = env.wait_state(&run, &["Paused", "Completed", "Failed"], 60);
+        assert_eq!(paused["state"], "Paused", "must not automatically re-request: {paused}");
+        let original: (String, String, f64) = env.db().query_row("SELECT request, request_sha256, reserved_usd FROM model_calls WHERE run_id=?1 AND turn=0 AND attempt=1", [&run], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+        assert_eq!(orbd::util::sha256_hex(original.0.as_bytes()), original.1);
+        // Repeated recoveries and ordinary/tool resume never authorize spending.
+        for _ in 0..2 {
+            env.kill_agentd();
+            env.start_agentd(&[]);
+            std::thread::sleep(Duration::from_millis(600));
+            assert_eq!(env.status(&run)["state"], "Paused");
+            assert_eq!(env.status(&run)["usage"]["lost_cost_upper_usd"], paused["usage"]["lost_cost_upper_usd"]);
+            assert_eq!(env.db().query_row("SELECT count(*) FROM model_calls WHERE run_id=?1", [&run], |r| r.get::<_, i64>(0)).unwrap(), 1);
+            assert!(!env.run(&["agent", "resume", &run]).status.success());
+            assert!(!env.run(&["agent", "resume", &run, "--resolve", "call_0_0=retry"]).status.success());
+        }
+        assert_eq!(served.auth.lock().unwrap().len() - received, if undispatched { 0 } else { 1 });
+        let cost: Option<f64> = env.db().query_row("SELECT cost_usd FROM model_calls WHERE run_id=?1", [&run], |r| r.get(0)).unwrap();
+        assert_eq!(cost, None, "unknown is not a confirmed charge");
+        let refused = Command::new("curl").args(["-fsS", "--unix-socket"]).arg(env.home.join("agentd.sock"))
+            .args(["http://agentd/v1/model", "-H", "content-type: application/json", "-d", &json!({"run":run,"turn":0,"request":serde_json::from_str::<Value>(&original.0).unwrap()}).to_string()]).output().unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&refused.stdout).unwrap()["stop"], "Paused", "gateway must refuse even if a client ignores the loop policy");
+        env.ok(&["agent", "steer", &run, "deliver only after this turn"]);
+        // Budget refusal leaves the original reservation and paused state intact.
+        env.db().execute("UPDATE agent_runs SET max_usd=?1 WHERE id=?2", rusqlite::params![original.2 * 1.5, run]).unwrap();
+        assert!(!env.run(&["agent", "retry-model", &run, "--turn", "0", "--attempt", "1", "--reason", "scripted test"]).status.success());
+        assert_eq!(env.status(&run)["state"], "Paused");
+        env.db().execute("UPDATE agent_runs SET max_usd=1 WHERE id=?1", [&run]).unwrap();
+        assert!(!env.run(&["agent", "retry-model", &run, "--turn", "0", "--attempt", "2", "--reason", "stale identity"]).status.success());
+        // One grant cannot authorize an unlimited sequence of uncertain calls.
+        bad_usage.store(point == "unknown_usage", Ordering::SeqCst);
+        env.ok(&["agent", "retry-model", &run, "--turn", "0", "--attempt", "1", "--reason", "explicit scripted-provider replacement"]);
+        if point == "unknown_usage" {
+            env.wait_event(&run, "lost replacement", 10, |e| e["type"] == "model_call_lost" && e["data"]["attempt"] == 2);
+            env.kill_agentd();
+            env.start_agentd(&[]);
+            assert_eq!(env.status(&run)["state"], "Paused");
+            assert_eq!(served.auth.lock().unwrap().len() - received, 2);
+            assert!(!env.run(&["agent", "resume", &run]).status.success());
+            assert!(!env.run(&["agent", "retry-model", &run, "--turn", "0", "--attempt", "1", "--reason", "reuse grant"]).status.success());
+            env.ok(&["agent", "retry-model", &run, "--turn", "0", "--attempt", "2", "--reason", "separate replacement authorization"]);
+        }
+        env.wait_event(&run, "authorized response", 30, |e| e["type"] == "model_response");
+        env.ok(&["agent", "pause", &run]);
+        let s = env.wait_state(&run, &["Paused"], 10);
         let calls = served.calls.lock().unwrap()[before..].to_vec();
         let provider_total: f64 = calls.iter().map(|c| c.4).sum();
         let turn0 = calls.iter().filter(|c| c.0 == 0).count();
         let u = &s["usage"];
         let (known, lost_upper) = (u["cost_usd"].as_f64().unwrap(), u["lost_cost_upper_usd"].as_f64().unwrap());
-        assert_eq!(u["lost_model_calls"], 1, "{point}");
+        let lost_calls = if point == "unknown_usage" { 2 } else { 1 };
+        assert_eq!(u["lost_model_calls"], lost_calls, "{point}");
+        assert!((lost_upper - original.2 * lost_calls as f64).abs() < 1e-9, "all reservations survive");
         let db = env.db();
         let states: Vec<String> = db.prepare("SELECT state FROM model_calls WHERE run_id = ?1 AND turn = 0 ORDER BY attempt").unwrap()
             .query_map([&run], |r| r.get(0)).unwrap().map(|x| x.unwrap()).collect();
-        assert_eq!(states, vec!["Lost".to_string(), "Completed".to_string()], "{point}");
-        if point == "agent.model.after_upstream" {
-            // The provider answered (and billed) turn 0 twice; one answer was lost.
-            assert_eq!(turn0, 2);
-            let lost_actual = calls.iter().find(|c| c.0 == 0).unwrap().4;
+        let mut expected = vec!["Lost".to_string(); lost_calls];
+        expected.push("Completed".to_string());
+        assert_eq!(states, expected, "{point}");
+        if !undispatched {
+            // Only an explicit operator grant allowed the second provider call.
+            assert_eq!(turn0, lost_calls + 1);
+            let lost_actual: f64 = calls[..lost_calls].iter().map(|c| c.4).sum();
             assert!(lost_upper >= lost_actual, "upper bound ${lost_upper} < real ${lost_actual}");
             assert!((known - (provider_total - lost_actual)).abs() < 1e-9, "known ${known} vs provider-minus-lost");
         } else {
-            // Crashed before sending: nothing billed, but we cannot know that, so it is still charged.
+            // Crashed before sending: retain a reservation, not a confirmed charge.
             assert_eq!(turn0, 1);
             assert!((known - provider_total).abs() < 1e-9);
             assert!(lost_upper > 0.0);
         }
         assert!(known + lost_upper >= provider_total, "accounted ${} < provider ${provider_total}", known + lost_upper);
-        let receipt: Value = serde_json::from_str(&env.ok(&["agent", "receipt", &run]).splitn(2, '\n').nth(1).unwrap()).unwrap();
-        assert_eq!(receipt["usage"]["lost_model_calls"], 1);
-        assert!(receipt["model_calls"].as_array().unwrap().iter().any(|m| m["state"] == "Lost" && m["reserved_usd"].as_f64().unwrap() == lost_upper));
-        matrix(&format!("agent: crash at {point} | PASS | turn re-asked; lost call charged at its ${lost_upper:.6} reservation; known ${known:.6} == provider-billed persisted calls; accounted >= provider ${provider_total:.6}"));
+        let saved: (String, String, f64) = env.db().query_row("SELECT request, request_sha256, reserved_usd FROM model_calls WHERE run_id=?1 AND turn=0 AND attempt=1", [&run], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+        assert_eq!(original, saved, "authorization must not rewrite history");
+        let replacement: String = env.db().query_row("SELECT request_sha256 FROM model_calls WHERE run_id=?1 AND turn=0 ORDER BY attempt DESC LIMIT 1", [&run], |r| r.get(0)).unwrap();
+        assert_eq!(replacement, original.1, "steering must not alter an authorized replacement");
+        if point == "unknown_usage" {
+            let response: String = env.db().query_row("SELECT response FROM model_calls WHERE run_id=?1 AND turn=0 AND attempt=1", [&run], |r| r.get(0)).unwrap();
+            assert!(serde_json::from_str::<Value>(&response).unwrap()["usage"].is_null(), "preserve incomplete provider evidence");
+        }
+        if point == "legacy_failure" {
+            let error: String = env.db().query_row("SELECT error FROM model_calls WHERE run_id=?1 AND attempt=1", [&run], |r| r.get(0)).unwrap();
+            assert!(error.starts_with("original legacy error"), "preserve legacy evidence");
+        }
+        // Even a stale client's request for the completed turn is a free replay.
+        let n = served.auth.lock().unwrap().len();
+        let response = Command::new("curl").args(["-fsS", "--unix-socket"]).arg(env.home.join("agentd.sock"))
+            .args(["http://agentd/v1/model", "-H", "content-type: application/json", "-d", &json!({"run":run,"turn":0}).to_string()]).output().unwrap();
+        assert!(response.status.success());
+        assert_eq!(serde_json::from_slice::<Value>(&response.stdout).unwrap()["replayed"], true);
+        assert_eq!(served.auth.lock().unwrap().len(), n);
+        assert!(calls.iter().all(|call| call.1 == original.1), "provider received the journaled request (canonical JSON)");
+        let evidence = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/recovery-evidence").join(&run);
+        std::fs::create_dir_all(&evidence).unwrap();
+        let exported = Command::new("python3").arg("scripts/acceptance/export-evidence.py").arg(env.home.join("host.db"))
+            .arg(&run).arg(&evidence).output().unwrap();
+        assert!(exported.status.success(), "{}", String::from_utf8_lossy(&exported.stderr));
+        std::fs::write(evidence.join("status.json"), s.to_string()).unwrap();
+        std::fs::write(evidence.join("control.json"), json!({"scenario":point,"provider_calls":calls,
+            "provider_requests":n-received,"scripted_provider_only":true,"actual_provider_charge_usd":null}).to_string()).unwrap();
+        matrix(&format!("agent: crash at {point} | PASS | paused across repeated restarts; no automatic provider retry; explicit identity-bound grant; budget refusal; immutable request/reservation; completed replay free; upper ${lost_upper:.6}, known ${known:.6}"));
         env.kill_agentd();
     }
+}
+
+#[test]
+fn agent_tool_barrier_survives_supervisor_reconnect() {
+    let _g = serial();
+    let command = Arc::new(Mutex::new(String::new()));
+    let cmd = command.clone();
+    let (port, served) = start_model(Arc::new(move |turn, _| match turn {
+        0 => json!({"role":"assistant","tool_calls":[tool_call(0,0,"execute_command",json!({"command":cmd.lock().unwrap().clone(),"timeout_secs":120}))]}),
+        1 => json!({"role":"assistant","tool_calls":[tool_call(1,0,"edit_file",json!({"path":"barrier-result.txt","old_str":"","new_str":"verified\n"}))]}),
+        _ => json!({"role":"assistant","content":"done"}),
+    }));
+    let mut env = Env::new(port);
+    let orb = env.create_orb("barrier");
+    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/recovery-evidence").join(&orb);
+    let probe = |env: &Env, op: &str, run: &str| {
+        Command::new("python3").arg("scripts/acceptance/tool-barrier.py").arg(op)
+            .arg(&env.home).arg(&orb).arg(&out).arg(run).output().unwrap()
+    };
+    let prepared = probe(&env, "prepare", "");
+    assert!(prepared.status.success(), "{}", String::from_utf8_lossy(&prepared.stderr));
+    *command.lock().unwrap() = String::from_utf8(prepared.stdout).unwrap().trim_end().into();
+    env.start_agentd(&[]);
+    // No worker start means timeout, never permission to kill the supervisor.
+    let missing = probe(&env, "wait", "nonexistent-run");
+    assert!(!missing.status.success() && String::from_utf8_lossy(&missing.stderr).contains("barrier timeout"));
+    assert!(env.agentd.as_mut().unwrap().try_wait().unwrap().is_none());
+    let run = env.ok(&["agent", "start", &orb, "--model", "scripted/acceptance", "--goal", "barrier probe", "--verify", "test -f barrier-result.txt"]).trim().to_string();
+    let ready = probe(&env, "wait", &run);
+    assert!(ready.status.success(), "{}", String::from_utf8_lossy(&ready.stderr));
+    let before = std::fs::read(out.join("before.json")).unwrap();
+    // A dispatch alone, without the durable command-start marker, is rejected.
+    let starts = env.orb_state_dir(&orb).join("runtime/acceptance-barrier/starts");
+    let marker = std::fs::read(&starts).unwrap();
+    std::fs::remove_file(&starts).unwrap();
+    assert!(!probe(&env, "check", &run).status.success());
+    std::fs::write(&starts, marker).unwrap();
+    env.kill_agentd();
+    env.start_agentd(&[]);
+    let reconnected = probe(&env, "check", &run);
+    assert!(reconnected.status.success(), "{}", String::from_utf8_lossy(&reconnected.stderr));
+    assert_eq!(served.calls.lock().unwrap().len(), 1, "no model request while the tool is held");
+    let mut wrong: Value = serde_json::from_slice(&before).unwrap();
+    wrong["fence"] = json!(-1);
+    std::fs::write(out.join("before.json"), wrong.to_string()).unwrap();
+    assert!(!probe(&env, "release", &run).status.success(), "changed identity must never release the barrier");
+    std::fs::write(out.join("before.json"), before).unwrap();
+    let released = probe(&env, "release", &run);
+    assert!(released.status.success(), "{}", String::from_utf8_lossy(&released.stderr));
+    let s = env.wait_state(&run, &["Completed","Failed","Paused"], 60);
+    assert_eq!(s["state"], "Completed", "{s}");
+    let verified = probe(&env, "verify", &run);
+    assert!(verified.status.success(), "{}", String::from_utf8_lossy(&verified.stderr));
+    assert!(!probe(&env, "check", &run).status.success(), "historical completion is not an active barrier");
+    assert_eq!(s["usage"]["lost_model_calls"], 0);
+    matrix("agent: deterministic command barrier | PASS | durable worker start, timeout and stale-marker controls; same container/start time, worker boot, task, attempt and fence across reconnect; one execution and one fenced result");
 }
 
 #[test]
@@ -1505,8 +1671,16 @@ fn claude_code_engine_resumes_after_crash_without_reexecuting() {
     // Crash: agentd, the driver and Claude Code (its whole session) die.
     env.kill_agentd();
     let pid: i32 = std::fs::read_to_string(env.home.join("agent").join(&run).join("loop.pid")).unwrap().trim().parse().unwrap();
-    assert!(Command::new("kill").args(["-9", &format!("-{pid}")]).status().unwrap().success(), "kill driver session");
+    let started = orbd::procs::start_time(pid).expect("driver must be alive before the crash");
+    let environ = std::fs::read(format!("/proc/{pid}/environ")).unwrap();
+    let socket = format!("ORBD_AGENTD_SOCK={}", env.home.join("agentd.sock").display());
+    assert!(environ.split(|b| *b == 0).any(|v| v == socket.as_bytes()), "driver belongs to this test home");
+    assert!(pid > 1 && unsafe { libc::getsid(pid) } == pid, "driver owns its session");
+    // procps kill -9 -<pid> can parse as kill(-1, SIGKILL). Use the
+    // existing syscall helper, never a CLI with an ambiguous negative argument.
+    orbd::procs::kill_group(pid, libc::SIGKILL);
     std::thread::sleep(Duration::from_millis(500));
+    assert!(!orbd::procs::is_same_process(pid, started), "driver did not die");
     kill_loops(&env);
     env.ok(&["agent", "approve", &apr]);
     env.start_agentd(&extra);

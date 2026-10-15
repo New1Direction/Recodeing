@@ -124,14 +124,14 @@ categories. Each has protected behavior checks and a negative control. No prior 
 patch is silently applied, and no agent can push/deploy. The harness owns crash injection
 and restart. Amp may observe/download evidence, never execute or repair a counted task.
 
-The owner authorized publication and a $5-maximum cohort, contingent on full independent
-CI. Start with task 1 (fixture), audit its evidence, then task 7 (ImOrb). Report both before
-continuing the remaining eight. Stop on a security failure, ambiguous execution, or
-untrustworthy accounting. After green CI, dispatch each task explicitly:
-
-```bash
-gh workflow run acceptance.yml --repo New1Direction/ImOrb --ref main -f mode=campaign -f campaign_task=1
-```
+The owner authorized a $5-maximum cohort, contingent on full independent CI. That CI passed
+on [2aa2241](https://github.com/New1Direction/ImOrb/commit/2aa2241398f607703e9aa9312633db78f0d88ce4),
+[run 38652122051](https://github.com/New1Direction/ImOrb/actions/runs/38652122051): 76 Rust
+and 7 Bun tests passed, with 5 existing explicit ignores. **The campaign is now suspended**
+after fixture #1 exposed an automatic paid retry. Do not repeat it or dispatch task #7.
+The next publication requires review; green independent CI must then precede a new
+authorization for exactly one bounded paid acceptance. No remaining cohort dispatch is
+authorized by that single acceptance.
 
 Paid job reruns are refused. Record each dispatch against the cohort; never redispatch an
 attempt or exceed $5 including failures. `ledger.json` records status, failure
@@ -140,6 +140,46 @@ tool failures and operator interventions. Download all ten artifacts, audit the 
 execution provenance, then record human review before counting benchmark success. Do not
 turn missing evidence into a pass or exclude failed attempts from costs/denominators.
 
+### Campaign suspended after fixture #1
+
+Historical attempt [38653411648](https://github.com/New1Direction/ImOrb/actions/runs/38653411648),
+run `run-cf1d7e5d4e`, remains **one attempted task**, not a clean success or a replaced attempt.
+
+| Measure | Preserved result |
+|---|---|
+| Synthetic behavior | Independently verified; changed sum returns 9, unchanged-base control returns −9; receipt and 9 proof files verified |
+| Crash-recovery acceptance | **Failed**: a historical tool dispatch was mistaken for current tool execution |
+| Protocol | **Violation: automatic paid retry** of lost model turn 1 |
+| Human review | Pending; 0 accepted, 0 rejected |
+| Completed-response cost | $0.024906 (reported tokens at configured prices, not a billing receipt) |
+| Lost-call upper reservation | $0.031755; actual provider charge unknown |
+| Conservative campaign total | **$0.056661**, retained against the original $5 ceiling |
+| Time | 16.627 seconds agent runtime; 98 seconds GitHub job |
+| Genuine ImOrb defects | 0 attempted/verified; task #7 not dispatched |
+| Candidate delivery | Not applied, merged, pushed, or repaired by Amp |
+
+The original artifacts and stopped ledger are preserved in
+`docs/evidence/cutover-fixture-1-2026-10-14.tar.gz` (hash recorded beside the archive).
+They are historical evidence; repair validation does not change this attempt's outcome or
+reset its budget. The older pre-campaign acceptance archive remains unchanged.
+
+The repair makes first-party coding runs pause on uncertain model execution, preserves
+NULL actual costs and all reservations, and requires a separate identity-bound operator
+grant for a replacement. Interrupted tool resolution grants no model spending. Its crash
+harness waits for a live worker command at a durable barrier, rejects timeout/stale
+evidence, restarts only agentd, and checks one execution/result with unchanged container,
+worker attempt and fence. Scripted local validation is not independent GitHub CI and is
+not a counted paid campaign attempt. Pilot and the external engine remain outside this
+first-party acceptance scope and must not be used for paid cutover work.
+
+Local repair validation also exposed a runner-termination bug in the existing external-engine
+crash test: procps-ng 4.0.2 interpreted its negative PID argument as `kill(-1, SIGKILL)`.
+The no-op signal probe and zero cgroup OOM-kill count distinguish this from an assumed memory
+failure. The test now uses the process-group syscall helper after checking driver ownership.
+The previous GitHub runner loss cannot be attributed conclusively without its missing logs.
+
 The migration is blocked on campaign execution/review and on host-network/engine isolation
-for broader use. `orbd-demo` remains untouched; its [separate incident](https://github.com/New1Direction/ImOrb/issues/1)
-does not authorize recovery. No new platform feature should displace these blockers.
+for broader use. No direct `orbd-demo` command or recovery was performed, but the old test's
+broad signal may have affected same-user processes; its state was not assessed or repaired.
+Its [separate incident](https://github.com/New1Direction/ImOrb/issues/1) does not authorize
+recovery. No new platform feature should displace these blockers.

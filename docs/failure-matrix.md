@@ -131,9 +131,9 @@ the DB, the WAL, the logs, and `prepared/`.
 
 Agent crash points: `agent.model.before_upstream`, `agent.model.after_upstream`,
 `agent.tool.after_intent`, `agent.tool.after_dispatch`, `agent.verify.running`,
-`effect.before_execute`, `effect.after_execute`. Only the `effect.*` points have dedicated
-tests; the others are recovered by the same journal paths, but have not been exercised in a
-test of their own.
+`effect.before_execute`, `effect.after_execute`. The model and effect points have dedicated
+tests. The tool/verification points lack individual fault-point tests; the controlled
+worker barrier below tests an actual in-flight tool across an agentd crash.
 
 ## Remote runners (`tests/runners.rs`, `runner/` unit tests)
 
@@ -224,9 +224,36 @@ test of their own.
 |---|---|
 | A human steers while multiple tool calls are outstanding | Queue durably; deliver once, in order, only after all tool results and in-flight model responses are journaled. `operator_steering_waits_for_all_tools_and_review_binds_evidence` covers partial results, pause/resume, repeated reads and unchanged budget; real-model steering is not yet exercised |
 | Human accepts a failed run or a changed receipt, diff or proof manifest | Refused. The same regression test covers each boundary, including an empty rewritten manifest; rejection remains recordable and neither decision creates an external effect |
-| Campaign setup fails before creating an agent run | Retain `SetupFailedOrEvidenceMissing`, unknown usage, pending human review; never invent a completed task. Campaign jobs have not yet run |
-| A paid Actions job is rerun, the source commit lacks green CI, or a budget exceeds its bound | Refuse before inference. A fresh campaign dispatch requires a new spending decision; ten jobs at $0.50 maximum each, no automatic reruns. Workflow integration awaits GitHub CI |
+| Campaign setup fails before creating an agent run | Retain `SetupFailedOrEvidenceMissing`, unknown usage, pending human review; never invent a completed task |
+| A paid Actions job is rerun, the source commit lacks green CI, or a budget exceeds its bound | Refuse before inference. This workflow guard was insufficient: fixture #1 retried inside the gateway. The campaign is suspended pending Rust-enforced recovery and a separately authorized acceptance |
 | Amp repairs a candidate task or evidence is incomplete | The attempt cannot count toward independent cutover; retain failure, spending and interventions. Human review and provenance audit are separate from automated completion |
+
+## Cutover recovery repair (scripted providers only)
+
+`agent_interrupted_model_requests_are_charged_conservatively` exercises the real Rust
+gateway, CLI and Bun loop without Docker. `agent_tool_barrier_survives_supervisor_reconnect`
+uses an actual Docker worker. Local validation is not the independent GitHub delivery gate.
+
+| Scenario | Required outcome / regression coverage |
+|---|---|
+| Crash before provider dispatch | Sent intent becomes Lost; Paused, zero provider requests, full reservation retained |
+| Crash while request is outstanding | Scripted provider holds response; supervisor restart pauses without another request |
+| Crash after provider response but before durable completion | Paused, actual cost NULL, original request/hash/attempt/reservation unchanged |
+| Missing usage or invalid upstream response | Paused; no automatic retry, cost remains unknown; incomplete response evidence retained when available |
+| Explicit replacement authorization | Exact latest attempt plus reason required; new attempt with same request hash; queued steering cannot change it |
+| Authorized replacement is itself uncertain | New operator grant required; the original grant cannot be reused; both reservations survive restart |
+| Repeated recovery, direct gateway request, ordinary/tool resume | No additional provider dispatch or duplicated reservation; completed responses replay free |
+| Insufficient cumulative budget | Replacement refused; earlier reservations and Paused state remain intact |
+| Legacy Failed request after upgrade | Conservatively recovered once; original error/request preserved, no automatic spending |
+| Supervisor reconnect with a real active tool | Durable command-start marker, live PID and worker heartbeat before crash; same container/start time, boot, task, attempt and fence after reconnect; one execution and one successful hashed result |
+| Barrier absent, timed out, completed, or identity changed | Test fails without an arbitrary crash or barrier release; historical dispatch alone is insufficient |
+| Bun receives a model error or HTTP 502 | One request then exit; published-code negative control retries instead |
+| Fixture #1 history | Behavior verified, crash-recovery acceptance failed, automatic paid retry violation; human review pending. $0.024906 completed-response cost + $0.031755 upper reservation = $0.056661 conservative total; lost-call actual charge unknown |
+| Engine crash test terminates its runner | Locally reproduced: procps-ng 4.0.2 parses `kill -9 -<pid>` as `kill(-1, SIGKILL)`, not the intended process group. A no-op signal interceptor proves the bad target without sending signals; cgroup `oom_kill=0`. The test now verifies driver ownership/session, uses `procs::kill_group`, and asserts the exact driver died. The repaired real-engine test passes. This does not establish the cause of the earlier GitHub runner loss, whose logs are unavailable |
+
+Paid repair acceptance and independent CI of this unpublished repair remain **unverified**.
+Pilot and external-engine paid recovery are outside this first-party repair and remain
+unqualified for the campaign; host-network isolation and engine sandboxing are still blockers.
 
 ## Known gaps (not covered)
 

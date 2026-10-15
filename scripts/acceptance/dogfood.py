@@ -72,7 +72,7 @@ def record(n, out):
     usage = read("run/usage-summary.json", {})
     events = read("run/events.json", [])
     interventions = [e for e in events if e["type"] in {
-        "steering_queued", "operator_resolved", "approval_decided", "run_resumed", "run_continued", "result_reviewed"}]
+        "steering_queued", "operator_resolved", "approval_decided", "run_resumed", "run_continued", "result_reviewed", "model_retry_authorized"}]
     calls = read("run/tool_calls.json", [])
     model_calls = read("run/model_calls.json", [])
     ledger = {**spec, "state": status.get("state", "SetupFailedOrEvidenceMissing"), "reason": status.get("reason"),
