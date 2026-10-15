@@ -222,6 +222,7 @@ worker barrier below tests an actual in-flight tool across an agentd crash.
 
 | Scenario | Outcome |
 |---|---|
+| An approved project test command is empty or whitespace-only | Registration fails instead of approving a no-op verification command. `reject_empty_and_whitespace_only_test_commands` covers empty, spaces, tabs and valid commands with surrounding whitespace. Task #7 run 38791827787 independently proves the protected check fails on the unchanged base and passes the candidate in a fresh sandbox; the owner subsequently accepted that result |
 | A human steers while multiple tool calls are outstanding | Queue durably; deliver once, in order, only after all tool results and in-flight model responses are journaled. `operator_steering_waits_for_all_tools_and_review_binds_evidence` covers partial results, pause/resume, repeated reads and unchanged budget; real-model steering is not yet exercised |
 | Human accepts a failed run or a changed receipt, diff or proof manifest | Refused. The same regression test covers each boundary, including an empty rewritten manifest; rejection remains recordable and neither decision creates an external effect |
 | Campaign setup fails before creating an agent run | Retain `SetupFailedOrEvidenceMissing`, unknown usage, pending human review; never invent a completed task |

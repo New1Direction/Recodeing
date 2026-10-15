@@ -320,3 +320,43 @@ accounted, at most **$39.757666** remains. This repair uses no paid inference an
 reset history, raise the $0.50 per-task limit, renew a retry grant, or authorize another
 dispatch. Task #7 remains stopped pending separate repair review and dispatch authorization;
 publication, merges, production actions, secret changes and `orbd-demo` remain unauthorized.
+
+### Task #7 accepted; exact candidate integrated locally
+
+After independent CI passed for the harness repair, the owner authorized one redispatch,
+[38791827787](https://github.com/New1Direction/ImOrb/actions/runs/38791827787), pinned to
+[1e1af68d3770ec0cbdc1e9c71a9a37328f84aea7](https://github.com/New1Direction/ImOrb/commit/1e1af68d3770ec0cbdc1e9c71a9a37328f84aea7).
+The first-party ImOrb engine produced the `src/projects.rs` fix and regression test without
+Amp executing or repairing its candidate. Approved test commands now reject empty or
+whitespace-only strings; nonblank commands, including surrounding whitespace, stay unchanged.
+
+The protected behavior check failed on the unchanged base for the intended empty-command
+defect and passed the candidate. Approved tests passed inside the coding environment and in
+a fresh verification sandbox: 36 ImOrb Rust tests, 5 runner Rust tests and both Bun suites
+(3 + 5 tests). The live barrier command survived supervisor termination with the same
+container, worker, task, attempt and fence, one execution and one completed result.
+There were 11 completed model calls, no lost requests, retries or replacement grants, and
+no operator intervention beyond the automated recovery controller. Agent runtime was
+66.044 seconds; the disposable GitHub job took 274 seconds.
+
+| Task #7 evidence | SHA-256 |
+|---|---|
+| Candidate diff | `6c9dc1ad0a2fac31234b99176f1cec318ade2cdefcab155547039fc43c0a5911` |
+| GitHub evidence ZIP | `10a4093da7520f64442e630e5b8036c4f846269fdefea165eb45da344c655a8d` |
+| Audited bundle | `43c108b9e89e59a5ed4c44c66bb1b192438195d5e74bc72e6d718046b8c61ebd` |
+| Worker receipt | `a78fcd116821536a53ec4847ee5d8c87449d4ee9c5b20ed44b59149eb54b4f2f` |
+| Proof manifest | `f9f3143b7c2affea462f009cbf5806496672ef229c670f04b27a1964f76a698f` |
+
+On 2026-10-15 the owner accepted task #7 as a verified dogfooding result and authorized
+applying this exact patch locally, running the full suite and preparing a commit for review.
+That subsequent integration is Amp-assisted; it does not rewrite the independent attempt's
+provenance or its original pending-review ledger. Publication needs separate authorization.
+The earlier preparation failure and all historical failed attempts remain unchanged.
+
+This run adds **$0.109669** in token-priced cost and no lost-call reservation. Combined with
+the preserved **$0.242334**, conservative accounting is **$0.352003**, leaving **$39.647997**
+under the $40 ceiling. This is not provider invoice confirmation; historical lost-call actual
+charges remain unknown. Local integration uses no paid inference and authorizes no further
+campaign task. A preliminary agent test command piped to `tail` without `pipefail`; later
+unpiped approved tests and independent checks passed. This acceptance is not production
+security qualification, broad cutover readiness, or authorization to touch `orbd-demo`.
