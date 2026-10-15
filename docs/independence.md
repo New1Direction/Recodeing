@@ -273,3 +273,50 @@ The paid record remains **$0.172302** conservatively accounted and failed attemp
 failed. After review, publication and green independent CI, exactly one new paid recovery
 acceptance (at most $0.50 including reservations) needs fresh owner authorization. Tasks
 2–10, task #7, automatic paid retries and `orbd-demo` recovery remain out of scope.
+
+### Accepted bounded recovery and task #7 preparation failure
+
+The owner accepted recovery run [38765812255](https://github.com/New1Direction/ImOrb/actions/runs/38765812255)
+on source [7da5f6f86b1a0898b4ef2c3e5b26673160eae734](https://github.com/New1Direction/ImOrb/commit/7da5f6f86b1a0898b4ef2c3e5b26673160eae734)
+as the bounded first-party recovery gate. This is not acceptance of historical failed
+attempts, a production security sign-off, or permission to merge the fixture patch.
+The original evidence remains unchanged; the subsequent owner decision is recorded separately.
+
+| Accepted evidence | SHA-256 |
+|---|---|
+| GitHub evidence ZIP | `6387cb14481a5135ba2d9c90d27a1ad3c33b148ee491677da1bc50c1dc867beb` |
+| Audited bundle | `4629282f78162283d164ded075992ed9cef2c39d3f3c9ac66b66800c3fc39488` |
+| Audited ledger | `0d9da54482cebc21874e3f47c0a72666bceb673db50dee4d586c3135db3475b7` |
+| Worker receipt | `042a95600dab51bad751254d4703e8c999e76534634f249c4e6ed241f1739e04` |
+| Proof manifest | `85bbb3b940dd4834b255de5fac618bdf483cf4b3a5c8e7bb9383c64e122c2a9a` |
+
+That run adds $0.038235 completed-response token-priced cost and a $0.031797 lost-call
+upper reservation: $0.070032 conservative accounting. Actual lost-call billing remains
+unknown. Added to the preserved $0.172302, the historical conservative total is **$0.242334**.
+The injected replacement grant was consumed; it authorizes no further model request.
+
+One normal campaign task #7 was subsequently dispatched as
+[38784622493](https://github.com/New1Direction/ImOrb/actions/runs/38784622493) on the same
+CI-green source. The unchanged-source protected behavior check reproduced the empty-command
+defect before dispatch. Provisioning then failed with `Remote branch main not found in
+upstream origin`: Actions checked out the exact SHA detached, and its bare copy had no local
+`main` for the registered project to clone. The 85-second job stopped before agent creation
+or inference; added model cost and reservations are **$0**. No candidate, worker recovery,
+proof or campaign success exists. Its evidence ZIP SHA-256 is
+`86fa2bdb8795bca2bd4c7d3f82578a426b2c7300dfc7efe4ddb0ecbc7d1b4e21`.
+
+The preparation repair reads the registered branch from the pinned project's spec, requires
+the source HEAD to equal the explicit full SHA, and materializes that branch and symbolic
+HEAD only in the disposable bare copy. It never follows a remote/default branch tip or changes
+the source checkout's refs. `source-preparation.json` records the pin and registered branch;
+the existing checkout/file-hash preflight still runs before inference. Regression coverage
+reproduces the exact missing-main error, covers a non-main registered branch and a newer
+unapproved branch tip, and refuses mismatched or symbolic pins. The Docker grounding test
+also provisions from this repaired source and verifies its result in a fresh sandbox.
+
+The owner subsequently raised the total Anthropic campaign-credit ceiling from $5 to
+**$40.00**, inclusive of all preserved conservative accounting. With **$0.242334** already
+accounted, at most **$39.757666** remains. This repair uses no paid inference and does not
+reset history, raise the $0.50 per-task limit, renew a retry grant, or authorize another
+dispatch. Task #7 remains stopped pending separate repair review and dispatch authorization;
+publication, merges, production actions, secret changes and `orbd-demo` remain unauthorized.

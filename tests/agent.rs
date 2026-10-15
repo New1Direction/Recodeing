@@ -1078,6 +1078,68 @@ fn agent_interrupted_model_requests_are_charged_conservatively() {
 }
 
 #[test]
+fn acceptance_source_pins_registered_branch_from_detached_checkout() {
+    let _g = serial();
+    let dir = std::env::temp_dir().join(format!("orbd-source-{}", rnd()));
+    let evidence = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/recovery-evidence").join(format!("source-{}", rnd()));
+    std::fs::create_dir_all(&evidence).unwrap();
+    for (i, branch) in ["main", "release/trusted"].iter().enumerate() {
+        let seed = dir.join(format!("seed-{i}"));
+        std::fs::create_dir_all(seed.join("projects")).unwrap();
+        std::fs::write(seed.join("projects/imorb.toml"), format!("default_branch = {branch:?}\n")).unwrap();
+        std::fs::write(seed.join("source.txt"), "approved source\n").unwrap();
+        git(&seed, &["init", "-q", "-b", "main"]);
+        git(&seed, &["add", "-A"]);
+        git(&seed, &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "approved"]);
+        let pin = git(&seed, &["rev-parse", "HEAD"]);
+        // Match Actions' SHA-only shallow fetch, with no refs/heads/main.
+        let checkout = dir.join(format!("checkout-{i}"));
+        std::fs::create_dir_all(&checkout).unwrap();
+        git(&checkout, &["init", "-q"]);
+        git(&checkout, &["fetch", "-q", "--depth=1", &format!("file://{}", seed.display()), &pin]);
+        git(&checkout, &["checkout", "-q", "--detach", "FETCH_HEAD"]);
+        assert_eq!(git(&checkout, &["for-each-ref", "refs/heads"]), "");
+        let old = dir.join(format!("old-{i}.git"));
+        git(&checkout, &["clone", "-q", "--bare", checkout.to_str().unwrap(), old.to_str().unwrap()]);
+        let failed = Command::new("git").args(["clone", "-q", "--branch", branch]).arg(&old)
+            .arg(dir.join(format!("failed-{i}"))).output().unwrap();
+        assert!(!failed.status.success());
+        assert!(String::from_utf8_lossy(&failed.stderr).contains(&format!("Remote branch {branch} not found in upstream origin")));
+        std::fs::write(evidence.join(format!("before-{i}.log")), &failed.stderr).unwrap();
+        let prepare = |name: &str, sha: &str| Command::new("python3").arg("scripts/acceptance/prepare-source.py")
+            .arg(&checkout).arg(dir.join(format!("{name}-{i}.git"))).arg(sha).output().unwrap();
+        let prepared = prepare("prepared", &pin);
+        assert!(prepared.status.success(), "{}", String::from_utf8_lossy(&prepared.stderr));
+        std::fs::write(evidence.join(format!("prepared-{i}.json")), &prepared.stdout).unwrap();
+        let bare = dir.join(format!("prepared-{i}.git"));
+        let clone = dir.join(format!("verified-{i}"));
+        git(&seed, &["clone", "-q", "--branch", branch, bare.to_str().unwrap(), clone.to_str().unwrap()]);
+        assert_eq!(git(&clone, &["rev-parse", "HEAD"]), pin);
+        assert_eq!(git(&bare, &["symbolic-ref", "HEAD"]), format!("refs/heads/{branch}"));
+        assert_eq!(std::fs::read_to_string(clone.join("source.txt")).unwrap(), "approved source\n");
+        assert_eq!(git(&checkout, &["for-each-ref", "refs/heads"]), "", "preparation must not create source refs");
+        // A newer branch tip must never override the approved detached commit.
+        git(&checkout, &["checkout", "-q", "-b", branch]);
+        std::fs::write(checkout.join("source.txt"), "unapproved branch tip\n").unwrap();
+        git(&checkout, &["add", "source.txt"]);
+        git(&checkout, &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "drift"]);
+        let drift = git(&checkout, &["rev-parse", "HEAD"]);
+        let refused = prepare("refused", &pin);
+        assert!(!refused.status.success());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("source HEAD does not match the exact approved SHA"));
+        assert!(!dir.join(format!("refused-{i}.git")).exists());
+        git(&checkout, &["checkout", "-q", "--detach", &pin]);
+        let pinned = prepare("pinned", &pin);
+        assert!(pinned.status.success(), "{}", String::from_utf8_lossy(&pinned.stderr));
+        assert_eq!(git(&dir.join(format!("pinned-{i}.git")), &["rev-parse", &format!("refs/heads/{branch}")]), pin);
+        assert_eq!(git(&checkout, &["rev-parse", &format!("refs/heads/{branch}")]), drift, "source branch must stay untouched");
+        assert!(!prepare("symbolic", branch).status.success(), "a moving branch is not a SHA pin");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    matrix("acceptance: detached SHA source | PASS | exact missing-main failure reproduced; registered main/non-main branches materialized only in disposable copy at the pin; source refs unchanged; drift/symbolic pins refused");
+}
+
+#[test]
 fn agent_workspace_grounding_corrects_wrong_directory() {
     let _g = serial();
     let (port, served) = start_model(Arc::new(|turn, req| {
@@ -1102,7 +1164,17 @@ fn agent_workspace_grounding_corrects_wrong_directory() {
         let source = std::fs::read_to_string(&path).unwrap();
         std::fs::write(path, format!("{source}{CLAMP_BUGGY}")).unwrap();
         std::fs::write(work.join("test/clamp.test.ts"), CLAMP_TESTS).unwrap();
+        std::fs::create_dir(work.join("projects")).unwrap();
+        std::fs::write(work.join("projects/imorb.toml"), "default_branch = \"main\"\n").unwrap();
     });
+    let work = env.dir.join("work");
+    let pin = git(&work, &["rev-parse", "HEAD"]);
+    git(&work, &["checkout", "-q", "--detach"]);
+    git(&work, &["branch", "-D", "main"]);
+    env.origin = env.dir.join("prepared.git");
+    let prepared = Command::new("python3").arg("scripts/acceptance/prepare-source.py")
+        .arg(&work).arg(&env.origin).arg(&pin).output().unwrap();
+    assert!(prepared.status.success(), "{}", String::from_utf8_lossy(&prepared.stderr));
     let orb = env.create_orb("grounding");
     let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/recovery-evidence").join(&orb);
     let check = |label: &str| Command::new("python3").arg("scripts/acceptance/workspace-check.py")
