@@ -1078,6 +1078,73 @@ fn agent_interrupted_model_requests_are_charged_conservatively() {
 }
 
 #[test]
+fn agent_workspace_grounding_corrects_wrong_directory() {
+    let _g = serial();
+    let (port, served) = start_model(Arc::new(|turn, req| {
+        let call = |name: &str, args: Value| json!({"role":"assistant","tool_calls":[tool_call(turn,0,name,args)]});
+        let task = req["messages"].as_array().unwrap().iter().find(|m| m["role"] == "user").unwrap()["content"].as_str().unwrap();
+        let out = last_tool_output(req);
+        // Replay the observed mistake once. Without explicit task AND tool
+        // grounding this scripted provider repeats it until the turn cap.
+        if turn == 0 || !task.contains("Repository root: /workspace/project\n") || !out.starts_with("Repository root: /workspace/project (") {
+            return call("execute_command", json!({"command":"cd /orb && bun test ./test/clamp.test.ts"}));
+        }
+        match turn {
+            1 => call("read_file", json!({"path":"src/math.ts"})),
+            2 => call("execute_command", json!({"command":"bun test ./test/clamp.test.ts"})),
+            3 => call("edit_file", json!({"path":"src/math.ts","old_str":"Math.max(max, Math.min(min, value))","new_str":"Math.max(min, Math.min(max, value))"})),
+            4 => call("execute_command", json!({"command":"bun test"})),
+            _ => json!({"role":"assistant","content":"Fixed clamp in the registered checkout; tests pass."}),
+        }
+    }));
+    let mut env = Env::new_with(port, |work| {
+        let path = work.join("src/math.ts");
+        let source = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(path, format!("{source}{CLAMP_BUGGY}")).unwrap();
+        std::fs::write(work.join("test/clamp.test.ts"), CLAMP_TESTS).unwrap();
+    });
+    let orb = env.create_orb("grounding");
+    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/recovery-evidence").join(&orb);
+    let check = |label: &str| Command::new("python3").arg("scripts/acceptance/workspace-check.py")
+        .arg(&env.home).arg(&orb).arg(&env.origin).arg(out.join(label))
+        .args(["src/math.ts", "test/clamp.test.ts", "package.json"]).output().unwrap();
+    let base = env.exec(&orb, "git rev-parse HEAD").trim().to_string();
+    env.exec(&orb, "git -c user.name=test -c user.email=test@test commit --allow-empty -qm divergent");
+    assert!(!check("wrong-revision").status.success());
+    env.exec(&orb, &format!("git reset --hard {base}"));
+    env.exec(&orb, "chmod 000 src/math.ts");
+    assert!(!check("unreadable").status.success());
+    env.exec(&orb, "chmod 644 src/math.ts; printf '\\n' >> src/math.ts");
+    assert!(!check("changed-source").status.success());
+    env.exec(&orb, "git checkout -- src/math.ts; mv src/math.ts /tmp/grounding-math.ts; ln -s /tmp/grounding-math.ts src/math.ts");
+    assert!(!check("outside-symlink").status.success());
+    env.exec(&orb, "rm src/math.ts; mv /tmp/grounding-math.ts src/math.ts; mv .git .git-hidden");
+    assert!(!check("missing-checkout").status.success());
+    env.exec(&orb, "mv .git-hidden .git");
+    let checked = check("preflight");
+    assert!(checked.status.success(), "{}", String::from_utf8_lossy(&checked.stderr));
+    assert!(served.calls.lock().unwrap().is_empty(), "checkout checks must not invoke a provider");
+    env.start_agentd(&[]);
+    let run = env.ok(&["agent", "start", &orb, "--model", "scripted/acceptance", "--goal", "Fix clamp in src/math.ts; do not change tests.",
+        "--verify", "bun test", "--protect", "test/", "--max-turns", "6", "--max-usd", "0.50"]).trim().to_string();
+    let status = env.wait_state(&run, &["Completed", "Failed", "Paused"], 60);
+    assert!(Command::new("python3").arg("scripts/acceptance/export-evidence.py")
+        .arg(env.home.join("host.db")).arg(&run).arg(out.join("run")).output().unwrap().status.success());
+    assert!(Command::new("cp").arg("-r").arg(env.home.join("agent").join(&run)).arg(out.join("run/files")).status().unwrap().success());
+    assert_eq!(status["state"], "Completed", "{status}\n{}", env.diag(&run));
+    let events = env.events(&run);
+    let results: Vec<_> = events.iter().filter(|e| e["type"] == "tool_result").collect();
+    assert!(results[0]["data"]["output"].as_str().unwrap().contains("had no matches"), "{}", results[0]);
+    assert!(results[2]["data"]["output"].as_str().unwrap().contains("exit_code: 1"));
+    assert!(results[4]["data"]["output"].as_str().unwrap().contains("exit_code: 0"));
+    assert_eq!(env.exec(&orb, "git diff --name-only").trim(), "src/math.ts");
+    let proof: Value = serde_json::from_str(&env.ok(&["agent", "proof", &run, "--json"])).unwrap();
+    assert_eq!(proof["passed"], true);
+    assert_eq!(proof["digests_ok"], true);
+    matrix("agent: workspace grounding | PASS | wrong-directory command reproduced; explicit task/tool root corrects next commands; clamp independently verified; checkout/revision/readability/content/symlink controls fail before inference");
+}
+
+#[test]
 fn agent_tool_barrier_survives_supervisor_reconnect() {
     tool_barrier_finalization(false);
 }
@@ -1107,6 +1174,8 @@ fn tool_barrier_finalization(fail_coding: bool) {
     let prepared = probe(&env, "prepare", "");
     assert!(prepared.status.success(), "{}", String::from_utf8_lossy(&prepared.stderr));
     *command.lock().unwrap() = String::from_utf8(prepared.stdout).unwrap().trim_end().into();
+    assert!(!command.lock().unwrap().contains('/'), "the model's probe command must not expose infrastructure paths");
+    assert_eq!(env.exec(&orb, "git status --porcelain").trim(), "", "the barrier helper must not modify source files");
     env.start_agentd(&[("ORBD_CRASH_AT", "agent.model.after_upstream")]);
     // No worker start means timeout, never permission to kill the supervisor.
     if !fail_coding {

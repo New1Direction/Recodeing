@@ -240,3 +240,36 @@ providers, checking receipt/artifact hashes and no model calls during finalizati
 This repair does not qualify the paid coding task or repair its path-selection behavior.
 The one-test paid authorization is consumed. No paid rerun, tasks 2–10 or demo recovery
 is authorized by this repair; a new paid attempt requires separate owner approval.
+
+### Workspace grounding before another recovery acceptance
+
+The preserved paid transcript establishes a directory-selection error, not a missing
+checkout: messages 5–7 list and read the fixture's tests and buggy source, then message 8
+runs `cd /orb && bun test test/clamp.test.ts`. Subsequent commands stay under `/orb`;
+message 25 shows only `state/` there and message 27 reports no Git repository. The model
+then explores control-plane files instead of editing the source. The initial goal embeds
+the barrier's `/orb/state/...` path; neither task context nor tool replies names the actual
+root `/workspace/project`. That conflicting path cue is a plausible contributor, not
+proof of the model's internal reasoning.
+
+The acceptance controller now installs the same bounded probe as the test-only command
+`orbd-acceptance-barrier`, outside the source checkout. Its script and hash remain evidence,
+but its infrastructure paths are absent from the coding goal. Worker start, active PID,
+identity/fencing, supervisor restart, receipt verification and failure finalization remain
+the recovery contract. Task context and model-visible workspace-tool replies name the
+repository root and distinguish it from a command's optional `cd`.
+
+Before creating an agent run, the gate checks the physical checkout root, registered source
+revision, live Git HEAD and readable expected files against the prepared source (including
+content hashes and symlink containment). Failure records `workspace-preflight.json` and
+stops without inference or checkout repair. No model-supplied filesystem root is added;
+existing relative-path tool restrictions remain. This is grounding, not a new shell sandbox.
+
+The scripted regression replays the wrong-directory command, then consumes explicit root
+context to fix clamp and pass independent verification. It also rejects wrong revision,
+unreadable/changed files, an escaping symlink and a missing checkout before model calls.
+It proves the context/tool contract, not that Haiku will necessarily choose correctly.
+The paid record remains **$0.172302** conservatively accounted and failed attempts stay
+failed. After review, publication and green independent CI, exactly one new paid recovery
+acceptance (at most $0.50 including reservations) needs fresh owner authorization. Tasks
+2–10, task #7, automatic paid retries and `orbd-demo` recovery remain out of scope.

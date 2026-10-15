@@ -8,7 +8,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shlex
 import sqlite3
 import subprocess
 import sys
@@ -22,7 +21,9 @@ db.row_factory = sqlite3.Row
 rec = db.execute("SELECT state_dir, container_id FROM orbs WHERE name=?", (orb,)).fetchone()
 state = Path(rec['state_dir'])
 barrier = state / 'runtime/acceptance-barrier'
-command = "bash -c " + shlex.quote('''set -eu
+command = 'orbd-acceptance-barrier'
+script = '''#!/bin/bash
+set -eu
 d=/orb/state/runtime/acceptance-barrier
 printf '%s\\n' "$$" >> "$d/starts"
 sync "$d/starts"
@@ -34,7 +35,8 @@ for i in $(seq 1 900); do
   fi
   sleep 0.1
 done
-exit 124''')
+exit 124
+'''
 
 
 def save(name, value):
@@ -48,7 +50,16 @@ def require(ok, message):
 
 if op == 'prepare':
     barrier.mkdir()  # refuses stale markers, including an old release
-    save('command.json', {'command': command, 'timeout_secs': 120})
+    # Keep control-plane paths out of the coding goal and the source tree.
+    # Only this disposable acceptance container receives the test helper.
+    (barrier / 'probe.sh').write_text(script)
+    subprocess.run(['docker', 'exec', '--user', '0', rec['container_id'],
+                    'install', '-o', 'root', '-g', 'root', '-m', '755',
+                    '/orb/state/runtime/acceptance-barrier/probe.sh',
+                    '/usr/local/bin/' + command], check=True, timeout=30)
+    (out / 'probe.sh').write_text(script)
+    save('command.json', {'command': command, 'timeout_secs': 120,
+                          'script_sha256': hashlib.sha256(script.encode()).hexdigest()})
     print(command)
     sys.exit(0)
 
