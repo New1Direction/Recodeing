@@ -137,6 +137,8 @@ push = false
 forbidden_commands = ['\bgit\s+push\b', '\bcurl\b', '\bwget\b']
 TOML
   PROJECT=fixture; SIZE=small; CONTRACT=scripts/acceptance/fixture-contract.json; TOOL_TIMEOUT=120
+  EXPECTED_FILES=(package.json src/math.ts test/clamp.test.ts)
+  if [ -n "${DOGFOOD_TASK:-}" ]; then EXPECTED_FILES=(package.json src/math.ts test/contract.test.ts); fi
   GOAL="The clamp tests in test/clamp.test.ts fail. Find the bug in src/math.ts and fix it so that \`bun test\` passes. Do not modify existing tests."
 else
   # ImOrb itself, from the exact commit under test.
@@ -145,6 +147,7 @@ else
   sed "s#^url = .*#url = \"file://$WORK/origin.git\"#" projects/imorb.toml > "$WORK/project.toml"
   # Private-repository GitHub runners have two CPUs; large requires four.
   PROJECT=imorb; SIZE=medium; CONTRACT=scripts/acceptance/self-contract.json; TOOL_TIMEOUT=300
+  EXPECTED_FILES=(Cargo.toml src/projects.rs)
   GOAL="\`orbd host project resolve\` (src/projects.rs, fn resolve) accepts a project id, owner/name, or an https URL, but not an SSH clone URL. Make it also resolve SSH URLs of the form git@github.com:owner/name.git (with or without .git) to the same project, and keep refusing anything that is not registered. Add a unit test in src/projects.rs. Verify with \`cargo test --lib --offline --locked\` (there is no Docker in this sandbox; do not run the end-to-end tests)."
 fi
 if [ -n "${DOGFOOD_TASK:-}" ]; then
@@ -154,6 +157,10 @@ fi
 "$B" host project add --file "$WORK/project.toml"
 log "creating orb (provisioning: setup + snapshot)"
 "$B" host create gate --project "$PROJECT" --size "$SIZE"
+
+# Fail before agentd/run creation (and therefore before inference), never repair
+# or silently substitute another directory when provisioning is wrong.
+python3 scripts/acceptance/workspace-check.py "$ORBD_HOME" gate "$WORK/origin.git" "$OUT" "${EXPECTED_FILES[@]}"
 
 if [ "$MODE" = self ]; then
   # Fail without spending if setup left Rust unavailable to non-login shells.

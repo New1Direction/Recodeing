@@ -428,6 +428,11 @@ pub fn create_run(h: &Host, spec: &RunSpec) -> Result<String> {
         Some((section, _)) => format!("{}\n\n{section}", s.goal),
         None => s.goal.clone(),
     };
+    goal_text.push_str(&format!(
+        "\n\n## Workspace\nRepository root: {PROJECT_ROOT}\nSource base commit: {base}\n\
+         File-tool paths are relative to this root. Every execute_command starts here; run repository commands without adding cd. \
+         A cd inside one command does not change the root of file tools or subsequent commands."
+    ));
     if let Some(n) = &kind_note {
         goal_text.push_str(&format!("\n\n{n}"));
     }
@@ -1206,7 +1211,10 @@ impl ToolCtx<'_> {
     fn complete(&self, row: &ToolRow, result: &Value, task: Option<&tasks::Task>) -> Result<Step> {
         let is_error = result["is_error"].as_bool().unwrap_or(true);
         let output = result["output"].as_str().unwrap_or("").to_string();
-        let content = if is_error { format!("ERROR: {output}") } else { output.clone() };
+        let mut content = if is_error { format!("ERROR: {output}") } else { output.clone() };
+        if matches!(row.name.as_str(), "list_files" | "read_file" | "edit_file" | "execute_command") {
+            content = format!("Repository root: {PROJECT_ROOT} (file paths are relative; each command starts here, before any cd in that command)\n\n{content}");
+        }
         let result_s = result.to_string();
         let sha = sha256_hex(result_s.as_bytes());
         self.tx(|c| {
