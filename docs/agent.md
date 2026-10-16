@@ -38,7 +38,7 @@ orbd host agentd &                                              # the supervisor
 orbd host agent start calc --model <openrouter-model-id> \
     --goal "Add clamp(value,min,max) to src/math.ts with tests; make bun test pass" \
     --verify "bun test" --protect test/math.test.ts --require src/,test/ \
-    --max-turns 30 --max-usd 0.50 --deadline-secs 1800 [--network restricted|full]
+    --max-turns 30 --max-usd 0.50 --deadline-secs 1800 [--allow-egress registry.npmjs.org]
 orbd host agent watch <run> --follow        # model messages, tool calls, diffs, test results
 orbd host agent approvals                   # pending pushes / payments / destructive commands
 orbd host agent approve <apr-id>   |   orbd host agent deny <apr-id> --reason "…"
@@ -176,8 +176,9 @@ When the model stops calling tools, the run enters `Verifying`:
 2. The **diff and modified files** relative to the base commit are exported, with the diff's
    sha256 recorded.
 3. **Independent re-run.** A fresh container is created from the orb's prepared snapshot,
-   using `--network none` when a snapshot exists. It checks out the base commit, applies the
-   diff, restores protected paths (`--protect`), and runs the verify command.
+   using the same default-deny network and capability profile. Its separate, short-lived
+   proxy credential permits only the parent run's grants. It checks out the base commit,
+   applies the diff, restores protected paths (`--protect`), and runs the verify command.
 4. **Criteria:**
    - the tests pass in both places;
    - supported tests do not survive undefined-returning imported-function mutation (unsupported cases are listed, not proven);
@@ -222,7 +223,7 @@ Events are at message granularity, not token-by-token streaming.
 | `agent_credentials_stay_on_host` | The provider key lives in the host credential store and is refused by the orb secret store. It is absent from the sandbox's environment and files (`grep -r /`), the orb's runtime secrets and the loop process. Only the host gateway sends it, and never to a non-OpenRouter base URL without opt-in. |
 | `agent_interrupted_model_requests_are_charged_conservatively` | Real Rust/Bun processes with scripted HTTP: crash before dispatch, while outstanding, after response before commit, and missing usage. Pauses across repeated restarts, refuses ordinary/tool resume and direct gateway retries, retains unknown costs/reservations, rejects insufficient budget and stale identities; only explicit authorization permits a hash-bound replacement; completed replay makes no provider call. No Docker needed for this model-authority test. |
 | `agent_tool_barrier_survives_supervisor_reconnect` | A bounded worker command fsyncs its start marker and waits at a barrier. The controller checks its live PID, worker heartbeat, task, attempt and fence before killing agentd. Reconnect preserves container/start time and worker identity. Release produces exactly one fenced receipt/result with verified artifact hashes. Missing/stale markers, changed identity and barrier timeout are negative controls. |
-| `agent_sandbox_network_restricted_during_runs` | Default `restricted`: no DNS and no outbound TCP from the sandbox during the run, while offline `bun test` passes. Egress is restored afterwards; `--network full` opts out. |
+| `agent_sandbox_network_restricted_during_runs` | Default-deny before, during and after the run, while offline `bun test` passes. `--network full` and the external engine are refused. |
 | `live_openrouter_coding_task` (ignored) | Spike 002B live validation: a real model, a host-only key, a lost real call, both supervisors killed mid-command, strict budgets, independent verification, and evidence in `target/live-evidence/<run>/`. **Not run against a real model: no key on this machine.** Its harness was rehearsed with `ORBD_LIVE_MODEL=rehearsal` (scripted provider), which proves the test code works, not that a real model does. |
 
 ## Spending, interruption and network (Spike 002B)
@@ -247,11 +248,11 @@ Events are at message granularity, not token-by-token streaming.
   - The orb secret store refuses them, because orb secrets are delivered into sandboxes. An
     earlier version of this doc wrongly said to use it.
   - The loop runs with a scrubbed environment.
-- **Network.** `--network restricted` (the default) moves the orb onto the `orbd-internal`
-  Docker network (`--internal`: no DNS, no egress) for the duration of the run. The host,
-  portal and supervisor still reach it. Repository setup runs at provisioning, with network,
-  before any agent run. Workflows that need the network mid-run (e.g. `bun install` of a new
-  dependency) need `--network full`.
+- **Network.** Orbs always use the internal `orbd-isolated` bridge and verified host
+  firewall boundary, including setup and idle periods. Host services, other Orbs and
+  metadata are blocked. Start `host egress serve` and use `--allow-egress` on `host create`
+  (setup only) or `host agent start` (run and verifier) for HTTPS dependencies. Unrestricted
+  networking and external engines are unavailable; see [security-limitations.md](security-limitations.md).
 
 ## Live validation status
 
@@ -279,13 +280,10 @@ It fails (rather than passing quietly) in any of these cases:
   pricing lookup and `usage.cost` parsing were exercised only against the scripted server.
 - **No subscription OAuth.** Consumer plans (Claude, ChatGPT) are not used as model
   backends. Only API keys are supported (OpenRouter, or an OpenAI-compatible base URL).
-- **Sandboxes can reach host services on all interfaces.** This applies to restricted and
-  unrestricted orbs alike, through the Docker bridge gateway (e.g. `172.19.0.1`). Any host
-  service bound to `0.0.0.0` is reachable from inside an orb; verified with a test listener,
-  and on this machine sshd (22) and rpcbind (111) listen that way. "Restricted" blocks the
-  internet and DNS, not the host. Closing this needs host firewall rules (iptables/nftables
-  `INPUT` drops for the orb subnets) and is **not implemented**. The orbd portal and agentd
-  socket are not exposed: they bind to loopback and a 0600 Unix socket.
+- **Linux host prerequisites.** Isolation requires nftables privilege and bridge netfilter;
+  create/wake/dispatch fail closed without them. Existing legacy containers cannot be
+  adopted. See [security-limitations.md](security-limitations.md) for tested boundaries and
+  remaining host/container trust assumptions.
 - **Destructive-command detection is pattern-based.** It is advisory: an agent can obfuscate a
   command. The real boundary is the sandbox, which has no host credentials, no Docker socket,
   and is a disposable snapshot-backed workspace. External effects are only possible through
@@ -294,8 +292,8 @@ It fails (rather than passing quietly) in any of these cases:
   as the orb user, which can write `orb.db` and the spool, so it could feed the agent forged
   tool results. That can mislead the agent, but it cannot fake completion, approvals, budgets
   or external effects: those are decided on the host and by the independent verifier.
-- **Sandbox network is open** (setup needs it). The independent verifier runs with
-  `--network none` only when a snapshot exists.
+- **Dependency networking needs explicit grants.** Setup and the independent verifier have
+  no direct egress. Only granted public IPv4 HTTPS destinations work through the proxy.
 - **One tool call executes at a time per run.** Runs are independent of each other.
 - **No token-level streaming.** Events are emitted per message, tool call, diff and test result.
 - **Cost of lost calls is unknown.** A model call lost in a crash is counted (`lost_model_calls`)

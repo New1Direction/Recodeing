@@ -9,6 +9,7 @@ pub mod egress;
 pub mod hooks;
 pub mod learning;
 pub mod host;
+pub mod isolation;
 pub mod orb;
 pub mod orbservices;
 pub mod paths;

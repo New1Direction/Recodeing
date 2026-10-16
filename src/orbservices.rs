@@ -95,6 +95,7 @@ pub fn start(h: &Host, orb: &str, name: &str) -> Result<()> {
         h.start(orb)?;
     }
     let rec = h.must(orb)?;
+    crate::host::ensure_orb_isolation(&rec)?;
     let cid = rec.container_id.as_deref().context("orb has no container")?;
     let spec = row(h, orb, name)?.with_context(|| format!("service {name} not registered"))?;
     if alive(cid, name)? {
@@ -176,6 +177,7 @@ pub fn wait_healthy(h: &Host, orb: &str, name: &str, secs: u64) -> Result<bool> 
 
 pub fn stop(h: &Host, orb: &str, name: &str) -> Result<()> {
     let rec = h.must(orb)?;
+    crate::host::ensure_orb_isolation(&rec)?;
     if let Some(cid) = &rec.container_id {
         if let Some(p) = pid(cid, name) {
             let _ = docker(&["exec", cid, "bash", "-c", &format!("kill -TERM -{p} 2>/dev/null; sleep 0.3; kill -KILL -{p} 2>/dev/null; true")]);
@@ -188,6 +190,7 @@ pub fn stop(h: &Host, orb: &str, name: &str) -> Result<()> {
 
 pub fn logs(h: &Host, orb: &str, name: &str, max: usize) -> Result<String> {
     let rec = h.must(orb)?;
+    crate::host::ensure_orb_isolation(&rec)?;
     let cid = rec.container_id.as_deref().context("no container")?;
     Ok(docker::docker(&["exec", cid, "bash", "-c", &format!("tail -c {max} /orb/state/services/{name}.log 2>/dev/null || true")]).unwrap_or_default())
 }
@@ -208,6 +211,7 @@ pub fn reconcile(h: &Host, orb: &str) -> Result<()> {
     if rec.state != "Running" {
         return Ok(());
     }
+    crate::host::ensure_orb_isolation(&rec)?;
     let cid = rec.container_id.clone().unwrap_or_default();
     let mut st = h.conn.prepare("SELECT name, restart, state FROM orb_services WHERE orb = ?1 AND desired = 'Running'")?;
     let svcs: Vec<(String, String, String)> = st.query_map([orb], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;

@@ -1347,7 +1347,7 @@ fn agent_sandbox_network_restricted_during_runs() {
     let mut env = Env::new(port);
     let orb = env.create_orb("net");
     let dns = |env: &Env| env.exec(&orb, "getent hosts github.com >/dev/null && echo DNS-OK || echo NO-DNS").trim().to_string();
-    assert_eq!(dns(&env), "DNS-OK", "precondition: orbs have egress by default");
+    assert_eq!(dns(&env), "NO-DNS", "default-deny applies before a run");
     env.start_agentd(&[]);
     let run = env.ok(&["agent", "start", &orb, "--goal", "check", "--model", "scripted/net", "--verify", "bun test"]).trim().to_string();
     let s = env.wait_state(&run, &["Completed", "Failed"], 120);
@@ -1357,13 +1357,13 @@ fn agent_sandbox_network_restricted_during_runs() {
     assert!(out("call_0_0").contains("NO-DNS") && out("call_0_0").contains("NO-TCP"), "{}", out("call_0_0"));
     assert!(out("call_1_0").contains("exit_code: 0"), "offline test workflow must still work: {}", out("call_1_0"));
     env.wait_event(&run, "network restore", 30, |e| e["type"] == "network_restored");
-    assert_eq!(dns(&env), "DNS-OK", "egress restored after the run");
-    // Opt-in: full network.
-    let run2 = env.ok(&["agent", "start", &orb, "--goal", "check", "--model", "scripted/net", "--verify", "bun test", "--network", "full", "--max-turns", "1"]).trim().to_string();
-    env.wait_state(&run2, &["Failed", "Completed"], 60);
-    let out2 = env.events(&run2).into_iter().find(|e| e["type"] == "tool_result").unwrap()["data"]["output"].as_str().unwrap().to_string();
-    assert!(out2.contains("DNS-OK"), "{out2}");
-    matrix("agent: default restricted network | PASS | sandbox had no DNS and no outbound TCP during the run; offline `bun test` passed; egress restored afterwards; --network full opts out");
+    assert_eq!(dns(&env), "NO-DNS", "completion must not restore unrestricted egress");
+    for flags in [["--network", "full"], ["--engine", "claude-code"]] {
+        let denied = env.cmd(&["agent", "start", &orb, "--goal", "check", "--model", "scripted/net", "--verify", "bun test", flags[0], flags[1]]).output().unwrap();
+        assert!(!denied.status.success());
+        assert!(String::from_utf8_lossy(&denied.stderr).contains("hardened profile"));
+    }
+    matrix("agent: default-deny before, during and after run | PASS | no direct DNS/TCP; offline tests and fresh verification passed; full network and Claude Code refused");
     env.kill_agentd();
 }
 
@@ -1528,7 +1528,7 @@ fn malleable_orb_installs_builds_serves_and_previews_without_contaminating_base(
     }
 
     env.start_agentd(&[]);
-    let run = env.ok(&["agent", "start", &orb, "--model", "scripted/mally", "--verify", "test -f app.ts",
+    let run = env.ok(&["agent", "start", &orb, "--model", "scripted/mally", "--verify", "test -f app.ts && curl -fsS --max-time 10 https://registry.npmjs.org/ms >/dev/null",
         "--goal", "Build a small spending dashboard web app (install 'ms', write app.ts, run it as a service), and give me a preview URL.",
         "--allow-egress", "registry.npmjs.org", "--max-turns", "12", "--deadline-secs", "600"]).trim().to_string();
     let s = env.wait_state(&run, &["Completed", "Failed", "Paused"], 240);
@@ -1700,6 +1700,7 @@ fn files_containing(dir: &Path, needle: &str) -> Vec<PathBuf> {
 }
 
 #[test]
+#[ignore = "historical external-engine acceptance; unavailable in the hardened first-party profile"]
 fn claude_code_engine_is_isolated_brokered_and_hands_off() {
     let _g = serial();
     let Some(claude) = claude_bin() else {
@@ -1835,6 +1836,7 @@ fn claude_code_engine_is_isolated_brokered_and_hands_off() {
 /// the in-flight call (executed exactly once), resumes the *same* Claude Code
 /// session, and the run completes.
 #[test]
+#[ignore = "historical external-engine acceptance; unavailable in the hardened first-party profile"]
 fn claude_code_engine_resumes_after_crash_without_reexecuting() {
     let _g = serial();
     let Some(claude) = claude_bin() else {

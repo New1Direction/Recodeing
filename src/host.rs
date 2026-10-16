@@ -41,10 +41,9 @@ pub const HOST_MIGRATIONS: &[(&str, &str)] = &[
     ("0010_pilot", include_str!("../migrations/host/0010_pilot.sql")),
     ("0011_steering", include_str!("../migrations/host/0011_steering.sql")),
     ("0012_model_retry", include_str!("../migrations/host/0012_model_retry.sql")),
+    ("0013_isolation", include_str!("../migrations/host/0013_isolation.sql")),
 ];
-pub const NETWORK: &str = "orbd-net";
-/// No-egress network: the host can reach orbs on it, orbs cannot reach out.
-pub const INTERNAL_NETWORK: &str = "orbd-internal";
+pub const NETWORK: &str = crate::isolation::NETWORK;
 /// Model-provider credentials: host-only, used by the gateway, never sent to orbs.
 pub const HOST_CREDENTIALS: &[&str] = &["OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"];
 pub const SNAPSHOT_REPO: &str = "orbd-snapshot";
@@ -224,9 +223,7 @@ impl Host {
     // Templates
 
     pub fn ensure_network(&self) -> Result<()> {
-        if docker(&["network", "inspect", NETWORK]).is_err() {
-            docker(&["network", "create", "--driver", "bridge", "--label", "orbd.host=1", NETWORK])?;
-        }
+        crate::isolation::ensure()?;
         Ok(())
     }
 
@@ -322,9 +319,9 @@ impl Host {
     /// recorded before moving on, so a crash at any point resumes here.
     /// Create from a local path or a git URL (https://github.com/..., git@..., file://...).
     /// URLs are cloned into a host cache first; the orb's `origin` is the URL.
-    pub fn create_from(&self, name: &str, source: &str, git_ref: Option<&str>, size_name: &str, use_snapshots: bool) -> Result<OrbRec> {
+    pub fn create_from(&self, name: &str, source: &str, git_ref: Option<&str>, size_name: &str, use_snapshots: bool, allow_egress: &[String]) -> Result<OrbRec> {
         if !is_url(source) {
-            return self.create(name, Path::new(source), size_name, use_snapshots);
+            return self.create(name, Path::new(source), size_name, use_snapshots, allow_egress);
         }
         validate_name(name)?;
         let cache = self.home.join("repos").join(&crate::util::sha256_hex(format!("{source}#{}", git_ref.unwrap_or("")).as_bytes())[..16]);
@@ -351,12 +348,12 @@ impl Host {
             }
         }
         self.pending_source_url.replace(Some(source.to_string()));
-        let r = self.create(name, &cache, size_name, use_snapshots);
+        let r = self.create(name, &cache, size_name, use_snapshots, allow_egress);
         self.pending_source_url.replace(None);
         r
     }
 
-    pub fn create(&self, name: &str, repo: &Path, size_name: &str, use_snapshots: bool) -> Result<OrbRec> {
+    pub fn create(&self, name: &str, repo: &Path, size_name: &str, use_snapshots: bool, allow_egress: &[String]) -> Result<OrbRec> {
         validate_name(name)?;
         let sz = size(size_name)?;
         let _lock = self.lock(name)?;
@@ -382,6 +379,10 @@ impl Host {
                 self.must(name)?
             }
         };
+        // A killed create may have provisioned successfully without withdrawing
+        // its setup grant. Retire it on recovery before any snapshot/start.
+        self.conn.execute("UPDATE egress_grants SET state = 'Revoked' WHERE orb = ?1 AND granted_by = 'setup' AND state = 'Active'", [name])?;
+        crate::egress::withdraw(self, &r)?;
         let mut r = r;
         if r.step == "Registered" {
             self.step_create_container(&r, &repo, sz, use_snapshots)?;
@@ -396,8 +397,14 @@ impl Host {
             r = self.must(name)?;
         }
         if r.step == "SourceCopied" {
-            self.step_provision(&r)?;
-            crash::point("host.after_provision");
+            let grant = if allow_egress.is_empty() { None } else {
+                Some(crate::egress::grant(self, name, None, allow_egress, Some("setup"), "setup", 3600)?)
+            };
+            let result = self.step_provision(&r);
+            if result.is_ok() { crash::point("host.after_provision"); }
+            if let Some(id) = grant { crate::egress::revoke(self, &id)?; }
+            crate::egress::withdraw(self, &r)?;
+            result?;
             r = self.must(name)?;
         }
         if r.step == "Provisioned" {
@@ -443,8 +450,9 @@ impl Host {
     /// Create an orb for a registered project: its URL and default branch,
     /// and its registry setup when the repository has no `.agents/setup`.
     pub fn create_for_project(&self, name: &str, spec: &crate::projects::Spec, git_ref: Option<&str>, size_name: &str, use_snapshots: bool) -> Result<OrbRec> {
+        if spec.restrictions.network != "restricted" { bail!("project requires networking unavailable in the hardened profile"); }
         self.pending_project.replace(Some(spec.id.clone()));
-        let r = self.create_from(name, &spec.url, Some(git_ref.unwrap_or(&spec.default_branch)), size_name, use_snapshots);
+        let r = self.create_from(name, &spec.url, Some(git_ref.unwrap_or(&spec.default_branch)), size_name, use_snapshots, &spec.restrictions.allow_egress);
         self.pending_project.replace(None);
         r
     }
@@ -487,8 +495,10 @@ impl Host {
             None => {
                 let uid = unsafe { libc::getuid() };
                 let gid = unsafe { libc::getgid() };
-                docker(&[
-                    "create", "--name", &r.container_name,
+                let mut args: Vec<String> = crate::isolation::container_args().into_iter().map(str::to_string).collect();
+                args.insert(0, "create".into());
+                args.extend([
+                    "--name", &r.container_name,
                     "--label", &format!("orbd.orb={}", r.name),
                     "--label", "orbd.host=1",
                     "--hostname", &r.name,
@@ -510,9 +520,11 @@ impl Host {
                     "-e", "HOME=/home/orb",
                     &image,
                     "/opt/orbd/orbd", "agent",
-                ])?
+                ].into_iter().map(str::to_string));
+                docker(&args.iter().map(String::as_str).collect::<Vec<_>>())?
             }
         };
+        crate::isolation::verify_container(&cid, NETWORK)?;
         let commit = Command::new("git").arg("-C").arg(repo).args(["rev-parse", "HEAD"]).output()?;
         self.conn.execute(
             "UPDATE orbs SET step = 'ContainerCreated', container_id = ?1, image = ?2, env_key = ?3, env_cacheable = ?4,
@@ -560,6 +572,8 @@ impl Host {
     /// `.agents/setup` (or records the restored snapshot) and exits, leaving a
     /// stopped container that is safe to commit.
     fn step_provision(&self, r: &OrbRec) -> Result<()> {
+        ensure_orb_isolation(r)?;
+        crate::egress::deliver(self, r)?;
         let cid = r.container_id.as_deref().unwrap();
         let p = self.orb_paths(r);
         let running = docker::inspect(cid)?.is_some_and(|c| c.running);
@@ -726,8 +740,14 @@ impl Host {
     }
 
     fn start_locked(&self, r: &OrbRec) -> Result<()> {
+        ensure_orb_isolation(r)?;
+        crate::egress::deliver(self, r)?;
         let cid = r.container_id.as_deref().context("no container")?;
         let c = docker::inspect(cid)?.context("orb container is gone")?;
+        if c.paused {
+            self.set(&r.name, "state", &"Suspended")?;
+            return self.wake_locked(&self.must(&r.name)?);
+        }
         if c.running {
             return Ok(());
         }
@@ -768,8 +788,9 @@ impl Host {
         let _l = self.lock(name)?;
         let r = self.must(name)?;
         let cid = r.container_id.as_deref().context("no container")?;
-        if docker::inspect(cid)?.is_some_and(|c| c.running) {
-            if r.state == "Suspended" {
+        if let Some(c) = docker::inspect(cid)?.filter(|c| c.running) {
+            ensure_orb_isolation(&r)?;
+            if c.paused {
                 docker(&["unpause", cid])?;
             }
             if let Ok(conn) = self.orb_db(&r) {
@@ -778,6 +799,7 @@ impl Host {
             docker(&["stop", "-t", "90", cid])?;
         }
         self.clear_secrets(&r);
+        crate::egress::withdraw(self, &r)?;
         // Dynamic services die with the container; mark them stopped (desired kept).
         self.conn.execute("UPDATE orb_services SET state = 'Stopped', updated_at = ?1 WHERE orb = ?2", params![now_ms(), name])?;
         self.set(name, "state", &"Stopped")?;
@@ -795,6 +817,7 @@ impl Host {
         }
         docker(&["pause", r.container_id.as_deref().unwrap()])?;
         self.clear_secrets(&r);
+        crate::egress::withdraw(self, &r)?;
         self.set(name, "state", &"Suspended")?;
         self.conn.execute("UPDATE orb_services SET state = 'Stopped', updated_at = ?1 WHERE orb = ?2", params![now_ms(), name])?;
         self.event(name, "suspended", "");
@@ -802,6 +825,7 @@ impl Host {
     }
 
     fn wake_locked(&self, r: &OrbRec) -> Result<()> {
+        ensure_orb_isolation(r)?;
         if r.state == "Stopped" {
             return self.start_locked(r);
         }
@@ -810,6 +834,7 @@ impl Host {
         }
         let before = self.epoch(r);
         self.write_secrets(r)?;
+        crate::egress::deliver(self, r)?;
         docker(&["unpause", r.container_id.as_deref().unwrap()])?;
         let conn = self.orb_db(r)?;
         orb::request_wake(&conn)?;
@@ -829,6 +854,8 @@ impl Host {
     pub fn destroy(&self, name: &str) -> Result<()> {
         let _l = self.lock(name)?;
         let r = self.must(name)?;
+        crate::egress::withdraw(self, &r)?;
+        self.conn.execute("UPDATE egress_grants SET state = 'Revoked' WHERE orb = ?1 AND state = 'Active'", [name])?;
         let _ = docker(&["rm", "-f", &r.container_name]);
         if let Some(cid) = &r.container_id {
             let _ = docker(&["rm", "-f", cid]);
@@ -845,6 +872,7 @@ impl Host {
 
     pub fn submit(&self, name: &str, payload: &str, timeout_ms: i64) -> Result<i64> {
         let r = self.must(name)?;
+        ensure_orb_isolation(&r)?;
         let conn = self.orb_db(&r)?;
         tasks::submit(&conn, payload, timeout_ms)
     }
@@ -852,11 +880,9 @@ impl Host {
     /// Bridge-network address of a running orb.
     pub fn orb_ip(&self, r: &OrbRec) -> Result<String> {
         let cid = r.container_id.as_deref().context("no container")?;
-        for net in [NETWORK, INTERNAL_NETWORK] {
-            let ip = docker(&["inspect", "-f", &format!("{{{{with index .NetworkSettings.Networks \"{net}\"}}}}{{{{.IPAddress}}}}{{{{end}}}}"), cid])?;
-            if !ip.is_empty() && ip != "<no value>" {
-                return Ok(ip);
-            }
+        let ip = docker(&["inspect", "-f", &format!("{{{{with index .NetworkSettings.Networks \"{NETWORK}\"}}}}{{{{.IPAddress}}}}{{{{end}}}}"), cid])?;
+        if !ip.is_empty() && ip != "<no value>" {
+            return Ok(ip);
         }
         bail!("orb {} has no address (not running?)", r.name)
     }
@@ -877,9 +903,10 @@ pub fn audit_image(image: &str) -> Result<()> {
                -a -not \( -path '*/.cargo/registry/*' -o -path '*/.cargo/git/*' -o -path '*/node_modules/*' \) \) \
         -o \( -name '.npmrc' -a -exec grep -q '_authToken' {} \; \) \
       \) -print 2>/dev/null | grep -v '^/workspace/project/.git/' | head -20"#;
-    let out = Command::new("docker")
-        .args(["run", "--rm", "--network", "none", "--entrypoint", "sh", image, "-c", script])
-        .output()?;
+    let mut args = vec!["run", "--rm", "--network", "none"];
+    args.extend(crate::isolation::container_args());
+    args.extend(["--entrypoint", "sh", image, "-c", script]);
+    let out = Command::new("docker").args(args).output()?;
     if !out.status.success() {
         bail!("audit could not run: {}", String::from_utf8_lossy(&out.stderr));
     }
@@ -890,23 +917,14 @@ pub fn audit_image(image: &str) -> Result<()> {
     Ok(())
 }
 
-/// Egress policy for an orb: `false` leaves it only on the internal network
-/// (no DNS, no outbound traffic; host, portal and supervisor still reach it).
-pub fn set_orb_egress(r: &OrbRec, allow: bool) -> Result<()> {
+/// Reconcile the mandatory boundary, quarantining a running Orb on failure.
+pub fn ensure_orb_isolation(r: &OrbRec) -> Result<()> {
     let cid = r.container_id.as_deref().context("no container")?;
-    if docker(&["network", "inspect", INTERNAL_NETWORK]).is_err() {
-        docker(&["network", "create", "--internal", "--label", "orbd.host=1", INTERNAL_NETWORK])?;
+    let result = crate::isolation::ensure().and_then(|_| crate::isolation::verify_container(cid, NETWORK));
+    if result.is_err() && docker::inspect(cid)?.is_some_and(|c| c.running && !c.paused) {
+        // Quarantine an already-running container if reconciliation fails.
+        // Never continue dispatching into a boundary we cannot establish.
+        docker(&["pause", cid]).context("failed to quarantine orb after isolation failure")?;
     }
-    let nets = docker(&["inspect", "-f", "{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}", cid])?;
-    let on = |n: &str| nets.split_whitespace().any(|x| x == n);
-    if !on(INTERNAL_NETWORK) {
-        docker(&["network", "connect", INTERNAL_NETWORK, cid])?;
-    }
-    if allow && !on(NETWORK) {
-        docker(&["network", "connect", NETWORK, cid])?;
-    }
-    if !allow && on(NETWORK) {
-        docker(&["network", "disconnect", NETWORK, cid])?;
-    }
-    Ok(())
+    result
 }
