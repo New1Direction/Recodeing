@@ -386,11 +386,11 @@ pub fn create_run(h: &Host, spec: &RunSpec) -> Result<String> {
         let op = v["operation"].as_str().context("verify_runner needs an operation")?;
         orbd_runner::ops::plan(op, v.get("args").unwrap_or(&json!({})), Path::new("/v"), Path::new("/o")).map_err(|e| anyhow!("verify_runner: {e}"))?;
     }
-    if !matches!(s.network.as_str(), "restricted" | "full") {
-        bail!("network must be restricted or full");
+    if s.network != "restricted" {
+        bail!("the hardened profile requires restricted networking; use explicit egress grants");
     }
-    if !ENGINES.contains(&s.engine.as_str()) {
-        bail!("engine must be one of {ENGINES:?}");
+    if s.engine != "orbd" {
+        bail!("the hardened profile supports only the first-party orbd engine");
     }
     if s.goal.trim().is_empty() {
         bail!("a goal is required");
@@ -447,27 +447,13 @@ pub fn create_run(h: &Host, spec: &RunSpec) -> Result<String> {
     // Isolation first: the run becomes visible to agentd (state Running) only
     // in the transaction below, so no tool can execute before the orb is on
     // the restricted network and its egress grant exists.
-    struct RestoreOnError<'a>(&'a Host, &'a str, bool);
-    impl Drop for RestoreOnError<'_> {
-        fn drop(&mut self) {
-            if self.2 {
-                if let Ok(r) = self.0.must(self.1) {
-                    let _ = crate::host::set_orb_egress(&r, true);
-                }
-            }
-        }
-    }
-    let mut restore = RestoreOnError(h, &s.orb, false);
-    if s.network == "restricted" {
-        restore.2 = true;
-        crate::host::set_orb_egress(&h.must(&s.orb)?, false)?;
-    }
+    crate::host::ensure_orb_isolation(&h.must(&s.orb)?)?;
+    let tx = rusqlite::Transaction::new_unchecked(&h.conn, rusqlite::TransactionBehavior::Immediate)?;
     let grant = match s.allow_egress.is_empty() {
         true => None,
         false => Some(crate::egress::grant(h, &s.orb, Some(&id), &s.allow_egress, Some("agent run"), "operator", s.deadline_secs + 600)?),
     };
     let now = now_ms();
-    let tx = rusqlite::Transaction::new_unchecked(&h.conn, rusqlite::TransactionBehavior::Immediate)?;
     tx.execute(
         "INSERT INTO agent_runs (id, root_goal_id, orb, goal, model, state, permissions, base_commit, verify_command,
            protect_paths, require_paths, push_remote, push_prefix, max_turns, max_tool_calls, max_tokens, max_usd,
@@ -501,7 +487,6 @@ pub fn create_run(h: &Host, spec: &RunSpec) -> Result<String> {
         emit(&tx, &id, &root, "egress_granted", json!({ "orb": s.orb, "allow": s.allow_egress, "grant": gid, "via": "auditing proxy" }))?;
     }
     tx.commit()?;
-    restore.2 = false;
     std::fs::create_dir_all(run_dir(&h.home, &id))?;
     Ok(id)
 }
@@ -1172,6 +1157,7 @@ impl ToolCtx<'_> {
             h.start(&rec.name)?;
             rec = h.must(&self.run.orb)?;
         }
+        crate::host::ensure_orb_isolation(&rec)?;
         let oc = h.orb_db(&rec)?;
         Ok((h, rec, oc))
     }
@@ -1190,17 +1176,11 @@ impl ToolCtx<'_> {
     }
 
     fn payload(&self, row: &ToolRow) -> Value {
-        let mut p = json!({ "agent_tool": {
+        json!({ "agent_tool": {
             "op": "tool", "name": row.name, "args": serde_json::from_str::<Value>(&row.args).unwrap_or(json!({})),
             "root": PROJECT_ROOT, "timeout_secs": self.run.tool_timeout_secs,
             "run": self.run.id, "root_goal_id": self.run.root_goal_id, "call_id": row.call_id,
-        }});
-        if row.name == "execute_command" {
-            if let Ok(Some(env)) = self.host().and_then(|h| crate::egress::proxy_env(&h, &self.run.orb)) {
-                p["agent_tool"]["exec_env"] = json!(env);
-            }
-        }
-        p
+        }})
     }
 
     /// Submit (idempotently) and return the orb task id.
@@ -1951,6 +1931,15 @@ pub(crate) fn independent_check(h: &Host, rec: &OrbRec, run: &Run, seq: i64, dif
     };
     let name = format!("orbd-verify-{}-{seq}", run.id);
     let _ = crate::docker::docker(&["rm", "-f", &name]);
+    struct Cleanup<'a>(&'a Host, &'a str);
+    impl Drop for Cleanup<'_> {
+        fn drop(&mut self) {
+            let _ = self.0.conn.execute("DELETE FROM egress_credentials WHERE orb = ?1", [self.1.trim_start_matches("orbd-")]);
+            let _ = crate::docker::docker(&["rm", "-f", self.1]);
+        }
+    }
+    let _cleanup = Cleanup(h, &name);
+    h.ensure_network()?;
     let stage = run_dir(&h.home, &run.id).join(format!("verify-{seq}"));
     let _ = std::fs::remove_dir_all(&stage);
     std::fs::create_dir_all(&stage)?;
@@ -1976,12 +1965,11 @@ pub(crate) fn independent_check(h: &Host, rec: &OrbRec, run: &Run, seq: i64, dif
     // The verifier gets the same resources as the orb it checks: a project
     // whose tests need a 2-4 GB build must not fail verification for lack of memory.
     let sz = crate::host::size(&rec.size).unwrap_or(crate::host::SIZES[0]);
-    let mut args = vec!["create", "--name", &name, "--label", "orbd.verify=1", "--user", &user, "--cpus", sz.cpus, "--memory", sz.memory, "--pids-limit", sz.pids];
-    if have_source {
-        args.extend(["--network", "none"]);
-    }
-    args.extend([image.as_str(), "bash", "-c", &script]);
+    let mut args = vec!["create", "--name", &name, "--label", "orbd.verify=1", "--user", &user, "--cpus", sz.cpus, "--memory", sz.memory, "--pids-limit", sz.pids, "--network", crate::isolation::NETWORK];
+    args.extend(crate::isolation::container_args());
+    args.extend(["--entrypoint", "sleep", image.as_str(), "infinity"]);
     crate::docker::docker(&args)?;
+    crate::isolation::verify_container(&name, crate::isolation::NETWORK)?;
     if !have_source {
         // No prepared snapshot: copy a clean clone of the source in.
         let tmp = stage.join("src");
@@ -2000,9 +1988,14 @@ pub(crate) fn independent_check(h: &Host, rec: &OrbRec, run: &Run, seq: i64, dif
     if !o.status.success() {
         bail!("docker cp diff: {}", String::from_utf8_lossy(&o.stderr));
     }
-    let out = Command::new("timeout").args(["960", "docker", "start", "-a", &name]).output()?;
-    let code: i64 = crate::docker::docker(&["inspect", "-f", "{{.State.ExitCode}}", &name])?.parse().unwrap_or(-1);
-    let _ = crate::docker::docker(&["rm", "-f", &name]);
+    let env = crate::egress::verifier_env(h, &rec.name, &run.id, name.trim_start_matches("orbd-"))?;
+    crate::docker::docker(&["start", &name])?;
+    // Runtime exec environment, never image/container configuration or source.
+    let mut command = Command::new("timeout");
+    command.args(["960", "docker", "exec"]);
+    for (k, v) in env { command.args(["-e", &format!("{k}={v}")]); }
+    let out = command.args([&name, "bash", "-c", &script]).output()?;
+    let code = out.status.code().unwrap_or(-1) as i64;
     let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     Ok((code, excerpt(&log, 16_000), image))
 }
@@ -2318,22 +2311,23 @@ fn kill_loop(home: &Path, run: &str) {
 }
 
 fn ensure_loop(home: &Path, run: &str) -> Result<()> {
+    let h = Host::open(home)?;
+    let record = load(&h.conn, run)?;
+    if record.engine != "orbd" || record.network != "restricted" {
+        kill_loop(home, run);
+        bail!("run is incompatible with the hardened first-party profile");
+    }
+    crate::host::ensure_orb_isolation(&h.must(&record.orb)?)?;
     std::fs::create_dir_all(run_dir(home, run))?;
     let Some(lock) = procs::try_flock(&loop_lock(home, run))? else { return Ok(()) }; // alive: adopt
     let log = std::fs::OpenOptions::new().create(true).append(true).open(run_dir(home, run).join("loop.log"))?;
-    let conn = hconn(home)?;
-    let mut cmd = if load(&conn, run)?.engine == "claude-code" {
-        engine::driver_command(home, &conn, run)?
-    } else {
-        let mut c = Command::new("bun");
-        c.arg(home.join("runtime").join("agent-loop.ts"))
-            .env_clear()
-            .env("PATH", std::env::var("PATH").unwrap_or_default())
-            .env("HOME", run_dir(home, run))
-            .env("ORBD_AGENTD_SOCK", home.join("agentd.sock"))
-            .env("ORBD_RUN", run);
-        c
-    };
+    let mut cmd = Command::new("bun");
+    cmd.arg(home.join("runtime").join("agent-loop.ts"))
+        .env_clear()
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HOME", run_dir(home, run))
+        .env("ORBD_AGENTD_SOCK", home.join("agentd.sock"))
+        .env("ORBD_RUN", run);
     cmd.stdin(Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log);
@@ -2368,6 +2362,11 @@ fn reconcile_once(ctx: &Arc<Ctx>) -> Result<()> {
     let ids: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
     for id in ids {
         let run = load(&conn, &id)?;
+        if run.engine != "orbd" || run.network != "restricted" {
+            kill_loop(&ctx.home, &id);
+            set_state(&conn, ctx.epoch, &run, "Paused", Some("incompatible with hardened first-party isolation; explicit operator action required"))?;
+            continue;
+        }
         if run.cancel_requested {
             set_state(&conn, ctx.epoch, &run, "Cancelled", Some("cancelled by operator"))?;
             kill_loop(&ctx.home, &id);
@@ -2403,12 +2402,13 @@ fn reconcile_once(ctx: &Arc<Ctx>) -> Result<()> {
         )?;
         if others == 0 {
             if let Ok(rec) = Host::open(&ctx.home).and_then(|h| h.must(&orb)) {
-                crate::host::set_orb_egress(&rec, true)?;
+                crate::host::ensure_orb_isolation(&rec)?;
             }
         }
+        conn.execute("UPDATE egress_grants SET state = 'Revoked' WHERE run_id = ?1 AND state = 'Active'", [&id])?;
         conn.execute("UPDATE agent_runs SET network_restored = 1 WHERE id = ?1", [&id])?;
         let root: String = conn.query_row("SELECT root_goal_id FROM agent_runs WHERE id = ?1", [&id], |r| r.get(0))?;
-        emit(&conn, &id, &root, "network_restored", json!({ "orb": orb, "egress": others == 0 }))?;
+        emit(&conn, &id, &root, "network_restored", json!({ "orb": orb, "egress": false, "profile": "default-deny" }))?;
     }
     let mut st = conn.prepare("SELECT id FROM agent_runs WHERE state = 'Completed' AND receipt_path IS NULL")?;
     let ids: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;

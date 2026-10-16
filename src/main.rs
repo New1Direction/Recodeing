@@ -246,6 +246,9 @@ enum HostOp {
         /// Always run setup; never restore or publish snapshots.
         #[arg(long)]
         no_snapshot: bool,
+        /// Permit these HTTPS host suffixes during setup only (proxy must be running).
+        #[arg(long, value_delimiter = ',')]
+        allow_egress: Vec<String>,
     },
     List {
         #[arg(long)]
@@ -780,13 +783,14 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
             let (tag, id) = h.ensure_base_image()?;
             println!("base template {tag} ({id}); network {}", orbd::host::NETWORK);
         }
-        HostOp::Create { name, repo, project, git_ref, size, no_snapshot } => {
+        HostOp::Create { name, repo, project, git_ref, size, no_snapshot, allow_egress } => {
             let r = match project.as_deref() {
                 Some(p) => {
                     let (spec, _) = orbd::projects::must(&h.conn, p)?;
+                    if !allow_egress.is_empty() { bail!("--project uses the registered restrictions.allow_egress; do not also pass --allow-egress"); }
                     h.create_for_project(&name, &spec, git_ref.as_deref(), &size, !no_snapshot)?
                 }
-                None => h.create_from(&name, &repo.ok_or_else(|| anyhow::anyhow!("--repo or --project is required"))?, git_ref.as_deref(), &size, !no_snapshot)?,
+                None => h.create_from(&name, &repo.ok_or_else(|| anyhow::anyhow!("--repo or --project is required"))?, git_ref.as_deref(), &size, !no_snapshot, &allow_egress)?,
             };
             println!("orb {} {} (container {}, {})", r.name, r.state, &r.container_id.unwrap_or_default()[..12],
                 match &r.restored_from { Some(k) => format!("restored from snapshot {k}"), None => "provisioned by setup".into() });
@@ -815,10 +819,13 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
         HostOp::Destroy { name } => { h.destroy(&name)?; println!("{name} destroyed"); }
         HostOp::Exec { name, cmd } => {
             let r = h.must(&name)?;
+            orbd::host::ensure_orb_isolation(&r)?;
+            let env = orbd::egress::proxy_env(&h, &name)?.unwrap_or_default();
             let cid = r.container_id.unwrap_or_default();
             let tty = unsafe { libc::isatty(0) } == 1;
             let mut args = vec!["exec".to_string(), "-i".into()];
             if tty { args.push("-t".into()); }
+            for (k, v) in env { args.extend(["-e".into(), format!("{k}={v}")]); }
             args.extend(["-w".into(), "/workspace/project".into(), cid]);
             if cmd.is_empty() { args.push("bash".into()); } else { args.extend(cmd); }
             let st = std::process::Command::new("docker").args(&args).status()?;

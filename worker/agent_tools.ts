@@ -173,12 +173,15 @@ async function executeCommand(root: string, args: any, timeoutSecs: number, exec
   // Hard limits the command cannot raise: CPU seconds and file size (1 GiB).
   const wrapped = `ulimit -t ${limit + 5} -f 2097152 2>/dev/null; ${command}`;
   const started = Date.now();
+  // Read at execution time, not from the durable task payload. Wake rotates it.
+  const proxyFile = process.env.ORBD_EGRESS_FILE;
+  const proxyEnv = proxyFile && existsSync(proxyFile) ? JSON.parse(readFileSync(proxyFile, "utf8")) : {};
   const child = spawn("bash", ["-c", wrapped], {
     cwd: realpathSync(root),
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
     // execEnv (e.g. a scoped egress proxy) is injected by the host, never by the model.
-    env: { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", HOME: process.env.HOME ?? "/tmp", LANG: "C.UTF-8", CI: "1", TERM: "dumb", NO_COLOR: "1", ...(execEnv ?? {}) },
+    env: { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", HOME: process.env.HOME ?? "/tmp", LANG: "C.UTF-8", CI: "1", TERM: "dumb", NO_COLOR: "1", ...(execEnv ?? {}), ...proxyEnv },
   });
   let out = "";
   let err = "";

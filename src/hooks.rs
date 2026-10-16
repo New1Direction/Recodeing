@@ -137,6 +137,13 @@ pub fn run(conn: &Connection, p: &OrbPaths, project: &Path, call: HookCall) -> R
     cmd.env("ORB_HOOK", call.kind)
         .env("ORB_PROJECT_DIR", project)
         .env("ORB_HOOK_ATTEMPT", attempt.to_string());
+    if crate::worker::local_mode() {
+        let path = p.runtime().join("egress.json");
+        if path.exists() {
+            let env: std::collections::HashMap<String, String> = serde_json::from_slice(&std::fs::read(path)?)?;
+            cmd.envs(env);
+        }
+    }
     for (k, v) in &call.extra_env {
         cmd.env(k, v);
     }

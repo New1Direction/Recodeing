@@ -374,3 +374,266 @@ fn platform_create_is_crash_safe_and_fails_closed() {
     assert_eq!(p.ok(&["snapshots", "list"]).lines().count(), 2);
     matrix("platform: setup script changed | PASS | new environment key, snapshot miss, setup ran, second snapshot published");
 }
+
+/// These fixtures must never be launched on a shared/demo host. The public
+/// address below is routed only inside the disposable Docker test host.
+#[test]
+fn isolation_gate_real_requests_and_lifecycle() {
+    let _g = serial();
+    assert_eq!(std::env::var("ORBD_ISOLATION_DISPOSABLE").as_deref(), Ok("1"),
+        "run the isolation suite inside a disposable Linux Docker host");
+    let fixture = HostFixture::new(0);
+    let gw = orbd::isolation::ensure().unwrap();
+    let mut p = Plat::new(|r| {
+        let config = r.join(".agents/orbd.toml");
+        let text = std::fs::read_to_string(&config).unwrap();
+        std::fs::write(config, text.replace("[services.web]", "[services.web]\nport = 4333")).unwrap();
+        let setup = r.join(".agents/setup");
+        let text = std::fs::read_to_string(&setup).unwrap();
+        std::fs::write(setup, format!("{text}\nif curl --noproxy '*' -fsS --max-time 1 http://{gw}:{}/ >/dev/null 2>&1; then exit 9; fi\necho isolated > prepared/boundary\n", fixture.port)).unwrap();
+    });
+    let a = p.name("isolated-a");
+    let b = p.name("isolated-b");
+    p.create(&a);
+    p.create(&b);
+    assert_eq!(p.exec(&a, "cat prepared/boundary").trim(), "isolated");
+    let metadata = DestinationFixture::new("169.254.169.254", "169.254.169.0/24");
+    let h = orbd::host::Host::open(&p.home).unwrap();
+    let gw = orbd::egress::internal_gateway(&p.home).unwrap();
+    let b_ip = h.orb_ip(&h.must(&b).unwrap()).unwrap();
+    let port = p.serve();
+    let token = p.token(&a);
+    let portal_host = format!("web--{a}.localhost");
+    let boundaries = |stage: &str| {
+        // Positive control before AND after the negative requests.
+        assert!(http(fixture.port, "fixture", "/", &[]).1.contains("host-fixture-live"));
+        assert_eq!(p.exec(&b, "curl -fsS http://127.0.0.1:4333/healthz").trim(), "ok");
+        assert!(orbd::docker::docker(&["exec", &metadata.name, "bun", "-e", "console.log(await (await fetch('http://127.0.0.1/')).text())"]).unwrap().contains("egress-fixture-live"));
+        for target in [format!("{gw}:{}", fixture.port), format!("{b_ip}:4333"), "169.254.169.254:80".into(), "169.254.170.2:80".into()] {
+            let out = p.exec(&a, &format!("curl --noproxy '*' -fsS --max-time 1 http://{target}/ >/dev/null 2>&1; echo exit=$?"));
+            assert!(!out.contains("exit=0"), "{stage}: reached {target}");
+        }
+        assert!(http(fixture.port, "fixture", "/", &[]).1.contains("host-fixture-live"));
+        assert_eq!(http(port, &portal_host, "/healthz", &[("Authorization", &format!("Bearer {token}"))]).0, 200);
+        assert_eq!(http(port, &portal_host, "/healthz", &[("Authorization", "Bearer wrong")]).0, 401);
+        let raw = p.exec(&a, r#"sudo bun -e 'const {dlopen, FFIType}=require("bun:ffi"); const c=dlopen("libc.so.6",{socket:{args:["i32","i32","i32"],returns:"i32"}}).symbols; if(c.socket(2,3,1)!==-1 || c.socket(17,3,0)!==-1) process.exit(7); console.log("raw-denied")'"#);
+        assert!(raw.contains("raw-denied"));
+        assert_eq!(p.exec(&a, "cat /proc/sys/net/ipv6/conf/all/disable_ipv6").trim(), "1");
+        assert!(!p.exec(&a, "curl --noproxy '*' -g -fsS --max-time 1 'http://[::ffff:169.254.169.254]/' >/dev/null 2>&1; echo exit=$?").contains("exit=0"));
+        matrix(&format!("isolation {stage}: live host fixture + live peer denied, metadata denied, raw IPv4/packet sockets denied as root, IPv6 disabled, authenticated Portal 200/wrong token 401 | PASS"));
+    };
+    boundaries("create/snapshot-restore");
+    p.exec(&a, "pkill -KILL -f '[o]rbd --orb /orb/state up'");
+    p.wait("supervisor recovered", 30, || p.status(&a)["orb"]["supervisor_running"] == true);
+    boundaries("supervisor recovery");
+    p.ok(&["suspend", &a]);
+    p.ok(&["wake", &a]);
+    boundaries("warm wake");
+    p.ok(&["stop", &a]);
+    p.ok(&["start", &a]);
+    boundaries("cold start");
+
+    let public = DestinationFixture::new("93.184.215.2", "93.184.215.0/24");
+    let mut proxy = ChildGuard(p.cmd(&["egress", "serve"]).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap());
+    p.wait("proxy listening", 10, || std::net::TcpStream::connect(format!("{gw}:7720")).is_ok());
+    assert!(proxy.0.try_wait().unwrap().is_none());
+    let grant = p.ok(&["egress", "grant", "--orb-name", &a, "--allow", &public.ip, "--ttl-secs", "120"]).trim().to_string();
+    let env = orbd::egress::proxy_env(&h, &a).unwrap().unwrap();
+    let url = &env["HTTPS_PROXY"];
+    let fetch = |who: &str, proxy: &str, dest: &str| p.exec(who, &format!("curl --noproxy '' --proxytunnel -fsS --max-time 3 -x '{proxy}' 'http://{dest}:443/' 2>/dev/null; echo exit=$?"));
+    assert!(fetch(&a, url, &public.ip).contains("egress-fixture-live"));
+    assert!(!fetch(&b, url, &public.ip).contains("egress-fixture-live"), "stolen A credential worked in B");
+    assert!(!fetch(&a, &format!("http://{a}:wrong@{gw}:7720"), &public.ip).contains("egress-fixture-live"));
+    assert!(!fetch(&a, &format!("http://{gw}:7720"), &public.ip).contains("egress-fixture-live"), "IP alone authorized egress");
+    // A valid credential cannot tunnel to a private/local/metadata destination,
+    // even with an explicit suffix grant. No SYN may hit the host fixture.
+    let local = HostFixture::new(443);
+    assert!(http(443, "fixture", "/", &[]).1.contains("host-fixture-live"));
+    let hits = local.hits.load(std::sync::atomic::Ordering::SeqCst);
+    for dest in ["127.0.0.1", "0.0.0.0", "169.254.169.254", "169.254.170.2", "100.100.100.200", &gw, &b_ip] {
+        p.ok(&["egress", "grant", "--orb-name", &a, "--allow", dest, "--ttl-secs", "30"]);
+        assert!(fetch(&a, url, dest).contains("exit=22"), "forbidden {dest} was not rejected");
+    }
+    assert_eq!(local.hits.load(std::sync::atomic::Ordering::SeqCst), hits, "proxy connected before checking destination");
+    assert!(http(443, "fixture", "/", &[]).1.contains("host-fixture-live"));
+    assert!(fetch(&a, url, "example.com").contains("exit=22"));
+
+    // Revocation terminates a busy existing tunnel, not just future CONNECTs.
+    let mut stream = ChildGuard(p.cmd(&["exec", &a, "--", "curl", "--noproxy", "", "--proxytunnel", "-NfsS", "--max-time", "15", "-x", url,
+        &format!("http://{}:443/stream", public.ip)]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap());
+    let mut marker = [0; 4];
+    stream.0.stdout.as_mut().unwrap().read_exact(&mut marker).unwrap();
+    assert_eq!(&marker, b"live");
+    assert!(stream.0.try_wait().unwrap().is_none(), "stream must be live before revocation");
+    p.ok(&["egress", "revoke", &grant]);
+    p.wait("revoked live tunnel closes", 3, || stream.0.try_wait().unwrap().is_some());
+    assert!(fetch(&a, url, &public.ip).contains("exit=22"));
+    let expiring = p.ok(&["egress", "grant", "--orb-name", &a, "--allow", &public.ip, "--ttl-secs", "2"]);
+    assert!(!expiring.is_empty());
+    assert!(fetch(&a, url, &public.ip).contains("egress-fixture-live"));
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(fetch(&a, url, &public.ip).contains("exit=22"));
+    p.ok(&["egress", "grant", "--orb-name", &a, "--allow", &public.ip, "--ttl-secs", "120"]);
+    p.ok(&["suspend", &a]);
+    assert!(!p.state_dir(&a).join("runtime/egress.json").exists());
+    p.ok(&["wake", &a]);
+    assert!(fetch(&a, url, &public.ip).contains("exit=22"), "pre-suspend token survived rotation");
+    let fresh = orbd::egress::proxy_env(&h, &a).unwrap().unwrap();
+    assert!(fetch(&a, &fresh["HTTPS_PROXY"], &public.ip).contains("egress-fixture-live"));
+    assert!(!Plat::docker(&["inspect", "-f", "{{json .Config.Env}}", &p.container(&a)]).contains(url));
+    matrix("egress: controlled public fixture allowed; missing/wrong/stolen/revoked/expired credentials denied; forbidden destinations rejected before connect; active tunnel revoked; wake rotates credential | PASS");
+
+    // An unavailable nft binary refuses execution and freezes existing work.
+    let fake = p.dir.join("bin");
+    std::fs::create_dir(&fake).unwrap();
+    let sudo = fake.join("sudo");
+    std::fs::write(&sudo, "#!/bin/sh\nexit 1\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&sudo, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for args in [
+        vec!["exec", &a, "--", "touch", "/workspace/project/should-not-run"],
+        vec!["contract", "--orb-name", &a],
+        vec!["service", "start", "--orb-name", &a, "blocked"],
+        vec!["service", "logs", "--orb-name", &a, "blocked"],
+        vec!["service", "stop", "--orb-name", &a, "blocked"],
+        vec!["stop", &a],
+    ] {
+        if args[0] == "service" && args[1] == "start" {
+            p.ok(&["service", "register", "--orb-name", &a, "blocked", "--command", "touch should-not-run", "--port", "4334", "--restart", "never"]);
+        }
+        if args[0] == "stop" { p.ok(&["suspend", &a]); }
+        let denied = p.cmd(&args).env("PATH", format!("{}:{}", fake.display(), std::env::var("PATH").unwrap())).output().unwrap();
+        assert!(!denied.status.success(), "isolation unavailable but {args:?} succeeded");
+        assert!(String::from_utf8_lossy(&denied.stderr).contains("isolation nftables failed"));
+        assert_eq!(Plat::docker(&["inspect", "-f", "{{.State.Paused}}", &p.container(&a)]), "true");
+        // Prevent legitimate recovery from starting the intentionally blocked service.
+        if args[0] == "service" && args[1] == "start" {
+            p.ok(&["service", "stop", "--orb-name", &a, "blocked"]);
+        }
+        // Operator start reconciles quarantine without editing Orb lifecycle state.
+        p.ok(&["start", &a]);
+    }
+    assert_eq!(p.exec(&a, "test ! -e should-not-run && echo refused").trim(), "refused");
+    boundaries("isolation failure/recovery");
+    matrix("isolation unavailable: exec/contract/service/stop refused, container frozen, no marker created; recovery reapplied boundary before wake | PASS");
+
+    for privileged in [false, true] {
+        let n = p.name("bad-profile");
+        let image = h.ensure_base_image().unwrap().0;
+        let name = format!("orbd-{n}");
+        let label = format!("orbd.orb={n}");
+        let mut args = vec!["create", "--name", &name, "--label", &label];
+        if privileged {
+            args.extend(orbd::isolation::container_args());
+            args.extend(["--privileged", "--network", orbd::isolation::NETWORK]);
+        } else {
+            args.extend(["--network", "host"]);
+        }
+        args.extend([&image, "sleep", "infinity"]);
+        orbd::docker::docker(&args).unwrap();
+        let denied = p.run(&["create", &n, "--repo", p.repo.to_str().unwrap()]);
+        assert!(!denied.status.success());
+        assert!(String::from_utf8_lossy(&denied.stderr).contains("hardened isolation profile"));
+        assert_eq!(Plat::docker(&["inspect", "-f", "{{.State.Running}}", &name]), "false");
+    }
+    matrix("isolation adoption: privileged and host-network containers refused before start | PASS");
+
+    let setup = p.repo.join(".agents/setup");
+    let text = std::fs::read_to_string(&setup).unwrap();
+    std::fs::write(setup, format!("{text}\ncurl --noproxy '' --proxytunnel -fsS --max-time 5 http://{}:443/ > prepared/download\n", public.ip)).unwrap();
+    commit(&p.repo, "setup with explicitly authorized download");
+    let c = p.name("setup-grant");
+    let crashed = p.cmd(&["create", &c, "--repo", p.repo.to_str().unwrap(), "--allow-egress", &public.ip])
+        .env("ORBD_CRASH_AT", "host.after_provision").output().unwrap();
+    assert!(!crashed.status.success());
+    assert!(String::from_utf8_lossy(&crashed.stderr).contains("ORBD_CRASH_INJECTED host.after_provision"));
+    let old = orbd::egress::proxy_env(&h, &c).unwrap().unwrap();
+    // Resume without renewing permission; the completed setup must not rerun,
+    // and its interrupted cleanup must finish before snapshot publication.
+    p.create(&c);
+    assert_eq!(p.exec(&c, "cat prepared/download").trim(), "egress-fixture-live");
+    let active: i64 = h.conn.query_row("SELECT count(*) FROM egress_grants WHERE orb = ?1 AND state = 'Active'", [&c], |r| r.get(0)).unwrap();
+    assert_eq!(active, 0, "setup grant survived provisioning");
+    assert!(orbd::egress::proxy_env(&h, &c).unwrap().is_none());
+    p.ok(&["egress", "grant", "--orb-name", &c, "--allow", &public.ip, "--ttl-secs", "30"]);
+    let denied = p.exec(&c, &format!("curl --noproxy '' --proxytunnel -fsS --max-time 3 -x '{}' http://{}:443/ 2>/dev/null; echo exit=$?", old["HTTPS_PROXY"], public.ip));
+    assert!(denied.contains("exit=22"), "copied setup token regained authority");
+    let d = p.name("setup-restore");
+    assert!(p.create(&d).contains("restored from snapshot"));
+    assert_eq!(p.exec(&d, "cat prepared/download").trim(), "egress-fixture-live");
+    let image = h.lookup_snapshot(h.must(&c).unwrap().env_key.as_deref().unwrap()).unwrap().unwrap().0;
+    let check = orbd::docker::docker(&["run", "--rm", "--network", "none", "--entrypoint", "sh", &image, "-c",
+        "test ! -e /orb/state/runtime/egress.json && echo credential-free"]).unwrap();
+    assert!(check.contains("credential-free"));
+    assert!(!Plat::docker(&["image", "inspect", "-f", "{{json .Config.Env}}", &image]).to_ascii_lowercase().contains("_proxy="));
+    matrix("isolation setup: explicitly granted fixture download succeeded; SIGKILL after provision recovered with grant revoked before snapshot; copied token remained invalid after new grant; restored download present with no proxy runtime file or proxy image environment | PASS");
+}
+
+struct ChildGuard(Child);
+impl Drop for ChildGuard {
+    fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); }
+}
+
+struct HostFixture {
+    port: u16,
+    hits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+impl HostFixture {
+    fn new(port: u16) -> Self {
+        use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}};
+        let listener = std::net::TcpListener::bind(("0.0.0.0", port)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let hits = Arc::new(AtomicUsize::new(0));
+        let (done, count) = (stop.clone(), hits.clone());
+        let thread = std::thread::spawn(move || {
+            while !done.load(Ordering::SeqCst) {
+                if let Ok((mut c, _)) = listener.accept() {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    c.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+                    let _ = c.read(&mut [0; 1024]);
+                    let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 18\r\nConnection: close\r\n\r\nhost-fixture-live\n");
+                } else { std::thread::sleep(Duration::from_millis(10)); }
+            }
+        });
+        Self { port, hits, stop, thread: Some(thread) }
+    }
+}
+impl Drop for HostFixture {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = self.thread.take().unwrap().join();
+    }
+}
+
+struct DestinationFixture { name: String, network: String, ip: String }
+impl DestinationFixture {
+    fn new(ip: &str, subnet: &str) -> Self {
+        let f = Self { name: format!("egress-fixture-{}", rnd()), network: format!("fixture-{}", rnd()), ip: ip.into() };
+        orbd::docker::docker(&["network", "create", "--internal", "--subnet", subnet, &f.network]).unwrap();
+        let code = r#"for (const port of [80,443]) Bun.serve({port,hostname:'0.0.0.0',fetch(req){
+            if(new URL(req.url).pathname==='/stream') { let timer; return new Response(new ReadableStream({start(c){timer=setInterval(()=>c.enqueue(new TextEncoder().encode('live\n')),50)},cancel(){clearInterval(timer)}})); }
+            return new Response(req.headers.has('proxy-authorization')?'credential-leaked':'egress-fixture-live');
+        }});"#;
+        orbd::docker::docker(&["run", "-d", "--name", &f.name, "--network", &f.network, "--ip", &f.ip, "oven/bun:1-debian", "bun", "-e", code]).unwrap();
+        for _ in 0..100 {
+            if let Ok(mut s) = std::net::TcpStream::connect((f.ip.as_str(), 443)) {
+                s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                s.write_all(b"GET / HTTP/1.0\r\nHost: fixture\r\n\r\n").unwrap();
+                let mut out = String::new(); let _ = s.read_to_string(&mut out);
+                if out.contains("egress-fixture-live") { return f; }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("destination fixture did not become healthy");
+    }
+}
+impl Drop for DestinationFixture {
+    fn drop(&mut self) {
+        let _ = orbd::docker::docker(&["rm", "-f", &self.name]);
+        let _ = orbd::docker::docker(&["network", "rm", &self.network]);
+    }
+}
