@@ -1,87 +1,163 @@
-# Security limitations (explicit)
+# Security limitations and first-party isolation gate
 
-These are known gaps in ImOrb's isolation. Each one records what was **observed** (with how)
-separately from what is **assumed** or untested. Do not expose ImOrb to untrusted users or
-untrusted code until the items marked *blocking* are addressed.
+**This is not a production-readiness claim.** The hardened profile supports only
+managed Orbs (`orbd host create`) and the first-party `orbd` engine on Linux Docker.
+The low-level `orbd --orb …` runtime commands are trusted control-plane tools, not
+an entrypoint for running an untrusted project directly on the host.
+Existing containers must be recreated;
+the host refuses to adopt/start a legacy or weakened profile. Do not migrate a demo
+or shared installation without a separate, reviewed operator plan.
 
-## 1. The Claude Code engine is not sandboxed (blocking for untrusted prompts or repos)
+## What changed
 
-**What is in place.** `--engine claude-code` runs the official `claude` binary as a trusted
-host process, with the same Unix user as agentd. Containment comes from configuration and
-policy layers:
+- Every Orb starts on the internal `orbd-isolated` bridge, including setup, idle
+  periods and agent runs. `--network full` is refused. Completion does not remove
+  the boundary. Old IP-authorized grants are revoked by migration, not deleted.
+- An atomic nftables transaction manages **only** `inet orbd_isolation`. Input from
+  the bridge is dropped except TCP to the gateway's egress proxy on port 7720 and
+  established replies to host-initiated connections (including Portals). Forwarded
+  traffic to/from the bridge is dropped. Docker inter-container communication is
+  also disabled. No global ruleset flush or Docker firewall disablement is used.
+- Linux bridge netfilter (`bridge-nf-call-iptables=1`) is mandatory, so same-bridge
+  IPv4 traffic traverses the forward hook. The runtime checks this prerequisite;
+  it does not change host sysctls. Native IPv6 is disabled in container sysctls and
+  the Docker network. IPv4-mapped traffic still meets the IPv4 boundary. The egress
+  proxy does not connect to IPv6 destinations.
+- The container capability bounding set drops ALL, then permits only `CHOWN`,
+  `DAC_OVERRIDE`, `FOWNER`, `FSETID`, `KILL`, `SETGID`, `SETUID`, `SYS_CHROOT` for
+  development/package installation. `NET_RAW`, `NET_ADMIN`, `SETPCAP`, `SETFCAP`,
+  `MKNOD`, and privileged/host-network configurations are not permitted. Sudo remains
+  available **inside** the container; it cannot regain capabilities outside this set.
+- Before setup/start/wake, CLI/service execution, agent dispatch and loop recovery, the host
+  installs and reads back its ordered rules and checks the Docker profile. An
+  unavailable prerequisite is an error, never unrestricted networking. An already
+  running Orb is frozen on reconciliation failure; an operator `host start` can
+  reconcile and wake it after the cause is fixed. Docker restart policy must be `no`.
+  Even a graceful stop must reconcile before thawing a suspended container.
+  In-container supervisor recovery preserves the existing kernel/network boundary.
 
-- a cleared environment and its own `HOME` / `CLAUDE_CONFIG_DIR`;
-- built-in tools disabled (`--tools ""`, `--disallowedTools`) and `--strict-mcp-config`;
-- the gateway refusing any request that offers a non-broker tool;
-- the broker executing only attested calls;
-- fail-closed checks on tool results.
+## Egress is authenticated, destination-scoped and time-bounded
 
-**Observed** (Test 5): a model-requested `Bash` call was refused by Claude Code and no file
-was created on the host.
+The CONNECT proxy requires both a random 256-bit runtime credential and the matching
+current Docker endpoint. It does not authorize by source IP alone, does not cache
+endpoint identities, and rejects another Orb presenting the credential. Credentials
+are withdrawn/invalidated on suspend/stop and renewed on wake; destroying an Orb
+revokes its grants so name reuse cannot inherit them.
 
-**What is not in place:**
+Only TCP port 443 and explicitly granted host suffixes are supported. The proxy
+resolves a destination once, rejects non-public IPv4 addresses and addresses assigned
+to the host **before connecting**, and connects to the checked numeric address.
+Loopback, private, link-local/metadata, shared-address, documentation, benchmarking,
+multicast and reserved ranges are denied even if named in a grant. DNS answers with
+no usable IPv4 address are denied. IPv6 answers are not used. Matching grants must be
+Active and unexpired; lifetimes are 1–86400 seconds. Open tunnels are rechecked every
+200 ms and shut down on revocation/expiry. This is a bounded revocation delay, not
+instantaneous revocation of bytes already in flight. CONNECT authorization is logged
+against the matching grant; proxy credentials are not forwarded upstream.
 
-- The process is not in a container, VM, seccomp or bubblewrap profile, or under a separate
-  Unix user. A bug in Claude Code's tool gating, or a future flag change, could give model
-  output access to everything this user can read and write on the host, including
-  `ORBD_HOME`: `host.db`, `credentials.env`, portal tokens.
-- Claude Code makes its own outbound connections. They are limited by
-  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, but nothing on the network enforces it.
+Host-managed credentials live in the private host database and the existing per-Orb
+runtime bind mount, never image environment or durable tool payloads. Commands read
+the runtime file at execution time. A fresh verifier has a different endpoint and
+credential, limited to its parent's run grants and a 960-second lifetime; its
+credential is supplied through `docker exec`, not a new filesystem mount. Verifier
+cleanup removes both the credential and the disposable container.
 
-**Mitigation plan, not done:** run the engine under a dedicated unprivileged user with no
-read access to `ORBD_HOME`, inside bubblewrap or a container. Allow network access only to
-the loopback gateway, and its working directory only.
+For an authorized setup download, start `orbd host egress serve`, then use:
 
-## 2. Orbs can reach host services (blocking if anything sensitive listens on 0.0.0.0)
+```sh
+orbd host create work --repo /path/to/repo --allow-egress registry.npmjs.org
+```
 
-**Observed** (scratch orb, 2026-10-14):
+The setup grant is revoked and its credential withdrawn before snapshot publication,
+including recovery from a host-process crash immediately after provisioning.
+`host create --project` uses the registered project's `restrictions.allow_egress`
+for setup; it refuses `network = "full"` and a simultaneous `--allow-egress` override.
+For agent commands and independent verification, use the existing `agent start
+--allow-egress ...`; ordinary CLI commands can use `host egress grant/revoke`.
+No grant means no external network. Use HTTPS package registries; arbitrary TCP,
+SSH and plain HTTP downloads are unsupported. If a client ignores proxy settings,
+it fails rather than gaining direct access. Host-side image pulls and source clones
+remain trusted control-plane operations.
 
-- A host HTTP server bound to `0.0.0.0` was reachable from an orb on `orbd-net`, through
-  gateway `172.18.0.1`.
-- The same server was reachable from an orb on the **restricted** `orbd-internal` network,
-  through `172.19.0.1`. The scoped egress proxy depends on this path, so a restricted run
-  blocks the internet but **not** the host.
-- From the restricted network, `https://example.com` was unreachable, as intended.
+The snapshot key schema changed to `orbd-env-key/v2-isolated`, preventing reuse of
+environments provisioned under the old unrestricted profile. Runtime mounts are
+excluded from snapshots. Untrusted setup can deliberately copy or encode anything
+it can read; the file-name credential audit is not a general secret detector.
+Invalidation before publication ensures a copied setup token has no future authority.
 
-ImOrb's own daemons bind loopback (portal `127.0.0.1:7600`, engine gateway `127.0.0.1:*`) or
-the internal gateway on purpose (egress proxy `:7720`). **Any other host service listening
-on `0.0.0.0` is exposed to every orb**, including databases, dev servers and runnerd if it is
-bound that way.
+## Observed before and after, using disposable infrastructure
 
-**Mitigation plan, not done:** host firewall rules (nftables) dropping traffic from orb
-subnets to the host, except the egress proxy port.
+On 2026-10-14, a host service bound to `0.0.0.0` was observed reachable from both
+`orbd-net` and restricted `orbd-internal`. On 2026-10-16 this was reproduced with the
+unchanged binary inside a disposable nested Docker host: both networks returned
+`host-fixture-live`. An authorized host-loopback client returned the same marker.
+The repaired Orb's identical gateway request timed out (curl exit 28), while the
+authorized client continued returning the marker.
 
-## 3. Root inside an orb has raw-socket capability (egress identity is spoofable in principle)
+`tests/platform.rs::isolation_gate_real_requests_and_lifecycle` uses live host and
+peer services, controlled public-address and metadata-address fixtures, and real HTTP CONNECT requests.
+It checks host/cross-Orb/metadata denial, raw-socket denial as root, IPv6 disablement,
+credential binding/revocation/expiry, revocation of an open stream, and authorized
+versus unauthorized Portal access. The boundary is exercised after create/snapshot
+restore, supervisor recovery, warm wake, cold start and isolation-failure recovery.
+The suite also checks profile adoption and setup-grant/snapshot behavior. The
+existing malleable-Orb test installs `ms` from npm through the proxy and performs
+network-authorized fresh-sandbox verification. These tests use scripted local model
+fixtures, not paid providers.
 
-**Observed:**
+Run the complete suite **only on a disposable Linux Docker host**, with nftables,
+iproute2, bridge netfilter, jq, Rust, Bun and passwordless `sudo -n nft` available.
+The non-root test user must be allowed to bind host port 443 for the live forbidden-
+destination fixture. CI grants that permission only for the platform-test stage and
+restores it afterward; it is not a runtime requirement. Keep the tests non-root so
+their unavailable-sudo checks remain effective. See `.github/workflows/ci.yml`.
 
-- Orb users have passwordless `sudo`.
-- Root's effective capabilities are Docker's defaults (`CapEff 00000000a80425fb`), which
-  include `CAP_NET_RAW`.
+```sh
+ORBD_ISOLATION_DISPOSABLE=1 scripts/check.sh --full
+```
 
-**Assumed, not tested:** the egress proxy identifies an orb by its source IP. With raw
-sockets, an orb might forge another orb's source address on the shared bridge and use that
-orb's egress grant. Whether Docker's bridge drops spoofed packets in this setup has not been
-tested.
+The initial isolation-only run on 2026-10-16 passed 68 Rust tests and 7 Bun tests.
+After integration with current main and the receipt fix, the complete disposable-
+host suite passed 81 Rust tests (including Docker acceptance) and 8 Bun tests.
+Seven external-engine/live-model/hardware tests were explicitly ignored. Earlier
+failed attempts remain in the validation record; residual limitations are below.
 
-**Mitigation plan, not done:**
+The flag acknowledges the fixture's disposable-host requirement; it does not weaken
+the runtime profile. Never run network experiments on the Amp control host or a
+machine containing `orbd-demo`. Tests clean up their explicit container/network names.
 
-- drop `NET_RAW` (and `sudo`, where projects allow);
-- per-orb networks;
-- authenticate proxy clients with a per-orb credential instead of the source IP.
+## Standing limitations and release gates
 
-## 4. Other standing limits (from earlier spikes)
-
-- **Container, not VM.** A container escape is a host compromise, and the Docker group is
-  root-equivalent ([platform.md](platform.md)).
-- **No KMS.** Secrets and tokens are plaintext files with mode 0600 under `ORBD_HOME`.
-- **Portal over HTTP only.** It has no TLS; keep it on loopback or behind a TLS proxy.
-- **No egress filtering on the normal network.** Orbs on `orbd-net` (`--network full`, or
-  outside agent runs) have unrestricted internet access.
-- **Cloud metadata endpoint.** `169.254.169.254` was unreachable in this environment. That is
-  a property of the environment, not something ImOrb enforces.
-
-## Unverified by design
-
-The live-model and real-hardware tests stay ignored and unverified until they are actually
-run (see [roadmap.md](roadmap.md)).
+- **Container, not VM.** Kernel/container escapes and a malicious Docker/root
+  operator remain host compromises. Docker access is root-equivalent. Host root
+  can remove firewall rules or reconfigure a running container between checks;
+  continuous resistance to a hostile host administrator is not claimed.
+- The existing per-Orb writable state mount and read-only binary mount remain.
+  This repair adds no project host-filesystem or Docker-socket access. It does not
+  audit all control-plane trust in files written by a root-capable Orb.
+- **External Claude Code remains unsandboxed and unavailable in this profile.**
+  New runs are rejected; legacy incompatible active runs are paused on recovery.
+  Historical engine tests are retained but explicitly ignored. Their earlier tool
+  gating observations do not establish containment.
+- Secrets remain plaintext under private `ORBD_HOME`; there is no KMS. Portals are
+  HTTP-only and must remain loopback-only or behind a separately configured TLS proxy.
+- No protection against abuse of an authorized public destination is claimed.
+  HTTP semantics/TLS contents inside CONNECT tunnels are not inspected. Proxy
+  resource-exhaustion hardening and kernel exploit resistance are outside this gate.
+- Docker-daemon/whole-host restart under load, hostile host reconfiguration,
+  alternative kernels/firewall backends, disk exhaustion and production traffic
+  are unverified. Live-model and real-hardware tests remain ignored/unverified.
+- One local full-suite attempt observed duplicate calls to the scripted provider and
+  a `Completed` run whose receipt was not yet available. The receipt ordering bug
+  was reproduced with a forced crash: completion committed before publication.
+  Completion now commits with its receipt pointer/hash only after the file is durable;
+  receipt repair is serialized and idempotent. Crash tests cover both sides of the
+  file write. Verification itself may repeat after a crash; it is not exactly-once.
+  The historical duplicate-provider cause remains unproven. This branch preserves
+  current main's immediate SQLite transactions and explicit, identity-bound model
+  retry approvals; no paid provider was involved. Passing network checks alone does
+  not establish agent accounting correctness or production readiness.
+- Publication requires explicit human approval. **After publication, independent CI
+  must pass for the exact published head**, including Rust, Bun and Docker suites.
+  Any head change invalidates that CI gate. Local network tests alone do not authorize
+  deployment, demo recovery, paid dispatches or a production-ready label.

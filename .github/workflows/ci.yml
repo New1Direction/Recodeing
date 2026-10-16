@@ -22,10 +22,16 @@ jobs:
     timeout-minutes: 90
     env:
       CARGO_TERM_COLOR: never
+      # This GitHub-hosted VM is disposable; never run these firewall fixtures
+      # on a shared runner or the demo host.
+      ORBD_ISOLATION_DISPOSABLE: "1"
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: record exact tested head
+        run: git rev-parse HEAD
       - name: free disk (preinstalled SDKs the suite never uses)
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
@@ -37,9 +43,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      # The official Claude Code client, unmodified. The engine tests run it
-      # against a local scripted model; no Anthropic credential is used.
-      - run: npm install -g @anthropic-ai/claude-code
+      - name: isolation prerequisites (disposable runner only)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nftables iproute2 jq
+          sudo modprobe br_netfilter
+          test "$(cat /proc/sys/net/bridge/bridge-nf-call-iptables)" = 1
+          ip -4 route show table all root 169.254.0.0/16
       - run: docker info --format '{{.ServerVersion}} cgroup={{.CgroupVersion}}'
       - run: cargo build --locked --tests
       - name: resources after build
@@ -55,7 +65,14 @@ jobs:
         run: cargo test --locked --test crash --test faults -- --test-threads=1
       - name: e2e platform
         timeout-minutes: 15
-        run: cargo test --locked --test platform -- --test-threads=1
+        run: |
+          # The forbidden-destination positive control listens on CONNECT port 443.
+          # Give only this disposable-host test stage low-port bind permission;
+          # keep the test process non-root so its sudo-denial checks remain real.
+          original=$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start)
+          trap 'sudo sysctl -q -w net.ipv4.ip_unprivileged_port_start="$original"' EXIT
+          sudo sysctl -q -w net.ipv4.ip_unprivileged_port_start=443
+          cargo test --locked --test platform -- --test-threads=1
       - name: e2e runners
         timeout-minutes: 15
         run: cargo test --locked --test runners -- --test-threads=1
@@ -67,6 +84,8 @@ jobs:
         run: cargo test --locked --test agent -- --test-threads=1
       - name: TypeScript suites
         run: (cd agent && bun test) && (cd worker && bun test)
+      - name: documentation tests
+        run: cargo test --locked --doc
       - name: resources at the end
         if: always()
         run: df -h / ; free -m ; docker system df ; docker ps -a --format '{{.Names}} {{.Status}}' | head -20

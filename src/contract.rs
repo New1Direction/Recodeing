@@ -50,6 +50,7 @@ pub fn inspect(h: &Host, orb: &str) -> Result<Value> {
     if rec.state != "Running" {
         bail!("orb {orb} is {} (start it first)", rec.state);
     }
+    crate::host::ensure_orb_isolation(&rec)?;
     let out = docker(&["exec", cid, "bash", "-c", SCAN])?;
     if out.trim() == "NOPROJECT" {
         bail!("orb {orb} has no /workspace/project");

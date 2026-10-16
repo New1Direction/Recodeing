@@ -37,7 +37,7 @@ the SQLite database, spool, artifacts, hook logs, service logs, and `runtime/` c
 
 | Component | Source | Why |
 |---|---|---|
-| `schema` | `orbd-env-key/v1` | Lets the key format change safely |
+| `schema` | `orbd-env-key/v2-isolated` | Invalidates environments provisioned under the old unrestricted network profile |
 | `repo_tree` | `git rev-parse HEAD^{tree}` | Content-addressed. Two commits with the same tree share a key |
 | `repo_commit` | `git rev-parse HEAD` | Recorded for humans; **excluded** from the hash |
 | `repo_dirty` | `git status --porcelain` non-empty | Dirty trees are `cacheable: false` and are never published |

@@ -18,7 +18,7 @@ machine, modeled on how Amp runs orbs. It has five parts:
 │   │                                                                           │
 │   ├── docker image orbd-base:<hash>        (template, built once)             │
 │   ├── docker image orbd-snapshot:<key>     (docker commit after setup)        │
-│   └── network orbd-net                                                        │
+│   └── network orbd-isolated (internal, default-deny firewall)                   │
 │                                                                               │
 │  ┌── container orbd-<name>  (--cpus/--memory/--pids-limit, tmpfs /run/orb) ─┐ │
 │  │ tini → orbd agent → orbd up (supervisor, restarted on crash)             │ │
@@ -56,6 +56,12 @@ orbd host destroy demo2
 The project contract is the same as in Spike 001: an executable `.agents/setup` and
 `.agents/resume`, plus `.agents/orbd.toml` for hook timeouts and services. Services must
 listen on `0.0.0.0:$PORT` so the portal can reach them from outside the sandbox.
+
+The first-party profile requires Linux bridge netfilter and privileged nftables access
+(`sudo -n nft`). Setup has no external access by default. Start `orbd host egress serve`
+and pass `--allow-egress registry.npmjs.org` to `host create` when setup needs that HTTPS
+registry. This setup-only authorization is withdrawn before snapshot publication.
+Agent runs use their own explicit grants; unrestricted networking is unavailable.
 
 ## Lifecycle
 
@@ -117,8 +123,10 @@ Every lifecycle command takes a per-orb `flock`, so concurrent CLI and portal wa
 ## Security model and limits (read this)
 
 The current, explicit list, with observed evidence, is in
-[security-limitations.md](security-limitations.md): the unsandboxed Claude Code engine, host
-services reachable from orbs, and raw-socket capability inside orbs.
+[security-limitations.md](security-limitations.md): enforced host/cross-Orb/metadata denial,
+authenticated egress, reduced capabilities, fail-closed lifecycle and remaining limitations.
+The external Claude Code engine is unavailable in this profile. Legacy containers must be
+recreated; migration does not silently adopt their weaker configuration.
 
 - **Isolation is a container, not a VM.** Orbs get their own PID, mount and network
   namespaces, cgroup limits, and a non-root user with passwordless sudo inside. Like Amp

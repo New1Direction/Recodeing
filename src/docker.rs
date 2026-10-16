@@ -28,6 +28,7 @@ struct RawInspect {
 #[serde(rename_all = "PascalCase")]
 struct RawState {
     running: bool,
+    paused: bool,
     started_at: String,
     exit_code: i64,
 }
@@ -43,6 +44,7 @@ pub struct Container {
     pub id: String,
     pub name: String,
     pub running: bool,
+    pub paused: bool,
     pub started_at: String,
     pub exit_code: i64,
     pub labels: HashMap<String, String>,
@@ -64,6 +66,7 @@ pub fn inspect(name_or_id: &str) -> Result<Option<Container>> {
         id: r.id,
         name: r.name.trim_start_matches('/').to_string(),
         running: r.state.running,
+        paused: r.state.paused,
         started_at: r.state.started_at,
         exit_code: r.state.exit_code,
         labels: r.config.labels.unwrap_or_default(),

@@ -69,12 +69,15 @@ fn create(p: &OrbPaths, orb_id: &str, generation: i64, name: &str, image: &str) 
     let lbl_gen = format!("orbd.generation={generation_s}");
     let lbl_dig = format!("orbd.worker_digest={}", worker_digest());
     let user = format!("{uid}:{gid}");
-    let id = docker(&[
-        "create", "--name", name, "--label", &lbl_orb, "--label", &lbl_gen, "--label", &lbl_dig,
+    let mut args = vec!["create"];
+    args.extend(crate::isolation::container_args());
+    args.extend([
+        "--name", name, "--label", &lbl_orb, "--label", &lbl_gen, "--label", &lbl_dig,
         "--init", "--user", &user, "--network", "none", "--memory", "512m", "--pids-limit", "512",
         "--restart", "no", "-v", &spool, "-v", &code, "-e", "SPOOL=/spool", image,
         "bun", "/opt/worker/worker.ts",
-    ])?;
+    ]);
+    let id = docker(&args)?;
     Ok(id)
 }
 
@@ -164,6 +167,7 @@ pub fn ensure(conn: &Connection, p: &OrbPaths, orb_id: &str) -> Result<String> {
         bail!("orb {orb_id} has {} labelled containers {:?}; expected only {id}", all.len(), all);
     }
     let c = docker::inspect(&id)?.context("container disappeared")?;
+    crate::isolation::verify_container(&id, "none")?;
     if !c.running {
         docker(&["start", &id])?;
         crash::point("docker.after_start");
@@ -263,6 +267,7 @@ fn ensure_local(conn: &Connection, p: &OrbPaths) -> Result<String> {
     cmd.arg(p.worker_code().join("worker.ts"))
         .env_clear()
         .env("SPOOL", p.spool())
+        .env("ORBD_EGRESS_FILE", p.runtime().join("egress.json"))
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
         .stderr(out);

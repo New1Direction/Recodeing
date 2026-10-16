@@ -15,7 +15,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const KEY_SCHEMA: &str = "orbd-env-key/v1";
+pub const KEY_SCHEMA: &str = "orbd-env-key/v2-isolated";
 pub const SNAPSHOT_TTL_MS: i64 = 72 * 3600 * 1000;
 
 /// Dependency lockfiles that determine what setup installs.

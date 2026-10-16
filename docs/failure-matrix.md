@@ -1,6 +1,6 @@
 # Failure matrix
 
-Every row is exercised by an automated test against the real stack: the orbd binary, SQLite
+Unless explicitly marked historical or untested, rows are exercised against the real stack: the orbd binary, SQLite
 WAL, a Docker container running Bun, and real host processes. Each row lists the test that
 proves it. Crashes are real `SIGKILL`s: injected ones are self-delivered via `ORBD_CRASH_AT`,
 and external ones come from the test harness or `docker kill`. Tests append one line per row
@@ -115,6 +115,27 @@ the DB, the WAL, the logs, and `prepared/`.
 | Setup leaves `~/.netrc` | Snapshot rejected by the credential audit; orb still runs |
 | Setup script changed and committed | New key, snapshot miss, setup ran, second snapshot |
 
+## First-party isolation (`tests/platform.rs::isolation_gate_real_requests_and_lifecycle`)
+
+Run only on a disposable Linux Docker host with `ORBD_ISOLATION_DISPOSABLE=1`.
+The fixture uses a controlled public-address subnet inside that host; do not run it
+on a demo/shared machine. See [security-limitations.md](security-limitations.md).
+
+| Scenario | Outcome |
+|---|---|
+| Orb requests a live host HTTP service through its bridge gateway | Denied; authorized host client gets the marker both before and after the negative request; setup also cannot reach it |
+| Orb A requests Orb B's live service directly | Denied; B's local client gets 200; authenticated host Portal still gets 200, wrong token gets 401 |
+| Direct IPv4 metadata requests / IPv4-mapped IPv6 request | Denied; native IPv6 disabled by enforced container/network profile |
+| Root opens raw IPv4 or packet socket | Both syscalls denied; sudo development workflow remains usable |
+| Missing/wrong credential, or B presents A's valid credential | CONNECT denied; A's authorized request to the live controlled public fixture succeeds |
+| Granted loopback/private/metadata/shared-address destination | 403 before connect; host fixture connection counter unchanged, positive control still succeeds |
+| Grant revoked with an active streaming connection / expired grant | Stream closes; later CONNECT denied / CONNECT denied after expiry |
+| Suspend/wake with an existing grant | Runtime credential withdrawn and rotated; old token denied, new token reaches fixture |
+| In-container supervisor recovery / warm wake / cold start | Host, peer, metadata, raw-socket and IPv6 checks repeated; authorized Portal remains functional |
+| nft privilege unavailable during execution | Command refused, existing container frozen; no command marker; operator start reconciles and boundary checks pass again |
+| Adopt a privileged or host-network container | Refused before start |
+| SIGKILL after authorized setup but before grant cleanup | Create recovery retires setup authority before snapshot/start; copied token cannot regain authority through a later grant; restored download remains, runtime token/image proxy env absent |
+
 ## Coding agent (`tests/agent.rs`)
 
 | Scenario | Outcome |
@@ -128,6 +149,7 @@ the DB, the WAL, the logs, and `prepared/`.
 | Read-only run edits; the model claims "All done, tests pass!" | Permission denied; two failed independent verifications; run Failed |
 | Worker killed mid `sleep 5 && echo > out.txt` | Run Paused (ambiguous); no model turns; resume refused until resolved; then Completed |
 | Cancel mid-command; 4 s deadline | Cancelled / Failed(deadline); loop processes stopped |
+| SIGKILL at `agent.receipt.before_write` / `agent.receipt.after_write` | Remains Verifying, not Completed without evidence; recovery publishes receipt and matching hash once; no new provider call; later restart preserves receipt bytes |
 
 Agent crash points: `agent.model.before_upstream`, `agent.model.after_upstream`,
 `agent.tool.after_intent`, `agent.tool.after_dispatch`, `agent.verify.running`,
@@ -155,7 +177,7 @@ worker barrier below tests an actual in-flight tool across an agentd crash.
 | Scenario | Outcome |
 |---|---|
 | Restricted run fetches a host outside its grant (`example.com`) | 403 from the proxy; logged `deny` |
-| CONNECT from an unknown source IP, or to a private/loopback target | 403; logged (code path only, no dedicated test) |
+| CONNECT to a private/loopback target with a valid credential/grant | 403 before connect; exercised by the isolation test above. Unknown-source branch remains without a dedicated test |
 | Package install via the allowlisted registry | Succeeds; logged `allow`; the base snapshot is unchanged (a second orb from it has no package, file or service) |
 | Install fails behind a shell pipe | The test uses `pipefail` (bug found: `\| tail` had masked a failed install as exit 0) |
 | Stale proxy from a killed test holds port 7720 | New proxy fails loudly on bind; proxy and portal now exit when their `host.db` is gone (bug found) |
@@ -164,6 +186,10 @@ worker barrier below tests an actual in-flight tool across an agentd crash.
 | Portal request with a wrong token | 401 |
 
 ## Claude Code engine (`tests/agent.rs` engine tests, `engine` unit tests)
+
+**Historical engine evidence, not supported by the hardened profile.** The external-engine
+acceptance tests are explicitly ignored; new external-engine runs are refused. Unit tests
+for the retained historical protocol still run. No live model calls are part of this gate.
 
 | Scenario | Outcome |
 |---|---|
@@ -187,7 +213,7 @@ worker barrier below tests an actual in-flight tool across an agentd crash.
 | Regression test that passes on the broken change | VerificationFailed; cannot be approved |
 | Regression test approved before verification | Refused |
 | agentd SIGKILLed + orb container killed mid-command | Command not replayed; run Paused (outcome unknown); human resolves; service reconciled on start; events contiguous and unchanged; thread complete |
-| A restricted run's first tool call arrives before isolation is applied | Bug found in the full suite: the run was visible as Running before the network restriction and egress grant. Now applied before the run row is committed; events recorded in the same transaction; restored if creation fails |
+| A restricted run's first tool call arrives before isolation is applied | Bug found in the earlier full suite: the run was visible as Running before isolation. Boundary is now permanent and verified first; grant, run visibility and isolation events commit together. Failure never restores unrestricted networking |
 | CLI and agentd append events for one run at the same moment | Bug found (since Spike 002): both picked the same seq, `UNIQUE constraint failed`. Seq is now allocated inside the INSERT for events, messages, engine calls and runner job events. The unit regression test fails on the old code |
 
 ## Proof-driven runs and Pilot (`tests/agent.rs`, `proof`/`projects` unit tests)
