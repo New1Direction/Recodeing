@@ -149,6 +149,7 @@ on a demo/shared machine. See [security-limitations.md](security-limitations.md)
 | Read-only run edits; the model claims "All done, tests pass!" | Permission denied; two failed independent verifications; run Failed |
 | Worker killed mid `sleep 5 && echo > out.txt` | Run Paused (ambiguous); no model turns; resume refused until resolved; then Completed |
 | Cancel mid-command; 4 s deadline | Cancelled / Failed(deadline); loop processes stopped |
+| SIGKILL at `agent.receipt.before_write` / `agent.receipt.after_write` | Remains Verifying, not Completed without evidence; recovery publishes receipt and matching hash once; no new provider call; later restart preserves receipt bytes |
 
 Agent crash points: `agent.model.before_upstream`, `agent.model.after_upstream`,
 `agent.tool.after_intent`, `agent.tool.after_dispatch`, `agent.verify.running`,

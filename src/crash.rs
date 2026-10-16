@@ -26,6 +26,8 @@ pub const POINTS: &[&str] = &[
     "agent.tool.after_intent",
     "agent.tool.after_dispatch",
     "agent.verify.running",
+    "agent.receipt.before_write",
+    "agent.receipt.after_write",
     "effect.before_execute",
     "effect.after_execute",
     "engine.model.before_upstream",

@@ -70,6 +70,8 @@ orbd host create work --repo /path/to/repo --allow-egress registry.npmjs.org
 
 The setup grant is revoked and its credential withdrawn before snapshot publication,
 including recovery from a host-process crash immediately after provisioning.
+`host create --project` uses the registered project's `restrictions.allow_egress`
+for setup; it refuses `network = "full"` and a simultaneous `--allow-egress` override.
 For agent commands and independent verification, use the existing `agent start
 --allow-egress ...`; ordinary CLI commands can use `host egress grant/revoke`.
 No grant means no external network. Use HTTPS package registries; arbitrary TCP,
@@ -141,10 +143,15 @@ machine containing `orbd-demo`. Tests clean up their explicit container/network 
   alternative kernels/firewall backends, disk exhaustion and production traffic
   are unverified. Live-model and real-hardware tests remain ignored/unverified.
 - One local full-suite attempt observed duplicate calls to the scripted provider and
-  a `Completed` run whose receipt was not yet available. Subsequent focused checks,
-  including unchanged-baseline comparisons, did not reproduce these failures.
-  Their cause remains unresolved; passing network checks do not clear these agent
-  journaling/completion concerns. No paid provider was involved.
+  a `Completed` run whose receipt was not yet available. The receipt ordering bug
+  was reproduced with a forced crash: completion committed before publication.
+  Completion now commits with its receipt pointer/hash only after the file is durable;
+  receipt repair is serialized and idempotent. Crash tests cover both sides of the
+  file write. Verification itself may repeat after a crash; it is not exactly-once.
+  The historical duplicate-provider cause remains unproven. This branch preserves
+  current main's immediate SQLite transactions and explicit, identity-bound model
+  retry approvals; no paid provider was involved. Passing network checks alone does
+  not establish agent accounting correctness or production readiness.
 - Publication requires explicit human approval. **After publication, independent CI
   must pass for the exact published head**, including Rust, Bun and Docker suites.
   Any head change invalidates that CI gate. Local network tests alone do not authorize
