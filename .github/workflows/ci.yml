@@ -44,7 +44,11 @@ jobs:
         with:
           node-version: 22
       - name: isolation prerequisites (disposable runner only)
-        run: sudo apt-get update && sudo apt-get install -y nftables iproute2
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nftables iproute2 jq
+          sudo modprobe br_netfilter
+          test "$(cat /proc/sys/net/bridge/bridge-nf-call-iptables)" = 1
       - run: docker info --format '{{.ServerVersion}} cgroup={{.CgroupVersion}}'
       - run: cargo build --locked --tests
       - name: resources after build
