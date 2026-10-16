@@ -49,6 +49,7 @@ jobs:
           sudo apt-get install -y nftables iproute2 jq
           sudo modprobe br_netfilter
           test "$(cat /proc/sys/net/bridge/bridge-nf-call-iptables)" = 1
+          ip -4 route show table all root 169.254.0.0/16
       - run: docker info --format '{{.ServerVersion}} cgroup={{.CgroupVersion}}'
       - run: cargo build --locked --tests
       - name: resources after build

@@ -397,7 +397,9 @@ fn isolation_gate_real_requests_and_lifecycle() {
     p.create(&a);
     p.create(&b);
     assert_eq!(p.exec(&a, "cat prepared/boundary").trim(), "isolated");
-    let metadata = DestinationFixture::new("169.254.169.254", "169.254.169.0/24");
+    // Cloud runners may reserve a /32 route for 169.254.169.254. Use the
+    // ECS metadata address for the controlled fixture, not the cloud's service.
+    let metadata = DestinationFixture::new("169.254.170.2", "169.254.170.0/24");
     let h = orbd::host::Host::open(&p.home).unwrap();
     let gw = orbd::egress::internal_gateway(&p.home).unwrap();
     let b_ip = h.orb_ip(&h.must(&b).unwrap()).unwrap();
@@ -408,7 +410,9 @@ fn isolation_gate_real_requests_and_lifecycle() {
         // Positive control before AND after the negative requests.
         assert!(http(fixture.port, "fixture", "/", &[]).1.contains("host-fixture-live"));
         assert_eq!(p.exec(&b, "curl -fsS http://127.0.0.1:4333/healthz").trim(), "ok");
-        assert!(orbd::docker::docker(&["exec", &metadata.name, "bun", "-e", "console.log(await (await fetch('http://127.0.0.1/')).text())"]).unwrap().contains("egress-fixture-live"));
+        let positive = Command::new("curl").args(["--noproxy", "*", "-fsS", "--max-time", "2", &format!("http://{}/", metadata.ip)]).output().unwrap();
+        assert!(positive.status.success() && String::from_utf8_lossy(&positive.stdout).contains("egress-fixture-live"),
+            "authorized host client must reach the controlled metadata fixture at {stage}");
         for target in [format!("{gw}:{}", fixture.port), format!("{b_ip}:4333"), "169.254.169.254:80".into(), "169.254.170.2:80".into()] {
             let out = p.exec(&a, &format!("curl --noproxy '*' -fsS --max-time 1 http://{target}/ >/dev/null 2>&1; echo exit=$?"));
             assert!(!out.contains("exit=0"), "{stage}: reached {target}");
@@ -619,8 +623,9 @@ impl DestinationFixture {
             return new Response(req.headers.has('proxy-authorization')?'credential-leaked':'egress-fixture-live');
         }});"#;
         orbd::docker::docker(&["run", "-d", "--name", &f.name, "--network", &f.network, "--ip", &f.ip, "oven/bun:1-debian", "bun", "-e", code]).unwrap();
-        for _ in 0..100 {
-            if let Ok(mut s) = std::net::TcpStream::connect((f.ip.as_str(), 443)) {
+        let address = format!("{}:443", f.ip).parse().unwrap();
+        for _ in 0..20 {
+            if let Ok(mut s) = std::net::TcpStream::connect_timeout(&address, Duration::from_millis(200)) {
                 s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
                 s.write_all(b"GET / HTTP/1.0\r\nHost: fixture\r\n\r\n").unwrap();
                 let mut out = String::new(); let _ = s.read_to_string(&mut out);
