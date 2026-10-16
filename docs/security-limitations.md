@@ -106,16 +106,21 @@ network-authorized fresh-sandbox verification. These tests use scripted local mo
 fixtures, not paid providers.
 
 Run the complete suite **only on a disposable Linux Docker host**, with nftables,
-iproute2, bridge netfilter, Rust, Bun and passwordless `sudo -n nft` available:
+iproute2, bridge netfilter, jq, Rust, Bun and passwordless `sudo -n nft` available.
+The non-root test user must be allowed to bind host port 443 for the live forbidden-
+destination fixture. CI grants that permission only for the platform-test stage and
+restores it afterward; it is not a runtime requirement. Keep the tests non-root so
+their unavailable-sudo checks remain effective. See `.github/workflows/ci.yml`.
 
 ```sh
 ORBD_ISOLATION_DISPOSABLE=1 scripts/check.sh --full
 ```
 
-The final disposable-host run on 2026-10-16 passed 68 Rust tests (including Docker
-acceptance tests) and 7 Bun tests. Seven external-engine/live-model/hardware tests
-were explicitly ignored. Earlier failed attempts remain part of the validation
-record; the unresolved agent failures are listed below.
+The initial isolation-only run on 2026-10-16 passed 68 Rust tests and 7 Bun tests.
+After integration with current main and the receipt fix, the complete disposable-
+host suite passed 81 Rust tests (including Docker acceptance) and 8 Bun tests.
+Seven external-engine/live-model/hardware tests were explicitly ignored. Earlier
+failed attempts remain in the validation record; residual limitations are below.
 
 The flag acknowledges the fixture's disposable-host requirement; it does not weaken
 the runtime profile. Never run network experiments on the Amp control host or a
