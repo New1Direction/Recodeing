@@ -180,9 +180,12 @@ When the model stops calling tools, the run enters `Verifying`:
    - every `--require` path is touched.
 
 If verification fails, the findings are sent to the model as a new message and the loop
-continues, up to `--max-verifications`. If it passes, the run is **Completed** and an
-**evidence receipt** is written to `~/.orbd/agent/<run>/receipt.json`, with its sha256
-stored. The receipt includes usage, every model call (request hash), every tool call (orb
+continues, up to `--max-verifications`. If it passes, the **evidence receipt** is
+written to `~/.orbd/agent/<run>/receipt.json` before **Completed**, its path and sha256
+become visible in one SQLite commit. A crash before that commit leaves the run
+Verifying; recovery can repeat verification, but does not ask the model again.
+Receipt repair for older Completed runs is serialized and idempotent. The receipt
+includes usage, every model call (request hash), every tool call (orb
 task, fence token, result hash), approvals, effects, verification criteria, the diff hash and
 path, the transcript hash, and the worker identity.
 
@@ -212,7 +215,8 @@ Events are at message granularity, not token-by-token streaming.
 | `orb_from_github_repository` | A real `https://github.com/octocat/Hello-World` orb, with `origin` set to the GitHub URL. |
 | `typescript_unit_tests` | Sandbox path and symlink rules, edit uniqueness, command bounds, loop schema validation. |
 | `agent_credentials_stay_on_host` | The provider key lives in the host credential store and is refused by the orb secret store. It is absent from the sandbox's environment and files (`grep -r /`), the orb's runtime secrets and the loop process. Only the host gateway sends it, and never to a non-OpenRouter base URL without opt-in. |
-| `agent_interrupted_model_requests_are_charged_conservatively` | Real Rust/Bun processes with scripted HTTP: crash before dispatch, while outstanding, after response before commit, and missing usage. Pauses across repeated restarts, refuses ordinary/tool resume and direct gateway retries, retains unknown costs/reservations, rejects insufficient budget and stale identities; only explicit authorization permits a hash-bound replacement; completed replay makes no provider call. No Docker needed for this model-authority test. |
+| `agent_interrupted_model_requests_are_charged_conservatively` | Real Rust/Bun processes with scripted HTTP and an isolated Docker Orb: crash before dispatch, while outstanding, after response before commit, and missing usage. Pauses across repeated restarts, refuses ordinary/tool resume and direct gateway retries, retains unknown costs/reservations, rejects insufficient budget and stale identities; only explicit authorization permits a hash-bound replacement; completed replay makes no provider call. Returned commands wait for approval, never granted. |
+| `agent_completion_publishes_receipt_atomically` | SIGKILL before/after writing the receipt cannot expose Completed without its evidence. Recovery publishes a matching hash once without another model call; a later restart preserves the receipt bytes. |
 | `agent_tool_barrier_survives_supervisor_reconnect` | A bounded worker command fsyncs its start marker and waits at a barrier. The controller checks its live PID, worker heartbeat, task, attempt and fence before killing agentd. Reconnect preserves container/start time and worker identity. Release produces exactly one fenced receipt/result with verified artifact hashes. Missing/stale markers, changed identity and barrier timeout are negative controls. |
 | `agent_sandbox_network_restricted_during_runs` | Default-deny before, during and after the run, while offline `bun test` passes. `--network full` and the external engine are refused. |
 | `live_openrouter_coding_task` (ignored) | Spike 002B live validation: a real model, a host-only key, a lost real call, both supervisors killed mid-command, strict budgets, independent verification, and evidence in `target/live-evidence/<run>/`. **Not run against a real model: no key on this machine.** Its harness was rehearsed with `ORBD_LIVE_MODEL=rehearsal` (scripted provider), which proves the test code works, not that a real model does. |

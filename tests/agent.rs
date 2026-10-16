@@ -919,6 +919,46 @@ fn agent_credentials_stay_on_host() {
 }
 
 #[test]
+fn agent_completion_publishes_receipt_atomically() {
+    let _g = serial();
+    for point in ["agent.receipt.before_write", "agent.receipt.after_write"] {
+        let (port, served) = start_model(Arc::new(|turn, _| {
+            if turn == 0 {
+                json!({ "role": "assistant", "tool_calls": [tool_call(0, 0, "edit_file",
+                    json!({ "path": "receipt-test.txt", "old_str": "", "new_str": "receipt\n" }))] })
+            } else { json!({ "role": "assistant", "content": "done" }) }
+        }));
+        let mut env = Env::new(port);
+        let orb = env.create_orb("receipt");
+        env.start_agentd(&[("ORBD_CRASH_AT", point)]);
+        let run = env.ok(&["agent", "start", &orb, "--goal", "write receipt-test.txt", "--model", "scripted/lost",
+            "--verify", "test -f receipt-test.txt"]).trim().to_string();
+        assert!(wait_exit(&mut env.agentd, 120), "agentd should crash at {point}");
+        assert!(env.agentd_log(1).contains(&format!("ORBD_CRASH_INJECTED {point}")));
+        assert_eq!(env.status(&run)["state"], "Verifying", "completion must not precede its receipt at {point}");
+        assert!(!env.run(&["agent", "receipt", &run]).status.success());
+        let provider_calls = served.calls.lock().unwrap().len();
+        env.start_agentd(&[]);
+        assert_eq!(env.wait_state(&run, &["Completed", "Failed"], 120)["state"], "Completed");
+        let receipt_output = env.ok(&["agent", "receipt", &run]);
+        let receipt: Value = serde_json::from_str(receipt_output.splitn(2, '\n').nth(1).unwrap()).unwrap();
+        assert_eq!(receipt["state"], "Completed");
+        let (path, sha): (String, String) = env.db().query_row(
+            "SELECT receipt_path, receipt_sha256 FROM agent_runs WHERE id = ?1", [&run], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(orbd::util::sha256_hex(&bytes), sha);
+        assert_eq!(env.events(&run).iter().filter(|e| e["type"] == "run_completed").count(), 1);
+        assert_eq!(served.calls.lock().unwrap().len(), provider_calls, "receipt recovery must not ask the model again");
+        env.kill_agentd();
+        env.start_agentd(&[]);
+        assert_eq!(env.ok(&["agent", "receipt", &run]), receipt_output, "completed receipt stays immutable on recovery");
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+        matrix(&format!("agent: crash at {point} | PASS | never Completed without receipt; recovery publishes matching hash once; no extra model call"));
+        env.kill_agentd();
+    }
+}
+
+#[test]
 fn agent_interrupted_model_requests_are_charged_conservatively() {
     let _g = serial();
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -931,17 +971,15 @@ fn agent_interrupted_model_requests_are_charged_conservatively() {
     let (port, served) = start_model(Arc::new(move |turn, _| {
         while holding.load(Ordering::SeqCst) { std::thread::sleep(Duration::from_millis(10)); }
         if failing.swap(false, Ordering::SeqCst) { return Value::Null; }
-        let mut message = json!({"role":"assistant","tool_calls":[tool_call(turn,0,"read_file",json!({"path":"unused"}))]});
+        let mut message = json!({"role":"assistant","tool_calls":[tool_call(turn,0,"execute_command",json!({"command":"rm -rf unused"}))]});
         if bad.swap(false, Ordering::SeqCst) { message["_test_usage"] = Value::Null; }
         message
     }));
-    // Model authority needs a real supervisor/loop/provider, but no worker.
-    // Seed only the run precondition; the returned read cannot execute because
-    // no orb exists. The separate barrier test exercises actual Docker work.
-    let dir = std::env::temp_dir().join(format!("orbd-model-{}", rnd()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut env = Env { home: dir.join("home"), origin: dir.join("origin.git"), dir, orbs: vec![], agentd: None, model_port: port, agentd_logs: 0 };
-    env.ok(&["agent", "list"]);
+    // The supervisor requires a real isolated Orb before starting any loop.
+    // The returned command waits for approval (never granted), so no tool
+    // executes and no additional model turn races the accounting assertions.
+    let mut env = Env::new(port);
+    let orb = env.create_orb("model");
     for point in ["agent.model.after_upstream", "agent.model.before_upstream", "outstanding", "unknown_usage", "legacy_failure", "upstream_error"] {
         let before = served.calls.lock().unwrap().len();
         let received = served.auth.lock().unwrap().len();
@@ -952,7 +990,7 @@ fn agent_interrupted_model_requests_are_charged_conservatively() {
         let run = format!("model-{}", rnd());
         env.db().execute("INSERT INTO agent_runs (id, root_goal_id, orb, goal, model, state, permissions, base_commit, verify_command,
             max_turns, max_tool_calls, max_tokens, max_usd, max_verifications, deadline_at, tool_timeout_secs, created_at, updated_at)
-            VALUES (?1,?1,'absent','read unused','scripted/lost','Running','standard','base','true',15,30,100000,1,2,9999999999999,60,0,0)", [&run]).unwrap();
+            VALUES (?1,?1,?2,'read unused','scripted/lost','Running','standard','base','true',15,30,100000,1,2,9999999999999,60,0,0)", [&run, &orb]).unwrap();
         env.db().execute("INSERT INTO agent_messages (run_id,seq,role,content,created_at) VALUES (?1,1,'user','read unused',0)", [&run]).unwrap();
         env.start_agentd(&[("ORBD_CRASH_AT", if point == "legacy_failure" { "agent.model.before_upstream" } else { point })]);
         if point == "outstanding" {

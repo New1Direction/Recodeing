@@ -2136,6 +2136,9 @@ fn verify(ctx: &Arc<Ctx>, run_id: &str) -> Result<()> {
         tc.emit(c, "verification", json!({ "seq": seq, "passed": passed, "criteria": criteria, "image": image }))?;
         if passed {
             c.execute("UPDATE agent_runs SET state = 'Completed', state_reason = 'independently verified', finished_at = ?1 WHERE id = ?2", params![now_ms(), run_id])?;
+            // Publish the file before committing Completed and its pointer/hash.
+            // A failed write or crash rolls back completion, never its evidence.
+            persist_receipt(&ctx.home, c, run_id)?;
         } else {
             let msg = format!(
                 "Independent verification #{seq} failed: {}.\n\nIn-orb `{}` exit {:?}:\n{}\n\nFresh-sandbox run exit {}:\n{}",
@@ -2146,16 +2149,24 @@ fn verify(ctx: &Arc<Ctx>, run_id: &str) -> Result<()> {
         }
         Ok(())
     })?;
-    if passed {
-        write_receipt(&ctx.home, ctx.epoch, run_id)?;
-    }
     Ok(())
 }
 
 /// Evidence receipt: everything needed to audit the run, content-addressed.
 pub fn write_receipt(home: &Path, epoch: i64, run_id: &str) -> Result<PathBuf> {
     let conn = hconn(home)?;
-    let run = load(&conn, run_id)?;
+    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
+    check_lease(&tx, epoch)?;
+    let path = persist_receipt(home, &tx, run_id)?;
+    tx.commit()?;
+    Ok(path)
+}
+
+/// Caller holds the SQLite write transaction throughout file publication.
+fn persist_receipt(home: &Path, conn: &Connection, run_id: &str) -> Result<PathBuf> {
+    let run = load(conn, run_id)?;
+    if run.state != "Completed" { bail!("cannot issue a completion receipt for {}", run.state); }
+    if let Some(path) = run.receipt_path { return Ok(path.into()); }
     let q = |sql: &str| -> Result<Vec<Value>> {
         let mut st = conn.prepare(sql)?;
         let cols: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
@@ -2203,13 +2214,12 @@ pub fn write_receipt(home: &Path, epoch: i64, run_id: &str) -> Result<PathBuf> {
     });
     let path = run_dir(home, run_id).join("receipt.json");
     let bytes = serde_json::to_vec_pretty(&receipt)?;
+    crash::point("agent.receipt.before_write");
     atomic_write(&path, &bytes)?;
+    crash::point("agent.receipt.after_write");
     let sha = sha256_hex(&bytes);
-    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
-    check_lease(&tx, epoch)?;
-    tx.execute("UPDATE agent_runs SET receipt_path = ?1, receipt_sha256 = ?2 WHERE id = ?3", params![path.to_string_lossy(), sha, run_id])?;
-    emit(&tx, run_id, &run.root_goal_id, "run_completed", json!({ "receipt": path, "receipt_sha256": sha, "usage": receipt["usage"] }))?;
-    tx.commit()?;
+    conn.execute("UPDATE agent_runs SET receipt_path = ?1, receipt_sha256 = ?2 WHERE id = ?3", params![path.to_string_lossy(), sha, run_id])?;
+    emit(conn, run_id, &run.root_goal_id, "run_completed", json!({ "receipt": path, "receipt_sha256": sha, "usage": receipt["usage"] }))?;
     Ok(path)
 }
 
