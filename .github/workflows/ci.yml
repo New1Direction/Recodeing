@@ -65,7 +65,14 @@ jobs:
         run: cargo test --locked --test crash --test faults -- --test-threads=1
       - name: e2e platform
         timeout-minutes: 15
-        run: cargo test --locked --test platform -- --test-threads=1
+        run: |
+          # The forbidden-destination positive control listens on CONNECT port 443.
+          # Give only this disposable-host test stage low-port bind permission;
+          # keep the test process non-root so its sudo-denial checks remain real.
+          original=$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start)
+          trap 'sudo sysctl -q -w net.ipv4.ip_unprivileged_port_start="$original"' EXIT
+          sudo sysctl -q -w net.ipv4.ip_unprivileged_port_start=443
+          cargo test --locked --test platform -- --test-threads=1
       - name: e2e runners
         timeout-minutes: 15
         run: cargo test --locked --test runners -- --test-threads=1
