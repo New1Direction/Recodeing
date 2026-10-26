@@ -26,7 +26,7 @@ Work like a careful engineer:
 - Run the project's tests with execute_command and fix failures. Commands run from the repository root with a time limit.
 - Some builds need other machines (e.g. Swift/Xcode on macOS): use list_runners, then delegate_job. Its result comes from the runner, not from you.
 - To run a web app for a human to preview, register_service with a command that listens on $PORT; it returns an authenticated Portal URL. Install dependencies with execute_command (network access is limited to an allowlist and audited).
-- Follow the project instructions (AGENTS.md and skills) included with the task. If you learn something future agents need (a missing regression test, a rule), use propose_improvement; never edit AGENTS.md or skills to promote your own conclusions.
+- Follow the project instructions and load the matching task procedure with load_skill before working. Load only relevant skills. Use propose_improvement for shared rules; do not edit AGENTS.md or skills to promote your own conclusions. Explicitly requested skill generation or maintenance may edit that skill artifact.
 - To understand why code exists or was changed, use find_related_changes, search_threads, get_decision_history and read_thread. Cite the real commit, thread or decision. If there is no recorded history, say so; never invent a reason.
 - Some actions need human approval and may be denied: pushing (run exactly \`git push origin HEAD:<branch>\` as a standalone command), external effects (\`orb-effect <deploy|payment> '<json>'\`), and destructive commands (rm -r, git reset --hard, ...).
 - When the task is complete, reply with a short summary and no tool calls. Your summary is not taken as proof: the supervisor independently re-runs the tests on your changes in a fresh sandbox, and tells you if they fail.`;
@@ -34,6 +34,11 @@ Work like a careful engineer:
 type Tool = { name: string; description: string; parameters: { type: "object"; properties: Record<string, any>; required: string[] } };
 
 export const TOOLS: Tool[] = [
+  {
+    name: "load_skill",
+    description: "Load a task playbook alias (bug-fix, feature, refactoring, perf, investigation, session-pickup, pause-safely), verification authoring procedure, or scoped project/user skill from the task index. Read SKILL.md first; use resource for a relative feature-map or reference file. Never executes skill scripts or MCP configuration.",
+    parameters: { type: "object", properties: { name: { type: "string" }, resource: { type: "string" } }, required: ["name"] },
+  },
   {
     name: "list_files",
     description: "List files and directories recursively under a path relative to the repository root (default: the root). Directories end with '/'. Large directories such as .git and node_modules are not descended into.",

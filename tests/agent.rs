@@ -1513,7 +1513,7 @@ fn add_contract(w: &Path) {
     }
 }
 
-const REG_TEST: &str = "import { expect, test } from \"bun:test\";\nimport { add } from \"../src/math.ts\";\n\ntest(\"add is commutative (regression)\", () => {\n  expect(add(2, 3)).toBe(add(3, 2));\n});\n";
+const REG_TEST: &str = "import { expect, test } from \"bun:test\";\nimport { add } from \"../src/math.ts\";\n\ntest(\"add is commutative (regression)\", () => {\n  expect(add(2, 3)).toBe(5);\n  expect(add(3, 2)).toBe(5);\n});\n";
 const NEW_RULE: &str = "- Name regression tests after the behaviour they pin down.\n";
 
 #[test]
@@ -1768,4 +1768,108 @@ fn crash_during_task_reconciles_services_and_keeps_history_complete() {
     matrix("crash during task: agentd SIGKILLed + orb container killed mid-command; service dash reconciled on start; interrupted command paused (not replayed), resolved by a human, run verified; events contiguous and unchanged, thread timeline complete | PASS");
     env.kill_agentd();
     kill_loops(&env);
+}
+
+#[test]
+fn contractor_skills_declared_checks_vacuity_and_cross_model_review() {
+    let _g = serial();
+    let reviews = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = reviews.clone();
+    let (port, _) = start_model(Arc::new(move |turn, req| {
+        let call = |name: &str, args: Value| json!({ "role": "assistant", "content": null, "tool_calls": [tool_call(turn, 0, name, args)] });
+        if req["model"] == "scripted/reviewer" {
+            assert!(req.get("tools").is_none(), "reviewer must not execute tools");
+            let context = req["messages"][1]["content"].as_str().unwrap();
+            assert!(context.contains("changed_file_context") && context.contains("test_audit"));
+            let n = seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let findings = if n == 0 { json!([{ "location": "review-note", "finding": "Missing requested review note", "evidence": "Intent requires both files but diff only creates declared-ok" }]) } else { json!([]) };
+            return json!({ "role": "assistant", "content": json!({ "act_on": findings, "consider": [], "noted": [], "dismissed": [], "agreement": "Checked the supplied intent and diff independently" }).to_string() });
+        }
+        let goal = req["messages"][1]["content"].as_str().unwrap_or("");
+        if goal.starts_with("Weak test") {
+            return match turn {
+                0 => call("edit_file", json!({ "path": "test/weak.test.ts", "old_str": "", "new_str": "import {test, expect} from 'bun:test'; import {add} from '../src/math.ts'; test('weak comparison', () => expect(add(2,3)).toBe(add(3,2)));" })),
+                _ => json!({ "role": "assistant", "content": "done" }),
+            };
+        }
+        match turn {
+            0 => {
+                assert!(goal.contains("bug-fix:") && goal.contains("user:checking"));
+                assert!(!goal.contains("Confirm the mechanism with runtime evidence"), "playbook bodies should not be preloaded");
+                call("load_skill", json!({"name":"feature"}))
+            }
+            1 => {
+                assert!(last_tool_output(req).contains("observable acceptance checks"));
+                call("load_skill", json!({"name":"project:verifying-mathlib", "resource":"features/README.md"}))
+            }
+            2 => {
+                assert!(last_tool_output(req).contains("Declared checks feature map"));
+                call("load_skill", json!({"name":"user:checking"}))
+            }
+            3 => {
+                assert!(last_tool_output(req).contains("User-only instructions"));
+                call("load_skill", json!({"name":"user:checking-host", "resource":"features/README.md"}))
+            }
+            4 => {
+                assert!(last_tool_output(req).contains("Global user feature map"));
+                call("load_skill", json!({"name":"user:checking-host", "resource":"../../../../host-sentinel"}))
+            }
+            5 => {
+                assert!(last_tool_output(req).contains("escapes its directory"));
+                assert!(!last_tool_output(req).contains("OUTSIDE_SKILL_BOUNDARY"));
+                call("edit_file", json!({"path":"declared-ok", "old_str":"", "new_str":"ok\n"}))
+            }
+            6 => json!({ "role": "assistant", "content": "done" }),
+            7 => {
+                assert!(req["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("Missing requested review note"));
+                call("edit_file", json!({"path":"review-note", "old_str":"", "new_str":"reviewed\n"}))
+            }
+            _ => json!({ "role": "assistant", "content": "done" }),
+        }
+    }));
+    let mut env = Env::new_with(port, |w| {
+        let skill = w.join(".agents/skills/verifying-mathlib");
+        std::fs::create_dir_all(skill.join("features")).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "---\nname: verifying-mathlib\ndescription: >\n  Verifies mathlib:\n  use before completion.\nmetadata:\n  imorb:\n    verify-command: test -f declared-ok\n---\nProject verification instructions\n").unwrap();
+        std::fs::write(skill.join("features/README.md"), "Declared checks feature map").unwrap();
+    });
+    let orb = env.create_orb("contractor");
+    env.exec(&orb, "mkdir -p $HOME/.config/agents/skills/checking; printf '%s\n' '---' 'name: checking' 'description: Checks user skills' 'metadata:' '  imorb:' '    verify-command: \"false\"' '---' 'User-only instructions' > $HOME/.config/agents/skills/checking/SKILL.md");
+    let host_skill = env.dir.join(".config/agents/skills/checking-host");
+    std::fs::create_dir_all(host_skill.join("features")).unwrap();
+    std::fs::write(host_skill.join("SKILL.md"), "---\nname: checking-host\ndescription: Loads global user skills\n---\nHost user instructions\n").unwrap();
+    std::fs::write(host_skill.join("features/README.md"), "Global user feature map").unwrap();
+    std::fs::write(env.dir.join("host-sentinel"), "OUTSIDE_SKILL_BOUNDARY").unwrap();
+    // Same model is refused before a run becomes visible.
+    let refused = env.cmd(&["agent", "start", &orb, "--model", "scripted/acceptance", "--verify", "true", "--goal", "refused"])
+        .env("ORBD_REVIEW_MODEL", "scripted/acceptance:online").output().unwrap();
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("different from the writer"), "{}", String::from_utf8_lossy(&refused.stderr));
+    let user_home = env.dir.to_string_lossy().to_string();
+    env.start_agentd(&[("HOME", &user_home)]);
+    let started = env.cmd(&["agent", "start", &orb, "--model", "scripted/acceptance", "--verify", "bun test", "--goal", "Create declared-ok and review-note, using task procedures", "--max-turns", "12"])
+        .env("ORBD_REVIEW_MODEL", "scripted/reviewer").env("HOME", &user_home).output().unwrap();
+    assert!(started.status.success(), "{}", String::from_utf8_lossy(&started.stderr));
+    let run = String::from_utf8_lossy(&started.stdout).trim().to_string();
+    let state = env.wait_state(&run, &["Completed", "Failed", "Paused"], 240);
+    assert_eq!(state["state"], "Completed", "{state}\n{}", env.diag(&run));
+    assert_eq!(reviews.load(std::sync::atomic::Ordering::SeqCst), 2);
+    let events = env.events(&run);
+    let verdicts: Vec<_> = events.iter().filter(|e| e["type"] == "cross_model_review").collect();
+    assert_eq!(verdicts.len(), 2);
+    assert_eq!(verdicts[0]["data"]["result"]["ok"], false);
+    assert_eq!(verdicts[1]["data"]["result"]["ok"], true);
+    let db = env.db();
+    let calls: i64 = db.query_row("SELECT count(*) FROM model_calls WHERE run_id = ?1 AND turn < 0 AND state = 'Completed'", [&run], |r| r.get(0)).unwrap();
+    assert_eq!(calls, 2, "review calls must be durably journaled");
+    let command: String = db.query_row("SELECT verify_command FROM agent_runs WHERE id = ?1", [&run], |r| r.get(0)).unwrap();
+    assert!(command.contains("test -f declared-ok") && !command.contains("false"));
+    assert!(events.iter().filter(|e| e["type"] == "test_result").any(|e| e["data"]["phase"] == "verification_independent" && e["data"]["command"] == command));
+
+    let weak = env.ok(&["agent", "start", &orb, "--model", "scripted/acceptance", "--verify", "bun test", "--goal", "Weak test with undefined-equals-undefined", "--max-verifications", "1", "--max-turns", "4"]).trim().to_string();
+    let state = env.wait_state(&weak, &["Completed", "Failed", "Paused"], 180);
+    assert_eq!(state["state"], "Failed", "{state}\n{}", env.diag(&weak));
+    let audit = env.events(&weak).into_iter().find(|e| e["type"] == "test_vacuity_audit").unwrap();
+    assert!(audit.to_string().contains("weak comparison") && audit.to_string().contains("vacuous"));
+    matrix("contractor: progressive playbooks, project/user SKILL.md + resources, declared checks in fresh sandbox, different-model blocking review with repair and journaled usage, undefined-returning mutation catches equality tautology | PASS");
 }

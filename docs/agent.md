@@ -50,6 +50,11 @@ orbd host agent receipt <run>              # evidence receipt (JSON)
 `ORBD_MODEL_BASE_URL` points the gateway at any OpenAI-compatible endpoint. The default is
 `https://openrouter.ai/api/v1`. The tests point it at a scripted server.
 
+Task playbooks, project/user Agent Skills, generated verification declarations,
+undefined-returning test audits, and opt-in different-model review are described
+in [Contractor task procedures and verification](contractor-skills.md).
+Set `ORBD_REVIEW_MODEL` on the start command to enable the review completion gate.
+
 ## Tools
 
 These follow the [How to Build an Agent](https://ampcode.com/notes/how-to-build-an-agent)
@@ -57,6 +62,7 @@ tools, hardened.
 
 | Tool | Behavior |
 |---|---|
+| `load_skill(name, resource?)` | Loads a bundled task procedure or scoped project/user Agent Skill. Optional resources are relative to the skill directory; discovery never executes scripts or MCP configuration. |
 | `list_files(path?)` | JSON array; directories end in `/`; `.git` and `node_modules` are not descended into; capped at 2000 entries; symlinks that leave the workspace are marked. |
 | `read_file(path)` | Contents up to 256 KiB, with the file's sha256. |
 | `edit_file(path, old_str, new_str)` | `old_str` must match **exactly once**: zero matches gives "not found", more than one gives "matches N times". An empty `old_str` only creates a missing file. Writes are atomic (temp file plus rename). An intent record with pre- and post-edit sha256 is written to staging **first**. |
@@ -139,6 +145,8 @@ When the model stops calling tools, the run enters `Verifying`:
    diff, restores protected paths (`--protect`), and runs the verify command.
 4. **Criteria:**
    - the tests pass in both places;
+   - supported tests do not survive undefined-returning imported-function mutation (unsupported cases are listed, not proven);
+   - when configured, the different-model interrogate review has no blocking findings;
    - the diff is non-empty;
    - protected files are unchanged;
    - every `--require` path is touched.
@@ -161,7 +169,8 @@ These are streamed through `agent_events` and `orbd host agent watch --follow`:
   `diff`, `test_result`.
 - Approvals and effects: `approval_requested`, `approval_decided`, `effect_started`,
   `effect_executed`.
-- Verification: `final_message`, `verification_started`, `verification`.
+- Verification: `final_message`, `verification_started`, `test_vacuity_audit`,
+  `cross_model_review`, `review_skipped`, `verification`.
 - Supervision: `supervisor_attached`, `operator_resolved`.
 
 Events are at message granularity, not token-by-token streaming.

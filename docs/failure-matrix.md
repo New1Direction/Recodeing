@@ -190,6 +190,24 @@ test of their own.
 | A restricted run's first tool call arrives before isolation is applied | Bug found in the full suite: the run was visible as Running before the network restriction and egress grant. Now applied before the run row is committed; events recorded in the same transaction; restored if creation fails |
 | CLI and agentd append events for one run at the same moment | Bug found (since Spike 002): both picked the same seq, `UNIQUE constraint failed`. Seq is now allocated inside the INSERT for events, messages, engine calls and runner job events. The unit regression test fails on the old code |
 
+## Contractor skills and review (`tests/agent.rs`, skills units, worker units)
+
+| Scenario | Outcome |
+|---|---|
+| Task index would preload every playbook body | Metadata only; load_skill reads the selected playbook; exercised through the real contractor |
+| Project/user SKILL.md with folded/quoted YAML and relative feature-map resources | Parsed and loaded; project takes precedence; malformed frontmatter fails creation |
+| Resource traversal, absolute path, or escaping symlink | Refused; no outside content returned (worker units) |
+| User skill declares failing project checks | Ignored as a declaration; only project skills can add authoritative checks |
+| Operator command passes but declared project check fails | Composed command fails (unit); real declared checks also exercised in the independent sandbox |
+| A tautology compares two imported function calls | Ordinary tests green, undefined mutation survives; contractor fails completion |
+| One strong test shares a file with a vacuous test | Weak test identified individually from mutant JUnit outcomes |
+| Baseline test fails or mutation times out/does not report | Inconclusive and audit fails; baseline failure covered by units, timeout path **not separately tested** |
+| Reviewer equals writer, including provider prefix/transport suffix variant | Refused before run publication; no same-model fallback |
+| Cross-model reviewer returns blocking finding | Writer receives evidence, repairs, and is reviewed again; only the clean verdict completes |
+| Malformed review JSON or missing evidence | Verdict rejected (units); provider error path uses the existing model journal, **not separately fault-injected for reviews** |
+| Review unconfigured | Explicit review_skipped event; no fabricated model approval |
+| Actual model quality, alternate test runners/languages, dynamic imports | **Unverified/unsupported**; scripted provider tests establish orchestration, not real model capability or universal mutation coverage |
+
 ## Known gaps (not covered)
 
 - Docker daemon restart while a task runs. Expected to follow the worker-crash path (container

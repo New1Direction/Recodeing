@@ -16,6 +16,7 @@ pub mod portal;
 pub mod procs;
 pub mod runners;
 pub mod services;
+pub mod skills;
 pub mod snapshot;
 pub mod spool;
 pub mod supervisor;
