@@ -1,12 +1,14 @@
-# orbd coding agent (Spike 002)
+# Coding agent reference
 
-An autonomous coding agent that runs inside ImOrb orbs. We own the loop. There is no agent
-framework and no extra control plane.
+For the operator walkthrough, start with [Coding workflow](coding-workflow.md). This page
+describes the first-party agent's authority, tools, recovery and verification. Model-driven
+commands execute inside managed orbs; the first-party reasoning loop runs on the host.
+There is no agent framework or additional control plane.
 
 | Layer | What it does |
 |---|---|
-| **Bun/TypeScript** `agent/loop.ts` (about 200 lines, on the host, no credentials) | The reasoning loop. It loads the task and conversation, builds the request (system prompt plus four tool schemas), calls the model through the gateway, parses and validates tool calls, executes them through the supervisor, feeds results back, and continues until the model stops calling tools. |
-| **Rust** `orbd host agentd` (`src/coder.rs`) | The authority. It is the trusted OpenRouter gateway (it alone holds the key). It journals model requests and responses, tool intent before execution, results with hashes, usage and cost. It also enforces budgets and permissions, holds approvals, executes irreversible effects exactly once, and verifies completion independently. |
+| **Bun/TypeScript** `agent/loop.ts` (on the host, no credentials) | The reasoning loop. It loads the task, conversation and tool schemas, calls the model through the gateway, validates calls, requests execution through the supervisor, feeds back results and continues until the model stops calling tools. Task playbooks load on demand. |
+| **Rust** `orbd host agentd` (`src/coder.rs`) | The authority. It holds provider credentials, journals model requests/responses, tool intent, results, usage and cost, enforces policy/budgets, gates effects and independently verifies completion. Uncertain effects pause for reconciliation rather than a universal exactly-once promise. |
 | **Docker orb** | Tools run in the orb sandbox as fenced orb tasks on the existing worker (`worker/agent_tools.ts`). |
 | **SQLite** `~/.orbd/host.db` | Runs, messages (the session), model calls, tool calls, approvals, effects, verifications, events. The sandbox cannot write it. |
 
@@ -32,13 +34,15 @@ framework and no extra control plane.
 ## Use it
 
 ```bash
-printf '%s' "$KEY" | orbd host credential set OPENROUTER_API_KEY   # host-only; never sent to orbs
-orbd host create calc --repo https://github.com/owner/repo [--ref main]
-orbd host agentd &                                              # the supervisor
+# Install the key privately via stdin; see coding-workflow.md for hidden-input handling.
+# In a separate host shell, with the same ORBD_HOME and PATH:
+orbd host agentd
+# Original shell; substitute a real trusted repo and supported model:
+orbd host create calc --repo https://github.com/owner/repo --ref main
 orbd host agent start calc --model <openrouter-model-id> \
     --goal "Add clamp(value,min,max) to src/math.ts with tests; make bun test pass" \
     --verify "bun test" --protect test/math.test.ts --require src/,test/ \
-    --max-turns 30 --max-usd 0.50 --deadline-secs 1800 [--allow-egress registry.npmjs.org]
+    --max-turns 30 --max-usd 0.50 --deadline-secs 1800
 orbd host agent watch <run> --follow        # model messages, tool calls, diffs, test results
 orbd host agent approvals                   # pending pushes / payments / destructive commands
 orbd host agent approve <apr-id>   |   orbd host agent deny <apr-id> --reason "…"
@@ -74,9 +78,11 @@ Reservations also allow 1024 tokens for the tool-system overhead (up to 588 on H
 Free preflight checks model access and submits a tool schema to the token-count endpoint;
 it does not generate output or confirm account balance. Fixture and self-development each
 retain the separate $0.50 ceiling, 15 turns, 30 tool calls, and 15-minute deadline. No paid
-run starts before the secret is confirmed and independent CI passes. Real Anthropic
-acceptance is **not yet verified**; the scripted test checks credential selection,
-token-based accounting, independent verification, and refusal of unpriced/underfunded calls.
+run starts before the secret is confirmed and independent CI passes. Bounded real Anthropic
+fixture/self-development results and preserved failures are recorded in
+[independence.md](independence.md#verification-log); they do not qualify every task or model.
+Scripted tests additionally check credential selection, accounting, independent verification
+and refusal of unpriced/underfunded calls. Recheck current provider prices before new work.
 
 Task playbooks, project/user Agent Skills, generated verification declarations,
 undefined-returning test audits, and opt-in different-model review are described
@@ -260,12 +266,19 @@ Events are at message granularity, not token-by-token streaming.
 
 ## Live validation status
 
-**Unverified.** No OpenRouter key was available, so no real model has run this agent. To
-validate:
+**Provider-specific evidence.** The dedicated OpenRouter live crash/recovery test remains
+ignored/unverified. Separate real Anthropic fixture/self-development runs are recorded in
+[independence.md](independence.md), including their failures and limits. To run the OpenRouter
+test requires fresh explicit spending authorization, host-held credentials and disposable-host
+prerequisites; it is not part of routine verification:
 
 ```bash
-OPENROUTER_API_KEY=… ORBD_LIVE_MODEL=<openrouter model id> ORBD_LIVE_MAX_USD=0.50 \
+# After explicit authorization and private credential setup:
+read -r -s -p 'OpenRouter API key for the isolated live test: ' OPENROUTER_API_KEY; printf '\n'
+export OPENROUTER_API_KEY
+ORBD_LIVE_MODEL=<openrouter-model-id> ORBD_LIVE_MAX_USD=0.50 \
   cargo test --test agent live_openrouter -- --ignored --nocapture
+unset OPENROUTER_API_KEY
 ```
 
 It fails (rather than passing quietly) in any of these cases:
@@ -278,10 +291,9 @@ It fails (rather than passing quietly) in any of these cases:
 
 ## Limitations
 
-- **The acceptance model is scripted.** No OpenRouter key was available, so the real-model
-  path (`live_openrouter_coding_task`) is written and rehearsed, but has not been run against a
-  real model. The gateway speaks OpenRouter's chat-completions protocol, and its `/models`
-  pricing lookup and `usage.cost` parsing were exercised only against the scripted server.
+- **Most acceptance uses scripted models.** The dedicated OpenRouter live test remains
+  unverified; historical real Anthropic results are bounded evidence, not a universal
+  autonomy/review-quality benchmark. See the provider-specific status above.
 - **No subscription OAuth.** Consumer plans (Claude, ChatGPT) are not used as model
   backends. Only API keys are supported (OpenRouter, or an OpenAI-compatible base URL).
 - **Linux host prerequisites.** Isolation requires nftables privilege and bridge netfilter;

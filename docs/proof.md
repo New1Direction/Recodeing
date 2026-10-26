@@ -100,9 +100,10 @@ restrictions (with the spec's sha256) at creation.
 `orbd host create <orb> --project <id>` provisions an orb for a project. Each orb has its own
 branch.
 
-See [projects/repo.ing.toml](../projects/repo.ing.toml) for the first real project. Its quick
-suite was run in an orb provisioned from that spec: 1943 tests, 1912 pass, **1 fail**
-(`tests/stock-readiness.test.mjs:466`; see [roadmap.md](roadmap.md)).
+For a current, self-contained registry example, see [project setup](project-setup.md).
+Historical repo.ing provisioning observed 1943 tests, 1912 pass, **1 fail**
+(`tests/stock-readiness.test.mjs:466`); that project's private spec is not distributed in
+this checkout, and those numbers are not an ImOrb verification result.
 
 ## Tests
 

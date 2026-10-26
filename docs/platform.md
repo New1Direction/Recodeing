@@ -1,7 +1,7 @@
-# orbd platform (Spike 002): your own orb system
+# Managed orb platform
 
-Spike 001 made one orb crash-safe. Spike 002 turns `orbd` into a small orb platform on one
-machine, modeled on how Amp runs orbs. It has five parts:
+For installation and a complete no-key example, use [getting started](getting-started.md).
+This is the technical reference for the single-host platform. It has five parts:
 
 - **Sandboxes:** every orb is an isolated container with resource limits.
 - **Templates and snapshots:** orbs start from a base template. After a successful
@@ -38,23 +38,25 @@ machine, modeled on how Amp runs orbs. It has five parts:
 ```bash
 cargo build
 export ORBD_HOME=~/.orbd                      # default
-orbd host init                                # builds the base template (first time ~15s)
-printf 'ghp_example' | orbd host secret set GITHUB_TOKEN   # stored as ORB_SECRET_GITHUB_TOKEN
+orbd host init                                # builds the base template
 orbd host create demo --repo path/to/git/repo --size small
 orbd host list
 orbd host exec demo                           # interactive bash inside the orb
 orbd host submit demo '{"steps":[{"op":"write","name":"out.txt","content":"hi"}]}'
-orbd host serve --bind 127.0.0.1:7600 &       # portals
-orbd host portal-url demo web                 # prints host-style and path-style URLs with the token
 orbd host suspend demo                        # freeze; a portal request wakes it
 orbd host stop demo                           # cold stop; `start` or a portal request wakes it
 orbd host create demo2 --repo path/to/git/repo  # same repo → restored from snapshot, no setup
-orbd host snapshots list | gc | delete <key>
+orbd host snapshots list
 orbd host destroy demo2
 ```
 
-The project contract is the same as in Spike 001: an executable `.agents/setup` and
-`.agents/resume`, plus `.agents/orbd.toml` for hook timeouts and services. Services must
+Run the portal daemon in a separate foreground shell or under your service manager:
+`orbd host serve --bind 127.0.0.1:7600`. After registering a service, use
+`orbd host portal-url demo web` for its authenticated URL; treat its token as a credential.
+Use `snapshots delete <key>` or `snapshots gc` only after inspecting what you intend to remove.
+
+The optional project contract includes executable `.agents/setup` and `.agents/resume`,
+plus `.agents/orbd.toml` for hook timeouts and services. Services must
 listen on `0.0.0.0:$PORT` so the portal can reach them from outside the sandbox.
 
 The first-party profile requires Linux bridge netfilter and privileged nftables access

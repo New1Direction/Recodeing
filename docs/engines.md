@@ -1,9 +1,15 @@
-# Engines: Claude Code behind the ImOrb authority (Spike 002C.3)
+# Historical external-engine adapter: currently disabled
 
-A run can be driven by the first-party loop (`--engine orbd`, the default) or by the
-**unmodified Claude Code CLI** (`--engine claude-code`). Both engines share the same journal,
-budgets, human approvals, exactly-once orb execution, independent verification, receipts and
-searchable threads. Work can be handed from one engine to the other.
+> **Not an available runtime option.** Current managed-orb runs accept only the first-party
+> `--engine orbd`. `--engine claude-code` is refused because that adapter runs unsandboxed on
+> the host; disabling tools is not containment. Its two historical CLI integration tests are
+> explicitly ignored in the hardened profile. Use [coding workflow](coding-workflow.md).
+
+The remainder preserves the Spike 002C.3 design and earlier observations, **not** a claim
+that these commands work or these tests establish current containment. The adapter used the
+unmodified Claude Code CLI behind ImOrb's gateway, journal and broker. The historical handoff
+design shared engine-neutral context; re-enabling an external engine needs a separate
+reviewed OS isolation boundary and validation. See [security limitations](security-limitations.md).
 
 ```diagram
 ┌────────────────────────────── control host ───────────────────────────────┐
@@ -104,9 +110,9 @@ the source thread's recorded context. The context is `orbd thread context`:
 It is embedded in the first message with its provenance and marked as evidence rather than
 instructions, and a `handoff` event records its digest.
 
-## Usage
+## Historical usage (disabled; do not execute)
 
-```bash
+```text
 orbd host credential set ANTHROPIC_API_KEY        # reads the key from stdin
 ORBD_PRICE_IN_PER_MTOK=3 ORBD_PRICE_OUT_PER_MTOK=15 orbd host agentd &
 orbd host agent start my-orb --engine claude-code --model claude-sonnet-4-5 \
@@ -118,11 +124,11 @@ orbd host agent watch <run> --follow
 
 ## Tests
 
-| Test | What it proves | Status |
+| Test | Historical scope | Current status |
 |---|---|---|
 | `engine::tests` (unit) | Non-broker, server and remote-MCP tools refused; OAuth and forged tokens refused; token rotation and revocation; journal mapping and SSE | pass |
-| `claude_code_engine_is_isolated_brokered_and_hands_off` (Test 5) | Real `claude` binary against a scripted Anthropic upstream: Bash attempt refused, `rm -rf` denied by a human, edit verified; upstream saw only the host key; no key or token in the orb, run directory or thread index; OAuth, forged and unattested calls refused; token revoked; handoff to the first-party engine | pass |
-| `claude_code_engine_resumes_after_crash_without_reexecuting` | agentd, driver and `claude` SIGKILLed during an approval wait; the call is settled once and the same session resumed | pass |
+| `claude_code_engine_is_isolated_brokered_and_hands_off` (Test 5) | Earlier real CLI/scripted upstream tool-gating observations; these do not establish OS containment | **ignored: external engine disabled** |
+| `claude_code_engine_resumes_after_crash_without_reexecuting` | Earlier session-recovery observation with the external CLI | **ignored: external engine disabled** |
 | `live_claude_code_engine_completes_a_real_task` (Test 6, ignored) | Real Claude Code against the real Anthropic API | **unverified** (needs `ORBD_LIVE_ANTHROPIC_KEY`, an API key) |
 
 ## Limits
@@ -131,8 +137,8 @@ orbd host agent watch <run> --follow
 > unsandboxed, as the same Unix user as agentd. See
 > [security-limitations.md §1](security-limitations.md).
 
-- The engine is a trusted host process. It is not sandboxed by the OS; containment comes from
-  disabled built-ins, the gateway's tool policy and the broker.
+- The adapter runs as a trusted host process and is not sandboxed by the OS. Disabled built-ins,
+  gateway policy and the broker are **not sufficient containment**, which is why it is unavailable.
 - Running it under a separate OS user or a seccomp/bwrap profile would add defence in depth and
   is not done yet.
 - Only Anthropic's Messages API is supported upstream.

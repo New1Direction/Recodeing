@@ -1,5 +1,13 @@
 # Independence from Amp
 
+> **Current reader note (2026-10-26):** this page retains dated recovery and campaign
+> evidence. Default-deny managed-orb isolation is now implemented and locally tested;
+> the external Claude Code engine is disabled. Historical statements below saying
+> isolation is not fixed describe their observation date, not current runtime behavior.
+> See [security limitations](security-limitations.md) and [contractor integration](contractor-evals.md#github-integration).
+> For new operators, use [getting started](getting-started.md) and [coding workflow](coding-workflow.md).
+> Paid campaign dispatches/retries remain suspended without separate authorization.
+
 ImOrb is independent when it can be recovered, built, tested and run without Amp. This file
 records what still depends on Amp, and how to recover without it.
 
