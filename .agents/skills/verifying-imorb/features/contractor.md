@@ -17,7 +17,10 @@ Run `cargo test --test agent contractor_skills_declared_checks_vacuity_and_cross
 The harness drives real CLI starts, skill loading and resource reads, writer edits,
 a blocking different-model review, repair, and a fresh-sandbox rerun. Expected end
 state: first task Completed only after the second review; same-model start refused;
-second task Failed despite green ordinary tests because a tautology survives mutation.
+recovery task Paused on unknown reviewer usage until one explicit negative-turn
+retry grant, then Completed with the original request hash and lost reservation
+retained; weak-test task Failed despite green ordinary tests because a tautology
+survives mutation. Ordinary resume must not replace the interrupted reviewer.
 
 ## Gotchas
 

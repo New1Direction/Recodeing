@@ -82,3 +82,37 @@ untested paths.
 At evaluation time, all implementation was local to this thread. No commit, push,
 merge, deployment, global skill publication, or external provider call had been
 performed. These results do not establish deployment or live-provider validation.
+
+## GitHub integration
+
+The table above records the original Amp-checkout evaluation, not a new baseline
+score for GitHub's newer history. Integration preserves GitHub's hardened
+first-party isolation, investigation/fix proof contracts, explicit model retry
+authorization, and atomic completion/receipt publication. External-engine tests
+remain explicitly ignored by that profile, not evidence of live Claude Code use.
+
+The extended contractor journey exposed a real integration failure: ordinary
+resume accepted an unresolved negative-turn reviewer request. The same journey
+passes after including reviewers in the unresolved-call guard and explicit retry
+path. It proves restart leaves the run Paused; ordinary resume and wrong-turn
+retry are refused; one authorized replacement keeps the request hash and lost
+reservation and completes with the review in its receipt. Logs are retained as
+`contractor-github-recovery-before.txt` and `contractor-github-recovery-after.txt`.
+
+The first combined full run reached the isolation fixture but failed its live
+destination positive control. A standalone probe confirmed the fixture served
+locally while this orb's policy rule routed 169.254.170.2 through cloud table 2052
+instead of its Docker bridge. The unchanged isolation test passed with a temporary
+rule scoped to the controlled 169.254.170.0/24 fixture and the same non-root port
+443 prerequisite used by CI. Both environment changes were restored; no product
+check or isolation boundary was weakened. The generated verify skill records these
+disposable-host prerequisites. The first full log is retained as
+`contractor-github-full-first-attempt.txt`; the focused isolation log is
+`contractor-github-isolation-check.txt`, under `.amp/in/artifacts/` in this thread.
+
+The final combined `ORBD_ISOLATION_DISPOSABLE=1 scripts/check.sh --full` exited 0:
+85 Rust tests passed, 7 explicitly ignored; all 15 TypeScript tests passed.
+The seven selected contract probes also passed on the integrated tree. The full
+log is `contractor-github-full-check.txt`. Temporary routing/port prerequisites
+were restored and no test containers remained after the run. No paid acceptance
+workflow or deployment was triggered by this validation.

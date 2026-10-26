@@ -24,11 +24,20 @@ prerequisite, not product success. Do not change daemon permissions or delete
 unrelated containers to repair it. Live-provider checks additionally need API keys
 in the host credential store; consumer OAuth credentials are forbidden.
 
+The hardened profile needs `sudo -n nft` and bridge-nf-call-iptables=1. The full
+isolation fixture may run only on a deliberately disposable Linux Docker host,
+never a shared/demo host. Check that its controlled 169.254.170.0/24 Docker route
+is not overridden by cloud policy routing, and allow the non-root test's port 443
+listener as in `.github/workflows/ci.yml`. Any temporary prerequisite changes must
+be scoped to the test fixture and restored afterward; never weaken isolation or
+probe cloud-owned metadata to make a positive control pass.
+
 ## Drive
 
 Run `scripts/check.sh` for the declared fast checks. Use the exact integration
 commands indexed in `features/README.md` for the affected user surface. Run
-`scripts/check.sh --full` for cross-module changes, with Docker available. Tests
+`ORBD_ISOLATION_DISPOSABLE=1 scripts/check.sh --full` for cross-module changes
+only after the disposable-host prerequisites above pass. Tests
 using scripted models exercise the real CLI, journals, tools, containers, and fresh
 verifier; they do not measure a real model's coding or review quality. Live-provider
 tests are ignored by default and must not be described as covered.

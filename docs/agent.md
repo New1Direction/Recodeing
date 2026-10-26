@@ -51,11 +51,6 @@ orbd host agent receipt <run>              # evidence receipt (JSON)
 `ORBD_MODEL_BASE_URL` points the gateway at any OpenAI-compatible endpoint. The default is
 `https://openrouter.ai/api/v1`. The tests point it at a scripted server.
 
-Task playbooks, project/user Agent Skills, generated verification declarations,
-undefined-returning test audits, and opt-in different-model review are described
-in [Contractor task procedures and verification](contractor-skills.md).
-Set `ORBD_REVIEW_MODEL` on the start command to enable the review completion gate.
-
 ### Anthropic API acceptance
 
 `ORBD_MODEL_PROVIDER=anthropic` keeps ImOrb's first-party loop and uses Anthropic's
@@ -82,6 +77,11 @@ retain the separate $0.50 ceiling, 15 turns, 30 tool calls, and 15-minute deadli
 run starts before the secret is confirmed and independent CI passes. Real Anthropic
 acceptance is **not yet verified**; the scripted test checks credential selection,
 token-based accounting, independent verification, and refusal of unpriced/underfunded calls.
+
+Task playbooks, project/user Agent Skills, generated verification declarations,
+undefined-returning test audits, and opt-in different-model review are described
+in [Contractor task procedures and verification](contractor-skills.md).
+Set `ORBD_REVIEW_MODEL` on the start command to enable the review completion gate.
 
 ## Tools
 

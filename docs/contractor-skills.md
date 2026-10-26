@@ -24,8 +24,9 @@ and interrogate's reviewer prompt/rubric. No upstream scripts or MCP servers exe
 
 Only names and descriptions enter the task's index. The agent calls
 `load_skill(name, resource?)` to load the matching procedure, then re-routes if the
-task changes. Both first-party and Claude Code engines use the same tool schema
-and supervisor implementation. The system prompt contains only a routing sentence,
+task changes. The first-party loop and retained engine adapter share the tool schema
+and supervisor implementation; the hardened GitHub profile still refuses external
+engines. The system prompt contains only a routing sentence,
 not all playbooks or principles. This is model-directed routing, not a keyword
 classifier that can misinterpret quoted text as a pause request.
 
@@ -90,7 +91,10 @@ returns undefined. Runtime/framework and node_modules imports remain real so tes
 still register and execute. Original files are never rewritten. Individual JUnit
 test outcomes are compared: a surviving test is flagged even if a neighbor rejects
 the mutation. Baseline failures/timeouts or unfinished mutations are inconclusive
-and block the audit; surviving tests also block completion. Logs and survivors
+and block the audit; surviving tests also block change/fix completion. Investigations
+record the audit but retain their read-only, independently reproduced finding contract:
+a deliberately failing baseline must not prevent an investigation from reporting it.
+Logs and survivors
 appear in `test_vacuity_audit` and verification criteria returned to the writer.
 
 Unsupported languages/runners, dynamic/require imports, and modules without direct
@@ -121,6 +125,12 @@ ensemble or a guarantee of finding defects outside the supplied context.
 
 Review calls use the ordinary `model_calls` journal, host-held API credentials,
 spend/token accounting, replay and lost-call handling. Negative turns are reserved
-for supervisor review and never enter writer assistant history. Review cannot
-override a pause, cancellation, deadline, or exhausted budget. Provider availability
+for supervisor review and never enter writer assistant history. An uncertain review
+pauses the run; ordinary resume/continue cannot authorize new spending. Use
+`agent retry-model <run> --turn=-1 --attempt 1 --reason '…'` for the first review's
+lost first attempt (use the actual turn/attempt from its event). A grant authorizes
+one replacement of the journaled request, retains the lost reservation, and returns
+to Verifying rather than restarting the writer. Completed runs retain GitHub's
+atomic completion/receipt publication. Review cannot override a pause, cancellation,
+deadline, or exhausted budget. Provider availability
 and real-model review quality must be tested separately from scripted API fixtures.

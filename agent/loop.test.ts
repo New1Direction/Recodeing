@@ -23,12 +23,6 @@ test("tool calls are validated against the schemas", () => {
   expect(validateToolCall(call("delegate_job", { operation: "swift_test", args: "x" }))).toContain("must be an object");
 });
 
-test("task procedures load on demand through both engines' shared tool schema", () => {
-  expect(validateToolCall(call("load_skill", { name: "bug-fix" }))).toBeNull();
-  expect(validateToolCall(call("load_skill", { name: "project:verify-app", resource: "features/README.md" }))).toBeNull();
-  expect(validateToolCall(call("load_skill", { name: "bug-fix", resource: 3 }))).toContain("must be a string");
-});
-
 test("model errors and uncertain HTTP failures exit without resending", async () => {
   for (const status of [200, 502]) {
     const dir = mkdtempSync(`${tmpdir()}/loop-no-retry-`);
@@ -57,3 +51,9 @@ test("model errors and uncertain HTTP failures exit without resending", async ()
     }
   }
 }, 10000);
+
+test("task procedures load on demand through both engines' shared tool schema", () => {
+  expect(validateToolCall(call("load_skill", { name: "bug-fix" }))).toBeNull();
+  expect(validateToolCall(call("load_skill", { name: "project:verify-app", resource: "features/README.md" }))).toBeNull();
+  expect(validateToolCall(call("load_skill", { name: "bug-fix", resource: 3 }))).toContain("must be a string");
+});
