@@ -1,5 +1,14 @@
 # ImOrb roadmap
 
+> **Current reader note (2026-10-26):** the dated milestones and campaign records below are
+> historical. Managed-orb default-deny host/cross-orb/metadata isolation is now implemented
+> and locally tested; the external Claude Code engine is disabled, not delivered as an
+> available hardened engine. Contractor playbooks, Agent Skills, declared verification,
+> mutation auditing and opt-in different-model review are integrated. See
+> [security limitations](security-limitations.md), [contractor evals](contractor-evals.md)
+> and the [documentation index](README.md). Historical spending ceilings are not new
+> dispatch authorization. Independent exact-head CI remains a separate release gate.
+
 Status as of 2026-10-15. The published cutover baseline is GitHub `main` at
 [2aa2241](https://github.com/New1Direction/ImOrb/commit/2aa2241398f607703e9aa9312633db78f0d88ce4).
 The Amp-hosted `origin` is unchanged. "Unverified" means no real external-service or hardware

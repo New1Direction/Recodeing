@@ -1,4 +1,7 @@
-# Malleable orbs: installs, live services, Portals and scoped egress (Spike 002C.2)
+# Malleable orbs: installs, live services, Portals and scoped egress
+
+For an operator walkthrough, see [operations](operations.md). This reference describes
+dynamic services; static `.agents/orbd.toml` services have separate bookkeeping.
 
 An agent (or operator) can change an orb's environment at runtime: install dependencies,
 build, start a long-running service and hand a human an authenticated preview URL. Each of
@@ -12,7 +15,7 @@ time-limited and audited.
 │                                   │          ├───────►│ listens on $PORT                │
 │ portal (127.0.0.1:7600) ── token ─┴─ route ──┼───────►│                                 │
 │ egress proxy (internal gw:7720) ◄────────────┼────────┤ HTTPS_PROXY (execute_command)   │
-│   allowlist per orb + audit log ──► internet │        │ network: orbd-internal (no NAT) │
+│   allowlist per orb + audit log ──► internet │        │ orbd-isolated (default-deny)   │
 └──────────────────────────────────────────────┘        └─────────────────────────────────┘
 ```
 
@@ -37,7 +40,7 @@ separate from the static services an orb declares in its own `orb.db`.
 
 ## Portals
 
-`orbd host serve` routes `/<orb>/<service>/…` to dynamic services first, then to the orb's
+`orbd host serve` routes `/orbs/<orb>/<service>/…` to dynamic services first, then to the orb's
 static ones.
 
 - Every request needs the orb's portal token. A wrong or missing token returns 401.
@@ -49,9 +52,9 @@ static ones.
 
 ## Scoped egress
 
-A run started with `--network restricted` puts the orb on the Docker `--internal` network
-`orbd-internal`, which has no route out. The orb is reconnected to its normal network when the
-run ends.
+Managed orbs remain on the internal `orbd-isolated` bridge through setup, idle periods,
+runs and completion. Verified host nftables rules deny direct host, peer and forwarded
+access. There is no return to an unrestricted network; `--network full` is refused.
 
 With `--allow-egress registry.npmjs.org`, the run gets a grant. Grants are also available as
 `orbd host egress grant --orb-name O --allow SUFFIX --ttl-secs N`, and they are:
@@ -64,16 +67,20 @@ With `--allow-egress registry.npmjs.org`, the run gets a grant. Grants are also 
 `orbd host egress serve` is an HTTP CONNECT proxy on the internal gateway (port 7720; it
 refuses to bind a public address).
 
-- **Identity:** it identifies the orb by its source IP on the internal network.
+- **Identity:** a current runtime credential must match the live Docker endpoint. Source
+  IP alone is not authority; another orb cannot reuse a copied credential.
 - **Allowed requests:** it forwards only CONNECT requests whose host matches an active grant,
   and only when the host resolves to public addresses.
 - **Denied requests:** it answers 403 for unknown orbs, hosts not on the allowlist, and
   private or loopback targets.
 - **Audit:** every attempt is recorded in `egress_log`, viewable with `orbd host egress log`.
 
-The proxy settings (`HTTP(S)_PROXY`, `NO_PROXY=localhost,…`) are added by the host to
-`execute_command` only. The model cannot set or change them. Tools that ignore proxy settings
-simply get no network.
+The host supplies proxy settings and scoped runtime credentials when executing commands;
+setup and fresh verification get their own bounded authorization. Credentials are renewed
+across lifecycle changes and withdrawn on stop/suspend. Tools that ignore proxy settings
+get no direct network. Only public IPv4 port-443 HTTPS is supported, with forbidden address
+ranges rejected before connecting. See [security limitations](security-limitations.md) for
+the exact authentication, revocation and destination guarantees.
 
 The proxy and portal daemons exit once their home's `host.db` is gone. Without this, a killed
 test run once left a stale proxy holding port 7720. The next proxy then failed to bind, and

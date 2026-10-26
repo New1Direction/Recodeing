@@ -1,5 +1,11 @@
 # Spike 003C: ImOrb Pilot
 
+> **Experimental coordinator, not the recommended paid workflow.** This scripted-model
+> prototype has not been qualified with a real model. Its lost-call accounting differs
+> from first-party contractor runs; do not infer that the contractor's explicit retry
+> authorization protects Pilot spending. Use [coding workflow](coding-workflow.md) for
+> bounded paid tasks. The gap analysis below is historical, not a list of current promises.
+
 Pilot is meant to become the natural-language control interface for ImOrb: a personal
 coordinator, in the spirit of Amp's Puck, that turns a request into real control-plane
 actions and reports verified results.
