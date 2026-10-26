@@ -19,6 +19,7 @@ pub mod projects;
 pub mod proof;
 pub mod runners;
 pub mod services;
+pub mod skills;
 pub mod snapshot;
 pub mod spool;
 pub mod supervisor;

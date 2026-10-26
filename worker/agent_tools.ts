@@ -223,7 +223,18 @@ function exportDiff(root: string, base: string, staging: string): ToolResult {
     return { status, path: rest[rest.length - 1] };
   });
   writeFileSync(`${staging}/modified.json`, JSON.stringify(files));
-  return { is_error: false, output: `${files.length} files changed`, data: { files, diff_sha256: sha256(diff.stdout) } };
+  let remaining = 64 * 1024;
+  const review_context = files.map(({ path, status }) => {
+    if (status === "D") return { path, status };
+    try {
+      const bytes = readFileSync(resolveInside(root, path));
+      if (bytes.includes(0)) return { path, omitted: "binary" };
+      const text = bytes.subarray(0, Math.max(0, remaining)).toString("utf8");
+      remaining -= Buffer.byteLength(text);
+      return { path, text, truncated: bytes.length > Buffer.byteLength(text) };
+    } catch { return { path, omitted: "unreadable or outside workspace" }; }
+  });
+  return { is_error: false, output: `${files.length} files changed`, data: { files, diff_sha256: sha256(diff.stdout), review_context } };
 }
 
 /** Bundle commits reachable from `rev` for a host-side push. */
@@ -309,12 +320,83 @@ function probeHash(root: string, path: string): ToolResult {
   return { is_error: false, output: h ?? "absent", data: { sha256: h } };
 }
 
+/** Runtime mutation, not a grep for assertions. Compare individual Bun test
+ * outcomes so a strong test cannot hide a neighboring vacuous test. */
+async function auditTests(root: string, files: string[] | undefined, staging: string, timeout: number): Promise<ToolResult> {
+  if (!files) {
+    const listed = spawnSync("git", ["ls-files", "-co", "--exclude-standard", "-z"], { cwd: root, encoding: "utf8" });
+    if (listed.status !== 0) throw new ToolError("cannot enumerate project tests");
+    files = [...new Set(listed.stdout.split("\0").filter(p => /(?:\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)(?:test[^/]*|[^/]*_test)\.(?:py|rs|go)$)/.test(p)))];
+  }
+  const results: Record<string, unknown>[] = [];
+  const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
+  const passingCases = (xml: string) => [...xml.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)]
+    .filter(m => !/<(?:failure|error|skipped)\b/.test(m[2] ?? ""))
+    .map(m => m[1].match(/\bname="([^"]*)"/)?.[1]).filter((s): s is string => !!s);
+  for (const file of files) {
+    if (!/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file)) {
+      results.push({ file, status: "unsupported", reason: "runtime undefined mutation currently supports Bun JS/TS test files" });
+      continue;
+    }
+    const path = resolveInside(root, file);
+    if (!existsSync(path)) continue; // deleted tests are reviewed from the diff
+    const prefix = join(staging, `audit-${results.length}`);
+    const marker = `${prefix}.json`, preload = `${prefix}.ts`;
+    // Test framework / runtime imports stay real: disabling test registration
+    // would manufacture a green result. Only project product modules mutate.
+    writeFileSync(preload, `import { mock } from "bun:test";
+import { readFileSync, writeFileSync, realpathSync } from "node:fs";
+import { dirname, relative, isAbsolute } from "node:path";
+const file = ${JSON.stringify(path)}, root = ${JSON.stringify(realpathSync(root))};
+let count = 0;
+for (const item of new Bun.Transpiler({loader: file.endsWith("x") ? "tsx" : "ts"}).scanImports(readFileSync(file, "utf8"))) {
+  if (item.kind !== "import-statement") continue;
+  if (item.path.startsWith("bun:") || item.path.startsWith("node:")) continue;
+  const resolved = realpathSync(Bun.resolveSync(item.path, dirname(file)));
+  const rel = relative(root, resolved);
+  if (rel === ".." || rel.startsWith("../") || isAbsolute(rel) || rel.split("/").includes("node_modules")) continue;
+  const original = await import(resolved);
+  const replacement = Object.fromEntries(Object.entries(original).map(([key, value]) => {
+    if (typeof value !== "function") return [key, value];
+    count++;
+    return [key, function () { return undefined; }];
+  }));
+  mock.module(resolved, () => replacement);
+}
+writeFileSync(${JSON.stringify(marker)}, JSON.stringify({count}));
+`);
+    const command = (mutant: boolean) => `bun test ${quote(path)} ${mutant ? `--preload ${quote(preload)}` : ""} --reporter=junit --reporter-outfile ${quote(`${prefix}-${mutant}.xml`)}`;
+    const baseline = await executeCommand(root, { command: command(false) }, timeout);
+    if (baseline.is_error || baseline.data?.exit_code !== 0) {
+      results.push({ file, status: "inconclusive", reason: "baseline did not pass", log: baseline.output });
+      continue;
+    }
+    const mutant = await executeCommand(root, { command: command(true) }, timeout);
+    if (!existsSync(marker) || !existsSync(`${prefix}-true.xml`) || mutant.is_error) {
+      results.push({ file, status: "inconclusive", reason: "mutation or report did not finish", log: mutant.output });
+      continue;
+    }
+    const { count } = JSON.parse(readFileSync(marker, "utf8"));
+    if (!count) {
+      results.push({ file, status: "unsupported", reason: "no directly imported project functions found" });
+      continue;
+    }
+    const before = passingCases(readFileSync(`${prefix}-false.xml`, "utf8"));
+    const after = passingCases(readFileSync(`${prefix}-true.xml`, "utf8"));
+    const survivors = after.filter(name => before.includes(name));
+    results.push({ file, status: survivors.length ? "vacuous" : before.length ? "detected" : "inconclusive", functions_mutated: count, survivors, log: mutant.output });
+  }
+  return { is_error: false, output: JSON.stringify(results), data: { results,
+    ok: results.every(r => r.status !== "vacuous" && r.status !== "inconclusive") } };
+}
+
 export async function runAgentTool(spec: any, staging: string): Promise<ToolResult> {
   const root: string = spec.root;
   const timeout: number = spec.timeout_secs ?? 120;
   try {
     switch (spec.op ?? "tool") {
       case "probe_hash": return probeHash(root, spec.path);
+      case "audit_tests": return await auditTests(root, spec.files, staging, timeout);
       case "export_diff": return exportDiff(root, spec.base, staging);
       case "git_bundle": return gitBundle(root, spec.rev, staging);
       case "export_source": return exportSource(root, staging, spec.max_bytes ?? 256 * 1024 * 1024);

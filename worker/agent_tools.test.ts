@@ -105,3 +105,33 @@ test("source export is deterministic, honors .gitignore, and round-trips", async
   expect(spawnSync("tar", ["-xf", join(s1, "source.tar"), "-C", out]).status).toBe(0);
   expect(readFileSync(join(out, "Sources/M/New.swift"), "utf8")).toBe("public let y = 2\n");
 });
+
+for (const [label, body, status, survivors] of [
+  ["vacuous", 'test("weak", () => { calculate(7); expect(true).toBe(true); });', "vacuous", ["weak"]],
+  ["strong", 'test("strong", () => expect(calculate(7)).toBe(21));', "detected", []],
+  ["mixed", 'test("strong", () => expect(calculate(7)).toBe(21)); test("weak", () => { calculate(7); expect(1).toBe(1); });', "vacuous", ["weak"]],
+  ["async", 'test("async", async () => expect(await calculate(7)).toBe(21));', "detected", []],
+] as const) {
+  test(`undefined mutation: ${label}`, async () => {
+    const base = join(root, label), stage = join(staging, label);
+    mkdirSync(base); mkdirSync(stage);
+    writeFileSync(join(base, "product.ts"), "export function calculate(x: number) { return x * 3; }");
+    writeFileSync(join(base, "contract.test.ts"), `import {test, expect} from "bun:test"; import {calculate} from "./product.ts"; ${body}`);
+    const r = await runAgentTool({ op: "audit_tests", root: base, files: ["contract.test.ts"], timeout_secs: 5 }, stage);
+    expect(r.is_error).toBe(false);
+    const result = (r.data!.results as any[])[0];
+    expect(result.status).toBe(status);
+    expect(result.functions_mutated).toBe(1);
+    expect(result.survivors).toEqual(survivors);
+    expect(r.data!.ok).toBe(status === "detected");
+  });
+}
+
+test("undefined mutation reports baseline failures and unsupported languages honestly", async () => {
+  const base = join(root, "broken-audit"), stage = join(staging, "broken-audit");
+  mkdirSync(base); mkdirSync(stage);
+  writeFileSync(join(base, "broken.test.ts"), 'import {test, expect} from "bun:test"; test("broken", () => expect(2).toBe(3));');
+  const r = await runAgentTool({ op: "audit_tests", root: base, files: ["broken.test.ts", "test_api.py"], timeout_secs: 5 }, stage);
+  expect((r.data!.results as any[]).map(r => r.status)).toEqual(["inconclusive", "unsupported"]);
+  expect(r.data!.ok).toBe(false);
+});

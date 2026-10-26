@@ -289,6 +289,26 @@ not treat the earlier green CI or historical paid fixture as that result.
 Pilot and external-engine paid recovery are outside this first-party repair and remain
 unqualified for the campaign; host-network isolation and engine sandboxing are still blockers.
 
+## Contractor skills and review (`tests/agent.rs`, skills units, worker units)
+
+| Scenario | Outcome |
+|---|---|
+| Task index would preload every playbook body | Metadata only; load_skill reads the selected playbook; exercised through the real contractor |
+| Project/user SKILL.md with folded/quoted YAML and relative feature-map resources | Parsed and loaded; project takes precedence; malformed frontmatter fails creation |
+| Resource traversal, absolute path, or escaping symlink | Refused; no outside content returned (worker units) |
+| User skill declares failing project checks | Ignored as a declaration; only project skills can add authoritative checks |
+| Operator command passes but declared project check fails | Composed command fails (unit); real declared checks also exercised in the independent sandbox |
+| A tautology compares two imported function calls | Ordinary tests green, undefined mutation survives; contractor fails completion |
+| One strong test shares a file with a vacuous test | Weak test identified individually from mutant JUnit outcomes |
+| Baseline test fails or mutation times out/does not report | Inconclusive and audit fails; baseline failure covered by units, timeout path **not separately tested** |
+| Reviewer equals writer, including provider prefix/transport suffix variant | Refused before run publication; no same-model fallback |
+| Cross-model reviewer returns blocking finding | Writer receives evidence, repairs, and is reviewed again; only the clean verdict completes |
+| Malformed review JSON or missing evidence | Verdict rejected (units) |
+| Reviewer response has unknown usage; agentd restarts | Run stays Paused; ordinary resume and wrong-turn retry refused; one explicitly authorized replacement uses the original request hash, retains lost reservation, and completes with review in the atomic receipt (contractor integration) |
+| Investigation baseline intentionally fails | Audit recorded but not a change/fix completion gate; independent reproduction/report checks remain authoritative (existing investigation/fix and Pilot journeys) |
+| Review unconfigured | Explicit review_skipped event; no fabricated model approval |
+| Actual model quality, alternate test runners/languages, dynamic imports | **Unverified/unsupported**; scripted provider tests establish orchestration, not real model capability or universal mutation coverage |
+
 ## Known gaps (not covered)
 
 - Docker daemon restart while a task runs. Expected to follow the worker-crash path (container
