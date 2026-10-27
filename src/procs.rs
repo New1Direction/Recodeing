@@ -45,6 +45,7 @@ pub fn session_members(sid: i32) -> Vec<i32> {
 
 /// SIGTERM the whole session, wait `grace_ms`, SIGKILL survivors, and return
 /// only once no live member remains (bounded at ~2s after SIGKILL).
+/// Child owners retain responsibility for waiting and collecting exit statuses.
 pub fn terminate_session(sid: i32, grace_ms: u64) -> Vec<i32> {
     if sid <= 1 {
         return vec![];
@@ -60,7 +61,6 @@ pub fn terminate_session(sid: i32, grace_ms: u64) -> Vec<i32> {
     signal_all(libc::SIGTERM);
     let until = std::time::Instant::now() + std::time::Duration::from_millis(grace_ms);
     while std::time::Instant::now() < until {
-        reap_any();
         if session_members(sid).is_empty() {
             return vec![];
         }
@@ -68,7 +68,6 @@ pub fn terminate_session(sid: i32, grace_ms: u64) -> Vec<i32> {
     }
     for _ in 0..80 {
         signal_all(libc::SIGKILL);
-        reap_any();
         if session_members(sid).is_empty() {
             return vec![];
         }

@@ -17,6 +17,34 @@ fn create_fails(orb: &Orb) -> String {
 }
 
 #[test]
+fn session_cleanup_preserves_owned_child_exit_statuses() {
+    use std::os::unix::process::CommandExt;
+    use std::process::Command;
+    let _g = serial();
+    let mut command = Command::new("sleep");
+    command.arg("30");
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut target = command.spawn().unwrap();
+    let mut unrelated = Command::new("sh").args(["-c", "exit 37"]).spawn().unwrap();
+    // Observe exit without consuming it: cleanup must not steal this status.
+    let mut info = unsafe { std::mem::zeroed::<libc::siginfo_t>() };
+    assert_eq!(unsafe { libc::waitid(libc::P_PID, unrelated.id(), &mut info, libc::WEXITED | libc::WNOWAIT) }, 0);
+    let survivors = orbd::procs::terminate_session(target.id() as i32, 1000);
+    let unrelated_status = unrelated.wait();
+    let target_status = target.wait();
+    assert!(survivors.is_empty(), "session survived cleanup: {survivors:?}");
+    assert_eq!(unrelated_status.expect("unrelated child retains its exit status").code(), Some(37));
+    assert!(!target_status.expect("session leader retains its exit status").success());
+}
+
+#[test]
 fn failed_setup_fails_closed_until_fixed() {
     let _g = serial();
     let mut orb = Orb::new("setupfail", |p| write_hook(p, "setup", "echo 'installing'; echo 'boom' >&2; exit 3"));

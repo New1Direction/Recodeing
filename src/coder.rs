@@ -2459,10 +2459,12 @@ fn ensure_loop(home: &Path, run: &str) -> Result<()> {
             Ok(())
         });
     }
-    let child = cmd.spawn().context("spawn agent loop / engine driver (bun)")?;
+    let mut child = cmd.spawn().context("spawn agent loop / engine driver (bun)")?;
+    let pid = child.id();
+    // Reap only this loop; waitpid(-1) races with concurrent Docker commands.
+    std::thread::spawn(move || { let _ = child.wait(); });
     drop(lock);
-    atomic_write(&run_dir(home, run).join("loop.pid"), child.id().to_string().as_bytes())?;
-    std::mem::forget(child);
+    atomic_write(&run_dir(home, run).join("loop.pid"), pid.to_string().as_bytes())?;
     Ok(())
 }
 
@@ -2552,7 +2554,6 @@ fn reconcile_once(ctx: &Arc<Ctx>) -> Result<()> {
         eprintln!("agentd: pilot: {e:#}");
     }
     crate::goals::tick(&Host::open(&ctx.home)?)?;
-    procs::reap_any();
     Ok(())
 }
 

@@ -374,6 +374,17 @@ unqualified for the campaign; host-network isolation and engine sandboxing are s
 | Diff above 64 KiB, concurrent controls, active-child deadline/cancel race, disk exhaustion, physical host loss | Refusal/transaction logic implemented where applicable; **not separately fault-tested**; no replicated-state or RAM-recovery claim |
 | Live provider, automatic plan generation, second physical machine, external engines, schedules or goal UI | **Not qualified by this slice**; no competitive benchmark or autonomous-planning claim |
 
+## Concurrent child cleanup (`tests/hooks_services.rs`, `tests/agent.rs`)
+
+Session termination leaves child exit statuses to their owners. Agent loops have
+dedicated waiters; agentd does not reap arbitrary children while Docker commands
+are running on its verification and request threads.
+
+| Scenario | Outcome |
+|---|---|
+| Session terminated while an unrelated child has exited with code 37 | Regression fails with ECHILD before the fix; afterward both child owners can collect their statuses and no session member survives |
+| Concurrent contractor verification and persistent-goal recovery | Covered by the full Docker suite; the initial release-candidate run exposed ECHILD and a paused container; retain the run logs when qualifying a candidate |
+
 ## Known gaps (not covered)
 
 - Docker daemon restart while a task runs. Expected to follow the worker-crash path (container
