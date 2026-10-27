@@ -2,6 +2,7 @@
 use anyhow::{bail, Result};
 use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// Start time of a process in clock ticks since boot (field 22 of /proc/pid/stat).
@@ -117,10 +118,18 @@ pub fn try_flock(path: &Path) -> Result<Option<File>> {
     bail!("flock {}: {err}", path.display())
 }
 
-/// Whether some live process holds the flock on `path`.
+/// Snapshot of flock ownership, without acquiring a competing lock. Admission
+/// must still use try_flock: observation cannot grant or reserve ownership.
 pub fn flock_held(path: &Path) -> Result<bool> {
-    if !path.exists() {
-        return Ok(false);
-    }
-    Ok(try_flock(path)?.is_none())
+    let metadata = match std::fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    let identity = format!("{:02x}:{:02x}:{}", libc::major(metadata.dev()), libc::minor(metadata.dev()), metadata.ino());
+    Ok(std::fs::read_to_string("/proc/locks")?.lines().any(|line| {
+        let mut fields = line.split_whitespace();
+        fields.next(); // Entry number; a blocked waiter has "->" next, not FLOCK.
+        fields.next() == Some("FLOCK") && fields.nth(3) == Some(identity.as_str())
+    }))
 }

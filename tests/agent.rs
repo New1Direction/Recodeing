@@ -359,8 +359,27 @@ fn agent_acceptance_survives_supervisor_kill() {
     assert!(env.exec(&orb, "git remote get-url origin").trim().starts_with("file://"), "orb origin is the source URL");
 
     env.start_agentd(&[]);
-    let run = env.ok(&["agent", "start", &orb, "--goal", GOAL, "--model", "scripted/acceptance", "--verify", "bun test",
-        "--protect", "test/math.test.ts", "--require", "src/,test/", "--max-turns", "20", "--max-usd", "1"]).trim().to_string();
+    // Start through the workbench's real HTTP client; the same durable contractor
+    // and fresh verifier must still satisfy the original acceptance scenario.
+    let mut child = env.cmd(&["workbench","--control","--bind","127.0.0.1:0"]).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut line=String::new();
+    BufReader::new(child.stderr.as_mut().unwrap()).read_line(&mut line).unwrap();
+    let base=line.trim().split("http://").nth(1).unwrap();
+    let mut workbench=common::Sup {child,log:env.dir.join("unused.log")};
+    let request=json!({"action":"start","orb":orb,"goal":GOAL,"model":"scripted/acceptance","verify":"bun test","protect":["test/math.test.ts"],"require":["src/","test/"],"max_usd":1.0,"spend_confirmed":true});
+    let output=Command::new("bun").args(["-e",r#"
+        const {ImOrbClient}=await import(process.env.CLIENT_PATH);
+        const c=new ImOrbClient(process.env.BASE,process.env.TOKEN);
+        const command=JSON.parse(process.env.REQUEST);
+        const first=await c.command(command,'acceptance-start');
+        const replay=await c.command(command,'acceptance-start');
+        if(first.run!==replay.run)throw Error('duplicate paid run');
+        console.log(first.run);
+    "#]).env("BASE",format!("http://{base}")).env("TOKEN",std::fs::read_to_string(env.home.join("workbench.token")).unwrap())
+        .env("CLIENT_PATH",Path::new(env!("CARGO_MANIFEST_DIR")).join("src/workbench/client.js")).env("REQUEST",request.to_string()).output().unwrap();
+    assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
+    let run=String::from_utf8(output.stdout).unwrap().trim().to_string();
+    workbench.sigkill();
 
     // Kill both supervisors while `sleep 6 && bun test` runs inside the orb.
     let running = env.wait_event(&run, "the long test command to be dispatched", 120, |e| {
@@ -1246,7 +1265,9 @@ fn agent_workspace_grounding_corrects_wrong_directory() {
     let results: Vec<_> = events.iter().filter(|e| e["type"] == "tool_result").collect();
     assert!(results[0]["data"]["output"].as_str().unwrap().contains("had no matches"), "{}", results[0]);
     assert!(results[2]["data"]["output"].as_str().unwrap().contains("exit_code: 1"));
+    assert_eq!(results[2]["data"]["exit_code"], 1, "failed command must not look successful to API clients");
     assert!(results[4]["data"]["output"].as_str().unwrap().contains("exit_code: 0"));
+    assert_eq!(results[4]["data"]["exit_code"], 0);
     assert_eq!(env.exec(&orb, "git diff --name-only").trim(), "src/math.ts");
     let proof: Value = serde_json::from_str(&env.ok(&["agent", "proof", &run, "--json"])).unwrap();
     assert_eq!(proof["passed"], true);
@@ -2673,4 +2694,160 @@ fn contractor_skills_declared_checks_vacuity_and_cross_model_review() {
     let audit = env.events(&weak).into_iter().find(|e| e["type"] == "test_vacuity_audit").unwrap();
     assert!(audit.to_string().contains("weak comparison") && audit.to_string().contains("vacuous"));
     matrix("contractor: progressive playbooks, project/user SKILL.md + resources, declared checks in fresh sandbox, different-model blocking review with repair and journaled usage, undefined-returning mutation catches equality tautology | PASS");
+}
+
+#[test]
+fn persistent_goal_coordinates_isolated_agents_and_survives_crash() {
+    let _g = serial();
+    let writer = acceptance_script();
+    let (port, served) = start_model(Arc::new(move |turn, req| {
+        if req["model"] == "m" {
+            match turn {
+                0 => json!({"role":"assistant","tool_calls":[tool_call(turn,0,"read_file",json!({"path":"src/math.ts"}))]}),
+                1 => json!({"role":"assistant","tool_calls":[tool_call(turn,0,"edit_file",json!({"path":"src/math.ts","old_str":"return a + b;","new_str":"return 0;"}))]}),
+                _ => {
+                    assert!(last_tool_output(req).contains("permission denied"),"researcher edits must be refused");
+                    json!({"role":"assistant","content":"The source exports add and sub. ImOrb must run the declared arithmetic checks before passing this result to the builder."})
+                }
+            }
+        } else {
+            let context = req["messages"][1]["content"].as_str().unwrap_or("");
+            assert!(context.contains("VerifiedResult") && context.contains("receipt_sha256"),"builder must receive hash-bound dependency evidence, not an unverified success message");
+            writer(turn, req)
+        }
+    }));
+    let mut env = Env::new(port);
+    let research = env.create_orb("goal-research");
+    let build = env.create_orb("goal-build");
+    let check = "bun -e 'const {clamp}=await import(\"./src/math.ts\"); if(clamp(3,-2,8)!==3||clamp(-9,-2,8)!==-2||clamp(14,-2,8)!==8)throw Error(\"bounds\"); let threw=false;try{clamp(0,4,-1)}catch(e){threw=e instanceof RangeError}if(!threw)throw Error(\"range\");'";
+    let plan = json!({"objective":"Inspect the existing arithmetic, then add clamp in a separate workspace",
+        "acceptance":"Original arithmetic stays correct; clamp handles asymmetric bounds and rejects inverted ranges",
+        "max_usd":1.0,"deadline_secs":600,"steps":[
+            {"id":"inspect","role":"researcher","orb":research,"instruction":"Read src/math.ts. Let the host run the declared arithmetic checks. Do not edit files.","model":"m","max_usd":0.2,
+                "verify":"bun test test/math.test.ts","proof":{"criteria":[{"id":"original","description":"Original arithmetic passes","command":"bun test test/math.test.ts"}]}},
+            {"id":"build","role":"builder","orb":build,"instruction":GOAL,"model":"scripted/acceptance","max_usd":0.8,
+                "depends_on":["inspect"],"verify":"bun test","protect":["test/math.test.ts"],"require":["src/","test/"],
+                "proof":{"criteria":[{"id":"clamp","description":"Clamp handles interior, both bounds and inverted ranges","command":check,"negative_control":true}]}}
+        ]});
+    let file = env.dir.join("goal.json");
+    std::fs::write(&file,plan.to_string()).unwrap();
+    let create = |env: &Env, id: &str| { env.ok(&["goal","create","--id",id,"--file",file.to_str().unwrap()]); };
+    let show = |env: &Env, id: &str| -> Value { serde_json::from_str(&env.ok(&["goal","show",id])).unwrap() };
+    let wait_goal = |env: &Env, id: &str, wanted: &str| -> Value {
+        let until=Instant::now()+Duration::from_secs(120);
+        loop {
+            let s: Value=serde_json::from_str(&env.ok(&["goal","show",id])).unwrap();
+            if s["state"]==wanted { break s; }
+            assert!(Instant::now()<until,"wanted {wanted}: {s}\n{}",env.agentd_log(env.agentd_logs));
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    };
+    let wait_crash = |env: &Env, point: &str| {
+        let until=Instant::now()+Duration::from_secs(120);
+        while !env.agentd_log(env.agentd_logs).contains(&format!("ORBD_CRASH_INJECTED {point}")) {
+            assert!(Instant::now()<until,"did not reach {point}\n{}\n{}",show(env,"goal-clamp"),env.agentd_log(env.agentd_logs));
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    };
+    create(&env,"goal-clamp");
+    create(&env,"goal-clamp");
+    assert!(!env.run(&["goal","start","goal-clamp"]).status.success(),"spending requires explicit confirmation");
+    assert_eq!(show(&env,"goal-clamp")["state"],"Draft");
+    env.ok(&["goal","start","goal-clamp","--confirm-spend"]);
+    env.start_agentd(&[("ORBD_CRASH_AT","goal.after_admission")]);
+    wait_crash(&env,"goal.after_admission");
+    env.kill_agentd();
+    let admitted=show(&env,"goal-clamp");
+    let inspect_run=admitted["steps"][0]["run_id"].as_str().unwrap().to_string();
+    assert!(admitted["steps"][1]["run_id"].is_null());
+    assert_eq!(served.calls.lock().unwrap().len(),0,"a published run must stay bound even if its supervisor dies before dispatch");
+    env.ok(&["goal","pause","goal-clamp"]);
+    env.start_agentd(&[("ORBD_CRASH_AT","goal.before_completion")]);
+    assert_eq!(env.wait_state(&inspect_run,&["Completed","Failed","Paused"],60)["state"],"Completed");
+    assert_eq!(show(&env,"goal-clamp")["state"],"Paused");
+    assert!(show(&env,"goal-clamp")["steps"][1]["run_id"].is_null(),"pausing scheduling must not launch the builder");
+    env.ok(&["goal","start","goal-clamp","--confirm-spend"]);
+    wait_crash(&env,"goal.before_completion");
+    env.kill_agentd();
+    assert_eq!(show(&env,"goal-clamp")["state"],"Running","completion must roll back if its transaction is killed");
+    let calls=served.calls.lock().unwrap().len();
+    assert_eq!(calls,13,"three research turns and ten writer turns; no automatic replay");
+    let receipt=env.home.join("agent").join(&inspect_run).join("receipt.json");
+    let original_receipt=std::fs::read(&receipt).unwrap();
+    std::fs::remove_file(&receipt).unwrap();
+    env.start_agentd(&[]);
+    assert!(wait_goal(&env,"goal-clamp","Blocked")["reason"].as_str().unwrap().contains("receipt"));
+    assert_eq!(served.calls.lock().unwrap().len(),calls,"missing evidence must not restart completed work");
+    env.kill_agentd();
+    std::fs::write(&receipt,&original_receipt).unwrap();
+    env.ok(&["goal","start","goal-clamp","--confirm-spend"]);
+    env.start_agentd(&[("ORBD_CRASH_AT","goal.after_completion")]);
+    wait_crash(&env,"goal.after_completion");
+    env.kill_agentd();
+    let result=show(&env,"goal-clamp");
+    assert_eq!(result["state"],"Completed");
+    assert_eq!(result["progress"],json!({"completed":2,"total":2}));
+    assert_eq!(result["messages"].as_array().unwrap().len(),1,"one durable result per dependency edge");
+    assert_eq!(result["messages"][0]["kind"],"VerifiedResult");
+    assert_eq!(result["messages"][0]["payload"]["run"],inspect_run);
+    assert!(result["steps"].as_array().unwrap().iter().all(|s|s["evidence_valid_now"]==true));
+    let build_run=result["steps"][1]["run_id"].as_str().unwrap();
+    for run in [&inspect_run,build_run] {
+        let state=env.status(run);
+        assert_eq!(state["root_goal_id"],"goal-clamp");
+        let proof: Value=serde_json::from_str(&env.ok(&["agent","proof",run,"--json"])).unwrap();
+        assert_eq!(proof["passed"],true);
+        assert_eq!(proof["digests_ok"],true);
+        let refused=env.run(&["agent","continue",run,"unplanned extra work"]);
+        assert!(!refused.status.success());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("immutable plan"));
+    }
+    assert_eq!(env.exec(&research,"git diff --name-only").trim(),"","researcher has a separate unchanged workspace");
+    assert!(env.exec(&build,"git diff --name-only").contains("src/math.ts"));
+    let refused=env.run(&["agent","start",&research,"--goal","unplanned child","--model","m","--verify","bun test","--root-goal","goal-clamp"]);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("declared steps"));
+    std::fs::write(&receipt,"tampered").unwrap();
+    assert_eq!(show(&env,"goal-clamp")["steps"][0]["evidence_valid_now"],false);
+    std::fs::write(&receipt,&original_receipt).unwrap();
+    env.start_agentd(&[]);
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(served.calls.lock().unwrap().len(),calls,"completed goal must not dispatch after restart");
+    let allocations: f64=env.db().query_row("SELECT sum(max_usd) FROM agent_runs WHERE root_goal_id='goal-clamp'",[],|r|r.get(0)).unwrap();
+    assert_eq!(allocations,1.0);
+    assert!(result["usage"]["known_usd"].as_f64().unwrap()<=1.0);
+    let evidence=Path::new(env!("CARGO_MANIFEST_DIR")).join("target/goal-evidence/goal-clamp");
+    std::fs::create_dir_all(&evidence).unwrap();
+    std::fs::write(evidence.join("result.json"),serde_json::to_vec_pretty(&result).unwrap()).unwrap();
+    for run in [&inspect_run,build_run] {
+        let out=Command::new("python3").arg("scripts/acceptance/export-evidence.py").arg(env.home.join("host.db")).arg(run).arg(evidence.join(run)).output().unwrap();
+        assert!(out.status.success(),"{}",String::from_utf8_lossy(&out.stderr));
+        assert!(Command::new("cp").arg("-r").arg(env.home.join("agent").join(run)).arg(evidence.join(run).join("files")).status().unwrap().success());
+    }
+    env.kill_agentd();
+    create(&env,"goal-blocked");
+    env.ok(&["goal","start","goal-blocked","--confirm-spend"]);
+    env.start_agentd(&[("ORBD_CRASH_AT","goal.after_admission")]);
+    wait_crash(&env,"goal.after_admission");
+    env.kill_agentd();
+    let blocked=show(&env,"goal-blocked");
+    let run=blocked["steps"][0]["run_id"].as_str().unwrap();
+    env.ok(&["agent","pause",run]);
+    env.start_agentd(&[]);
+    wait_goal(&env,"goal-blocked","Blocked");
+    env.ok(&["goal","start","goal-blocked","--confirm-spend"]);
+    wait_goal(&env,"goal-blocked","Blocked");
+    assert_eq!(env.status(run)["state"],"Paused","goal resume must not override a child decision");
+    assert_eq!(served.calls.lock().unwrap().len(),calls);
+    env.ok(&["goal","cancel","goal-blocked"]);
+    assert_eq!(show(&env,"goal-blocked")["state"],"Cancelled");
+    assert_eq!(env.status(run)["state"],"Cancelled");
+    env.kill_agentd();
+    create(&env,"goal-expired");
+    env.ok(&["goal","start","goal-expired","--confirm-spend"]);
+    env.db().execute("UPDATE goals SET deadline_at=0 WHERE id='goal-expired'",[]).unwrap();
+    env.start_agentd(&[]);
+    wait_goal(&env,"goal-expired","Failed");
+    assert_eq!(served.calls.lock().unwrap().len(),calls,"expired plans admit no work");
+    matrix("goals: two isolated agents, bounded allocations, dependency result mail, fresh checks + negative control; SIGKILL after admission and before/after completion; missing/tampered evidence refuses success; pause/cancel/deadline; no unplanned continuation or duplicate provider request | PASS (scripted provider, one Linux host)");
 }

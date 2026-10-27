@@ -9,8 +9,11 @@ key to explore workspaces, snapshots or lifecycle behavior.
 
 | Guide | What you will learn |
 |---|---|
+| [Developer preview](developer-preview.md) | Candidate scope, install/upgrade steps, release checks and remaining blockers |
 | [Getting started](getting-started.md) | Host requirements, build, a no-key demo, expected output and cleanup |
 | [Coding workflow](coding-workflow.md) | Credentials, budgets, a first task, diff/proof review and safe recovery |
+| [Persistent goals](goals.md) | Fixed multi-agent plans, dependency evidence, budgets and crash recovery |
+| [Local workbench](workbench.md) | Chat, task limits, approvals, run controls, diffs, proof and reconnectable clients |
 | [Project setup](project-setup.md) | Hooks, project registry, protected checks, Agent Skills and feature maps |
 | [Architecture](architecture.md) | Who owns state, where code runs and why uncertain work pauses |
 | [Operations](operations.md) | Daemons, services, networking, lifecycle, backup cautions and troubleshooting |
@@ -48,6 +51,8 @@ Before using a real repository, read [security limitations](security-limitations
 - [Incidents](incidents.md): lessons from actual failures.
 - [Roadmap](roadmap.md): historical milestones and current caveats; dated campaign budgets
   are records, never permission to dispatch another paid task.
+- [Autonomous-work audit](autonomous-work.md): existing capabilities, public reference comparison,
+  the single-host goal slice and dependency-ordered qualification gates.
 - [Behavioral research](research/amp-behavior.md): reference material, not an ImOrb runtime dependency.
 
 ## How to read these docs

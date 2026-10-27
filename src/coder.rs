@@ -99,7 +99,7 @@ pub struct RunSpec {
     pub engine: String,
     /// A previous run/thread whose engine-neutral context starts this run.
     pub handoff_from: Option<String>,
-    /// change | investigate | fix (see `KINDS`).
+    /// change | check | investigate | fix (see `KINDS`).
     pub kind: String,
     /// Registered project whose rules (tests, network, restrictions) apply.
     pub project: Option<String>,
@@ -111,7 +111,8 @@ pub struct RunSpec {
 
 /// change: make a change and prove it. investigate: read, run and report;
 /// never edits. fix: a change that must prove an investigated failure is gone.
-pub const KINDS: &[&str] = &["change", "investigate", "fix"];
+/// check: inspect without edits or shell tools; the host executes declared checks.
+pub const KINDS: &[&str] = &["change", "check", "investigate", "fix"];
 
 pub const ENGINES: &[&str] = &["orbd", "claude-code"];
 
@@ -328,6 +329,12 @@ fn effective_spec(h: &Host, spec: &RunSpec) -> Result<(RunSpec, Option<Value>, O
         bail!("a verification command is required (or a --project whose verification profile supplies one)");
     }
     match e.kind.as_str() {
+        "check" => {
+            if e.parent_run.is_some() { bail!("a check run has no fix parent"); }
+            e.permissions = "read-only".into();
+            e.push_remote = None;
+            notes.push("## Check-only task\nInspect files without changing them. Shell commands and edits are refused. The host, not your final message, executes the declared verification and proof criteria in fresh sandboxes. Describe findings without claiming you ran a refused command.".into());
+        }
         "investigate" => {
             if e.proof_contract.is_some() || e.parent_run.is_some() {
                 bail!("an investigation has no proof contract or parent; it is checked against an independent reproduction");
@@ -377,6 +384,10 @@ fn effective_spec(h: &Host, spec: &RunSpec) -> Result<(RunSpec, Option<Value>, O
 }
 
 pub fn create_run(h: &Host, spec: &RunSpec) -> Result<String> {
+    create_run_with_step(h, spec, None)
+}
+
+pub(crate) fn create_run_with_step(h: &Host, spec: &RunSpec, goal_step: Option<&str>) -> Result<String> {
     let (eff, restrictions, kind_note) = effective_spec(h, spec)?;
     let s = &eff;
     if !PERMISSIONS.contains(&s.permissions.as_str()) {
@@ -475,6 +486,7 @@ pub fn create_run(h: &Host, spec: &RunSpec) -> Result<String> {
                 s.verify_runner.as_ref().map(|v| v.to_string()), s.engine, s.handoff_from,
                 s.kind, s.project, s.parent_run, s.proof_contract.as_ref().map(|v| v.to_string()), restrictions.as_ref().map(|v| v.to_string())],
     )?;
+    crate::goals::admit(&tx, &root, goal_step, &id)?;
     append_msg(&tx, &id, "user", Some(&first_message), None, None)?;
     if let Some(src) = &s.handoff_from {
         emit(&tx, &id, &root, "handoff", json!({ "from_thread": src, "context_sha256": sha256_hex(first_message.as_bytes()) }))?;
@@ -1236,6 +1248,7 @@ impl ToolCtx<'_> {
             append_msg(c, &self.run.id, "tool", Some(&content), None, Some(&row.call_id))?;
             self.emit(c, "tool_result", json!({
                 "call_id": row.call_id, "name": row.name, "is_error": is_error, "output": excerpt(&output, 2000),
+                "exit_code": result["data"]["exit_code"], "timed_out": result["data"]["timed_out"],
                 "result_sha256": sha, "orb_task_id": task.map(|t| t.id), "fence_token": task.and_then(|t| t.fence_token),
             }))?;
             let data = &result["data"];
@@ -2182,7 +2195,8 @@ fn verify(ctx: &Arc<Ctx>, run_id: &str) -> Result<()> {
         vec![
             json!({ "name": "tests pass inside the orb", "ok": in_orb_exit == Some(0), "detail": format!("exit {in_orb_exit:?}") }),
             json!({ "name": "tests pass in a fresh independent sandbox", "ok": ind_exit == 0, "detail": format!("exit {ind_exit}") }),
-            json!({ "name": "the change is non-empty", "ok": !paths.is_empty(), "detail": format!("{} files", paths.len()) }),
+            json!({ "name": if run.kind == "check" { "check-only workspace is unchanged" } else { "the change is non-empty" },
+                "ok": if run.kind == "check" { paths.is_empty() } else { !paths.is_empty() }, "detail": format!("{} files", paths.len()) }),
             json!({ "name": "protected files unchanged", "ok": protected_modified.is_empty(), "detail": protected_modified }),
         ]
     };
@@ -2537,6 +2551,7 @@ fn reconcile_once(ctx: &Arc<Ctx>) -> Result<()> {
     if let Err(e) = pilot::tick(ctx) {
         eprintln!("agentd: pilot: {e:#}");
     }
+    crate::goals::tick(&Host::open(&ctx.home)?)?;
     procs::reap_any();
     Ok(())
 }
@@ -2767,11 +2782,17 @@ pub fn resume(conn: &Connection, run_id: &str, resolve: Option<(&str, &str)>) ->
 
 /// Persistent sessions: continue a finished run's conversation with a new instruction.
 pub fn continue_run(conn: &Connection, run_id: &str, message: &str, extra_secs: i64) -> Result<()> {
+    if message.trim().is_empty() { bail!("a continuation needs an instruction"); }
     let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
     let run = load(&tx, run_id)?;
+    let managed: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM goals WHERE id=?1)", [&run.root_goal_id], |r| r.get(0))?;
+    if managed { bail!("goal-owned runs cannot be continued outside their immutable plan; authorize a new goal"); }
+    if run.engine != "orbd" { bail!("external engines remain disabled"); }
     if !matches!(run.state.as_str(), "Completed" | "Failed") {
         bail!("only Completed or Failed runs can be continued (run is {})", run.state);
     }
+    let other: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_runs WHERE orb=?1 AND id!=?2 AND state IN ('Running','Paused','AwaitingApproval','Verifying'))", params![run.orb, run_id], |r| r.get(0))?;
+    if other { bail!("another run owns this orb; stop that run or use a separate orb"); }
     if unresolved_model(&tx, run_id)? { bail!("unresolved model request; continue cannot authorize model spending"); }
     append_msg(&tx, run_id, "user", Some(message), None, None)?;
     tx.execute(
@@ -2860,6 +2881,15 @@ mod tests {
         std::fs::write(&receipt, "{}").unwrap();
         assert!(review_result(&c, "r", true, "tampered receipt").is_err());
         assert_eq!(c.query_row("SELECT count(*) FROM agent_events WHERE type='result_reviewed'", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        assert!(continue_run(&c, "r", " ", 900).is_err());
+        c.execute("INSERT INTO agent_runs (id,root_goal_id,orb,goal,model,state,permissions,base_commit,verify_command,max_turns,max_tool_calls,max_tokens,max_usd,max_verifications,deadline_at,tool_timeout_secs,created_at,updated_at) SELECT 'other',root_goal_id,orb,goal,model,'Paused',permissions,base_commit,verify_command,max_turns,max_tool_calls,max_tokens,max_usd,max_verifications,deadline_at,tool_timeout_secs,created_at,updated_at FROM agent_runs WHERE id='r'", []).unwrap();
+        assert!(continue_run(&c, "r", "another change", 900).is_err(), "a continuation must not share an occupied workspace");
+        assert_eq!(load(&c, "r").unwrap().state, "Completed");
+        c.execute("UPDATE agent_runs SET state='Cancelled' WHERE id='other'", []).unwrap();
+        continue_run(&c, "r", "another change", 900).unwrap();
+        assert_eq!(load(&c, "r").unwrap().state, "Running");
+        assert_eq!(history(&c, "r").unwrap().last().unwrap()["content"], "another change");
+        assert_eq!(load(&c, "r").unwrap().max_usd, 0.5);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

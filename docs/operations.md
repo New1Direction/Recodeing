@@ -15,12 +15,20 @@ foreground host shells; for ongoing work use systemd or your host's equivalent s
 | `orbd host agentd` | Advancing coding runs and journaling model/tool work | Configure provider/prices here, not only in a client shell |
 | `orbd host egress serve` | Granted outbound HTTPS | One gateway listener; no grant means no access |
 | `orbd host serve --bind 127.0.0.1:7600` | Authenticated service previews and wake-on-access | Keep loopback-only unless a separately secured proxy is configured |
+| `orbd host workbench [--control]` | Local chat, run controls and evidence; read-only without the flag | Loopback-only, separate rotating token; agentd still required; [access and client API](workbench.md) |
 | `orbd host runnerd` | Optional remote job protocol | Private-address transport only; see runner trust limits |
 
 Use the service manager to stop the exact daemon you started. Do not use broad process-name
 kills, bulk Docker label deletion, firewall flushes, or a second daemon pointed at a different
 home as a recovery technique. The processes exiting when `host.db` disappears is a safety
 measure, **not** a shutdown API; do not delete state to stop them.
+
+Lock-status checks inspect Linux `/proc/locks` by device and inode; they never
+acquire the control lock. This lets status polling overlap supervisor startup
+without impersonating another owner. `/proc/locks` must be visible to the control
+host. Status is only a snapshot: starting a supervisor still requires its actual
+exclusive `flock`, and a genuine second supervisor is refused. Never delete a
+lock file to bypass that guard.
 
 ## Orb lifecycle
 

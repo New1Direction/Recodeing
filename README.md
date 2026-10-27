@@ -12,6 +12,10 @@ records. When the outcome is uncertain, it pauses instead of blindly repeating w
 [Get started](docs/getting-started.md) · [Documentation](docs/README.md) ·
 [Coding workflow](docs/coding-workflow.md) · [Security limits](docs/security-limitations.md)
 
+The next release is a [Linux developer-preview candidate](docs/developer-preview.md).
+Its release gates, upgrade steps and unsupported features are listed there;
+the tag is not published until those gates pass.
+
 > **Developer preview.** ImOrb is a CLI-first, single-host Linux/Docker system, not a hosted
 > service or production-ready multi-tenant platform. Start on a disposable development host
 > with trusted repositories. Containers are not VMs. The external Claude Code engine is
@@ -28,6 +32,7 @@ happened**, **what happens after an interruption**, and **what evidence supports
 | A prepared place to work | A Docker workspace per orb, setup hooks and reusable snapshots | Start from a recorded environment; runtime changes stay in that orb |
 | Work that survives a process crash | SQLite journals, fenced tasks and recorded outcomes | Reconnect to completed work; stop for a decision when replay would be unsafe |
 | A bounded coding contractor | Host-held API keys, time/turn/tool/spend limits and approval gates | The model does not own credentials or authorize its own external effects |
+| A plan that survives interrupted sessions | [Persistent goals](docs/goals.md), fixed child allocations and verified dependency results | Coordinate isolated agents without granting recursive delegation or replaying uncertain work |
 | More than “tests passed” in chat | In-orb checks plus a fresh-sandbox rerun, proof criteria and receipts | Inspect commands, outputs, hashes and the exact diff |
 | A fix tied to a real failure | Read-only investigation followed by a linked fix and negative control | A fix must pass its reproduction with the change and fail without it |
 | Project-specific working methods | On-demand playbooks and project/user Agent Skills | Load the relevant procedure, not a giant universal system prompt |
@@ -105,6 +110,21 @@ Project skills use `.agents/skills/<name>/SKILL.md`; user skills are supported t
 verify skill maps features to runnable journeys and declares checks for the independent
 verifier. See [skills, feature maps and review](docs/contractor-skills.md).
 
+## Work with your agent in one place
+
+Run `orbd host workbench --control` on your initialized host to **chat with your coding
+agent**. Start tasks in existing orbs, send follow-ups, pause/resume or stop a run, and
+review approval requests. Keep `orbd host agentd` running separately. Starting or continuing
+paid work needs explicit confirmation; follow-ups never raise a run's budget.
+
+Chat shows recent tool status and expandable recorded output alongside the conversation;
+Activity keeps the raw journal. Verification diffs, proof and receipts are available from
+the Run menu. Replies appear after each model turn, not token by token. Recorded costs
+and uncertain-call reservations stay separate. Without `--control`, the workbench is
+read-only. There is no push or deployment
+button. Rust and a dependency-free JavaScript client can read the same journal.
+See [workbench setup, API and limits](docs/workbench.md).
+
 ## What is proven—and what is not
 
 - **Deterministic coverage:** crash recovery, isolation, approvals, verification and contractor
@@ -115,7 +135,9 @@ verifier. See [skills, feature maps and review](docs/contractor-skills.md).
   autonomous reliability. [Evidence and accounting](docs/independence.md).
 - **Still limited:** Pilot's natural-language workflow, live cross-model review quality and
   real Mac runner operation are not established by those results. External Claude Code is
-  unavailable. No Kubernetes, multi-host scheduler, built-in dashboard or automatic deployment.
+  unavailable. The local workbench has chat and run controls, but no shared browser terminal,
+  attachments, token streaming, native desktop package, preview annotations, hosted/mobile
+  interface, Kubernetes, multi-host scheduler or automatic deployment.
 - **Security is scoped:** default-deny managed-orb networking and authenticated HTTPS grants
   are implemented. Host root/Docker remain trusted; secrets are plaintext in private host
   files; portals need loopback or an independently configured TLS proxy.

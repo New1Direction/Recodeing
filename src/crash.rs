@@ -32,6 +32,10 @@ pub const POINTS: &[&str] = &[
     "effect.after_execute",
     "engine.model.before_upstream",
     "engine.model.after_upstream",
+    "workbench.after_command",
+    "goal.after_admission",
+    "goal.before_completion",
+    "goal.after_completion",
 ];
 
 pub fn point(name: &str) {
