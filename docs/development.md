@@ -11,9 +11,11 @@ before changing code. Its safety rules reflect real incidents.
 | `src/main.rs` | CLI parsing and dispatch |
 | `src/host.rs`, `src/isolation.rs`, `src/egress.rs`, `src/portal.rs` | Managed orbs, snapshots, network boundary, outbound proxy and previews |
 | `src/coder.rs`, `src/proof.rs`, `src/projects.rs`, `src/skills.rs` | Agent authority/journal, proof, project registry and skill discovery |
+| `src/goals.rs` | Immutable bounded plans, transactional child admission and evidence-gated progress |
 | `src/supervisor.rs`, `src/tasks.rs`, `src/spool.rs` | Per-orb lifecycle, fenced execution and receipt/artifact recovery |
 | `src/hooks.rs`, `src/services.rs`, `src/snapshot.rs` | Project hooks, declared services and environment cache contract |
 | `src/threads.rs`, `src/learning.rs` | Searchable evidence and reviewed improvement proposals |
+| `src/inspection.rs`, `src/workbench.rs`, `src/workbench/` | Read-only inspection API and opt-in browser chat/control, backed by the contractor |
 | `agent/` | First-party Bun reasoning loop and attributed bundled procedures |
 | `worker/` | Fenced worker, bounded project tools, skill reader and mutation auditor |
 | `runner/`, `src/runners.rs` | Signed delegation protocol and machine runner |
@@ -29,8 +31,9 @@ With Rust, C build tooling and Bun installed:
 scripts/check.sh
 ```
 
-This builds test binaries, runs Rust unit tests and both TypeScript suites. It does not run
-the Docker end-to-end suite. Use `cargo build --locked` when checking lockfile reproducibility.
+This builds test binaries, runs Rust unit tests, the Docker-free workbench/goal CLI/API journeys
+and both TypeScript suites. It does not run the Docker end-to-end suite. Use
+`cargo build --locked` when checking lockfile reproducibility.
 
 For focused work, use the existing test name/file rather than creating another harness.
 For example, the contractor contract probes can run without a provider:

@@ -315,6 +315,14 @@ enum HostOp {
         #[arg(long, default_value = "127.0.0.1:7600")]
         bind: String,
     },
+    /// Local workbench: chat, run controls, diffs and proof. Read-only by default.
+    Workbench {
+        #[arg(long, default_value = "127.0.0.1:7800")]
+        bind: String,
+        /// Allow authenticated operator commands, including explicitly budgeted paid runs.
+        #[arg(long)]
+        control: bool,
+    },
     Snapshots {
         #[command(subcommand)]
         op: SnapOp,
@@ -335,6 +343,11 @@ enum HostOp {
     Agent {
         #[command(subcommand)]
         op: AgentOp,
+    },
+    /// Durable goals: bounded plans executed by the existing agent supervisor.
+    Goal {
+        #[command(subcommand)]
+        op: GoalOp,
     },
     /// Host-only model-provider credentials (used by the gateway, never sent to orbs).
     Credential {
@@ -410,6 +423,21 @@ enum RunnerOp {
 }
 
 #[derive(Subcommand)]
+enum GoalOp {
+    /// Store an immutable plan without starting work. Identical IDs replay.
+    Create { #[arg(long)] id: String, #[arg(long)] file: PathBuf },
+    /// Authorize the plan's fixed allocations (also resumes scheduling).
+    Start { id: String, #[arg(long)] confirm_spend: bool },
+    /// Stop admitting new steps; the currently admitted run keeps its budget.
+    Pause { id: String },
+    /// Stop scheduling and request cancellation of the admitted run.
+    Cancel { id: String },
+    /// JSON progress, usage, dependency mail and hash-checked evidence.
+    Show { id: String },
+    List,
+}
+
+#[derive(Subcommand)]
 enum AgentOp {
     /// Start a coding task in an orb (natural-language goal).
     Start {
@@ -469,7 +497,7 @@ enum AgentOp {
         /// Start from another run/thread's engine-neutral context.
         #[arg(long)]
         handoff_from: Option<String>,
-        /// change | investigate (read, run, report; never edits) | fix (needs --parent).
+        /// change | check (read-only, host checks) | investigate | fix (needs --parent).
         #[arg(long, default_value = "change")]
         kind: String,
         /// Registered project whose rules apply (orbd host project add).
@@ -776,6 +804,10 @@ fn parse_kv(s: &str) -> Result<(String, String), String> {
 }
 
 fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
+    // Inspection must not create a home or migrate/repair the host database.
+    if let HostOp::Workbench { ref bind, control } = op {
+        return orbd::workbench::serve(&home, bind, control);
+    }
     let h = Host::open(&home)?;
     match op {
         HostOp::Init => {
@@ -817,6 +849,7 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
         HostOp::Suspend { name } => { h.suspend(&name)?; println!("{name} suspended"); }
         HostOp::Wake { name } => { h.wake(&name)?; println!("{name} running"); }
         HostOp::Destroy { name } => { h.destroy(&name)?; println!("{name} destroyed"); }
+        HostOp::Workbench { .. } => unreachable!(),
         HostOp::Exec { name, cmd } => {
             let r = h.must(&name)?;
             orbd::host::ensure_orb_isolation(&r)?;
@@ -874,6 +907,20 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
         HostOp::Runnerd { bind } => orbd::runners::runnerd(&home, &bind)?,
         HostOp::Runner { op } => runner_cmd(&h, op)?,
         HostOp::Agent { op } => agent_cmd(&h, op)?,
+        HostOp::Goal { op } => match op {
+            GoalOp::Create { id, file } => {
+                orbd::goals::create(&h, &id, &std::fs::read_to_string(file)?)?;
+                println!("{id}");
+            }
+            GoalOp::Start { id, confirm_spend } => {
+                if !confirm_spend { bail!("starting a goal can spend its declared budget; pass --confirm-spend"); }
+                orbd::goals::control(&h.conn, &id, "start")?;
+            }
+            GoalOp::Pause { id } => orbd::goals::control(&h.conn, &id, "pause")?,
+            GoalOp::Cancel { id } => orbd::goals::control(&h.conn, &id, "cancel")?,
+            GoalOp::Show { id } => println!("{}", serde_json::to_string_pretty(&orbd::goals::show(&h, &id)?)?),
+            GoalOp::List => println!("{}", serde_json::to_string_pretty(&orbd::goals::list(&h.conn)?)?),
+        },
         HostOp::Credential { op } => match op {
             SecretOp::Set { name } => {
                 let mut v = String::new();

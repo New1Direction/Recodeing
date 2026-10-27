@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Chat with your ImOrb coding agent and inspect its changes and test results.">
+  <title>ImOrb · Workbench</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="sidebar-tools">
+      <button id="toggle-runs" class="icon-button" aria-label="Toggle runs sidebar" aria-controls="run-sidebar" aria-expanded="true" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M8 4v12"/></svg></button>
+      <a class="brand" href="/" aria-label="ImOrb workbench">ImOrb</a>
+      <button id="find-runs" class="icon-button" aria-label="Find a run" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5"/><path d="m12 12 4 4"/></svg></button>
+    </div>
+    <div class="thread-tools">
+      <span id="thread-title">Workbench</span>
+      <div class="top-actions">
+        <p id="connection" class="connection" role="status">Connect to your host to read its coding runs.</p>
+        <span class="readonly">Read-only</span>
+        <details id="run-menu" class="run-menu" hidden>
+          <summary>Run <span aria-hidden="true">⌄</span></summary>
+          <div class="run-menu-panel">
+            <nav class="tabs" role="tablist" aria-label="Run views" aria-orientation="vertical">
+              <button id="tab-chat" role="tab" aria-selected="true" aria-controls="panel" tabindex="0" data-tab="chat">Chat</button>
+              <button id="tab-activity" role="tab" aria-selected="false" aria-controls="panel" tabindex="-1" data-tab="activity">Activity</button>
+              <button id="tab-changes" role="tab" aria-selected="false" aria-controls="panel" tabindex="-1" data-tab="changes">Changes</button>
+              <button id="tab-proof" role="tab" aria-selected="false" aria-controls="panel" tabindex="-1" data-tab="proof">Proof & receipt</button>
+            </nav>
+            <div id="run-controls" hidden></div>
+          </div>
+        </details>
+        <button id="disconnect" hidden>Disconnect</button>
+      </div>
+    </div>
+  </header>
+  <section id="login" class="login" aria-labelledby="login-title">
+    <h1 id="login-title">Open your coding runs</h1>
+    <p>Chat with your coding agent, inspect changes, and check its work. Sending instructions requires a host started with <code>--control</code>; otherwise this page stays read-only.</p>
+    <form id="connect-form">
+      <label for="token">Local access token</label>
+      <input id="token" type="password" required autocomplete="off" spellcheck="false" placeholder="Paste the token from your host">
+      <p class="hint">Read the private <code>workbench.token</code> file in your ORBD_HOME. Never put it in a URL or share it.</p>
+      <button class="primary" type="submit">Connect</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </section>
+  <div id="workspace" class="workspace" hidden>
+    <aside id="run-sidebar" class="sidebar" aria-label="Coding runs">
+      <div class="sidebar-heading"><h2>Runs</h2><span id="run-count" class="count">0</span></div>
+      <button id="new-run" hidden>+ New task</button>
+      <label class="sr-only" for="filter">Filter runs</label>
+      <input id="filter" type="search" placeholder="Filter by goal, orb or status…">
+      <div id="runs" class="runs"></div>
+      <p class="sidebar-note">Showing the latest 200 runs.<br>Refreshes automatically from your host.</p>
+    </aside>
+    <main id="detail" class="detail" aria-label="Run inspection">
+      <div class="reading-area">
+        <div class="thread">
+          <section id="new-task" hidden aria-labelledby="new-task-title">
+            <h1 id="new-task-title">What do you want to work on?</h1>
+            <p class="hint">Choose an existing orb. Its project rules still apply. Provider keys stay on the host.</p>
+            <form id="start-form">
+              <label for="new-orb">Orb</label><select id="new-orb" required></select>
+              <label for="new-model">Model</label><input id="new-model" list="models" required placeholder="Provider/model ID"><datalist id="models"></datalist>
+              <label for="new-goal">Task</label><textarea id="new-goal" rows="4" maxlength="24000" required placeholder="Describe the change and how to check it"></textarea>
+              <label for="new-verify">Verification command</label><input id="new-verify" placeholder="Project default, or e.g. bun test">
+              <label for="new-protect">Protected paths (comma-separated)</label><input id="new-protect" placeholder="Existing tests or files the agent must not change">
+              <label for="new-budget">Maximum spend (USD)</label><input id="new-budget" type="number" min="0.01" step="0.01" value="0.50" required>
+              <p class="hint">15 turns · 30 tool calls · 15 minutes · restricted network · no push remote. Run <code>orbd host agentd</code> separately; this page does not start it.</p>
+              <label class="check-label"><input id="start-spend" type="checkbox" required> I authorize API spending up to this budget.</label>
+              <button id="start-run" class="primary command-button" type="submit">Start task</button>
+            </form>
+          </section>
+          <div id="summary"></div>
+          <div id="review" hidden>
+            <section id="panel" class="panel" role="tabpanel" aria-label="Chat" tabindex="0"></section>
+          </div>
+        </div>
+      </div>
+      <div id="run-tabs" class="thread-footer" hidden>
+        <form id="composer" hidden>
+          <label class="sr-only" for="instruction">Message your coding agent</label>
+          <textarea id="instruction" rows="1" maxlength="24000" placeholder="Message your agent…" aria-describedby="composer-help"></textarea>
+          <label id="continue-spend-label" class="check-label" hidden><input id="continue-spend" type="checkbox"> Continue using the remaining run budget (no budget increase).</label>
+          <button id="send-message" class="command-button" type="submit"><span id="send-label">Send</span></button>
+        </form>
+        <p id="composer-help" class="sr-only" hidden>Ctrl/⌘ + Enter to send · Shift + Enter for a new line</p>
+        <p id="read-only-note" class="hint">Read-only. Restart the workbench with --control to send instructions.</p>
+        <p id="command-status" role="status" aria-live="polite"></p><button id="check-delivery" hidden>Check delivery</button>
+      </div>
+    </main>
+  </div>
+  <footer>ImOrb workbench <span>Private access to this host</span></footer>
+</body>
+</html>

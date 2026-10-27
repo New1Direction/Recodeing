@@ -9,6 +9,48 @@
 > and the [documentation index](README.md). Historical spending ceilings are not new
 > dispatch authorization. Independent exact-head CI remains a separate release gate.
 
+## Current direction: persistent autonomous work
+
+The latest mission is not an Amp clone. The [audit and dependency order](autonomous-work.md)
+supersede the interface-first ordering below. The first [persistent-goal slice](goals.md)
+adds durable operator-approved plans above the existing contractor: isolated agents,
+fixed allocations, dependency evidence and crash recovery. Qualification is single-host
+and scripted-provider only. Next: a second physical computer, then isolated engines,
+scheduling and goal UI, each behind executable acceptance and failure gates.
+
+## Earlier replacement-work priorities
+
+The goal is a coding environment people can rely on, not visual parity or an
+unmeasured claim to be better than Amp. Keep the existing contractor, journal and
+isolation boundary. Each addition must simplify the product, improve a measurement,
+or enable a missing workflow.
+
+1. **Reliable delivery:** repeated rejected uploads receive their HTTP error;
+   duplicate/lost-response commands do not repeat work; the full disposable-host
+   suite passes. Preserve failed runs. Live-provider recovery remains a separate
+   gate requiring an explicitly authorized provider/budget and retained usage.
+2. **Useful chat feedback:** show real tool status and recorded output in chat,
+   including failed/uncertain outcomes. Preserve expanded rows, keyboard focus,
+   drafts and reconnect behavior. Do not animate saved replies and call it streaming.
+3. **True streaming:** expose provider deltas with explicit partial/uncommitted
+   status, bounded buffering and safe reconnect semantics. An interrupted stream
+   must not complete a turn, invent usage, or automatically repeat inference.
+4. **Shared terminal:** connect to the same isolated project workspace with explicit
+   authority and lifecycle handling. Prove read-only users cannot send input and
+   reconnect never repeats a command. A host shell is not an acceptable shortcut.
+5. **Review in context:** readable file-level diffs, proof beside the change, and
+   preview annotations tied to the correct run/revision. Keep acceptance separate
+   from applying changes, pushing or deployment.
+6. **Compare actual work:** run the same authorized task set, repository revisions,
+   checks and budgets; report human acceptance, first-attempt success, total cost
+   including failures, elapsed time and interventions. Until then, comparative
+   coding quality and performance remain unknown.
+
+These are acceptance gates, not a claim that all six are delivered. External
+engines stay disabled until their OS isolation boundary has independent evidence.
+
+## Historical record
+
 Status as of 2026-10-15. The published cutover baseline is GitHub `main` at
 [2aa2241](https://github.com/New1Direction/ImOrb/commit/2aa2241398f607703e9aa9312633db78f0d88ce4).
 The Amp-hosted `origin` is unchanged. "Unverified" means no real external-service or hardware

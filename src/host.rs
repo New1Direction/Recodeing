@@ -42,6 +42,8 @@ pub const HOST_MIGRATIONS: &[(&str, &str)] = &[
     ("0011_steering", include_str!("../migrations/host/0011_steering.sql")),
     ("0012_model_retry", include_str!("../migrations/host/0012_model_retry.sql")),
     ("0013_isolation", include_str!("../migrations/host/0013_isolation.sql")),
+    ("0014_workbench_commands", include_str!("../migrations/host/0014_workbench_commands.sql")),
+    ("0015_goals", include_str!("../migrations/host/0015_goals.sql")),
 ];
 pub const NETWORK: &str = crate::isolation::NETWORK;
 /// Model-provider credentials: host-only, used by the gateway, never sent to orbs.

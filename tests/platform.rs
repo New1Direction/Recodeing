@@ -642,3 +642,339 @@ impl Drop for DestinationFixture {
         let _ = orbd::docker::docker(&["network", "rm", &self.network]);
     }
 }
+
+// These inspection journeys deliberately need neither Docker nor inference.
+fn inspection_host() -> orbd::host::Host {
+    let home = std::env::temp_dir().join(format!("orbd-workbench-{}", rnd()));
+    let h = orbd::host::Host::open(&home).unwrap();
+    for (id, at, state) in [("run-a", 10, "Paused"), ("run-b", 20, "Completed")] {
+        h.conn.execute("INSERT INTO agent_runs (id, root_goal_id, orb, goal, model, state, permissions, base_commit, verify_command, max_turns, max_tool_calls, max_tokens, max_usd, max_verifications, deadline_at, tool_timeout_secs, created_at, updated_at, cost_usd, lost_cost_upper_usd) VALUES (?1, 'goal', 'fixture', 'Fix clamp bounds', 'fixture/writer', ?2, 'standard', 'base', 'bun test', 15,30,10000,0.5,3,9999999999999,30,?3,?3,0.0187,0.0312)", rusqlite::params![id, state, at]).unwrap();
+    }
+    h
+}
+
+#[test]
+fn workbench_reconnects_without_effects_and_rejects_untrusted_clients() {
+    let h = inspection_host();
+    let missing = h.home.join("absent");
+    assert!(orbd::inspection::Inspector::open(&missing).is_err());
+    assert!(!missing.exists(), "inspection cannot initialize a host");
+    let nonlocal = Command::new(env!("CARGO_BIN_EXE_orbd")).args(["host", "workbench", "--bind", "0.0.0.0:0"]).env("ORBD_HOME", &missing).output().unwrap();
+    assert!(!nonlocal.status.success());
+    assert!(!missing.exists());
+    h.set_credential("OPENROUTER_API_KEY", Some("inspection-host-only-secret")).unwrap();
+    for (id, value) in [("run-a", 11), ("run-b", 99), ("run-a", 22), ("run-a", 33)] {
+        orbd::coder::emit(&h.conn, id, "goal", "fixture", serde_json::json!({ "value": value })).unwrap();
+    }
+    h.conn.execute("INSERT INTO model_calls (run_id, turn, attempt, state, request, request_sha256, reserved_usd, started_at) VALUES ('run-a', -1, 1, 'Lost', '{}', 'request-hash', 0.0312, 0)", []).unwrap();
+    let reader = orbd::inspection::Inspector::open(&h.home).unwrap();
+    assert_eq!(reader.runs(1).unwrap()[0]["id"], "run-b");
+    assert!(reader.runs(0).is_err());
+    assert!(reader.events("run-a", -1, 1).is_err());
+    assert!(reader.events("run-a", 0, 201).is_err());
+    assert!(reader.events("missing", 0, 1).is_err());
+    let page = reader.events("run-a", 0, 2).unwrap();
+    assert_eq!(page.events.iter().map(|e| e.data["value"].as_i64().unwrap()).collect::<Vec<_>>(), vec![11, 22]);
+    assert!(page.has_more);
+    assert_eq!(page.next_cursor, 2);
+    let run = reader.run("run-a").unwrap();
+    assert_eq!(run["unresolved_model_calls"][0]["turn"], -1);
+    assert_eq!(run["cost_usd"], 0.0187);
+    assert_eq!(run["lost_cost_upper_usd"], 0.0312);
+    // A live successor is not another unresolved lost attempt, and a completed
+    // replacement does not erase the original conservative reservation.
+    h.conn.execute("INSERT INTO model_calls (run_id, turn, attempt, state, request, request_sha256, reserved_usd, started_at) VALUES ('run-a', -1, 2, 'Completed', '{}', 'request-hash', 0.04, 0)", []).unwrap();
+    assert_eq!(reader.run("run-a").unwrap()["unresolved_model_calls"], serde_json::json!([]));
+    assert_eq!(reader.run("run-a").unwrap()["lost_cost_upper_usd"], 0.0312);
+    drop(reader);
+
+    let start = || {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_orbd")).args(["host", "workbench", "--bind", "127.0.0.1:0"])
+            .env("ORBD_HOME", &h.home).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(child.stderr.as_mut().unwrap()).read_line(&mut line).unwrap();
+        let port: u16 = line.trim().rsplit(':').next().unwrap().parse().unwrap();
+        (common::Sup { child, log: h.home.join("unused.log") }, port, std::fs::read_to_string(h.home.join("workbench.token")).unwrap())
+    };
+    let request = |port: u16, method: &str, target: &str, headers: &str| {
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(s, "{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{headers}\r\n").unwrap();
+        let mut response = String::new(); s.read_to_string(&mut response).unwrap();
+        let (head, body) = response.split_once("\r\n\r\n").unwrap();
+        (head.split(' ').nth(1).unwrap().parse::<u16>().unwrap(), head.to_string(), body.to_string())
+    };
+    let (mut server, port, token) = start();
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(h.home.join("workbench.token")).unwrap().permissions().mode() & 0o777, 0o600);
+    let auth = format!("Authorization: Bearer {token}\r\n");
+    let (_, headers, html) = request(port, "GET", "/", "");
+    assert!(html.contains("ImOrb · Workbench"));
+    assert!(headers.contains("Cache-Control: no-store"));
+    assert!(headers.contains("frame-ancestors 'none'"));
+    assert_eq!(request(port, "GET", "/api/v1/runs", "").0, 401);
+    assert_eq!(request(port, "GET", "/api/v1/runs?token=anything", "").0, 401, "query strings never authenticate");
+    assert_eq!(request(port, "GET", "/api/v1/runs", &format!("{auth}Origin: https://evil.example\r\n")).0, 403);
+    assert_eq!(request(port, "GET", "/api/v1/runs", &format!("{auth}Sec-Fetch-Site: cross-site\r\n")).0, 403);
+    assert_eq!(request(port, "GET", "/api/v1/runs", &format!("{auth}Host: evil.example\r\n")).0, 400, "duplicate Host refused");
+    assert_eq!(request(port, "POST", "/api/v1/runs/run-a/resume", &auth).0, 405);
+    assert_eq!(request(port, "GET", "/api/v1/runs/run-a/events?after=-1", &auth).0, 400);
+    assert_eq!(request(port, "GET", "/api/v1/runs/run-a/events?limit=201", &auth).0, 400);
+    assert_eq!(request(port, "GET", "/api/v1/runs/run-a/events?after=0&after=1", &auth).0, 400);
+    assert_eq!(request(port, "GET", "/api/v1/runs/%2e%2e/evidence", &auth).0, 400);
+    assert_eq!(request(port, "GET", "/api/v1/runs/missing", &auth).0, 404);
+    let (_, _, body) = request(port, "GET", "/api/v1/runs", &auth);
+    let list: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(list["runs"][0]["id"], "run-b");
+    assert!(!body.contains("inspection-host-only-secret"));
+    assert!(!body.contains("portal_token"));
+    let (_, _, body) = request(port, "GET", "/api/v1/runs/run-a/events?after=2&limit=1", &auth);
+    let page: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(page["events"][0]["data"]["value"], 33);
+    assert_eq!(page["next_cursor"], 3);
+    assert_eq!(page["has_more"], false, "exact full final page is not more history");
+    server.sigkill();
+    orbd::coder::emit(&h.conn, "run-a", "goal", "after_restart", serde_json::json!({ "value": 44 })).unwrap();
+    let (mut restarted, port, new_token) = start();
+    assert_ne!(token, new_token);
+    assert_eq!(request(port, "GET", "/api/v1/runs", &auth).0, 401);
+    let auth = format!("Authorization: Bearer {new_token}\r\n");
+    let (_, _, body) = request(port, "GET", "/api/v1/runs/run-a/events?after=3&limit=2", &auth);
+    let page: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(page["events"].as_array().unwrap().len(), 1);
+    assert_eq!(page["events"][0]["data"]["value"], 44);
+    assert_eq!(page["next_cursor"], 4);
+    let (_, _, body) = request(port, "GET", "/api/v1/runs/run-a/events?after=4", &auth);
+    let page: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(page["events"], serde_json::json!([]));
+    assert_eq!(page["next_cursor"], 4);
+    let js = Command::new("bun").args(["-e", r#"
+        const { ImOrbClient } = await import(process.env.CLIENT_PATH);
+        const client = new ImOrbClient(process.env.WORKBENCH_URL, process.env.WORKBENCH_TOKEN);
+        const page = await client.events('run-a', { after: 3, limit: 1 });
+        if (page.next_cursor !== 4 || page.events[0].data.value !== 44 || page.has_more) throw Error('cursor contract');
+        if ((await client.run('run-a')).state !== 'Paused') throw Error('state contract');
+        if ((await client.evidence('run-b')).receipt.available !== false) throw Error('missing evidence');
+        const invalid = new ImOrbClient(process.env.WORKBENCH_URL, 'invalid');
+        try { await invalid.runs(); throw Error('accepted bad token'); }
+        catch (error) { if (error.status !== 401) throw error; }
+        console.log('JavaScript inspection client: real HTTP contracts passed');
+    "#]).env("CLIENT_PATH", Path::new(env!("CARGO_MANIFEST_DIR")).join("src/workbench/client.js"))
+        .env("WORKBENCH_URL", format!("http://127.0.0.1:{port}"))
+        .env("WORKBENCH_TOKEN", &new_token).output().unwrap();
+    assert!(js.status.success(), "{}", String::from_utf8_lossy(&js.stderr));
+    let state: String = h.conn.query_row("SELECT state FROM agent_runs WHERE id = 'run-a'", [], |r| r.get(0)).unwrap();
+    assert_eq!(state, "Paused");
+    let count: i64 = h.conn.query_row("SELECT count(*) FROM model_calls", [], |r| r.get(0)).unwrap();
+    assert_eq!(count, 2, "inspection never adds a provider call");
+    restarted.sigkill();
+    std::fs::remove_dir_all(&h.home).unwrap();
+    matrix("workbench | reconnect from exclusive per-run cursor after server restart; auth rotates; mutation/origin/traversal refused; no model dispatch or state change");
+}
+
+#[test]
+fn workbench_evidence_requires_host_digests_and_contained_files() {
+    let h = inspection_host();
+    let reader = orbd::inspection::Inspector::open(&h.home).unwrap();
+    assert_eq!(reader.evidence("run-b").unwrap()["receipt"]["available"], false, "Completed without an artifact is not evidence");
+    let root = orbd::coder::run_dir(&h.home, "run-b");
+    let proof = root.join("proof-1");
+    std::fs::create_dir_all(&proof).unwrap();
+    let diff = root.join("final.diff");
+    std::fs::write(&diff, "-wrong\n+right\n").unwrap();
+    std::fs::write(root.join("receipt.json"), "{\"state\":\"Completed\"}").unwrap();
+    h.conn.execute("UPDATE agent_runs SET diff_path = ?1, diff_sha256 = ?2, receipt_path = ?3, receipt_sha256 = ?4 WHERE id = 'run-b'", rusqlite::params![diff.to_str(), orbd::util::sha256_file(&diff).unwrap(), root.join("receipt.json").to_str(), orbd::util::sha256_file(&root.join("receipt.json")).unwrap()]).unwrap();
+    std::fs::write(proof.join("check.log"), "1 pass; 0 fail").unwrap();
+    let manifest = serde_json::json!({ "files": [{ "path": "check.log", "sha256": orbd::util::sha256_file(&proof.join("check.log")).unwrap() }] }).to_string();
+    std::fs::write(proof.join("manifest.json"), &manifest).unwrap();
+    h.conn.execute("INSERT INTO proof_bundles VALUES ('run-b', 1, ?1, ?2, 1, 0)", rusqlite::params![proof.to_str(), orbd::util::sha256_hex(manifest.as_bytes())]).unwrap();
+    let evidence = reader.evidence("run-b").unwrap();
+    assert_eq!(evidence["diff"]["text"], "-wrong\n+right\n");
+    assert_eq!(evidence["receipt"]["integrity_ok"], true);
+    assert_eq!(evidence["proof"]["integrity_ok"], true);
+    std::fs::write(proof.join("check.log"), "forged success").unwrap();
+    assert_eq!(reader.evidence("run-b").unwrap()["proof"]["integrity_ok"], false);
+    // Rewriting BOTH a log and its manifest cannot replace the host's anchor.
+    std::fs::write(proof.join("manifest.json"), serde_json::json!({ "files": [{ "path": "check.log", "sha256": orbd::util::sha256_file(&proof.join("check.log")).unwrap() }] }).to_string()).unwrap();
+    assert_eq!(reader.evidence("run-b").unwrap()["proof"]["integrity_ok"], false);
+    std::fs::write(&diff, "forged diff").unwrap();
+    let bad = reader.evidence("run-b").unwrap();
+    assert_eq!(bad["diff"]["integrity_ok"], false);
+    assert!(bad["diff"]["text"].is_null(), "never render untrusted evidence as verified");
+    // Even a host-recorded matching hash cannot turn the reader into a file API.
+    let outside = h.home.join("private.txt");
+    std::fs::write(&outside, "not-for-browser").unwrap();
+    std::fs::remove_file(&diff).unwrap();
+    std::os::unix::fs::symlink(&outside, &diff).unwrap();
+    h.conn.execute("UPDATE agent_runs SET diff_sha256 = ?1 WHERE id = 'run-b'", [orbd::util::sha256_file(&outside).unwrap()]).unwrap();
+    let bad = reader.evidence("run-b").unwrap();
+    assert_eq!(bad["diff"]["integrity_ok"], false);
+    assert!(!bad.to_string().contains("not-for-browser"));
+    std::fs::remove_file(root.join("receipt.json")).unwrap();
+    assert_eq!(reader.evidence("run-b").unwrap()["receipt"]["integrity_ok"], false);
+    // Manifest paths cannot escape the bundle, even with a matching host anchor.
+    let escaped = serde_json::json!({ "files": [{ "path": "../../private.txt", "sha256": orbd::util::sha256_file(&outside).unwrap() }] }).to_string();
+    std::fs::write(proof.join("manifest.json"), &escaped).unwrap();
+    h.conn.execute("UPDATE proof_bundles SET manifest_sha256 = ?1 WHERE run_id = 'run-b'", [orbd::util::sha256_hex(escaped.as_bytes())]).unwrap();
+    assert_eq!(reader.evidence("run-b").unwrap()["proof"]["integrity_ok"], false);
+    std::fs::remove_dir_all(&h.home).unwrap();
+    matrix("workbench evidence | missing receipt not inferred; diff/receipt/manifest anchored to host digest; forged bundle and escaping symlink rejected");
+}
+
+#[test]
+fn workbench_chat_commands_are_scoped_durable_and_not_replayed() {
+    let h = inspection_host();
+    for (seq, role, content) in [(1,"user","goal plus generated instructions"), (2,"assistant","Checked Ω and <script>literal text</script>")] {
+        h.conn.execute("INSERT INTO agent_messages (run_id,seq,role,content,created_at) VALUES ('run-a',?1,?2,?3,0)", rusqlite::params![seq,role,content]).unwrap();
+    }
+    h.conn.execute("INSERT INTO agent_approvals (id,run_id,call_id,kind,summary,payload,payload_sha256,state,created_at) VALUES ('approval-a','run-a','call-a','effect','fixture effect','{}','payload-hash','Pending',0)", []).unwrap();
+    let start = |crash: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_orbd"));
+        cmd.args(["host","workbench","--control","--bind","127.0.0.1:0"]).env("ORBD_HOME", &h.home).stdout(Stdio::null()).stderr(Stdio::piped());
+        if crash { cmd.env("ORBD_CRASH_AT","workbench.after_command"); }
+        let mut child = cmd.spawn().unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(child.stderr.as_mut().unwrap()).read_line(&mut line).unwrap();
+        let port: u16 = line.trim().rsplit(':').next().unwrap().parse().unwrap();
+        (common::Sup { child, log:h.home.join("unused.log") }, port)
+    };
+    let check = |port: u16, code: &str| {
+        let output = Command::new("bun").args(["-e", code]).env("CLIENT_PATH", Path::new(env!("CARGO_MANIFEST_DIR")).join("src/workbench/client.js"))
+            .env("BASE", format!("http://127.0.0.1:{port}")).env("TOKEN",std::fs::read_to_string(h.home.join("workbench.token")).unwrap()).output().unwrap();
+        assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    };
+    let (mut server, port) = start(false);
+    // A rejected upload must deliver its HTTP response, not reset the connection
+    // because the server closed while the request body was still in flight.
+    for i in 0..10 {
+        let token = std::fs::read_to_string(h.home.join("workbench.token")).unwrap();
+        let mut socket = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        // A sender that stalls after one byte must receive the rejection too.
+        let body = if i % 2 == 0 { "x".repeat(66000) } else { "x".to_string() };
+        let request = format!("POST /api/v1/commands HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: 66000\r\n\r\n{body}");
+        socket.write_all(request.as_bytes()).unwrap();
+        let mut response = String::new();
+        socket.read_to_string(&mut response).expect("oversized upload must receive HTTP 413 without a reset");
+        assert!(response.starts_with("HTTP/1.1 413 "), "{response}");
+    }
+    assert_eq!(h.conn.query_row("SELECT count(*) FROM workbench_commands", [], |r| r.get::<_,i64>(0)).unwrap(), 0);
+    check(port, r#"
+        const {ImOrbClient} = await import(process.env.CLIENT_PATH);
+        const c=new ImOrbClient(process.env.BASE,process.env.TOKEN);
+        const assert=(v,m)=>{if(!v)throw Error(m)};
+        const refuse=async (command,id,status)=>{try{await c.command(command,id);throw Error('accepted invalid command')}catch(e){assert(e.status===status,id+': '+e.message)}};
+        assert((await c.options()).control===true,'control mode');
+        const p=await c.messages('run-a',{limit:1});
+        assert(p.messages[0].content==='Fix clamp bounds'&&p.next_cursor===1&&p.has_more,'goal projection and cursor');
+        const q=await c.messages('run-a',{after:p.next_cursor,limit:1});
+        assert(q.messages[0].content==='Checked Ω and <script>literal text</script>'&&!q.has_more,'unmodified assistant content');
+        const cmd={action:'message',run:'run-a',message:'Keep Ω and the public API stable'};
+        const raw=async(extra={})=>fetch(process.env.BASE+'/api/v1/commands',{method:'POST',headers:{Authorization:'Bearer '+process.env.TOKEN,'Content-Type':'application/json','Idempotency-Key':'csrf',...extra},body:JSON.stringify(cmd)});
+        assert((await raw()).status===403,'missing Origin');
+        assert((await raw({Origin:'https://evil.example'})).status===403,'foreign Origin');
+        assert((await raw({Origin:process.env.BASE,Authorization:'Bearer invalid'})).status===401,'invalid bearer');
+        await c.command(cmd,'message-1'); await c.command(cmd,'message-1');
+        assert((await c.messages('run-a')).queued.length===1,'lost-response replay must not duplicate instruction');
+        await refuse({...cmd,message:'different'},'message-1',409);
+        await refuse({...cmd,engine:'claude-code'},'unknown-field',400);
+        await refuse({...cmd,message:' '},'empty-message',409);
+        await refuse({...cmd,message:'x'.repeat(66000)},'oversize',413);
+        await refuse({action:'continue',run:'run-b',message:'More',spend_confirmed:false},'no-spend',409);
+        await refuse({action:'continue',run:'run-b',message:'More',spend_confirmed:true},'occupied-orb',409);
+        await refuse({action:'start',orb:'fixture',goal:'New',model:'fixture/writer',verify:'true',max_usd:0.5,spend_confirmed:false},'unconfirmed-start',409);
+        await refuse({action:'approval',run:'run-b',id:'approval-a',approve:true,reason:'reviewed',payload_sha256:'payload-hash'},'wrong-run',409);
+        await refuse({action:'approval',run:'run-a',id:'approval-a',approve:true,reason:'reviewed',payload_sha256:'changed'},'wrong-hash',409);
+        await c.command({action:'approval',run:'run-a',id:'approval-a',approve:false,reason:'Not authorized',payload_sha256:'payload-hash'},'deny-1');
+        assert((await c.run('run-a')).approvals[0].state==='Denied','approval decision');
+        await c.command({action:'resume',run:'run-a'},'resume-1');
+        assert((await c.run('run-a')).state==='Running','resume');
+        await c.command({action:'pause',run:'run-a'},'pause-1');
+        assert((await c.run('run-a')).pause_requested===true,'pause intent');
+        await c.command({action:'cancel',run:'run-a'},'cancel-1');
+        assert((await c.run('run-a')).cancel_requested===true,'cancel intent');
+    "#);
+    server.sigkill();
+    // Genuine SIGKILL after steering commits, before its HTTP outcome is saved.
+    let (mut crashed, port) = start(true);
+    check(port, r#"
+        const {ImOrbClient}=await import(process.env.CLIENT_PATH);
+        const c=new ImOrbClient(process.env.BASE,process.env.TOKEN);
+        let lost=false;
+        try { await c.command({action:'message',run:'run-a',message:'Crash boundary instruction'},'crash-1'); }
+        catch(e) { if(e.status)throw e; lost=true; }
+        if(!lost)throw Error('expected disconnect');
+    "#);
+    assert!(!crashed.child.wait().unwrap().success());
+    let (mut restarted, port) = start(false);
+    check(port, r#"
+        const {ImOrbClient}=await import(process.env.CLIENT_PATH);
+        const c=new ImOrbClient(process.env.BASE,process.env.TOKEN);
+        try { await c.command({action:'message',run:'run-a',message:'Crash boundary instruction'},'crash-1'); throw Error('replayed uncertain command'); }
+        catch(e) { if(e.status!==409||!e.deliveryUnknown)throw e; }
+        const queued=(await c.messages('run-a')).queued;
+        if(queued.length!==2||queued[1].content!=='Crash boundary instruction')throw Error('instruction was duplicated or lost');
+        if((await c.run('run-a')).max_usd!==0.5)throw Error('commands raised cumulative budget');
+    "#);
+    assert_eq!(h.conn.query_row("SELECT count(*) FROM model_calls", [], |r| r.get::<_,i64>(0)).unwrap(),0);
+    restarted.sigkill();
+    std::fs::remove_dir_all(h.home).unwrap();
+    matrix("workbench chat | scoped operator commands, explicit spending, cursor messages, approvals, SIGKILL after delivery; uncertain command never replayed; no provider dispatch in control-plane test");
+}
+
+#[test]
+fn goals_reject_unbounded_plans_and_persist_controls() {
+    use orbd::goals;
+    use serde_json::json;
+    let h = inspection_host();
+    for orb in ["research", "build"] {
+        h.conn.execute("INSERT INTO orbs (name,orb_id,state,step,size,repo,container_name,state_dir,portal_token,created_at,updated_at) VALUES (?1,?1,'Running','Started','small','fixture',?1,'unused','unused',0,0)", [orb]).unwrap();
+    }
+    let step = |id: &str, role: &str| json!({"id":id,"role":role,"orb":id,"instruction":"Check the arithmetic","model":"scripted/acceptance","max_usd":0.25,
+        "verify":"bun test","proof":{"criteria":[{"id":"arithmetic","description":"Arithmetic checks pass","command":"bun test"}]}});
+    let mut plan = json!({"objective":"Ship arithmetic","acceptance":"Checks pass in both isolated workspaces","max_usd":0.5,"deadline_secs":300,
+        "steps":[step("research","researcher"),step("build","builder")]});
+    plan["steps"][1]["depends_on"] = json!(["research"]);
+    let original = plan.clone();
+    for change in ["budget", "cycle", "orb", "proof", "role", "engine", "review_model", "duplicate_dependency", "empty_acceptance", "too_many"] {
+        let mut bad = original.clone();
+        match change {
+            "budget" => bad["steps"][1]["max_usd"] = json!(0.3),
+            "cycle" => bad["steps"][0]["depends_on"] = json!(["build"]),
+            "orb" => bad["steps"][1]["orb"] = json!("research"),
+            "proof" => bad["steps"][1]["proof"]["criteria"] = json!([]),
+            "role" => bad["steps"][0]["role"] = json!("god-mode"),
+            "engine" => bad["steps"][1]["engine"] = json!("claude-code"),
+            "review_model" => { bad["steps"][0]["role"] = json!("builder"); bad["steps"][1]["role"] = json!("reviewer"); }
+            "duplicate_dependency" => bad["steps"][1]["depends_on"] = json!(["research","research"]),
+            "empty_acceptance" => bad["acceptance"] = json!(" "),
+            "too_many" => bad["steps"] = json!(vec![step("research","researcher");9]),
+            _ => unreachable!(),
+        }
+        assert!(goals::create(&h,"refused",&bad.to_string()).is_err(),"accepted {change}");
+    }
+    assert!(goals::create(&h,"goal",&original.to_string()).is_err(),"cannot adopt existing runs under a fresh budget");
+    goals::create(&h,"durable-goal",&original.to_string()).unwrap();
+    goals::create(&h,"durable-goal",&original.to_string()).unwrap();
+    assert_eq!(goals::list(&h.conn).unwrap().len(),1);
+    assert_eq!(goals::show(&h,"durable-goal").unwrap()["state"],"Draft");
+    assert_eq!(h.conn.query_row("SELECT count(*) FROM agent_runs",[],|r|r.get::<_,i64>(0)).unwrap(),2,"storing a plan must not start an agent");
+    plan["objective"] = json!("A different instruction");
+    assert!(goals::create(&h,"durable-goal",&plan.to_string()).is_err());
+    goals::control(&h.conn,"durable-goal","start").unwrap();
+    goals::control(&h.conn,"durable-goal","pause").unwrap();
+    let home = h.home.clone();
+    drop(h);
+    // A new connection, not an in-memory projection, retains the scheduling state.
+    let h = orbd::host::Host::open(&home).unwrap();
+    assert_eq!(goals::show(&h,"durable-goal").unwrap()["state"],"Paused");
+    goals::control(&h.conn,"durable-goal","start").unwrap();
+    goals::control(&h.conn,"durable-goal","cancel").unwrap();
+    assert!(goals::control(&h.conn,"durable-goal","start").is_err());
+    assert_eq!(goals::show(&h,"durable-goal").unwrap()["progress"],json!({"completed":0,"total":2}));
+    goals::create(&h,"expired",&original.to_string()).unwrap();
+    h.conn.execute("UPDATE goals SET deadline_at=0 WHERE id='expired'",[]).unwrap();
+    assert!(goals::control(&h.conn,"expired","start").is_err());
+    drop(h);
+    std::fs::remove_dir_all(home).unwrap();
+}

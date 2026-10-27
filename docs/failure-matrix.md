@@ -9,6 +9,16 @@ to `target/failure-matrix.log` when they pass. That file is the raw evidence for
 "Executions" counts lines in the worker's execution ledger (`spool/ledger/executions.log`).
 The job appends one line when it starts, before it has any effect.
 
+## Lock observation (`tests/lifecycle.rs`, `tests/hooks_services.rs`)
+
+| Scenario | Outcome |
+|---|---|
+| Status observes a running supervisor with a read-only control lock | Still reports the live owner; lifecycle regression fails on the old write-opening probe |
+| Real second supervisor starts while the first owns the lease | Refused by the unchanged exclusive flock; service single-instance journey |
+| Status paused at its kernel lock query while a supervisor starts | **Separate Linux CLI validation:** before, kernel table identifies status as the exclusive FLOCK holder and startup exits 1; after, status holds no FLOCK and startup reaches Active while status remains paused |
+| Supervisor dies | Existing lifecycle/crash journeys still report absence and allow a new owner |
+| Missing lock, restricted `/proc`, network filesystems or lock-file replacement during observation | **Not separately qualified**; the query is a Linux kernel snapshot, not admission authority or a filesystem-race guarantee |
+
 ## Task path: supervisor crash injection (`tests/crash.rs`)
 
 | Crash point | Durable state at crash | Recovery | Outcome |
@@ -308,6 +318,58 @@ unqualified for the campaign; host-network isolation and engine sandboxing are s
 | Investigation baseline intentionally fails | Audit recorded but not a change/fix completion gate; independent reproduction/report checks remain authoritative (existing investigation/fix and Pilot journeys) |
 | Review unconfigured | Explicit review_skipped event; no fabricated model approval |
 | Actual model quality, alternate test runners/languages, dynamic imports | **Unverified/unsupported**; scripted provider tests establish orchestration, not real model capability or universal mutation coverage |
+
+## Workbench (`tests/platform.rs`, no Docker/inference unless noted)
+
+| Scenario | Outcome |
+|---|---|
+| Missing host or non-loopback bind | Refused without creating a host |
+| Control flag absent | POST refused; read-only inspection never mutates runs |
+| Command missing exact Origin, bearer, known fields, or bounded JSON body | Refused before execution |
+| Same request ID/body arrives twice | Saved result returned; exactly one queued instruction |
+| Same request ID with a different body | Conflict; no second action |
+| SIGKILL after instruction commits, before HTTP result is saved | Restart returns unknown outcome; instruction remains queued exactly once, never replayed |
+| Start/continue without spending confirmation, blank follow-up, or continuation into occupied orb | Refused; budget never raised |
+| Approval belongs to another run or has a stale payload hash | Refused; exact scoped denial succeeds |
+| Resume, pause and stop commands | Existing contractor state/intent updated, not a parallel execution system |
+| API starts the same task twice, then supervisor crashes during real tool work | Same run returned; original Docker/scripted-model recovery, tool, verification and evidence assertions still pass (`tests/agent.rs`, full suite) |
+| Interleaved runs, page boundary and empty page | Exclusive per-run cursor; correct ordered payloads, exact lookahead, cursor retained on empty page |
+| Server killed, journal advances, client reconnects | New token required; next event delivered without replay of earlier events; real JavaScript client also checked |
+| Missing/wrong token, query-string token, foreign Origin, cross-site request, duplicate Host | Refused; no run data returned |
+| Read-only POST, invalid cursor/limit, duplicate query parameter or encoded traversal | Refused; no model dispatch, retry or run state change |
+| Oversized command body through TCP or the JavaScript client | A 66,000-byte body receives HTTP 413 without executing a command. Before the graceful-close fix, the TCP regression failed with `ConnectionReset`; earlier JavaScript probes reset 2/20 times. The existing command-delivery test now includes ten TCP uploads. Rejection drains are bounded to 100ms/1 MiB, not an unbounded-body guarantee |
+| Lost reviewer replaced successfully | Historical reservation stays separate; superseded attempt no longer presented as unresolved |
+| Completed run lacks receipt | Missing evidence, never inferred success |
+| Diff, evidence log or manifest modified | Integrity failure anchored to host.db digest; untrusted diff text withheld |
+| Diff symlink or manifest path escapes its directory | Refused even with a matching recorded hash |
+| Sidebar hidden, filter has no matches, keyboard changes evidence tab | Main view remains usable; selected detail retained; tab focus, selection and panel agree (**Chromium browser check**, not cross-browser coverage) |
+| Narrow window or long activity history | No horizontal page overflow; independent history scroll leaves the header's Run menu accessible (**Chromium browser check**) |
+| Long draft, cleared draft, or narrow composer | Input grows to 144px, then scrolls; clearing shrinks it. Caret/scroll survive polling; the footer has only one button and does not overlap at 320px. Blank Send and unconfirmed Continue stay disabled (**Chromium browser check**) |
+| Run menu opened, view selected, Escape pressed, or outside clicked | Menu closes after selection or dismissal; arrow keys keep it open while selecting views. Read-only access retains evidence views but hides run actions (**Chromium browser check**) |
+| Tool result arrives while chat is open | Recent tool status and recorded output update without switching views; failed and uncertain outcomes never become Done. Open rows and keyboard focus survive polling (**Chromium browser check**) |
+| Oversized artifacts, resource-exhaustion traffic, filesystem race | Bounded readers/worker queue implemented; **not separately stress/race tested** |
+| Live-provider reliability or comparative performance | **Unverified**; this inspection surface does not close those release gates |
+
+## Persistent goals (`tests/platform.rs`, `tests/agent.rs`)
+
+| Scenario | Outcome |
+|---|---|
+| Oversubscribed budget, cyclic/duplicate dependencies, duplicate orb, empty proof, unknown role/engine or same-model reviewer | Plan refused before dispatch |
+| Identical goal ID/plan repeated; changed plan or existing run lineage reused | Same plan replays; conflicting identity refused; creation makes no model call |
+| Reopen stored paused goal | Scheduling state retained in SQLite |
+| Two isolated agents, research then build | Research edit refused, workspace unchanged; builder gets verified result hashes, makes patch; both pass independent checks; asymmetric clamp criterion fails on unchanged base |
+| `goal.after_admission` SIGKILL | Child and step remain bound; restart finds the same run, no duplicate provider request |
+| `goal.before_completion` SIGKILL | Completion transaction rolls back; restart rechecks evidence without rerunning completed work |
+| `goal.after_completion` SIGKILL | Completed persists; restart admits no extra child |
+| Scheduling paused while admitted child runs | Existing child completes; dependent is not admitted until explicit goal restart |
+| Completed child's receipt removed before goal completion | Goal Blocked, no automatic replay; restore valid receipt and explicitly restart to complete |
+| Receipt changed after goal completion | Historical state retained; current evidence validity becomes false |
+| Child paused, then goal restarted | Goal blocks again; child remains Paused; explicit goal cancellation cancels paused child |
+| Deadline expired before admission | Goal Failed, no child/provider dispatch |
+| Goal-owned child continued or undeclared child started under managed root | Refused; immutable allocations/plan cannot be expanded through ordinary run commands |
+| Result transfer includes large nested logs | Validation initially exhausted the token budget; compact outcomes/hashes now pass the same journey without increasing the ceiling |
+| Diff above 64 KiB, concurrent controls, active-child deadline/cancel race, disk exhaustion, physical host loss | Refusal/transaction logic implemented where applicable; **not separately fault-tested**; no replicated-state or RAM-recovery claim |
+| Live provider, automatic plan generation, second physical machine, external engines, schedules or goal UI | **Not qualified by this slice**; no competitive benchmark or autonomous-planning claim |
 
 ## Known gaps (not covered)
 

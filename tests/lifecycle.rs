@@ -30,7 +30,15 @@ fn required_lifecycle_flow() {
     // 2. Activate: worker container, resume (epoch 1), service.
     let mut sup = orb.up();
     orb.wait_active(1);
+    // Observing ownership must need no write access to the control lock.
+    let lock_path = orb.orb.join("supervisor.lock");
+    let permissions = std::fs::metadata(&lock_path).unwrap().permissions();
+    let mut read_only = permissions.clone();
+    read_only.set_readonly(true);
+    std::fs::set_permissions(&lock_path, read_only).unwrap();
     let st = orb.status();
+    std::fs::set_permissions(&lock_path, permissions).unwrap();
+    assert_eq!(st["supervisor_running"], true, "read-only status must still detect the live supervisor");
     let container = st["worker"]["container_id"].as_str().unwrap().to_string();
     assert_eq!(orb.containers(), vec![container.clone()]);
     let resume = orb.lines(".state/resume-runs.log");
