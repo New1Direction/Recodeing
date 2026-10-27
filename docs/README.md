@@ -53,6 +53,8 @@ Before using a real repository, read [security limitations](security-limitations
   are records, never permission to dispatch another paid task.
 - [Autonomous-work audit](autonomous-work.md): existing capabilities, public reference comparison,
   the single-host goal slice and dependency-ordered qualification gates.
+- [Infrastructure adoption audit](research/infrastructure-audit.md): pinned source review of
+  13 projects, KEEP/REUSE/IMPROVE/REJECT decisions and acceptance gates before integrations.
 - [Behavioral research](research/amp-behavior.md): reference material, not an ImOrb runtime dependency.
 
 ## How to read these docs

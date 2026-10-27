@@ -2851,3 +2851,58 @@ fn persistent_goal_coordinates_isolated_agents_and_survives_crash() {
     assert_eq!(served.calls.lock().unwrap().len(),calls,"expired plans admit no work");
     matrix("goals: two isolated agents, bounded allocations, dependency result mail, fresh checks + negative control; SIGKILL after admission and before/after completion; missing/tampered evidence refuses success; pause/cancel/deadline; no unplanned continuation or duplicate provider request | PASS (scripted provider, one Linux host)");
 }
+
+#[test]
+fn goal_acceptance_driver_checks_recovery_and_refuses_budget_reuse() {
+    let _g = serial();
+    let writer = acceptance_script();
+    let (port, served) = start_model(Arc::new(move |turn, req| {
+        if req["model"] == "m" {
+            if turn == 0 {
+                json!({"role":"assistant","tool_calls":[tool_call(turn,0,"read_file",json!({"path":"src/math.ts"}))]})
+            } else {
+                json!({"role":"assistant","content":"The source exports add and sub; preserve their arithmetic tests."})
+            }
+        } else {
+            assert!(req["messages"][1]["content"].as_str().unwrap_or("").contains("VerifiedResult"));
+            writer(turn, req)
+        }
+    }));
+    let mut env = Env::new(port);
+    let research = env.create_orb("gate-research");
+    let build = env.create_orb("gate-build");
+    let drive = |out: &str, scripted: bool| {
+        let mut cmd = Command::new("python3");
+        cmd.args(["scripts/acceptance/goal-gate.py", "--binary", env!("CARGO_BIN_EXE_orbd"), "--home"])
+            .arg(&env.home).arg("--source").arg(&env.origin).arg("--out").arg(env.dir.join(out))
+            .args(["--research", &research, "--builder", &build])
+            .env_remove("ANTHROPIC_API_KEY").env_remove("OPENROUTER_API_KEY")
+            .env_remove("ORBD_ALLOW_KEY_TO_CUSTOM_BASE");
+        if scripted {
+            cmd.arg("--scripted").env("ORBD_MODEL_BASE_URL", format!("http://127.0.0.1:{port}/v1"));
+        } else {
+            cmd.env_remove("ORBD_MODEL_BASE_URL");
+        }
+        cmd.output().unwrap()
+    };
+    let denied = drive("no-approval", false);
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("explicit approval"));
+    assert_eq!(served.calls.lock().unwrap().len(), 0);
+    let result = drive("evidence", true);
+    assert!(result.status.success(), "{}{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+    let evidence = env.dir.join("evidence");
+    let report: Value = serde_json::from_slice(&std::fs::read(evidence.join("result.json")).unwrap()).unwrap();
+    assert_eq!(report["passed"], true);
+    assert_eq!(report["qualification"], "scripted mechanics");
+    assert_eq!(served.calls.lock().unwrap().len(), 12, "two research calls, ten writer calls, no replay");
+    let before = served.calls.lock().unwrap().len();
+    let denied = drive("reuse-refused", true);
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stdout).contains("fresh home"));
+    assert_eq!(served.calls.lock().unwrap().len(), before);
+    let retained = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/goal-gate-evidence");
+    std::fs::create_dir_all(&retained).unwrap();
+    assert!(Command::new("cp").arg("-r").arg(&evidence).arg(retained.join(rnd())).status().unwrap().success());
+    matrix("goal acceptance driver: real CLI/two Docker orbs, admission crash, researcher-to-builder SIGKILL handoff, checked proof and costs, missing approval denied, spent home refused without new inference | PASS (scripted provider, not live qualification)");
+}

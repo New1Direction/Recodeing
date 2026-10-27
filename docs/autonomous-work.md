@@ -49,12 +49,16 @@ contract. Existing pstack-derived skills keep their original MIT attribution.
    verified dependency results, independently check the outcome, and survive
    process interruption without duplicate work. The goal acceptance journey
    includes three real SIGKILL boundaries and negative evidence controls.
-2. **Second physical computer — next.** Reuse runner enrollment, capabilities,
-   leases and fencing. Run a goal-linked job on a real second machine; disconnect
-   during acceptance/execution/result delivery; verify stale results are refused,
-   accepted work is not duplicated, and reconnect settles the original job.
-   Linux subprocess tests do not substitute for this. A machine and private
-   network are required; a real Mac is required before claiming macOS support.
+   Close the [preview release gates](developer-preview.md#release-checks) first;
+   local tests do not waive exact-head CI or live-provider acceptance.
+2. **Real Mac→Linux persistent goal — first after release qualification.**
+   Start and inspect a Linux-owned goal from a real Mac over a private connection.
+   Disconnect, interrupt the supervisor separately, reconnect to the same work,
+   and reconcile spending and independent proof. If native Mac work is needed,
+   qualify existing runner enrollment, leases and stale-fence rejection on
+   hardware before extending goal delegation. Current goal children cannot
+   delegate runner jobs; an ordinary runner test is not goal acceptance. See the
+   [two distinct journeys and evidence requirements](research/infrastructure-audit.md#mac-milestone-what-must-actually-run).
 3. **Additional engines.** Only after the previous stage passes: isolate one
    adapter at the OS boundary, prove host/cross-orb/credential denial, bind every
    action to Rust approvals and budgets, then test crash/uncertain usage recovery.
@@ -67,6 +71,11 @@ contract. Existing pstack-derived skills keep their original MIT attribution.
    show child work, approvals, costs, evidence and explicit unknown outcomes. Add
    the terminal/diff/preview experience without putting authority in the client.
    Design around tested workflows rather than copying a competitor's chrome.
+
+Read-only MCP is a small independent inspector improvement, not the next main
+milestone. Evaluate MadSim and cargo-crap as testing aids, not replacements for
+the scheduler; the [tool assessment](research/infrastructure-audit.md#testing-tools-not-a-runtime-replacement)
+states what was actually run and what remains unmeasured.
 
 This order is deliberate. A planner role currently inspects within a supplied
 plan; it does not write an executable roster and grant it authority. The final

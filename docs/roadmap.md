@@ -15,8 +15,14 @@ The latest mission is not an Amp clone. The [audit and dependency order](autonom
 supersede the interface-first ordering below. The first [persistent-goal slice](goals.md)
 adds durable operator-approved plans above the existing contractor: isolated agents,
 fixed allocations, dependency evidence and crash recovery. Qualification is single-host
-and scripted-provider only. Next: a second physical computer, then isolated engines,
-scheduling and goal UI, each behind executable acceptance and failure gates.
+and scripted-provider only. Close the [preview release gates](developer-preview.md#release-checks)
+first. Then prove a real Mac controlling a persistent Linux goal through disconnection,
+fencing, recovery, spending reconciliation and independent checks. Native Mac delegation,
+if needed, must reuse the existing runner and be qualified separately. Read-only MCP is
+a small independent improvement, not this milestone. MadSim and cargo-crap are being
+evaluated as testing aids, not a reason to replace the runtime or scheduler. The
+[current acceptance plan](research/infrastructure-audit.md#dependency-ordered-implementation-plan)
+records the evidence required before later engine, scheduling or interface work.
 
 ## Earlier replacement-work priorities
 

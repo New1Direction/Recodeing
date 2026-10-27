@@ -103,7 +103,7 @@ candidate; do not carry a green result forward from an older commit.
 | Bounded live-goal acceptance | The first-party engine completes the two-step researcher → builder plan below, with actual provider usage and checked evidence, within a separately approved spending ceiling |
 
 The latest published-head GitHub job
-([run 40345364956](https://github.com/New1Direction/ImOrb/actions/runs/40345364956))
+([run 40429173111](https://github.com/New1Direction/ImOrb/actions/runs/40429173111))
 never started a test step. GitHub reports failed account payments **or** a spending
 limit. The integration cannot read account billing settings. The account owner
 must clear that restriction before dispatching candidate CI; a local pass is not
@@ -145,6 +145,75 @@ budget is allowed.
 The existing scripted Docker journey covers additional crash boundaries,
 pause/cancel, missing/tampered evidence and no replay. It does **not** count as
 live-provider qualification. See [the failure matrix](failure-matrix.md).
+
+### Running the goal gate
+
+`scripts/acceptance/goal-gate.py` implements this protocol using the public CLI
+and existing host proof checks. It does not create a second verifier. Run it on
+a disposable host, not a shared production home. It needs Python 3, Git, Bun,
+Rust, Docker, the hardened-host prerequisites, and authenticated read access to
+GitHub Actions through `gh`.
+
+Prepare a committed arithmetic fixture and two fresh orbs **without provider
+credentials in the preparation environment**:
+
+```bash
+set -euo pipefail
+cargo build --locked
+B="$PWD/target/debug/orbd"
+WORK=$(mktemp -d)
+export ORBD_HOME="$WORK/home"
+cp -a tests/fixtures/mathlib "$WORK/source"
+git -C "$WORK/source" init -q -b main
+git -C "$WORK/source" add -A
+git -C "$WORK/source" -c user.name=acceptance -c user.email=acceptance@imorb commit -qm fixture
+git clone -q --bare "$WORK/source" "$WORK/origin.git"
+RESEARCH="research-$(basename "$WORK" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')"
+BUILDER="builder-$(basename "$WORK" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')"
+"$B" host create "$RESEARCH" --repo "file://$WORK/origin.git"
+"$B" host create "$BUILDER" --repo "file://$WORK/origin.git"
+```
+
+Stop here until the owner has approved this specific paid attempt. Once approved,
+provide `ANTHROPIC_API_KEY` through the host's secret environment, not an argument,
+an orb or a conversation. The gate runs the existing free provider preflight,
+stores the key through stdin, then removes it from child-process environments.
+Do not supply consumer OAuth credentials.
+
+```bash
+python3 scripts/acceptance/goal-gate.py \
+  --binary "$B" --home "$ORBD_HOME" --source "$WORK/origin.git" \
+  --research "$RESEARCH" --builder "$BUILDER" --out "$WORK/evidence" \
+  --approval 'OWNER_APPROVAL_REFERENCE_FOR_THIS_ATTEMPT'
+```
+
+This command is a procedure, **not a spending grant**. It refuses dirty source,
+missing green exact-head `ci.yml`, a binary different from its exact-head build,
+existing runs/goals, or a reused evidence directory. Model is pinned to Haiku 4.5;
+the immutable goal allocates $0.10/$0.40 and 900 seconds. Goal children retain the
+existing 20-turn, 80-tool, 50,000-token and three-verification limits each, not
+the older single-run acceptance gate's 15/30 caps.
+
+The driver crashes agentd after admission with zero inference, pauses new
+admissions while research finishes, observes that no builder exists, then kills
+and restarts agentd at that handoff. It resumes the original plan without
+replaying research. Uncertain/failed inference or a child requiring approval
+fails acceptance; the driver does not issue replacement requests or budgets.
+
+Evidence includes `result.json`, `fingerprint.json`, immutable `plan.json`,
+admission/handoff snapshots, supervisor logs and both children's journals,
+proof, diff and receipt files. Retain failures too. Keep the home private: it
+contains the host credential store, which is not exported. After saving evidence,
+destroy only these two explicitly named disposable orbs; never delete by label.
+The driver kills only its own supervisor; caller-owned orbs/home remain available
+for diagnosis and explicit cleanup.
+
+For free mechanics verification, run
+`cargo test --test agent goal_acceptance_driver -- --nocapture`. That test creates
+the fresh fixtures and a numeric-loopback scripted endpoint and invokes this same
+driver with `--scripted`. The output says `scripted mechanics`, never live-provider
+qualification. See the [infrastructure audit](research/infrastructure-audit.md)
+for adoption decisions and the remaining phase gates.
 
 ## Publish only after the gates
 

@@ -368,6 +368,9 @@ unqualified for the campaign; host-network isolation and engine sandboxing are s
 | Deadline expired before admission | Goal Failed, no child/provider dispatch |
 | Goal-owned child continued or undeclared child started under managed root | Refused; immutable allocations/plan cannot be expanded through ordinary run commands |
 | Result transfer includes large nested logs | Validation initially exhausted the token budget; compact outcomes/hashes now pass the same journey without increasing the ceiling |
+| Standalone goal acceptance driver: missing live approval or reuse of an admitted home | Refused with zero new inference; unique evidence paths retain prior attempts |
+| Standalone driver: admission crash and paused researcher→builder handoff | Same CLI/two real Docker orbs, observed zero-call admission crash, SIGKILL after completed research before builder admission; original research journal unchanged, exactly one checked dependency message, both proofs valid; **scripted provider only** |
+| Standalone driver: exact-head live CI, real provider, controller loss, credential scan under hostile output | Live approval/CI/binary guards implemented; **not live-executed or separately fault-tested**; no qualification claim or new paid grant |
 | Diff above 64 KiB, concurrent controls, active-child deadline/cancel race, disk exhaustion, physical host loss | Refusal/transaction logic implemented where applicable; **not separately fault-tested**; no replicated-state or RAM-recovery claim |
 | Live provider, automatic plan generation, second physical machine, external engines, schedules or goal UI | **Not qualified by this slice**; no competitive benchmark or autonomous-planning claim |
 
