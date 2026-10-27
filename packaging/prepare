@@ -1,0 +1,87 @@
+#!/usr/bin/python3 -I
+"""Unprivileged runtime download, followed by the OS authorization dialog."""
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import tempfile
+import urllib.request
+import zipfile
+
+VERSION = "1.3.10"
+# Digests from the upstream release asset metadata and SHASUMS256.txt.
+ASSETS = {
+    "x86_64": ("bun-linux-x64-baseline", "41201a8c5ee74a9dcbb1ce25a1104f1f929838b57a845aa78d98379b0ce7cde2"),
+    "aarch64": ("bun-linux-aarch64", "fa5ecb25cafa8e8f5c87a0f833719d46dd0af0a86c7837d806531212d55636d3"),
+}
+
+
+class HTTPSRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme != "https":
+            raise RuntimeError("Non-HTTPS runtime redirect refused")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def install_runtime(root, archive, expected, member):
+    """Hash before extraction; read one fixed member, never extract archive paths."""
+    if hashlib.file_digest(archive, "sha256").hexdigest() != expected:
+        raise RuntimeError("Runtime checksum mismatch")
+    archive.seek(0)
+    with zipfile.ZipFile(archive) as z:
+        info = z.getinfo(member)
+        if info.file_size > 200 * 1024 * 1024:
+            raise RuntimeError("Runtime is too large")
+        binary = z.read(info)
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, temporary = tempfile.mkstemp(prefix=".bun-", dir=root)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(binary)
+            out.flush()
+            os.fsync(out.fileno())
+        os.chmod(temporary, 0o755)
+        os.replace(temporary, root / "bun")
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def prepare():
+    if os.geteuid() == 0:
+        raise RuntimeError("Run ImOrb as a normal desktop user")
+    root = Path.home() / ".local/share/imorb/runtime"
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (root / "install.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        asset, digest = ASSETS[platform.machine()]
+        # Do not run a previously present binary to decide whether to trust it.
+        with tempfile.TemporaryFile() as archive:
+            opener = urllib.request.build_opener(HTTPSRedirect())
+            url = f"https://github.com/oven-sh/bun/releases/download/bun-v{VERSION}/{asset}.zip"
+            with opener.open(url, timeout=60) as response:
+                count = 0
+                while block := response.read(1024 * 1024):
+                    count += len(block)
+                    if count > 100 * 1024 * 1024:
+                        raise RuntimeError("Runtime download is too large")
+                    archive.write(block)
+            archive.seek(0)
+            install_runtime(root / "bin", archive, digest, f"{asset}/bun")
+        if subprocess.check_output([root / "bin/bun", "--version"], timeout=15).decode().strip() != VERSION:
+            raise RuntimeError("Unexpected runtime version")
+        subprocess.run(["/usr/bin/pkexec", "--disable-internal-agent", "/usr/lib/imorb/configure-host"], check=True)
+        subprocess.run(["/usr/lib/imorb/bin/docker", "info", "--format", "{{.ServerVersion}}"], check=True, timeout=30)
+        subprocess.run(["/usr/bin/sudo", "-n", "/usr/sbin/nft", "-j", "list", "tables"], check=True, timeout=15)
+        if Path("/proc/sys/net/bridge/bridge-nf-call-iptables").read_text().strip() != "1":
+            raise RuntimeError("Bridge filtering is not enabled")
+
+
+if __name__ == "__main__":
+    try:
+        prepare()
+    except Exception:
+        sys.exit("Host installation did not finish. Retry explicitly after checking connection and OS authorization.")

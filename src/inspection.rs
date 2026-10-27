@@ -53,10 +53,26 @@ impl Inspector {
         Ok(self.conn.query_row("SELECT EXISTS(SELECT 1 FROM agent_runs WHERE id = ?1)", [id], |r| r.get(0))?)
     }
 
+    pub fn goals(&self) -> Result<Vec<Value>> {
+        crate::goals::list(&self.conn)
+    }
+
+    pub fn contains_goal(&self, id: &str) -> Result<bool> {
+        Ok(self.conn.query_row("SELECT EXISTS(SELECT 1 FROM goals WHERE id = ?1)", [id], |r| r.get(0))?)
+    }
+
+    pub fn goal(&self, id: &str) -> Result<Value> {
+        crate::goals::inspect(&self.conn, &self.home, id)
+    }
+
     pub fn options(&self) -> Result<Value> {
         let mut st = self.conn.prepare("SELECT name,state,project FROM orbs ORDER BY name LIMIT 200")?;
         let orbs = st.query_map([], |r| Ok(json!({"name":r.get::<_, String>(0)?, "state":r.get::<_, String>(1)?, "project":r.get::<_, Option<String>>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(json!({"orbs":orbs, "host_id":sha256_hex(self.home.canonicalize()?.to_string_lossy().as_bytes())}))
+        let heartbeat: Option<i64> = self.conn.query_row("SELECT heartbeat_at FROM agent_lease WHERE id=1", [], |r| r.get(0))?;
+        Ok(json!({"orbs":orbs, "host_id":sha256_hex(self.home.canonicalize()?.to_string_lossy().as_bytes()),
+            "agentd_heartbeat_at":heartbeat, "observed_at":crate::util::now_ms(),
+            "installation":crate::workbench::install::view(&self.conn)?,
+            "setup":crate::workbench::setup::view(&self.conn)?}))
     }
 
     pub fn messages(&self, id: &str, after: i64, limit: usize) -> Result<Value> {

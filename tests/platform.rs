@@ -146,13 +146,21 @@ fn commit(repo: &Path, msg: &str) {
 
 /// Minimal HTTP/1.0 client: (status, headers+body).
 fn http(port: u16, host: &str, path: &str, headers: &[(&str, &str)]) -> (u16, String) {
+    http_request(port, host, "GET", path, headers, "")
+}
+
+fn http_request(port: u16, host: &str, method: &str, path: &str, headers: &[(&str, &str)], payload: &str) -> (u16, String) {
     let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(90))).unwrap();
-    let mut req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
     for (k, v) in headers {
         req.push_str(&format!("{k}: {v}\r\n"));
     }
+    if !payload.is_empty() {
+        req.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", payload.len()));
+    }
     req.push_str("\r\n");
+    req.push_str(payload);
     s.write_all(req.as_bytes()).unwrap();
     let mut out = String::new();
     let _ = s.read_to_string(&mut out);
@@ -508,7 +516,7 @@ fn isolation_gate_real_requests_and_lifecycle() {
         if args[0] == "stop" { p.ok(&["suspend", &a]); }
         let denied = p.cmd(&args).env("PATH", format!("{}:{}", fake.display(), std::env::var("PATH").unwrap())).output().unwrap();
         assert!(!denied.status.success(), "isolation unavailable but {args:?} succeeded");
-        assert!(String::from_utf8_lossy(&denied.stderr).contains("isolation nftables failed"));
+        assert!(String::from_utf8_lossy(&denied.stderr).contains("isolation nftables failed"), "{args:?}: {}", String::from_utf8_lossy(&denied.stderr));
         assert_eq!(Plat::docker(&["inspect", "-f", "{{.State.Paused}}", &p.container(&a)]), "true");
         // Prevent legitimate recovery from starting the intentionally blocked service.
         if args[0] == "service" && args[1] == "start" {
@@ -647,15 +655,35 @@ impl Drop for DestinationFixture {
 fn inspection_host() -> orbd::host::Host {
     let home = std::env::temp_dir().join(format!("orbd-workbench-{}", rnd()));
     let h = orbd::host::Host::open(&home).unwrap();
+    inspection_runs(&h);
+    h
+}
+
+fn inspection_runs(h: &orbd::host::Host) {
     for (id, at, state) in [("run-a", 10, "Paused"), ("run-b", 20, "Completed")] {
         h.conn.execute("INSERT INTO agent_runs (id, root_goal_id, orb, goal, model, state, permissions, base_commit, verify_command, max_turns, max_tool_calls, max_tokens, max_usd, max_verifications, deadline_at, tool_timeout_secs, created_at, updated_at, cost_usd, lost_cost_upper_usd) VALUES (?1, 'goal', 'fixture', 'Fix clamp bounds', 'fixture/writer', ?2, 'standard', 'base', 'bun test', 15,30,10000,0.5,3,9999999999999,30,?3,?3,0.0187,0.0312)", rusqlite::params![id, state, at]).unwrap();
     }
-    h
+}
+
+fn inspection_goal(h: &orbd::host::Host) {
+    h.conn.execute("INSERT INTO orbs (name,orb_id,state,step,size,repo,container_name,state_dir,portal_token,created_at,updated_at) VALUES ('fixture','fixture','Running','Started','small','fixture','fixture','unused','unused',0,0)", []).unwrap();
+    let plan = serde_json::json!({"objective":"Coordinate the arithmetic checks","acceptance":"Arithmetic is checked","max_usd":0.5,"deadline_secs":300,"max_parallel":1,
+        "steps":[{"id":"check","role":"builder","orb":"fixture","instruction":"Check arithmetic","model":"scripted/acceptance","max_usd":0.5,"verify":"bun test",
+        "proof":{"criteria":[{"id":"arithmetic","description":"Arithmetic checks pass","command":"bun test"}]}}]});
+    orbd::goals::create(h, "stored-goal", &plan.to_string()).unwrap();
 }
 
 #[test]
 fn workbench_reconnects_without_effects_and_rejects_untrusted_clients() {
     let h = inspection_host();
+    let reader = orbd::inspection::Inspector::open(&h.home).unwrap();
+    let config = reader.options().unwrap();
+    assert_eq!(config["orbs"], serde_json::json!([]));
+    assert!(config["agentd_heartbeat_at"].is_null());
+    drop(reader);
+    inspection_goal(&h);
+    h.conn.execute("UPDATE goal_steps SET state='Completed',run_id='run-b' WHERE goal_id='stored-goal'", []).unwrap();
+    let schema_before: i64 = h.conn.query_row("PRAGMA schema_version", [], |r| r.get(0)).unwrap();
     let missing = h.home.join("absent");
     assert!(orbd::inspection::Inspector::open(&missing).is_err());
     assert!(!missing.exists(), "inspection cannot initialize a host");
@@ -668,6 +696,21 @@ fn workbench_reconnects_without_effects_and_rejects_untrusted_clients() {
     }
     h.conn.execute("INSERT INTO model_calls (run_id, turn, attempt, state, request, request_sha256, reserved_usd, started_at) VALUES ('run-a', -1, 1, 'Lost', '{}', 'request-hash', 0.0312, 0)", []).unwrap();
     let reader = orbd::inspection::Inspector::open(&h.home).unwrap();
+    h.conn.execute("UPDATE agent_lease SET heartbeat_at=12345 WHERE id=1", []).unwrap();
+    let config = reader.options().unwrap();
+    assert_eq!(config["orbs"][0]["name"], "fixture");
+    assert_eq!(config["agentd_heartbeat_at"], 12345);
+    assert!(config["observed_at"].as_i64().unwrap() > 12345);
+    assert!(!config.to_string().contains("inspection-host-only-secret"));
+    assert_eq!(reader.goals().unwrap()[0]["id"], "stored-goal");
+    assert!(reader.contains_goal("stored-goal").unwrap());
+    assert!(!reader.contains_goal("missing").unwrap());
+    let goal = reader.goal("stored-goal").unwrap();
+    assert_eq!(goal["max_parallel"], 1);
+    assert_eq!(goal["steps"][0]["run_state"], "Completed");
+    assert_eq!(goal["steps"][0]["evidence_valid_now"], false, "completion without artifacts is not evidence");
+    assert_eq!(goal["usage"]["known_usd"], 0.0187);
+    assert_eq!(goal["usage"]["lost_upper_usd"], 0.0312);
     assert_eq!(reader.runs(1).unwrap()[0]["id"], "run-b");
     assert!(reader.runs(0).is_err());
     assert!(reader.events("run-a", -1, 1).is_err());
@@ -712,6 +755,19 @@ fn workbench_reconnects_without_effects_and_rejects_untrusted_clients() {
     assert!(html.contains("ImOrb · Workbench"));
     assert!(headers.contains("Cache-Control: no-store"));
     assert!(headers.contains("frame-ancestors 'none'"));
+    assert_eq!(request(port, "GET", "/api/v1/goals", "").0, 401);
+    assert_eq!(request(port, "GET", "/api/v1/goals/stored-goal", "").0, 401);
+    assert_eq!(request(port, "GET", "/api/v1/goals/missing", &auth).0, 404);
+    for path in ["/api/v1/goals/", "/api/v1/goals/%2e%2e", "/api/v1/goals/stored-goal/extra"] {
+        assert_eq!(request(port, "GET", path, &auth).0, 400);
+    }
+    assert_eq!(request(port, "POST", "/api/v1/commands", &auth).0, 405, "read-only cannot schedule goals");
+    for path in ["/api/v1/setup/models", "/api/v1/setup/provider", "/api/v1/connect", "/api/v1/launch"] {
+        assert_eq!(request(port, "POST", path, &format!("{auth}Origin: http://127.0.0.1:{port}\r\n")).0, 405, "read-only cannot mutate setup via {path}");
+    }
+    let (status, _, body) = request(port, "GET", "/api/v1/goals/stored-goal", &auth);
+    assert_eq!(status, 200);
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["state"], "Draft");
     assert_eq!(request(port, "GET", "/api/v1/runs", "").0, 401);
     assert_eq!(request(port, "GET", "/api/v1/runs?token=anything", "").0, 401, "query strings never authenticate");
     assert_eq!(request(port, "GET", "/api/v1/runs", &format!("{auth}Origin: https://evil.example\r\n")).0, 403);
@@ -751,10 +807,16 @@ fn workbench_reconnects_without_effects_and_rejects_untrusted_clients() {
     let js = Command::new("bun").args(["-e", r#"
         const { ImOrbClient } = await import(process.env.CLIENT_PATH);
         const client = new ImOrbClient(process.env.WORKBENCH_URL, process.env.WORKBENCH_TOKEN);
+        const config = await client.options();
+        if (config.control !== false || config.agentd_heartbeat_at !== 12345 || config.observed_at <= 12345 || config.orbs[0].name !== 'fixture') throw Error('setup observations');
+        if (JSON.stringify(config).includes('inspection-host-only-secret')) throw Error('setup leaked credential');
         const page = await client.events('run-a', { after: 3, limit: 1 });
         if (page.next_cursor !== 4 || page.events[0].data.value !== 44 || page.has_more) throw Error('cursor contract');
         if ((await client.run('run-a')).state !== 'Paused') throw Error('state contract');
         if ((await client.evidence('run-b')).receipt.available !== false) throw Error('missing evidence');
+        if ((await client.goals()).goals[0].id !== 'stored-goal') throw Error('goal list');
+        const goal = await client.goal('stored-goal');
+        if (goal.steps[0].run_id !== 'run-b' || goal.steps[0].role !== 'builder' || goal.steps[0].evidence_valid_now !== false || goal.max_parallel !== 1) throw Error('goal inspection');
         const invalid = new ImOrbClient(process.env.WORKBENCH_URL, 'invalid');
         try { await invalid.runs(); throw Error('accepted bad token'); }
         catch (error) { if (error.status !== 401) throw error; }
@@ -767,9 +829,301 @@ fn workbench_reconnects_without_effects_and_rejects_untrusted_clients() {
     assert_eq!(state, "Paused");
     let count: i64 = h.conn.query_row("SELECT count(*) FROM model_calls", [], |r| r.get(0)).unwrap();
     assert_eq!(count, 2, "inspection never adds a provider call");
+    assert_eq!(h.conn.query_row("PRAGMA schema_version", [], |r| r.get::<_,i64>(0)).unwrap(), schema_before, "read-only workbench never migrates");
+    assert_eq!(h.conn.query_row("SELECT state FROM goals WHERE id='stored-goal'", [], |r| r.get::<_,String>(0)).unwrap(), "Draft");
+    assert_eq!(h.conn.query_row("SELECT count(*) FROM workbench_commands", [], |r| r.get::<_,i64>(0)).unwrap(), 0);
+    assert_eq!(h.credential("OPENROUTER_API_KEY").as_deref(), Some("inspection-host-only-secret"));
     restarted.sigkill();
     std::fs::remove_dir_all(&h.home).unwrap();
     matrix("workbench | reconnect from exclusive per-run cursor after server restart; auth rotates; mutation/origin/traversal refused; no model dispatch or state change");
+}
+
+#[test]
+fn workbench_app_connect_and_provider_setup_are_private_and_explicit() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("orbd-app-{}", rnd()));
+    let home = dir.join("new-home");
+    std::fs::create_dir_all(&dir).unwrap();
+    let requests = dir.join("metadata-requests");
+    std::fs::write(&requests, "").unwrap();
+    // Only metadata is served. In particular, a public model list must not be
+    // mistaken for proof that OpenRouter accepted the supplied credential.
+    let child = Command::new("bun").args(["-e", r#"
+        const {appendFileSync}=require('node:fs');
+        const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(req){
+            const path=new URL(req.url).pathname;
+            appendFileSync(process.env.REQUESTS,req.method+' '+path+'\n');
+            if(req.method!=='GET')return new Response('not metadata',{status:405});
+            if(req.headers.get('x-api-key')){
+                if(req.headers.get('x-api-key')!=='setup-anthropic-secret'||req.headers.get('anthropic-version')!=='2023-06-01')return new Response('bad key',{status:401});
+                if(path==='/models')return Response.json({data:[{id:'claude-haiku-4-5-20251001',display_name:'Claude Haiku 4.5'}]});
+                return new Response('wrong Anthropic endpoint',{status:404});
+            }
+            const auth=req.headers.get('authorization');
+            if(auth==='Bearer setup-redirect-secret')return new Response(null,{status:302,headers:{Location:new URL('/redirect-target',req.url).href}});
+            if(path==='/key'){
+                if(auth!=='Bearer setup-valid-secret')return new Response('UPSTREAM_PRIVATE_DETAIL '+auth,{status:401});
+                return Response.json({data:{is_free_tier:false}});
+            }
+            if(path==='/models')return Response.json({data:[
+                {id:'fixture/priced',name:'Fixture priced model',pricing:{prompt:'0.000002',completion:'0.000008'}},
+                {id:'fixture/unpriced',name:'Fixture unpriced model'}
+            ]});
+            return new Response('unexpected destination',{status:404});
+        }});
+        console.error(server.port);
+    "#]).env("REQUESTS", &requests).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut metadata = common::Sup { child, log: dir.join("unused-metadata.log") };
+    let mut line = String::new();
+    std::io::BufReader::new(metadata.child.stderr.as_mut().unwrap()).read_line(&mut line).unwrap();
+    let metadata_port: u16 = line.trim().parse().expect("metadata fixture listening port");
+    let start = || {
+        let child = Command::new(env!("CARGO_BIN_EXE_orbd"))
+            .args(["app", "--home"]).arg(&home).args(["--bind", "127.0.0.1:0", "--no-open"])
+            .env("ORBD_MODEL_BASE_URL", format!("http://127.0.0.1:{metadata_port}"))
+            .env("ORBD_ALLOW_KEY_TO_CUSTOM_BASE", "1")
+            .env_remove("ORBD_CRASH_AT").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut server = common::Sup { child, log: dir.join("unused-app.log") };
+        let mut line = String::new();
+        std::io::BufReader::new(server.child.stderr.as_mut().unwrap()).read_line(&mut line).unwrap();
+        let port: u16 = line.trim().rsplit(':').next().unwrap().parse().expect("app listening port");
+        let until = Instant::now() + Duration::from_secs(5);
+        while std::fs::read_to_string(home.join("workbench.connect")).unwrap_or_default().is_empty() {
+            assert!(Instant::now() < until, "app must publish its private launch code");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        (server, port)
+    };
+    assert!(!home.exists());
+    let nonlocal = Command::new(env!("CARGO_BIN_EXE_orbd")).args(["app", "--home"]).arg(&home)
+        .args(["--bind", "0.0.0.0:0", "--no-open"]).output().unwrap();
+    assert!(!nonlocal.status.success());
+    assert!(!home.exists(), "invalid app bind must not initialize a home");
+    let (mut server, port) = start();
+    assert!(home.join("host.db").is_file(), "app initializes a new host without a separate CLI step");
+    for name in ["workbench.connect", "workbench.token"] {
+        assert_eq!(std::fs::metadata(home.join(name)).unwrap().permissions().mode() & 0o777, 0o600, "private {name}");
+    }
+    let host = format!("127.0.0.1:{port}");
+    let origin = format!("http://{host}");
+    let code = std::fs::read_to_string(home.join("workbench.connect")).unwrap();
+    assert!(!code.trim().is_empty());
+    let connect = serde_json::json!({"code":code}).to_string();
+    assert_eq!(http(port, &host, "/api/v1/config", &[]).0, 401);
+    for bad_origin in [None, Some("null"), Some("https://evil.example"), Some("http://127.0.0.1")] {
+        let headers = bad_origin.map(|value| vec![("Origin", value)]).unwrap_or_default();
+        assert_eq!(http_request(port, &host, "POST", "/api/v1/connect", &headers, &connect).0, 403);
+    }
+    let other_loopback_origin = format!("http://localhost:{port}");
+    assert_eq!(http_request(port, &host, "POST", "/api/v1/connect", &[("Origin", &other_loopback_origin)], &connect).0, 403, "loopback aliases are not the exact Origin");
+    assert_eq!(http_request(port, &host, "POST", "/api/v1/connect", &[("Origin", &origin)], r#"{"code":"incorrect"}"#).0, 401);
+    let (status, response) = http_request(port, &host, "POST", "/api/v1/connect", &[("Origin", &origin)], &connect);
+    assert_eq!(status, 200, "{response}");
+    let token = serde_json::from_str::<Value>(body(&response)).unwrap()["token"].as_str().unwrap().to_string();
+    assert_eq!(token, std::fs::read_to_string(home.join("workbench.token")).unwrap());
+    assert!(!home.join("workbench.connect").exists(), "successful exchange removes the launch code");
+    assert_eq!(http_request(port, &host, "POST", "/api/v1/connect", &[("Origin", &origin)], &connect).0, 401, "launch codes are single-use");
+    let auth = format!("Bearer {token}");
+    assert_eq!(http_request(port, &host, "POST", "/api/v1/launch", &[("Origin", &origin)], "{}").0, 401);
+    assert_eq!(http_request(port, &host, "POST", "/api/v1/launch", &[("Authorization", &auth)], "{}").0, 403);
+    let (status, response) = http_request(port, &host, "POST", "/api/v1/launch", &[("Authorization", &auth), ("Origin", &origin)], "{}");
+    assert_eq!(status, 200);
+    let fresh: Value = serde_json::from_str(body(&response)).unwrap();
+    assert_ne!(fresh["code"].as_str(), Some(code.as_str()));
+    assert_eq!(http_request(port, &host, "POST", "/api/v1/connect", &[("Origin", &origin)], &fresh.to_string()).0, 200, "operator can reopen without restarting the app");
+    assert_eq!(http_request(port, &host, "POST", "/api/v1/connect", &[("Origin", &origin)], &fresh.to_string()).0, 401);
+    // Exercise the desktop entry's actual app/open path without launching a GUI.
+    let bin = dir.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let opened = dir.join("opened-url");
+    std::fs::write(bin.join("xdg-open"), "#!/bin/sh\nprintf '%s' \"$1\" > \"$OPENED_URL\"\n").unwrap();
+    std::fs::set_permissions(bin.join("xdg-open"), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let reopened = Command::new(env!("CARGO_BIN_EXE_orbd")).args(["app", "--home"]).arg(&home)
+        .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
+        .env("OPENED_URL", &opened).output().unwrap();
+    assert!(reopened.status.success(), "{}", String::from_utf8_lossy(&reopened.stderr));
+    let until = Instant::now() + Duration::from_secs(5);
+    while std::fs::read_to_string(&opened).unwrap_or_default().is_empty() {
+        assert!(Instant::now() < until, "launcher must open the local browser");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let url = std::fs::read_to_string(&opened).unwrap();
+    let code = url.strip_prefix(&format!("{origin}/#connect=")).expect("fragment launch, never a query-string token");
+    assert_eq!(http_request(port, &host, "POST", "/api/v1/connect", &[("Origin", &origin)], &serde_json::json!({"code":code}).to_string()).0, 200);
+    assert_eq!(std::fs::read_to_string(home.join("workbench.token")).unwrap(), token, "reopen does not restart or rotate the existing server");
+    let config = || {
+        let (status, response) = http(port, &host, "/api/v1/config", &[("Authorization", &auth)]);
+        assert_eq!(status, 200, "{response}");
+        for secret in [code, token.as_str(), "setup-valid-secret", "setup-auth-failure-secret", "setup-redirect-secret", "setup-anthropic-secret"] {
+            assert!(!body(&response).contains(secret), "config must not expose authentication material");
+        }
+        serde_json::from_str::<Value>(body(&response)).unwrap()
+    };
+    let initial = config();
+    assert_eq!(initial["control"], true);
+    assert!(initial["setup"].is_object(), "config exposes beginner setup state");
+    assert!(initial["setup"]["provider"].is_null());
+    assert_eq!(initial["setup"]["jobs"], serde_json::json!([]));
+    let post = |action: &str, value: &Value| {
+        http_request(port, &host, "POST", &format!("/api/v1/setup/{action}"), &[("Authorization", &auth), ("Origin", &origin)], &value.to_string())
+    };
+    let provider = serde_json::json!({"provider":"openrouter","key":"setup-valid-secret","model":"fixture/priced"});
+    for action in ["models", "provider"] {
+        assert_eq!(http_request(port, &host, "POST", &format!("/api/v1/setup/{action}"), &[("Authorization", &auth)], &provider.to_string()).0, 403);
+        assert_eq!(http_request(port, &host, "POST", &format!("/api/v1/setup/{action}"), &[("Origin", &origin)], &provider.to_string()).0, 401);
+    }
+    assert_eq!(std::fs::read_to_string(&requests).unwrap(), "", "rejected requests cannot forward the key");
+    let (status, response) = post("models", &provider);
+    assert_eq!(status, 200, "{response}");
+    assert!(!response.contains("setup-valid-secret"));
+    let models: Value = serde_json::from_str(body(&response)).unwrap();
+    assert_eq!(models["models"][0]["id"], "fixture/priced");
+    assert_eq!(models["models"][0]["input_per_mtok"], 2.0);
+    assert_eq!(models["models"][0]["output_per_mtok"], 8.0);
+    assert!(models["models"][1]["input_per_mtok"].is_null());
+    assert!(!home.join("credentials.env").exists(), "listing models is not consent to save a key");
+    assert_eq!(std::fs::read_to_string(&requests).unwrap(), "GET /key\nGET /models\n");
+    for (key, http_status) in [("setup-auth-failure-secret", "401"), ("setup-redirect-secret", "302")] {
+        let mut rejected = provider.clone();
+        rejected["key"] = key.into();
+        let before = std::fs::read_to_string(&requests).unwrap();
+        let (status, response) = post("provider", &rejected);
+        assert_eq!(status, 409, "{response}");
+        let error: Value = serde_json::from_str(body(&response)).unwrap();
+        assert!(error["error"].as_str().unwrap().contains(http_status));
+        assert!(!response.contains(key));
+        assert!(!response.contains("UPSTREAM_PRIVATE_DETAIL"));
+        assert!(!response.contains("redirect-target"));
+        assert_eq!(std::fs::read_to_string(&requests).unwrap(), format!("{before}GET /key\n"), "neither a redirect nor a failed key may reach models or another destination");
+        assert!(!home.join("credentials.env").exists());
+        assert!(config()["setup"]["provider"].is_null());
+    }
+    for model in ["fixture/unavailable", "fixture/unpriced"] {
+        let mut rejected = provider.clone();
+        rejected["model"] = model.into();
+        assert_eq!(post("provider", &rejected).0, 409, "must select an available model with known prices");
+        assert!(!home.join("credentials.env").exists());
+    }
+    let anthropic = serde_json::json!({"provider":"anthropic","key":"setup-anthropic-secret","model":"claude-haiku-4-5-20251001"});
+    let (status, response) = post("models", &anthropic);
+    assert_eq!(status, 200, "{response}");
+    let listed: Value = serde_json::from_str(body(&response)).unwrap();
+    assert_eq!(listed["models"][0]["input_per_mtok"], 1.0);
+    assert_eq!(listed["models"][0]["output_per_mtok"], 5.0);
+    assert_eq!(post("provider", &anthropic).0, 200);
+    assert_eq!(config()["setup"]["provider"]["provider"], "anthropic");
+    let (status, response) = post("provider", &provider);
+    assert_eq!(status, 200, "{response}");
+    assert_eq!(serde_json::from_str::<Value>(body(&response)).unwrap()["saved"], true);
+    let saved = config()["setup"]["provider"].clone();
+    assert_eq!(saved["provider"], "openrouter");
+    assert_eq!(saved["model"], "fixture/priced");
+    assert_eq!(saved["input_per_mtok"], 2.0);
+    assert_eq!(saved["output_per_mtok"], 8.0);
+    assert_eq!(std::fs::metadata(home.join("credentials.env")).unwrap().permissions().mode() & 0o777, 0o600);
+    let h = orbd::host::Host::open(&home).unwrap();
+    assert_eq!(h.credential("OPENROUTER_API_KEY").as_deref(), Some("setup-valid-secret"));
+    assert_eq!(h.credential("ANTHROPIC_API_KEY").as_deref(), Some("setup-anthropic-secret"));
+    inspection_runs(&h);
+    let credentials = std::fs::read(home.join("credentials.env")).unwrap();
+    let before = std::fs::read_to_string(&requests).unwrap();
+    for state in ["Paused", "Running", "AwaitingApproval", "Verifying"] {
+        h.conn.execute("UPDATE agent_runs SET state=?1 WHERE id='run-a'", [state]).unwrap();
+        let mut changed = provider.clone();
+        changed["key"] = "setup-must-not-replace-secret".into();
+        let (status, response) = post("provider", &changed);
+        assert_eq!(status, 409, "active {state}: {response}");
+        assert!(body(&response).contains("active"), "active work is rejected before provider validation");
+        assert_eq!(config()["setup"]["provider"], saved);
+        assert_eq!(std::fs::read(home.join("credentials.env")).unwrap(), credentials);
+    }
+    assert_eq!(std::fs::read_to_string(&requests).unwrap(), before, "active work forbids even metadata validation for a settings change");
+    assert_eq!(h.conn.query_row("SELECT count(*) FROM workbench_commands", [], |r| r.get::<_,i64>(0)).unwrap(), 0, "provider keys and setup payloads never enter the command journal");
+    assert_eq!(h.conn.query_row("SELECT count(*) FROM model_calls", [], |r| r.get::<_,i64>(0)).unwrap(), 0, "setup does not dispatch model inference");
+    let command = |id: &str, value: Value| http_request(port, &host, "POST", "/api/v1/commands",
+        &[("Authorization", &auth), ("Origin", &origin), ("Idempotency-Key", id)], &value.to_string());
+    for (id, source, confirmed) in [("no-hooks", dir.to_str().unwrap(), false), ("bad-source", "https://evil.example/repo", true),
+        ("bad-path", "/nonexistent-imorb-workbench-fixture", true)] {
+        assert_eq!(command(id, serde_json::json!({"action":"create_workspace","name":"example","source":source,"setup_confirmed":confirmed})).0, 409);
+    }
+    assert_eq!(config()["setup"]["jobs"], serde_json::json!([]), "refused setup never schedules a job");
+    for (id, state) in [("queued-fixture", "Queued"), ("running-fixture", "Running")] {
+        h.conn.execute("INSERT INTO workbench_setup_jobs(id,name,source,state,created_at,updated_at) VALUES (?1,?1,'/fixture',?2,0,0)", rusqlite::params![id,state]).unwrap();
+    }
+    server.sigkill();
+    let (mut restarted, new_port) = start();
+    let new_host = format!("127.0.0.1:{new_port}");
+    assert_eq!(http(new_port, &new_host, "/api/v1/config", &[("Authorization", &auth)]).0, 401);
+    let new_token = std::fs::read_to_string(home.join("workbench.token")).unwrap();
+    let (status, response) = http(new_port, &new_host, "/api/v1/config", &[("Authorization", &format!("Bearer {new_token}"))]);
+    assert_eq!(status, 200);
+    let recovered: Value = serde_json::from_str(body(&response)).unwrap();
+    assert_eq!(recovered["setup"]["provider"], saved, "provider setup persists across app restart");
+    let jobs = recovered["setup"]["jobs"].as_array().unwrap();
+    assert_eq!(jobs.len(), 2);
+    assert!(jobs.iter().all(|job| job["state"] == "Interrupted"), "interrupted hooks are not automatically replayed");
+    assert!(!response.contains("setup-valid-secret"));
+    assert_eq!(std::fs::read(home.join("credentials.env")).unwrap(), credentials);
+    restarted.sigkill();
+    metadata.sigkill();
+    drop(h);
+    std::fs::remove_dir_all(dir).unwrap();
+    matrix("workbench app | new home; private single-use connect; exact Origin; metadata-only provider validation; private persistent key; priced available model; active settings locked; redirect/auth failures sanitized");
+}
+
+#[test]
+fn workbench_installation_is_explicit_durable_and_fail_closed() {
+    let h = inspection_host();
+    let start = |control: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_orbd"));
+        command.args(["host","workbench","--bind","127.0.0.1:0"]);
+        if control { command.arg("--control"); }
+        let mut child = command.env("ORBD_HOME", &h.home).env("ORBD_PACKAGED", "1")
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(child.stderr.as_mut().unwrap()).read_line(&mut line).unwrap();
+        let port: u16 = line.trim().rsplit(':').next().unwrap().parse().unwrap();
+        (common::Sup {child, log:h.home.join("unused.log")}, port)
+    };
+    let (mut server, port) = start(true);
+    let host = format!("127.0.0.1:{port}");
+    let origin = format!("http://{host}");
+    let token = format!("Bearer {}", std::fs::read_to_string(h.home.join("workbench.token")).unwrap());
+    let post = |id: &str, command: Value| http_request(port, &host, "POST", "/api/v1/commands",
+        &[("Authorization", &token),("Origin", &origin),("Idempotency-Key", id)], &command.to_string());
+    let config = || {
+        let (status, response) = http(port, &host, "/api/v1/config", &[("Authorization", &token)]);
+        assert_eq!(status, 200);
+        serde_json::from_str::<Value>(body(&response)).unwrap()
+    };
+    assert_eq!(config()["installation"]["state"], "Needed");
+    assert_eq!(post("no-consent", serde_json::json!({"action":"prepare_host","setup_confirmed":false})).0, 409);
+    assert_eq!(post("active-work", serde_json::json!({"action":"prepare_host","setup_confirmed":true})).0, 409, "paused work also blocks system configuration");
+    assert_eq!(h.conn.query_row("SELECT count(*) FROM workbench_installation", [], |r|r.get::<_,i64>(0)).unwrap(), 0);
+    assert_eq!(post("blocked-workspace", serde_json::json!({"action":"create_workspace","name":"new","source":"https://github.com/octocat/Hello-World","setup_confirmed":true})).0, 409);
+    assert_eq!(h.conn.query_row("SELECT count(*) FROM workbench_setup_jobs", [], |r|r.get::<_,i64>(0)).unwrap(), 0);
+    // Seed an interrupted operation without ever invoking the privileged helper.
+    h.conn.execute("INSERT INTO workbench_installation VALUES(1,'Running',NULL)", []).unwrap();
+    server.sigkill();
+    let (mut server, port) = start(true);
+    let host = format!("127.0.0.1:{port}");
+    let token = format!("Bearer {}", std::fs::read_to_string(h.home.join("workbench.token")).unwrap());
+    let (_, response) = http(port, &host, "/api/v1/config", &[("Authorization", &token)]);
+    let config: Value = serde_json::from_str(body(&response)).unwrap();
+    assert_eq!(config["installation"]["state"], "Interrupted");
+    assert!(config["installation"]["error"].as_str().unwrap().contains("retry explicitly"));
+    assert_eq!(h.conn.query_row("SELECT count(*) FROM model_calls", [], |r|r.get::<_,i64>(0)).unwrap(), 0);
+    server.sigkill();
+    h.conn.execute("UPDATE workbench_installation SET state='Running'", []).unwrap();
+    let (mut server, port) = start(false);
+    let host = format!("127.0.0.1:{port}");
+    let token = format!("Bearer {}", std::fs::read_to_string(h.home.join("workbench.token")).unwrap());
+    let (_, response) = http(port, &host, "/api/v1/config", &[("Authorization", &token)]);
+    assert_eq!(serde_json::from_str::<Value>(body(&response)).unwrap()["installation"]["state"], "Running", "read-only inspection never recovers or writes installation state");
+    let command = serde_json::json!({"action":"prepare_host","setup_confirmed":true}).to_string();
+    assert_eq!(http_request(port, &host, "POST", "/api/v1/commands", &[("Authorization", &token),("Origin", &format!("http://{host}")),("Idempotency-Key","readonly")], &command).0, 405);
+    server.sigkill();
+    std::fs::remove_dir_all(&h.home).unwrap();
 }
 
 #[test]
@@ -824,6 +1178,7 @@ fn workbench_evidence_requires_host_digests_and_contained_files() {
 #[test]
 fn workbench_chat_commands_are_scoped_durable_and_not_replayed() {
     let h = inspection_host();
+    inspection_goal(&h);
     for (seq, role, content) in [(1,"user","goal plus generated instructions"), (2,"assistant","Checked Ω and <script>literal text</script>")] {
         h.conn.execute("INSERT INTO agent_messages (run_id,seq,role,content,created_at) VALUES ('run-a',?1,?2,?3,0)", rusqlite::params![seq,role,content]).unwrap();
     }
@@ -865,6 +1220,24 @@ fn workbench_chat_commands_are_scoped_durable_and_not_replayed() {
         const assert=(v,m)=>{if(!v)throw Error(m)};
         const refuse=async (command,id,status)=>{try{await c.command(command,id);throw Error('accepted invalid command')}catch(e){assert(e.status===status,id+': '+e.message)}};
         assert((await c.options()).control===true,'control mode');
+        await refuse({action:'goal_start',goal:'stored-goal',spend_confirmed:false},'goal-no-spend',409);
+        await refuse({action:'goal_start',goal:'stored-goal'},'goal-missing-spend',400);
+        await refuse({action:'goal_start',goal:'missing',spend_confirmed:true},'goal-missing',409);
+        await refuse({action:'goal_pause',goal:'../stored-goal'},'goal-invalid',409);
+        await refuse({action:'goal_start',goal:'stored-goal',spend_confirmed:true,shell:'true'},'goal-shell',400);
+        const start={action:'goal_start',goal:'stored-goal',spend_confirmed:true};
+        const accepted=await c.command(start,'goal-start');
+        assert(accepted.goal==='stored-goal'&&accepted.accepted===true&&!accepted.run,'goal response shape');
+        assert((await c.goal('stored-goal')).state==='Running','goal started');
+        await c.command({action:'goal_pause',goal:'stored-goal'},'goal-pause');
+        await c.command(start,'goal-start');
+        assert((await c.goal('stored-goal')).state==='Paused','idempotent start replay must not resume scheduling');
+        await refuse({...start,spend_confirmed:false},'goal-start',409);
+        await c.command(start,'goal-resume');
+        await c.command({action:'goal_cancel',goal:'stored-goal'},'goal-cancel');
+        await c.command({action:'goal_cancel',goal:'stored-goal'},'goal-cancel');
+        assert((await c.goal('stored-goal')).state==='Cancelled','goal cancelled');
+        await refuse(start,'goal-terminal',409);
         const p=await c.messages('run-a',{limit:1});
         assert(p.messages[0].content==='Fix clamp bounds'&&p.next_cursor===1&&p.has_more,'goal projection and cursor');
         const q=await c.messages('run-a',{after:p.next_cursor,limit:1});
@@ -936,10 +1309,12 @@ fn goals_reject_unbounded_plans_and_persist_controls() {
         "steps":[step("research","researcher"),step("build","builder")]});
     plan["steps"][1]["depends_on"] = json!(["research"]);
     let original = plan.clone();
-    for change in ["budget", "cycle", "orb", "proof", "role", "engine", "review_model", "duplicate_dependency", "empty_acceptance", "too_many"] {
+    for change in ["budget", "zero_tokens", "negative_tokens", "cycle", "orb", "proof", "role", "engine", "review_model", "duplicate_dependency", "empty_acceptance", "too_many", "zero_parallel", "excess_parallel", "integration_without_dependency", "integration_read_only"] {
         let mut bad = original.clone();
         match change {
             "budget" => bad["steps"][1]["max_usd"] = json!(0.3),
+            "zero_tokens" => bad["steps"][1]["max_tokens"] = json!(0),
+            "negative_tokens" => bad["steps"][1]["max_tokens"] = json!(-1),
             "cycle" => bad["steps"][0]["depends_on"] = json!(["build"]),
             "orb" => bad["steps"][1]["orb"] = json!("research"),
             "proof" => bad["steps"][1]["proof"]["criteria"] = json!([]),
@@ -949,6 +1324,10 @@ fn goals_reject_unbounded_plans_and_persist_controls() {
             "duplicate_dependency" => bad["steps"][1]["depends_on"] = json!(["research","research"]),
             "empty_acceptance" => bad["acceptance"] = json!(" "),
             "too_many" => bad["steps"] = json!(vec![step("research","researcher");9]),
+            "zero_parallel" => bad["max_parallel"] = json!(0),
+            "excess_parallel" => bad["max_parallel"] = json!(3),
+            "integration_without_dependency" => { bad["steps"][1]["depends_on"] = json!([]); bad["steps"][1]["integrate_dependencies"] = json!(true); }
+            "integration_read_only" => { bad["steps"][1]["role"] = json!("researcher"); bad["steps"][1]["integrate_dependencies"] = json!(true); }
             _ => unreachable!(),
         }
         assert!(goals::create(&h,"refused",&bad.to_string()).is_err(),"accepted {change}");
@@ -956,8 +1335,22 @@ fn goals_reject_unbounded_plans_and_persist_controls() {
     assert!(goals::create(&h,"goal",&original.to_string()).is_err(),"cannot adopt existing runs under a fresh budget");
     goals::create(&h,"durable-goal",&original.to_string()).unwrap();
     goals::create(&h,"durable-goal",&original.to_string()).unwrap();
+    // Upgrade fixture: older stored plans lack the new defaulted fields.
+    let encoded: String = h.conn.query_row("SELECT spec FROM goals WHERE id='durable-goal'",[],|r|r.get(0)).unwrap();
+    let mut legacy: Value = serde_json::from_str(&encoded).unwrap();
+    legacy.as_object_mut().unwrap().remove("max_parallel");
+    for step in legacy["steps"].as_array_mut().unwrap() {
+        step.as_object_mut().unwrap().remove("integrate_dependencies");
+        step.as_object_mut().unwrap().remove("max_tokens");
+    }
+    let encoded = legacy.to_string();
+    let digest = orbd::util::sha256_hex(encoded.as_bytes());
+    h.conn.execute("UPDATE goals SET spec=?1,spec_sha256=?2 WHERE id='durable-goal'",rusqlite::params![encoded,digest]).unwrap();
+    goals::create(&h,"durable-goal",&original.to_string()).unwrap();
+    assert_eq!(h.conn.query_row("SELECT spec_sha256 FROM goals WHERE id='durable-goal'",[],|r|r.get::<_,String>(0)).unwrap(),digest,"replaying a legacy plan must not rewrite its original identity");
     assert_eq!(goals::list(&h.conn).unwrap().len(),1);
     assert_eq!(goals::show(&h,"durable-goal").unwrap()["state"],"Draft");
+    assert_eq!(goals::show(&h,"durable-goal").unwrap()["max_parallel"],1,"old plans remain sequential by default");
     assert_eq!(h.conn.query_row("SELECT count(*) FROM agent_runs",[],|r|r.get::<_,i64>(0)).unwrap(),2,"storing a plan must not start an agent");
     plan["objective"] = json!("A different instruction");
     assert!(goals::create(&h,"durable-goal",&plan.to_string()).is_err());
@@ -975,6 +1368,15 @@ fn goals_reject_unbounded_plans_and_persist_controls() {
     goals::create(&h,"expired",&original.to_string()).unwrap();
     h.conn.execute("UPDATE goals SET deadline_at=0 WHERE id='expired'",[]).unwrap();
     assert!(goals::control(&h.conn,"expired","start").is_err());
+    let mut configured = original.clone();
+    configured["steps"][1]["max_tokens"] = json!(1_000_000);
+    goals::create(&h,"token-budget",&configured.to_string()).unwrap();
+    let configured_view = goals::show(&h,"token-budget").unwrap();
+    assert_eq!(configured_view["steps"][0]["max_tokens"],50_000,"legacy limits must not silently expand");
+    assert_eq!(configured_view["steps"][1]["max_tokens"],1_000_000);
+    assert_eq!(configured_view["max_usd"],0.5,"a larger token allowance does not increase spend authority");
+    configured["steps"][1]["max_tokens"] = json!(2_000_000);
+    assert!(goals::create(&h,"token-budget",&configured.to_string()).is_err(),"token allocations are immutable too");
     drop(h);
     std::fs::remove_dir_all(home).unwrap();
 }

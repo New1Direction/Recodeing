@@ -136,8 +136,11 @@ See [workbench setup, API and limits](docs/workbench.md).
 - **Still limited:** Pilot's natural-language workflow, live cross-model review quality and
   real Mac runner operation are not established by those results. External Claude Code is
   unavailable. The local workbench has chat and run controls, but no shared browser terminal,
-  attachments, token streaming, native desktop package, preview annotations, hosted/mobile
+  attachments, token streaming, preview annotations, hosted/mobile
   interface, Kubernetes, multi-host scheduler or automatic deployment.
+- **Linux installer:** a locally built [Debian/Ubuntu package](docs/installation.md)
+  opens the browser journey with explicit host-permission setup. It is not yet a
+  signed release or a clean-desktop installation qualification.
 - **Security is scoped:** default-deny managed-orb networking and authenticated HTTPS grants
   are implemented. Host root/Docker remain trusted; secrets are plaintext in private host
   files; portals need loopback or an independently configured TLS proxy.

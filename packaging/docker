@@ -1,0 +1,15 @@
+#!/usr/bin/python3 -I
+"""Use the explicitly granted Docker group without requiring logout/reboot."""
+import grp
+import os
+import pwd
+import sys
+
+if __name__ == "__main__":
+    group = grp.getgrnam("docker")
+    if os.geteuid() == 0 or group.gr_gid in os.getgroups() or os.getgid() == group.gr_gid:
+        os.execv("/usr/bin/docker", ["docker", *sys.argv[1:]])
+    if pwd.getpwuid(os.getuid()).pw_name not in group.gr_mem:
+        sys.exit("Finish ImOrb host installation before using Docker.")
+    user = pwd.getpwuid(os.getuid()).pw_name
+    os.execv("/usr/bin/sudo", ["sudo", "-n", "-H", "-u", user, "-g", "docker", "--", "/usr/bin/docker", *sys.argv[1:]])

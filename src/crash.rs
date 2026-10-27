@@ -34,6 +34,7 @@ pub const POINTS: &[&str] = &[
     "engine.model.after_upstream",
     "workbench.after_command",
     "goal.after_admission",
+    "goal.dependencies_after_apply",
     "goal.before_completion",
     "goal.after_completion",
 ];

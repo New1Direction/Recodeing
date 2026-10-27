@@ -1,7 +1,7 @@
 # Persistent goals
 
 A goal owns an approved plan, not just a conversation. ImOrb stores the plan,
-admits one bounded step at a time, checks each result independently, and recovers
+admits bounded steps in parallel, checks each result independently, and recovers
 from its journal after the supervisor stops.
 
 **Scope:** one Linux/Docker control host, first-party engine, 1–8 agents in distinct
@@ -28,10 +28,22 @@ the run ID, receipt/diff/proof hashes, verification outcomes and diff text. Full
 logs remain in the proof bundle instead of being repeated on every model turn.
 Diff contents are untrusted data, not additional authority.
 
-**A dependency does not apply its patch to another orb.** The receiving agent gets
-context and evidence. The final result is a set of verified step artifacts, not
-an automatically integrated branch. Acceptance, applying patches, pushing and
-deployment remain separate actions.
+Dependencies transfer context and evidence by default. A builder can explicitly
+opt into applying its dependencies' verified patches with
+`"integrate_dependencies": true`. The host checks current receipt/diff/proof
+integrity, requires the same source commit, and tests the complete combination in
+a temporary Git index before modifying the receiving workspace. The builder then
+works on that combination; its complete result still needs fresh independent
+verification and its own acceptance proof. This does not authorize pushing or
+deployment.
+
+Integration is deliberately conservative: direct dependency diffs total at most
+64 KiB, must combine without conflicts, and need a clean target (or the exact
+previously applied combination after a crash). Dirty, partially applied,
+overlapping or transitively duplicated changes block rather than being reset,
+silently dropped or automatically resolved. Resolve the situation explicitly;
+there is no automatic merge agent. Imported changes do not gain instruction or
+skill authority: the run's instruction snapshot is taken before integration.
 
 ## Create and start a goal
 
@@ -57,6 +69,7 @@ Save as `goal.json`, replace `YOUR_MODEL_ID`, and adapt the commands to your rep
       "instruction": "Read src/math.ts without editing. The host runs the checks.",
       "model": "YOUR_MODEL_ID",
       "max_usd": 0.2,
+      "max_tokens": 1000000,
       "verify": "bun test test/math.test.ts",
       "proof": {
         "criteria": [
@@ -75,6 +88,7 @@ Save as `goal.json`, replace `YOUR_MODEL_ID`, and adapt the commands to your rep
       "instruction": "Add clamp(value, min, max), reject min > max, and add tests.",
       "model": "YOUR_MODEL_ID",
       "max_usd": 0.8,
+      "max_tokens": 1000000,
       "depends_on": ["inspect"],
       "verify": "bun test",
       "protect": ["test/math.test.ts"],
@@ -114,6 +128,14 @@ not extend it. To change the plan or limits, authorize a new goal.
 
 - Dependencies must name distinct earlier steps: an ordered DAG, no cycles or
   recursive delegation. At most eight steps; each uses a distinct orb.
+- `max_parallel` defaults to 1 for existing sequential plans. Set it between 1
+  and the number of steps to admit that many ready children concurrently.
+  Dependencies still wait for verified completion, and parallelism never expands
+  the sum of the fixed child allocations. A child failure or goal deadline also
+  requests cancellation of already admitted siblings.
+- `integrate_dependencies` defaults to false and is allowed only on builders
+  with declared dependencies. To combine two parallel builders, use a third
+  builder from the same base commit, depend on both step IDs, and enable it.
 - Each step needs a role, model, positive finite allocation, verification command
   and at least one executable proof criterion. Allocations must sum to no more
   than the goal's budget. Unused money is not reassigned automatically.
@@ -126,7 +148,15 @@ not extend it. To change the plan or limits, authorize a new goal.
 - Reviewer/verifier model IDs must differ from every builder's model. A named
   reviewer role does not itself provide a semantic review verdict. The existing
   opt-in [different-model review gate](contractor-skills.md) is separate.
-- Child run settings: 20 turns, 80 tool calls, 50,000 tokens, three verifications,
+- Each step may set a positive `max_tokens` cumulative input + output allowance,
+  for example `1000000` (the standalone agent default). Repeated history counts
+  again on each call; this is not the model's context-window size. Omitted values
+  retain the legacy 50,000-token allowance, including on older stored plans.
+  The allowance is immutable with the plan and does not increase `max_usd`:
+  the gateway still reserves each call against the same fixed dollar allocation,
+  including uncertain-call reservations. Use a new approved plan to change it;
+  resume never silently expands an existing child's authority.
+- Other child settings: 20 turns, 80 tool calls, three verifications,
   60-second tool timeout, and the earlier of child/goal deadlines. Runner jobs
   are disabled for this slice. Registered project restrictions still apply.
   Existing token accounting checks the threshold before another turn; a returned
@@ -149,6 +179,11 @@ orbd host goal cancel arithmetic
 run IDs, known cost and lost-cost upper bounds, result messages, and current
 evidence validity. Use child IDs with `orbd host agent status`, `receipt`, `diff`
 and `proof --json` for the existing detailed inspection surfaces.
+
+The [local workbench](workbench.md) also lists stored goals, their concurrency,
+dependencies, child states and evidence. Control mode can start/resume scheduling
+with explicit spending confirmation, pause scheduling, or cancel a goal. Open a
+child to inspect its chat and proof. Plan creation remains in the CLI.
 
 | State | Meaning |
 |---|---|
@@ -182,6 +217,14 @@ changed evidence blocks progress. A dependency diff above 64 KiB also blocks:
 it is not silently truncated. An explicit restart after restoring valid evidence
 does not rerun completed agents.
 
+An integration can change files before the run-publication transaction commits.
+After a crash in that window the step remains unbound. Recovery rebuilds the
+expected Git tree from the current hash-checked dependency evidence and accepts
+only an exact index/worktree match; it does not reapply patches or replay completed
+parent inference. A partial application blocks for operator reconciliation.
+`dependencies_integrated` records the source runs, hashes and resulting tree in
+the same transaction that publishes the receiving child.
+
 Completion is historical: deleting an artifact afterward does not rewrite that
 history. `show` rechecks it and reports `evidence_valid_now: false`. Always inspect
 that field as well as the goal state. Host database loss/corruption is not covered
@@ -196,9 +239,10 @@ On a disposable Linux/Docker host with the documented isolation prerequisites:
 cargo build --tests
 cargo test --test platform goals_
 cargo test --test agent persistent_goal_coordinates_isolated_agents_and_survives_crash -- --nocapture
+cargo test --test agent parallel_goal_integrates_verified_patches_recovers_and_serves -- --nocapture
 ```
 
-The Docker journey uses a **scripted local provider**, two real isolated orbs,
+The sequential Docker journey uses a **scripted local provider**, two real isolated orbs,
 real tools, fresh verifier sandboxes and asymmetric clamp inputs. It kills agentd
 after admission and before/after the completion commit. It also checks denied
 researcher edits, scheduling pause, missing/tampered receipts, explicit recovery,
@@ -206,6 +250,32 @@ child pause/cancel, deadline expiry, bounded allocations, one dependency message
 and no duplicate provider requests after recovery. Evidence exports to
 `target/goal-evidence/goal-clamp/`; scenario summaries to `target/failure-matrix.log`.
 
+The parallel journey overlaps two builder requests, integrates their separately
+verified modules in a third orb, kills the supervisor after patch application,
+and recovers without repeating parent inference. The combined result passes a
+fresh proof and serves `33` over the authenticated portal (401 with a wrong
+token). A second plan makes conflicting additions: combination blocks without
+changing the target or dispatching its integrator. No paid provider is involved.
+
 This establishes the single-host orchestration path, not live-model planning
 quality, second-machine recovery, external-engine containment or superiority to
 another product. See the [audit and next gates](autonomous-work.md).
+
+An operator-authorized Anthropic follow-up on 2026-10-27 independently verified
+two real Haiku 4.5 builders and recovered the patch-application crash window with
+all 13 parent model-call rows unchanged. The integrator then hit the fixed
+50,000-token cumulative limit before verification or service registration, so
+the full goal and combined HTTP checks did not pass. This local development
+experiment does not qualify the release acceptance driver; see the audit for
+retained failures, token-priced cost estimates and remaining context limits.
+
+After making the cumulative allowance explicit, an operator-authorized rerun
+changed only disposable orb identities and `max_tokens: 1000000` per child.
+The same instructions, checks and $1.50 allocation completed: all three fresh
+proofs passed, the integration crash recovered without changing any of the 18
+parent call rows, and authenticated HTTP returned computed `{"score":8}` (wrong
+token: 401). The integrator used 224,924 cumulative tokens across 17 turns.
+Reported tokens imply $0.387876, with no lost/replacement calls. Evidence is in
+`target/live-goal-evidence/token-budget-2678a7ef43/`. This is a passing local
+development scenario, not exact-head release qualification or a general coding
+quality benchmark; earlier failures remain retained.

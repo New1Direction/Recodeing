@@ -1,0 +1,89 @@
+"""Installer file/authorization contracts; never modify the test host."""
+import hashlib
+import importlib.machinery
+import importlib.util
+import io
+import os
+from pathlib import Path
+import stat
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+
+def load(name):
+    loader = importlib.machinery.SourceFileLoader(name, str(Path(__file__).resolve().parents[1] / "packaging" / name))
+    spec = importlib.util.spec_from_loader(name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+class InstallerContracts(unittest.TestCase):
+    def test_verified_runtime_is_atomic_and_does_not_extract_other_paths(self):
+        prepare = load("prepare")
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("release/bun", b"verified-runtime")
+            z.writestr("../outside", b"must-not-extract")
+        digest = hashlib.sha256(archive.getvalue()).hexdigest()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "bin"
+            archive.seek(0)
+            prepare.install_runtime(root, archive, digest, "release/bun")
+            self.assertEqual((root / "bun").read_bytes(), b"verified-runtime")
+            self.assertEqual(stat.S_IMODE((root / "bun").stat().st_mode), 0o755)
+            self.assertEqual(list(Path(directory).iterdir()), [root])
+            archive.seek(0)
+            with self.assertRaisesRegex(RuntimeError, "checksum"):
+                prepare.install_runtime(root, archive, "0" * 64, "release/bun")
+            self.assertEqual((root / "bun").read_bytes(), b"verified-runtime")
+            self.assertEqual(list(root.iterdir()), [root / "bun"])
+        with self.assertRaisesRegex(RuntimeError, "Non-HTTPS"):
+            prepare.HTTPSRedirect().redirect_request(None, None, 302, "", {}, "http://example.invalid/bun.zip")
+
+    def test_host_configuration_preserves_foreign_files_and_symlinks(self):
+        helper = load("configure-host")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "imorb.conf"
+            helper.write_owned(path, "br_netfilter\n", 0o644)
+            helper.write_owned(path, "br_netfilter\n", 0o644)
+            self.assertEqual(path.read_text(), "br_netfilter\n")
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o644)
+            with self.assertRaisesRegex(RuntimeError, "differs"):
+                helper.write_owned(path, "different\n", 0o644)
+            link = Path(directory) / "link"
+            link.symlink_to(path)
+            with self.assertRaisesRegex(RuntimeError, "differs"):
+                helper.write_owned(link, "br_netfilter\n", 0o644)
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(path.read_text(), "br_netfilter\n")
+
+    def test_privileged_helper_requires_regular_authorized_caller_and_no_arguments(self):
+        helper = load("configure-host")
+        with patch.object(helper.os, "geteuid", return_value=1000), patch.object(helper.sys, "argv", ["configure-host"]):
+            with self.assertRaises(RuntimeError):
+                helper.account()
+        with patch.object(helper.os, "geteuid", return_value=0), patch.object(helper.sys, "argv", ["configure-host", "other-user"]):
+            with self.assertRaises(RuntimeError):
+                helper.account()
+        with patch.object(helper.os, "geteuid", return_value=0), patch.object(helper.sys, "argv", ["configure-host"]), patch.dict(os.environ, {"PKEXEC_UID":"0"}):
+            with self.assertRaises(RuntimeError):
+                helper.account()
+        user = helper.pwd.struct_passwd(("desktop-user", "x", 1001, 1001, "", "/home/desktop-user", "/bin/bash"))
+        with patch.object(helper.os, "geteuid", return_value=0), patch.object(helper.sys, "argv", ["configure-host"]), patch.dict(os.environ, {"PKEXEC_UID":"1001"}), patch.object(helper.pwd, "getpwuid", return_value=user):
+            self.assertEqual(helper.account().pw_uid, 1001)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ["run/systemd/system", "etc/modules-load.d", "etc/sysctl.d", "etc/sudoers.d"]:
+                (root / name).mkdir(parents=True)
+            with patch.object(helper, "Path", side_effect=lambda p: root / str(p).lstrip("/")), patch.object(helper, "account", return_value=user), patch.object(helper.subprocess, "run"):
+                helper.configure()
+            policy = root / "etc/sudoers.d/imorb-1001"
+            self.assertEqual(policy.read_text(), "desktop-user ALL=(root) NOPASSWD: /usr/sbin/nft\ndesktop-user ALL=(desktop-user:docker) NOPASSWD: /usr/bin/docker\n")
+            self.assertEqual(stat.S_IMODE(policy.stat().st_mode), 0o440)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -54,6 +54,9 @@ orbd host agent receipt <run>              # evidence receipt (JSON)
 
 `ORBD_MODEL_BASE_URL` points the gateway at any OpenAI-compatible endpoint. The default is
 `https://openrouter.ai/api/v1`. The tests point it at a scripted server.
+Requests omit OpenRouter's deprecated `usage.include` extension, which strict
+compatible endpoints reject. Usage still comes from the response; missing USD
+cost requires configured token prices, not an assumption that inference is free.
 
 ### Anthropic API acceptance
 

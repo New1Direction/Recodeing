@@ -1,5 +1,12 @@
 import { ImOrbClient } from "./client.js";
 
+function takeLaunchCode() {
+  const code = new URLSearchParams(location.hash.slice(1)).get("connect");
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  return code;
+}
+let launchCode = takeLaunchCode();
+
 const $ = (selector) => document.querySelector(selector);
 const node = (tag, text, className) => {
   const el = document.createElement(tag);
@@ -11,7 +18,10 @@ const money = (n) => `$${Number(n ?? 0).toFixed(4)}`;
 const stateClass = (state) => ({ Completed: "good", Failed: "bad", Cancelled: "muted", Paused: "warn", AwaitingApproval: "warn" })[state] ?? "active";
 let client, controller, timer, serial = 0, selected = "", tab = "chat", cursor = 0;
 let runs = [], events = [], detail = null, evidence = null;
-let options = null, creating = false, messages = [], queued = [], messageCursor = 0, pending = null, sending = false;
+let options = null, creating = false, setupOpen = false, messages = [], queued = [], messageCursor = 0, pending = null, sending = false;
+let goals = [], selectedGoal = "", goalDetail = null;
+let setupBusy = false, providerModels = [];
+let installationNeedsReopen = false;
 const drafts = new Map();
 
 function message(text, failed = false) {
@@ -45,13 +55,17 @@ function renderRuns() {
     button.addEventListener("click", () => selectRun(run.id));
     groups.get(run.orb).append(button);
   }
-  if (!list.children.length) list.append(node("p", runs.length ? "No matching runs." : "No runs yet. Start a coding task in the CLI.", "empty"));
+  if (!list.children.length) list.append(node("p", runs.length ? "No matching runs." : "No runs yet. Open Setup for your first task.", "empty"));
 }
 
 function selectRun(id) {
-  if (id === selected && !creating) return;
+  if (id === selected && !creating && !selectedGoal) return;
+  selectedGoal = "";
+  goalDetail = null;
   drafts.set(selected, $("#instruction").value);
   creating = false;
+  setupOpen = false;
+  $("#setup").hidden = true;
   $("#new-task").hidden = true;
   $("#summary").hidden = false;
   $("#run-menu").hidden = true;
@@ -74,6 +88,94 @@ function selectRun(id) {
   $(".reading-area").scrollTop = 0;
   renderRuns();
   refresh();
+}
+
+function renderGoals() {
+  const root = $("#goals");
+  const signature = JSON.stringify([goals, selectedGoal]);
+  if (root.dataset.signature === signature) return;
+  root.dataset.signature = signature;
+  $("#goal-count").textContent = goals.length;
+  root.replaceChildren();
+  for (const goal of goals) {
+    const button = node("button", undefined, "run");
+    button.setAttribute("aria-pressed", String(goal.id === selectedGoal));
+    button.title = `${goal.id} · ${goal.state}`;
+    button.append(node("span", goal.state, `badge ${stateClass(goal.state)}`), node("span", goal.objective, "run-title"));
+    button.addEventListener("click", () => selectGoal(goal.id));
+    root.append(button);
+  }
+  if (!goals.length) root.append(node("p", "No stored goals. Create an immutable plan through the CLI.", "empty"));
+}
+
+function selectGoal(id) {
+  drafts.set(selected, $("#instruction").value);
+  selected = "";
+  selectedGoal = id;
+  creating = false;
+  setupOpen = false;
+  detail = evidence = goalDetail = null;
+  document.body.classList.remove("chat-mode");
+  $("#setup").hidden = true;
+  $("#new-task").hidden = $("#review").hidden = $("#run-menu").hidden = true;
+  $("#run-menu").open = false;
+  $("#summary").hidden = false;
+  $("#run-tabs").hidden = false;
+  delete $("#summary").dataset.signature;
+  $("#summary").replaceChildren(node("p", "Loading goal…", "empty"));
+  $(".reading-area").scrollTop = 0;
+  renderComposer();
+  renderRuns();
+  renderGoals();
+  refresh();
+}
+
+function renderGoal() {
+  const goal = goalDetail;
+  const root = $("#summary");
+  const signature = JSON.stringify(goal);
+  if (root.dataset.signature === signature) return;
+  root.dataset.signature = signature;
+  root.replaceChildren(node("h1", goal.objective));
+  $("#thread-title").textContent = goal.objective;
+  $("#thread-title").title = goal.objective;
+  root.append(node("span", goal.state, `badge ${stateClass(goal.state)}`), node("p", `${goal.id} · Maximum parallel children: ${goal.max_parallel}`, "metadata"));
+  if (goal.reason) root.append(node("p", goal.reason, "reason"));
+  const stats = node("div", undefined, "stats");
+  for (const [label, value, help] of [
+    ["Recorded response cost", money(goal.usage.known_usd), "Known cost, not an invoice"],
+    ["Lost-call reservation", money(goal.usage.lost_upper_usd), "Actual lost-call charge is unknown"],
+    ["Goal budget", money(goal.max_usd), `${goal.progress.completed} / ${goal.progress.total} children completed`],
+  ]) {
+    const stat = node("div", undefined, "stat");
+    stat.append(node("span", label), node("strong", value), node("small", help));
+    stats.append(stat);
+  }
+  root.append(stats, node("p", "Plans are immutable and created through the CLI. Pausing stops new scheduling, not already active children. Starting work starts the supervisor automatically.", "hint"));
+  if (options.control) {
+    for (const action of ["Draft","Paused","Blocked"].includes(goal.state) ? ["start","cancel"] : goal.state === "Running" ? ["pause","cancel"] : []) {
+      const button = node("button", action === "start" ? "Start / resume scheduling" : action === "pause" ? "Pause scheduling" : "Cancel goal", "command-button");
+      button.addEventListener("click", () => {
+        if (action === "start" && !confirm(`Authorize scheduling this stored plan using its remaining budget?\nGoal cap: ${money(goal.max_usd)}\nRecorded cost: ${money(goal.usage.known_usd)}\nLost-call reservation: ${money(goal.usage.lost_upper_usd)}\nNo budget increase.`)) return;
+        if (action === "cancel" && !confirm("Cancel this goal and request cancellation of its active children? Recorded work and history will remain.")) return;
+        sendCommand({action:`goal_${action}`,goal:goal.id,...(action === "start" ? {spend_confirmed:true} : {})});
+      });
+      root.append(button);
+    }
+  }
+  root.append(node("h2", "Children & dependencies"));
+  for (const step of goal.steps) {
+    const card = node("section", undefined, "proof-card");
+    card.append(node("h3", `${step.id} · ${step.role} · ${step.orb}`), node("p", `Step: ${step.state} · Run: ${step.run_state ?? "not started"}`), node("p", `Depends on: ${step.depends_on.join(", ") || "none"} · Integrate dependency changes: ${step.integrate_dependencies ? "yes" : "no"}`, "metadata"));
+    if (step.state_reason) card.append(node("p", step.state_reason, "reason"));
+    card.append(node("p", step.evidence_valid_now === true ? "Evidence valid now" : step.evidence_valid_now === false ? "Evidence invalid now — inspect child proof" : "No verified completion evidence yet", step.evidence_valid_now === true ? "good" : "warn"));
+    if (step.run_id) {
+      const button = node("button", "Open child chat & evidence");
+      button.addEventListener("click", () => selectRun(step.run_id));
+      card.append(button);
+    }
+    root.append(card);
+  }
 }
 
 function renderSummary() {
@@ -255,12 +357,26 @@ async function refresh() {
   const signal = controller.signal;
   const request = ++serial;
   try {
-    const page = await client.runs({ signal });
+    const [page, goalPage, config] = await Promise.all([client.runs({ signal }), client.goals({ signal }), client.options({ signal })]);
     if (request !== serial) return;
+    options = config;
+    renderOptions();
     runs = page.runs;
-    if (!selected && !creating && runs.length) selected = runs.some(r => r.id === sessionStorage.getItem("imorb-run")) ? sessionStorage.getItem("imorb-run") : runs[0].id;
+    goals = goalPage.goals;
+    if (!selected && !selectedGoal && !creating && !setupOpen && runs.length) selected = runs.some(r => r.id === sessionStorage.getItem("imorb-run")) ? sessionStorage.getItem("imorb-run") : runs[0].id;
     renderRuns();
-    if (selected) {
+    renderGoals();
+    if (selectedGoal) {
+      const goal = await client.goal(selectedGoal, { signal });
+      if (request !== serial) return;
+      goalDetail = goal;
+      renderGoal();
+      renderComposer();
+      message(`Connected · ${options.control ? "operator access" : "read-only"} · goal journal`);
+      timer = setTimeout(refresh, 1000);
+    } else if (selected) {
+      $("#setup").hidden = true;
+      $("#summary").hidden = false;
       const [run, proof, page, conversation] = await Promise.all([client.run(selected, { signal }), client.evidence(selected, { signal }), client.events(selected, { after: cursor, limit: 200, signal }), client.messages(selected, {after:messageCursor,limit:200,signal})]);
       if (request !== serial) return;
       detail = run;
@@ -276,8 +392,14 @@ async function refresh() {
       message(`Connected · ${options.control ? "operator access" : "read-only"} · event ${cursor}`);
       timer = setTimeout(refresh, page.has_more || conversation.has_more ? 0 : 1000);
     } else {
-      if (!creating) $("#summary").replaceChildren(node("h1", "No coding runs yet"), node("p", options.control ? "Choose New task to start working in an existing orb." : "Start a run with orbd host agent start, or restart this workbench with --control.", "empty"));
-      message(creating ? "New task · choose its limits" : "Connected · no runs recorded");
+      if (!creating) {
+        $("#setup").hidden = false;
+        $("#summary").hidden = true;
+        $("#thread-title").textContent = "Setup";
+        $("#run-tabs").hidden = !pending;
+      }
+      renderComposer();
+      message(creating ? "New task · choose its limits" : "Connected · host setup");
       timer = setTimeout(refresh, 2000);
     }
   } catch (error) {
@@ -293,18 +415,35 @@ function disconnect(clearPending = true) {
   clearTimeout(timer);
   client = null;
   selected = "";
+  selectedGoal = "";
+  goals = [];
+  goalDetail = null;
   runs = events = [];
   messages = queued = [];
   messageCursor = 0;
   options = pending = null;
-  creating = sending = false;
+  creating = sending = setupOpen = false;
   drafts.clear();
   $("#instruction").value = "";
   $("#start-form").reset();
+  $("#provider-key").value = "";
+  providerModels = [];
+  setupBusy = false;
+  installationNeedsReopen = false;
+  $("#installation-consent").checked = false;
+  $("#installation-feedback").textContent = "";
+  for (const input of document.querySelectorAll("#provider-form input, #provider-form select")) input.disabled = false;
+  $("#setup-model").replaceChildren(new Option("Load models first", ""));
+  $("#setup-error").textContent = "";
+  $("#setup-jobs").replaceChildren();
+  delete $("#setup-jobs").dataset.signature;
   $("#new-orb").replaceChildren();
+  delete $("#new-orb").dataset.signature;
   $("#models").replaceChildren();
   $("#filter").value = "";
   $("#new-task").hidden = true;
+  $("#setup").hidden = true;
+  $("#open-setup").hidden = true;
   $("#summary").hidden = false;
   $("#new-run").hidden = true;
   $("#composer").hidden = true;
@@ -328,9 +467,10 @@ function disconnect(clearPending = true) {
   $("#toggle-runs").setAttribute("aria-expanded", "true");
   $("#login").hidden = false;
   $("#runs").replaceChildren();
+  $("#goals").replaceChildren();
   $("#summary").replaceChildren();
   $("#panel").replaceChildren();
-  for (const el of [$("#runs"), $("#summary"), $("#panel")]) delete el.dataset.signature;
+  for (const el of [$("#runs"), $("#goals"), $("#summary"), $("#panel")]) delete el.dataset.signature;
   message("Disconnected. Running tasks continue on the host.");
 }
 
@@ -349,15 +489,168 @@ async function connect(token) {
     const config = await api.options();
     if (client !== api) return;
     options = config;
-    $(".readonly").textContent = options.control ? "Operator" : "Read-only";
-    $("#new-run").hidden = !options.control;
-    $("#read-only-note").hidden = options.control;
-    $("#new-orb").replaceChildren(...options.orbs.map(orb => {const o=node("option", `${orb.name} · ${orb.state}`);o.value=orb.name;return o;}));
+    renderOptions();
+    $("#open-setup").hidden = false;
     try { pending = JSON.parse(sessionStorage.getItem("imorb-pending")); } catch { pending = null; }
     if (pending?.host !== options.host_id) { pending = null; sessionStorage.removeItem("imorb-pending"); }
     if (pending) $("#command-status").textContent = "An earlier command has no confirmed delivery. Check delivery before sending another.";
     refresh();
   } catch (error) { if (client === api) { disconnect(false); $("#login-error").textContent = error.message; } }
+}
+
+function renderOptions() {
+  $(".readonly").textContent = options.control ? "Operator" : "Read-only";
+  $("#new-run").hidden = !options.control;
+  $("#new-run").disabled = installationBlocked() || !options.orbs.length || !options.setup?.provider;
+  $("#new-run").title = installationBlocked() ? "Finish host installation in Setup first" : options.orbs.length && options.setup?.provider ? "Create a bounded coding task" : "Connect a provider and create a workspace in Setup first";
+  $("#read-only-note").hidden = options.control;
+  const select = $("#new-orb"), signature = JSON.stringify(options.orbs);
+  if (select.dataset.signature !== signature) {
+    const previous = select.value;
+    select.dataset.signature = signature;
+    const placeholder = node("option", options.orbs.length ? "Choose an orb" : "No orbs available");
+    placeholder.value = "";
+    select.replaceChildren(placeholder, ...options.orbs.map(orb => {const o=node("option", `${orb.name} · ${orb.state}`);o.value=orb.name;return o;}));
+    select.value = options.orbs.some(orb => orb.name === previous) ? previous : !previous && options.orbs.length === 1 ? options.orbs[0].name : "";
+  }
+  const age = options.observed_at - options.agentd_heartbeat_at;
+  const recent = options.agentd_heartbeat_at != null && age >= 0 && age < 15000;
+  $("#setup-access").textContent = options.control ? "Operator access · task starts still require an explicit dollar cap and spending confirmation." : "Read-only access · provider and workspace changes are hidden. You can inspect setup, jobs and existing work. Ask the host operator to enable control access to make changes.";
+  for (const form of document.querySelectorAll(".setup-mutation")) form.hidden = !options.control;
+  $("#setup-orbs").textContent = options.orbs.length ? `${options.orbs.length} orb${options.orbs.length === 1 ? "" : "s"} listed on this host. Choose one in New task; its lifecycle state is shown there.` : "No orbs listed. Create a workspace below before starting a task.";
+  const daemon = recent ? "Recent supervisor heartbeat observed (less than 15 seconds old)." : "No recent supervisor heartbeat. Starting a task starts it automatically.";
+  $("#setup-daemon").textContent = daemon;
+  $("#setup-daemon").className = recent ? "good" : "warn";
+  const provider = options.setup?.provider;
+  $("#new-model").value = provider?.model ?? "";
+  $("#provider-status").textContent = provider ? `Saved: ${provider.provider} · ${provider.model}. Input ${money(provider.input_per_mtok)} / output ${money(provider.output_per_mtok)} per million tokens. No inference test performed.` : "No provider saved. Validate an API key and choose your default model below.";
+  $("#new-task-readiness").textContent = installationBlocked() ? "Finish host installation in Setup before starting a task; your draft is kept." : options.orbs.length && provider ? `Default model: ${provider.model}. ${daemon}` : "Return to Setup to connect a provider and create a workspace; your draft is kept.";
+  $("#setup-new-task").hidden = !options.control || !options.orbs.length || !provider;
+  if (typeof options.installation?.needs_reopen === "boolean") installationNeedsReopen = options.installation.needs_reopen;
+  renderInstallation();
+  renderSetupJobs();
+}
+
+function installationBlocked() {
+  return options?.installation != null && options.installation.state !== "Ready";
+}
+
+function renderInstallation() {
+  const installation = options?.installation;
+  $("#installation-card").hidden = installation == null;
+  $("#installation-form").hidden = !options?.control || !["Needed", "Failed", "Interrupted"].includes(installation?.state);
+  $("#installation-consent").disabled = sending || !!pending || $("#installation-form").hidden;
+  $("#prepare-host").disabled = sending || !!pending || $("#installation-form").hidden || !$("#installation-consent").checked;
+  if (installation == null) return;
+  $("#installation-reopen").hidden = !installationNeedsReopen;
+  $("#installation-status").textContent = installation.state === "Ready"
+    ? "Host prerequisite checks passed. This does not verify your provider, billing or model access."
+    : installation.state === "Running"
+      ? "Installation is running. Leave this tab open and respond to the OS administrator authorization prompt. No model credits are spent."
+      : `${installation.state === "Needed" ? "Host preparation is needed" : `Installation ${installation.state.toLowerCase()}`}. Review the host changes and explicitly authorize preparation. Nothing is retried automatically.`;
+  $("#installation-error").textContent = installation.error ?? "";
+  $("#installation-disclosure").textContent = `A dedicated, trusted Linux host is required. Preparation downloads the verified Bun ${installation.bun_version} runtime, starts and enables Docker, grants this user Docker group access (root-equivalent) and passwordless nftables permission, and makes persistent bridge-netfilter configuration changes. Expect an OS administrator authorization prompt. No model credits are spent.`;
+}
+
+function renderSetupJobs() {
+  const root = $("#setup-jobs");
+  const signature = JSON.stringify([options.setup?.jobs, options.control, sending, !!pending]);
+  if (root.dataset.signature === signature) return;
+  root.dataset.signature = signature;
+  root.replaceChildren();
+  for (const job of options.setup?.jobs ?? []) {
+    const row = node("section", undefined, "setup-job");
+    row.append(node("strong", job.name), node("span", job.state, `badge ${stateClass(job.state)}`));
+    if (job.orb) row.append(node("p", `Orb: ${job.orb}`, "hint"));
+    if (job.error) row.append(node("p", job.error, "error"));
+    if (options.control && ["Failed", "Interrupted"].includes(job.state)) {
+      const retry = node("button", "Retry workspace setup", "command-button");
+      retry.disabled = sending || !!pending;
+      retry.addEventListener("click", () => {
+        if (confirm(`Retry setup for ${job.name}? This may run repository setup hooks and download dependencies/images again.`)) {
+          sendCommand({action:"retry_workspace",job:job.id,setup_confirmed:true});
+        }
+      });
+      row.append(retry);
+    }
+    root.append(row);
+  }
+}
+
+function selectSetupModel() {
+  const model = providerModels.find(model => model.id === $("#setup-model").value);
+  $("#price-input").value = model?.input_per_mtok ?? "";
+  $("#price-output").value = model?.output_per_mtok ?? "";
+  $("#price-input").readOnly = model?.input_per_mtok != null;
+  $("#price-output").readOnly = model?.output_per_mtok != null;
+  $("#provider-pricing").open = !!model && (model.input_per_mtok == null || model.output_per_mtok == null);
+}
+
+async function providerRequest(action) {
+  if (setupBusy || !client || !options?.control) return;
+  if (!$("#provider-key").value.trim()) { $("#provider-key").reportValidity(); return; }
+  if (action === "provider" && !providerModels.some(model => model.id === $("#setup-model").value)) {
+    $("#provider-feedback").className = "error";
+    $("#provider-feedback").textContent = "Validate your key and load models before saving.";
+    return;
+  }
+  const api = client;
+  setupBusy = true;
+  $("#provider-feedback").className = "hint";
+  $("#provider-feedback").textContent = "Validating with your provider…";
+  for (const input of document.querySelectorAll("#provider-form input, #provider-form select")) input.disabled = true;
+  renderComposer();
+  try {
+    const result = await api.setup(action, {
+      provider:$("#setup-provider").value,key:$("#provider-key").value.trim(),
+      ...(action === "provider" ? {model:$("#setup-model").value,
+        input_per_mtok:Number($("#price-input").value),output_per_mtok:Number($("#price-output").value)} : {}),
+    });
+    if (client !== api) return;
+    if (action === "models") {
+      if (!Array.isArray(result.models) || !result.models.length) throw new Error("No models returned. Check your provider access.");
+      const previous = $("#setup-model").value;
+      providerModels = result.models;
+      $("#setup-model").replaceChildren(...providerModels.map(model => new Option(model.name || model.id, model.id)));
+      const preferred = providerModels.find(model => model.id === "claude-haiku-4-5" || model.id.startsWith("claude-haiku-4-5-20") || model.id === "anthropic/claude-haiku-4.5");
+      if (providerModels.some(model => model.id === previous)) $("#setup-model").value = previous;
+      else if (preferred) $("#setup-model").value = preferred.id;
+      selectSetupModel();
+      $("#provider-feedback").textContent = "Key validated using metadata only. Choose a model, confirm prices, then save.";
+    } else {
+      if (result.saved !== true) throw new Error("Save was not confirmed. Check the current setup before trying again.");
+      $("#provider-key").value = "";
+      $("#new-model").value = $("#setup-model").value;
+      $("#provider-feedback").textContent = "Provider saved. Create a workspace or continue to New task below.";
+      refresh();
+    }
+  } catch (error) {
+    if (client === api) {
+      $("#provider-feedback").className = "error";
+      $("#provider-feedback").textContent = error.message;
+    }
+  } finally {
+    if (client === api) {
+      setupBusy = false;
+      for (const input of document.querySelectorAll("#provider-form input, #provider-form select")) input.disabled = false;
+      renderComposer();
+    }
+  }
+}
+
+function showSetup() {
+  drafts.set(selected, $("#instruction").value);
+  selected = selectedGoal = "";
+  detail = evidence = goalDetail = null;
+  creating = false;
+  setupOpen = true;
+  $("#setup").hidden = false;
+  for (const id of ["#new-task", "#summary", "#review", "#run-menu"]) $(id).hidden = true;
+  $("#run-tabs").hidden = !pending;
+  $("#thread-title").textContent = "Setup";
+  $(".reading-area").scrollTop = 0;
+  renderComposer();
+  refresh();
 }
 
 function renderComposer() {
@@ -388,9 +681,18 @@ function renderComposer() {
     }
   }
   for (const b of document.querySelectorAll(".command-button")) b.disabled = sending || !!pending || b.dataset.waiting === "true";
+  $("#workspace-form button").disabled ||= installationBlocked() || !$("#workspace-consent").checked;
+  for (const button of document.querySelectorAll("#setup-jobs button")) button.disabled ||= installationBlocked();
+  renderInstallation();
+  const orb = options?.orbs.find(orb => orb.name === $("#new-orb").value);
+  $("#new-verify").required = !orb?.project;
+  $("#new-run").disabled = installationBlocked() || !options?.orbs.length || !options?.setup?.provider || sending || !!pending;
+  $("#setup-new-task").disabled = installationBlocked() || sending || !!pending;
+  $("#start-run").disabled ||= installationBlocked() || !$("#new-orb").value || !$("#start-spend").checked;
   $("#send-message").disabled ||= $("#instruction").disabled || !$("#instruction").value.trim() || finished && !$("#continue-spend").checked;
   $("#check-delivery").hidden = !pending;
   $("#check-delivery").disabled = sending;
+  for (const button of document.querySelectorAll("#provider-form button")) button.disabled = setupBusy || !options?.control;
 }
 
 function sizeInstruction() {
@@ -401,6 +703,7 @@ function sizeInstruction() {
 
 async function sendCommand(command) {
   if (sending || !options?.control || (pending && command)) return;
+  if (command && installationBlocked() && ["create_workspace", "retry_workspace", "start"].includes(command.action)) return;
   const api = client;
   const request = pending ?? {id:crypto.randomUUID(),command,host:options.host_id};
   pending = request;
@@ -417,38 +720,103 @@ async function sendCommand(command) {
       drafts.delete(request.command.run);
       if (selected === request.command.run) $("#instruction").value = "";
     }
+    if (request.command.action === "prepare_host") {
+      $("#installation-consent").checked = false;
+      $("#installation-feedback").textContent = "";
+      if (typeof result.needs_reopen === "boolean") installationNeedsReopen = result.needs_reopen;
+      $("#command-status").textContent = "The host accepted your installation request. Status refreshes automatically.";
+      refresh();
+      return;
+    }
     $("#continue-spend").checked = $("#start-spend").checked = false;
     $("#command-status").textContent = request.command.action === "message" ? "Instruction queued for the next safe turn." : "The host accepted your request.";
-    if (selected !== result.run || creating) selectRun(result.run); else refresh();
+    if (result.job) {
+      $("#setup-error").textContent = "";
+      $("#workspace-consent").checked = false;
+      showSetup();
+    } else if (result.goal) {
+      if (selectedGoal !== result.goal || creating) selectGoal(result.goal); else refresh();
+    } else if (selected !== result.run || creating || selectedGoal) selectRun(result.run); else refresh();
   } catch (error) {
     if (client !== api) return;
     if (error.status && !error.deliveryUnknown) { pending = null; sessionStorage.removeItem("imorb-pending"); }
     $("#command-status").textContent = `${error.message}${pending ? " Delivery is not confirmed. Check delivery with the same request, or inspect the CLI journal; do not resend as a new command." : ""}`;
+    if (["create_workspace", "retry_workspace"].includes(request.command.action)) {
+      $("#setup-error").textContent = $("#command-status").textContent;
+      $("#run-tabs").hidden = false;
+    }
+    if (request.command.action === "prepare_host") {
+      $("#installation-consent").checked = false;
+      $("#installation-feedback").textContent = $("#command-status").textContent;
+      $("#run-tabs").hidden = false;
+    }
   } finally { if (client === api) { sending = false; renderComposer(); } }
 }
 
 $("#new-run").addEventListener("click", () => {
-  if (pending || sending) return;
+  if (pending || sending || installationBlocked() || !options?.control || !options.orbs.length || !options.setup?.provider) return;
   serial++;
   controller?.abort();
   clearTimeout(timer);
   drafts.set(selected, $("#instruction").value);
   creating = true;
+  setupOpen = false;
   selected = "";
+  selectedGoal = "";
+  goalDetail = null;
   detail = evidence = null;
+  $("#setup").hidden = true;
   $("#new-task").hidden = false;
   $("#summary").hidden = $("#review").hidden = $("#run-menu").hidden = true;
   $("#run-menu").open = false;
   $("#run-tabs").hidden = false;
   $("#thread-title").textContent = "New task";
   $("#command-status").textContent = "";
-  $("#models").replaceChildren(...[...new Set(runs.map(r => r.model))].map(model => {const o=node("option");o.value=model;return o;}));
-  if (!$("#new-model").value) $("#new-model").value = runs[0]?.model ?? "";
+  $("#new-model").value = options.setup.provider.model;
   $(".reading-area").scrollTop = 0;
   renderRuns();
   renderComposer();
   refresh();
 });
+$("#open-setup").addEventListener("click", showSetup);
+$("#cancel-new-task").addEventListener("click", showSetup);
+$("#setup-new-task").addEventListener("click", () => $("#new-run").click());
+$("#load-models").addEventListener("click", () => providerRequest("models"));
+$("#provider-form").addEventListener("submit", event => { event.preventDefault(); providerRequest("provider"); });
+$("#setup-model").addEventListener("change", selectSetupModel);
+$("#provider-form").addEventListener("invalid", event => {
+  if ($("#provider-pricing").contains(event.target)) $("#provider-pricing").open = true;
+}, true);
+$("#workspace-consent").addEventListener("change", renderComposer);
+$("#installation-consent").addEventListener("change", renderComposer);
+$("#installation-form").addEventListener("submit", event => {
+  event.preventDefault();
+  if (!options?.control || sending || pending || !$("#installation-consent").checked || !["Needed", "Failed", "Interrupted"].includes(options.installation?.state)) return;
+  if (!confirm(`${$("#installation-disclosure").textContent}\n\nFinish installation with these host changes?`)) return;
+  $("#installation-feedback").textContent = "";
+  sendCommand({action:"prepare_host",setup_confirmed:true});
+});
+for (const id of ["#provider-key", "#setup-provider"]) $(id).addEventListener("input", () => {
+  providerModels = [];
+  $("#setup-model").replaceChildren(new Option("Load models first", ""));
+  $("#provider-feedback").textContent = "";
+  selectSetupModel();
+});
+$("#workspace-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const source = $("#workspace-source").value.trim();
+  if (!source.startsWith("/") && !/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/?$/.test(source)) {
+    $("#setup-error").textContent = "Use an absolute host folder or a public https://github.com/owner/repo URL.";
+    return;
+  }
+  if (!$("#workspace-consent").checked) return;
+  sendCommand({action:"create_workspace",name:$("#workspace-name").value.trim(),source,setup_confirmed:true});
+});
+$("#new-orb").addEventListener("change", renderComposer);
+$("#start-form").addEventListener("invalid", event => {
+  if ($("#task-advanced").contains(event.target)) $("#task-advanced").open = true;
+}, true);
+$("#start-spend").addEventListener("change", renderComposer);
 $("#start-form").addEventListener("submit", e => {
   e.preventDefault();
   sendCommand({action:"start",orb:$("#new-orb").value,goal:$("#new-goal").value,model:$("#new-model").value.trim(),verify:$("#new-verify").value.trim(),max_usd:Number($("#new-budget").value),spend_confirmed:$("#start-spend").checked,protect:$("#new-protect").value.split(",").map(s=>s.trim()).filter(Boolean)});
@@ -510,5 +878,25 @@ for (const button of document.querySelectorAll("[role=tab]")) {
     tabs[index].focus(); tabs[index].click();
   });
 }
-const savedToken = sessionStorage.getItem("imorb-token");
-if (savedToken) connect(savedToken);
+async function connectLaunchCode(code) {
+  $("#login-error").textContent = "Connecting with the one-time launch code…";
+  $("#connect-form button").disabled = true;
+  try {
+    const result = await new ImOrbClient(location.origin, "").connectCode(code);
+    if (typeof result.token !== "string" || !result.token) throw new Error("No access token returned. Use the manual token connection below.");
+    await connect(result.token);
+  } catch (error) { $("#login-error").textContent = `${error.message} Use a fresh launcher link or connect manually below.`; }
+  finally { $("#connect-form button").disabled = false; }
+}
+addEventListener("hashchange", () => {
+  const code = takeLaunchCode();
+  if (code) connectLaunchCode(code);
+});
+if (launchCode) {
+  const code = launchCode;
+  launchCode = null;
+  await connectLaunchCode(code);
+} else {
+  const savedToken = sessionStorage.getItem("imorb-token");
+  if (savedToken) connect(savedToken);
+}

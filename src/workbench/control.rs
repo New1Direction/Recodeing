@@ -9,6 +9,9 @@ use std::path::Path;
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
+    PrepareHost { setup_confirmed: bool },
+    CreateWorkspace { name: String, source: String, setup_confirmed: bool },
+    RetryWorkspace { job: String, setup_confirmed: bool },
     Start { orb: String, goal: String, model: String, verify: String, max_usd: f64, spend_confirmed: bool,
         #[serde(default)] protect: Vec<String>, #[serde(default)] require: Vec<String> },
     Message { run: String, message: String },
@@ -16,6 +19,9 @@ enum Command {
     Pause { run: String },
     Resume { run: String },
     Cancel { run: String },
+    GoalStart { goal: String, spend_confirmed: bool },
+    GoalPause { goal: String },
+    GoalCancel { goal: String },
     Approval { run: String, id: String, approve: bool, reason: String, payload_sha256: String },
 }
 
@@ -63,11 +69,32 @@ fn text(message: &str) -> Result<()> {
 fn execute(h: &Host, command: Command) -> Result<Value> {
     let conn = &h.conn;
     let run = match command {
+        Command::PrepareHost { setup_confirmed } => return super::install::prepare(h, setup_confirmed),
+        Command::CreateWorkspace { name, source, setup_confirmed } => return super::setup::create_workspace(h, &name, &source, setup_confirmed),
+        Command::RetryWorkspace { job, setup_confirmed } => return super::setup::retry_workspace(h, &job, setup_confirmed),
+        Command::GoalStart { goal, spend_confirmed } => {
+            if !spend_confirmed { bail!("Confirm scheduling may spend the remaining goal budget"); }
+            super::setup::ensure_supervisor(h)?;
+            crate::goals::control(conn, &goal, "start")?;
+            return Ok(json!({"goal":goal,"accepted":true}));
+        }
+        Command::GoalPause { goal } => {
+            crate::goals::control(conn, &goal, "pause")?;
+            return Ok(json!({"goal":goal,"accepted":true}));
+        }
+        Command::GoalCancel { goal } => {
+            crate::goals::control(conn, &goal, "cancel")?;
+            return Ok(json!({"goal":goal,"accepted":true}));
+        }
         Command::Start { orb, goal, model, verify, max_usd, spend_confirmed, protect, require } => {
             text(&goal)?;
             text(&model)?;
             if !spend_confirmed || !max_usd.is_finite() || max_usd <= 0.0 { bail!("Confirm a positive USD budget before starting a paid run"); }
-            let project: Option<String> = conn.query_row("SELECT project FROM orbs WHERE name=?1", [&orb], |r| r.get(0)).optional()?.context("Orb not found; create it through the CLI first")?;
+            let project: Option<String> = conn.query_row("SELECT project FROM orbs WHERE name=?1", [&orb], |r| r.get(0)).optional()?.context("Workspace not found; create it in Setup first")?;
+            if let Some(selected) = super::setup::view(conn)?["provider"]["model"].as_str() {
+                if selected != model { bail!("Use the model selected in Setup so its saved prices apply to this task"); }
+            }
+            super::setup::ensure_supervisor(h)?;
             coder::create_run(h, &coder::RunSpec {
                 orb, goal, model, verify_command: verify, max_usd, protect, require,
                 permissions: "standard".into(), push_remote: None, push_prefix: "agent/".into(),
@@ -85,11 +112,12 @@ fn execute(h: &Host, command: Command) -> Result<Value> {
         Command::Continue { run, message, spend_confirmed } => {
             text(&message)?;
             if !spend_confirmed { bail!("Confirm continuation may use the remaining run budget"); }
+            super::setup::ensure_supervisor(h)?;
             coder::continue_run(conn, &run, &message, 900)?;
             run
         }
         Command::Pause { run } => { coder::request_flag(conn, &run, "pause")?; run }
-        Command::Resume { run } => { coder::resume(conn, &run, None)?; run }
+        Command::Resume { run } => { super::setup::ensure_supervisor(h)?; coder::resume(conn, &run, None)?; run }
         Command::Cancel { run } => { coder::request_flag(conn, &run, "cancel")?; run }
         Command::Approval { run, id, approve, reason, payload_sha256 } => {
             text(&reason)?;

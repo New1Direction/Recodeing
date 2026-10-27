@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=ImOrb
+Comment=Open your private coding workbench
+Exec=orbd app
+Icon=applications-development
+Terminal=false
+Categories=Development;

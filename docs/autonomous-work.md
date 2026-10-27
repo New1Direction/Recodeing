@@ -4,6 +4,23 @@ Audit date: 2026-10-26. The goal is persistent, bounded work—not an Amp skin.
 Keep existing mechanisms unless a replacement demonstrably removes complexity,
 improves a measurement or supplies a missing capability.
 
+## Follow-up: coordinated work (2026-10-27)
+
+The [goal follow-up](goals.md) adds opt-in bounded parallel children, verified
+dependency-patch integration and workbench inspection/control. It supersedes
+the original sequential-only and no-goal-UI scope statements below; the audit
+and release/hardware gates remain historical evidence, not new qualification.
+Integration still refuses conflicts and independently verifies the final result.
+
+The Nakama source review pinned `ahmadrosid/nakama` at
+`84b96c8bf5694af2cd9509f749e7e93c016e1b94` (MIT). Useful mechanisms are separate
+replay-safe action classification, bounded handoffs, invocation-time grant
+revalidation, approval of exact executable skill bytes, and structured receipts
+before summaries. Retain ImOrb's transactional host authority and fresh-sandbox
+proof rather than importing Nakama's process-local queues or its Bun/PM2/provider
+dependency stack. No Nakama source or dependencies were copied. Any future
+substantial copying must retain its MIT copyright and permission notice.
+
 ## What was already here
 
 | Capability | Existing owner | Decision |
@@ -100,8 +117,80 @@ Validation caught two implementation errors rather than hiding them:
   evidence stays available in the proof bundle. The ceiling was not increased.
 
 Neither scripted-provider accounting nor local elapsed time is an actual vendor
-bill or a comparative performance benchmark. Live-provider goal recovery remains
-unverified and needs an explicitly approved provider, workload and spending cap.
+bill or a comparative performance benchmark. Initially live-provider goal recovery
+was unverified. An operator-authorized local experiment on 2026-10-27 used Haiku 4.5
+and GPT-4.1-mini through OpenRouter, then GPT-OSS 120B/20B through Groq's compatible
+endpoint. It found and fixed a deprecated request-field compatibility error, but
+OpenRouter credit exhaustion and Groq's 8,000-token/minute limit blocked completion.
+GPT-4.1-mini also omitted required tool paths, then claimed completion; independent
+proof rejected its empty change. These are retained failures, not live acceptance.
+The initial temporary controller was automatically restarted by the managed
+service; two additional OpenRouter attempts were rejected. A one-shot controller
+guard prevented further automatic experiments. Accounting retains all rejected or
+unsettled reservations, not just completed calls. No release guards were waived.
+
+The strict-provider regression also exposed the obsolete field in Pilot's
+separate request path; both callers now omit it. The broader agent run passed 24
+tests with one Pilot failure and four ignored tests. After that fix, the Pilot
+crash scenario failed once with a paused child, then passed on diagnostic rerun;
+the intermittent failure's cause remains unverified. Final fast checks passed.
+
+### Anthropic follow-up (local development, not release qualification)
+
+The operator supplied an API key through masked secret entry. Free model/tool
+preflight passed. Two bounded Haiku 4.5 experiments cost an estimated $0.274772
+from reported tokens at configured prices; no model attempt was lost or retried.
+The first failed its fixed 50,000-token child limit. The second kept all checks
+and limits, but requested concise tests and batched independent work:
+
+- Both isolated builders completed with independent proofs and valid digests;
+  real provider calls overlapped for up to 5.544 seconds.
+- SIGKILL after dependency patch application rolled back integrator publication.
+  Restart published one integration event; all 13 parent model-call rows remained
+  unchanged. This is live evidence for that specific recovery window.
+- The integrator failed at 56,261 cumulative tokens against the 50,000-token
+  limit, before independent verification or service registration. The goal did
+  **not** complete, and the combined HTTP/portal checks were not reached.
+
+This exposes a context-efficiency gap, not a lack of API access or dollar budget.
+Context handling needs work before claiming reliable end-to-end live goals; the
+limits and completion gates were not relaxed to obtain a passing result. Evidence
+is retained under `target/live-goal-evidence/anthropic-68700d4eb3/`, including the
+failed integrator. Temporary credentials, test orbs and controllers were cleaned
+up. The operator's personal Amp secret remains available for authorized testing.
+
+### Explicit token-budget rerun
+
+Goal steps now accept an immutable positive `max_tokens` allowance. Omitted
+values keep the old 50,000-token authority; no stored plan silently expands.
+This separates cumulative-token allocation from dollars, not context compaction.
+The gateway's per-call dollar reservation, uncertain-call accounting, fixed child
+allocations, turn/tool/deadline limits and independent completion gates remain.
+
+The operator authorized a rerun of the same three-orb Haiku scenario. Only orb
+identities and explicit 1,000,000-token allowances changed; instructions, models,
+acceptance commands, injected crash point and the $1.50 goal allocation
+($0.45/$0.45/$0.60) were unchanged. The result was **Completed**:
+
+- Both builders ran concurrently (provider overlap 5.411 seconds). All three
+  children passed fresh independent checks, negative controls and bundle hashes.
+- The integrator used 224,924 cumulative tokens over 17 turns, passed 35 tests in
+  its fresh verifier, and registered the service. Authenticated HTTP returned
+  computed `{"score":8}`; a wrong token returned 401. The generated application
+  was inspected to confirm it calls `score`, not a hard-coded response.
+- SIGKILL at `goal.dependencies_after_apply` recovered with one integration
+  event and all 18 parent model-call rows unchanged. All 35 calls completed on
+  attempt one; none were lost or replaced.
+- Reported tokens imply $0.387876 at configured prices, not a billing receipt.
+  Conservative campaign accounting including earlier providers is $0.86463615,
+  leaving approximately $4.13536 of the original $5. Paid testing stopped.
+
+Evidence: `target/live-goal-evidence/token-budget-2678a7ef43/`. Temporary host
+credentials, orbs and controller were removed; the actual key was absent from
+retained evidence. Fast checks and three targeted Docker journeys passed,
+including a regression crossing 50,000 tokens and the strict $0.02 spend gate.
+This validates this local scenario, not exact-head release qualification,
+general autonomous reliability or superiority over another agent.
 
 ### Local qualification result
 

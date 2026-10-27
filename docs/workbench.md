@@ -6,6 +6,61 @@ It is a local browser app, not a native desktop app or a complete Amp replacemen
 
 ## Start it
 
+### Beginner journey (configured Linux host)
+
+The [native Debian/Ubuntu installer](installation.md) adds a **Finish host
+installation** card before workspace setup. Privileged changes require both
+browser consent and OS administrator authorization; interrupted work is not
+automatically retried. Manual/developer hosts keep the existing setup path.
+
+Open **ImOrb** using `ImOrb.desktop`. It runs `orbd app`, initializes the private
+host home if needed, opens your browser and connects using a single-use launch
+code. Opening the launcher again reconnects to the existing operator workbench
+using a fresh code without restarting it. No terminal, token copying or separately started agentd is needed for the
+normal setup-to-task journey. The manual launcher expects an installed `orbd` on the
+desktop's PATH and `xdg-open`; your desktop may require marking the launcher as
+trusted first. For manual builds, an administrator must still provide the
+Linux/Docker/Bun/network prerequisites in [Getting started](getting-started.md).
+The packaged launcher handles that setup as described above. Neither path is a
+hosted service, Windows app or macOS app.
+
+In the browser:
+
+1. **Create workspace:** enter an absolute project folder on this host or a public
+   `https://github.com/owner/repo` URL. Explicitly permit repository setup hooks and
+   image/dependency downloads. Setup runs asynchronously; its journalled status
+   remains visible. Local folders must be Git repositories with committed source.
+2. **Connect provider:** choose Anthropic API or OpenRouter, enter an API key,
+   validate it, select a model and save. Validation uses metadata endpoints, not
+   paid inference; it does not establish model-call or billing readiness.
+3. **New task:** describe the change, choose a workspace and set a dollar cap.
+   Advanced contains verification/protected paths. A verification command is
+   required unless the project has registered checks. Explicitly authorize spend;
+   the workbench starts agentd automatically using the saved provider/model/rates.
+4. **Review:** use Chat, Changes and Proof & receipt. Completion is not permission
+   to merge, push or deploy. Follow-ups retain the cumulative limits.
+
+Provider keys go directly to the existing private host credential store, never the
+command ledger or browser storage. Metadata is bounded, redirects are refused,
+and browser input cannot choose the destination. A host administrator can opt into
+a custom endpoint with `ORBD_ALLOW_KEY_TO_CUSTOM_BASE=1` and `ORBD_MODEL_BASE_URL`;
+this forwards the key to that endpoint and is intended for trusted test gateways.
+OpenRouter validates `/key` before its public `/models`. Prices come from its
+metadata; Anthropic Haiku 4.5 defaults to standard uncached $1 input/$5 output per
+million tokens, checked against the official pricing page on 2026-10-27. Other
+Anthropic models need explicit current rates. Caps depend on accurate rates and
+provider-reported usage; they are not a provider-enforced account billing limit.
+The managed daemon refuses other models rather than applying the wrong rates.
+Finish/cancel active and paused work before changing provider settings. The app
+can replace only its own idle supervisor, never an independently managed daemon.
+
+Interrupted workspace setup is **not automatically replayed**. Review its state,
+then explicitly retry. Failed provisioning preserves files: correct the problem
+and use a new workspace name; the app does not delete an existing workspace.
+The workbench has no arbitrary shell, apply, push or deployment endpoint.
+
+### Advanced/manual connection
+
 On the Linux machine running your initialized ImOrb host, use the same home as agentd:
 
 ```bash
@@ -19,9 +74,10 @@ This is read-only. To send instructions and start tasks, add `--control`:
 orbd host workbench --control --bind 127.0.0.1:7800
 ```
 
-Keep `orbd host agentd` running separately with the same home and provider settings.
-The workbench does not start agentd, configure API keys or create orbs. Use the
-[coding workflow](coding-workflow.md) to set those up first.
+With a browser-saved provider profile, confirmed task starts, continuations and
+resumes start agentd if absent. Existing CLI-managed hosts without that profile
+retain their manual daemon/queue-only behavior; use the
+[coding workflow](coding-workflow.md) for that advanced setup.
 
 The command prints its local listening address and the path to a private
 `workbench.token` file. Open that address in a browser **on that machine** and paste
@@ -29,7 +85,7 @@ the file's contents into the password field. Do not paste it into a chat, URL,
 repository or screenshot. The token grants inspection of all runs in this home.
 It is not an orb's Portal token. In control mode it also authorizes task starts,
 steering and approval decisions, including their potential costs and effects.
-A missing/uninitialized host is an error. Read-only mode never migrates the host;
+A missing/uninitialized host is an error for `host workbench`, not `app`. Read-only mode never migrates the host;
 control mode applies the normal append-only host migrations for its command ledger.
 
 For a remote host, use an SSH local-port forward with the **same port at both ends**
@@ -41,7 +97,19 @@ for persistent operation; stop that exact service when finished.
 
 ## Working in chat
 
-- **New task:** choose an existing orb, model, goal, verification command and USD
+- **Setup:** a host with no recorded runs opens working workspace/provider forms
+  and task readiness. Setup is also available in the header.
+  Workspace choices refresh without reconnecting; a single available workspace is
+  selected automatically, and a new-task draft survives a visit to Setup. New task is
+  unavailable until an orb and saved provider are listed; starting also requires a workspace choice
+  and spending confirmation. Read-only mode explains how to enable control instead
+  of offering a task start. Existing provider secrets are never read back into this guide.
+  A heartbeat less than 15 seconds old is labelled as a recent observation, **not**
+  proof of provider access, Docker health or billing readiness. Absent, stale or
+  future-dated heartbeats show a warning; they do not forbid an explicitly authorized
+  start. Host timestamps are compared with each other, not the browser's clock.
+  The guide never installs host prerequisites or runs paid provider validation.
+- **New task:** choose an existing workspace, goal, verification command and USD
   ceiling. Leave verification blank to use the registered project's checks.
   Protected paths are optional. Confirm API spending before starting. The initial
   limits are 15 turns, 30 tool calls, 100,000 tokens, three verifications and 15 minutes;
@@ -98,6 +166,12 @@ an accepted command has already finished its work.
 ## What you can inspect
 
 - **Runs:** newest 200, with goal/orb/status filtering and automatic refresh.
+- **Goals:** newest 200 stored plans, maximum parallel children, dependencies,
+  child run states, current evidence validity, known costs and lost-call reservations.
+  Open a child for its chat and evidence. In control mode, start/resume scheduling
+  with explicit spending confirmation, pause new scheduling, or cancel the goal.
+  Pause does not stop already admitted children. Plans remain immutable and are
+  created through the [goal CLI](goals.md), not by this page.
 - **Desktop layout:** a dark, compact sidebar grouped by orb, a selected-run header
   and a centered reading column. The sidebar button hides/restores the run list;
   Find focuses its filter. The bottom bar contains only the message field and Send.
@@ -133,20 +207,41 @@ assets contain no run data and are available without authentication.
 
 | GET endpoint | Result |
 |---|---|
-| `/api/v1/config` | Control-mode flag, host identity and existing orb choices |
+| `/api/v1/config` | Control-mode flag, host identity, orb choices, supervisor heartbeat/host clock, non-secret `setup.provider` and latest 50 setup jobs |
 | `/api/v1/runs?limit=100` | Newest runs, maximum 200 |
 | `/api/v1/runs/RUN` | Run, limits, costs, unresolved attempts and approvals |
 | `/api/v1/runs/RUN/events?after=0&limit=100` | `events`, `next_cursor`, `has_more`, `run` |
 | `/api/v1/runs/RUN/messages?after=0&limit=100` | Saved user/assistant messages, exclusive cursor, lookahead and queued instructions |
 | `/api/v1/runs/RUN/evidence` | Diff, receipt, proof integrity and verification attempts |
+| `/api/v1/goals` | Newest 200 stored goals |
+| `/api/v1/goals/GOAL` | Plan progress, dependencies, child states, costs and evidence validity |
 
 In control mode, `POST /api/v1/commands` accepts `start`, `message`, `continue`,
-`pause`, `resume`, `cancel` and `approval` actions. It requires the bearer token,
+`pause`, `resume`, `cancel`, `approval`, `goal_start`, `goal_pause` and `goal_cancel`
+actions. Goal actions take `goal`; `goal_start` also requires `spend_confirmed:true`.
+Their accepted response is `{goal,accepted:true}` rather than the run actions'
+`{run,accepted:true}`. They use the same command ledger and uncertainty policy.
+`create_workspace` takes `name`, `source`, `setup_confirmed:true`;
+`retry_workspace` takes `job`, `setup_confirmed:true`. Their response is
+`{job,accepted:true}`; acceptance does not mean provisioning has completed.
+The endpoint requires the bearer token,
 the exact same Origin, a unique `Idempotency-Key`, and length-delimited JSON of
 at most 64 KiB. Unknown command fields are refused. No CORS or cookie auth is
 enabled. The JavaScript client's `command(body, requestId)` sends the required
 headers and exposes `deliveryUnknown` on uncertain outcomes; callers must retain
 their request ID and body. It never automatically retries commands.
+
+Control-only `/api/v1/setup/models` and `/api/v1/setup/provider` require bearer
+authentication and exact Origin but deliberately do **not** use the command ledger
+or an idempotency key: their bodies contain secrets. Both accept `provider,key`;
+save also takes `model` and optional missing input/output USD-per-million prices.
+`/api/v1/connect` exchanges `{code}` for `{token}` without bearer authentication,
+but only with exact Origin. The random launch fragment is removed immediately
+from browser history, expires after 60 seconds and is consumed once. Its temporary
+host file is mode 0600 and removed on consumption. Manual token auth is unchanged.
+The local launcher can request a fresh code from `/api/v1/launch` only with the
+existing operator bearer token and exact Origin; this does not restart the host,
+start tasks, change the token or elevate a read-only server.
 
 When rejecting an upload, the server sends its error and half-closes the response
 before draining incoming bytes. Draining stops after 100ms or 1 MiB, whichever
@@ -259,9 +354,11 @@ scope/hash, pause/resume/stop and a genuine server SIGKILL after command executi
 The crash case checks that a saved instruction is not repeated. They use synthetic
 host records, not paid model tasks.
 
-The full suite's `agent_acceptance_survives_supervisor_kill` starts a task through
-the command API twice with one request ID, checks it is the same run, then exercises
-real Docker tools, scripted model turns, verification and supervisor recovery.
+The full suite's `agent_acceptance_survives_supervisor_kill` initializes a new host
+through `app`, exchanges its launch code, validates/saves a fixture provider,
+creates a real workspace and starts a task without pre-starting agentd. Duplicate
+requests return the same job/run. It then exercises real Docker tools, scripted
+model turns, fresh verification and supervisor recovery.
 It proves orchestration, not live-model coding quality.
 
 Browser checks must separately exercise sending/reloading, per-run drafts, approval

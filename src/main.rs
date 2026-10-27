@@ -19,6 +19,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Open the local beginner workbench and connect the browser automatically.
+    App {
+        #[arg(long, env = "ORBD_HOME")]
+        home: Option<PathBuf>,
+        #[arg(long, default_value = "127.0.0.1:7800")]
+        bind: String,
+        #[arg(long)]
+        no_open: bool,
+    },
     /// Create an orb for a project and run initial provisioning (.agents/setup).
     Create {
         #[arg(long)]
@@ -707,6 +716,7 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     let p = OrbPaths::new(std::path::absolute(&cli.orb)?);
     match cli.cmd {
+        Cmd::App { home, bind, no_open } => orbd::workbench::app(&home.unwrap_or_else(Host::default_home), &bind, !no_open)?,
         Cmd::Create { project, id } => {
             let conn = orb::create(&p, &project, id)?;
             println!("created orb {} at {}", orb::row(&conn)?.orb_id, p.root.display());

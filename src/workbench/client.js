@@ -28,6 +28,10 @@ export class ImOrbClient {
     return this.get(`runs/${encodeURIComponent(id)}`, signal);
   }
 
+  goals({ signal } = {}) { return this.get("goals", signal); }
+
+  goal(id, { signal } = {}) { return this.get(`goals/${encodeURIComponent(id)}`, signal); }
+
   events(id, { after = 0, limit = 100, signal } = {}) {
     return this.get(`runs/${encodeURIComponent(id)}/events?after=${after}&limit=${limit}`, signal);
   }
@@ -40,6 +44,35 @@ export class ImOrbClient {
 
   messages(id, { after = 0, limit = 100, signal } = {}) {
     return this.get(`runs/${encodeURIComponent(id)}/messages?after=${after}&limit=${limit}`, signal);
+  }
+
+  // Secret-bearing requests bypass the command ledger. Never echo server bodies/errors.
+  async setup(action, body) {
+    if (!["models", "provider"].includes(action)) throw new Error("Unsupported setup action.");
+    return this.privatePost(`setup/${action}`, body, true);
+  }
+
+  connectCode(code) { return this.privatePost("connect", {code}, false); }
+
+  async privatePost(path, body, authenticated) {
+    let response;
+    try {
+      response = await fetch(`${this.baseUrl}/api/v1/${path}`, {
+        method: "POST", redirect: "error", cache: "no-store", credentials: "same-origin",
+        headers: {"Content-Type":"application/json", Origin:new URL(this.baseUrl).origin,
+          ...(authenticated ? {Authorization:`Bearer ${this.token}`} : {})},
+        body: JSON.stringify(body),
+      });
+    } catch {
+      throw new Error("Connection failed. Delivery is unknown; nothing will be retried automatically. Check the current setup before trying again.");
+    }
+    if (!response.ok) {
+      const error = new Error(`Setup request refused (${response.status}). Check your access and inputs, then try again.`);
+      error.status = response.status;
+      throw error;
+    }
+    try { return await response.json(); }
+    catch { throw new Error("Invalid host response. Check the current setup before trying again."); }
   }
 
   // Never retry automatically. Keep the same id AND body when checking a lost response.

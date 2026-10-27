@@ -75,6 +75,11 @@ fn start_model(script: Script) -> (u16, Served) {
                         break;
                     }
                 }
+                if first.starts_with("GET") && first.contains("/key ") {
+                    let b = r#"{"data":{"label":"local fixture"}}"#;
+                    let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len()).as_bytes());
+                    return;
+                }
                 if first.starts_with("GET") && first.contains("/models") {
                     let ids = ["scripted/acceptance", "scripted/effects", "scripted/creds", "scripted/lost", "scripted/net", "scripted/reviewer", "scripted/recover-reviewer", "m", "rehearsal"];
                     let data: Vec<Value> = ids.iter().map(|id| json!({ "id": id, "pricing": { "prompt": P_IN.to_string(), "completion": P_OUT.to_string() } })).collect();
@@ -87,6 +92,13 @@ fn start_model(script: Script) -> (u16, Served) {
                 let mut body = vec![0u8; len];
                 r.read_exact(&mut body).unwrap();
                 let req: Value = serde_json::from_slice(&body).unwrap();
+                // Strict OpenAI-compatible endpoints (including Groq) reject
+                // OpenRouter's deprecated top-level usage.include extension.
+                if req.get("usage").is_some() {
+                    let b = json!({"error":{"message":"property 'usage' is unsupported"}}).to_string();
+                    let _ = c.write_all(format!("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len()).as_bytes());
+                    return;
+                }
                 let turn = req["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "assistant").count();
                 let mut message = script(turn, &req);
                 // A scripted provider can return malformed/missing usage without
@@ -220,6 +232,21 @@ impl Env {
             let _ = a.kill();
             let _ = a.wait();
         }
+        // A beginner task starts its daemon from the workbench, not this harness.
+        // Check both process identity and the exact test home before stopping it.
+        let owner: Value = std::fs::read(self.home.join("workbench-agentd.json")).ok()
+            .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+        if let (Some(pid), Some(start)) = (owner["pid"].as_i64(), owner["start"].as_u64()) {
+            let expected = format!("ORBD_HOME={}", self.home.display());
+            let environment = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+            if orbd::procs::is_same_process(pid as i32, start) && environment.split(|b| *b == 0).any(|v| v == expected.as_bytes()) {
+                unsafe { libc::kill(pid as i32, libc::SIGKILL); }
+                for _ in 0..100 {
+                    if !orbd::procs::flock_held(&self.home.join("agentd.lock")).unwrap_or(false) { break; }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
     }
 
     fn agentd_log(&self, n: usize) -> String {
@@ -258,7 +285,7 @@ impl Env {
     }
 
     fn diag(&self, run: &str) -> String {
-        let mut s = String::new();
+        let mut s = std::fs::read_to_string(self.home.join("workbench-agentd.log")).unwrap_or_default();
         for i in 1..=self.agentd_logs {
             s += &format!("--- agentd-{i}.log\n{}", self.agentd_log(i));
         }
@@ -352,16 +379,15 @@ fn agent_acceptance_survives_supervisor_kill() {
     let _g = serial();
     let (port, served) = start_model(acceptance_script());
     let mut env = Env::new(port);
-    let orb = env.create_orb("coder");
-    let state_dir = env.orb_state_dir(&orb);
-    let worker_before: String = rusqlite::Connection::open(state_dir.join("orb.db")).unwrap()
-        .query_row("SELECT container_id FROM worker WHERE id = 1", [], |r| r.get(0)).unwrap();
-    assert!(env.exec(&orb, "git remote get-url origin").trim().starts_with("file://"), "orb origin is the source URL");
-
-    env.start_agentd(&[]);
-    // Start through the workbench's real HTTP client; the same durable contractor
-    // and fresh verifier must still satisfy the original acceptance scenario.
-    let mut child = env.cmd(&["workbench","--control","--bind","127.0.0.1:0"]).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+    let orb = format!("beginner-{}", rnd());
+    env.orbs.push(orb.clone());
+    // No pre-initialized host, copied token, pre-created orb or separately started
+    // daemon: exercise the exact beginner setup/client APIs before the same task.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_orbd"))
+        .args(["app","--no-open","--bind","127.0.0.1:0"]).env("ORBD_HOME", &env.home)
+        .env("ORBD_MODEL_BASE_URL", format!("http://127.0.0.1:{port}/v1"))
+        .env("ORBD_ALLOW_KEY_TO_CUSTOM_BASE", "1")
+        .stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
     let mut line=String::new();
     BufReader::new(child.stderr.as_mut().unwrap()).read_line(&mut line).unwrap();
     let base=line.trim().split("http://").nth(1).unwrap();
@@ -369,16 +395,41 @@ fn agent_acceptance_survives_supervisor_kill() {
     let request=json!({"action":"start","orb":orb,"goal":GOAL,"model":"scripted/acceptance","verify":"bun test","protect":["test/math.test.ts"],"require":["src/","test/"],"max_usd":1.0,"spend_confirmed":true});
     let output=Command::new("bun").args(["-e",r#"
         const {ImOrbClient}=await import(process.env.CLIENT_PATH);
-        const c=new ImOrbClient(process.env.BASE,process.env.TOKEN);
+        const c=new ImOrbClient(process.env.BASE,'');
+        const {token}=await c.connectCode(await Bun.file(process.env.HOME_PATH+'/workbench.connect').text());
+        c.token=token;
+        const provider={provider:'openrouter',key:'fixture-not-a-real-key'};
+        const {models}=await c.setup('models',provider);
+        if(!models.some(m=>m.id==='scripted/acceptance'))throw Error('model unavailable');
+        await c.setup('provider',{...provider,model:'scripted/acceptance'});
+        const workspace={action:'create_workspace',name:process.env.ORB_NAME,source:process.env.SOURCE,setup_confirmed:true};
+        const job=await c.command(workspace,'acceptance-workspace');
+        if((await c.command(workspace,'acceptance-workspace')).job!==job.job)throw Error('duplicate setup');
+        const until=Date.now()+180000;
+        for(;;){
+          const state=(await c.options()).setup.jobs.find(j=>j.id===job.job);
+          if(state?.state==='Completed')break;
+          if(['Failed','Interrupted'].includes(state?.state)||Date.now()>until)throw Error('workspace setup: '+JSON.stringify(state));
+          await Bun.sleep(200);
+        }
         const command=JSON.parse(process.env.REQUEST);
+        try{await c.command({...command,model:'scripted/reviewer'},'wrong-model');throw Error('wrong model accepted')}
+        catch(e){if(e.status!==409)throw e;}
+        try{await c.command({...command,spend_confirmed:false},'unconfirmed');throw Error('unconfirmed spending accepted')}
+        catch(e){if(e.status!==409)throw e;}
         const first=await c.command(command,'acceptance-start');
         const replay=await c.command(command,'acceptance-start');
         if(first.run!==replay.run)throw Error('duplicate paid run');
         console.log(first.run);
-    "#]).env("BASE",format!("http://{base}")).env("TOKEN",std::fs::read_to_string(env.home.join("workbench.token")).unwrap())
+    "#]).env("BASE",format!("http://{base}")).env("HOME_PATH",&env.home).env("ORB_NAME",&orb).env("SOURCE",env.dir.join("work"))
         .env("CLIENT_PATH",Path::new(env!("CARGO_MANIFEST_DIR")).join("src/workbench/client.js")).env("REQUEST",request.to_string()).output().unwrap();
     assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
     let run=String::from_utf8(output.stdout).unwrap().trim().to_string();
+    let state_dir = env.orb_state_dir(&orb);
+    let worker_before: String = rusqlite::Connection::open(state_dir.join("orb.db")).unwrap()
+        .query_row("SELECT container_id FROM worker WHERE id = 1", [], |r| r.get(0)).unwrap();
+    assert!(env.exec(&orb, "git remote get-url origin").contains("/work"), "local source remains the orb origin");
+    assert!(env.home.join("workbench-agentd.json").exists(), "supervisor started automatically");
     workbench.sigkill();
 
     // Kill both supervisors while `sleep 6 && bun test` runs inside the orb.
@@ -2720,12 +2771,15 @@ fn persistent_goal_coordinates_isolated_agents_and_survives_crash() {
     let research = env.create_orb("goal-research");
     let build = env.create_orb("goal-build");
     let check = "bun -e 'const {clamp}=await import(\"./src/math.ts\"); if(clamp(3,-2,8)!==3||clamp(-9,-2,8)!==-2||clamp(14,-2,8)!==8)throw Error(\"bounds\"); let threw=false;try{clamp(0,4,-1)}catch(e){threw=e instanceof RangeError}if(!threw)throw Error(\"range\");'";
+    // Repeated prompt input counts on every call. This task context makes the
+    // real scripted-provider accounting cross the former hidden 50k allowance.
+    let instruction = format!("{GOAL}\n{}", "Project context. ".repeat(1500));
     let plan = json!({"objective":"Inspect the existing arithmetic, then add clamp in a separate workspace",
         "acceptance":"Original arithmetic stays correct; clamp handles asymmetric bounds and rejects inverted ranges",
         "max_usd":1.0,"deadline_secs":600,"steps":[
             {"id":"inspect","role":"researcher","orb":research,"instruction":"Read src/math.ts. Let the host run the declared arithmetic checks. Do not edit files.","model":"m","max_usd":0.2,
                 "verify":"bun test test/math.test.ts","proof":{"criteria":[{"id":"original","description":"Original arithmetic passes","command":"bun test test/math.test.ts"}]}},
-            {"id":"build","role":"builder","orb":build,"instruction":GOAL,"model":"scripted/acceptance","max_usd":0.8,
+            {"id":"build","role":"builder","orb":build,"instruction":instruction,"model":"scripted/acceptance","max_usd":0.8,"max_tokens":1_000_000,
                 "depends_on":["inspect"],"verify":"bun test","protect":["test/math.test.ts"],"require":["src/","test/"],
                 "proof":{"criteria":[{"id":"clamp","description":"Clamp handles interior, both bounds and inverted ranges","command":check,"negative_control":true}]}}
         ]});
@@ -2792,6 +2846,12 @@ fn persistent_goal_coordinates_isolated_agents_and_survives_crash() {
     assert_eq!(result["messages"][0]["payload"]["run"],inspect_run);
     assert!(result["steps"].as_array().unwrap().iter().all(|s|s["evidence_valid_now"]==true));
     let build_run=result["steps"][1]["run_id"].as_str().unwrap();
+    let builder = env.status(build_run);
+    assert_eq!(builder["limits"]["max_tokens"],1_000_000);
+    assert_eq!(builder["limits"]["max_usd"],0.8);
+    assert!(builder["usage"]["prompt_tokens"].as_i64().unwrap()+builder["usage"]["completion_tokens"].as_i64().unwrap()>50_000,
+        "completion must exercise the cumulative-token boundary, not just store the new field");
+    assert!(builder["usage"]["cost_usd"].as_f64().unwrap()<=0.8);
     for run in [&inspect_run,build_run] {
         let state=env.status(run);
         assert_eq!(state["root_goal_id"],"goal-clamp");
@@ -2850,6 +2910,138 @@ fn persistent_goal_coordinates_isolated_agents_and_survives_crash() {
     wait_goal(&env,"goal-expired","Failed");
     assert_eq!(served.calls.lock().unwrap().len(),calls,"expired plans admit no work");
     matrix("goals: two isolated agents, bounded allocations, dependency result mail, fresh checks + negative control; SIGKILL after admission and before/after completion; missing/tampered evidence refuses success; pause/cancel/deadline; no unplanned continuation or duplicate provider request | PASS (scripted provider, one Linux host)");
+}
+
+#[test]
+fn parallel_goal_integrates_verified_patches_recovers_and_serves() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let _g = serial();
+    let overlap = Arc::new(AtomicUsize::new(0));
+    let seen = overlap.clone();
+    let app = "import {left} from './src/left.ts'; import {right} from './src/right.ts'; Bun.serve({port:Number(process.env.PORT),fetch(){return new Response(String(left(8)+right(4)))}});\n";
+    let (port, served) = start_model(Arc::new(move |turn, req| {
+        let context = req["messages"][1]["content"].as_str().unwrap_or("");
+        let call = |name, args| json!({"role":"assistant","tool_calls":[tool_call(turn,0,name,args)]});
+        if context.contains("Task: Assemble") {
+            assert!(context.contains("VerifiedResult") && context.contains("receipt_sha256"));
+            match turn {
+                0 => call("execute_command", json!({"command":"bun -e 'import {left} from \"./src/left.ts\"; import {right} from \"./src/right.ts\"; if(left(8)+right(4)!==33) throw Error(\"integration\")'"})),
+                1 => {
+                    assert!(last_tool_output(req).contains("exit_code: 0"), "both dependency files must exist before inference: {}",last_tool_output(req));
+                    call("edit_file",json!({"path":"app.ts","old_str":"","new_str":app}))
+                }
+                2 => call("register_service",json!({"name":"combined","command":"bun run app.ts","port":4311,"health":"/"})),
+                _ => json!({"role":"assistant","content":"The combined service returns 33."}),
+            }
+        } else {
+            let left = context.contains("Task: Left");
+            if turn == 0 {
+                if !context.contains("Conflicting") {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                    let until = Instant::now()+Duration::from_secs(30);
+                    while seen.load(Ordering::SeqCst) < 2 {
+                        assert!(Instant::now()<until,"the two independent builders must overlap, not run sequentially");
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                    call("edit_file",json!({"path":if left {"src/left.ts"} else {"src/right.ts"},"old_str":"",
+                        "new_str":if left {"export const left = (n: number) => n + 5;\n"} else {"export const right = (n: number) => n * 5;\n"}}))
+                } else {
+                    call("edit_file",json!({"path":"src/shared.ts","old_str":"","new_str":if left {"export const shared = 7;\n"} else {"export const shared = 11;\n"}}))
+                }
+            } else {
+                json!({"role":"assistant","content":"The module is ready for independent checks."})
+            }
+        }
+    }));
+    let mut env = Env::new(port);
+    let left = env.create_orb("parallel-left");
+    let right = env.create_orb("parallel-right");
+    let target = env.create_orb("parallel-combined");
+    let left_check = "bun -e 'import {left} from \"./src/left.ts\"; if(left(8)!==13||left(-7)!==-2) throw Error(\"left\")'";
+    let right_check = "bun -e 'import {right} from \"./src/right.ts\"; if(right(4)!==20||right(-3)!==-15) throw Error(\"right\")'";
+    let combined_check = "bun -e 'import {left} from \"./src/left.ts\"; import {right} from \"./src/right.ts\"; if(left(8)+right(4)!==33) throw Error(\"combined\")'";
+    let mut plan = json!({"objective":"Build two independent modules and assemble a working service","acceptance":"Asymmetric arithmetic and combined service work",
+        "max_usd":2.0,"deadline_secs":600,"max_parallel":2,"steps":[
+            {"id":"left","role":"builder","orb":left,"instruction":"Left module","model":"m","max_usd":0.5,"verify":"bun test","require":["src/left.ts"],
+                "proof":{"criteria":[{"id":"left","description":"Addition handles positive and negative inputs","command":left_check,"negative_control":true}]}},
+            {"id":"right","role":"builder","orb":right,"instruction":"Right module","model":"m","max_usd":0.5,"verify":"bun test","require":["src/right.ts"],
+                "proof":{"criteria":[{"id":"right","description":"Multiplication handles positive and negative inputs","command":right_check,"negative_control":true}]}},
+            {"id":"assemble","role":"builder","orb":target,"instruction":"Assemble the modules and register a combined service","model":"m","max_usd":1.0,
+                "depends_on":["left","right"],"integrate_dependencies":true,"verify":"bun test","require":["src/left.ts","src/right.ts","app.ts"],
+                "proof":{"criteria":[{"id":"combined","description":"Both independently built modules compose correctly","command":combined_check,"negative_control":true}]}}
+        ]});
+    let file = env.dir.join("parallel.json");
+    std::fs::write(&file,plan.to_string()).unwrap();
+    env.ok(&["goal","create","--id","parallel","--file",file.to_str().unwrap()]);
+    env.ok(&["goal","start","parallel","--confirm-spend"]);
+    env.start_agentd(&[("ORBD_CRASH_AT","goal.dependencies_after_apply")]);
+    let show = |id: &str| -> Value {serde_json::from_str(&env.ok(&["goal","show",id])).unwrap()};
+    let until = Instant::now()+Duration::from_secs(150);
+    while !env.agentd_log(env.agentd_logs).contains("ORBD_CRASH_INJECTED goal.dependencies_after_apply") {
+        assert!(Instant::now()<until,"{}\n{}",show("parallel"),env.agentd_log(env.agentd_logs));
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    let at_crash = show("parallel");
+    assert_eq!(overlap.load(Ordering::SeqCst),2);
+    assert!(at_crash["steps"][2]["run_id"].is_null(),"filesystem applied but run publication must roll back on SIGKILL");
+    assert!(env.exec(&target,"git diff --cached --name-only").contains("src/left.ts"));
+    assert!(env.exec(&target,"git diff --cached --name-only").contains("src/right.ts"));
+    assert_eq!(served.calls.lock().unwrap().len(),4,"only two turns per parent before integration");
+    env.kill_agentd();
+    env.start_agentd(&[]);
+    let until = Instant::now()+Duration::from_secs(150);
+    let result = loop {
+        let state: Value=serde_json::from_str(&env.ok(&["goal","show","parallel"])).unwrap();
+        if state["state"]=="Completed" { break state }
+        assert_eq!(state["state"],"Running","{state}\n{}",env.agentd_log(env.agentd_logs));
+        assert!(Instant::now()<until,"{state}\n{}",env.agentd_log(env.agentd_logs));
+        std::thread::sleep(Duration::from_millis(150));
+    };
+    assert_eq!(served.calls.lock().unwrap().len(),8,"restart must not repeat parent inference");
+    assert_eq!(result["messages"].as_array().unwrap().len(),2);
+    assert!(result["steps"].as_array().unwrap().iter().all(|s|s["evidence_valid_now"]==true));
+    let run=result["steps"][2]["run_id"].as_str().unwrap();
+    let events=env.events(run);
+    let integration=events.iter().find(|e|e["type"]=="dependencies_integrated").unwrap();
+    assert_eq!(integration["data"]["sources"].as_array().unwrap().len(),2);
+    let proof: Value=serde_json::from_str(&env.ok(&["agent","proof",run,"--json"])).unwrap();
+    assert_eq!(proof["passed"],true,"{proof}");
+    assert_eq!(proof["digests_ok"],true);
+    let portal_port=TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let _portal=KillOnDrop(env.cmd(&["serve","--bind",&format!("127.0.0.1:{portal_port}")]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    std::thread::sleep(Duration::from_millis(800));
+    let token=env.ok(&["portal-url",&target,"combined"]).lines().next().unwrap().split("orb_token=").nth(1).unwrap().trim().to_string();
+    let host=format!("combined--{target}.localhost");
+    assert_eq!(portal_get(portal_port,&host,"/","wrong").0,401);
+    let (code,body)=portal_get(portal_port,&host,"/",&token);
+    assert_eq!(code,200,"{body}");
+    assert!(body.ends_with("33"),"{body}");
+    assert_eq!(env.exec(&left,"test ! -e src/right.ts && echo isolated").trim(),"isolated");
+    assert_eq!(env.exec(&right,"test ! -e src/left.ts && echo isolated").trim(),"isolated");
+    env.kill_agentd();
+    // Two independently valid additions to the same path must refuse combination
+    // before touching any target file or making a model request for the assembler.
+    let conflict_target=env.create_orb("parallel-conflict");
+    plan["objective"]=json!("Conflicting independently valid modules");
+    plan["steps"][2]["orb"]=json!(conflict_target);
+    std::fs::write(&file,plan.to_string()).unwrap();
+    env.ok(&["goal","create","--id","conflict","--file",file.to_str().unwrap()]);
+    env.ok(&["goal","start","conflict","--confirm-spend"]);
+    env.start_agentd(&[]);
+    let until=Instant::now()+Duration::from_secs(150);
+    loop {
+        let state: Value=serde_json::from_str(&env.ok(&["goal","show","conflict"])).unwrap();
+        if state["state"]=="Blocked" {
+            assert!(state["reason"].as_str().unwrap().contains("integration refused"),"{state}");
+            assert!(state["steps"][2]["run_id"].is_null());
+            break;
+        }
+        assert!(Instant::now()<until,"{state}\n{}",env.agentd_log(env.agentd_logs));
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    assert_eq!(served.calls.lock().unwrap().len(),12,"conflicted assembly must not call the provider");
+    assert_eq!(env.exec(&conflict_target,"git status --porcelain").trim(),"","conflict leaves target unchanged");
+    matrix("parallel goals: overlapping isolated builders; verified patches combined before inference; SIGKILL after filesystem apply recovers without replay; combined fresh proof and token-gated service returns 33; conflicting patches leave target clean with no integrator inference | PASS (scripted provider)");
 }
 
 #[test]

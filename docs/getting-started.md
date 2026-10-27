@@ -1,5 +1,15 @@
 # Getting started: your first orb
 
+**Want a graphical installer?** See [Linux installation](installation.md) for the
+native Debian/Ubuntu package, application-menu launcher and explicitly authorized
+host preparation. It needs no terminal or Rust toolchain on the user's machine.
+
+**Want the browser-only coding journey?** On a host with ImOrb and its prerequisites
+already installed, open `ImOrb.desktop`: connect an API provider, create a workspace,
+describe a task and approve its dollar cap. See [Beginner workbench setup](workbench.md#beginner-journey-configured-linux-host).
+You do not need a terminal for that daily workflow. Host installation is still an
+administrator step; the launcher is not an OS installer.
+
 This walkthrough creates a tiny project, runs a real test inside Docker, submits a durable
 task, and checks suspend/wake and cold restart. **It makes no model calls and needs no API key.**
 Run commands in Bash on the Linux host that will own the orbs, not inside an existing project

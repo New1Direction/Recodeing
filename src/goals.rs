@@ -7,6 +7,12 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+fn one() -> usize { 1 }
+fn default_max_tokens() -> i64 { 50_000 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -15,8 +21,10 @@ pub struct Spec {
     pub acceptance: String,
     pub max_usd: f64,
     pub deadline_secs: i64,
+    #[serde(default = "one")]
+    pub max_parallel: usize,
     /// Ordered DAG: dependencies must precede their consumer. At most eight
-    /// agents, distinct orbs, one admitted step at a time, no recursive spawn.
+    /// agents, distinct orbs, fixed concurrency, no recursive spawn.
     pub steps: Vec<Step>,
 }
 
@@ -29,10 +37,16 @@ pub struct Step {
     pub instruction: String,
     pub model: String,
     pub max_usd: f64,
+    /// Cumulative input + output tokens, independent of the hard dollar cap.
+    /// Keep the legacy allowance for plans that did not authorize another one.
+    #[serde(default = "default_max_tokens")]
+    pub max_tokens: i64,
     pub verify: String,
     pub proof: proof::Contract,
     #[serde(default)]
     pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub integrate_dependencies: bool,
     #[serde(default)]
     pub protect: Vec<String>,
     #[serde(default)]
@@ -48,8 +62,8 @@ impl Spec {
         if self.objective.trim().is_empty() || self.acceptance.trim().is_empty()
             || !self.max_usd.is_finite() || self.max_usd <= 0.0 || self.deadline_secs <= 0
             || self.deadline_secs.checked_mul(1000).and_then(|n| now_ms().checked_add(n)).is_none()
-            || !(1..=8).contains(&self.steps.len()) {
-            bail!("goal needs an objective, acceptance criteria, positive finite budget/deadline and 1..8 steps");
+            || !(1..=8).contains(&self.steps.len()) || !(1..=self.steps.len()).contains(&self.max_parallel) {
+            bail!("goal needs an objective, acceptance criteria, positive finite budget/deadline, 1..8 steps and max_parallel between 1 and the step count");
         }
         let mut seen = HashSet::new();
         let mut orbs = HashSet::new();
@@ -59,14 +73,17 @@ impl Spec {
                 || step.orb.trim().is_empty() || step.instruction.trim().is_empty()
                 || step.model.trim().is_empty() || step.verify.trim().is_empty()
                 || !matches!(step.role.as_str(), "planner" | "researcher" | "builder" | "reviewer" | "verifier")
-                || !step.max_usd.is_finite() || step.max_usd <= 0.0 {
-                bail!("invalid step {}; require unique ids/orbs, a known role, model, instruction, check and positive finite budget", step.id);
+                || !step.max_usd.is_finite() || step.max_usd <= 0.0 || step.max_tokens <= 0 {
+                bail!("invalid step {}; require unique ids/orbs, a known role, model, instruction, check, positive finite dollar budget and positive token allowance", step.id);
             }
             let mut deps = HashSet::new();
             for dep in &step.depends_on {
                 if !seen.contains(dep) || !deps.insert(dep) {
                     bail!("step {}: dependencies must be distinct earlier steps", step.id);
                 }
+            }
+            if step.integrate_dependencies && (step.role != "builder" || deps.is_empty()) {
+                bail!("step {}: integration needs a builder with declared dependencies", step.id);
             }
             if matches!(step.role.as_str(), "reviewer" | "verifier") {
                 for writer in self.steps.iter().filter(|s| s.role == "builder") {
@@ -94,9 +111,13 @@ pub fn create(h: &Host, id: &str, text: &str) -> Result<()> {
     let encoded = serde_json::to_string(&spec)?;
     let sha = sha256_hex(encoded.as_bytes());
     let tx = rusqlite::Transaction::new_unchecked(&h.conn, rusqlite::TransactionBehavior::Immediate)?;
-    let prior: Option<String> = tx.query_row("SELECT spec_sha256 FROM goals WHERE id=?1", [id], |r| r.get(0)).optional()?;
-    if let Some(prior) = prior {
-        if prior != sha { bail!("goal identity already belongs to a different plan"); }
+    let prior: Option<(String, String)> = tx.query_row("SELECT spec_sha256,spec FROM goals WHERE id=?1", [id], |r| Ok((r.get(0)?,r.get(1)?))).optional()?;
+    if let Some((prior, stored)) = prior {
+        // Older plans omit the new defaults. Compare their meaning without
+        // rewriting the immutable stored plan or its original digest.
+        if prior != sha && serde_json::to_string(&serde_json::from_str::<Spec>(&stored)?)? != encoded {
+            bail!("goal identity already belongs to a different plan");
+        }
         return Ok(());
     }
     let occupied: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_runs WHERE root_goal_id=?1)", [id], |r| r.get(0))?;
@@ -142,8 +163,8 @@ pub(crate) fn admit(conn: &Connection, root: &str, step: Option<&str>, run: &str
     if state != "Running" || deadline <= now_ms() { bail!("goal is not runnable"); }
     let spec: Spec = serde_json::from_str(&encoded)?;
     let planned = spec.steps.iter().find(|s| s.id == step).context("undeclared goal step")?;
-    let busy: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM goal_steps WHERE goal_id=?1 AND state='Running')", [root], |r| r.get(0))?;
-    if busy { bail!("goal already has an admitted step"); }
+    let busy: i64 = conn.query_row("SELECT count(*) FROM goal_steps WHERE goal_id=?1 AND state='Running'", [root], |r| r.get(0))?;
+    if busy >= spec.max_parallel as i64 { bail!("goal has reached its parallel step limit"); }
     for dep in &planned.depends_on {
         let payload: String = conn.query_row("SELECT evidence FROM goal_steps WHERE goal_id=?1 AND id=?2 AND state='Completed'", params![root,dep], |r| r.get(0))
             .context("dependency has not produced verified evidence")?;
@@ -156,9 +177,9 @@ pub(crate) fn admit(conn: &Connection, root: &str, step: Option<&str>, run: &str
     Ok(())
 }
 
-fn verified_result(h: &Host, run: &str) -> Result<Value> {
-    if coder::load(&h.conn, run)?.state != "Completed" { bail!("run is not completed"); }
-    let evidence = Inspector::open(&h.home)?.evidence(run)?;
+fn verified_result(conn: &Connection, home: &Path, run: &str) -> Result<Value> {
+    if coder::load(conn, run)?.state != "Completed" { bail!("run is not completed"); }
+    let evidence = Inspector::open(home)?.evidence(run)?;
     for part in ["receipt", "diff", "proof"] {
         if evidence[part]["integrity_ok"] != true { bail!("{part} evidence missing or changed for {run}"); }
     }
@@ -175,6 +196,71 @@ fn verified_result(h: &Host, run: &str) -> Result<Value> {
             "in_orb_exit":verification["in_orb_exit"],"independent_exit":verification["independent_exit"]},"diff":diff}))
 }
 
+/// Integrate only explicitly selected, independently verified dependency diffs.
+/// Called under the run-publication transaction, before any model can see it.
+/// A disposable Git index checks the entire combination before touching files.
+pub(crate) fn prepare_dependencies(h: &Host, root: &str, step: Option<&str>, orb: &str) -> Result<Option<Value>> {
+    let Some(step) = step else { return Ok(None) };
+    let encoded: String = h.conn.query_row("SELECT spec FROM goals WHERE id=?1", [root], |r| r.get(0))?;
+    let spec: Spec = serde_json::from_str(&encoded)?;
+    let planned = spec.steps.iter().find(|s| s.id == step).context("undeclared goal step")?;
+    if !planned.integrate_dependencies { return Ok(None) }
+    if planned.orb != orb { bail!("integration target differs from the approved plan"); }
+    let ready: bool = h.conn.query_row("SELECT EXISTS(SELECT 1 FROM goals g JOIN goal_steps s ON s.goal_id=g.id WHERE g.id=?1 AND s.id=?2 AND g.state='Running' AND g.deadline_at>?3 AND s.state='Pending' AND s.run_id IS NULL)",
+        params![root,step,now_ms()], |r| r.get(0))?;
+    if !ready { bail!("integration step is not runnable"); }
+    let busy: i64 = h.conn.query_row("SELECT count(*) FROM goal_steps WHERE goal_id=?1 AND state='Running'", [root], |r| r.get(0))?;
+    if busy >= spec.max_parallel as i64 { bail!("goal has reached its parallel step limit"); }
+    let rec = h.must(orb)?;
+    let base = rec.repo_commit.as_deref().context("integration target has no source commit")?;
+    let mut patch = String::new();
+    let mut lengths = vec![];
+    let mut sources = vec![];
+    for dep in &planned.depends_on {
+        let run: String = h.conn.query_row("SELECT run_id FROM goal_steps WHERE goal_id=?1 AND id=?2 AND state='Completed'", params![root,dep], |r| r.get(0))?;
+        let source = coder::load(&h.conn, &run)?;
+        if source.base_commit != base { bail!("dependency {dep} and integration target must have the same base commit"); }
+        let evidence = verified_result(&h.conn, &h.home, &run)?;
+        let diff = evidence["diff"].as_str().context("dependency diff")?;
+        if !diff.is_empty() { lengths.push(diff.len().to_string()); }
+        patch.push_str(diff);
+        sources.push(json!({"step":dep,"run":run,"diff_sha256":evidence["diff_sha256"],"receipt_sha256":evidence["receipt_sha256"]}));
+    }
+    if patch.is_empty() || patch.len() > 65536 { bail!("combined integration diff must be nonempty and at most 64 KiB"); }
+    let script = format!(r#"set -euo pipefail
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+index="$dir/index"
+base={}
+[ "$(git rev-parse HEAD)" = "$base" ] || {{ echo 'integration target HEAD changed' >&2; exit 1; }}
+[ -z "$(git ls-files --others --exclude-standard)" ] || {{ echo 'integration refuses untracked target files' >&2; exit 1; }}
+GIT_INDEX_FILE="$index" git read-tree "$base"
+i=0
+for size in {}; do
+  i=$((i+1))
+  head -c "$size" > "$dir/$i.patch"
+  GIT_INDEX_FILE="$index" git apply --cached --binary --whitespace=nowarn "$dir/$i.patch"
+done
+tree=$(GIT_INDEX_FILE="$index" git write-tree)
+if ! git diff --quiet "$tree" -- || ! git diff --cached --quiet "$tree" --; then
+  git diff --quiet "$base" -- && git diff --cached --quiet "$base" -- || {{ echo 'integration target changed or partial application needs reconciliation' >&2; exit 1; }}
+  for part in "$dir"/*.patch; do git apply --index --binary --whitespace=nowarn "$part"; done
+fi
+git diff --quiet "$tree" -- && git diff --cached --quiet "$tree" --
+printf '%s\n' "$tree"
+"#, coder::shell_quote(base), lengths.join(" "));
+    let mut child = Command::new("timeout").args(["30", "docker", "exec", "-i", "-w", "/workspace/project",
+        rec.container_id.as_deref().context("integration target has no container")?, "bash", "-c", &script])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let sent = child.stdin.take().unwrap().write_all(patch.as_bytes());
+    let out = child.wait_with_output()?;
+    sent?;
+    if !out.status.success() { bail!("dependency integration refused: {}", String::from_utf8_lossy(&out.stderr).trim()); }
+    crate::crash::point("goal.dependencies_after_apply");
+    Ok(Some(json!({"sources":sources,"base_commit":base,"combined_diff_sha256":sha256_hex(patch.as_bytes()),
+        "tree":String::from_utf8(out.stdout)?.trim()})))
+}
+
 /// One deterministic reconciliation pass. The agentd lease serializes callers;
 /// create_run still atomically checks admission against concurrent controls.
 pub(crate) fn tick(h: &Host) -> Result<()> {
@@ -188,33 +274,37 @@ pub(crate) fn tick(h: &Host) -> Result<()> {
     Ok(())
 }
 
+fn fail(h: &Host, id: &str, reason: &str) -> Result<()> {
+    let tx = rusqlite::Transaction::new_unchecked(&h.conn, rusqlite::TransactionBehavior::Immediate)?;
+    tx.execute("UPDATE agent_runs SET cancel_requested=1 WHERE state IN ('Running','AwaitingApproval','Verifying','Paused') AND id IN (SELECT run_id FROM goal_steps WHERE goal_id=?1)", [id])?;
+    tx.execute("UPDATE agent_runs SET state='Cancelled',state_reason=?2,finished_at=?3 WHERE state='Paused' AND id IN (SELECT run_id FROM goal_steps WHERE goal_id=?1)", params![id,reason,now_ms()])?;
+    tx.execute("UPDATE goals SET state='Failed',reason=?2,updated_at=?3 WHERE id=?1 AND state='Running'", params![id,reason,now_ms()])?;
+    tx.commit()?;
+    Ok(())
+}
+
 fn advance(h: &Host, id: &str) -> Result<()> {
     let (encoded, deadline): (String, i64) = h.conn.query_row("SELECT spec,deadline_at FROM goals WHERE id=?1", [id], |r| Ok((r.get(0)?,r.get(1)?)))?;
     let spec: Spec = serde_json::from_str(&encoded)?;
     if deadline <= now_ms() {
-        let tx = rusqlite::Transaction::new_unchecked(&h.conn, rusqlite::TransactionBehavior::Immediate)?;
-        tx.execute("UPDATE agent_runs SET cancel_requested=1 WHERE state IN ('Running','AwaitingApproval','Verifying') AND id IN (SELECT run_id FROM goal_steps WHERE goal_id=?1)", [id])?;
-        tx.execute("UPDATE agent_runs SET state='Cancelled',state_reason='goal deadline exceeded',finished_at=?2 WHERE state='Paused' AND id IN (SELECT run_id FROM goal_steps WHERE goal_id=?1)", params![id,now_ms()])?;
-        tx.execute("UPDATE goals SET state='Failed',reason='goal deadline exceeded',updated_at=?2 WHERE id=?1 AND state='Running'", params![id,now_ms()])?;
-        tx.commit()?;
-        return Ok(());
+        return fail(h, id, "goal deadline exceeded");
     }
     let mut completed = HashSet::new();
+    let mut active = HashSet::new();
     for step in &spec.steps {
         let run: Option<String> = h.conn.query_row("SELECT run_id FROM goal_steps WHERE goal_id=?1 AND id=?2", params![id,step.id], |r| r.get(0))?;
         if let Some(run) = run {
             match coder::load(&h.conn, &run)?.state.as_str() {
                 "Completed" => {
-                    let evidence = verified_result(h, &run)?;
+                    let evidence = verified_result(&h.conn, &h.home, &run)?;
                     h.conn.execute("UPDATE goal_steps SET state='Completed',evidence=?3 WHERE goal_id=?1 AND id=?2", params![id,step.id,evidence.to_string()])?;
                     completed.insert(step.id.clone());
                 }
                 "Failed" | "Cancelled" => {
-                    h.conn.execute("UPDATE goals SET state='Failed',reason=?2,updated_at=?3 WHERE id=?1 AND state='Running'", params![id,format!("step {} ended without a verified result",step.id),now_ms()])?;
-                    return Ok(());
+                    return fail(h, id, &format!("step {} ended without a verified result",step.id));
                 }
                 "Paused" | "AwaitingApproval" => bail!("step {} needs an operator decision on run {run}; resolve it before restarting the goal",step.id),
-                _ => return Ok(()),
+                _ => { active.insert(step.id.clone()); }
             }
         }
     }
@@ -226,7 +316,7 @@ fn advance(h: &Host, id: &str) -> Result<()> {
         crate::crash::point("goal.after_completion");
         return Ok(());
     }
-    if let Some(step) = spec.steps.iter().find(|s| !completed.contains(&s.id) && s.depends_on.iter().all(|d| completed.contains(d))) {
+    for step in spec.steps.iter().filter(|s| !completed.contains(&s.id) && !active.contains(&s.id) && s.depends_on.iter().all(|d| completed.contains(d))).take(spec.max_parallel.saturating_sub(active.len())) {
         let mut inputs = vec![];
         for dep in &step.depends_on {
             let payload: String = h.conn.query_row("SELECT evidence FROM goal_steps WHERE goal_id=?1 AND id=?2", params![id,dep], |r| r.get(0))?;
@@ -237,7 +327,7 @@ fn advance(h: &Host, id: &str) -> Result<()> {
                 step.role,spec.objective,spec.acceptance,step.instruction,serde_json::to_string(&inputs)?),
             model:step.model.clone(), verify_command:step.verify.clone(),protect:step.protect.clone(),require:step.require.clone(),
             permissions:if step.role=="builder" {"standard"} else {"read-only"}.into(),push_remote:None,push_prefix:"agent/".into(),
-            max_turns:20,max_tool_calls:80,max_tokens:50000,max_usd:step.max_usd,max_verifications:3,
+            max_turns:20,max_tool_calls:80,max_tokens:step.max_tokens,max_usd:step.max_usd,max_verifications:3,
             deadline_secs:((deadline-now_ms())/1000).max(1),tool_timeout_secs:60,root_goal_id:Some(id.into()),
             network:"restricted".into(),allow_egress:vec![],max_runner_jobs:0,verify_runner:None,engine:"orbd".into(),
             handoff_from:None,kind:if step.role=="builder" {"change"} else {"check"}.into(),
@@ -251,22 +341,35 @@ fn advance(h: &Host, id: &str) -> Result<()> {
 }
 
 pub fn show(h: &Host, id: &str) -> Result<Value> {
-    let mut view = h.conn.query_row("SELECT objective,state,reason,max_usd,deadline_at,spec_sha256 FROM goals WHERE id=?1", [id], |r| Ok(json!({
+    inspect(&h.conn, &h.home, id)
+}
+
+/// Read-only projection shared by CLI and workbench; never migrates or repairs.
+pub fn inspect(conn: &Connection, home: &Path, id: &str) -> Result<Value> {
+    let mut view = conn.query_row("SELECT objective,state,reason,max_usd,deadline_at,spec_sha256 FROM goals WHERE id=?1", [id], |r| Ok(json!({
         "schema_version":1,"id":id,"objective":r.get::<_,String>(0)?,"state":r.get::<_,String>(1)?,"reason":r.get::<_,Option<String>>(2)?,
         "max_usd":r.get::<_,f64>(3)?,"deadline_at":r.get::<_,i64>(4)?,"spec_sha256":r.get::<_,String>(5)?})))?;
-    let rows = h.conn.prepare("SELECT id,state,run_id,evidence FROM goal_steps WHERE goal_id=?1 ORDER BY position")?
+    let encoded: String = conn.query_row("SELECT spec FROM goals WHERE id=?1", [id], |r| r.get(0))?;
+    let spec: Spec = serde_json::from_str(&encoded)?;
+    view["max_parallel"] = json!(spec.max_parallel);
+    let rows = conn.prepare("SELECT id,state,run_id,evidence FROM goal_steps WHERE goal_id=?1 ORDER BY position")?
         .query_map([id], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut steps = vec![];
     for (step,state,run,evidence) in rows {
-        let integrity = run.as_ref().filter(|_| state=="Completed").map(|r| verified_result(h,r).is_ok());
-        steps.push(json!({"id":step,"state":state,"run_id":run,"evidence":evidence.map(|e|serde_json::from_str::<Value>(&e)).transpose()?,"evidence_valid_now":integrity}));
+        let integrity = run.as_ref().filter(|_| state=="Completed").map(|r| verified_result(conn,home,r).is_ok());
+        let planned = spec.steps.iter().find(|s| s.id == step).context("goal step absent from plan")?;
+        let child = run.as_ref().map(|r| coder::load(conn,r)).transpose()?;
+        steps.push(json!({"id":step,"state":state,"run_id":run,"evidence":evidence.map(|e|serde_json::from_str::<Value>(&e)).transpose()?,"evidence_valid_now":integrity,
+            "role":planned.role,"orb":planned.orb,"depends_on":planned.depends_on,"integrate_dependencies":planned.integrate_dependencies,
+            "max_tokens":planned.max_tokens,
+            "run_state":child.as_ref().map(|r| &r.state),"state_reason":child.as_ref().and_then(|r| r.state_reason.as_ref())}));
     }
     view["progress"] = json!({"completed":steps.iter().filter(|s|s["state"]=="Completed").count(),"total":steps.len()});
     view["steps"] = json!(steps);
-    view["usage"] = h.conn.query_row("SELECT coalesce(sum(r.cost_usd),0),coalesce(sum(r.lost_cost_upper_usd),0) FROM goal_steps s JOIN agent_runs r ON r.id=s.run_id WHERE s.goal_id=?1", [id],
+    view["usage"] = conn.query_row("SELECT coalesce(sum(r.cost_usd),0),coalesce(sum(r.lost_cost_upper_usd),0) FROM goal_steps s JOIN agent_runs r ON r.id=s.run_id WHERE s.goal_id=?1", [id],
         |r| Ok(json!({"known_usd":r.get::<_,f64>(0)?,"lost_upper_usd":r.get::<_,f64>(1)?})))?;
-    view["messages"] = json!(h.conn.prepare("SELECT from_step,to_step,kind,payload FROM goal_messages WHERE goal_id=?1 ORDER BY created_at,from_step,to_step")?
+    view["messages"] = json!(conn.prepare("SELECT from_step,to_step,kind,payload FROM goal_messages WHERE goal_id=?1 ORDER BY created_at,from_step,to_step")?
         .query_map([id], |r| Ok(json!({"from_step":r.get::<_,String>(0)?,"to_step":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"payload":r.get::<_,String>(3)?})))?
         .collect::<rusqlite::Result<Vec<_>>>()?);
     for message in view["messages"].as_array_mut().unwrap() {

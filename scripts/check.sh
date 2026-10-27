@@ -13,3 +13,4 @@ else
 fi
 (cd agent && bun test)
 (cd worker && bun test)
+python3 -B -m unittest discover -s tests -p installer_test.py

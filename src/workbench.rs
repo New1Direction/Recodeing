@@ -1,6 +1,10 @@
 //! Loopback-only workbench. Operator commands require explicit control mode.
 #[path = "workbench/control.rs"]
 mod control;
+#[path = "workbench/setup.rs"]
+pub(crate) mod setup;
+#[path = "workbench/install.rs"]
+pub(crate) mod install;
 use crate::inspection::Inspector;
 use anyhow::{bail, Context, Result};
 use serde_json::json;
@@ -11,13 +15,50 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub fn serve(home: &Path, bind: &str, control: bool) -> Result<()> {
+    serve_inner(home, bind, control, false, false)
+}
+
+/// Local desktop entry: initialize the host and exchange a short-lived,
+/// single-use launch code instead of asking the user to copy an operator token.
+pub fn app(home: &Path, bind: &str, open_browser: bool) -> Result<()> {
+    let requested: SocketAddr = bind.parse().context("bind must be a numeric loopback IP and port")?;
+    if !requested.ip().is_loopback() { bail!("workbench must bind to loopback"); }
+    if crate::procs::flock_held(&home.join("workbench.lock"))? {
+        let address: SocketAddr = std::fs::read_to_string(home.join("workbench.address"))?.trim().parse()?;
+        if !address.ip().is_loopback() { bail!("invalid local workbench address"); }
+        let token = std::fs::read_to_string(home.join("workbench.token"))?;
+        let agent: ureq::Agent = ureq::Agent::config_builder().max_redirects(0)
+            .timeout_global(Some(Duration::from_secs(3))).build().into();
+        let mut response = agent.post(format!("http://{address}/api/v1/launch"))
+            .header("Origin", format!("http://{address}"))
+            .header("Authorization", format!("Bearer {token}"))
+            .send_json(json!({})).map_err(|_| anyhow::anyhow!("Could not reopen the existing workbench; it must have operator access"))?;
+        let value: serde_json::Value = response.body_mut().read_json()?;
+        let code = value["code"].as_str().context("Invalid launch response")?;
+        if open_browser { open_local_browser(address, code)?; }
+        return Ok(());
+    }
+    serve_inner(home, bind, true, true, open_browser)
+}
+
+fn open_local_browser(address: SocketAddr, code: &str) -> Result<()> {
+    let mut opener = std::process::Command::new("xdg-open").arg(format!("http://{address}/#connect={code}"))
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn()
+        .context("a desktop browser is required to open ImOrb")?;
+    std::thread::spawn(move || { let _ = opener.wait(); });
+    Ok(())
+}
+
+fn serve_inner(home: &Path, bind: &str, control: bool, launch: bool, open_browser: bool) -> Result<()> {
     let bind: SocketAddr = bind.parse().context("bind must be a numeric loopback IP and port")?;
     if !bind.ip().is_loopback() { bail!("workbench must bind to loopback; use an SSH tunnel for remote access"); }
+    if launch { crate::host::Host::open(home)?; }
     Inspector::open(home)?.runs(1)?;
     let _lock = crate::procs::try_flock(&home.join("workbench.lock"))?.context("workbench already running for this home")?;
-    if control { crate::host::Host::open(home)?; }
+    if control { crate::host::Host::open(home)?; setup::recover_jobs(home)?; install::recover(home)?; }
     let listener = TcpListener::bind(bind)?;
     let address = listener.local_addr()?;
+    crate::util::atomic_write(&home.join("workbench.address"), address.to_string().as_bytes())?;
     let token = format!("{}{}", crate::util::nonce(), crate::util::nonce());
     let token_file = home.join("workbench.token");
     // Private from creation, including before publication and under a loose umask.
@@ -29,16 +70,26 @@ pub fn serve(home: &Path, bind: &str, control: bool) -> Result<()> {
     std::fs::rename(&temporary, &token_file)?;
     eprintln!("ImOrb workbench listening on http://{address}");
     eprintln!("{} access token: {} (rotates on restart; do not share)", if control { "Operator" } else { "Read-only" }, token_file.display());
+    let launch_code = launch.then(|| (crate::util::nonce(), crate::util::now_ms() + 60_000));
+    if let Some((code, _)) = &launch_code {
+        let temporary = home.join(format!(".workbench-connect-{}", crate::util::nonce()));
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temporary)?;
+        file.write_all(code.as_bytes())?;
+        file.sync_all()?;
+        std::fs::rename(&temporary, home.join("workbench.connect"))?;
+        if open_browser { open_local_browser(address, code)?; }
+    }
+    let launch_code = Arc::new(Mutex::new(launch_code));
     crate::util::exit_when_home_gone(home);
     let (send, receive) = mpsc::sync_channel::<TcpStream>(16);
     let receive = Arc::new(Mutex::new(receive));
     for _ in 0..4 {
-        let (receive, home, token) = (receive.clone(), home.to_path_buf(), token.clone());
+        let (receive, home, token, launch_code) = (receive.clone(), home.to_path_buf(), token.clone(), launch_code.clone());
         std::thread::spawn(move || loop {
             let client = receive.lock().unwrap().recv();
             let Ok(client) = client else { break };
             // Never log request headers, token, artifact contents or SQL errors.
-            let _ = handle(client, &home, address, &token, control);
+            let _ = handle(client, &home, address, &token, control, &launch_code);
         });
     }
     for client in listener.incoming() {
@@ -75,7 +126,7 @@ fn reply(client: &mut TcpStream, status: u16, mime: &str, body: &[u8]) -> Result
     Ok(())
 }
 
-fn handle(mut client: TcpStream, home: &Path, address: SocketAddr, token: &str, control: bool) -> Result<()> {
+fn handle(mut client: TcpStream, home: &Path, address: SocketAddr, token: &str, control: bool, launch_code: &Mutex<Option<(String,i64)>>) -> Result<()> {
     let mut head = vec![];
     let mut chunk = [0; 1024];
     let header_end = loop {
@@ -120,11 +171,12 @@ fn handle(mut client: TcpStream, home: &Path, address: SocketAddr, token: &str, 
         return if request[0] == "GET" { reply(&mut client, 200, mime, body.as_bytes()) }
             else { reply(&mut client, 405, "text/plain", b"GET only") };
     }
+    let connecting = request[0] == "POST" && path == "/api/v1/connect" && query.is_empty();
     let supplied = headers.get("authorization").and_then(|s| s.strip_prefix("Bearer ")).unwrap_or("");
     let equal = supplied.len() == token.len() && supplied.bytes().zip(token.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0;
-    if !equal { return reply(&mut client, 401, "application/json", br#"{"error":"Authentication required"}"#); }
+    if !equal && !connecting { return reply(&mut client, 401, "application/json", br#"{"error":"Authentication required"}"#); }
     if request[0] == "POST" {
-        if path != "/api/v1/commands" || !query.is_empty() { return reply(&mut client, 404, "application/json", br#"{"error":"Not found"}"#); }
+        if !["/api/v1/commands","/api/v1/setup/models","/api/v1/setup/provider","/api/v1/connect","/api/v1/launch"].contains(&path) || !query.is_empty() { return reply(&mut client, 404, "application/json", br#"{"error":"Not found"}"#); }
         if headers.get("origin").copied() != Some(format!("http://{host}").as_str()) {
             return reply(&mut client, 403, "application/json", br#"{"error":"Same-origin operator request required"}"#);
         }
@@ -141,6 +193,27 @@ fn handle(mut client: TcpStream, home: &Path, address: SocketAddr, token: &str, 
         let received = body.len();
         body.resize(length, 0);
         client.read_exact(&mut body[received..])?;
+        if path == "/api/v1/launch" {
+            let code = crate::util::nonce();
+            *launch_code.lock().unwrap() = Some((code.clone(), crate::util::now_ms() + 60_000));
+            return reply(&mut client, 200, "application/json", &serde_json::to_vec(&json!({"code":code}))?);
+        }
+        if connecting {
+            let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+            let mut code = launch_code.lock().unwrap();
+            let matches = code.as_ref().is_some_and(|(expected, until)| *until >= crate::util::now_ms() && parsed["code"].as_str() == Some(expected));
+            if !matches { return reply(&mut client, 401, "application/json", br#"{"error":"Launch link expired or was already used. Open ImOrb again."}"#); }
+            *code = None;
+            let _ = std::fs::remove_file(home.join("workbench.connect"));
+            return reply(&mut client, 200, "application/json", &serde_json::to_vec(&json!({"token":token}))?);
+        }
+        if let Some(action) = path.strip_prefix("/api/v1/setup/") {
+            let (status, value) = match setup::provider_request(home, action, &body) {
+                Ok(value) => (200, value),
+                Err(error) => (409, json!({"error":error.to_string()})),
+            };
+            return reply(&mut client, status, "application/json", &serde_json::to_vec(&value)?);
+        }
         let id = headers.get("idempotency-key").copied().unwrap_or("");
         let (status, value) = control::submit(home, id, &body).unwrap_or_else(|_| (503, json!({"error":"Command delivery could not be confirmed; check delivery with the same request ID", "retry_same_id":true})));
         return reply(&mut client, status, "application/json", &serde_json::to_vec(&value)?);
@@ -162,6 +235,14 @@ fn handle(mut client: TcpStream, home: &Path, address: SocketAddr, token: &str, 
         reader.options().map(|mut value| { value["control"] = control.into(); value })
     } else if path == "/api/v1/runs" {
         reader.runs(limit).map(|runs| json!({ "runs": runs, "limit": limit }))
+    } else if path == "/api/v1/goals" {
+        reader.goals().map(|goals| json!({ "goals": goals }))
+    } else if let Some(id) = path.strip_prefix("/api/v1/goals/") {
+        if id.is_empty() || id.len() > 80 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+            return reply(&mut client, 400, "application/json", br#"{"error":"Invalid goal id"}"#);
+        }
+        if !reader.contains_goal(id)? { return reply(&mut client, 404, "application/json", br#"{"error":"Goal not found"}"#); }
+        reader.goal(id)
     } else if let Some(tail) = path.strip_prefix("/api/v1/runs/") {
         let (id, resource) = tail.split_once('/').unwrap_or((tail, ""));
         // Identifiers, not paths: reject encoded traversal as well as raw separators.

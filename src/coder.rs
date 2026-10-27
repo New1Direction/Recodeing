@@ -467,6 +467,7 @@ pub(crate) fn create_run_with_step(h: &Host, spec: &RunSpec, goal_step: Option<&
     // the restricted network and its egress grant exists.
     crate::host::ensure_orb_isolation(&h.must(&s.orb)?)?;
     let tx = rusqlite::Transaction::new_unchecked(&h.conn, rusqlite::TransactionBehavior::Immediate)?;
+    let integration = crate::goals::prepare_dependencies(h, &root, goal_step, &s.orb)?;
     let grant = match s.allow_egress.is_empty() {
         true => None,
         false => Some(crate::egress::grant(h, &s.orb, Some(&id), &s.allow_egress, Some("agent run"), "operator", s.deadline_secs + 600)?),
@@ -488,6 +489,9 @@ pub(crate) fn create_run_with_step(h: &Host, spec: &RunSpec, goal_step: Option<&
     )?;
     crate::goals::admit(&tx, &root, goal_step, &id)?;
     append_msg(&tx, &id, "user", Some(&first_message), None, None)?;
+    if let Some(integration) = integration {
+        emit(&tx, &id, &root, "dependencies_integrated", integration)?;
+    }
     if let Some(src) = &s.handoff_from {
         emit(&tx, &id, &root, "handoff", json!({ "from_thread": src, "context_sha256": sha256_hex(first_message.as_bytes()) }))?;
     }
@@ -644,6 +648,9 @@ pub mod gateway {
     }
 
     pub fn call(home: &Path, body: &Value) -> Result<Value> {
+        if std::env::var("ORBD_MODEL_ONLY").is_ok_and(|model| body["model"].as_str() != Some(model.as_str())) {
+            bail!("model differs from the workbench's priced model; select it in Setup before starting work");
+        }
         let (credential, trusted) = provider()?;
         if credential == "ANTHROPIC_API_KEY" && pricing(body["model"].as_str().unwrap_or("")).is_none() {
             bail!("Anthropic requires ORBD_PRICE_IN_PER_MTOK and ORBD_PRICE_OUT_PER_MTOK; refusing unpriced model calls");
@@ -754,6 +761,11 @@ fn model_call(ctx: &Ctx, b: &Value, reviewer: Option<&str>) -> Result<Value> {
         crate::skills::review_model(&run.model, model)?;
         run.model = model.to_string();
     }
+    // Reject before journaling a dispatch/reservation: saved per-model prices
+    // cannot authorize a different model, including CLI and reviewer requests.
+    if std::env::var("ORBD_MODEL_ONLY").is_ok_and(|model| model != run.model) {
+        bail!("model differs from the workbench's priced model; select it in Setup before starting work");
+    }
     if let Some(resp) = completed_response(&conn, run_id, turn)? {
         return Ok(json!({ "response": resp, "replayed": true }));
     }
@@ -827,7 +839,6 @@ fn model_call(ctx: &Ctx, b: &Value, reviewer: Option<&str>) -> Result<Value> {
         "tools": req["tools"],
         "tool_choice": req.get("tool_choice").cloned().unwrap_or(json!("auto")),
         "max_tokens": max_out,
-        "usage": { "include": true },
     });
     if reviewer.is_some() {
         body.as_object_mut().unwrap().remove("tools");

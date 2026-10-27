@@ -9,6 +9,23 @@ to `target/failure-matrix.log` when they pass. That file is the raw evidence for
 "Executions" counts lines in the worker's execution ledger (`spool/ledger/executions.log`).
 The job appends one line when it starts, before it has any effect.
 
+## Native installer (component/API tests and Ubuntu XFCE VM validation)
+
+| Scenario | Outcome |
+|---|---|
+| Missing consent, active/paused work, workspace creation before host setup, read-only mutation | Real HTTP/SQLite regression `workbench_installation_is_explicit_durable_and_fail_closed`; refused without invoking a privileged helper or provider |
+| Workbench restart during host preparation | Same API regression: Running becomes Interrupted, explicit retry required; read-only inspection leaves state untouched |
+| Tampered runtime archive, archive traversal entries, foreign config or symlinks, unauthorized helper identity/arguments | `tests/installer_test.py` component tests: existing bytes preserved, fixed member extraction only, authorization refused; no real system configuration performed |
+| Official amd64 Bun 1.3.10 download | Separate validation: pinned SHA-256 matched upstream; staged runtime passed all 15 TypeScript tests; no global runtime installation |
+| Native amd64 package extraction and Docker group activation | Separate local validation: extracted binary starts; Docker wrapper works from the current session without the Docker supplementary group; no package installed |
+| Needed/consented, Running, Failed, Interrupted, Ready, read-only and narrow browser states | Browser/API fixtures; Ready/Running states are seeded, not proof of successful privileged OS configuration |
+| Clean Ubuntu 24.04.5 amd64 cloud-image VM with XFCE/Epiphany/GDebi (2026-10-27, QEMU software emulation) | Separate graphical validation of the source-orb package: 15 dependencies resolved, real PolicyKit prompt, denied authorization preserves absent grants, explicit authorized retry reaches Ready; no provider/model calls |
+| Original desktop session lacks inherited Docker group after authorization | Direct Docker still denied; packaged wrapper succeeds with Docker 29.1.3, no logout; passwordless nft grant works while general passwordless sudo remains denied |
+| Browser creates workspace, then guest reboots and app reopens | Creation completes and container runs before reboot; Bun 1.3.10, Docker service, bridge settings and scoped permission files persist afterward; host setup remains Ready |
+| Reboot stops workspace container | **Observed defect:** Docker reports exited/restart=no while SQLite and browser API still report Running; ordinary menu reopening does not restart it. Task-triggered recovery untested without a provider |
+| First cold graphical app launch | **Observed defect:** browser reports setup HTTP 401; warm menu reopening connects without token copying. Cause unconfirmed; later delayed-link experiments were inconclusive |
+| Stock Ubuntu GNOME/Firefox, upgrade/removal, native ARM64 | **Not end-to-end qualified**; XFCE/cloud-image/software-emulation results are not those platform qualifications or a production release |
+
 ## Lock observation (`tests/lifecycle.rs`, `tests/hooks_services.rs`)
 
 | Scenario | Outcome |
@@ -249,6 +266,7 @@ for the retained historical protocol still run. No live model calls are part of 
 | Rust installed by setup is absent from non-login command PATH | Self run `38643147688` consumed its 15 turns diagnosing `cargo: command not found`; it passed unit tests only after sourcing Cargo's environment and never reached independent verification. Setup now snapshots Rust tool links in `/usr/local/bin`. Retry `38645205767` passed with a $0.31 cap; total historical self spend $0.329257. New runs have fresh bounded budgets, not the historical retry override |
 | `runner.temp` referenced in job-level `env` | GitHub rejects the workflow before creating jobs. Initialize paths in a step using `RUNNER_TEMP` and `GITHUB_ENV` instead. Regression check: `actionlint -shellcheck='' .github/workflows/*.yml` fails on the original and passes after the correction; subsequent fixture and self acceptance ran successfully on GitHub |
 | Anthropic compatibility response has token counts but no `usage.cost` | Account from explicit input/output prices; never interpret missing USD as free. `anthropic_compat_uses_host_key_and_accounts_token_cost` uses asymmetric prices and checks the journal total |
+| Strict compatible provider rejects top-level `usage.include` | Groq returned HTTP 400 in local live validation. Requests now omit the deprecated OpenRouter extension; the scripted provider rejects its reintroduction, and real Groq GPT-OSS 20B/120B calls subsequently completed with token-based accounting |
 | Anthropic selected with both providers' credentials stored | Only the Anthropic host credential is sent; the same test checks the upstream Authorization header |
 | Anthropic prices absent or next request cannot fit the spend ceiling | No request reaches the scripted provider; same test. Live authentication, inference, and supervisor recovery passed in fixture run `38640926651` and self retry `38645205767`; real provider billing remains unverified |
 | Anthropic free preflight returns an HTTP error or an unexpected model | Fail without generation and retain the raw API response in the credential-scanned evidence. A simulated HTTP 401 regression check lost the response before the fix and preserved it afterward; success and model-mismatch controls were also checked |
@@ -323,8 +341,19 @@ unqualified for the campaign; host-network isolation and engine sandboxing are s
 
 | Scenario | Outcome |
 |---|---|
-| Missing host or non-loopback bind | Refused without creating a host |
+| Missing host or non-loopback bind in manual workbench mode | Refused without creating a host; `app` explicitly initializes a missing host but still rejects public binds |
 | Control flag absent | POST refused; read-only inspection never mutates runs |
+| Setup inspection before/after an orb or daemon heartbeat is recorded | Config exposes current orb choices, nullable heartbeat and host observation time, not credentials; read-only schema and command ledger remain unchanged |
+| Empty host, read-only setup, or absent/stale/future heartbeat | Guided host setup, no task action without an orb/control access; heartbeat warnings never claim provider readiness (**Chromium browser check**, no provider calls) |
+| Orb added or selected orb removed while drafting | Choices refresh without reconnect; additions retain selection, removal clears it and disables Start without losing the draft; Setup round-trip retains the draft (**Chromium browser check**) |
+| Task spending unconfirmed or pending command restored into empty setup | Start remains disabled until orb selection and confirmation; pending delivery stays visible and blocks new tasks without automatic replay (**Chromium browser check**, fixture journals remained empty) |
+| New-home app connection, invalid/used launch code, foreign/missing Origin | Private single-use launch exchange succeeds once; invalid/replayed/cross-origin exchanges refused; restart rotates token, keeps saved setup |
+| Provider setup auth/redirect errors or unavailable/unpriced model | Local metadata fixture: key validation before public model list; redirects refused; upstream secrets never echoed; invalid models/rates not saved; no inference calls |
+| Provider save while active/paused/approval/verifying work exists | Refused without changing keys or metadata; admission rechecked under immediate write transaction after metadata lookup (concurrent lookup/admission race not separately injected) |
+| Setup key persistence | Key saved privately to host store; config and command ledger contain no key; provider/rates survive app restart; no browser persistence of provider requests |
+| Browser-created workspace, saved provider, automatic agentd and verified task | Full Docker acceptance creates a new host/workspace through real JavaScript setup APIs, starts agentd only on confirmed spending, returns same job/run on repeated IDs; survives both supervisor kills and passes fresh verification (`tests/agent.rs`, scripted provider only) |
+| Interrupted workspace creation or failed provisioning | Startup marks queued/running setup Interrupted; explicit retry only; failed provisioning files preserved and new-name recovery offered; real crash mid-provision **not separately fault-tested** |
+| Provider billing readiness or live-provider setup-to-task journey | **Not established by metadata validation or scripted fixtures**; no new paid qualification claim |
 | Command missing exact Origin, bearer, known fields, or bounded JSON body | Refused before execution |
 | Same request ID/body arrives twice | Saved result returned; exactly one queued instruction |
 | Same request ID with a different body | Conflict; no second action |
@@ -358,6 +387,11 @@ unqualified for the campaign; host-network isolation and engine sandboxing are s
 | Identical goal ID/plan repeated; changed plan or existing run lineage reused | Same plan replays; conflicting identity refused; creation makes no model call |
 | Reopen stored paused goal | Scheduling state retained in SQLite |
 | Two isolated agents, research then build | Research edit refused, workspace unchanged; builder gets verified result hashes, makes patch; both pass independent checks; asymmetric clamp criterion fails on unchanged base |
+| Two builders with `max_parallel:2`, then an opt-in integrating builder | Provider requests overlap; source workspaces remain isolated; complete combined result passes fresh proof and serves HTTP 200 with body `33`; wrong portal token gets 401 (`parallel_goal_integrates_verified_patches_recovers_and_serves`, scripted provider) |
+| `goal.dependencies_after_apply` SIGKILL | Applied files remain staged but child publication rolls back; restart recognizes the exact expected tree, delivers each dependency once and does not replay parent inference |
+| Independently verified dependencies add different contents at the same path | Validation caught concatenated Git patches silently choosing the last addition; sequential temporary-index checks now block before touching the target or making an integrator model request |
+| Invalid parallel limit or integration on a read-only/dependency-free step | Plan refused before dispatch; omitted parallel limit retains sequential behavior |
+| Workbench goal reads/controls | Authenticated read-only list/detail; child state and evidence validity; confirmed start, scheduling pause and cancellation use the same idempotency ledger; replaying an earlier start does not resume a subsequently paused goal |
 | `goal.after_admission` SIGKILL | Child and step remain bound; restart finds the same run, no duplicate provider request |
 | `goal.before_completion` SIGKILL | Completion transaction rolls back; restart rechecks evidence without rerunning completed work |
 | `goal.after_completion` SIGKILL | Completed persists; restart admits no extra child |
@@ -371,8 +405,13 @@ unqualified for the campaign; host-network isolation and engine sandboxing are s
 | Standalone goal acceptance driver: missing live approval or reuse of an admitted home | Refused with zero new inference; unique evidence paths retain prior attempts |
 | Standalone driver: admission crash and paused researcher→builder handoff | Same CLI/two real Docker orbs, observed zero-call admission crash, SIGKILL after completed research before builder admission; original research journal unchanged, exactly one checked dependency message, both proofs valid; **scripted provider only** |
 | Standalone driver: exact-head live CI, real provider, controller loss, credential scan under hostile output | Live approval/CI/binary guards implemented; **not live-executed or separately fault-tested**; no qualification claim or new paid grant |
+| Local bounded real-model goal validation (2026-10-27) | OpenRouter Haiku 4.5/GPT-4.1-mini and Groq GPT-OSS 120B/20B were exercised. OpenRouter HTTP 402 and Groq TPM HTTP 429 paused model work and blocked scheduling; GPT-4.1-mini's missing-path tool calls and empty change failed independent proof. **No completed live goal or live integration/crash-recovery qualification**; these failures are not passing acceptance |
+| Anthropic follow-up: real parallel builders and integration crash | Two Haiku 4.5 builders passed independent proof; real model calls overlapped. `goal.dependencies_after_apply` SIGKILL rolled back integrator publication; recovery published one integration event and left all 13 parent model-call rows unchanged. Local development evidence, not release qualification |
+| Anthropic follow-up: fixed cumulative token limit | First attempt failed at the builder; concise instructions let both builders finish in the next attempt, but the integrator failed at 56,261 tokens against the unchanged 50,000-token limit, before service registration or independent verification. **Those attempts did not pass full goal/combined HTTP acceptance**; dollar allocation was not exhausted |
+| Explicit cumulative-token allocation with unchanged dollar caps | Positive immutable per-step `max_tokens`; omitted/legacy plans retain 50,000. Fast API tests reject zero/negative values and plan mutation; Docker regression completes past 50,000, strict $0.02 spend gate still refuses unaffordable calls. Same real Haiku scenario with explicit 1,000,000-token allowances completed all three fresh proofs and computed HTTP score=8 (wrong token 401); 18 parent call rows unchanged after integration SIGKILL, one integration event, $0.387876 token-priced estimate within the unchanged $1.50. **Local development evidence, not release qualification or context-compaction coverage** |
 | Diff above 64 KiB, concurrent controls, active-child deadline/cancel race, disk exhaustion, physical host loss | Refusal/transaction logic implemented where applicable; **not separately fault-tested**; no replicated-state or RAM-recovery claim |
-| Live provider, automatic plan generation, second physical machine, external engines, schedules or goal UI | **Not qualified by this slice**; no competitive benchmark or autonomous-planning claim |
+| Dirty/partially applied target, mismatched source commit, oversized combined patch, integration interrupted between individual file writes | Refusal logic implemented; **not separately fault-tested**; partial effects require reconciliation, never an automatic reset |
+| Live provider, automatic plan generation, second physical machine, external engines or schedules | **Not qualified by this slice**; no competitive benchmark or autonomous-planning claim |
 
 ## Concurrent child cleanup (`tests/hooks_services.rs`, `tests/agent.rs`)
 

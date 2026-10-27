@@ -127,6 +127,19 @@ form input, form button { min-height: 44px; }
 .tabs button[aria-selected=true] { color: var(--ink); border-color: var(--selection-line); background: var(--selected); }
 .tabs button:hover { color: var(--ink); background: var(--hover); }
 .thread-footer .hint { margin: 8px 0 0; font-size: 11px; }
+#setup .eyebrow { color: var(--teal); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; margin-top: 0; }
+#setup details p { font-size: 12px; overflow-wrap: anywhere; }
+#setup pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+#setup form { margin-top: 12px; padding: 14px; }
+#setup form label:not(:first-child) { margin-top: 14px; }
+#setup form button { min-height: 36px; }
+#setup form .primary { margin-top: 12px; }
+.setup-job { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; overflow-wrap: anywhere; }
+.setup-job .badge { margin-left: 10px; }
+.setup-job p { margin: 6px 0; }
+#task-advanced, #provider-pricing { margin-top: 16px; }
+#task-advanced > summary, #provider-pricing > summary { color: var(--teal); cursor: pointer; padding: 6px 0; }
+#cancel-new-task { width: 100%; margin-top: 10px; }
 #new-task form { margin-top: 20px; padding: 20px; }
 #new-task label:not(:first-child) { margin-top: 16px; }
 .check-label { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.6; font-weight: 400; }

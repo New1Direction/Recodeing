@@ -192,7 +192,7 @@ fn drive(ctx: &Arc<Ctx>, id: &str) -> Result<()> {
         }
         let mut body_msgs = vec![json!({ "role": "system", "content": SYSTEM })];
         body_msgs.extend(msgs);
-        let body = json!({ "model": s.model, "messages": body_msgs, "tools": tools(), "tool_choice": "auto", "max_tokens": 2048, "usage": { "include": true } });
+        let body = json!({ "model": s.model, "messages": body_msgs, "tools": tools(), "tool_choice": "auto", "max_tokens": 2048 });
         let resp = match gateway::call(&ctx.home, &body) {
             Ok(r) => r,
             Err(e) => {
