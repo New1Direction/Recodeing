@@ -51,9 +51,26 @@ Agent Skills fields. Name must match the directory and description must be
 nonempty; malformed skills refuse run creation with a diagnostic. Optional fields
 remain metadata, not permission grants or executable hooks. Skill resources
 are relative to the owning directory, bounded to 256 KiB, with absolute paths,
-traversal and escaping symlinks refused. Discovery never starts scripts, hooks,
-plugins, or `mcp.json`. The run-start event records skill metadata and content
-digests; loaded content is durably recorded as the tool result.
+traversal and symlinks refused. Discovery never starts scripts, hooks,
+plugins, or `mcp.json`. Run publication atomically journals `skills_admitted`:
+source scope/location/path, parsed metadata, SKILL.md, resource byte hashes and
+sizes, built-in content hashes, and a versioned policy, bound by a manifest digest.
+The same admission is exported as hashed `skills-admission.json` in proof bundles.
+The index renders descriptions as escaped JSON data, not Markdown instructions.
+This reduces delimiter injection; it does not make model instructions immune to
+prompt injection.
+
+`load_skill` consults that run's admission, not new discovery. Changed SKILL.md
+(including metadata), changed resources, newly added resources, unknown names,
+symlinks and stale policy/built-in versions are refused without returning their
+content. A new run is required to admit updates; legacy runs without admission
+cannot silently adopt today's skills. Loaded content remains a durable tool
+result. Discovery is bounded to 128 skills, 256 entries per skill, 16 directory
+levels, 256 KiB per resource and 4 MiB total resource bytes. These are provenance
+checks, not new execution permissions; ordinary sandbox file tools still access
+workspace files under their existing policy. Binary assets are inventoried by raw
+byte hash; the text-only loading tool rejects non-UTF-8 resources without returning
+their content.
 
 ## Generated project verification
 
@@ -102,6 +119,24 @@ function exports are explicitly recorded, not described as proven non-vacuous.
 The runtime check is not a full mutation-testing tool or proof of test quality;
 the cross-model rubric additionally asks the language-independent vacuity question.
 Audit tests can have side effects like ordinary test runs; use isolated test state.
+
+## Early test-integrity warnings
+
+The host classifies edit diffs and tracked changes after shell commands, then
+rechecks the complete exported final diff (including untracked files). Signals
+include deleted test files/modules, added Rust/JS/Python skips, disabled collection,
+check commands gaining `|| true`, and discarded panic results. Findings include
+paths, line numbers and bounded evidence; supported moves/refactors are suppressed.
+Incremental findings enter the tool message before more inference; final findings
+reach configured review and `test-integrity.json` in the hashed proof bundle.
+
+Policy `imorb.integrity.v1` is lexical, not semantic: aliases, macros, multiline
+constructs and coverage loss without a recognized signal may escape it. Input is
+bounded to 1 MiB/20,000 lines/512 files, with at most 64 warnings; malformed,
+binary, unsupported or limited scans explicitly report truncation. Warnings do
+not fail completion automatically or replace protected paths, independent tests,
+negative controls or the runtime mutation audit. A warning-free scan is not proof
+that tests remain adequate.
 
 ## Cross-model interrogate review
 

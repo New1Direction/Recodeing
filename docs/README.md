@@ -28,9 +28,9 @@ Before using a real repository, read [security limitations](security-limitations
 |---|---|
 | Managed workspace lifecycle, snapshots and portals | [Platform](platform.md) |
 | Per-orb leases, fencing, hooks and worker recovery | [Supervisor](supervisor.md) |
-| Agent journal, tools, approvals and accounting | [Agent internals](agent.md) |
-| Adopted playbooks, skill discovery, mutation audit and different-model review | [Contractor skills](contractor-skills.md) |
-| Independent reproduction, proof contracts and bundle format | [Proof-driven runs](proof.md) |
+| Agent journal, failure-loop pauses, resume freshness, approvals and accounting | [Agent internals](agent.md) |
+| Playbooks, immutable skill admission, integrity warnings, mutation audit and review | [Contractor skills](contractor-skills.md) |
+| Independent reproduction, proof contracts, integrity findings and admission records | [Proof-driven runs](proof.md) |
 | Dynamic services and scoped HTTPS access | [Malleable orbs](malleable-orbs.md) |
 | Search, context exports and decision provenance | [Threads](threads.md) |
 | Reviewed shared instructions and failure-learning proposals | [Knowledge](knowledge.md) |

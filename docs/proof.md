@@ -66,11 +66,18 @@ Every verification attempt writes `agent/<run>/proof-<n>/`:
 | `criteria.json`, `checks.json`, `checks/<id>-<phase>.log` | every criterion and check with command, expectation, exit code and full log |
 | `verification-in-orb.log`, `verification-independent.log` | the verification command in the orb and in a fresh sandbox |
 | `final.diff` | the change under review |
+| `test-integrity.json` | bounded heuristic findings on the final diff, policy and scan/truncation limits; not a completion verdict |
+| `skills-admission.json` | the run's original skill metadata/resource hashes and admission policy; present when the run has an admission record |
 | `report.json` | the investigation report (investigations only) |
 
 `orbd host agent proof <run> [--json]` prints the bundle and re-hashes every file; a modified
 file is reported as `MISMATCH`. The manifest's sha256 is in `proof_bundles` and in the run's
 receipt.
+
+Final integrity findings also reach a configured different-model reviewer. Warnings do not
+automatically fail completion or replace independent checks, protected paths and negative
+controls. Skill admission binds what `load_skill` may return, not whether those instructions
+are safe or correct. See [integrity and admission limits](contractor-skills.md).
 
 **Limits, stated in every bundle:** the evidence covers the stated criteria on these inputs
 only. Finite checks do not establish general correctness.

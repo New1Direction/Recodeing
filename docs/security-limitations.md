@@ -126,6 +126,28 @@ The flag acknowledges the fixture's disposable-host requirement; it does not wea
 the runtime profile. Never run network experiments on the Amp control host or a
 machine containing `orbd-demo`. Tests clean up their explicit container/network names.
 
+## Source freshness and skill provenance
+
+The host journals a skill-admission manifest with run creation. `load_skill` checks admitted
+metadata and raw resource hashes, refusing changed or unadmitted content without returning
+replacement bytes. The index is escaped JSON data; discovery does not execute skill scripts,
+hooks or MCP configuration. Ordinary workspace tools retain their existing file access.
+Hashes establish consistency with admission, not that a skill is benign; neither the index
+format nor admission prevents prompt injection. Legacy runs need a new run to load skills.
+
+A settled pause can record a bounded source observation. Resume compares HEAD/branch,
+index/status, source bytes, file modes, deletions and symlink targets. Unknown/changed
+observations queue reinspection guidance, not a new permission or replay authorization.
+Ignored files are excluded; concurrent external changes are not frozen. This is neither an
+atomic filesystem snapshot nor a security attestation against a malicious container/host.
+
+Test-integrity warnings and the repeated-failure guard are also bounded signals. Lexical
+warnings miss unrecognized weakening; changing outputs and successful-but-useless actions
+can evade failure-cycle detection. A warning-free scan or unchanged checkpoint does not
+establish test adequacy, progress or correctness. Independent verification, protected paths,
+approval gates and cumulative budgets remain the authoritative controls. See
+[agent details](agent.md) and [skill/integrity limits](contractor-skills.md).
+
 ## Standing limitations and release gates
 
 - **Container, not VM.** Kernel/container escapes and a malicious Docker/root

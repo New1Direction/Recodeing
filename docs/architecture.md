@@ -28,8 +28,9 @@ This is not a claim that the orb's writable files or tool output are trustworthy
 ## What happens during a coding task
 
 1. **Record the contract.** The host captures the base commit, project instructions, skill
-   index, verification command, restrictions and resource budgets. One active run owns an
-   orb's working tree.
+   admission manifest, verification command, restrictions and resource budgets. Skill metadata
+   and resource hashes are pinned; runtime loading cannot silently adopt updates. Workspace
+   ownership is checked in the same write transaction that publishes the run.
 2. **Journal a model request.** Reserve its maximum accounted cost before dispatch. Keep the
    returned response and usage. A completed response can be replayed from the journal.
 3. **Authorize a tool call.** Accept calls from the recorded model response, classify them,
@@ -45,6 +46,12 @@ This is not a claim that the orb's writable files or tool output are trustworthy
 An investigation completes differently: it must leave source unchanged and its report must
 match an independent reproduction, which may intentionally fail. A linked fix must reverse
 that failure, including a failing unchanged-base control. See [proof contracts](proof.md).
+
+The host also derives a narrow failure-cycle guard from durable tool results, emits bounded
+test-integrity warnings before more inference and at final verification, and compares a
+settled pause's source observation on resume. Changed/unknown freshness queues reinspection
+guidance; it does not authorize replay. These signals supplement, not replace, approval and
+verification boundaries. See [agent internals](agent.md) and [skill provenance](contractor-skills.md).
 
 ## Why “immortal” does not mean “retry everything”
 

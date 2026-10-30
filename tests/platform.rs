@@ -1286,7 +1286,8 @@ fn workbench_chat_commands_are_scoped_durable_and_not_replayed() {
         try { await c.command({action:'message',run:'run-a',message:'Crash boundary instruction'},'crash-1'); throw Error('replayed uncertain command'); }
         catch(e) { if(e.status!==409||!e.deliveryUnknown)throw e; }
         const queued=(await c.messages('run-a')).queued;
-        if(queued.length!==2||queued[1].content!=='Crash boundary instruction')throw Error('instruction was duplicated or lost');
+        if(queued.length!==3||queued[0].content!=='Keep Ω and the public API stable'||queued[2].content!=='Crash boundary instruction')throw Error('instruction was duplicated or lost');
+        if(!queued[1].content.startsWith('Host resume freshness: unknown.'))throw Error('legacy resume omitted freshness guidance');
         if((await c.run('run-a')).max_usd!==0.5)throw Error('commands raised cumulative budget');
     "#);
     assert_eq!(h.conn.query_row("SELECT count(*) FROM model_calls", [], |r| r.get::<_,i64>(0)).unwrap(),0);

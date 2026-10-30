@@ -25,6 +25,64 @@ use anyhow::{bail, Context, Result};
 use rusqlite::params;
 use serde_json::{json, Value};
 
+// An observation checkpoint, not an execution snapshot or permission grant.
+// Ignored build outputs are excluded; tracked deletions and symlink targets count.
+const WORKSPACE: &str = r#"
+const fs = require('node:fs'), cp = require('node:child_process'), crypto = require('node:crypto'), path = require('node:path');
+process.chdir('/workspace/project');
+const git = (...args) => cp.execFileSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', ...args], {maxBuffer: 4*1024*1024, timeout: 5000});
+const decode = bytes => new TextDecoder('utf-8', {fatal:true}).decode(bytes);
+const root = fs.realpathSync('.'), head = git('rev-parse', 'HEAD').toString().trim();
+const status = decode(git('status', '--porcelain=v1', '--branch', '-z', '--untracked-files=all'));
+const index = decode(git('ls-files', '--stage', '-z'));
+const names = [...new Set(decode(git('ls-files', '-z', '--cached', '--others', '--exclude-standard')).split('\0').filter(Boolean))].sort();
+if (names.length > 20000) throw Error('workspace checkpoint exceeds 20000 files');
+let bytes = 0;
+const files = [];
+for (const name of names) {
+  if (path.isAbsolute(name) || name.split('/').includes('..')) throw Error('invalid workspace path');
+  let stat;
+  try { stat = fs.lstatSync(name); } catch(e) {
+    if (e.code !== 'ENOENT') throw e;
+    files.push([name, 'missing']); continue;
+  }
+  const parent = fs.realpathSync(path.dirname(name));
+  if (parent !== root && !parent.startsWith(root + '/')) throw Error('workspace parent escapes root');
+  if (stat.isSymbolicLink()) { files.push([name, 'link', fs.readlinkSync(name, {encoding:'buffer'}).toString('hex')]); continue; }
+  if (!stat.isFile()) throw Error('unsupported workspace entry: ' + name);
+  const fd = fs.openSync(name, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    const before = fs.fstatSync(fd);
+    if (!before.isFile() || (bytes += before.size) > 256*1024*1024) throw Error('workspace checkpoint exceeds 256 MiB');
+    const hash = crypto.createHash('sha256'), buf = Buffer.alloc(65536);
+    let n, read = 0;
+    while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+      if ((read += n) > before.size) throw Error('workspace changed during checkpoint');
+      hash.update(buf.subarray(0,n));
+    }
+    const after = fs.fstatSync(fd);
+    if (read !== before.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) throw Error('workspace changed during checkpoint');
+    files.push([name, 'file', before.mode & 0o777, hash.digest('hex')]);
+  } finally { fs.closeSync(fd); }
+}
+if (head !== git('rev-parse', 'HEAD').toString().trim() || index !== decode(git('ls-files', '--stage', '-z')) || status !== decode(git('status', '--porcelain=v1', '--branch', '-z', '--untracked-files=all'))) throw Error('workspace changed during checkpoint');
+const manifest = JSON.stringify({head, status, index, files});
+if (manifest.length > 4*1024*1024) throw Error('workspace manifest exceeds 4 MiB');
+console.log(JSON.stringify({policy:1, head, files:files.length, sha256:crypto.createHash('sha256').update(manifest).digest('hex')}));
+"#;
+
+/// Bounded identity of source bytes at a safe pause/resume boundary.
+pub fn workspace_identity(h: &Host, orb: &str) -> Result<Value> {
+    let rec = h.must(orb)?;
+    crate::host::ensure_orb_isolation(&rec)?;
+    let cid = rec.container_id.as_deref().context("orb has no container")?;
+    let out = std::process::Command::new("timeout")
+        .args(["-k", "2", "20", "docker", "exec", cid, "timeout", "-k", "2", "15", "bun", "-e", WORKSPACE]).output()?;
+    if !out.status.success() { bail!("workspace checkpoint unavailable (exit {:?})", out.status.code()); }
+    let identity: Value = serde_json::from_slice(&out.stdout).context("invalid workspace checkpoint")?;
+    Ok(identity)
+}
+
 const SCAN: &str = r#"cd /workspace/project 2>/dev/null || { echo 'NOPROJECT'; exit 0; }
 for f in AGENTS.md CLAUDE.md .agents/setup .agents/resume; do
   [ -f "$f" ] && printf 'F\t%s\t%s\t%s\n' "$(sha256sum "$f" | cut -d' ' -f1)" "$([ -x "$f" ] && echo x || echo -)" "$f"
@@ -115,9 +173,9 @@ pub fn init_workspace(h: &Host, orb: &str) -> Result<Value> {
     Ok(c)
 }
 
-/// The shared instructions for a new agent run: AGENTS.md (bounded) and the
-/// skills index, read from the orb's workspace. None if the project has no
-/// AGENTS.md. Engine-neutral: both engines receive the same text.
+/// The shared instructions for a new agent run: bounded AGENTS.md. Skill
+/// metadata is rendered separately from the admitted manifest, never from this
+/// legacy contract scan. None if the project has no AGENTS.md.
 pub fn instructions(h: &Host, orb: &str) -> Result<Option<(String, Value)>> {
     let c = inspect(h, orb)?;
     let Some(agents) = c["files"].as_array().and_then(|f| f.iter().find(|f| f["path"] == "AGENTS.md")).cloned() else {
@@ -126,18 +184,10 @@ pub fn instructions(h: &Host, orb: &str) -> Result<Option<(String, Value)>> {
     let rec = h.must(orb)?;
     let cid = rec.container_id.as_deref().context("orb has no container")?;
     let text = docker(&["exec", "-w", "/workspace/project", cid, "head", "-c", "12000", "AGENTS.md"])?;
-    let skills: String = c["skills"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .iter()
-        .map(|s| format!("- {} ({}): {}\n", s["name"].as_str().unwrap_or(""), s["path"].as_str().unwrap_or(""), s["description"].as_str().unwrap_or("")))
-        .collect();
     let section = format!(
-        "## Project instructions (AGENTS.md {}, reviewed in Git)\n\n{}\n{}",
+        "## Project instructions (AGENTS.md {}, reviewed in Git)\n\n{}",
         &agents["sha256"].as_str().unwrap_or("")[..12.min(agents["sha256"].as_str().unwrap_or("").len())],
         text.trim_end(),
-        if skills.is_empty() { String::new() } else { format!("\n### Skills (read the SKILL.md before using one)\n{skills}") },
     );
     Ok(Some((section, json!({ "digest": c["digest"], "agents_md_sha256": agents["sha256"], "skills": c["skills"] }))))
 }

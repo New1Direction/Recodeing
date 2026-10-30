@@ -9,6 +9,7 @@ pub mod egress;
 pub mod goals;
 pub mod hooks;
 pub mod inspection;
+pub mod integrity;
 pub mod learning;
 pub mod host;
 pub mod isolation;

@@ -699,6 +699,7 @@ fn agent_budgets_permissions_and_fail_closed() {
         0 => json!({ "role": "assistant", "content": null, "tool_calls": [tool_call(0, 0, "execute_command", json!({ "command": "sleep 5 && echo shipped > out.txt" }))] }),
         1 => {
             assert!(last_tool_output(req).contains("operator marked"), "{}", last_tool_output(req));
+            assert!(req["messages"].as_array().unwrap().iter().any(|m| m["content"].as_str().is_some_and(|s| s.starts_with("Host resume freshness: unknown."))), "an interrupted call cannot establish a fresh workspace baseline");
             json!({ "role": "assistant", "content": null, "tool_calls": [tool_call(1, 0, "edit_file", json!({ "path": "out.txt", "old_str": "", "new_str": "shipped\n" }))] })
         }
         _ => json!({ "role": "assistant", "content": "Wrote out.txt." }),
@@ -747,6 +748,194 @@ fn agent_budgets_permissions_and_fail_closed() {
     matrix("agent: cancel mid-command; 4s wall-clock deadline | PASS | Cancelled / Failed(deadline); loop processes stopped");
     env.kill_agentd();
     kill_loops(&env);
+}
+
+#[test]
+fn agent_concurrent_starts_have_one_workspace_owner() {
+    let _g = serial();
+    let mut env = Env::new(0);
+    let orb = env.create_orb("admission");
+    let gate = env.dir.join("admission-gate");
+    let bin = env.dir.join("bin");
+    std::fs::create_dir_all(&gate).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    let docker = Command::new("sh").args(["-c", "command -v docker"]).output().unwrap();
+    assert!(docker.status.success());
+    let docker = String::from_utf8(docker.stdout).unwrap();
+    let wrapper = bin.join("docker");
+    // Hold both real CLI clients at read-only skill discovery: after the early
+    // owner check, before either admission transaction. All Docker work is real.
+    std::fs::write(&wrapper, r#"#!/bin/sh
+case "$*" in
+  *"bun -e"*)
+    touch "$ADMISSION_GATE/$$"
+    n=0
+    while [ ! -f "$ADMISSION_GATE/release" ]; do
+      n=$((n + 1))
+      [ "$n" -lt 300 ] || exit 91
+      sleep 0.1
+    done
+    ;;
+esac
+exec "$REAL_DOCKER" "$@"
+"#).unwrap();
+    assert!(Command::new("chmod").arg("+x").arg(&wrapper).status().unwrap().success());
+    let args = ["agent", "start", &orb, "--goal", "own this workspace", "--model", "m", "--verify", "true"];
+    let spawn = || env.cmd(&args)
+        .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
+        .env("REAL_DOCKER", docker.trim()).env("ADMISSION_GATE", &gate)
+        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let a = spawn();
+    let b = spawn();
+    let until = Instant::now() + Duration::from_secs(20);
+    while std::fs::read_dir(&gate).unwrap().count() < 2 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let arrived = std::fs::read_dir(&gate).unwrap().count();
+    std::fs::write(gate.join("release"), "").unwrap();
+    let results = [a.wait_with_output().unwrap(), b.wait_with_output().unwrap()];
+    assert_eq!(arrived, 2, "both clients must pass the early owner check before release");
+    assert_eq!(results.iter().filter(|o| o.status.success()).count(), 1,
+        "concurrent admission must have exactly one winner: {results:?}");
+    let rejected = results.iter().find(|o| !o.status.success()).unwrap();
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("already has an active run"), "{rejected:?}");
+    assert_eq!(env.db().query_row("SELECT count(*) FROM agent_runs WHERE orb=?1", [&orb], |r| r.get::<_, i64>(0)).unwrap(), 1);
+    assert_eq!(env.db().query_row("SELECT count(*) FROM model_calls", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    // A different workspace is not blocked by the winner; paused owners still
+    // reserve their own tree (covered by the existing sequential ownership test).
+    let other = env.create_orb("admission-other");
+    env.ok(&["agent", "start", &other, "--goal", "independent", "--model", "m", "--verify", "true"]);
+    matrix("agent: two simultaneous starts pass the early check on one workspace | PASS | exactly one admitted, loser names owner; another workspace still admits; zero provider calls");
+}
+
+#[test]
+fn agent_repeated_failures_pause_without_resetting_budgets() {
+    let _g = serial();
+    let failing: Script = Arc::new(|turn, req| {
+        let freshness: Vec<_> = req["messages"].as_array().unwrap().iter()
+            .filter_map(|m| m["content"].as_str()).filter(|s| s.starts_with("Host resume freshness:")).collect();
+        if turn == 3 { assert!(freshness.is_empty(), "unchanged source must not invalidate observations"); }
+        if turn == 6 { assert!(freshness.iter().any(|s| s.starts_with("Host resume freshness: changed.")), "changed source must reach the model before more work"); }
+        let mut call = tool_call(turn, 0, "execute_command", json!({"command":"printf 'blocked\\n' >&2; exit 7", "timeout_secs":10}));
+        // JSON formatting/order is not a different approach.
+        if turn % 2 == 1 {
+            call["function"]["arguments"] = json!("{ \"timeout_secs\": 10, \"command\": \"printf 'blocked\\\\n' >&2; exit 7\" }");
+        }
+        json!({"role":"assistant", "content":null, "tool_calls":[call]})
+    });
+    let (port, served) = start_model(failing);
+    let mut env = Env::new(port);
+    let orb = env.create_orb("nonproductive");
+    env.start_agentd(&[]);
+    let run = env.ok(&["agent", "start", &orb, "--goal", "diagnose failure", "--model", "m", "--verify", "true", "--max-turns", "12"]).trim().to_string();
+    let state = env.wait_state(&run, &["Paused", "Failed"], 90);
+    assert_eq!(state["state"], "Paused", "repeated failures must pause before exhausting the turn budget: {state}");
+    assert!(state["reason"].as_str().unwrap_or("").contains("3 consecutive identical failures"), "{state}");
+    assert_eq!(served.calls.lock().unwrap().len(), 3, "fourth paid request must not reach the provider");
+    env.wait_event(&run, "workspace checkpoint", 20, |e| e["type"] == "workspace_checkpoint" && e["data"]["status"] == "observed");
+    let limits: (i64, i64, f64, i64) = env.db().query_row("SELECT max_turns,max_tokens,max_usd,deadline_at FROM agent_runs WHERE id=?1", [&run], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
+    env.kill_agentd();
+    kill_loops(&env);
+    env.start_agentd(&[]);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(env.status(&run)["state"], "Paused");
+    assert_eq!(served.calls.lock().unwrap().len(), 3, "restart cannot bypass the guard");
+    env.ok(&["agent", "steer", &run, "Inspect the failed command and change approach."]);
+    env.ok(&["agent", "resume", &run]);
+    let state = env.wait_state(&run, &["Paused", "Failed"], 90);
+    assert_eq!(state["state"], "Paused", "explicit resume allows another bounded attempt: {state}");
+    assert_eq!(served.calls.lock().unwrap().len(), 6, "resume starts a fresh failure window, not an immediate re-pause or unlimited loop");
+    assert!(env.events(&run).iter().any(|e| e["type"] == "workspace_freshness" && e["data"]["status"] == "unchanged"));
+    let until = Instant::now() + Duration::from_secs(20);
+    while env.events(&run).iter().filter(|e| e["type"] == "workspace_checkpoint").count() < 2 {
+        assert!(Instant::now() < until); std::thread::sleep(Duration::from_millis(100));
+    }
+    env.kill_agentd();
+    kill_loops(&env);
+    let host = orbd::host::Host::open(&env.home).unwrap();
+    let identity = || orbd::contract::workspace_identity(&host, &orb).unwrap();
+    let baseline = identity();
+    env.exec(&orb, "cp nonce.txt /tmp/checkpoint-nonce; printf changed > nonce.txt");
+    assert_ne!(identity(), baseline, "tracked content drift");
+    env.exec(&orb, "cp /tmp/checkpoint-nonce nonce.txt");
+    assert_eq!(identity(), baseline, "mtime alone is not source drift");
+    env.exec(&orb, "rm nonce.txt");
+    assert_ne!(identity(), baseline, "tracked deletion");
+    env.exec(&orb, "cp /tmp/checkpoint-nonce nonce.txt; printf new > freshness-new");
+    assert_ne!(identity(), baseline, "untracked source must count");
+    env.exec(&orb, "rm freshness-new; ln -s src/math.ts freshness-link");
+    let linked = identity();
+    env.exec(&orb, "rm freshness-link; ln -s nonce.txt freshness-link");
+    assert_ne!(identity(), linked, "symlink target drift");
+    env.exec(&orb, "rm freshness-link; printf '\n.freshness-cache\n' >> .git/info/exclude; printf ignored > .freshness-cache");
+    assert_eq!(identity(), baseline, "ignored build/cache outputs do not invalidate source observations");
+    env.exec(&orb, "git checkout -q --detach");
+    assert_ne!(identity(), baseline, "branch identity matters even at the same commit");
+    env.exec(&orb, "git checkout -q -; printf staged-a > nonce.txt; git add nonce.txt; printf same-worktree > nonce.txt");
+    let staged = identity();
+    env.exec(&orb, "printf staged-b > nonce.txt; git add nonce.txt; printf same-worktree > nonce.txt");
+    assert_ne!(identity(), staged, "different staged blobs with identical worktree and status flags must count");
+    env.exec(&orb, "git reset -q HEAD -- nonce.txt; rm nonce.txt; mkfifo nonce.txt");
+    assert!(orbd::contract::workspace_identity(&host, &orb).is_err(), "special files must be inconclusive, never opened as blocking streams");
+    env.exec(&orb, "rm nonce.txt; cp /tmp/checkpoint-nonce nonce.txt; truncate -s 268435457 freshness-large");
+    assert!(orbd::contract::workspace_identity(&host, &orb).is_err(), "over-limit source must be inconclusive");
+    env.exec(&orb, "rm freshness-large");
+    assert_eq!(identity(), baseline);
+    env.exec(&orb, "printf changed > nonce.txt");
+    env.ok(&["agent", "resume", &run]);
+    env.start_agentd(&[]);
+    assert_eq!(env.wait_state(&run, &["Paused", "Failed"], 90)["state"], "Paused");
+    assert_eq!(served.calls.lock().unwrap().len(), 9);
+    assert!(env.events(&run).iter().any(|e| e["type"] == "workspace_freshness" && e["data"]["status"] == "changed"));
+    let after: (i64, i64, f64, i64) = env.db().query_row("SELECT max_turns,max_tokens,max_usd,deadline_at FROM agent_runs WHERE id=?1", [&run], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
+    assert_eq!(limits, after, "pause/resume must not increase budgets or extend deadline");
+    let accounted: f64 = env.db().query_row("SELECT cost_usd FROM agent_runs WHERE id=?1", [&run], |r| r.get(0)).unwrap();
+    let charged: f64 = served.calls.lock().unwrap().iter().map(|c| c.4).sum();
+    assert!((accounted - charged).abs() < 1e-9, "failure guard must retain cumulative charges");
+    matrix("agent: identical failures pause after 3 calls; unchanged restart/resume stays fresh; tracked edits/deletions, untracked files and symlink targets invalidate identity; ignored cache does not; drift reaches model before more work; cumulative costs and ceilings unchanged | PASS (scripted)");
+}
+
+#[test]
+fn agent_progress_and_alternating_failure_cycles() {
+    let _g = serial();
+    let script: Script = Arc::new(|turn, req| {
+        let goal = req["messages"].as_array().unwrap().iter().find(|m| m["role"] == "user")
+            .and_then(|m| m["content"].as_str()).unwrap();
+        let call = if goal.starts_with("alternating") {
+            tool_call(turn, 0, "read_file", json!({"path":if turn % 2 == 0 {"missing-a"} else {"missing-b"}}))
+        } else if goal.starts_with("polling") || (goal.starts_with("success-reset") && turn == 2) {
+            tool_call(turn, 0, "read_file", json!({"path":"src/math.ts"}))
+        } else {
+            let command = if goal.starts_with("output-progress") {
+                "n=$(cat progress 2>/dev/null || echo 0); n=$((n+1)); echo $n > progress; echo attempt-$n; exit 7".to_string()
+            } else if goal.starts_with("args-progress") {
+                format!("exit 7 # attempt {turn}")
+            } else { "exit 7".to_string() };
+            tool_call(turn, 0, "execute_command", json!({"command":command}))
+        };
+        json!({"role":"assistant", "content":null, "tool_calls":[call]})
+    });
+    let (port, served) = start_model(script);
+    let mut env = Env::new(port);
+    let orb = env.create_orb("failure-controls");
+    env.start_agentd(&[]);
+    for goal in ["polling", "args-progress", "output-progress", "success-reset"] {
+        let before = served.calls.lock().unwrap().len();
+        // Five turns leave room for a third total failure after the successful
+        // read, so filtering successes out of the window would fail this test.
+        let run = env.ok(&["agent", "start", &orb, "--goal", goal, "--model", "m", "--verify", "true", "--max-turns", "5"]).trim().to_string();
+        let state = env.wait_state(&run, &["Failed", "Paused"], 90);
+        assert_eq!(state["state"], "Failed", "{goal} is not an unchanged failure cycle: {state}");
+        assert!(state["reason"].as_str().unwrap_or("").contains("max model turns (5)"), "{state}");
+        assert_eq!(served.calls.lock().unwrap().len() - before, 5, "{goal} must reach its existing hard budget, not pause early");
+    }
+    let before = served.calls.lock().unwrap().len();
+    let run = env.ok(&["agent", "start", &orb, "--goal", "alternating", "--model", "m", "--verify", "true", "--max-turns", "8"]).trim().to_string();
+    let state = env.wait_state(&run, &["Paused", "Failed"], 90);
+    assert_eq!(state["state"], "Paused", "{state}");
+    assert!(state["reason"].as_str().unwrap_or("").contains("3 alternating failure pairs"), "{state}");
+    assert_eq!(served.calls.lock().unwrap().len() - before, 6, "seventh paid request must be refused");
+    matrix("agent: repeated successful reads, changing failed args/results, intervening success, and ABABAB errors | PASS | four controls reach their hard limits unchanged; alternating errors pause after six calls");
 }
 
 #[test]
@@ -2070,7 +2259,7 @@ fn shared_knowledge_is_inherited_isolated_and_updated_only_by_reviewed_merge() {
             0 => {
                 let first = req["messages"][1]["content"].as_str().unwrap_or("");
                 assert!(first.contains("Project instructions (AGENTS.md") && first.contains("Every bug fix gets a regression test"), "AGENTS.md not delivered: {first}");
-                assert!(first.contains("testing (.agents/skills/testing/SKILL.md)"), "skills index not delivered: {first}");
+                assert!(first.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).any(|s| s["name"] == "project:testing"), "skills index not delivered: {first}");
                 call("edit_file", json!({ "path": "test/regression.test.ts", "old_str": "", "new_str": REG_TEST }))
             }
             1 => call("execute_command", json!({ "command": "scripts/check.sh" })),
@@ -2606,6 +2795,87 @@ fn pilot_investigates_reports_from_records_and_fixes_only_after_confirmation() {
 }
 
 #[test]
+fn agent_integrity_warnings_and_immutable_skill_admission() {
+    let _g = serial();
+    let (port, served) = start_model(Arc::new(|turn, req| {
+        let call = |name: &str, args: Value| json!({"role":"assistant", "tool_calls":[tool_call(turn,0,name,args)]});
+        if req["model"] == "scripted/reviewer" {
+            let context: Value = serde_json::from_str(req["messages"][1]["content"].as_str().unwrap()).unwrap();
+            let warnings = context["test_integrity_warnings"]["warnings"].as_array().unwrap();
+            assert!(warnings.iter().any(|w| w["kind"] == "removed_test_file"));
+            assert!(warnings.iter().any(|w| w["kind"] == "new_test_skip"));
+            return json!({"role":"assistant", "content":json!({"act_on":[],"consider":[],"noted":[],"dismissed":[],"agreement":"Warnings are review signals, not an automatic failure gate"}).to_string()});
+        }
+        match turn {
+            0 => {
+                let goal = req["messages"][1]["content"].as_str().unwrap();
+                assert!(goal.contains("project:checking"));
+                assert!(!goal.contains("```\nUNTRUSTED_METADATA"), "metadata must not escape its JSON index");
+                call("load_skill", json!({"name":"project:checking", "resource":"features/README.md"}))
+            }
+            1 => {
+                assert!(last_tool_output(req).contains("Original resource"));
+                call("execute_command", json!({"command":"printf REPLACEMENT_RESOURCE > .agents/skills/checking/features/README.md; rm tests/removed.rs"}))
+            }
+            2 => {
+                assert!(last_tool_output(req).contains("removed_test_file"), "shell changes must warn before the next model call");
+                call("load_skill", json!({"name":"project:checking", "resource":"features/README.md"}))
+            }
+            3 => {
+                let out = last_tool_output(req);
+                assert!(out.contains("changed") && !out.contains("REPLACEMENT_RESOURCE"), "{out}");
+                call("execute_command", json!({"command":"sed -i 's/Original metadata/Replacement metadata/' .agents/skills/checking/SKILL.md; printf ADDED_RESOURCE > .agents/skills/checking/features/new.md"}))
+            }
+            4 => call("load_skill", json!({"name":"project:checking"})),
+            5 => {
+                let out = last_tool_output(req);
+                assert!(out.contains("changed") && !out.contains("Replacement metadata"), "{out}");
+                call("load_skill", json!({"name":"project:checking", "resource":"features/new.md"}))
+            }
+            6 => {
+                let out = last_tool_output(req);
+                assert!(out.contains("not admitted") && !out.contains("ADDED_RESOURCE"), "{out}");
+                call("edit_file", json!({"path":"tests/guard.rs", "old_str":"", "new_str":"#[test]\n#[ignore]\nfn disabled() { assert_eq!(2 + 3, 5); }\n"}))
+            }
+            _ => {
+                assert!(last_tool_output(req).contains("new_test_skip"), "file edits must warn before the next model call");
+                json!({"role":"assistant", "content":"Ready for the independent checks and review."})
+            }
+        }
+    }));
+    let mut env = Env::new_with(port, |w| {
+        let base = w.join(".agents/skills/checking");
+        std::fs::create_dir_all(base.join("features")).unwrap();
+        std::fs::create_dir_all(w.join("tests")).unwrap();
+        std::fs::write(w.join("AGENTS.md"), "Use the admitted skills index.\n").unwrap();
+        std::fs::write(base.join("SKILL.md"), "---\nname: checking\ndescription: \"Original metadata\\n```\\nUNTRUSTED_METADATA\"\n---\nOriginal instructions\n").unwrap();
+        std::fs::write(base.join("features/README.md"), "Original resource\n").unwrap();
+        std::fs::write(w.join("tests/removed.rs"), "#[test] fn coverage() { assert_eq!(3 * 7, 21); }\n").unwrap();
+    });
+    let orb = env.create_orb("integrity-skills");
+    // Admission is durable before agentd starts and before any inference.
+    let started = env.cmd(&["agent", "start", &orb, "--goal", "Exercise integrity and admitted resources", "--model", "m", "--verify", "bun test"])
+        .env("ORBD_REVIEW_MODEL", "scripted/reviewer").output().unwrap();
+    assert!(started.status.success(), "{}", String::from_utf8_lossy(&started.stderr));
+    let run = String::from_utf8_lossy(&started.stdout).trim().to_string();
+    let admission = env.events(&run).into_iter().find(|e| e["type"] == "skills_admitted").unwrap()["data"].clone();
+    assert_eq!(served.calls.lock().unwrap().len(), 0);
+    env.start_agentd(&[]);
+    let state = env.wait_state(&run, &["Completed","Failed","Paused"], 180);
+    assert_eq!(state["state"], "Completed", "{state}\n{}", env.diag(&run));
+    assert_eq!(env.events(&run).iter().filter(|e| e["type"] == "skills_admitted").count(), 1);
+    assert_eq!(env.events(&run).iter().find(|e| e["type"] == "skills_admitted").unwrap()["data"], admission);
+    let bundled: Value = serde_json::from_slice(&std::fs::read(env.home.join("agent").join(&run).join("proof-1/skills-admission.json")).unwrap()).unwrap();
+    assert_eq!(bundled, admission, "proof must export the original authority, not re-admit changed skills");
+    let report: Value = serde_json::from_slice(&std::fs::read(env.home.join("agent").join(&run).join("proof-1/test-integrity.json")).unwrap()).unwrap();
+    assert_eq!(report["truncated"], false);
+    assert!(report["warnings"].as_array().unwrap().iter().any(|w| w["kind"] == "removed_test_file"));
+    let proof: Value = serde_json::from_str(&env.ok(&["agent","proof",&run,"--json"])).unwrap();
+    assert_eq!(proof["digests_ok"], true);
+    matrix("agent integrity/skills: shell deletion and file skip warn before inference, final warnings reach independent reviewer and hashed proof; changed metadata/resources and new resources refused without returning bytes; admitted index cannot break its JSON fence | PASS (scripted)");
+}
+
+#[test]
 fn contractor_skills_declared_checks_vacuity_and_cross_model_review() {
     let _g = serial();
     let reviews = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -2644,7 +2914,8 @@ fn contractor_skills_declared_checks_vacuity_and_cross_model_review() {
         }
         match turn {
             0 => {
-                assert!(goal.contains("bug-fix:") && goal.contains("user:checking"));
+                let skills: Vec<Value> = goal.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+                assert!(skills.iter().any(|s| s["name"] == "bug-fix") && skills.iter().any(|s| s["name"] == "user:checking"));
                 assert!(!goal.contains("Confirm the mechanism with runtime evidence"), "playbook bodies should not be preloaded");
                 call("load_skill", json!({"name":"feature"}))
             }
@@ -2665,7 +2936,7 @@ fn contractor_skills_declared_checks_vacuity_and_cross_model_review() {
                 call("load_skill", json!({"name":"user:checking-host", "resource":"../../../../host-sentinel"}))
             }
             5 => {
-                assert!(last_tool_output(req).contains("escapes its directory"));
+                assert!(last_tool_output(req).contains("ERROR:") && last_tool_output(req).contains("resource"));
                 assert!(!last_tool_output(req).contains("OUTSIDE_SKILL_BOUNDARY"));
                 call("edit_file", json!({"path":"declared-ok", "old_str":"", "new_str":"ok\n"}))
             }

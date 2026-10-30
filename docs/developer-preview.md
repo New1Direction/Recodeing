@@ -14,7 +14,9 @@ engine. It is not a hosted service, native desktop app, or production platform.
 - Coding tasks with host-held API keys, fixed limits, approvals and journaled
   recovery. An uncertain result pauses; it does not silently authorize a retry.
 - Fresh-sandbox verification, proof criteria, saved diffs and receipts.
-- Task playbooks and project/user Agent Skills.
+- Task playbooks and project/user Agent Skills with run-pinned metadata/resource hashes.
+- Journal-derived failure-loop pauses, source freshness checks on resume and heuristic
+  test-integrity warnings. These supplement verification; they do not prove progress or safety.
 - The loopback-only browser workbench: chat, task controls and evidence. It is
   read-only unless explicitly started with `--control`.
 - Operator-written persistent goals with fixed child budgets, separate orbs and
@@ -83,6 +85,11 @@ as a model credential.
 4. Inspect existing records and retained evidence, then start the stopped orbs
    and intended daemons. Confirm the in-container binary matches the installed
    candidate and check the project's tests before enabling paid dispatch again.
+
+Legacy runs without a skill-admission record cannot load skills after this upgrade; preserve
+their work and explicitly authorize a new run to admit current skills. A pause without a
+settled source checkpoint resumes with `unknown` freshness and reinspection guidance, not
+an assertion that old observations are current. Neither case authorizes an uncertain retry.
 
 There is no in-place database downgrade. Reinstalling the old binary is not a
 rollback procedure after migration. If rollback is needed, stop the candidate

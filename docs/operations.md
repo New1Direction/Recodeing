@@ -119,6 +119,10 @@ the current orb endpoint; revocation/expiry closes open tunnels with a bounded d
 | Service has no preview | Check its bind address, `$PORT`, health path, service logs and portal daemon/auth |
 | Run paused after a model error/crash | Keep its unknown-cost reservation; inspect recorded turn/attempt before considering one explicit replacement |
 | Run paused after a tool | Reconcile the external outcome; `resume --resolve <call>=retry\|fail\|applied` is an operator decision, not a general retry recommendation |
+| Run paused for a nonproductive tool loop | Inspect the repeated failures, steer a changed approach and explicitly resume; the remaining budget/deadline is unchanged |
+| Resume reports changed or unknown workspace freshness | Reinspect source, tests and Git status; ignored files are excluded, and an unavailable/limited scan is not evidence of freshness |
+| `load_skill` refuses changed or unadmitted content | Review the skill update and preserve the current work; a new explicitly authorized run is required to admit updates or load skills from a legacy run |
+| Test-integrity warning or truncated scan | Inspect the cited diff and scan limits; warnings are heuristic review signals, not automatic failure or proof of test quality |
 | Checks pass but run will not complete | Inspect protected/required paths, nonempty diff, proof criteria, mutation survivors and configured cross-model verdict |
 | A run is Completed but a bundle hash mismatches | Stop treating it as verified. Preserve the evidence and investigate tampering/corruption; do not edit the manifest to make it green |
 | GitHub CI has no started steps and a billing/spend annotation | The repository owner must resolve GitHub Billing & plans. Local green tests do not count as independent published-head CI |

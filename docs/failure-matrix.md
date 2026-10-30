@@ -173,6 +173,10 @@ on a demo/shared machine. See [security-limitations.md](security-limitations.md)
 | Approved payment, crash at `effect.after_execute` | Reconciled via the connector's `status`; connector invoked once |
 | Push to `main` / push chained after `&&` / `rm -rf build` | Denied by branch policy / rejected as not standalone / denied by a human |
 | Turn, tool-call and spend budgets | Run Failed naming the budget; no provider call beyond the turn limit |
+| Concurrent agent starts for one workspace | `agent_concurrent_starts_have_one_workspace_owner`: two real CLI clients pass the early check before either publishes; exactly one wins the immediate transaction, loser names active owner, another orb still admits; unchanged code admits both |
+| Identical failed commands consume the whole budget | `agent_repeated_failures_pause_without_resetting_budgets`: unchanged code spends eight scripted requests then fails; gateway guard pauses after three, restart sends none, explicit resume permits another bounded window without resetting costs/limits/deadline |
+| Alternating missing-file failures A B A B A B | `agent_progress_and_alternating_failure_cycles`: pauses before request seven; successful polling, changing arguments/output and intervening success remain governed by existing hard budgets |
+| General semantic stalls, changing timestamp noise, multi-tool batches and crash at each failure-window boundary | **Not separately qualified by the new loop tests**; narrow failure classifier is not a productivity proof. Existing wall-clock/token/tool/dollar limits remain authoritative |
 | Read-only run edits; the model claims "All done, tests pass!" | Permission denied; two failed independent verifications; run Failed |
 | Worker killed mid `sleep 5 && echo > out.txt` | Run Paused (ambiguous); no model turns; resume refused until resolved; then Completed |
 | Cancel mid-command; 4 s deadline | Cancelled / Failed(deadline); loop processes stopped |
@@ -324,6 +328,14 @@ unqualified for the campaign; host-network isolation and engine sandboxing are s
 | Task index would preload every playbook body | Metadata only; load_skill reads the selected playbook; exercised through the real contractor |
 | Project/user SKILL.md with folded/quoted YAML and relative feature-map resources | Parsed and loaded; project takes precedence; malformed frontmatter fails creation |
 | Resource traversal, absolute path, or escaping symlink | Refused; no outside content returned (worker units) |
+| Admitted skill metadata/resource bytes change, or a resource is added | Real contractor refuses mutable/unknown content without returning replacement bytes; admission remains unchanged in host.db |
+| Stale skill policy/built-in content, malformed manifest, duplicate names or bounded resource overflow | Admission/load fail closed (skills/worker units); legacy runs require new admission rather than silent upgrade |
+| Skill description contains a Markdown fence and instruction-like text | Rendered as escaped JSON; duplicate raw contract index removed; this is **not prompt-injection immunity** |
+| Deleted tests via shell or added Rust ignore via file tool | Warnings appear before next inference; final warnings reach scripted reviewer and hashed proof; existing independent checks still decide completion |
+| Test-integrity binary/malformed/oversized diff or unsupported syntax | Scan incompleteness is explicit; multiline, alias/macro and semantic coverage changes remain heuristic gaps, not guaranteed detections |
+| Settled pause, restart, unchanged source, then resume | `workspace_freshness=unchanged`; no stale-observation message; cumulative ceilings/deadline unchanged (real CLI/Docker, scripted model) |
+| Source edit/deletion, untracked file, branch/index or changed symlink target while paused | Identity differs; drift after restart produces `changed` and durable reinspection guidance before more inference; ignored cache output is a negative control |
+| Interrupted tool, no safe/legacy checkpoint, unavailable/oversized workspace | `unknown`, never fresh; ambiguous effects still need operator resolution. Interrupted-tool path covered in Docker; FIFO/oversized identity probes refuse; unavailable-container and racing filesystem variants **not separately integration-qualified** |
 | User skill declares failing project checks | Ignored as a declaration; only project skills can add authoritative checks |
 | Operator command passes but declared project check fails | Composed command fails (unit); real declared checks also exercised in the independent sandbox |
 | A tautology compares two imported function calls | Ordinary tests green, undefined mutation survives; contractor fails completion |

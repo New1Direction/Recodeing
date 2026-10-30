@@ -82,6 +82,12 @@ until outstanding model/tool work is journaled; it does not interrupt a command,
 effect, unpause a run or raise its limits. Resume is appropriate only when no unresolved
 outcome needs a separate decision.
 
+Settled pauses record a bounded source checkpoint. Resume reports `unchanged`, `changed`
+or `unknown` freshness; changed/unknown state queues a host instruction to reinspect source,
+tests and Git status before trusting previous observations. Missing legacy checkpoints and
+unavailable/oversized workspaces are unknown, not fresh. This does not restore process memory
+or authorize retrying uncertain work. See [resume freshness](agent.md#resume-freshness).
+
 ## 5. Review the evidence
 
 For a completed run:
@@ -96,6 +102,11 @@ Check the actual diff, changed paths, protected files, commands, exit codes, pro
 and usage. A proof command rechecks bundle hashes. The independent verifier runs on the
 recorded base + diff, not on the writer's assurances. **Passing checks cover only what they test.**
 Missing, unsupported or inconclusive mutation coverage is not proof that all tests are strong.
+
+Inspect `test-integrity.json` for heuristic warnings and scan limits, and
+`skills-admission.json` for the skill metadata/resource hashes admitted at run creation.
+Incremental integrity warnings also appear with tool results. Neither a warning-free scan
+nor unchanged skill hashes prove that code or instructions are safe.
 
 Record your decision only after inspecting the result:
 
@@ -157,6 +168,13 @@ Do not blindly rerun the task. Inspect `status` and `watch` first:
   `retry-model`, a reason and sufficient remaining budget. Lost reservations stay counted.
 - **Uncertain reviewer:** the same rule applies, with a negative turn number. Use
   `--turn=-1` syntax if that is the actual recorded turn, not an assumed universal value.
+- **Repeated tool failures:** three identical failures or three alternating failure pairs
+  pause before another writer-model call. Inspect the results, steer a different approach,
+  then deliberately resume within the same remaining limits. Do not automate resume loops.
+- **Changed skill content:** `load_skill` will not adopt changed metadata, resources or new
+  resources during a run. Preserve the work, inspect the update and start a new run to admit
+  it; legacy runs without admission also need a new run to load skills. A new run has its own
+  explicit spending authorization, not a free continuation of the old budget.
 
 See [recovery and troubleshooting](operations.md) before making that decision.
 

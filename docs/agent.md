@@ -160,6 +160,47 @@ budget named:
 The tool-call path enforces `--max-tool-calls`. `pause`, `resume` and `cancel` are explicit
 operator flags, and they stop the loop process.
 
+Before another writer-model request, the Rust gateway also pauses **nonproductive
+failure cycles**: three consecutive identical failures, or three alternating pairs
+of failures (A B A B A B). Equality uses tool name, parsed JSON arguments, full
+recorded output and exit code; per-call timing and task identities are ignored.
+Nonzero command exits count even when tool transport succeeded. Successful reads
+and polling are not failures; a successful tool breaks the failure window, and
+changed arguments or output do not constitute an identical cycle. This is a narrow
+guard, not a general proof of progress: changing timestamps or successful-but-useless
+actions can evade it and remain bounded by the existing budgets.
+
+The gateway derives at most six results from SQLite, after the latest explicit
+resume/continuation. The pause is durable and occurs before reserving or dispatching
+another model request; it neither replays tools nor changes cumulative charges,
+ceilings or deadlines. Inspect the results and steer a different approach before
+resuming. Cross-model verification requests are not classified as writer loops.
+
+### Resume freshness
+
+Settled operator/loop-guard pauses journal a bounded `workspace_checkpoint` in
+host.db. It binds HEAD/branch, Git index/status, tracked and nonignored untracked source bytes,
+file modes, deletions and symlink targets. Explicit resume compares a fresh
+observation outside the write transaction, then revalidates the journal before
+recording `workspace_freshness`: `unchanged`, `changed`, or `unknown`.
+Changed/unknown observations queue host guidance to reinspect relevant files
+before trusting old output; delivery waits until all pending tool results are in
+history. No tool replay, spending authorization or budget extension is implied.
+Interrupted tools still require explicit resolution; uncertain model calls still
+require the separate hash-bound retry authorization.
+
+This is source-observation freshness, not process checkpointing or an atomic
+filesystem/security attestation. Ignored build/cache files are excluded. The scan
+is limited to 20,000 files, 256 MiB, a 4 MiB manifest and 15 seconds. Unavailable
+containers, limits, unsupported entries, legacy pauses or unsettled execution
+produce `unknown`, never an assertion of freshness. Concurrent external filesystem
+mutation is not frozen; detected races are inconclusive, not safe replay evidence.
+
+Workspace ownership is checked again inside the run-publication `BEGIN IMMEDIATE`
+transaction, before dependency integration or new grants. Concurrent starts cannot
+both acquire one working tree; a paused run retains ownership. Separate orbs remain
+independently admissible. This governs ImOrb agent runs, not arbitrary manual edits.
+
 ## Approvals and irreversible effects
 
 | Request (via `execute_command`) | Handling |
@@ -212,13 +253,14 @@ These are streamed through `agent_events` and `orbd host agent watch --follow`:
 
 - Run lifecycle: `run_started`, `run_paused`, `run_resumed`, `run_failed`, `run_cancelled`,
   `run_completed`.
+- Provenance/freshness: `skills_admitted`, `workspace_checkpoint`, `workspace_freshness`.
 - Model: `model_request`, `model_response`, `model_error`, `model_call_lost`, `model_retry_authorized`.
 - Tools: `tool_call`, `tool_dispatched`, `tool_result`, `tool_retry`, `tool_ambiguous`,
   `diff`, `test_result`.
 - Approvals and effects: `approval_requested`, `approval_decided`, `effect_started`,
   `effect_executed`.
 - Verification: `final_message`, `verification_started`, `test_vacuity_audit`,
-  `cross_model_review`, `review_skipped`, `verification`.
+  `test_integrity`, `cross_model_review`, `review_skipped`, `verification`.
 - Supervision: `supervisor_attached`, `operator_resolved`.
 
 Events are at message granularity, not token-by-token streaming.
@@ -230,6 +272,10 @@ Events are at message granularity, not token-by-token streaming.
 | `agent_acceptance_survives_supervisor_kill` | The orb is created from a git URL. The agent lists, reads, makes a non-unique edit (rejected) and retries it, writes tests, sees `bun test` fail, fixes the bug, and re-runs. While `sleep 6 && bun test` runs, **both agentd and the in-orb supervisor are SIGKILLed** and agentd is restarted. Result: Completed. Each of the 9 tool calls ran once in the sandbox. The provider was asked each of the 10 turns exactly once. Tokens and cost equal the provider's numbers. 20 messages survived. Same worker identity. Independent verification passed in the snapshot sandbox. Diff and receipt are produced. |
 | `agent_effects_need_approval_and_happen_exactly_once` | An approved push and an approved payment each survive a crash at `effect.after_execute` with exactly one execution. A push to `main` is denied by policy, a chained push is rejected, and `rm -rf` is denied by a human. |
 | `agent_budgets_permissions_and_fail_closed` | Turn, tool-call and spend budgets each fail the run (no provider call beyond the limit). In a read-only run the edit is denied, the false "All done" is rejected twice by verification, and the run fails. A worker killed mid-command gives Paused (ambiguous) and no model turns until resolved. Cancel and the deadline stop the loop. |
+| `agent_concurrent_starts_have_one_workspace_owner` | Two real CLI clients are held after the early owner check; exactly one is admitted, the loser names its owner, no provider is called, and a different workspace still admits. The unchanged binary admits both. |
+| `agent_repeated_failures_pause_without_resetting_budgets` | Identical failures pause after three requests and survive restart; unchanged resume preserves freshness, source/deletion/untracked/symlink drift changes identity, ignored cache does not, and changed observations reach the model before more work. Costs, ceilings and deadline are retained. |
+| `agent_integrity_warnings_and_immutable_skill_admission` | Edit skips and shell deletions warn before inference and reach review/hashed proof; changed skill metadata/resources and new resources are refused without returning their content. |
+| `agent_progress_and_alternating_failure_cycles` | Successful polling, changed arguments, changed failure output and an intervening successful read are not paused. Alternating missing-file errors pause after six requests, before a seventh. |
 | `orb_from_github_repository` | A real `https://github.com/octocat/Hello-World` orb, with `origin` set to the GitHub URL. |
 | `typescript_unit_tests` | Sandbox path and symlink rules, edit uniqueness, command bounds, loop schema validation. |
 | `agent_credentials_stay_on_host` | The provider key lives in the host credential store and is refused by the orb secret store. It is absent from the sandbox's environment and files (`grep -r /`), the orb's runtime secrets and the loop process. Only the host gateway sends it, and never to a non-OpenRouter base URL without opt-in. |

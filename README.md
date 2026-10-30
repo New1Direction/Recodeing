@@ -35,10 +35,31 @@ happened**, **what happens after an interruption**, and **what evidence supports
 | A plan that survives interrupted sessions | [Persistent goals](docs/goals.md), fixed child allocations and verified dependency results | Coordinate isolated agents without granting recursive delegation or replaying uncertain work |
 | More than “tests passed” in chat | In-orb checks plus a fresh-sandbox rerun, proof criteria and receipts | Inspect commands, outputs, hashes and the exact diff |
 | A fix tied to a real failure | Read-only investigation followed by a linked fix and negative control | A fix must pass its reproduction with the change and fail without it |
-| Project-specific working methods | On-demand playbooks and project/user Agent Skills | Load the relevant procedure, not a giant universal system prompt |
+| Project-specific working methods | On-demand playbooks and run-pinned project/user Agent Skills | Load the relevant procedure; changed skill content needs admission in a new run |
 | Continuity between sessions | Searchable threads, decision provenance and reviewed knowledge proposals | Recover the reason behind a change without inventing history |
 
 These are mechanisms with bounded tests, not guarantees that an agent will solve every task.
+
+## Safeguards against drift and false progress
+
+- **Failure-loop pauses:** three identical tool failures or three alternating failure pairs
+  pause before another writer-model request. Successful polling is not classified as failure;
+  changing outputs and successful-but-useless work can evade this narrow guard.
+- **Resume freshness:** a settled pause records a bounded source observation. Resume compares
+  source bytes, branch and staged index; changed or unknown state queues reinspection guidance.
+  This is not a process snapshot, atomic filesystem attestation or permission to replay work.
+- **Early test-integrity warnings:** edits and shell changes are checked for signals such as
+  deleted/skipped tests and swallowed failures. Final warnings reach configured review and
+  the proof bundle. They are heuristics, not coverage proof or automatic completion blockers.
+- **Pinned skill admission:** run creation records metadata and resource hashes. `load_skill`
+  refuses changed or unadmitted content; updating skills requires a new run. This does not
+  prevent prompt injection or restrict ordinary workspace file reads.
+
+All remain inside the existing approval, accounting and verification boundaries: pausing or
+resuming never raises a budget or authorizes an uncertain effect. See
+[agent recovery](docs/agent.md#resume-freshness),
+[skills and integrity warnings](docs/contractor-skills.md) and
+[security limits](docs/security-limitations.md#source-freshness-and-skill-provenance).
 
 ## The workflow in one minute
 
@@ -108,7 +129,8 @@ Also included: [create verification](agent/skills/creating-verification-skill/SK
 
 Project skills use `.agents/skills/<name>/SKILL.md`; user skills are supported too. A generated
 verify skill maps features to runnable journeys and declares checks for the independent
-verifier. See [skills, feature maps and review](docs/contractor-skills.md).
+verifier. Each run pins its admitted skill metadata and resource hashes; existing runs do
+not silently adopt later changes. See [skills, feature maps and review](docs/contractor-skills.md).
 
 ## Work with your agent in one place
 

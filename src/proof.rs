@@ -256,6 +256,10 @@ pub fn write_bundle(home: &Path, conn: &Connection, run: &Run, b: &BundleInput) 
         w("contract.json", &serde_json::to_vec_pretty(c)?)?;
     }
     std::fs::copy(b.diff, dir.join("final.diff"))?;
+    let integrity = crate::integrity::inspect(&std::fs::read_to_string(b.diff)?);
+    w("test-integrity.json", &serde_json::to_vec_pretty(&integrity)?)?;
+    let admission: Option<String> = conn.query_row("SELECT data FROM agent_events WHERE run_id=?1 AND type='skills_admitted' ORDER BY seq LIMIT 1", [&run.id], |r| r.get(0)).optional()?;
+    if let Some(admission) = admission { w("skills-admission.json", admission.as_bytes())?; }
     w("verification-in-orb.log", format!("$ {}\n# exit {:?}\n{}", run.verify_command, b.in_orb.0, b.in_orb.1).as_bytes())?;
     w("verification-independent.log", format!("$ {}\n# exit {}\n# image {}\n{}", run.verify_command, b.independent.0, b.independent.2, b.independent.1).as_bytes())?;
     for c in b.checks {
