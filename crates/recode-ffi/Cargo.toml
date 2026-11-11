@@ -1,0 +1,22 @@
+[package]
+name = "recode-ffi"
+description = "The only crate with unsafe code. Builds the C native layer and the C++ engine and wraps them in safe Rust."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+links = "recode_native"
+
+[dependencies]
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[build-dependencies]
+cc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

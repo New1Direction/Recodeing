@@ -1,0 +1,101 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+default-members = ["crates/recode"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/New1Direction/recodeing"
+publish = false
+
+[workspace.dependencies]
+# internal crates
+recode-core = { path = "crates/recode-core" }
+recode-ffi = { path = "crates/recode-ffi" }
+recode-llm = { path = "crates/recode-llm" }
+recode-tape = { path = "crates/recode-tape" }
+recode-store = { path = "crates/recode-store" }
+recode-gate = { path = "crates/recode-gate" }
+recode-ext = { path = "crates/recode-ext" }
+recode-mcp = { path = "crates/recode-mcp" }
+recode-tools = { path = "crates/recode-tools" }
+recode-agent = { path = "crates/recode-agent" }
+recode-line = { path = "crates/recode-line" }
+recode-tui = { path = "crates/recode-tui" }
+recode-server = { path = "crates/recode-server" }
+
+# async runtime and HTTP
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "process", "signal", "io-util", "io-std", "fs", "time", "sync", "net"] }
+tokio-util = { version = "0.7", features = ["codec", "io"] }
+tokio-stream = "0.1"
+futures-core = "0.3"
+futures-util = "0.3"
+async-trait = "0.1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "json", "stream", "gzip", "system-proxy", "charset"] }
+bytes = "1"
+url = "2.5"
+axum = { version = "0.8", features = ["ws"] }
+
+# data
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
+serde-saphyr = "2.1"
+toml = "1.2"
+rusqlite = { version = "0.41", features = ["bundled"] }
+base64 = "0.23"
+sha2 = "0.11"
+hex = "0.4"
+ed25519-dalek = "3"
+getrandom = "0.4"
+regex = "1.13"
+globset = "0.4"
+shlex = "2"
+which = "8"
+jiff = "0.2"
+
+# errors and logging
+anyhow = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+
+# CLI and TUI
+clap = { version = "4.6", features = ["derive", "env"] }
+ratatui = "0.30"
+crossterm = { version = "0.29", features = ["event-stream"] }
+ratatui-textarea = "0.9"
+unicode-width = "0.2"
+unicode-segmentation = "1.13"
+pulldown-cmark = "0.13"
+
+# MCP
+rmcp = { version = "3.9", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "auth"] }
+
+# native build
+cc = { version = "1.11", features = ["parallel"] }
+libc = "0.2"
+
+# test-only
+tempfile = "3.27"
+wiremock = "0.6"
+proptest = "1.12"
+assert_cmd = "2.2"
+predicates = "3.1"
+ignore = "0.4"
+similar = "3.2"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
+codegen-units = 16
+
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1

@@ -1,0 +1,39 @@
+//! Everything Recodeing reads from disk to make itself yours.
+//!
+//! | Module | What it does |
+//! | --- | --- |
+//! | [`jsonc`] | JSON with comments: parse it, report mistakes by line and column, change one value in place. |
+//! | [`settings`] | Load the user file, the project file and flag overrides into [`recode_core::config::Settings`]; expand `${NAME}` references; write one setting back. |
+//! | [`charts`] | Guidance files (`AGENTS.md`): find them, follow their `@` mentions, and say which become active as files are read. |
+//! | [`riffs`] | Skills (`SKILL.md` directories): find them, list them, load one. |
+//! | [`presets`] | Saved prompts: find them and fill in their arguments. |
+//!
+//! Rack tools and pedals belong to this crate too and live in their own modules.
+//!
+//! # How this crate behaves
+//!
+//! - **Files only.** Every function takes its directories as arguments
+//!   ([`recode_core::paths::Dirs`], a project root, a working directory) and reads files. Nothing
+//!   here opens a socket, starts a process or reads the process environment.
+//! - **Blocking.** There is no async code. File reads and directory walks block the calling
+//!   thread, so an async caller runs these functions inside `tokio::task::spawn_blocking`.
+//! - **Problems are reported, not hidden.** A file that cannot be used is skipped and described by
+//!   a [`Warning`]: a stable `code`, a message, and the file, line and column when known. Errors
+//!   that stop an operation are `thiserror` enums implementing [`recode_core::Coded`].
+//! - **Untrusted input.** Settings files, charts, riffs and presets may come from a repository
+//!   someone else wrote. They are parsed defensively (size caps, depth limits, no panics) and
+//!   nothing in them is executed here. What a project is allowed to turn on is decided by the
+//!   caller.
+
+pub mod charts;
+pub mod jsonc;
+pub mod presets;
+pub mod riffs;
+pub mod settings;
+
+mod frontmatter;
+mod fsutil;
+mod guard;
+mod warning;
+
+pub use warning::Warning;

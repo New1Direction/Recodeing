@@ -1,0 +1,23 @@
+[package]
+name = "recode-store"
+description = "Take storage and the reel: SQLite index, full-text search, tags, the run journal, import and export."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+recode-core.workspace = true
+# fallible_uint: bind and read u64 directly; a value above i64::MAX is an error, not a wrap.
+rusqlite = { workspace = true, features = ["fallible_uint"] }
+serde.workspace = true
+# float_roundtrip: a number read back from the database must be the number that was stored.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

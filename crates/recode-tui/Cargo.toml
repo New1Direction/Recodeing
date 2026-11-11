@@ -1,0 +1,15 @@
+[package]
+name = "recode-tui"
+description = "The terminal UI: prompt editor, board, meter, mix view."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+recode-core.workspace = true
+recode-ffi.workspace = true

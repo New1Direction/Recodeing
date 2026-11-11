@@ -1,0 +1,16 @@
+[package]
+name = "recode-tools"
+description = "Built-in tools: commands, files, search, web, media, overdubs, crosstalk."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+recode-core.workspace = true
+recode-ffi.workspace = true
+recode-ext.workspace = true

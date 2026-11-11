@@ -1,0 +1,755 @@
+//! Guarded files: paths the agent never writes.
+//!
+//! Two kinds of file are guarded. **Secret-bearing** files hold credentials (`.env`, private
+//! keys, `~/.ssh`, `~/.aws`, `~/.netrc`). **Self-modifying** files change what runs later
+//! without anyone asking (shell startup files, `.git/hooks`, the product's own settings). A
+//! write to either is blocked in every mode except `bypass`, and the message says how the person
+//! can lift the guard.
+//!
+//! | Category | What it covers |
+//! | --- | --- |
+//! | `env_files` | `.env`, `.env.*`, `.envrc` (not `.env.example`, `.env.sample`, `.env.template`, `.env.dist`) |
+//! | `private_keys` | `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.crt`, `*.cer`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519` |
+//! | `ssh` | `~/.ssh` and any `.ssh` directory |
+//! | `gnupg` | `~/.gnupg` and any `.gnupg` directory |
+//! | `cloud_credentials` | `~/.aws`, `~/.kube`, `~/.azure`, `~/.config/gcloud`, `~/.docker/config.json` |
+//! | `git_hosting` | `~/.config/gh`, `~/.config/glab-cli`, `~/.git-credentials`, `~/.gitconfig`, `~/.config/git` |
+//! | `net_credentials` | `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.cargo/credentials*`, `~/.gem/credentials`, any `.netrc` or `.htpasswd` |
+//! | `git_internals` | `.git/config` and `.git/hooks` (also under `.git/modules`) |
+//! | `product_settings` | The user settings file, user pedals and rack tools, the data directory (secrets, tapes, the database), and `.recode/settings.json` in any project |
+//! | `shell_startup` | `~/.bashrc`, `~/.zshrc`, `~/.profile` and their relatives, fish config, `/etc/profile` and friends |
+//!
+//! Settings can add globs (`gate.guarded_files`) and take built-in ones away
+//! (`gate.unguarded_files`). An unguard entry is either a category name from the table, which
+//! switches the whole category off, or a glob, which exempts the paths it matches. Unguarding
+//! never touches globs the person added themselves.
+//!
+//! Glob syntax is the usual one: `*` stays inside one path component, `**` crosses them. A
+//! pattern starting with `~/` is under the home directory, one starting with `/` is absolute,
+//! one without any `/` matches that name anywhere, and anything else is taken relative to each
+//! project root.
+//!
+//! Limits: only writes are guarded, not reads. A path is checked as written and with symlinks
+//! followed, so a link into `~/.ssh` and a link named `~/.zshrc` are both caught, but a hard link
+//! is not. Writes made by a program once it is running are invisible here. Only the guarded path
+//! itself is protected: deleting or moving a directory above it is a matter for the command
+//! guard. A command that names files by pattern (`rm ~/.ssh/*`) is checked by the directory the
+//! pattern is in, so a pattern in an unguarded directory (`rm .env*`) is not caught.
+
+use crate::error::GateError;
+use crate::paths::NormalPath;
+use globset::{Glob, GlobBuilder, GlobMatcher};
+use recode_core::config::GateSettings;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// The directories guarded patterns are written against. Every list may hold the same place in
+/// more than one form (as given, and with symlinks followed).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GuardDirs {
+    /// The home directory: what `~/` in a pattern stands for.
+    pub home: Vec<PathBuf>,
+    /// The project roots: what a relative pattern with a `/` in it is taken against.
+    pub roots: Vec<PathBuf>,
+    /// The product's per-user settings directory (`~/.config/recode`).
+    pub config: Vec<PathBuf>,
+    /// The product's per-user data directory (`~/.local/share/recode`).
+    pub data: Vec<PathBuf>,
+}
+
+/// Why a write was refused.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuardHit {
+    /// The path as the tool gave it, made absolute.
+    pub path: PathBuf,
+    /// A category from the module table, or `settings` for a glob the person added.
+    pub category: String,
+    /// What the category protects, in plain words.
+    pub what: String,
+    /// The glob that matched.
+    pub pattern: String,
+}
+
+struct BuiltIn {
+    id: &'static str,
+    what: &'static str,
+    /// `~` is the home directory, `{config}` and `{data}` the product's own directories.
+    patterns: &'static [&'static str],
+    /// Names that look guarded but are not.
+    except: &'static [&'static str],
+}
+
+const BUILT_IN: &[BuiltIn] = &[
+    BuiltIn {
+        id: "env_files",
+        what: "environment files, which usually hold secrets",
+        patterns: &["**/.env", "**/.env.*", "**/.envrc"],
+        except: &[
+            "**/.env.example",
+            "**/.env.sample",
+            "**/.env.template",
+            "**/.env.dist",
+        ],
+    },
+    BuiltIn {
+        id: "private_keys",
+        what: "private keys and certificates",
+        patterns: &[
+            "**/*.pem",
+            "**/*.key",
+            "**/*.p12",
+            "**/*.pfx",
+            "**/*.jks",
+            "**/*.keystore",
+            "**/*.crt",
+            "**/*.cer",
+            "**/id_rsa",
+            "**/id_dsa",
+            "**/id_ecdsa",
+            "**/id_ed25519",
+        ],
+        except: &[],
+    },
+    BuiltIn {
+        id: "ssh",
+        what: "SSH keys and configuration",
+        patterns: &["~/.ssh", "~/.ssh/**", "**/.ssh/**"],
+        except: &[],
+    },
+    BuiltIn {
+        id: "gnupg",
+        what: "GnuPG keys",
+        patterns: &["~/.gnupg", "~/.gnupg/**", "**/.gnupg/**"],
+        except: &[],
+    },
+    BuiltIn {
+        id: "cloud_credentials",
+        what: "cloud provider credentials",
+        patterns: &[
+            "~/.aws",
+            "~/.aws/**",
+            "~/.kube",
+            "~/.kube/**",
+            "~/.azure",
+            "~/.azure/**",
+            "~/.config/gcloud",
+            "~/.config/gcloud/**",
+            "~/.docker/config.json",
+        ],
+        except: &[],
+    },
+    BuiltIn {
+        id: "git_hosting",
+        what: "git and code-hosting credentials and configuration",
+        patterns: &[
+            "~/.config/gh",
+            "~/.config/gh/**",
+            "~/.config/glab-cli",
+            "~/.config/glab-cli/**",
+            "~/.git-credentials",
+            "~/.gitconfig",
+            "~/.config/git",
+            "~/.config/git/**",
+        ],
+        except: &[],
+    },
+    BuiltIn {
+        id: "net_credentials",
+        what: "stored passwords and registry tokens",
+        patterns: &[
+            "~/.netrc",
+            "**/.netrc",
+            "~/.npmrc",
+            "~/.pypirc",
+            "~/.cargo/credentials",
+            "~/.cargo/credentials.toml",
+            "~/.gem/credentials",
+            "~/.dockercfg",
+            "**/.htpasswd",
+        ],
+        except: &[],
+    },
+    BuiltIn {
+        id: "git_internals",
+        what: "git configuration and hooks, which run code on later git commands",
+        patterns: &[
+            "**/.git/config",
+            "**/.git/hooks",
+            "**/.git/hooks/**",
+            "**/.git/modules/**/config",
+            "**/.git/modules/**/hooks/**",
+        ],
+        except: &[],
+    },
+    BuiltIn {
+        id: "product_settings",
+        what: "Recodeing's own settings, secrets and records",
+        patterns: &[
+            "{config}/settings.json",
+            "{config}/pedals",
+            "{config}/pedals/**",
+            "{config}/rack",
+            "{config}/rack/**",
+            "{data}",
+            "{data}/**",
+            "**/.recode/settings.json",
+        ],
+        except: &[],
+    },
+    BuiltIn {
+        id: "shell_startup",
+        what: "shell startup files, which run on every new shell",
+        patterns: &[
+            "~/.bashrc",
+            "~/.bash_profile",
+            "~/.bash_login",
+            "~/.bash_logout",
+            "~/.profile",
+            "~/.zshrc",
+            "~/.zshenv",
+            "~/.zprofile",
+            "~/.zlogin",
+            "~/.zlogout",
+            "~/.kshrc",
+            "~/.cshrc",
+            "~/.tcshrc",
+            "~/.config/fish/config.fish",
+            "~/.config/fish/conf.d/**",
+            "/etc/profile",
+            "/etc/profile.d/**",
+            "/etc/bashrc",
+            "/etc/bash.bashrc",
+            "/etc/zshrc",
+            "/etc/zshenv",
+            "/etc/zprofile",
+        ],
+        except: &[],
+    },
+];
+
+/// The names of the built-in categories, in the order they are checked.
+pub fn category_ids() -> Vec<&'static str> {
+    BUILT_IN.iter().map(|category| category.id).collect()
+}
+
+struct Pattern {
+    source: String,
+    matcher: GlobMatcher,
+}
+
+struct Category {
+    id: &'static str,
+    what: &'static str,
+    patterns: Vec<Pattern>,
+    except: Vec<Pattern>,
+}
+
+/// The compiled list of guarded paths for one gate.
+pub struct GuardedSet {
+    categories: Vec<Category>,
+    /// Built-in categories switched off by name in settings.
+    disabled: Vec<&'static str>,
+    extra: Vec<Pattern>,
+    unguarded: Vec<Pattern>,
+}
+
+impl GuardedSet {
+    /// Compile the built-in list together with the person's additions and removals.
+    pub fn new(
+        settings: &GateSettings,
+        dirs: &GuardDirs,
+        case_insensitive: bool,
+    ) -> Result<GuardedSet, GateError> {
+        let mut categories = Vec::new();
+        for built_in in BUILT_IN {
+            let mut patterns = Vec::new();
+            for source in built_in.patterns {
+                for expanded in expand(source, dirs) {
+                    patterns.push(compile(source, &expanded, case_insensitive)?);
+                }
+            }
+            let mut except = Vec::new();
+            for source in built_in.except {
+                except.push(compile(source, source, case_insensitive)?);
+            }
+            categories.push(Category {
+                id: built_in.id,
+                what: built_in.what,
+                patterns,
+                except,
+            });
+        }
+
+        let mut extra = Vec::new();
+        for source in &settings.guarded_files {
+            for expanded in expand(source, dirs) {
+                extra.push(compile(source, &expanded, case_insensitive)?);
+            }
+        }
+
+        let mut disabled = Vec::new();
+        let mut unguarded = Vec::new();
+        for source in &settings.unguarded_files {
+            if let Some(built_in) = BUILT_IN.iter().find(|b| b.id == source.trim()) {
+                disabled.push(built_in.id);
+                continue;
+            }
+            for expanded in expand(source, dirs) {
+                unguarded.push(compile(source, &expanded, case_insensitive)?);
+            }
+        }
+
+        Ok(GuardedSet {
+            categories,
+            disabled,
+            extra,
+            unguarded,
+        })
+    }
+
+    /// The first reason `path` may not be written, if there is one. Both forms of the path are
+    /// checked, and an unguard entry only excuses the form it matches: a file under an unguarded
+    /// name that is really a link into `~/.ssh` stays guarded.
+    pub fn check(&self, path: &NormalPath) -> Option<GuardHit> {
+        let forms: [&Path; 2] = [&path.lexical, &path.resolved];
+        for (index, form) in forms.iter().enumerate() {
+            if index == 1 && path.resolved == path.lexical {
+                break;
+            }
+            if let Some((category, what, pattern)) = self.check_form(form) {
+                return Some(GuardHit {
+                    path: path.lexical.clone(),
+                    category,
+                    what,
+                    pattern,
+                });
+            }
+        }
+        None
+    }
+
+    /// Whether a single path, taken exactly as given, is guarded. No symlinks are followed.
+    pub fn is_guarded(&self, path: &Path) -> bool {
+        self.check_form(path).is_some()
+    }
+
+    fn check_form(&self, path: &Path) -> Option<(String, String, String)> {
+        for pattern in &self.extra {
+            if pattern.matcher.is_match(path) {
+                return Some((
+                    "settings".to_string(),
+                    "a file listed in `gate.guarded_files`".to_string(),
+                    pattern.source.clone(),
+                ));
+            }
+        }
+        if self
+            .unguarded
+            .iter()
+            .any(|pattern| pattern.matcher.is_match(path))
+        {
+            return None;
+        }
+        for category in &self.categories {
+            if self.disabled.contains(&category.id) {
+                continue;
+            }
+            if category
+                .except
+                .iter()
+                .any(|pattern| pattern.matcher.is_match(path))
+            {
+                continue;
+            }
+            if let Some(pattern) = category
+                .patterns
+                .iter()
+                .find(|pattern| pattern.matcher.is_match(path))
+            {
+                return Some((
+                    category.id.to_string(),
+                    category.what.to_string(),
+                    pattern.source.clone(),
+                ));
+            }
+        }
+        None
+    }
+
+    /// One line per category, for the posture report.
+    pub fn describe(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        for category in &self.categories {
+            let state = if self.disabled.contains(&category.id) {
+                "off (unguarded in settings)"
+            } else {
+                "on"
+            };
+            lines.push(format!("{}: {} [{state}]", category.id, category.what));
+        }
+        if !self.extra.is_empty() {
+            let mut sources: Vec<&str> = self.extra.iter().map(|p| p.source.as_str()).collect();
+            sources.dedup();
+            lines.push(format!("added in settings: {}", sources.join(", ")));
+        }
+        if !self.unguarded.is_empty() {
+            let mut sources: Vec<&str> = self.unguarded.iter().map(|p| p.source.as_str()).collect();
+            sources.dedup();
+            lines.push(format!("exempted in settings: {}", sources.join(", ")));
+        }
+        lines
+    }
+}
+
+/// Turn a pattern as written into absolute globs, one for each form of the directory it is
+/// anchored to.
+fn expand(source: &str, dirs: &GuardDirs) -> Vec<String> {
+    let source = source.trim();
+    let under = |bases: &[PathBuf], rest: &str| -> Vec<String> {
+        bases
+            .iter()
+            .map(|base| {
+                let base = globset::escape(&base.to_string_lossy());
+                let base = base.trim_end_matches('/');
+                if rest.is_empty() {
+                    base.to_string()
+                } else {
+                    format!("{base}/{rest}")
+                }
+            })
+            .collect()
+    };
+    /// The part of `source` after `prefix` and a slash, when `source` starts with that prefix as
+    /// a whole component.
+    fn after<'a>(source: &'a str, prefix: &str) -> Option<&'a str> {
+        let rest = source.strip_prefix(prefix)?;
+        if rest.is_empty() {
+            Some("")
+        } else {
+            rest.strip_prefix('/')
+        }
+    }
+    if let Some(rest) = after(source, "~") {
+        return under(&dirs.home, rest);
+    }
+    if let Some(rest) = after(source, "{config}") {
+        return under(&dirs.config, rest);
+    }
+    if let Some(rest) = after(source, "{data}") {
+        return under(&dirs.data, rest);
+    }
+    if source.starts_with('/') || source.starts_with("**/") {
+        return vec![source.to_string()];
+    }
+    if !source.contains('/') {
+        // A bare name or `*.ext`: that name in any directory.
+        return vec![format!("**/{source}")];
+    }
+    under(&dirs.roots, source.trim_start_matches("./"))
+}
+
+fn compile(source: &str, expanded: &str, case_insensitive: bool) -> Result<Pattern, GateError> {
+    let glob: Glob = GlobBuilder::new(expanded)
+        .literal_separator(true)
+        .case_insensitive(case_insensitive)
+        .build()
+        .map_err(|error| GateError::BadGlob {
+            pattern: source.to_string(),
+            reason: error.kind().to_string(),
+        })?;
+    Ok(Pattern {
+        source: source.to_string(),
+        matcher: glob.compile_matcher(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dirs() -> GuardDirs {
+        GuardDirs {
+            home: vec![PathBuf::from("/home/ada")],
+            roots: vec![PathBuf::from("/w/app")],
+            config: vec![PathBuf::from("/home/ada/.config/recode")],
+            data: vec![PathBuf::from("/home/ada/.local/share/recode")],
+        }
+    }
+
+    fn set(settings: &GateSettings) -> GuardedSet {
+        GuardedSet::new(settings, &dirs(), false).unwrap()
+    }
+
+    fn at(path: &str) -> NormalPath {
+        NormalPath {
+            lexical: PathBuf::from(path),
+            resolved: PathBuf::from(path),
+        }
+    }
+
+    #[test]
+    fn every_built_in_category_guards_its_files() {
+        let guarded = set(&GateSettings::default());
+        let cases: &[(&str, Option<&str>)] = &[
+            // env_files
+            ("/w/app/.env", Some("env_files")),
+            ("/w/app/.env.local", Some("env_files")),
+            ("/w/app/services/api/.env.production", Some("env_files")),
+            ("/w/app/.envrc", Some("env_files")),
+            ("/w/app/.env.example", None),
+            ("/w/app/.env.sample", None),
+            ("/w/app/.env.template", None),
+            ("/w/app/.env.dist", None),
+            ("/w/app/src/env.rs", None),
+            ("/w/app/.environment", None),
+            ("/w/app/dotenv/.envoy.yaml", None),
+            // private_keys
+            ("/w/app/certs/server.pem", Some("private_keys")),
+            ("/w/app/certs/server.key", Some("private_keys")),
+            ("/w/app/deploy/cert.crt", Some("private_keys")),
+            ("/w/app/android/release.keystore", Some("private_keys")),
+            ("/w/app/store.p12", Some("private_keys")),
+            ("/w/app/keys/id_ed25519", Some("private_keys")),
+            ("/w/app/keys/id_rsa", Some("private_keys")),
+            ("/w/app/keys/id_rsa.pub", None),
+            ("/w/app/src/key.rs", None),
+            ("/w/app/src/keys.json", None),
+            // ssh
+            ("/home/ada/.ssh/authorized_keys", Some("ssh")),
+            ("/home/ada/.ssh/config", Some("ssh")),
+            ("/home/ada/.ssh", Some("ssh")),
+            ("/srv/backup/.ssh/known_hosts", Some("ssh")),
+            // gnupg
+            ("/home/ada/.gnupg/trustdb.gpg", Some("gnupg")),
+            // cloud_credentials
+            ("/home/ada/.aws/credentials", Some("cloud_credentials")),
+            ("/home/ada/.aws/config", Some("cloud_credentials")),
+            ("/home/ada/.kube/config", Some("cloud_credentials")),
+            (
+                "/home/ada/.config/gcloud/credentials.db",
+                Some("cloud_credentials"),
+            ),
+            ("/home/ada/.docker/config.json", Some("cloud_credentials")),
+            ("/w/app/.aws/notes.md", None),
+            // git_hosting
+            ("/home/ada/.config/gh/hosts.yml", Some("git_hosting")),
+            ("/home/ada/.gitconfig", Some("git_hosting")),
+            ("/home/ada/.git-credentials", Some("git_hosting")),
+            // net_credentials
+            ("/home/ada/.netrc", Some("net_credentials")),
+            ("/home/ada/.npmrc", Some("net_credentials")),
+            ("/home/ada/.pypirc", Some("net_credentials")),
+            ("/home/ada/.cargo/credentials.toml", Some("net_credentials")),
+            ("/w/app/.netrc", Some("net_credentials")),
+            ("/w/app/.npmrc", None),
+            // git_internals
+            ("/w/app/.git/config", Some("git_internals")),
+            ("/w/app/.git/hooks/pre-commit", Some("git_internals")),
+            ("/w/app/.git/modules/lib/config", Some("git_internals")),
+            (
+                "/w/app/.git/modules/lib/hooks/post-checkout",
+                Some("git_internals"),
+            ),
+            ("/w/app/.git/HEAD", None),
+            ("/w/app/.gitignore", None),
+            ("/w/app/.github/workflows/ci.yml", None),
+            // product_settings
+            (
+                "/home/ada/.config/recode/settings.json",
+                Some("product_settings"),
+            ),
+            (
+                "/home/ada/.config/recode/pedals/audit/run",
+                Some("product_settings"),
+            ),
+            (
+                "/home/ada/.config/recode/rack/tool",
+                Some("product_settings"),
+            ),
+            (
+                "/home/ada/.local/share/recode/secrets.json",
+                Some("product_settings"),
+            ),
+            (
+                "/home/ada/.local/share/recode/takes/tk_1/tape.jsonl",
+                Some("product_settings"),
+            ),
+            ("/w/app/.recode/settings.json", Some("product_settings")),
+            ("/home/ada/.config/recode/riffs/x/SKILL.md", None),
+            ("/w/app/.recode/presets/review.md", None),
+            // shell_startup
+            ("/home/ada/.zshrc", Some("shell_startup")),
+            ("/home/ada/.bashrc", Some("shell_startup")),
+            ("/home/ada/.bash_profile", Some("shell_startup")),
+            ("/home/ada/.profile", Some("shell_startup")),
+            ("/home/ada/.config/fish/config.fish", Some("shell_startup")),
+            ("/etc/profile", Some("shell_startup")),
+            ("/etc/profile.d/x.sh", Some("shell_startup")),
+            ("/w/app/.zshrc", None),
+            // ordinary files
+            ("/w/app/src/main.rs", None),
+            ("/w/app/README.md", None),
+            ("/tmp/scratch.txt", None),
+        ];
+        for (path, want) in cases {
+            let got = guarded.check(&at(path));
+            assert_eq!(
+                got.as_ref().map(|hit| hit.category.as_str()),
+                *want,
+                "{path}"
+            );
+        }
+        // Every category in the module table is exercised above.
+        for id in category_ids() {
+            assert!(
+                cases.iter().any(|(_, want)| *want == Some(id)),
+                "no case for {id}"
+            );
+        }
+    }
+
+    #[test]
+    fn unguarding_by_glob_exempts_only_what_it_matches() {
+        let settings = GateSettings {
+            unguarded_files: vec![
+                "**/.env.local".into(),
+                "certs/*.pem".into(),
+                "~/.zshrc".into(),
+            ],
+            ..GateSettings::default()
+        };
+        let guarded = set(&settings);
+        assert!(guarded.check(&at("/w/app/.env.local")).is_none());
+        assert!(guarded.check(&at("/w/app/sub/.env.local")).is_none());
+        assert!(guarded.check(&at("/w/app/.env")).is_some());
+        assert!(guarded.check(&at("/w/app/certs/dev.pem")).is_none());
+        assert!(guarded.check(&at("/w/app/other/dev.pem")).is_some());
+        assert!(guarded.check(&at("/elsewhere/certs/dev.pem")).is_some());
+        assert!(guarded.check(&at("/home/ada/.zshrc")).is_none());
+        assert!(guarded.check(&at("/home/ada/.bashrc")).is_some());
+    }
+
+    #[test]
+    fn unguarding_a_built_in_pattern_or_a_category_by_name() {
+        let settings = GateSettings {
+            unguarded_files: vec!["**/.env".into(), "private_keys".into()],
+            ..GateSettings::default()
+        };
+        let guarded = set(&settings);
+        // The exact built-in pattern removes just that pattern's files.
+        assert!(guarded.check(&at("/w/app/.env")).is_none());
+        assert!(guarded.check(&at("/w/app/.env.production")).is_some());
+        // A category name switches the whole category off.
+        assert!(guarded.check(&at("/w/app/certs/server.pem")).is_none());
+        assert!(guarded.check(&at("/w/app/keys/id_rsa")).is_none());
+        // Other categories are untouched: this key file is still inside ~/.ssh.
+        assert_eq!(
+            guarded
+                .check(&at("/home/ada/.ssh/id_rsa"))
+                .unwrap()
+                .category,
+            "ssh"
+        );
+        assert!(
+            guarded
+                .describe()
+                .iter()
+                .any(|line| line.starts_with("private_keys") && line.contains("off"))
+        );
+    }
+
+    #[test]
+    fn added_globs_guard_and_cannot_be_unguarded() {
+        let settings = GateSettings {
+            guarded_files: vec![
+                "migrations/**".into(),
+                "*.lock".into(),
+                "~/notes/private.md".into(),
+                "/etc/hosts".into(),
+            ],
+            unguarded_files: vec!["*.lock".into()],
+            ..GateSettings::default()
+        };
+        let guarded = set(&settings);
+        let hit = guarded.check(&at("/w/app/migrations/001.sql")).unwrap();
+        assert_eq!(hit.category, "settings");
+        assert_eq!(hit.pattern, "migrations/**");
+        assert!(guarded.check(&at("/other/migrations/001.sql")).is_none());
+        assert!(guarded.check(&at("/w/app/Cargo.lock")).is_some());
+        assert!(guarded.check(&at("/anywhere/yarn.lock")).is_some());
+        assert!(guarded.check(&at("/home/ada/notes/private.md")).is_some());
+        assert!(guarded.check(&at("/etc/hosts")).is_some());
+        assert!(guarded.check(&at("/w/app/src/lib.rs")).is_none());
+    }
+
+    #[test]
+    fn both_forms_of_a_path_are_checked() {
+        let guarded = set(&GateSettings::default());
+        // A harmless-looking name that is a link into ~/.ssh.
+        let hit = guarded
+            .check(&NormalPath {
+                lexical: PathBuf::from("/w/app/notes.txt"),
+                resolved: PathBuf::from("/home/ada/.ssh/authorized_keys"),
+            })
+            .unwrap();
+        assert_eq!(hit.category, "ssh");
+        assert_eq!(hit.path, PathBuf::from("/w/app/notes.txt"));
+        // A startup file that is a link into a dotfiles checkout.
+        let hit = guarded
+            .check(&NormalPath {
+                lexical: PathBuf::from("/home/ada/.zshrc"),
+                resolved: PathBuf::from("/home/ada/dotfiles/zshrc"),
+            })
+            .unwrap();
+        assert_eq!(hit.category, "shell_startup");
+
+        // Unguarding the name does not unguard what it points at.
+        let settings = GateSettings {
+            unguarded_files: vec!["notes.txt".into()],
+            ..GateSettings::default()
+        };
+        let guarded = set(&settings);
+        assert!(
+            guarded
+                .check(&NormalPath {
+                    lexical: PathBuf::from("/w/app/notes.txt"),
+                    resolved: PathBuf::from("/home/ada/.ssh/authorized_keys"),
+                })
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn case_folding_follows_the_filesystem() {
+        let folded = GuardedSet::new(&GateSettings::default(), &dirs(), true).unwrap();
+        assert!(folded.check(&at("/w/app/.ENV")).is_some());
+        assert!(folded.check(&at("/HOME/ADA/.SSH/config")).is_some());
+        assert!(folded.check(&at("/w/app/.Env.Example")).is_none());
+        let exact = set(&GateSettings::default());
+        assert!(exact.check(&at("/w/app/.ENV")).is_none());
+    }
+
+    #[test]
+    fn a_home_with_glob_characters_is_matched_literally() {
+        let dirs = GuardDirs {
+            home: vec![PathBuf::from("/home/a[d]a*")],
+            ..GuardDirs::default()
+        };
+        let guarded = GuardedSet::new(&GateSettings::default(), &dirs, false).unwrap();
+        assert!(guarded.check(&at("/home/a[d]a*/.zshrc")).is_some());
+        assert!(guarded.check(&at("/home/ada/.zshrc")).is_none());
+    }
+
+    #[test]
+    fn bad_globs_are_reported_with_the_pattern_as_written() {
+        let settings = GateSettings {
+            guarded_files: vec!["src/[".into()],
+            ..GateSettings::default()
+        };
+        let error = GuardedSet::new(&settings, &dirs(), false).err().unwrap();
+        assert!(
+            matches!(&error, GateError::BadGlob { pattern, .. } if pattern == "src/["),
+            "{error}"
+        );
+    }
+}

@@ -1,0 +1,14 @@
+//! Integration tests for recode-store, built as one test binary.
+//!
+//! Every test opens its own database: in memory, or in a fresh temporary directory. Nothing
+//! touches the network or the real home directory.
+
+mod common;
+
+mod export;
+mod journal;
+mod messages;
+mod open;
+mod reel;
+mod review;
+mod takes;

@@ -1,0 +1,26 @@
+[package]
+name = "recode-llm"
+description = "Model providers for Recodeing: Anthropic, OpenAI, Gemini and compatible servers over raw HTTP, plus routing and a scripted mock."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+recode-core.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+async-trait.workspace = true
+reqwest.workspace = true
+bytes.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

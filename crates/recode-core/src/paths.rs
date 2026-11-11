@@ -1,0 +1,213 @@
+//! Where settings, data and cache live.
+//!
+//! | What | Default | Override |
+//! | --- | --- | --- |
+//! | Settings, riffs, pedals, presets | `~/.config/recode` | `XDG_CONFIG_HOME`, or `RECODE_HOME/config` |
+//! | Takes, tapes, the database, secrets | `~/.local/share/recode` | `XDG_DATA_HOME`, or `RECODE_HOME/data` |
+//! | Logs, scratch | `~/.cache/recode` | `XDG_CACHE_HOME`, or `RECODE_HOME/cache` |
+//!
+//! The same layout is used on macOS and Linux. `RECODE_HOME` moves all three under one directory,
+//! which is how tests stay out of the real home.
+
+use crate::error::CoreError;
+use crate::ids::TakeId;
+use crate::names::{PROJECT_DIR, SETTINGS_FILE, USER_DIR};
+use std::path::{Path, PathBuf};
+
+/// The per-user directories.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dirs {
+    pub home: PathBuf,
+    pub config: PathBuf,
+    pub data: PathBuf,
+    pub cache: PathBuf,
+}
+
+impl Dirs {
+    /// Resolve from the process environment.
+    pub fn from_env() -> Result<Dirs, CoreError> {
+        Dirs::resolve(|name| std::env::var(name).ok())
+    }
+
+    /// Resolve using `get` to read variables. Empty values count as unset.
+    pub fn resolve(get: impl Fn(&str) -> Option<String>) -> Result<Dirs, CoreError> {
+        let read = |name: &str| get(name).filter(|value| !value.trim().is_empty());
+        let home = read("HOME").map(PathBuf::from);
+
+        if let Some(root) = read("RECODE_HOME") {
+            let root = PathBuf::from(root);
+            return Ok(Dirs {
+                home: home.unwrap_or_else(|| root.clone()),
+                config: root.join("config"),
+                data: root.join("data"),
+                cache: root.join("cache"),
+            });
+        }
+
+        let home = home.ok_or(CoreError::NoHome)?;
+        let under = |var: &str, fallback: &str| match read(var) {
+            Some(dir) => PathBuf::from(dir).join(USER_DIR),
+            None => home.join(fallback).join(USER_DIR),
+        };
+        Ok(Dirs {
+            config: under("XDG_CONFIG_HOME", ".config"),
+            data: under("XDG_DATA_HOME", ".local/share"),
+            cache: under("XDG_CACHE_HOME", ".cache"),
+            home,
+        })
+    }
+
+    /// The user's settings file.
+    pub fn settings_file(&self) -> PathBuf {
+        self.config.join(SETTINGS_FILE)
+    }
+
+    /// The SQLite database that indexes takes.
+    pub fn db_file(&self) -> PathBuf {
+        self.data.join("recode.db")
+    }
+
+    /// Named secrets (the lockbox). Mode `0600`.
+    pub fn secrets_file(&self) -> PathBuf {
+        self.data.join("secrets.json")
+    }
+
+    /// Everything belonging to one take.
+    pub fn take_dir(&self, take: &TakeId) -> PathBuf {
+        self.data.join("takes").join(take.as_str())
+    }
+
+    /// The take's `korg-ledger@v1` journal.
+    pub fn tape_file(&self, take: &TakeId) -> PathBuf {
+        self.take_dir(take).join("tape.jsonl")
+    }
+
+    /// Large payloads referenced from the tape, stored by SHA-256.
+    pub fn blob_dir(&self, take: &TakeId) -> PathBuf {
+        self.take_dir(take).join("blobs")
+    }
+
+    pub fn log_file(&self) -> PathBuf {
+        self.cache.join("logs").join("recode.log")
+    }
+
+    /// Per-user riffs, presets, rack tools and pedals.
+    pub fn user_riffs(&self) -> PathBuf {
+        self.config.join("riffs")
+    }
+
+    pub fn user_presets(&self) -> PathBuf {
+        self.config.join("presets")
+    }
+
+    pub fn user_rack(&self) -> PathBuf {
+        self.config.join("rack")
+    }
+
+    pub fn user_pedals(&self) -> PathBuf {
+        self.config.join("pedals")
+    }
+
+    /// Records which project MCP servers the person has approved.
+    pub fn mcp_approvals_file(&self) -> PathBuf {
+        self.data.join("mcp-approvals.json")
+    }
+}
+
+/// `<root>/.recode`.
+pub fn project_dir(root: &Path) -> PathBuf {
+    root.join(PROJECT_DIR)
+}
+
+/// `<root>/.recode/settings.json`.
+pub fn project_settings_file(root: &Path) -> PathBuf {
+    project_dir(root).join(SETTINGS_FILE)
+}
+
+/// Walk up from `start` to the nearest directory holding `.git` or `.recode`. Falls back to
+/// `start` itself. `exists` is injected so the function stays pure.
+pub fn find_project_root(start: &Path, exists: impl Fn(&Path) -> bool) -> PathBuf {
+    let mut current = Some(start);
+    while let Some(dir) = current {
+        if exists(&dir.join(".git")) || exists(&dir.join(PROJECT_DIR)) {
+            return dir.to_path_buf();
+        }
+        current = dir.parent();
+    }
+    start.to_path_buf()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let map: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        move |name| map.get(name).cloned()
+    }
+
+    #[test]
+    fn defaults_hang_off_home() {
+        let dirs = Dirs::resolve(env(&[("HOME", "/home/ada")])).unwrap();
+        assert_eq!(dirs.config, PathBuf::from("/home/ada/.config/recode"));
+        assert_eq!(dirs.data, PathBuf::from("/home/ada/.local/share/recode"));
+        assert_eq!(dirs.cache, PathBuf::from("/home/ada/.cache/recode"));
+        assert_eq!(
+            dirs.settings_file(),
+            PathBuf::from("/home/ada/.config/recode/settings.json")
+        );
+    }
+
+    #[test]
+    fn xdg_variables_win_and_empty_ones_are_ignored() {
+        let dirs = Dirs::resolve(env(&[
+            ("HOME", "/h"),
+            ("XDG_CONFIG_HOME", "/cfg"),
+            ("XDG_DATA_HOME", "  "),
+        ]))
+        .unwrap();
+        assert_eq!(dirs.config, PathBuf::from("/cfg/recode"));
+        assert_eq!(dirs.data, PathBuf::from("/h/.local/share/recode"));
+    }
+
+    #[test]
+    fn recode_home_moves_everything() {
+        let dirs = Dirs::resolve(env(&[("RECODE_HOME", "/tmp/r")])).unwrap();
+        assert_eq!(dirs.config, PathBuf::from("/tmp/r/config"));
+        assert_eq!(dirs.data, PathBuf::from("/tmp/r/data"));
+        assert_eq!(dirs.cache, PathBuf::from("/tmp/r/cache"));
+    }
+
+    #[test]
+    fn no_home_is_an_error() {
+        assert_eq!(Dirs::resolve(env(&[])), Err(CoreError::NoHome));
+    }
+
+    #[test]
+    fn take_paths() {
+        let dirs = Dirs::resolve(env(&[("RECODE_HOME", "/r")])).unwrap();
+        let take = TakeId::from_parts(1, [0; 10]);
+        assert!(
+            dirs.tape_file(&take)
+                .ends_with(format!("takes/{take}/tape.jsonl"))
+        );
+        assert!(
+            dirs.blob_dir(&take)
+                .ends_with(format!("takes/{take}/blobs"))
+        );
+    }
+
+    #[test]
+    fn project_root_is_found_by_walking_up() {
+        let root = find_project_root(Path::new("/w/app/src/deep"), |p| {
+            p == Path::new("/w/app/.git")
+        });
+        assert_eq!(root, PathBuf::from("/w/app"));
+        let none = find_project_root(Path::new("/w/app/src"), |_| false);
+        assert_eq!(none, PathBuf::from("/w/app/src"));
+    }
+}

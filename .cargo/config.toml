@@ -1,0 +1,7 @@
+# One deployment target for rustc and for the C and C++ compilers that build.rs drives.
+# 13.3 is the lowest macOS where the C++20 library features the engine uses are available.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "13.3"
+
+[alias]
+xtask = "run -p xtask --"

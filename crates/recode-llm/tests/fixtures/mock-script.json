@@ -1,0 +1,37 @@
+{
+  "format": "recode-mock@v1",
+  "caps": {
+    "context_window": 200000,
+    "max_output_tokens": 8000,
+    "vision": false,
+    "tools": true,
+    "efforts": ["low", "medium", "high"],
+    "brisk": false
+  },
+  "rules": [
+    {
+      "user_contains": "ping",
+      "reply": { "text": "pong" }
+    },
+    {
+      "tool_result_contains": "permission denied",
+      "times": 1,
+      "reply": { "text": "The tool failed, so I stopped." }
+    }
+  ],
+  "steps": [
+    {
+      "reasoning": "The user wants a listing. One tool call will do.",
+      "text": "I'll list the directory.",
+      "tool_calls": [
+        { "id": "call_list", "name": "list_files", "input": { "path": "." } }
+      ],
+      "usage": { "input": 1200, "output": 45, "cache_read": 0 }
+    },
+    { "text": "You said: ", "echo": true },
+    { "text": "This reply was cut off by the output li", "stop": "max_tokens", "chunks": 5 },
+    { "stop": { "reason": "refusal", "category": "cyber" } },
+    { "error": { "code": "overloaded", "status": 529 } },
+    { "delay_ms": 20, "chunk_delay_ms": 1, "text": "Sorry, that took a moment." }
+  ]
+}

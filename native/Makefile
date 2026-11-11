@@ -1,0 +1,50 @@
+# Build and test the C native layer without cargo.
+#   make test            every module
+#   make test-proc       one module (proc, jail, tape)
+#   make test SAN=address,undefined
+
+CC ?= cc
+CFLAGS ?= -std=c11 -O2 -g -Wall -Wextra -Wno-deprecated-declarations
+CPPFLAGS += -D_GNU_SOURCE -D_DARWIN_C_SOURCE -Iinclude -Isrc -Itests
+LDLIBS +=
+ifeq ($(shell uname),Linux)
+LDLIBS += -lutil -lpthread
+endif
+ifdef SAN
+CFLAGS += -fsanitize=$(SAN) -fno-omit-frame-pointer
+endif
+
+BUILD := build
+COMMON := src/common.c
+PROC := $(wildcard src/proc*.c)
+JAIL := $(wildcard src/jail*.c)
+TAPE := $(wildcard src/tape*.c) $(wildcard src/sha256*.c)
+
+.PHONY: test test-proc test-jail test-tape clean
+test: test-proc test-jail test-tape
+
+test-proc: $(BUILD)/test_proc
+	./$(BUILD)/test_proc
+
+test-jail: $(BUILD)/test_jail
+	./$(BUILD)/test_jail
+
+test-tape: $(BUILD)/test_tape
+	./$(BUILD)/test_tape
+
+$(BUILD)/test_proc: tests/test_proc.c $(PROC) $(COMMON) include/recode_native.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_proc.c $(PROC) $(COMMON) $(LDLIBS)
+
+# The jail test binary is its own launcher. It runs jailed commands with plain fork/exec so it
+# does not depend on the proc module.
+$(BUILD)/test_jail: tests/test_jail.c $(JAIL) $(COMMON) include/recode_native.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_jail.c $(JAIL) $(COMMON) $(LDLIBS)
+
+$(BUILD)/test_tape: tests/test_tape.c $(TAPE) $(COMMON) include/recode_native.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_tape.c $(TAPE) $(COMMON) $(LDLIBS)
+
+clean:
+	rm -rf $(BUILD)

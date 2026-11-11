@@ -1,0 +1,571 @@
+//! The typed settings tree.
+//!
+//! Settings are JSON (comments allowed) in up to three files, later ones winning key by key:
+//! the user's `~/.config/recode/settings.json`, the project's `.recode/settings.json`, and flags.
+//! Loading and merging files is `recode-ext`'s job; this module only defines the shape, the
+//! defaults, and the merge rule, so every crate reads the same structure.
+//!
+//! Every field has a default. An empty file is a valid settings file.
+
+use crate::error::CoreError;
+use crate::event::Delivery;
+use crate::gain::{Effort, Gain};
+use crate::model::ModelRef;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+/// All settings.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub gain: GainSettings,
+    pub routing: RoutingSettings,
+    pub gate: GateSettings,
+    pub booth: BoothSettings,
+    pub bounce: BounceSettings,
+    pub tools: ToolSettings,
+    pub mcp: McpSettings,
+    pub web: WebSettings,
+    pub tape: TapeSettings,
+    pub ui: UiSettings,
+    pub limits: Limits,
+    /// Named agent definitions. Key is the player's name.
+    pub players: BTreeMap<String, Player>,
+    /// Extra directories searched for riffs, after the built-in locations.
+    pub riff_dirs: Vec<String>,
+    /// Extra directories searched for rack tools.
+    pub rack_dirs: Vec<String>,
+    /// Pedals to load. Key is the pedal's name.
+    pub pedals: BTreeMap<String, PedalConfig>,
+}
+
+impl Settings {
+    /// Build settings from already-merged JSON. Unknown keys are ignored here; the loader reports
+    /// them separately so a typo is visible without being fatal.
+    pub fn from_value(value: Value) -> Result<Settings, CoreError> {
+        serde_json::from_value(value).map_err(|e| CoreError::InvalidSettings(e.to_string()))
+    }
+}
+
+/// Merge `overlay` into `base`. Objects merge key by key; anything else (including arrays) is
+/// replaced whole. A `null` in the overlay removes the key.
+pub fn merge_json(base: &mut Value, overlay: Value) {
+    match (base, overlay) {
+        (Value::Object(base_map), Value::Object(overlay_map)) => {
+            for (key, value) in overlay_map {
+                if value.is_null() {
+                    base_map.remove(&key);
+                } else if let Some(existing) = base_map.get_mut(&key) {
+                    merge_json(existing, value);
+                } else {
+                    base_map.insert(key, value);
+                }
+            }
+        }
+        (base, overlay) => *base = overlay,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Gain and routing
+// ---------------------------------------------------------------------------------------------
+
+/// Which model each gain position uses.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GainSettings {
+    /// Gain for new takes.
+    pub default: Gain,
+    /// Overrides per gain name (`clean`, `warm`, `hot`, `overdrive`). Positions not listed use the
+    /// built-in table for whichever connections have credentials.
+    pub modes: BTreeMap<String, Route>,
+}
+
+/// A model plus how hard it should think.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Route {
+    pub model: ModelRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u32>,
+}
+
+/// Where models live and which one each channel uses.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoutingSettings {
+    /// Named provider connections. Built-in names (`anthropic`, `openai`, `google`, `openrouter`,
+    /// `local`) exist without being listed and can be overridden here.
+    pub connections: BTreeMap<String, Connection>,
+    /// Overrides per channel name (`bounce`, `ear`, `needle`, `scope`, `sleeve`, `aside`).
+    pub channels: BTreeMap<String, Route>,
+}
+
+/// The wire format a connection speaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ConnectionKind {
+    /// Anthropic Messages API.
+    Anthropic,
+    /// OpenAI Responses API.
+    OpenaiResponses,
+    /// OpenAI Chat Completions, and every server that imitates it (OpenRouter, Ollama, llama.cpp).
+    OpenaiChat,
+    /// Google Gemini `generateContent`.
+    Gemini,
+    /// A scripted provider for tests. Reads replies from a file.
+    Mock,
+}
+
+/// One provider connection. Secrets are never stored here, only the name of the environment
+/// variable that holds them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Connection {
+    pub kind: ConnectionKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    /// Name of the environment variable holding the API key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_env: Option<String>,
+    /// Extra HTTP headers. Values may reference environment variables as `${NAME}`.
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    /// For `mock`: path of the script file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<String>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Gate (permissions)
+// ---------------------------------------------------------------------------------------------
+
+/// How much the agent may do without asking.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GateMode {
+    /// Ask before every tool that changes something.
+    Ask,
+    /// Work freely inside the project roots; ask before writing outside them and before
+    /// destructive or outward-facing commands.
+    Workspace,
+    /// Just act. A thin floor still applies: guarded files and hard-blocked commands.
+    #[default]
+    Free,
+    /// No checks at all. For containers and throwaway machines.
+    Bypass,
+}
+
+/// What a rule does when it matches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleAction {
+    Allow,
+    Ask,
+    Reject,
+    /// Run the program named in `to` and let its exit status decide (0 allow, 1 ask, 2+ reject).
+    Delegate,
+}
+
+/// One gate rule. Rules are checked in order; the first match decides.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GateRule {
+    /// Glob over the tool name, for example `execute_command` or `mcp__*`.
+    pub tool: String,
+    /// Input fields that must match. Key is a field name; value is a glob, or `/regex/`, or a list
+    /// of either (any may match).
+    #[serde(default)]
+    pub matches: BTreeMap<String, Value>,
+    pub action: RuleAction,
+    /// Limit the rule to the main agent (`main`) or to overdubs (`overdub`). Absent means both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
+    /// For `delegate`: the program to run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// For `reject`: what the model is told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// A program run at a point in the turn. JSON on stdin; exit status 2 (or `{"decision":"block"}`
+/// on stdout) blocks; `{"additionalContext": "..."}` adds text for the model.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Hook {
+    /// `UserPromptSubmit`, `PreToolUse`, `PostToolUse` or `Stop`.
+    pub event: String,
+    /// Regex over the tool name. Absent means every tool.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matcher: Option<String>,
+    pub command: String,
+    #[serde(default = "default_hook_timeout_ms")]
+    pub timeout_ms: u64,
+}
+
+fn default_hook_timeout_ms() -> u64 {
+    30_000
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GateSettings {
+    pub mode: GateMode,
+    pub rules: Vec<GateRule>,
+    /// Globs of files the agent may never write, on top of the built-in list.
+    pub guarded_files: Vec<String>,
+    /// Globs removed from the built-in guarded list.
+    pub unguarded_files: Vec<String>,
+    pub hooks: Vec<Hook>,
+}
+
+impl Default for GateSettings {
+    fn default() -> Self {
+        Self {
+            mode: GateMode::Free,
+            rules: Vec::new(),
+            guarded_files: Vec::new(),
+            unguarded_files: Vec::new(),
+            hooks: Vec::new(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Booth (sandbox)
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BoothMode {
+    /// Commands run with your full user permissions.
+    #[default]
+    Off,
+    /// Confine commands when the operating system can; say so and run unconfined when it cannot.
+    Auto,
+    /// Confine commands or refuse to run them.
+    Required,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BoothNetwork {
+    /// No network at all.
+    #[default]
+    Deny,
+    /// Only this machine.
+    Loopback,
+    Allow,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BoothSettings {
+    pub mode: BoothMode,
+    pub network: BoothNetwork,
+    /// Extra directories commands may write to, besides the project roots and the temp directory.
+    pub writable: Vec<String>,
+    /// Names of environment variables passed through to commands, on top of the built-in allowlist.
+    pub env_allow: Vec<String>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bounce, tools, MCP, web, tape, UI, limits
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BounceSettings {
+    pub enabled: bool,
+    /// Bounce when the last request used at least this share of the context window.
+    pub threshold_percent: u8,
+}
+
+impl Default for BounceSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            threshold_percent: 90,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolSettings {
+    /// Globs of tool names to hide from the model. `builtin:<name>` targets a built-in only.
+    pub disable: Vec<String>,
+    /// If non-empty, only tools matching one of these globs are offered.
+    pub enable: Vec<String>,
+    /// Foreground time a command gets before it is moved to the background.
+    pub command_yield_ms: u64,
+    /// Bytes of command output kept from the start and from the end.
+    pub output_head_bytes: u64,
+    pub output_tail_bytes: u64,
+    /// Largest file `read_file` returns in one call.
+    pub read_max_bytes: u64,
+}
+
+impl Default for ToolSettings {
+    fn default() -> Self {
+        Self {
+            disable: Vec::new(),
+            enable: Vec::new(),
+            command_yield_ms: 120_000,
+            output_head_bytes: 16 * 1024,
+            output_tail_bytes: 48 * 1024,
+            read_max_bytes: 256 * 1024,
+        }
+    }
+}
+
+/// One MCP server. Either `command` (a local process speaking stdio) or `url` (streamable HTTP).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct McpServer {
+    pub command: Option<String>,
+    pub args: Vec<String>,
+    /// Values may reference environment variables as `${NAME}` or `${NAME:-default}`.
+    pub env: BTreeMap<String, String>,
+    pub url: Option<String>,
+    pub headers: BTreeMap<String, String>,
+    /// Globs of tool names to expose. Empty means all.
+    pub include_tools: Vec<String>,
+    pub disabled: bool,
+    /// Offer this server's tools through `find_tools` instead of sending them all up front.
+    pub deferred: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct McpSettings {
+    pub servers: BTreeMap<String, McpServer>,
+    /// Seconds to wait for a server to list its tools.
+    pub startup_timeout_secs: Option<u64>,
+}
+
+/// Which service answers `search_web`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebSearchBackend {
+    /// Use the model provider's own search tool when the take's model has one; otherwise the
+    /// tool reports that no search backend is configured.
+    #[default]
+    Provider,
+    Brave,
+    Tavily,
+    Exa,
+    Searxng,
+    /// `search_web` is not offered.
+    None,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WebSettings {
+    pub search: WebSearchBackend,
+    /// Environment variable holding the search backend's key.
+    pub search_key_env: Option<String>,
+    /// Base URL, for `searxng`.
+    pub search_url: Option<String>,
+    /// Let `fetch_page` reach private and loopback addresses.
+    pub allow_private_addresses: bool,
+    /// Largest response body `fetch_page` downloads.
+    pub fetch_max_bytes: u64,
+}
+
+impl Default for WebSettings {
+    fn default() -> Self {
+        Self {
+            search: WebSearchBackend::Provider,
+            search_key_env: None,
+            search_url: None,
+            allow_private_addresses: false,
+            fetch_max_bytes: 5 * 1024 * 1024,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TapeSettings {
+    /// Record every take to a `korg-ledger@v1` journal.
+    pub enabled: bool,
+    /// Replace secrets before anything is hashed or written (`korg-redact@v1`).
+    pub redact: bool,
+    /// Environment variable holding an HMAC key. With a key the chain is tamper-proof, not just
+    /// tamper-evident.
+    pub hmac_key_env: Option<String>,
+}
+
+impl Default for TapeSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            redact: true,
+            hmac_key_env: None,
+        }
+    }
+}
+
+/// One key binding. `keys` is a chord sequence such as `ctrl+o` or `<leader> t n`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyBinding {
+    pub keys: String,
+    /// A board command id, for example `take.new`. Empty unbinds the keys.
+    pub command: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiSettings {
+    /// What `Enter` does while the agent is working.
+    pub delivery: Delivery,
+    pub show_thinking: bool,
+    pub notifications: bool,
+    pub sound: bool,
+    /// The leader key for chords.
+    pub leader: String,
+    pub keymap: Vec<KeyBinding>,
+}
+
+impl Default for UiSettings {
+    fn default() -> Self {
+        Self {
+            delivery: Delivery::PunchIn,
+            show_thinking: true,
+            notifications: true,
+            sound: false,
+            leader: "ctrl+x".to_string(),
+            keymap: Vec::new(),
+        }
+    }
+}
+
+/// Hard limits. The loop stops with a clear message when one is reached.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Limits {
+    /// Model requests in one turn.
+    pub max_steps: u32,
+    /// Tool calls run at the same time.
+    pub max_parallel_tools: u32,
+    /// How deep overdubs may nest. `1` means the main agent may start overdubs and they may not.
+    pub max_overdub_depth: u8,
+    /// Milliseconds without a byte from the provider before a request is abandoned.
+    pub idle_timeout_ms: u64,
+    /// Stop a turn after this many identical failing tool calls in a row.
+    pub max_identical_failures: u32,
+    /// Spend ceiling for one take, in micro-dollars. `None` means no ceiling.
+    pub max_cost_micro_usd: Option<u64>,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_steps: 200,
+            max_parallel_tools: 8,
+            max_overdub_depth: 1,
+            idle_timeout_ms: 300_000,
+            max_identical_failures: 3,
+            max_cost_micro_usd: None,
+        }
+    }
+}
+
+/// A named agent definition.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Player {
+    /// One line shown in listings and to the model.
+    pub description: String,
+    /// `None` means the take's own model.
+    pub model: Option<ModelRef>,
+    pub effort: Option<Effort>,
+    /// Added to the base system prompt, or replacing it when `replace_prompt` is set.
+    pub instructions: String,
+    pub replace_prompt: bool,
+    /// Globs of tool names this player may use. `None` means every tool.
+    pub tools: Option<Vec<String>>,
+}
+
+/// How to start one pedal.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PedalConfig {
+    /// Program and arguments. The pedal speaks `recode-pedal@v1` on stdin and stdout.
+    pub command: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub disabled: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn empty_settings_are_valid_and_carry_defaults() {
+        let settings = Settings::from_value(json!({})).unwrap();
+        assert_eq!(settings, Settings::default());
+        assert_eq!(settings.gain.default, Gain::Warm);
+        assert_eq!(settings.gate.mode, GateMode::Free);
+        assert_eq!(settings.booth.mode, BoothMode::Off);
+        assert_eq!(settings.bounce.threshold_percent, 90);
+        assert!(settings.tape.enabled && settings.tape.redact);
+        assert_eq!(settings.limits.max_overdub_depth, 1);
+    }
+
+    #[test]
+    fn merge_is_deep_for_objects_and_whole_for_arrays() {
+        let mut base =
+            json!({"gate": {"mode": "ask", "guarded_files": ["a", "b"]}, "ui": {"sound": true}});
+        merge_json(
+            &mut base,
+            json!({"gate": {"guarded_files": ["c"]}, "ui": null, "bounce": {"enabled": false}}),
+        );
+        assert_eq!(
+            base,
+            json!({"gate": {"mode": "ask", "guarded_files": ["c"]}, "bounce": {"enabled": false}})
+        );
+    }
+
+    #[test]
+    fn routes_and_connections_parse() {
+        let settings = Settings::from_value(json!({
+            "gain": {"default": "hot", "modes": {"hot": {"model": "anthropic/claude-opus-5-5", "effort": "xhigh"}}},
+            "routing": {"connections": {"local": {"kind": "openai-chat", "base_url": "http://localhost:11434/v1"}}},
+            "mcp": {"servers": {"files": {"command": "mcp-files", "args": ["--root", "."]}}}
+        }))
+        .unwrap();
+        assert_eq!(settings.gain.default, Gain::Hot);
+        let hot = &settings.gain.modes["hot"];
+        assert_eq!(hot.model.connection, "anthropic");
+        assert_eq!(hot.effort, Some(Effort::Xhigh));
+        assert_eq!(
+            settings.routing.connections["local"].kind,
+            ConnectionKind::OpenaiChat
+        );
+        assert_eq!(settings.mcp.servers["files"].args, vec!["--root", "."]);
+    }
+
+    #[test]
+    fn bad_values_are_reported() {
+        let error = Settings::from_value(json!({"gate": {"mode": "yolo"}})).unwrap_err();
+        assert!(matches!(error, CoreError::InvalidSettings(_)));
+    }
+
+    #[test]
+    fn gate_rules_parse() {
+        let settings = Settings::from_value(json!({
+            "gate": {"rules": [
+                {"tool": "execute_command", "matches": {"command": "git push*"}, "action": "ask"},
+                {"tool": "mcp__*", "action": "allow", "context": "main"}
+            ]}
+        }))
+        .unwrap();
+        assert_eq!(settings.gate.rules.len(), 2);
+        assert_eq!(settings.gate.rules[0].action, RuleAction::Ask);
+        assert_eq!(settings.gate.rules[1].context.as_deref(), Some("main"));
+    }
+}

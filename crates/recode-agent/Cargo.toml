@@ -1,0 +1,21 @@
+[package]
+name = "recode-agent"
+description = "The agent loop: turns, tool dispatch, punch-in and line-up, bounce, overdubs, players."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+recode-core.workspace = true
+recode-llm.workspace = true
+recode-tape.workspace = true
+recode-store.workspace = true
+recode-gate.workspace = true
+recode-ext.workspace = true
+recode-mcp.workspace = true
+recode-tools.workspace = true

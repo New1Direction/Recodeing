@@ -1,0 +1,18 @@
+[package]
+name = "recode"
+description = "Recodeing: a coding agent for your terminal."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "recode"
+path = "src/main.rs"
+
+[dependencies]
+recode-core.workspace = true

@@ -1,0 +1,278 @@
+/*
+ * recode_native.h - the C native layer of Recodeing.
+ *
+ * C11, POSIX. Builds on macOS and Linux with no dependencies beyond libc.
+ * Three modules:
+ *
+ *   proc   run a child process: pipes or a pty, a process group of its own, wall-clock timeout,
+ *          TERM-then-KILL of the whole group, output caps that keep the head and the tail.
+ *   jail   the booth: confine a command's writes and network using what the OS provides
+ *          (Seatbelt on macOS, Landlock + seccomp on Linux). Applied in a single-threaded
+ *          launcher process, never between fork and exec of a threaded parent.
+ *   tape   korg-ledger@v1: canonical JSON, SHA-256, HMAC-SHA256, chain and DAG verification.
+ *          A from-scratch implementation that must reproduce the frozen conformance vectors.
+ *
+ * ABI rules
+ *   - Every function returns rcn_status unless documented otherwise. 0 is success, negative is failure.
+ *   - Handles are opaque. Structs passed in start with struct_size so fields can be added later;
+ *     set it to sizeof(the struct). Fields beyond the caller's struct_size are treated as zero.
+ *   - Strings are NUL-terminated UTF-8 unless a length is given. Paths are bytes.
+ *   - Buffers returned in rcn_buf are owned by the caller and released with rcn_buf_free.
+ *   - No function calls exit(), abort() or longjmp, and none prints, except rcn_jail_main.
+ *   - No global state except a thread-local last-errno.
+ *   - Thread safety is stated per function. Anything not stated is "one thread at a time per handle".
+ */
+#ifndef RECODE_NATIVE_H
+#define RECODE_NATIVE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define RCN_ABI_VERSION 1u
+
+typedef int32_t rcn_status;
+#define RCN_OK 0
+#define RCN_E_INVAL (-1)       /* a NULL or malformed argument */
+#define RCN_E_NOMEM (-2)
+#define RCN_E_SYS (-3)         /* a system call failed; see rcn_last_errno() */
+#define RCN_E_UNSUPPORTED (-4) /* this OS or kernel cannot do it */
+#define RCN_E_TIMEOUT (-5)
+#define RCN_E_CLOSED (-6)      /* the stream or process is gone */
+#define RCN_E_PARSE (-7)       /* input is not valid JSON */
+#define RCN_E_RANGE (-8)       /* a number is outside the ledger's integer domain */
+#define RCN_E_STATE (-9)       /* called at the wrong time (for example, exit info before exit) */
+
+/* Returns RCN_ABI_VERSION of the compiled library. */
+uint32_t rcn_abi_version(void);
+
+/* errno captured by the most recent failing call on this thread. 0 if none. */
+int32_t rcn_last_errno(void);
+
+/* A short static English description of a status code. Never NULL. */
+const char *rcn_status_str(rcn_status status);
+
+/* A growable byte buffer handed to the caller. ptr is NUL-terminated at ptr[len] for convenience;
+ * len does not count that terminator. A zeroed rcn_buf is a valid empty buffer. */
+typedef struct rcn_buf {
+  uint8_t *ptr;
+  size_t len;
+  size_t cap;
+} rcn_buf;
+
+/* Release a buffer and zero the struct. Safe on a zeroed struct. */
+void rcn_buf_free(rcn_buf *buf);
+
+/* ============================================================================================
+ * proc
+ * ========================================================================================== */
+
+typedef struct rcn_proc rcn_proc;
+
+#define RCN_STDIN_NULL 0 /* child reads /dev/null */
+#define RCN_STDIN_PIPE 1 /* parent may write with rcn_proc_write */
+
+typedef struct rcn_spawn_opts {
+  uint32_t struct_size;
+  const char *const *argv; /* NULL-terminated. argv[0] is looked up on PATH (from envp). Required. */
+  const char *const *envp; /* NULL-terminated "KEY=VALUE". Required: the caller decides the environment. */
+  const char *cwd;         /* NULL = inherit. Must exist. */
+  int32_t stdin_mode;      /* RCN_STDIN_* */
+  int32_t use_pty;         /* 1 = run on a pseudo-terminal (stdout and stderr are one stream) */
+  uint16_t pty_rows;       /* 0 = 24 */
+  uint16_t pty_cols;       /* 0 = 80 */
+  int32_t merge_stderr;    /* pipes only: 1 = stderr is delivered in the stdout stream, in order */
+  uint64_t timeout_ms;     /* wall clock, monotonic; 0 = none */
+  uint64_t kill_grace_ms;  /* TERM to KILL delay; 0 = 2000 */
+  uint64_t cap_head;       /* bytes retained from the start of each stream; 0 = 16384 */
+  uint64_t cap_tail;       /* bytes retained from the end of each stream; 0 = 49152 */
+} rcn_spawn_opts;
+
+/* Start a child. The child is the leader of a new session and process group, has no controlling
+ * terminal unless use_pty is set, has default signal dispositions and an empty signal mask, and
+ * inherits no file descriptors other than 0, 1 and 2.
+ * On failure *out is NULL. A program that cannot be found or executed is reported either as
+ * RCN_E_SYS here (errno ENOENT/EACCES) or, on systems that only learn it after fork, as a normal
+ * exit with spawn_errno set in rcn_exit_info. Thread-safe. */
+rcn_status rcn_proc_spawn(const rcn_spawn_opts *opts, rcn_proc **out);
+
+/* Process id of the child. Also its process group id. */
+int64_t rcn_proc_pid(const rcn_proc *proc);
+
+#define RCN_EV_NONE 0   /* nothing happened within max_wait_ms */
+#define RCN_EV_STDOUT 1 /* len bytes of stdout (or pty output) were copied into buf */
+#define RCN_EV_STDERR 2 /* len bytes of stderr were copied into buf */
+#define RCN_EV_EXIT 3   /* the child was reaped and its output is drained; no more events follow */
+
+typedef struct rcn_pump_event {
+  int32_t kind; /* RCN_EV_* */
+  size_t len;
+} rcn_pump_event;
+
+/* Wait up to max_wait_ms (negative = forever, 0 = poll) for the next event and report it.
+ * Output is copied into buf (at most cap bytes per call) and is also retained internally in the
+ * head/tail buffers. The pump enforces the timeout and the TERM-to-KILL escalation, so it must be
+ * called repeatedly until RCN_EV_EXIT. If grandchildren keep the pipes open after the child
+ * itself has exited, the pump stops waiting for them after a short drain window (250 ms).
+ * One thread at a time per handle; the functions below marked "any thread" may run concurrently. */
+rcn_status rcn_proc_pump(rcn_proc *proc, int32_t max_wait_ms, uint8_t *buf, size_t cap, rcn_pump_event *event);
+
+/* Write to the child's stdin (RCN_STDIN_PIPE or pty). *written may be short. RCN_E_CLOSED once the
+ * child has closed its end; never raises SIGPIPE in the caller. Any thread. */
+rcn_status rcn_proc_write(rcn_proc *proc, const uint8_t *data, size_t len, size_t *written);
+
+/* Close the child's stdin so it sees end of file. Any thread. Idempotent. */
+rcn_status rcn_proc_close_stdin(rcn_proc *proc);
+
+/* Resize the pty. RCN_E_STATE when the child is not on a pty. Any thread. */
+rcn_status rcn_proc_resize(rcn_proc *proc, uint16_t rows, uint16_t cols);
+
+/* Send a signal to the whole process group. RCN_E_CLOSED when the group is already gone. Any thread. */
+rcn_status rcn_proc_signal(rcn_proc *proc, int32_t signo);
+
+/* Ask for the child to be stopped: TERM to the group now, KILL after kill_grace_ms if anything is
+ * still alive. Returns at once; keep pumping until RCN_EV_EXIT. Marks the exit as cancelled.
+ * Any thread. Idempotent. */
+rcn_status rcn_proc_terminate(rcn_proc *proc);
+
+typedef struct rcn_exit_info {
+  int32_t exited;      /* 1 = ended by calling exit; exit_code is valid */
+  int32_t exit_code;
+  int32_t signaled;    /* 1 = killed by a signal; term_signal is valid */
+  int32_t term_signal;
+  int32_t timed_out;   /* 1 = the timeout fired */
+  int32_t cancelled;   /* 1 = rcn_proc_terminate was called */
+  int32_t spawn_errno; /* non-zero = the program could not be executed */
+  int32_t reserved;
+  uint64_t wall_ms;
+  uint64_t stdout_bytes; /* total produced, including bytes not retained */
+  uint64_t stderr_bytes;
+  uint64_t stdout_dropped; /* bytes produced but not retained (the middle that was cut) */
+  uint64_t stderr_dropped;
+} rcn_exit_info;
+
+/* Valid after RCN_EV_EXIT; RCN_E_STATE before. */
+rcn_status rcn_proc_exit_info(const rcn_proc *proc, rcn_exit_info *out);
+
+/* The retained output of one stream (RCN_EV_STDOUT or RCN_EV_STDERR): the head, then if anything
+ * was dropped the line "\n[... N bytes truncated ...]\n", then the tail. Cut points fall on UTF-8
+ * character boundaries. May be called at any time; the buffer is a snapshot. */
+rcn_status rcn_proc_retained(const rcn_proc *proc, int32_t stream, rcn_buf *out);
+
+/* Kill the group if anything is still alive (KILL, no grace), reap, close everything, free.
+ * NULL is allowed. */
+void rcn_proc_free(rcn_proc *proc);
+
+/* ============================================================================================
+ * jail (the booth)
+ * ========================================================================================== */
+
+#define RCN_JAIL_READ_ONLY 1       /* the command may write nowhere except /dev/null and its temp dir */
+#define RCN_JAIL_WORKSPACE_WRITE 2 /* the command may write under writable_roots and its temp dir */
+
+#define RCN_NET_DENY 0
+#define RCN_NET_LOOPBACK 1
+#define RCN_NET_ALLOW 2
+
+typedef struct rcn_jail_opts {
+  uint32_t struct_size;
+  int32_t mode;                       /* RCN_JAIL_* */
+  int32_t network;                    /* RCN_NET_* */
+  const char *const *writable_roots;  /* NULL-terminated absolute paths; may be NULL */
+  const char *const *protected_paths; /* NULL-terminated absolute paths inside a writable root that
+                                         stay read-only (for example <root>/.git/hooks); may be NULL */
+} rcn_jail_opts;
+
+typedef struct rcn_jail_caps {
+  int32_t fs_confine;    /* 1 = writes can be confined */
+  int32_t net_deny;      /* 1 = network can be turned off */
+  int32_t net_loopback;  /* 1 = network can be limited to this machine */
+  int32_t reserved;
+  char mechanism[64];    /* "seatbelt", "landlock+seccomp", "seccomp", "none", ... */
+  char detail[192];      /* one line for `recode doctor`, for example "Landlock ABI 5, seccomp yes" */
+} rcn_jail_caps;
+
+/* Report what this machine can enforce. Probes the kernel; cheap; thread-safe. */
+rcn_status rcn_jail_probe(rcn_jail_caps *out);
+
+/* Build the argv that runs `argv` inside a jail, using `self_exe` (the path of the recode binary)
+ * as launcher:   self_exe  __jail  <encoded options>  --  argv...
+ * The option encoding is private to this library. Paths are made absolute and resolved through
+ * symlinks first. RCN_E_UNSUPPORTED when the request cannot be enforced here (for example
+ * RCN_NET_LOOPBACK on a kernel that cannot do it); the caller decides whether to refuse or to run
+ * unconfined. The result is released with rcn_argv_free. Thread-safe. */
+rcn_status rcn_jail_wrap(const char *self_exe, const rcn_jail_opts *opts, const char *const *argv,
+                         char ***out_argv);
+
+/* Release an argv returned by rcn_jail_wrap. NULL is allowed. */
+void rcn_argv_free(char **argv);
+
+/* The launcher. The host binary must call this as the first thing in main(), before it starts any
+ * thread, when argv[1] is "__jail". It parses the encoded options, applies the jail to itself and
+ * execs the command. It returns only on failure, after printing one line to stderr, and the caller
+ * must exit with the returned code: 126 = the jail could not be applied, 127 = the command could
+ * not be executed. It never runs the command unconfined. */
+int rcn_jail_main(int argc, char **argv);
+
+/* ============================================================================================
+ * tape (korg-ledger@v1)
+ * ========================================================================================== */
+
+/* SHA-256 of data. out receives 32 bytes. */
+void rcn_sha256(const uint8_t *data, size_t len, uint8_t out[32]);
+
+/* HMAC-SHA256 (RFC 2104). out receives 32 bytes. */
+void rcn_hmac_sha256(const uint8_t *key, size_t key_len, const uint8_t *data, size_t len, uint8_t out[32]);
+
+/* Lowercase hex of n bytes. out receives 2n characters and a NUL. */
+void rcn_hex(const uint8_t *bytes, size_t n, char *out);
+
+/* Canonicalize one JSON value (korg-ledger@v1 section 2): object keys sorted ascending by Unicode
+ * code point, separators "," and ":", no other whitespace, every non-ASCII character written as
+ * \uXXXX with lowercase hex (surrogate pairs above U+FFFF), short escapes only for \" \\ \n \r \t
+ * \b \f, other control characters as \u00XX. Numbers must be integers within +-(2^53 - 1); a
+ * float with a zero fraction (2.0) is written as the integer; anything else is RCN_E_RANGE.
+ * Duplicate keys, invalid UTF-8, lone surrogates and trailing garbage are RCN_E_PARSE.
+ * out receives the canonical bytes (pure ASCII). */
+rcn_status rcn_tape_canonicalize(const char *json, size_t len, rcn_buf *out);
+
+/* The entry hash of one event object (section 3): canonicalize the event without its
+ * "entry_hash" and "event_sig" members ("prev_hash" stays in), then SHA-256, or HMAC-SHA256 when
+ * key is not NULL. out_hex receives 64 lowercase hex characters and a NUL. */
+rcn_status rcn_tape_entry_hash(const char *event_json, size_t len, const uint8_t *key, size_t key_len,
+                               char out_hex[65]);
+
+/* Verify a journal: one JSON object per line (blank lines ignored). errors receives zero or more
+ * lines, each exactly one of the spec's strings:
+ *   "seq {sid}: missing entry_hash (event is not chained)"
+ *   "seq {sid}: prev_hash breaks the chain (an event was inserted, deleted, or reordered)"
+ *   "seq {sid}: entry_hash mismatch (content was tampered)"
+ *   "seq {sid}: integer out of safe range (|n| > 2^53-1): {n}"
+ * where {sid} is the event's seq_id, or "?" when it has none. The first event's prev_hash must be
+ * 64 zeros. tip_hex (may be NULL) receives the last event's entry_hash, or 64 zeros for an empty
+ * journal. event_count (may be NULL) receives the number of events read.
+ * Returns RCN_OK whenever the journal could be read, even if errors is non-empty; RCN_E_PARSE when
+ * a line is not a JSON object. */
+rcn_status rcn_tape_verify_chain(const char *jsonl, size_t len, const uint8_t *key, size_t key_len,
+                                 rcn_buf *errors, char tip_hex[65], uint64_t *event_count);
+
+/* Verify the causal links of a journal (section 9.4). The parent of an event is its top-level
+ * "triggered_by", or "metadata"."triggered_by" in the nested shape. errors receives zero or more
+ * lines, each exactly one of:
+ *   "duplicate seq_id present"                       (at most once, and first)
+ *   "seq S: triggered_by is not an integer"
+ *   "seq S: conflicting triggered_by (top-level A vs metadata B)"
+ *   "seq S: triggered_by T does not exist"
+ *   "seq S: triggered_by T is not strictly earlier"
+ *   "seq ?: triggered_by T cannot be ordered (seq_id is not an integer)"
+ * in journal order. */
+rcn_status rcn_tape_verify_dag(const char *jsonl, size_t len, rcn_buf *errors);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* RECODE_NATIVE_H */

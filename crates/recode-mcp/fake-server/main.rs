@@ -1,0 +1,120 @@
+//! A fake MCP server on stdin and stdout, for this crate's tests only.
+//!
+//! Newline-delimited JSON-RPC, one message per line. What it answers is decided by
+//! `protocol.rs`; this file only moves lines.
+//!
+//! ```text
+//! recode-mcp-fake-server [--era modern|handshake] [--garbage] [--hang] [--ignore-eof]
+//!                        [--odd-tools] [--exit-at-start CODE] [--stderr-at-start TEXT]
+//! ```
+//!
+//! | Flag | Behaviour |
+//! | --- | --- |
+//! | `--era` | Which protocol era to speak. Default `modern`. |
+//! | `--garbage` | Print lines that are not JSON-RPC before and between real messages. |
+//! | `--hang` | Read everything, answer nothing. |
+//! | `--ignore-eof` | Keep running after stdin closes, until signalled. |
+//! | `--odd-tools` | Also list tools with a schema that is not an object, no schema, or no name. |
+//! | `--exit-at-start CODE` | Exit with `CODE` at once, before reading anything. |
+//! | `--stderr-at-start TEXT` | Write `TEXT` to stderr first. |
+
+mod protocol;
+
+use protocol::{Action, Era, Fake};
+use std::io::{BufRead, Write};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+fn write_line(out: &Mutex<std::io::Stdout>, line: &str) {
+    let mut out = out.lock().unwrap_or_else(|e| e.into_inner());
+    // A closed pipe means the client is gone; there is nobody left to tell.
+    let _ = writeln!(out, "{line}");
+    let _ = out.flush();
+}
+
+fn main() {
+    let mut era = Era::Modern;
+    let mut garbage = false;
+    let mut hang = false;
+    let mut ignore_eof = false;
+    let mut odd_tools = false;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--era" => {
+                era = match args.next().as_deref() {
+                    Some("handshake") => Era::Handshake,
+                    _ => Era::Modern,
+                }
+            }
+            "--garbage" => garbage = true,
+            "--hang" => hang = true,
+            "--ignore-eof" => ignore_eof = true,
+            "--odd-tools" => odd_tools = true,
+            "--exit-at-start" => {
+                let code = args.next().and_then(|code| code.parse().ok()).unwrap_or(1);
+                eprintln!("fake server: refusing to start (exit {code})");
+                std::process::exit(code);
+            }
+            "--stderr-at-start" => eprintln!("{}", args.next().unwrap_or_default()),
+            other => {
+                eprintln!("fake server: unknown argument `{other}`");
+                std::process::exit(64);
+            }
+        }
+    }
+
+    let out = Arc::new(Mutex::new(std::io::stdout()));
+    let fake = Arc::new(Fake::new(era).with_odd_tools(odd_tools));
+    if garbage {
+        write_line(&out, "Starting fake server v1.0 ...");
+        write_line(&out, "{ this is not json");
+        write_line(&out, "");
+        write_line(&out, "\u{1b}[32mready\u{1b}[0m");
+    }
+
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else {
+            break;
+        };
+        if hang {
+            continue;
+        }
+        let Ok(message) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        for action in fake.handle(&message) {
+            match action {
+                Action::Send(message) => {
+                    write_line(&out, &message.to_string());
+                    if garbage {
+                        write_line(&out, "log: handled a message");
+                    }
+                }
+                Action::SendLater {
+                    delay_ms,
+                    id,
+                    message,
+                } => {
+                    let out = out.clone();
+                    let fake = fake.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(delay_ms));
+                        if !fake.is_cancelled(&id) {
+                            write_line(&out, &message.to_string());
+                        }
+                    });
+                }
+                Action::Stderr(text) => eprintln!("{text}"),
+                Action::Exit(code) => std::process::exit(code),
+            }
+        }
+    }
+
+    // stdin closed: a well-behaved server exits. `--ignore-eof` makes it one that does not.
+    if ignore_eof {
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+}

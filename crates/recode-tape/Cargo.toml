@@ -1,0 +1,15 @@
+[package]
+name = "recode-tape"
+description = "The tape: a korg-ledger@v1 journal of everything a take did, with korg-redact@v1 redaction."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+recode-core.workspace = true
+recode-ffi.workspace = true

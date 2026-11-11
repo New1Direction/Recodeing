@@ -1,0 +1,220 @@
+//! Gain, tempo, effort and channels.
+//!
+//! **Gain** is how much model a take gets: `clean`, `warm`, `hot`, `overdrive`. It is chosen before
+//! the first message and never changes inside a take, because switching models mid-conversation
+//! throws away the prompt cache and any reasoning the old model signed.
+//!
+//! A **channel** is a named use of a model. Routing decides which model each channel is sent to.
+
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+/// How much model a take gets.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Gain {
+    /// Fast and cheap. Small edits, questions, mechanical work.
+    Clean,
+    /// The default. Everyday coding.
+    #[default]
+    Warm,
+    /// More reasoning. Hard bugs, design work.
+    Hot,
+    /// Everything the best available model has. Slow and expensive.
+    Overdrive,
+}
+
+impl Gain {
+    pub const ALL: [Gain; 4] = [Gain::Clean, Gain::Warm, Gain::Hot, Gain::Overdrive];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Gain::Clean => "clean",
+            Gain::Warm => "warm",
+            Gain::Hot => "hot",
+            Gain::Overdrive => "overdrive",
+        }
+    }
+
+    /// Parse a gain name. Accepts `1`-`4` and, for muscle memory, `low`/`medium`/`high`/`ultra`.
+    pub fn parse(text: &str) -> Option<Gain> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "clean" | "1" | "low" => Some(Gain::Clean),
+            "warm" | "2" | "medium" | "default" => Some(Gain::Warm),
+            "hot" | "3" | "high" => Some(Gain::Hot),
+            "overdrive" | "4" | "ultra" | "max" => Some(Gain::Overdrive),
+            _ => None,
+        }
+    }
+
+    /// The next position on the dial, wrapping around.
+    pub fn next(self) -> Gain {
+        match self {
+            Gain::Clean => Gain::Warm,
+            Gain::Warm => Gain::Hot,
+            Gain::Hot => Gain::Overdrive,
+            Gain::Overdrive => Gain::Clean,
+        }
+    }
+}
+
+impl fmt::Display for Gain {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Output speed, where a provider sells a faster tier.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tempo {
+    #[default]
+    Steady,
+    /// The provider's fast mode. Costs more. Ignored by providers that have none.
+    Brisk,
+}
+
+/// Reasoning effort. Adapters map this onto whatever the provider calls it and clamp to what the
+/// model accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Effort {
+    None,
+    Minimal,
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl Effort {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Effort::None => "none",
+            Effort::Minimal => "minimal",
+            Effort::Low => "low",
+            Effort::Medium => "medium",
+            Effort::High => "high",
+            Effort::Xhigh => "xhigh",
+            Effort::Max => "max",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Effort> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "none" | "off" => Some(Effort::None),
+            "minimal" => Some(Effort::Minimal),
+            "low" => Some(Effort::Low),
+            "medium" => Some(Effort::Medium),
+            "high" => Some(Effort::High),
+            "xhigh" => Some(Effort::Xhigh),
+            "max" => Some(Effort::Max),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for Effort {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A named use of a model. Routing maps each channel to a model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Channel {
+    /// The take's own model, at the take's gain. Overdubs use it too.
+    Main,
+    /// Writes the summary when a take is bounced or spliced.
+    Bounce,
+    /// Second Ear: a stronger model asked for a plan, a review or a second opinion.
+    Ear,
+    /// Needle: a fast model for code search.
+    Needle,
+    /// Scope: a vision model for images, PDFs and screenshots.
+    Scope,
+    /// Sleeve: an image-generation model.
+    Sleeve,
+    /// Short side jobs: take titles, yes/no classification.
+    Aside,
+}
+
+impl Channel {
+    pub const ALL: [Channel; 7] = [
+        Channel::Main,
+        Channel::Bounce,
+        Channel::Ear,
+        Channel::Needle,
+        Channel::Scope,
+        Channel::Sleeve,
+        Channel::Aside,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Channel::Main => "main",
+            Channel::Bounce => "bounce",
+            Channel::Ear => "ear",
+            Channel::Needle => "needle",
+            Channel::Scope => "scope",
+            Channel::Sleeve => "sleeve",
+            Channel::Aside => "aside",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Channel> {
+        Channel::ALL
+            .into_iter()
+            .find(|c| c.as_str() == text.trim().to_ascii_lowercase())
+    }
+}
+
+impl fmt::Display for Channel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gain_parses_names_numbers_and_aliases() {
+        assert_eq!(Gain::parse("clean"), Some(Gain::Clean));
+        assert_eq!(Gain::parse(" WARM "), Some(Gain::Warm));
+        assert_eq!(Gain::parse("3"), Some(Gain::Hot));
+        assert_eq!(Gain::parse("ultra"), Some(Gain::Overdrive));
+        assert_eq!(Gain::parse("loud"), None);
+    }
+
+    #[test]
+    fn gain_round_trips_and_cycles() {
+        for gain in Gain::ALL {
+            assert_eq!(Gain::parse(gain.as_str()), Some(gain));
+        }
+        assert_eq!(Gain::Overdrive.next(), Gain::Clean);
+        assert_eq!(
+            serde_json::to_string(&Gain::Overdrive).unwrap(),
+            "\"overdrive\""
+        );
+    }
+
+    #[test]
+    fn effort_is_ordered() {
+        assert!(Effort::Low < Effort::High);
+        assert!(Effort::Xhigh < Effort::Max);
+        assert_eq!(Effort::parse("xhigh"), Some(Effort::Xhigh));
+    }
+
+    #[test]
+    fn channels_round_trip() {
+        for channel in Channel::ALL {
+            assert_eq!(Channel::parse(channel.as_str()), Some(channel));
+        }
+    }
+}

@@ -1,0 +1,200 @@
+# recode-store: the interface in a page
+
+Durable storage for takes on SQLite, and the reel. One file (`Dirs::db_file()`, `recode.db`).
+Depends on `recode-core` only. Everything below is re-exported from the crate root.
+
+## Rules for callers
+
+- **Every method blocks.** On an async thread wrap each call in `tokio::task::spawn_blocking`.
+  `Store` is `Send + Sync`; hold one in an `Arc` and clone it into the closure.
+- **Keep one `Store` open for the life of the process.** Its lifetime is what tells other
+  processes that its in-flight runs and model calls are not abandoned (see Recovery).
+- **Redact first.** The store saves and indexes exactly what it is given. It never redacts.
+- Errors are `StoreError` (`recode_core::Coded`). Only `store_busy` is retryable.
+- Times are `u64` milliseconds since the Unix epoch. Costs are micro-dollars.
+- `None` means unknown. A count or cost that was never reported is stored as NULL, never 0.
+- **Nothing is stored that could not be read back.** `TakeId`, `MessageId` and `RunId` accept
+  any text when deserialized, and `ModelRef::new` checks nothing. The store refuses an id that
+  is not in `recode-core`'s written form (prefix, 26 lowercase base32 characters) and a model
+  that does not read back as itself (`bad_take`, `bad_message`, `bad_call`, `bad_export`).
+  Numbers above `i64::MAX` are refused too. Treat these as bugs in the caller or a bad file.
+
+## Open
+
+| Call | Returns | Notes |
+| --- | --- | --- |
+| `Store::open(path)` | `Store` | Creates the file and its directory, sets WAL and `synchronous=FULL`, applies migrations. A new or empty file is set to mode 0600 (its `-wal` and `-shm` follow); a database that already holds data keeps its mode. `NewerSchema` if a newer build wrote it, `NotAStore` if it is not ours; neither changes the file |
+| `Store::open_in_memory()` | `Store` | Private, for tests |
+| `.with_clock(fn() -> u64)` | `Store` | Replace the clock (tests) |
+| `.path()`, `.owner()`, `.now_ms()`, `.schema_version()`, `.applied_migrations()` | | |
+
+Constants: `SCHEMA_VERSION` (4), `APPLICATION_ID`, `BUSY_TIMEOUT_MS` (10 000).
+
+## Takes
+
+`Take { id, title, cwd, project_root, gain, model, kind, parent, tags, pinned, shelved, hold,
+share, state, created_ms, updated_ms, message_count, totals }` (serde).
+
+- `TakeKind`: `Main | Alt | Splice | Overdub | Crosstalk`. `parent: Option<ParentLink { take, message }>` is `None` exactly for `Main`.
+- `TakeState`: `Idle | Running | Waiting | Error`. `Share`: `Private | Studio | Link`.
+- `Hold`: `Time { ms } | Activity`. `take.is_held(now_ms)`. An `Activity` hold ends when the state changes to anything but `Running`.
+- `Totals { usage: Usage, known_cost_micro_usd: Option<u64>, unpriced_calls: u64 }`. `totals.cost_micro_usd()` is `None` when nothing is known **or any request's cost is unknown**.
+- `updated_ms` moves on messages, runs and state changes; not on pin, shelve, tag, title, hold, share.
+
+| Call | Returns |
+| --- | --- |
+| `create_take(&NewTake)` | `Take`. `NewTake::new(cwd, project_root, gain, model)` then `.with_id/.with_title/.with_tags/.child_of(kind, parent, message)`. `bad_take` for an empty directory, a kind that does not fit its parent, a malformed id, or a model that is not `connection/model` |
+| `take(&id)` / `find_take(&id)` | `Take` / `Option<Take>` |
+| `resolve_take("01jab")` | `Take` by id prefix, with or without `tk_`. `NoSuchTake`, `AmbiguousTake` |
+| `children(&id)` | `Vec<Take>`, every kind, oldest first |
+| `set_title`, `add_tag`, `remove_tag`, `set_tags`, `set_pinned`, `set_shelved`, `set_hold`, `set_share`, `set_state` | `()` |
+| `tags_in_use()` | `Vec<(String, u64)>`, most used first |
+| `alt_take(&source, &upto_message, title)` | `Take` of kind `Alt` holding a copy of the history up to that message (same ids, numbers, bytes, bounce points, index text) |
+
+Tags: lowercase, at most `MAX_TAGS` (20) per take, `MAX_TAG_CHARS` (64) each, no spaces, colons,
+commas or quotes. `normalize_tag(raw)`.
+
+## Messages and bounce
+
+Append-only; the schema refuses UPDATE and DELETE. Sequence numbers run 1, 2, 3 per take with no
+gaps, allocated inside the INSERT under `BEGIN IMMEDIATE`.
+
+| Call | Returns |
+| --- | --- |
+| `append_message(&take, &Message)` | `StoredMessage { seq, message }`. Fills `meta.created_ms` when it is 0. Indexes `Message::text()`. `duplicate_message` if the take holds that id; `bad_message` if the id is not a message id |
+| `append_message_indexed(&take, &Message, &IndexText)` | Same, with `IndexText::Default | None | Custom(text)` |
+| `append_messages(&take, &[Message])` | `Vec<StoredMessage>`, all or none |
+| `messages(&take)` | The whole history |
+| `messages_after(&take, after_seq, limit)`, `message(&take, &id)`, `last_message(&take)` | |
+| `context(&take)` | What the model should see: the latest bounce summary first, then every message from its `from_seq` on **except the summaries of earlier bounces**; the whole history if there is no bounce |
+| `bounce(&take, &summary, keep_from_seq, before_tokens, after_tokens)` | `BouncePoint { n, from_seq, summary_seq, created_ms, .. }`. Stores the summary (kind must be `BounceSummary`, not indexed) and the point in one transaction |
+| `bounces(&take)` | `Vec<BouncePoint>` |
+
+Bounce notes for the agent:
+
+- A later summary replaces every earlier one. Write it from `context()`, which starts with the
+  previous summary; that summary is never shown to the model again, even when `keep_from_seq`
+  reaches back past it.
+- `keep_from_seq: None` cuts at the moment the bounce is written. If anything else may append to
+  the take while the summary is being composed, pass `Some(last_seq_summarized + 1)` so a
+  message that arrived meanwhile stays in the context.
+- A `BounceSummary` message appended with `append_message` (a splice's first message) is an
+  ordinary message: no bounce point, and it stays in the context.
+
+## Run journal
+
+Intent before effect. Hashes are opaque strings the caller makes after redaction.
+
+| Call | Returns | Notes |
+| --- | --- | --- |
+| `start_run(&take, &RunId)` | `RunRecord` | Take becomes `Running`. `TakeBusy` if the take already has a running run, in any process |
+| `end_run(&run, &RunOutcome)` | `RunRecord` | `Finished { stop }` sets the take `Idle`; `Failed { code, message }` sets `Error`. Model calls still `sent` become `lost` |
+| `model_call_sent(&run, &ModelCallStart { channel, model, request_hash })` | `ModelCallId` | **Call before the request leaves**. `bad_call` if the model is not `connection/model` |
+| `model_call_completed(id, &ModelCallDone { usage, stop, cost_micro_usd, served_by }, Some(&reply))` | `Option<StoredMessage>` | Appends the reply and adds to the take's totals in the same transaction. `ModelCallDone::from_completion` |
+| `model_call_failed(id, &ModelCallFailure { code, message, retryable, cost_micro_usd })` | `()` | `ModelCallFailure::from_error(&LlmError)`: cost is `Some(0)` only for retryable (no-work) errors |
+| `tool_intent(&run, &ToolIntent { call_id, tool, input_hash, effect })` | `ToolCallRecord` | **Call before the tool runs** |
+| `tool_result(&run, call_id, &ToolResult { is_error, output_hash, duration_ms })` | `()` | |
+| `resolve_tool_call(&run, call_id, Resolution::Retry | Applied | Failed)` | `()` | Closes an interrupted call |
+| `open_tool_calls(Option<&take>)` | `Vec<ToolCallRecord>` | Intent, no result. Includes calls running right now |
+| `run`, `runs`, `model_call`, `model_calls`, `model_calls_with_hash`, `tool_calls` | records | |
+| `recover()` | `Recovery { lost_calls, interrupted_runs, open_tool_calls }` | See below |
+
+States: `RunState` `Running | Finished | Failed | Interrupted`; `ModelCallState`
+`Sent | Completed | Failed | Lost`; `ToolOutcome` `Ok | Error | Retry | Applied | Failed`.
+
+**Recovery.** Each open `Store` holds an OS file lock at `<db>.owners/<owner>.lock` (beside the
+real database file: symbolic links in the path are resolved, so stores that open one file under
+different names see each other) and writes its owner name on the runs and calls it starts. `recover()` looks only at owners whose lock is free
+(the process is gone): their `sent` calls become `lost` (cost unknown from then on), their runs
+become `interrupted`, the takes go to `Error`, and their open tool calls are returned with their
+effect class, still open. A live store's work is never touched. Call it at startup and before
+resuming a take. A completed call or result arriving for a `lost` call fails with `CallNotOpen`.
+
+## The reel
+
+`ReelQuery::parse(text, QueryClock { now_ms, utc_offset_seconds })` → `ReelQuery` (all fields
+public, `Default` is the plain reel) or `QueryError`.
+
+| Written | Meaning |
+| --- | --- |
+| `word`, `wor*`, `"a phrase"` | Full text over titles and indexed message text. Every term must appear somewhere in the take |
+| `tag:x` (`label:`) | Has the tag; repeat for several |
+| `repo:x` | Project root ends with that path |
+| `dir:/abs` / `dir:rel` | Working directory is that directory or inside it / ends with that path |
+| `gain:`, `state:`, `kind:` | Any of the values given; `kind:any` |
+| `id:`, `parent:` | Id prefix, with or without `tk_` |
+| `pinned:yes|no`, `shelved:yes|no|any` (`archived:`), `held:yes|no|any` (`snoozed:`) | |
+| `after:`, `before:` | Creation time: `2026-11-10`, `2026-11-10T14:30[Z|+02:00]`, `36h`, `7d`, `2w`, `today`, `yesterday` |
+
+Hidden unless asked for: shelved takes, takes on hold, and overdubs (`kind:`, `parent:` or `id:`
+shows overdubs).
+
+A query holds at most `MAX_QUERY_TERMS` (64) words, phrases and list filters (`tag:`, `repo:`,
+`dir:`, `id:`, `parent:`) counted together; a quoted phrase counts once. More is
+`query_too_many_terms`, from `parse` and, for a query built in code, from `reel` and `count`
+(`ReelQuery::check_size()`). Any text can be searched for: no input reaches SQLite as syntax, and
+a NUL separates words like other punctuation.
+
+| Call | Returns |
+| --- | --- |
+| `reel(&ReelQuery, &ReelPage { order, limit, offset })` | `Vec<ReelEntry { take, snippet, score }>`. No text: pinned first, then most recently updated. With text: best BM25 first (title hits weigh 8x), each with `Snippet { text, highlights: Vec<(start, end)>, seq, message }` |
+| `count(&ReelQuery)` | `u64` |
+| `search(text, limit)` | Parse (UTC, store clock) and list |
+
+`ReelOrder`: `Auto | Recent | Relevance | Created`. `ReelPage::first(n)`.
+
+## Export and import
+
+| Call | Returns |
+| --- | --- |
+| `export_take(&take)` | `TakeExport` (`recode-take@v1`; shape documented in `src/export.rs`) |
+| `export_json(&take)` / `TakeExport::to_json()` / `TakeExport::from_json(text)` | `String` / `TakeExport` |
+| `import_take(&TakeExport, ImportMode::KeepId | NewId)`, `import_json(text, mode)` | `Take`. All or nothing. Export of the imported take is identical. `bad_export` for anything the store itself could not have written: unknown fields, ids that are not ids, numbers above `i64::MAX`, gaps in the numbering, tags or a title not in stored form, a bounce whose summary is not a `BounceSummary` message or that does not follow the one before |
+| `export_markdown(&take)` | `String`: header table, one section per message, tool calls and results one line each |
+
+Import checks form, not truth: a file can claim any totals, times, share level or pin. Import
+only files you trust, and decide in the caller whether an imported `share` above `private`
+should stand. Markdown keeps names from models and files (tool names, call ids, model ids, file
+names) to one line, but copies message text as written, so text that looks like a transcript
+heading is shown as one. The JSON export is the record.
+
+## Key-value
+
+`kv_get(key)`, `kv_set(key, value)`, `kv_delete(key)`, `kv_list(prefix)`, `kv_get_json::<T>(key)`,
+`kv_set_json(key, &value)`. Keys are 1 to 200 bytes; prefix them with your crate (`tui.last_gain`).
+Not for secrets.
+
+## Error codes
+
+`store_busy` (retryable), `store_failed`, `store_io`, `not_a_store`, `store_too_new`,
+`store_corrupt`, `no_such_take`, `ambiguous_take`, `take_exists`, `bad_take`, `take_busy`,
+`no_such_message`, `duplicate_message`, `bad_message`, `bad_bounce`, `bad_tag`, `too_many_tags`,
+`no_such_run`, `run_exists`, `run_not_running`, `no_such_call`, `call_not_open`, `bad_call`,
+`duplicate_tool_call`, `bad_key`, `bad_export`, `unsupported_export`, and from the query parser
+`query_unterminated_quote`, `query_unknown_filter`, `query_empty_value`, `query_bad_value`,
+`query_bad_date`, `query_duplicate_filter`, `query_empty_term`, `query_too_many_terms`.
+
+`store_corrupt` for a message that cannot be read names the take, the sequence number and the
+position in the stored JSON. It never quotes the stored text.
+
+## Not done
+
+- No async API. No connection pool: one connection per `Store`, behind a mutex.
+- Takes cannot be deleted. Shelve them.
+- Totals are per take. Nothing sums a take with its overdub children.
+- The journal does not store requests or replies, only that they happened, their hashes and their
+  cost. Replaying a completed turn is the caller's job, using `model_calls_with_hash` and the
+  stored reply message.
+- `recover()` marks and reports; it never retries, re-runs or resumes anything.
+- The run journal is not part of `recode-take@v1`; an imported take has totals but no runs.
+- Query language: no `OR`, no negation, no grouping; `after:`/`before:` are creation time only.
+- Search has no stemming and does not segment scripts written without spaces.
+- No Remaster (importing other agents' transcripts); that needs a reader per foreign format.
+- Linux was not exercised: tests ran on macOS only. File locks use `std::fs::File::try_lock`.
+- Power loss on macOS: `synchronous=FULL` syncs every commit, but macOS only makes the drive
+  flush its own cache with `PRAGMA fullfsync`, which is not set (it slows every commit). A
+  `sent` row survives a process or system crash; a power cut can still lose the last commits.
+- Hard links to the database file are not handled: each name gets its own `.owners` directory
+  (and SQLite its own log). Symbolic links are fine.
+- A run id that is not a run id makes `start_run` fail with `store_corrupt` rather than a code
+  of its own. Nothing is stored.

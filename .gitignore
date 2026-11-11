@@ -1,0 +1,11 @@
+/target
+**/*.rs.bk
+.DS_Store
+/.recode/
+*.o
+*.a
+*.dSYM/
+
+# Standalone C and C++ test builds
+/native/build/
+/engine/build/

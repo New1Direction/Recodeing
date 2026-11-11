@@ -1,0 +1,49 @@
+//! Shared types and traits for Recodeing.
+//!
+//! This crate is the contract every other crate compiles against. It does no I/O: no files, no
+//! network, no clock except where a caller passes one in. Anything with an effect lives behind a
+//! trait defined here (`Provider`, `Tool`, `Host`) and is implemented elsewhere.
+//!
+//! | Module | What it holds |
+//! | --- | --- |
+//! | [`names`] | Product name, binary name, directory names, env prefix. Rename here. |
+//! | [`ids`] | Take, message and run identifiers. |
+//! | [`content`] | Messages and the blocks inside them. |
+//! | [`model`] | Model requests, stream events, usage, the `Provider` trait. |
+//! | [`tool`] | Tool specs, tool output, the `Tool` trait. |
+//! | [`host`] | What a tool may ask of the agent that is running it. |
+//! | [`event`] | What the agent tells a front end, and what a front end tells the agent. |
+//! | [`gain`] | Gain and tempo. |
+//! | [`config`] | The typed settings tree. |
+//! | [`paths`] | Where settings, data and cache live. |
+//! | [`error`] | Stable error codes. |
+
+pub mod config;
+pub mod content;
+pub mod error;
+pub mod event;
+pub mod gain;
+pub mod host;
+pub mod ids;
+pub mod model;
+pub mod names;
+pub mod paths;
+pub mod tool;
+
+pub use content::{Block, ImageSource, Message, MessageKind, MessageMeta, Origin, Part, Role};
+pub use error::{Coded, CoreError};
+pub use event::{AgentCommand, AgentEvent, Delivery, GateVerdict, NoticeLevel};
+pub use gain::{Channel, Effort, Gain, Tempo};
+pub use host::{Answer, Host, HostError, OverdubReport, OverdubRequest, Question, TakeOp};
+pub use ids::{MessageId, RunId, TakeId};
+pub use model::{
+    Completion, EventStream, LlmError, ModelCaps, ModelRef, ModelRequest, Provider, ServerTool,
+    StopReason, StreamEvent, SystemPart, Usage,
+};
+pub use tool::{
+    CallFacts, Display, Effect, Tool, ToolCall, ToolCx, ToolOutput, ToolProgress, ToolSource,
+    ToolSpec,
+};
+
+/// Re-exported so every crate cancels work the same way.
+pub use tokio_util::sync::CancellationToken;

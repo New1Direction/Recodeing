@@ -1,0 +1,121 @@
+# Architecture
+
+**The model proposes work. The Rust core decides what runs, the C layer runs it, the C++ engine
+finds and changes text, and the tape records what happened.**
+
+This document is the map. The two C headers and the `recode-core` crate are the contracts.
+
+## Three languages, three jobs
+
+| Layer | Language | Lives in | Job | Why this language |
+| --- | --- | --- | --- | --- |
+| Native | C11 | `native/` | Run processes (pipes, pty, process groups, timeouts), confine them (the booth), and compute the tape's hashes | These are system-call jobs. C is the operating system's own interface, with no runtime between us and `posix_spawn`, Seatbelt or Landlock |
+| Engine | C++20 | `engine/` | Regex, parallel code search, globs, fuzzy ranking, diff and patch, HTML to Markdown | CPU-heavy text work over many files: threads, tight loops over bytes, no I/O policy |
+| Core | Rust | `crates/` | Everything else: models, the agent loop, tools, the gate, storage, MCP, the UI | Async I/O, strict types at every boundary, and one place where memory safety is the default |
+
+`recode-ffi` is the only crate that calls C or C++, and the only crate allowed to contain `unsafe`.
+
+## Crates
+
+Arrows point at what a crate may depend on. Nothing depends upward.
+
+| Crate | Job | Depends on |
+| --- | --- | --- |
+| `recode-core` | Types and traits. No I/O | nothing internal |
+| `recode-ffi` | Builds `native/` and `engine/`; safe wrappers | nothing internal |
+| `recode-llm` | Provider adapters over raw HTTP (Anthropic, OpenAI Responses, OpenAI Chat, Gemini), SSE framing and repair, routing, the mock provider | core |
+| `recode-tape` | `korg-ledger@v1` writer and verifier, content refs, `korg-redact@v1` | core, ffi |
+| `recode-store` | SQLite: takes, messages, runs, the reel, full-text search | core |
+| `recode-gate` | The pipeline every tool call crosses | core |
+| `recode-ext` | Settings files, charts, riffs, presets, pedals | core |
+| `recode-mcp` | MCP client behind one small trait | core |
+| `recode-tools` | The built-in tools (`docs/TOOLS.md`) and rack tools | core, ffi, ext |
+| `recode-agent` | The loop: turns, dispatch, punch-in, bounce, overdubs, players | all of the above |
+| `recode-line` | Line out (`recode-line@v1`) | core |
+| `recode-tui` | The terminal UI | core, ffi |
+| `recode-server` | Control Room, decks, the sequencer | core, store |
+| `recode` | The binary: argument parsing and wiring | everything |
+
+## One turn
+
+1. A front end sends `AgentCommand::Send`. The agent appends a user message to the take.
+2. The agent builds a `ModelRequest`: the system prompt (stable parts first), every message so
+   far, the tool list in a fixed order. Assistant messages go back to the provider that wrote
+   them exactly as they arrived (`Origin::wire`).
+3. `recode-llm` sends the request once and streams `StreamEvent`s. Text reaches the screen as it
+   arrives.
+4. When the reply ends with tool calls, each call crosses the gate. The gate can allow it, change
+   its input, block it with a reason, ask the person, or let a pedal answer for it.
+5. Allowed calls run, in parallel where their effects allow. Commands go through the C process
+   runner, inside a booth when one is configured. Searches and edits go through the C++ engine.
+6. Every result goes back in **one** user message, in call order. A punch-in message that arrived
+   meanwhile is appended after the results.
+7. Steps 2 to 6 repeat until the model stops asking for tools, a limit is reached, or the person
+   cuts the turn.
+8. Each model request and each tool call is written to the tape before the next step begins. If
+   the last request used 90% or more of the context window, the take is bounced.
+
+## Where things live on disk
+
+| What | Path |
+| --- | --- |
+| User settings | `~/.config/recode/settings.json` |
+| User riffs, presets, rack, pedals | `~/.config/recode/{riffs,presets,rack,pedals}/` |
+| Project settings | `<project>/.recode/settings.json` |
+| Project riffs, presets, checks | `<project>/.recode/{riffs,presets,checks}/` (also read: `.agents/skills`, `.claude/skills`) |
+| Guidance | `AGENTS.md` in every directory from the working directory up to `$HOME`, plus `~/.config/recode/AGENTS.md` |
+| The reel (index) | `~/.local/share/recode/recode.db` |
+| One take | `~/.local/share/recode/takes/<take>/` with `tape.jsonl` and `blobs/` |
+| Secrets (lockbox) | `~/.local/share/recode/secrets.json`, mode `0600` |
+| Logs | `~/.cache/recode/logs/recode.log` |
+
+`RECODE_HOME` moves all of it under one directory. Tests always set it.
+
+## Contracts
+
+| Contract | Where it is defined | Used for |
+| --- | --- | --- |
+| `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
+| `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
+| `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
+| `recode-pedal@v1` | `spec/recode-pedal-v1.md` | Pedals: JSON-RPC over a child process's stdin and stdout |
+| `recode-rack@v1` | `spec/recode-rack-v1.md` | Rack tools: an executable that describes itself and runs |
+| Native ABI v1 | `native/include/recode_native.h` | Rust to C |
+| Engine ABI v1 | `engine/include/recode_engine.h` | Rust to C++ |
+
+## Decisions that are settled
+
+- **Regex is ours.** The engine has its own linear-time matcher instead of vendoring PCRE2, so a
+  pattern written by a model cannot make a search hang, and results can be checked against Rust's
+  `regex` crate in tests. Look-around and back-references are refused with a clear message.
+- **The booth is applied by a launcher.** `recode __jail ... -- cmd` is the same binary re-executed
+  single-threaded; it confines itself, then execs the command. Nothing sandbox-related runs between
+  `fork` and `exec` of the multi-threaded parent.
+- **Engine results cross the boundary as JSON.** Slower than raw structs, far harder to get wrong,
+  and the result sets are small.
+- **MCP uses the official Rust SDK (`rmcp`) behind our own trait**, so the rest of the code never
+  sees its types and it can be replaced.
+- **Gain is fixed per take.** Changing models mid-take discards the prompt cache and the
+  reasoning the previous model signed.
+- **Default gate mode is `free`.** The agent acts without asking. A thin floor always applies:
+  guarded files and hard-blocked commands. Anything stricter is one setting away.
+- **Bounce replaces history with a summary in a new request chain, never by editing stored
+  messages.** The full conversation stays in the store and on the tape.
+- **A project's `.recode/` directory does nothing until the person trusts the project.** Project
+  settings can start programs (hooks, pedals, MCP servers), loosen the gate, and point a model
+  connection, with its key, at another address. The rack and pedals directories hold programs
+  that run at startup. So in a project that has not been trusted, `.recode/settings.json`,
+  `.recode/rack/` and `.recode/pedals/` are not read at all, and a notice says so. `recode trust`
+  records the project root; nothing narrower is attempted. Charts, riffs and presets are text for
+  the model and load either way. MCP servers named by a trusted project still need their own
+  approval.
+- **Pedals and MCP servers are long-lived children that speak JSON on pipes, so they are started
+  from Rust.** The C process runner is for commands the model runs: process groups, timeouts,
+  output capture, the booth.
+
+## Limits
+
+- Linux code paths in `native/` (Landlock, seccomp, epoll) are written to the documented kernel
+  interfaces and are not exercised on the macOS machine this was developed on.
+- There is no cloud. A booth runs on your hardware; the Control Room is a server you host.
+- The mock provider proves plumbing, not model quality.

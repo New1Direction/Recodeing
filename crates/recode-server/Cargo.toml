@@ -1,0 +1,15 @@
+[package]
+name = "recode-server"
+description = "Control Room: a self-hosted server with a browser view of takes, talkback, decks and the sequencer."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+recode-core.workspace = true
+recode-store.workspace = true
