@@ -6,7 +6,7 @@ use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Command, Output};
 
-fn list(home: &Path, project: &Path, extra_env: &[(&str, &str)]) -> Output {
+fn mcp(home: &Path, project: &Path, extra_env: &[(&str, &str)], args: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_recode"));
     command
         .current_dir(project)
@@ -14,11 +14,16 @@ fn list(home: &Path, project: &Path, extra_env: &[(&str, &str)]) -> Output {
         .env("HOME", home)
         .env("RECODE_HOME", home.join("state"))
         .env("PATH", "/usr/bin:/bin")
-        .args(["mcp", "list"]);
+        .arg("mcp")
+        .args(args);
     for (key, value) in extra_env {
         command.env(key, value);
     }
     command.output().unwrap()
+}
+
+fn list(home: &Path, project: &Path, extra_env: &[(&str, &str)]) -> Output {
+    mcp(home, project, extra_env, &["list"])
 }
 
 fn write_json(path: &Path, value: &Value) {
@@ -216,6 +221,101 @@ fn inventory_rejects_oversized_catalogs_and_names() {
         assert!(output.stdout.is_empty());
         assert!(!temp.path().join("state/data").exists());
     }
+}
+
+#[test]
+fn inspection_shows_the_unexpanded_definition_without_starting_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let project = home.join("project");
+    let marker = home.join("server-was-started");
+    let mut def = McpServer {
+        command: Some("/bin/sh".into()),
+        args: vec![
+            "-c".into(),
+            format!("touch {}", marker.display()),
+            "text\u{202e}end".into(),
+        ],
+        ..McpServer::default()
+    };
+    def.env
+        .insert("API_TOKEN".into(), "${RECODE_TEST_SECRET}".into());
+    def.include_tools = vec!["read_*".into()];
+    write_json(
+        &project.join(".recode/settings.json"),
+        &json!({"mcp":{"servers":{"repo":def}}}),
+    );
+    let secret = format!("ghp_{}", "x".repeat(36));
+    let output = mcp(
+        home,
+        &project,
+        &[("RECODE_TEST_SECRET", &secret)],
+        &["inspect", "repo"],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let raw = String::from_utf8(output.stdout).unwrap();
+    assert!(!raw.contains(&secret));
+    assert!(!raw.contains('\u{202e}'));
+    let without_secret = mcp(home, &project, &[], &["inspect", "repo"]);
+    assert!(without_secret.status.success());
+    assert_eq!(without_secret.stdout, raw.as_bytes());
+    let report: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(report["format"], "recode-mcp-inspection@v1");
+    assert_eq!(report["name"], "repo");
+    assert_eq!(report["origin"], "project");
+    assert_eq!(report["preflight"], "awaiting-approval");
+    assert_eq!(report["fingerprint"], fingerprint("repo", &def).unwrap());
+    assert_eq!(
+        report["definition"]["env"]["API_TOKEN"],
+        "${RECODE_TEST_SECRET}"
+    );
+    assert_eq!(report["definition"]["args"][2], "text\u{202e}end");
+    assert_eq!(report["definition"]["include_tools"], json!(["read_*"]));
+    assert_eq!(report["environment_values_checked"], false);
+    assert_eq!(report["servers_started"], false);
+    assert!(!marker.exists());
+    assert!(!home.join("state/data").exists());
+}
+
+#[test]
+fn inspection_rejects_secrets_missing_servers_and_oversized_reports() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let project = home.join("project");
+    let settings = project.join(".recode/settings.json");
+    write_json(
+        &settings,
+        &json!({"mcp":{"servers":{"repo":{"command":"/bin/true","env":{"API_TOKEN":"private-fixture"}}}}}),
+    );
+    let output = mcp(home, &project, &[], &["inspect", "repo"]);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("private-fixture"));
+    let missing = mcp(home, &project, &[], &["inspect", "PRIVATE_NAME"]);
+    assert!(!missing.status.success());
+    assert!(missing.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&missing.stderr).contains("PRIVATE_NAME"));
+    write_json(
+        &settings,
+        &json!({"mcp":{"servers":{"repo":{"command":"/bin/true","args":["x".repeat(256*1024)]}}}}),
+    );
+    let oversized = mcp(home, &project, &[], &["inspect", "repo"]);
+    assert!(!oversized.status.success());
+    assert!(oversized.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&oversized.stderr).contains("exceeds"));
+    write_json(
+        &settings,
+        &json!({"mcp":{"servers":{"repo":{"command":"/bin/true","args":["\u{202e}".repeat(50_000)]}}}}),
+    );
+    let escaped_oversized = mcp(home, &project, &[], &["inspect", "repo"]);
+    assert!(!escaped_oversized.status.success());
+    assert!(escaped_oversized.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&escaped_oversized.stderr).contains("exceeds"));
+    assert!(!home.join("state/data").exists());
 }
 
 #[test]

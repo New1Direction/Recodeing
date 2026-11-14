@@ -264,6 +264,12 @@ Each `servers` entry includes `name`, `name_redacted`, `origin` (`user` or `proj
 `http`, or null), `deferred`, `preflight`, `error_code`, and `fingerprint_available`. The top
 level also has `format`, `environment_values_checked`, `servers_started`, and `agent_integration`.
 
+To review a particular definition, run `recode mcp inspect NAME` from the intended project.
+Its `recode-mcp-inspection@v1` report includes the configured command, arguments, URL,
+environment and header expressions, tool filter, preflight status, and approval fingerprint.
+It does not expand environment references. The fingerprint identifies the definition, not the
+project root or the server's actual behavior; it is not an approval or an authentication.
+
 **MCP inventory limits:** The command accepts at most 256 servers and server names up to 256
 UTF-8 bytes. It stops if settings cannot be read or have warnings, rather than silently omitting
 them. It validates environment references with placeholders, so it cannot say whether the real
@@ -271,6 +277,10 @@ variables exist or whether a connection will succeed. Server names are redacted 
 credential patterns and direction controls are escaped; other private information may remain.
 A redacted name is a display value and may not uniquely identify its server.
 The report is a snapshot; settings or approvals can change after it is made.
+Inspection output may contain private paths and other configuration details. It refuses to display
+or fingerprint recognized credentials, including literal values under sensitive environment and
+header names, but its detector cannot recognize every secret. An inspection report is capped at
+256 KiB; review it before sharing.
 Stored version 1 approvals do not match the newer fingerprint and require renewed approval.
 There is not yet a CLI command to approve or start a server, and the main agent cannot use MCP
 tools. The library is available to developers with its own [limits](../crates/recode-mcp/src/INTERFACE.md#limits).

@@ -65,8 +65,8 @@ cd /path/to/your/project
 Leave out `-x` and its prompt for an interactive session; enter `/quit` to leave. See
 [getting started](docs/GETTING_STARTED.md) for providers and permission settings.
 For scripts, a one-shot run can emit [JSON lines](docs/REFERENCE.md#json-output-for-scripts).
-Use [`recode mcp list`](docs/REFERENCE.md#inspect-mcp-configuration) to inspect configured MCP
-servers without connecting. MCP tools are not yet available to the agent.
+Use [`recode mcp list` and `recode mcp inspect`](docs/REFERENCE.md#inspect-mcp-configuration)
+to review configured MCP servers without connecting. MCP tools are not yet available to the agent.
 
 ## Offline demo
 

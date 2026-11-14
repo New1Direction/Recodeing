@@ -135,7 +135,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | Plugins (TypeScript, on Bun) | **Pedals** | Small programs in any language that sit in the signal chain: they see each tool call and can pass, change or block it. | planned |
 | Plugin events | **Taps** | `take.start`, `turn.start`, `tool.call`, `tool.result`, `turn.end`. | planned |
 | Toolboxes (legacy) | **Rack** | Drop an executable in a folder and it becomes a tool. | planned |
-| MCP | MCP | Open standard. `recode mcp list` inspects configured servers without connecting; the agent cannot use MCP tools yet. | partial |
+| MCP | MCP | Open standard. `recode mcp list` and `recode mcp inspect NAME` inspect configured servers without connecting; the agent cannot use MCP tools yet. | partial |
 | Workspace MCP approval | `recode mcp approve` | A repo's MCP servers do not start until you approve them. | planned |
 | Checks, `amp review` | **Soundcheck** | Review rules in Markdown, run against a diff. | planned |
 | Permissions (rule engine) | **Gate** | File and command tools use the gate; CLI modes support interactive approvals, but settings and hooks are not wired in. | partial |

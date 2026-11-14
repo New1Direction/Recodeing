@@ -79,8 +79,10 @@ pub(super) fn print_capabilities() -> Result<()> {
         },
         "mcp": {
             "inventory_command": "recode mcp list",
+            "inspection_command": "recode mcp inspect",
             "max_servers": super::mcp::MAX_SERVERS,
             "max_name_bytes": super::mcp::MAX_NAME_BYTES,
+            "max_inspection_bytes": super::mcp::MAX_INSPECTION_BYTES,
             "preflight_only": true,
             "real_server_environment_checked": false,
             "servers_started": false,
