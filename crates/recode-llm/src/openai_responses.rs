@@ -1,18 +1,10 @@
 //! The OpenAI Responses API (`POST /v1/responses`), family `openai-responses`.
 //!
-//! **Placeholder.** The type, its constructor and its `Provider` implementation have the final
-//! signatures the router calls, so the rest of the crate compiles and routes to it. `stream`
-//! returns `LlmError::Routing("adapter not built")` until the adapter is written.
-//!
-//! For whoever writes it: read `INTERFACE.md` in this directory first. The pieces to reuse are
-//! [`crate::http::Transport::post_json`] (the send-once rule), [`crate::http::decode_sse`] with a
-//! [`crate::http::FrameDecoder`] (framing, repair, idle timeout, cancellation),
-//! [`crate::json::ToolInputBuffer`] (tool-call input fragments), [`crate::caps`] (model limits
-//! and effort clamping) and [`crate::conn::ConnectionSpec::require_key`] (the credential error).
-//!
 //! # Limits
 //!
-//! Nothing works yet. Every request fails with a routing error that says so.
+//! Text and function calls are supported. Responses are buffered rather than streamed. Images,
+//! documents, server tools, provider switching mid-conversation, and live API validation are not
+//! supported yet. Stateless reasoning items are requested with encrypted content for replay.
 
 use crate::caps;
 use crate::conn::ConnectionSpec;
@@ -64,10 +56,10 @@ impl Provider for OpenAiResponsesProvider {
 
     async fn stream(
         &self,
-        _request: ModelRequest,
-        _cancel: CancellationToken,
+        request: ModelRequest,
+        cancel: CancellationToken,
     ) -> Result<EventStream, LlmError> {
-        Err(LlmError::Routing("adapter not built".to_string()))
+        crate::openai_responses_impl::stream(&self.spec, &self.transport, request, cancel).await
     }
 }
 
@@ -78,7 +70,7 @@ mod tests {
     use recode_core::{Channel, Message};
 
     #[tokio::test]
-    async fn placeholder_says_it_is_not_built() {
+    async fn missing_key_is_reported_without_sending_a_request() {
         let spec = ConnectionSpec::new(
             "openai",
             ConnectionKind::OpenaiResponses,
@@ -93,6 +85,6 @@ mod tests {
             .await
             .err()
             .unwrap();
-        assert_eq!(error, LlmError::Routing("adapter not built".to_string()));
+        assert!(matches!(error, LlmError::NoCredentials { .. }));
     }
 }

@@ -6,6 +6,28 @@
 *.a
 *.dSYM/
 
+# Local credentials and private keys
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+credentials.json
+secrets.json
+.ssh/
+**/.aws/credentials
+
+# Local databases and SQLite sidecars
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
 # Standalone C and C++ test builds
 /native/build/
 /engine/build/

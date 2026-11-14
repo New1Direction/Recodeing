@@ -168,6 +168,7 @@ class Parser {
   // "@@ -l[,s] +l[,s] @@ ...". A header with no ranges at all ("@@ @@", as some tools and models
   // write) is accepted and means "find this text", with no line to start from.
   static bool read_header(std::string_view line, Hunk& hunk, Counts& counts) {
+    if (line.starts_with("@@@")) return false;
     std::string_view rest = line.substr(2);
     skip_spaces(rest);
     if (rest.size() < 2 || rest[0] != '-' || rest[1] < '0' || rest[1] > '9') return true;
@@ -179,12 +180,6 @@ class Parser {
     skip_spaces(rest);
     hunk.has_range = true;
     return rest.starts_with("@@");
-  }
-
-  // Is there a body line after the blank lines starting at `at`?
-  bool body_follows(size_t at, bool transport) const {
-    while (at < lines_.size() && (transport ? drop_cr(lines_[at]) : lines_[at]).empty()) at++;
-    return at < lines_.size() && is_body_start(lines_[at]) && !lines_[at].starts_with("@@");
   }
 
   bool read_hunk(Hunk& hunk, std::string& error) {
@@ -205,11 +200,14 @@ class Parser {
     const bool exact = hunk.has_range && counts.old_given && counts.new_given;
     uint64_t seen_old = 0;
     uint64_t seen_new = 0;
+    size_t blank_end = 0;
+    bool blank_has_body = false;
     while (at_ < lines_.size()) {
       const bool full = hunk.has_range && seen_old == counts.old_count && seen_new == counts.new_count;
       if (exact && full) break;
       const std::string_view line = transport ? drop_cr(lines_[at_]) : lines_[at_];
       if (line.starts_with("@@")) break;
+      if (!exact && full && drop_cr(line) == "-- ") break;
       if (!line.empty() && line[0] == '\\') {
         if (!hunk.lines.empty()) hunk.lines.back().newline = false;
         at_++;
@@ -218,7 +216,16 @@ class Parser {
       BodyLine body{' ', line, true};
       if (line.empty() || line == "\r") {
         // A context line for an empty line, with its leading space eaten along the way.
-        if (!exact && !body_follows(at_ + 1, transport)) break;
+        if (!exact) {
+          if (at_ >= blank_end) {
+            blank_end = at_ + 1;
+            while (blank_end < lines_.size() && drop_cr(lines_[blank_end]).empty()) blank_end++;
+            blank_has_body = blank_end < lines_.size() && is_body_start(lines_[blank_end]) &&
+                             !lines_[blank_end].starts_with("@@");
+          }
+          if (!blank_has_body) break;
+          body.text = {};
+        }
       } else if (line[0] == ' ' || line[0] == '+' || line[0] == '-') {
         body.kind = line[0];
         body.text = line.substr(1);
@@ -240,7 +247,9 @@ class Parser {
     }
     const bool old_bad = counts.old_given && seen_old != counts.old_count;
     const bool new_bad = counts.new_given && seen_new != counts.new_count;
-    if (old_bad || new_bad) {
+    const bool empty_bad = hunk.lines.empty() && !(hunk.has_range && counts.old_given && counts.new_given &&
+                                                   counts.old_count == 0 && counts.new_count == 0);
+    if (old_bad || new_bad || empty_bad) {
       error = "hunk " + std::to_string(hunk.number) + " (patch line " + std::to_string(hunk.patch_line) +
               "): its header and body disagree; the body has " + std::to_string(seen_old) + " old and " +
               std::to_string(seen_new) + " new lines. The patch may be cut short";
@@ -273,17 +282,21 @@ class Applier {
       : orig_(orig), hunks_(hunks), fuzz_(std::min(fuzz, kMaxFuzz)), lines_(split_lines(orig)) {
     keys_.reserve(lines_.size());
     size_t crlf = 0;
+    size_t terminated = 0;
     for (std::string_view line : lines_) {
       keys_.push_back(chomp(line));
       crlf += line.ends_with("\r\n") ? 1 : 0;
+      terminated += has_newline(line) ? 1 : 0;
     }
-    eol_ = crlf * 2 > lines_.size() ? "\r\n" : "\n";
+    eol_ = terminated != 0 && crlf * 2 > terminated ? "\r\n" : "\n";
   }
 
   // Place every hunk, in order. Returns false with `error` set at the first that fits nowhere.
   bool place(std::string& error) {
     size_t floor = 0;     // hunks apply in order: nothing may land above the previous one
-    int64_t drift = 0;    // how far the previous hunk was from its stated line
+    // A later uniquely placed hunk can disambiguate identical earlier contexts after lines
+    // were inserted above the patch. A unique earlier match still wins regardless of this hint.
+    int64_t drift = later_anchor().value_or(0);
     for (const Hunk& hunk : hunks_) {
       const std::optional<Placement> found = find(hunk, floor, drift);
       if (!found) {
@@ -339,6 +352,50 @@ class Applier {
     return true;
   }
 
+  template <class Visit>
+  void each_match(std::span<const std::string_view> want, size_t first, Visit visit) const {
+    std::vector<size_t> failure(want.size(), 0);
+    for (size_t i = 1, k = 0; i < want.size(); i++) {
+      while (k > 0 && want[i] != want[k]) k = failure[k - 1];
+      if (want[i] == want[k]) k++;
+      failure[i] = k;
+    }
+    for (size_t i = first, k = 0; i < keys_.size(); i++) {
+      while (k > 0 && keys_[i] != want[k]) k = failure[k - 1];
+      if (keys_[i] == want[k]) k++;
+      if (k == want.size()) {
+        if (!visit(i + 1 - want.size())) return;
+        k = failure[k - 1];
+      }
+    }
+  }
+
+  static bool needs_end(std::span<const BodyLine> lines) {
+    return std::any_of(lines.begin(), lines.end(), [](const BodyLine& line) { return !line.newline; });
+  }
+
+  std::optional<int64_t> later_anchor() const {
+    for (size_t index = 1; index < hunks_.size(); index++) {
+      const Hunk& hunk = hunks_[index];
+      if (!hunk.has_range) continue;
+      std::vector<std::string_view> want;
+      for (const BodyLine& line : hunk.lines) if (line.kind != '+') want.push_back(drop_cr(line.text));
+      if (want.empty()) continue;
+      size_t count = 0;
+      size_t only = 0;
+      each_match(std::span<const std::string_view>(want), 0, [&](size_t candidate) {
+        if (needs_end(hunk.lines) && candidate + want.size() != keys_.size()) return true;
+        only = candidate;
+        return ++count < 2;
+      });
+      if (count == 1) {
+        const int64_t start = static_cast<int64_t>(hunk.old_start);
+        return static_cast<int64_t>(only) - (start == 0 ? 0 : start - 1);
+      }
+    }
+    return std::nullopt;
+  }
+
   // Try the stated line (moved by the previous hunk's drift), then one line later, one earlier,
   // two later, and so on; only when no place fits is a context line given up at each end.
   std::optional<Placement> find(const Hunk& hunk, size_t floor, int64_t drift) const {
@@ -366,18 +423,25 @@ class Applier {
       if (fuzz > 0 && at.lead_cut < fuzz && at.trail_cut < fuzz) break;
       const auto want = std::span<const std::string_view>(old_keys).subspan(
           at.lead_cut, old_keys.size() - at.lead_cut - at.trail_cut);
+      // An unnumbered hunk cannot choose a location from no context in a nonempty file, and
+      // fuzz must not discard every line that would identify its location.
+      if (want.empty() && ((!hunk.has_range && !lines_.empty()) || !old_keys.empty())) continue;
       const auto first = static_cast<int64_t>(floor);
       const int64_t last = file_lines - static_cast<int64_t>(want.size());
       if (last < first) continue;
       // A stated line outside the file is as good as the nearest line inside it.
       const int64_t aim = std::clamp(expected + static_cast<int64_t>(at.lead_cut), first, last);
-      int64_t pos = -1;
-      for (int64_t step = 0; pos < 0 && (aim + step <= last || aim - step >= first); step++) {
-        if (aim + step <= last && matches(want, static_cast<size_t>(aim + step))) {
-          pos = aim + step;
-        } else if (step != 0 && aim - step >= first && matches(want, static_cast<size_t>(aim - step))) {
-          pos = aim - step;
-        }
+      int64_t pos = want.empty() ? aim : -1;
+      // Keep the nearest start, preferring the later position when the distances tie.
+      if (!want.empty()) {
+        each_match(want, static_cast<size_t>(first), [&](size_t match) {
+          const int64_t candidate = static_cast<int64_t>(match);
+          if (needs_end(kept(hunk, at)) && candidate + static_cast<int64_t>(want.size()) != file_lines) return true;
+          const auto distance = [](int64_t a, int64_t b) { return a > b ? a - b : b - a; };
+          if (candidate <= last && (pos < 0 || distance(candidate, aim) < distance(pos, aim) ||
+                                    (distance(candidate, aim) == distance(pos, aim) && candidate > pos))) pos = candidate;
+          return true;
+        });
       }
       if (pos < 0) continue;
       at.pos = static_cast<size_t>(pos);
@@ -495,6 +559,9 @@ class Applier {
                       std::to_string(hunk.patch_line) + ", ";
     quote_inline(msg, hunk.header);
     msg += ") did not apply: the text it expects (" + std::to_string(old_text.size()) + " lines) is not in the file";
+    if (old_text.empty() && !hunk.has_range && !lines_.empty()) {
+      return msg + "; no line numbers or context identify a position.";
+    }
     const Nearest nearest = nearest_window(lines_, old_text);
     if (!nearest.found) return msg + ", which is empty.";
     msg += ". The nearest text is lines " + std::to_string(nearest.first_line + 1) + "-" +

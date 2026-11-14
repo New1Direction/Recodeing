@@ -350,9 +350,12 @@ async fn serve_http<C: StreamableHttpClient>(
     bridge: Bridge,
     client: C,
     config: StreamableHttpClientTransportConfig,
-) -> Result<RunningService<RoleClient, Bridge>, ClientInitializeError> {
+) -> Result<RunningService<RoleClient, Bridge>, Box<ClientInitializeError>> {
     let transport = StreamableHttpClientTransport::with_client(client, config);
-    bridge.serve_with_lifecycle(transport, lifecycle()).await
+    bridge
+        .serve_with_lifecycle(transport, lifecycle())
+        .await
+        .map_err(Box::new)
 }
 
 /// Follow a redirect only when it keeps the request intact (307, 308) and stays on the same

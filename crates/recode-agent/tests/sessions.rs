@@ -1,0 +1,147 @@
+use recode_agent::{Agent, AgentError};
+use recode_core::{Block, Part};
+use recode_llm::{MockError, MockProvider, MockStep};
+use recode_store::{RunState, Store};
+use serde_json::json;
+use std::fs;
+use std::sync::Arc;
+
+#[tokio::test]
+async fn saves_redacted_turns_journals_tools_and_resumes_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(
+        project.join("note.txt"),
+        "API_TOKEN=abcdefghijklmnopqrstuvwx\n",
+    )
+    .unwrap();
+    let store = Arc::new(Store::open(dir.path().join("recode.db")).unwrap());
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("read_file", json!({"path":"note.txt"})),
+            MockStep::text("Read the note."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "model", &project, &project).unwrap();
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+    agent
+        .turn(
+            "Read note; OPENAI_API_KEY=sk-abcdefghijklmnopqrstuvwx",
+            |_| {},
+        )
+        .await
+        .unwrap();
+
+    let requests = provider.requests();
+    let request_text = format!("{requests:?}");
+    assert!(!request_text.contains("abcdefghijklmnopqrstuvwx"));
+    assert!(request_text.contains("[REDACTED:"));
+    let stored = store.messages(&take).unwrap();
+    assert_eq!(stored.len(), 4);
+    assert!(!format!("{stored:?}").contains("abcdefghijklmnopqrstuvwx"));
+    assert!(
+        matches!(&stored[2].message.blocks[0], Block::ToolResult { parts, .. } if matches!(&parts[0], Part::Text { text } if text.contains("[REDACTED:")))
+    );
+    let runs = store.runs(&take).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].state, RunState::Finished);
+    assert_eq!(store.model_calls(&take).unwrap().len(), 2);
+    assert_eq!(store.tool_calls(&runs[0].id).unwrap().len(), 1);
+
+    let next = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::text("Continuing.")],
+    ));
+    let mut resumed = Agent::new(next.clone(), "model", &project, &project).unwrap();
+    assert_eq!(
+        resumed
+            .attach_store(store.clone(), Some(take.to_string()))
+            .await
+            .unwrap(),
+        take
+    );
+    resumed.turn("Continue", |_| {}).await.unwrap();
+    assert_eq!(next.requests()[0].messages.len(), 5);
+    assert_eq!(store.messages(&take).unwrap().len(), 6);
+}
+
+#[tokio::test]
+async fn refuses_to_resume_a_failed_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::fail(MockError::code("outcome_unknown"))],
+    ));
+    let mut agent = Agent::new(provider, "model", dir.path(), dir.path()).unwrap();
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+    assert!(agent.turn("Do work", |_| {}).await.is_err());
+    assert_eq!(store.runs(&take).unwrap()[0].state, RunState::Failed);
+    let provider = Arc::new(MockProvider::with_steps("mock", vec![]));
+    let mut resumed = Agent::new(provider, "model", dir.path(), dir.path()).unwrap();
+    assert!(matches!(
+        resumed.attach_store(store, Some(take.to_string())).await,
+        Err(AgentError::Session(_))
+    ));
+}
+
+#[tokio::test]
+async fn credential_in_model_tool_input_is_not_saved_or_executed() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::tool(
+            "write_file",
+            json!({"path":"secret.txt","content":"API_TOKEN=abcdefghijklmnopqrstuvwx"}),
+        )],
+    ));
+    let mut agent = Agent::new(provider, "model", dir.path(), dir.path()).unwrap();
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+    assert!(matches!(
+        agent.turn("Write a file", |_| {}).await,
+        Err(AgentError::Redaction)
+    ));
+    assert!(!dir.path().join("secret.txt").exists());
+    assert!(!format!("{:?}", store.messages(&take).unwrap()).contains("abcdefghijklmnopqrstuvwx"));
+}
+
+#[tokio::test]
+async fn stale_session_does_not_send_or_append_over_newer_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let first_provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::text("First.")],
+    ));
+    let mut first = Agent::new(first_provider, "model", dir.path(), dir.path()).unwrap();
+    let take = first.attach_store(store.clone(), None).await.unwrap();
+    let stale_provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::text("Stale.")],
+    ));
+    let mut stale = Agent::new(stale_provider.clone(), "model", dir.path(), dir.path()).unwrap();
+    stale
+        .attach_store(store.clone(), Some(take.to_string()))
+        .await
+        .unwrap();
+    first.turn("First turn", |_| {}).await.unwrap();
+    assert!(matches!(
+        stale.turn("Stale turn", |_| {}).await,
+        Err(AgentError::Session(_))
+    ));
+    assert_eq!(stale_provider.request_count(), 0);
+    assert_eq!(store.messages(&take).unwrap().len(), 2);
+    let fresh_provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::text("Fresh.")],
+    ));
+    let mut fresh = Agent::new(fresh_provider, "model", dir.path(), dir.path()).unwrap();
+    fresh
+        .attach_store(store, Some(take.to_string()))
+        .await
+        .unwrap();
+    fresh.turn("Continue", |_| {}).await.unwrap();
+}

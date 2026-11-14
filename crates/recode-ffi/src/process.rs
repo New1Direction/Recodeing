@@ -1,0 +1,356 @@
+use std::ffi::{CStr, CString, OsStr, OsString, c_char, c_int, c_void};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+use std::ptr::{self, NonNull};
+
+const OK: i32 = 0;
+const SYSTEM_ERROR: i32 = -3;
+const EV_STDOUT: i32 = 1;
+const EV_STDERR: i32 = 2;
+const EV_EXIT: i32 = 3;
+
+#[repr(C)]
+struct SpawnOpts {
+    struct_size: u32,
+    argv: *const *const c_char,
+    envp: *const *const c_char,
+    cwd: *const c_char,
+    stdin_mode: i32,
+    use_pty: i32,
+    pty_rows: u16,
+    pty_cols: u16,
+    merge_stderr: i32,
+    timeout_ms: u64,
+    kill_grace_ms: u64,
+    cap_head: u64,
+    cap_tail: u64,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct PumpEvent {
+    kind: i32,
+    len: usize,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct ExitInfo {
+    exited: i32,
+    exit_code: i32,
+    signaled: i32,
+    term_signal: i32,
+    timed_out: i32,
+    cancelled: i32,
+    spawn_errno: i32,
+    reserved: i32,
+    wall_ms: u64,
+    stdout_bytes: u64,
+    stderr_bytes: u64,
+    stdout_dropped: u64,
+    stderr_dropped: u64,
+}
+
+#[repr(C)]
+struct NativeBuf {
+    ptr: *mut u8,
+    len: usize,
+    cap: usize,
+}
+
+#[repr(C)]
+struct JailOpts {
+    struct_size: u32,
+    mode: i32,
+    network: i32,
+    writable_roots: *const *const c_char,
+    protected_paths: *const *const c_char,
+}
+
+unsafe extern "C" {
+    fn rcn_last_errno() -> i32;
+    fn rcn_proc_spawn(opts: *const SpawnOpts, out: *mut *mut c_void) -> i32;
+    fn rcn_proc_pump(
+        proc: *mut c_void,
+        wait_ms: i32,
+        buf: *mut u8,
+        cap: usize,
+        event: *mut PumpEvent,
+    ) -> i32;
+    fn rcn_proc_exit_info(proc: *const c_void, out: *mut ExitInfo) -> i32;
+    fn rcn_proc_retained(proc: *const c_void, stream: i32, out: *mut NativeBuf) -> i32;
+    fn rcn_proc_free(proc: *mut c_void);
+    fn rcn_buf_free(buf: *mut NativeBuf);
+    fn rcn_jail_wrap(
+        exe: *const c_char,
+        opts: *const JailOpts,
+        argv: *const *const c_char,
+        out: *mut *mut *mut c_char,
+    ) -> i32;
+    fn rcn_argv_free(argv: *mut *mut c_char);
+    fn rcn_jail_main(argc: c_int, argv: *mut *mut c_char) -> c_int;
+    fn rcn_sha256(data: *const u8, len: usize, out: *mut u8);
+}
+
+/// An invalid argument or an error reported by the native library.
+#[derive(Debug, thiserror::Error)]
+pub enum NativeError {
+    #[error("invalid {0}: it contains a NUL byte or cannot be represented")]
+    Invalid(&'static str),
+    #[error("native {operation} failed (status {status}, OS error {os_error})")]
+    Native {
+        operation: &'static str,
+        status: i32,
+        os_error: i32,
+    },
+    #[error("the process may have started; its outcome is unknown ({source})")]
+    OutcomeUnknown { source: Box<NativeError> },
+}
+
+fn unknown(error: NativeError) -> NativeError {
+    NativeError::OutcomeUnknown {
+        source: Box::new(error),
+    }
+}
+
+fn checked(status: i32, operation: &'static str) -> Result<(), NativeError> {
+    if status == OK {
+        return Ok(());
+    }
+    // SAFETY: the C API returns the most recent error for this same thread.
+    let os_error = if status == SYSTEM_ERROR {
+        unsafe { rcn_last_errno() }
+    } else {
+        0
+    };
+    Err(NativeError::Native {
+        operation,
+        status,
+        os_error,
+    })
+}
+
+fn c_string(value: &OsStr, field: &'static str) -> Result<CString, NativeError> {
+    CString::new(value.as_bytes()).map_err(|_| NativeError::Invalid(field))
+}
+
+fn c_strings(values: &[OsString], field: &'static str) -> Result<Vec<CString>, NativeError> {
+    values.iter().map(|value| c_string(value, field)).collect()
+}
+
+fn pointers(values: &[CString]) -> Vec<*const c_char> {
+    values
+        .iter()
+        .map(|value| value.as_ptr())
+        .chain(std::iter::once(ptr::null()))
+        .collect()
+}
+
+struct Process(NonNull<c_void>);
+impl Drop for Process {
+    fn drop(&mut self) {
+        // SAFETY: this handle came from a successful spawn and is freed exactly once here.
+        unsafe { rcn_proc_free(self.0.as_ptr()) }
+    }
+}
+
+struct Buffer(NativeBuf);
+impl Drop for Buffer {
+    fn drop(&mut self) {
+        // SAFETY: the C API accepts both zeroed and successfully populated buffers.
+        unsafe { rcn_buf_free(&mut self.0) }
+    }
+}
+
+struct Argv(NonNull<*mut c_char>);
+impl Drop for Argv {
+    fn drop(&mut self) {
+        // SAFETY: this array was returned by rcn_jail_wrap and is freed exactly once.
+        unsafe { rcn_argv_free(self.0.as_ptr()) }
+    }
+}
+
+/// The arguments and complete environment of one process.
+pub struct ProcessOptions {
+    pub argv: Vec<OsString>,
+    pub env: Vec<(OsString, OsString)>,
+    pub cwd: PathBuf,
+    pub timeout_ms: u64,
+}
+
+/// The final status and bounded stdout/stderr of one process.
+#[derive(Debug)]
+pub struct ProcessResult {
+    pub exit_code: Option<i32>,
+    pub signal: Option<i32>,
+    pub timed_out: bool,
+    pub spawn_errno: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+    pub stdout_dropped: u64,
+    pub stderr_dropped: u64,
+}
+
+/// SHA-256 from the native library, for redacted journal records.
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    let mut out = [0; 32];
+    // SAFETY: data is readable for its length and out has exactly 32 writable bytes.
+    unsafe { rcn_sha256(data.as_ptr(), data.len(), out.as_mut_ptr()) };
+    out
+}
+
+/// Run one process with no stdin and return when it exits or times out.
+pub fn run(options: &ProcessOptions) -> Result<ProcessResult, NativeError> {
+    if options.argv.is_empty() {
+        return Err(NativeError::Invalid("arguments"));
+    }
+    let argv = c_strings(&options.argv, "argument")?;
+    let argv_ptrs = pointers(&argv);
+    let mut env = Vec::with_capacity(options.env.len());
+    for (key, value) in &options.env {
+        if key.as_bytes().is_empty() || key.as_bytes().contains(&b'=') {
+            return Err(NativeError::Invalid("environment name"));
+        }
+        let mut pair = key.as_bytes().to_vec();
+        pair.push(b'=');
+        pair.extend_from_slice(value.as_bytes());
+        env.push(CString::new(pair).map_err(|_| NativeError::Invalid("environment value"))?);
+    }
+    let env_ptrs = pointers(&env);
+    let cwd = c_string(options.cwd.as_os_str(), "working directory")?;
+    let opts = SpawnOpts {
+        struct_size: std::mem::size_of::<SpawnOpts>() as u32,
+        argv: argv_ptrs.as_ptr(),
+        envp: env_ptrs.as_ptr(),
+        cwd: cwd.as_ptr(),
+        stdin_mode: 0,
+        use_pty: 0,
+        pty_rows: 0,
+        pty_cols: 0,
+        merge_stderr: 0,
+        timeout_ms: options.timeout_ms,
+        kill_grace_ms: 2000,
+        cap_head: 16 * 1024,
+        cap_tail: 48 * 1024,
+    };
+    let mut raw = ptr::null_mut();
+    // SAFETY: opts matches the public C header, strings and pointer arrays outlive the call,
+    // and raw is a valid out-parameter. The native library copies the spawn options.
+    // The C contract does not promise that a failed spawn had no effects: launching the child
+    // can precede a failure while adopting it. Treat every native spawn failure conservatively.
+    checked(unsafe { rcn_proc_spawn(&opts, &mut raw) }, "spawn").map_err(unknown)?;
+    let proc =
+        Process(NonNull::new(raw).ok_or_else(|| unknown(NativeError::Invalid("process handle")))?);
+    let mut chunk = [0u8; 4096];
+    loop {
+        let mut event = PumpEvent::default();
+        // SAFETY: proc is live, chunk is writable, and only this thread pumps the handle.
+        checked(
+            unsafe {
+                rcn_proc_pump(
+                    proc.0.as_ptr(),
+                    1000,
+                    chunk.as_mut_ptr(),
+                    chunk.len(),
+                    &mut event,
+                )
+            },
+            "pump",
+        )
+        .map_err(unknown)?;
+        if event.kind == EV_EXIT {
+            break;
+        }
+    }
+    let mut info = ExitInfo::default();
+    // SAFETY: proc is live, the exit event was observed, and info is writable.
+    checked(
+        unsafe { rcn_proc_exit_info(proc.0.as_ptr(), &mut info) },
+        "exit status",
+    )
+    .map_err(unknown)?;
+    let stdout = retained(&proc, EV_STDOUT).map_err(unknown)?;
+    let stderr = retained(&proc, EV_STDERR).map_err(unknown)?;
+    Ok(ProcessResult {
+        exit_code: (info.exited != 0).then_some(info.exit_code),
+        signal: (info.signaled != 0).then_some(info.term_signal),
+        timed_out: info.timed_out != 0,
+        spawn_errno: (info.spawn_errno != 0).then_some(info.spawn_errno),
+        stdout,
+        stderr,
+        stdout_dropped: info.stdout_dropped,
+        stderr_dropped: info.stderr_dropped,
+    })
+}
+
+fn retained(proc: &Process, stream: i32) -> Result<String, NativeError> {
+    let mut buf = Buffer(NativeBuf {
+        ptr: ptr::null_mut(),
+        len: 0,
+        cap: 0,
+    });
+    // SAFETY: proc is live and buf is a zeroed output buffer owned by this function.
+    checked(
+        unsafe { rcn_proc_retained(proc.0.as_ptr(), stream, &mut buf.0) },
+        "capture",
+    )?;
+    if buf.0.len == 0 {
+        return Ok(String::new());
+    }
+    if buf.0.ptr.is_null() {
+        return Err(NativeError::Invalid("native output buffer"));
+    }
+    // SAFETY: the native API guarantees ptr points to len initialized bytes until buf is freed.
+    let bytes = unsafe { std::slice::from_raw_parts(buf.0.ptr, buf.0.len) };
+    Ok(String::from_utf8_lossy(bytes).into_owned())
+}
+
+/// Prepare a workspace-write, network-denied jail. An unsupported jail is an error.
+pub fn wrap_jail(exe: &Path, root: &Path, argv: &[OsString]) -> Result<Vec<OsString>, NativeError> {
+    if argv.is_empty() {
+        return Err(NativeError::Invalid("arguments"));
+    }
+    let exe = c_string(exe.as_os_str(), "launcher")?;
+    let root = c_string(root.as_os_str(), "project root")?;
+    let roots = [root.as_ptr(), ptr::null()];
+    let args = c_strings(argv, "argument")?;
+    let args_ptrs = pointers(&args);
+    let opts = JailOpts {
+        struct_size: std::mem::size_of::<JailOpts>() as u32,
+        mode: 2,
+        network: 0,
+        writable_roots: roots.as_ptr(),
+        protected_paths: ptr::null(),
+    };
+    let mut raw = ptr::null_mut();
+    // SAFETY: all pointers refer to live NUL-terminated inputs and raw is a writable out-pointer.
+    checked(
+        unsafe { rcn_jail_wrap(exe.as_ptr(), &opts, args_ptrs.as_ptr(), &mut raw) },
+        "jail setup",
+    )?;
+    let owned = Argv(NonNull::new(raw).ok_or(NativeError::Invalid("jail arguments"))?);
+    let mut result = Vec::new();
+    // The native contract returns a NULL-terminated array; cap the scan defensively.
+    for index in 0..8192 {
+        // SAFETY: the array is valid and NULL-terminated by the native contract.
+        let item = unsafe { *owned.0.as_ptr().add(index) };
+        if item.is_null() {
+            return Ok(result);
+        }
+        // SAFETY: each non-null item is a NUL-terminated string owned by the array.
+        let bytes = unsafe { CStr::from_ptr(item) }.to_bytes().to_vec();
+        result.push(OsString::from_vec(bytes));
+    }
+    Err(NativeError::Invalid("jail argument list"))
+}
+
+/// Invoke the native jail launcher before any application threads have started.
+pub fn jail_main(argv: &[OsString]) -> Result<i32, NativeError> {
+    let args = c_strings(argv, "launcher argument")?;
+    let mut ptrs: Vec<*mut c_char> = args.iter().map(|arg| arg.as_ptr().cast_mut()).collect();
+    ptrs.push(ptr::null_mut());
+    let argc = i32::try_from(args.len()).map_err(|_| NativeError::Invalid("launcher arguments"))?;
+    // SAFETY: the pointer array and its NUL-terminated strings live for the call. On success the
+    // launcher replaces this process; on failure it returns an exit status without retaining them.
+    Ok(unsafe { rcn_jail_main(argc, ptrs.as_mut_ptr()) })
+}

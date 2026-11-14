@@ -1125,6 +1125,21 @@ void test_patch_needs_a_place() {
   CHECK_STR(found.out, "x\na\nb\nnew\nc\n");
 }
 
+void test_patch_later_unique_hunk_disambiguates_shifted_context() {
+  const std::string file = "one\ntwo\na\nx\na\nx\nmid\nanchor\n";
+  const std::string patch = "@@ -3,2 +3,3 @@\n a\n+NEW\n x\n@@ -5,2 +6,2 @@\n mid\n-anchor\n+ANCHOR\n";
+  const Patched result = apply_patch(file, patch);
+  CHECK_EQ(result.status, RCE_OK);
+  CHECK_STR(result.out, "one\ntwo\na\nx\na\nNEW\nx\nmid\nANCHOR\n");
+  CHECK_STR(result.info, "{\"hunks\":2,\"offsets\":[2,2],\"fuzz_used\":[0,0]}");
+}
+
+void test_patch_missing_newline_marker_anchors_at_end() {
+  const Patched result = apply_patch("top\ns\n-\ns\n-\n", "@@ -3,2 +3,2 @@\n s\n--\n+-\n\\ No newline at end of file\n");
+  CHECK_EQ(result.status, RCE_OK);
+  CHECK_STR(result.out, "top\ns\n-\ns\n-");
+}
+
 // git format-patch ends with "-- " and a version. After a hunk whose counts were left out (one
 // line each), that line used to be read as the removal of a line "- ".
 void test_patch_mail_signature() {
@@ -1521,6 +1536,8 @@ int main() {
   RUN(test_patch_final_newline);
   RUN(test_patch_combined_diff_is_refused);
   RUN(test_patch_needs_a_place);
+  RUN(test_patch_later_unique_hunk_disambiguates_shifted_context);
+  RUN(test_patch_missing_newline_marker_anchors_at_end);
   RUN(test_patch_mail_signature);
   RUN(test_patch_header_without_body);
   RUN(test_patch_repetitive_file_is_linear);

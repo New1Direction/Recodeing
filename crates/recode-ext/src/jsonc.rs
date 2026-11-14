@@ -513,7 +513,7 @@ fn misplaced(text: &str, offset: usize) -> JsoncError {
 }
 
 fn apply(text: &str, mut edits: Vec<Edit>) -> Result<String, JsoncError> {
-    edits.sort_by(|a, b| b.start.cmp(&a.start));
+    edits.sort_by_key(|edit| std::cmp::Reverse(edit.start));
     let mut out = text.to_string();
     let mut ceiling = out.len();
     for edit in edits {

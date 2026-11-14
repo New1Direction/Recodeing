@@ -13,3 +13,5 @@ workspace = true
 [dependencies]
 recode-core.workspace = true
 recode-ffi.workspace = true
+regex.workspace = true
+serde_json.workspace = true

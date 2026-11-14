@@ -227,10 +227,14 @@ rce_status rce_diff_unified(const uint8_t *a, size_t a_len, const uint8_t *b, si
                             const char *label_a, const char *label_b, uint32_t context,
                             rce_buf *out, uint32_t *added, uint32_t *removed);
 
-/* Apply a unified diff for one file to `orig`. Each hunk is tried at its stated line, then at
- * growing offsets in both directions; with fuzz > 0 up to that many leading and trailing context
- * lines may be ignored (at most 3). Either every hunk applies, or nothing is produced and the
- * call returns RCE_E_CONFLICT with err naming the first hunk that failed and the nearest text.
+/* Apply a unified diff for one file to `orig`. Hunks are searched nearest their stated lines,
+ * adjusted by the previous hunk's offset. Before the first hunk, a later hunk with exactly one
+ * exact match may supply an initial offset hint for an otherwise ambiguous earlier hunk. Ties
+ * favor the later position. A no-final-newline marker requires placement at the file's end.
+ * With fuzz > 0 up to that many leading and trailing context lines may be ignored (at most 3).
+ * Either every hunk applies, or nothing is produced and the call returns RCE_E_CONFLICT with
+ * err naming the first hunk that failed and the nearest text. Repeated identical contexts can
+ * still be ambiguous; callers should review the resulting changes.
  * info (may be NULL) receives JSON: {"hunks":2,"offsets":[0,-3],"fuzz_used":[0,1]}. */
 rce_status rce_patch_apply(const uint8_t *orig, size_t orig_len, const uint8_t *patch, size_t patch_len,
                            uint32_t fuzz, rce_buf *out, rce_buf *info, rce_buf *err);

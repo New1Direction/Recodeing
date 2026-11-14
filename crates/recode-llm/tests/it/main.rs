@@ -9,3 +9,4 @@ mod common;
 mod anthropic_request;
 mod anthropic_stream;
 mod http_retry;
+mod openai_responses;

@@ -1,0 +1,7 @@
+{
+  "format": "recode-mock@v1",
+  "steps": [
+    {"tool_calls": [{"name": "list_files", "input": {"path": "."}}]},
+    {"text": "The directory was listed. This is a fixed offline demo, not an AI response."}
+  ]
+}

@@ -15,7 +15,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 
 | Amp | Recodeing | In plain words | Status |
 | --- | --- | --- | --- |
-| Amp | **Recodeing** (`recode`) | A coding agent that runs in your terminal. | planned |
+| Amp | **Recodeing** (`recode`) | A coding agent that runs in your terminal. The CLI supports Anthropic, OpenAI Responses and a small set of tools; see `README.md` for limits. | partial |
 | ampcode.com web app | **Control Room** (`recoded`) | A local server you host yourself that shows takes in a browser. | planned |
 | Amp credits, Hobby / Megawatt / Gigawatt | none | You bring your own model keys. There is no billing. | not planned |
 | Chronicle (news feed) | **Liner notes** | The changelog. | planned |
@@ -24,8 +24,8 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 
 | Amp | Recodeing | In plain words | Status |
 | --- | --- | --- | --- |
-| Thread (`T-<uuid>`) | **Take** (`tk_<ulid>`) | One conversation: your messages, the agent's replies, every tool call. | planned |
-| Thread feed, Activity | **Reel** | The list of all takes, newest first, searchable. | planned |
+| Thread (`T-<uuid>`) | **Take** (`tk_<ulid>`) | A locally saved conversation; completed turns can be resumed, interrupted ones cannot yet. | partial |
+| Thread feed, Activity | **Reel** | The CLI lists recent takes; query and search UI are not yet wired. | partial |
 | Thread search DSL | **Reel search** | `label:`, `repo:`, `after:` filters plus full-text search. | planned |
 | Labels, pin | **Tags**, **pin** | Organize takes. | planned |
 | Archive | **Shelve** | Hide a take from the reel without deleting it. | planned |
@@ -57,7 +57,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Command palette (`Ctrl+O`) | **Board** | One searchable list of every command. | planned |
 | Status line, cost, context | **Meter** | Gain, cost so far, and how full the context is. | planned |
 | Saved prompts, custom commands | **Presets** | Reusable prompts stored as Markdown files. | planned |
-| Execute mode (`-x`) | **One-shot** (`recode -x`) | Run one prompt with no UI and print the answer. | planned |
+| Execute mode (`-x`) | **One-shot** (`recode -x`) | Run one prompt with no UI and print the answer; approval questions are unavailable. | partial |
 | Stream JSON | **Line out** (`recode-line@v1`) | One JSON object per line, in and out, for scripts. | planned |
 | SDK (TypeScript, Python) | **librecode** | A C header and a Rust crate that drive `recode` over line out. | planned |
 | IDE connect | **Tether** | The editor tells the agent which file and selection you are on. | not planned |
@@ -86,16 +86,16 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 
 | Amp | Recodeing | In plain words | Status |
 | --- | --- | --- | --- |
-| `shell_command` | `execute_command` | Run a shell command. | planned |
+| `shell_command` | `execute_command` | Run a foreground shell command with a bounded timeout; background jobs are not yet wired. | partial |
 | `shell_command_status` | `command_status` | Wait for a background command and read its new output. | planned |
 | `shell_command_kill` | `stop_command` | Stop a background command and its children. | planned |
-| `Read` | `read_file` | Read a file, with line numbers. | planned |
-| `create_file` | `write_file` | Create or replace a file. | planned |
-| `edit_file` | `edit_file` | Replace one exact piece of text in a file. | planned |
+| `Read` | `read_file` | Read a UTF-8 project file, with line numbers; 256 KiB limit and no symlinks. | partial |
+| `create_file` | `write_file` | Create or replace a project file; 256 KiB limit and no symlinks. | partial |
+| `edit_file` | `edit_file` | Replace exact text with ambiguity checks; looser matching and diff output are not yet wired. | partial |
 | `apply_patch` | `patch_files` | Apply a multi-file patch. | planned |
-| (via `rg` in the shell) | `search_code` | Search file contents with a regex. Native, no `rg` needed. | planned |
+| (via `rg` in the shell) | `search_code` | Search with the native regex engine and ignore-aware walking; see README for limits. | partial |
 | (via `rg --files`) | `find_files` | Find files by glob or fuzzy name. | planned |
-| (via `ls`) | `list_files` | List a directory. | planned |
+| (via `ls`) | `list_files` | List one project directory; at most 1,000 entries. | partial |
 | `web_search` | `search_web` | Search the web. | planned |
 | `read_web_page` | `fetch_page` | Fetch a page as Markdown. | planned |
 | `view_media` | `inspect_media` | Scope. | planned |
@@ -119,7 +119,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 
 | Amp | Recodeing | In plain words | Status |
 | --- | --- | --- | --- |
-| `AGENTS.md` | **Charts** (`AGENTS.md`) | Written instructions the agent follows in this repo. The file name stays, because other tools read it too. | planned |
+| `AGENTS.md` | **Charts** (`AGENTS.md`) | Initial user and ancestor guidance is saved as a snapshot; mentions, symlinks and subdirectory guidance are not yet loaded. | partial |
 | Skills (`SKILL.md`) | **Riffs** | Folders of instructions and scripts, loaded only when needed. Reads the standard `SKILL.md`. | planned |
 | Plugins (TypeScript, on Bun) | **Pedals** | Small programs in any language that sit in the signal chain: they see each tool call and can pass, change or block it. | planned |
 | Plugin events | **Taps** | `take.start`, `turn.start`, `tool.call`, `tool.result`, `turn.end`. | planned |
@@ -127,8 +127,8 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | MCP | MCP | Open standard. The name stays. | planned |
 | Workspace MCP approval | `recode mcp approve` | A repo's MCP servers do not start until you approve them. | planned |
 | Checks, `amp review` | **Soundcheck** | Review rules in Markdown, run against a diff. | planned |
-| Permissions (rule engine) | **Gate** | One pipeline every tool call passes through. It can allow, ask, change or block. | planned |
-| Secret redaction | **Bleep** | Secrets are replaced before anything is stored or sent. Uses `korg-redact@v1`. | planned |
+| Permissions (rule engine) | **Gate** | File and command tools use the gate; CLI modes support interactive approvals, but settings and hooks are not wired in. | partial |
+| Secret redaction | **Bleep** | Recognized credential shapes are redacted before sending or storage; the policy cannot recognize every secret. | partial |
 | Model routing | **Routing** | Which model each **channel** (`main`, `bounce`, `ear`, `needle`, `scope`, `sleeve`) is sent to. | planned |
 | Settings (`amp.*`) | **Settings** | `~/.config/recode/settings.json` and `.recode/settings.json`. | planned |
 | Keymap, leader key | **Keymap** | Rebind any key, with chords. | planned |
@@ -139,7 +139,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | Amp | Recodeing | In plain words | Status |
 | --- | --- | --- | --- |
 | Local executor | **Live room** | Tools run on your machine, in your checkout. | planned |
-| Orb (cloud sandbox per thread) | **Booth** | Tools run inside a fence: a private worktree, limited writes, network off unless allowed. | planned |
+| Orb (cloud sandbox per thread) | **Booth** | Commands can use OS write and network confinement; private worktrees and protected subpaths are not yet wired. | partial |
 | Orb sizes, Amp-hosted compute | none | Recodeing does not rent you machines. A booth runs on hardware you own. | not planned |
 | `.agents/setup`, `.agents/resume` | the same files | Prepare a booth, and wake it. Setup never sees secrets. | planned |
 | `.amp/services.yaml` | `.recode/services.yaml` | Long-running services a booth should keep up. | planned |

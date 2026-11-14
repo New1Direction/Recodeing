@@ -1,0 +1,266 @@
+use crate::command::ExecutionOptions;
+use ignore::WalkBuilder;
+use ignore::overrides::OverrideBuilder;
+use recode_core::ToolOutput;
+use serde_json::{Map, Value};
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_FILES: usize = 100_000;
+const DEADLINE: Duration = Duration::from_secs(20);
+const MAX_LINE: usize = 2_000;
+const MAX_SCAN_LINE: usize = 16_384;
+
+/// Parameters for bounded project search.
+pub(crate) struct SearchOptions {
+    pattern: String,
+    literal: bool,
+    case_insensitive: bool,
+    word: bool,
+    globs: Vec<String>,
+    limit: usize,
+}
+
+impl SearchOptions {
+    pub fn parse(input: &Map<String, Value>) -> Result<Self, String> {
+        let pattern = input
+            .get("pattern")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .ok_or("`pattern` must be a non-empty string")?;
+        if pattern.len() > 1_024 {
+            return Err("`pattern` exceeds 1024 bytes".into());
+        }
+        let boolean = |name: &str| match input.get(name) {
+            None => Ok(false),
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| format!("`{name}` must be a boolean")),
+        };
+        let globs = match input.get("glob") {
+            None => Vec::new(),
+            Some(Value::String(glob)) if !glob.is_empty() => vec![glob.clone()],
+            Some(Value::Array(values)) if !values.is_empty() => values
+                .iter()
+                .map(|value| {
+                    value
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .ok_or("`glob` entries must be non-empty strings".to_string())
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            _ => return Err("`glob` must be a non-empty string or array of strings".into()),
+        };
+        let limit = match input.get("max_results") {
+            None => 100,
+            Some(value) => value
+                .as_u64()
+                .filter(|value| (1..=500).contains(value))
+                .ok_or("`max_results` must be between 1 and 500")?
+                as usize,
+        };
+        if globs.len() > 64 || globs.iter().any(|glob| glob.len() > 1024) {
+            return Err("`glob` supports at most 64 patterns of 1024 bytes each".into());
+        }
+        Ok(Self {
+            pattern: pattern.into(),
+            literal: boolean("literal")?,
+            case_insensitive: boolean("case_insensitive")?,
+            word: boolean("word")?,
+            globs,
+            limit,
+        })
+    }
+}
+
+pub(crate) fn search_code(
+    search: &SearchOptions,
+    path: &Path,
+    root: &Path,
+    options: &ExecutionOptions,
+) -> ToolOutput {
+    match search_inner(search, path, root, options) {
+        Ok(output) => ToolOutput::ok(output),
+        Err(error) => ToolOutput::error(error),
+    }
+}
+
+fn search_inner(
+    search: &SearchOptions,
+    path: &Path,
+    root: &Path,
+    options: &ExecutionOptions,
+) -> Result<String, String> {
+    if !path.exists() {
+        return Err("search path does not exist".into());
+    }
+    let regex = recode_ffi::Regex::new(
+        &search.pattern,
+        search.literal,
+        search.case_insensitive,
+        search.word,
+    )
+    .map_err(|error| error.to_string())?;
+    let mut walk = WalkBuilder::new(path);
+    walk.hidden(false)
+        .follow_links(false)
+        .require_git(false)
+        .max_depth(Some(32))
+        .sort_by_file_path(|left, right| left.cmp(right));
+    if !search.globs.is_empty() {
+        let mut overrides = OverrideBuilder::new(path);
+        for glob in &search.globs {
+            overrides
+                .add(glob)
+                .map_err(|error| format!("invalid glob: {error}"))?;
+        }
+        walk.overrides(
+            overrides
+                .build()
+                .map_err(|error| format!("invalid glob: {error}"))?,
+        );
+    }
+    let start = Instant::now();
+    let mut seen = 0;
+    let mut skipped = 0;
+    let mut long_lines = 0;
+    let mut depth_limited = false;
+    let mut results = Vec::new();
+    let mut stopped = None;
+    'files: for item in walk.build() {
+        if start.elapsed() >= DEADLINE {
+            stopped = Some("the 20-second limit");
+            break;
+        }
+        let entry = match item {
+            Ok(entry) => entry,
+            Err(_) => {
+                skipped += 1;
+                continue;
+            }
+        };
+        if entry.depth() == 32 && entry.file_type().is_some_and(|kind| kind.is_dir()) {
+            depth_limited = true;
+        }
+        if !entry.file_type().is_some_and(|kind| kind.is_file()) {
+            continue;
+        }
+        if options
+            .read_allowed
+            .as_ref()
+            .is_some_and(|allowed| !allowed(entry.path()))
+        {
+            continue;
+        }
+        seen += 1;
+        if seen > MAX_FILES {
+            stopped = Some("the 100000-file limit");
+            break;
+        }
+        let mut bytes = Vec::new();
+        let file = match File::open(entry.path()) {
+            Ok(file) => file,
+            Err(_) => {
+                skipped += 1;
+                continue;
+            }
+        };
+        if file.metadata().map_or(true, |metadata| {
+            !metadata.is_file() || metadata.len() > MAX_FILE_BYTES
+        }) {
+            skipped += 1;
+            continue;
+        }
+        if file
+            .take(MAX_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .is_err()
+            || bytes.len() as u64 > MAX_FILE_BYTES
+            || bytes.contains(&0)
+        {
+            skipped += 1;
+            continue;
+        }
+        let text = match String::from_utf8(bytes) {
+            Ok(text) => text,
+            Err(_) => {
+                skipped += 1;
+                continue;
+            }
+        };
+        let relative = entry
+            .path()
+            .strip_prefix(root)
+            .map_err(|_| "search found a path outside the project")?;
+        for (line_number, line) in text.lines().enumerate() {
+            if start.elapsed() >= DEADLINE {
+                stopped = Some("the 20-second limit");
+                break 'files;
+            }
+            let scan_line = if line.len() > MAX_SCAN_LINE {
+                long_lines += 1;
+                let mut end = MAX_SCAN_LINE;
+                while !line.is_char_boundary(end) {
+                    end -= 1;
+                }
+                &line[..end]
+            } else {
+                line
+            };
+            if let Some((offset, _)) = regex
+                .find(scan_line.as_bytes(), 0)
+                .map_err(|error| error.to_string())?
+            {
+                if results.len() == search.limit {
+                    stopped = Some("the result limit");
+                    break 'files;
+                }
+                let cut = line
+                    .char_indices()
+                    .map(|(index, _)| index)
+                    .take_while(|index| *index <= MAX_LINE)
+                    .last()
+                    .unwrap_or(0);
+                let (shown, marker) = if line.len() > MAX_LINE {
+                    (&line[..cut], " [line truncated]")
+                } else {
+                    (line, "")
+                };
+                results.push(format!(
+                    "{}:{}:{}: {}{}",
+                    relative.display(),
+                    line_number + 1,
+                    offset + 1,
+                    shown,
+                    marker
+                ));
+            }
+        }
+    }
+    if results.is_empty() {
+        results.push("no matches".into());
+    }
+    if let Some(reason) = stopped {
+        results.push(format!(
+            "[search stopped at {reason}; results may be incomplete]"
+        ));
+    }
+    if skipped > 0 {
+        results.push(format!(
+            "[{skipped} unreadable, binary, or non-UTF-8 file(s) skipped]"
+        ));
+    }
+    if long_lines > 0 {
+        results.push(format!(
+            "[{long_lines} long line(s) searched only through their first {MAX_SCAN_LINE} bytes]"
+        ));
+    }
+    if depth_limited {
+        results.push("[directories deeper than 32 levels were not searched]".into());
+    }
+    Ok(results.join("\n"))
+}

@@ -2,12 +2,12 @@
 
 Model providers over raw HTTP. Everything here implements or serves `recode_core::Provider`.
 This page is for the people building on the crate next: the agent loop, the binary's `doctor`
-command, and the authors of the three adapters that are still placeholders.
+command, and the authors of the two adapters that are still placeholders.
 
 What was verified, and how: `cargo test -p recode-llm` runs the unit tests in `src/` and one
 integration program in `tests/it/` against a local scripted server (`tests/it/common.rs`). No test
-talks to a real provider. No request has been sent to the live Anthropic API from this code; the
-wire shapes come from the documentation notes in research file 07.
+talks to a real provider. Neither the Anthropic nor the OpenAI adapter has been tested against a
+live API from this checkout.
 
 ## Getting a provider
 
@@ -216,13 +216,21 @@ working directory. A full example is `tests/fixtures/mock-script.json`. Unknown 
 several OpenAI models, Gemini 3.1 Pro and xAI a long prompt costs more: use `cost_micro_usd` for
 the meter, not `ModelCaps::price` directly.
 
-## For the authors of the other three adapters
+## OpenAI Responses
 
-`openai_responses.rs`, `openai_chat.rs` and `gemini.rs` are placeholders. Each has the final type
+`OpenAiResponsesProvider` supports text and function calls through the stateless Responses API.
+It requests encrypted reasoning for replay and preserves provider output items in `Origin::wire`.
+Replies are buffered, not streamed live; images, documents, server-side tools, readable reasoning
+summaries and non-default request tempos are not supported.
+The adapter has local HTTP round-trip tests but has not been verified against the live service.
+
+## For the authors of the other two adapters
+
+`openai_chat.rs` and `gemini.rs` are placeholders. Each has the final type
 name, `new(ConnectionSpec, &HttpOptions) -> Result<Self, LlmError>` (what the router calls),
 `FAMILY`, and a `Provider` impl whose `stream` returns `LlmError::Routing("adapter not built")`.
-Keep the constructor signature and the family names (`openai-responses`, `openai-chat`,
-`gemini`); change everything else. Each file has one placeholder test to replace.
+Keep the constructor signature and the family names (`openai-chat`, `gemini`); change everything
+else. Each file has one placeholder test to replace.
 
 Reuse these. They carry the rules of `AGENTS.md`, so an adapter that goes through them cannot
 break the send-once rule by accident:
@@ -255,9 +263,8 @@ of a single event, longer than 64 MiB ends the stream with `LlmError::Stream`.
 
 ## Not done
 
-- The OpenAI Responses, OpenAI Chat and Gemini adapters. Routes to `openai`, `google`,
-  `openrouter` and `local` resolve, and every request to them fails with
-  `routing is not configured: adapter not built`.
+- The OpenAI Chat and Gemini adapters. Routes to connections using those adapters resolve, but
+  requests fail with `routing is not configured: adapter not built`.
 - Image generation. The router resolves `sleeve` to an image model id; no adapter can call one.
 - OAuth token refresh, and reading the `ant` CLI's profile files. A token is taken from the
   environment once.

@@ -1,3 +1,7 @@
-//! The tape: a korg-ledger@v1 journal of everything a take did, with korg-redact@v1 redaction.
+//! Redaction for the tape and stored conversation data.
 //!
-//! Not written yet. See `docs/ARCHITECTURE.md`.
+//! # Limits
+//! The `korg-redact@v1` policy recognizes specified credential shapes; it cannot identify every
+//! possible secret. The append-only tape writer is not yet implemented.
+
+pub mod redact;
