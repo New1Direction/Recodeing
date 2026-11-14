@@ -15,7 +15,8 @@ npm run dev
 ```
 
 Open <http://localhost:3000>. Use Ctrl-C to stop the server. To check a production build, run
-`npm run build`; `npm run start` serves that build.
+`npm run types:check` and `npm run build`; `npm run start` serves that build. The repository's
+GitHub workflow runs these checks with Node.js 24 and installs dependencies from the lockfile.
 
 ## Update content
 

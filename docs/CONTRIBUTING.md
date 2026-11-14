@@ -54,6 +54,18 @@ Keep instructions executable from the stated directory. When changing the swarm,
 implementation. The interactive guide is a simulation, not a runtime dashboard. The image assets
 are described in [assets/README.md](assets/README.md).
 
+For the Fumadocs site, install its locked dependencies and check its types and production build:
+
+```sh
+cd docs-site
+npm ci
+npm run types:check
+npm run build
+```
+
+The documentation job in the GitHub workflow runs these commands separately from the Rust and
+ImOrb checks. It does not publish the site.
+
 ## Limits
 
 Passing tests does not prove a model response is correct or make untrusted code safe. The VM and
