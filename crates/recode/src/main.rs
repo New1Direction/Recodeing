@@ -1,14 +1,14 @@
 //! The first, deliberately small `recode` command.
 
 use anyhow::{Context, Result, bail};
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
 use recode_agent::budget::{CostReservation, RunBudget, RunLimits, RunUsage};
 use recode_agent::eval::{self, EvalOptions, EvalOutcome};
 use recode_agent::swarm::{self, SwarmCheck, SwarmOptions, SwarmProviders, SwarmUpdate};
 use recode_agent::{Agent, Update};
 use recode_core::config::{ConnectionKind, GateMode};
 use recode_core::paths::Dirs;
-use recode_core::{Answer, Block, CancellationToken, Coded, MessageKind, Provider, Role};
+use recode_core::{Answer, Block, CancellationToken, Coded, Delivery, MessageKind, Provider, Role};
 use recode_llm::{
     AnthropicProvider, ConnectionSpec, HttpOptions, MockProvider, OpenAiResponsesProvider,
 };
@@ -27,7 +27,8 @@ mod line;
 #[command(
     version,
     about = "A small terminal coding assistant",
-    args_conflicts_with_subcommands = true
+    args_conflicts_with_subcommands = true,
+    group(ArgGroup::new("prompt_source").args(["prompt", "stream_input"]).multiple(false))
 )]
 struct Args {
     #[command(subcommand)]
@@ -35,8 +36,11 @@ struct Args {
     /// Run one prompt and exit. Without this, read prompts from stdin.
     #[arg(short = 'x', long)]
     prompt: Option<String>,
+    /// Read exactly one text-only recode-line@v1 user message from stdin, then wait for EOF.
+    #[arg(long, conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
+    stream_input: bool,
     /// Emit recode-line@v1 JSON lines for one prompt.
-    #[arg(long, requires = "prompt", conflicts_with = "swarm")]
+    #[arg(long, requires = "prompt_source", conflicts_with = "swarm")]
     stream_json: bool,
     /// Model ID. Can also be set with RECODE_MODEL.
     #[arg(long, env = "RECODE_MODEL")]
@@ -215,6 +219,14 @@ fn main() -> Result<()> {
 
 async fn run_cli() -> Result<()> {
     let mut args = Args::parse();
+    let mut input_delivery = Delivery::PunchIn;
+    if args.stream_input {
+        let (prompt, delivery) = tokio::task::spawn_blocking(line::read_one_prompt)
+            .await
+            .context("JSON input reader stopped unexpectedly")??;
+        args.prompt = Some(prompt);
+        input_delivery = delivery;
+    }
     if let Some(Command::Imorb { action }) = args.command.take() {
         return imorb::run(action);
     }
@@ -1110,10 +1122,13 @@ async fn run_cli() -> Result<()> {
                 &mut agent,
                 &prompt,
                 &interrupts,
-                &cwd,
-                line_take,
-                line_model.as_deref(),
-                budget.as_deref().context("JSON usage meter unavailable")?,
+                line::Options {
+                    cwd: &cwd,
+                    saved: line_take,
+                    model: line_model.as_deref(),
+                    budget: budget.as_deref().context("JSON usage meter unavailable")?,
+                    delivery: input_delivery,
+                },
             )
             .await
         } else {

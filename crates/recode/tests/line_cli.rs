@@ -31,6 +31,235 @@ fn lines(output: &Output) -> Vec<Value> {
         .collect()
 }
 
+fn execute_input(home: &Path, script: &Path, input: &[u8], extra: &[&str]) -> Output {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_recode"))
+        .current_dir(home)
+        .env_clear()
+        .env("HOME", home)
+        .env("RECODE_HOME", home.join("recode-home"))
+        .env("PATH", "/usr/bin:/bin")
+        .args(["--stream-input", "--stream-json", "--mock"])
+        .arg(script)
+        .args(extra)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    if let Err(error) = child.stdin.take().unwrap().write_all(input) {
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+    }
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn one_text_input_preserves_delivery_and_redacts_the_prompt() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[{"text":"Done."}]}).to_string(),
+    )
+    .unwrap();
+    let fake_key = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456789");
+    let input = format!(
+        "{}\r\n",
+        json!({"type":"user", "message":{"content":format!("Inspect {fake_key}")}, "delivery":"line_up"})
+    );
+    let output = execute_input(temp.path(), &script, input.as_bytes(), &["--no-save"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&output.stdout).contains(&fake_key));
+    let first_lines = lines(&output);
+    let user = first_lines
+        .iter()
+        .find(|line| line["type"] == "user")
+        .unwrap();
+    assert_eq!(user["delivery"], "line_up");
+    assert!(
+        user["message"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("[REDACTED:")
+    );
+    assert_eq!(first_lines.last().unwrap()["result"], "Done.");
+    let input =
+        json!({"type":"user", "message":{"content":"Again"}, "delivery":"punch_in"}).to_string();
+    let second = execute_input(temp.path(), &script, input.as_bytes(), &["--no-save"]);
+    assert!(second.status.success());
+    let second_lines = lines(&second);
+    let user = second_lines
+        .iter()
+        .find(|line| line["type"] == "user")
+        .unwrap();
+    assert_eq!(user["delivery"], "punch_in");
+}
+
+#[test]
+fn invalid_json_input_cannot_create_a_take_or_contact_a_provider() {
+    let cases: Vec<Vec<u8>> = vec![
+        Vec::new(),
+        b"not json\n".to_vec(),
+        format!("{{\"type\":\"invalid\",\"secret\":\"sk-{}\"}}\n", "abcdefghijklmnopqrstuvwxyz0123456789").into_bytes(),
+        b"\xff\n".to_vec(),
+        b"{\"type\":\"cut\"}\n".to_vec(),
+        b"{\"type\":\"user\",\"message\":{\"content\":\"first\"}}\n{\"type\":\"user\",\"message\":{\"content\":\"second\"}}\n".to_vec(),
+        b"{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"a\"},{\"type\":\"text\",\"text\":\"b\"}]}}\n".to_vec(),
+        b"{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"url\",\"url\":\"https://example.invalid/image.png\"}}]}}\n".to_vec(),
+        vec![b'x'; 256 * 1024 + 1],
+    ];
+    for input in cases {
+        let temp = tempfile::tempdir().unwrap();
+        let output = execute_input(
+            temp.path(),
+            &temp.path().join("missing-script.json"),
+            &input,
+            &[],
+        );
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("mock script"));
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("sk-"));
+        assert!(!temp.path().join("recode-home/data/recode.db").exists());
+    }
+}
+
+#[test]
+fn structured_input_can_use_normal_text_output() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[{"text":"Plain reply."}]}).to_string(),
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_recode"))
+        .current_dir(temp.path())
+        .env_clear()
+        .env("HOME", temp.path())
+        .env("RECODE_HOME", temp.path().join("recode-home"))
+        .args(["--no-save", "--stream-input", "--mock"])
+        .arg(script)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"{\"type\":\"user\",\"message\":{\"content\":\"Hello\"}}\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Plain reply."));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("recode-line@v1"));
+}
+
+#[test]
+fn structured_input_and_command_line_prompt_are_mutually_exclusive() {
+    let temp = tempfile::tempdir().unwrap();
+    let output = execute_input(
+        temp.path(),
+        &temp.path().join("missing.json"),
+        b"",
+        &["-x", "Other"],
+    );
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn json_input_accepts_the_exact_size_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[{"text":"Done."}]}).to_string(),
+    )
+    .unwrap();
+    let prefix = b"{\"type\":\"user\",\"message\":{\"content\":\"";
+    let suffix = b"\"}}\n";
+    let payload_len = 256 * 1024 - prefix.len() - suffix.len();
+    let mut input = Vec::new();
+    input.extend_from_slice(prefix);
+    input.extend(std::iter::repeat_n(b'x', payload_len));
+    input.extend_from_slice(suffix);
+    assert_eq!(input.len(), 256 * 1024);
+    let output = execute_input(temp.path(), &script, &input, &["--no-save"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let values = lines(&output);
+    let user = values.iter().find(|line| line["type"] == "user").unwrap();
+    assert_eq!(
+        user["message"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .len(),
+        payload_len
+    );
+}
+
+#[test]
+fn structured_input_can_resume_a_saved_take() {
+    use recode_store::Store;
+
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[{"text":"Done."}]}).to_string(),
+    )
+    .unwrap();
+    let first = execute_input(
+        temp.path(),
+        &script,
+        b"{\"type\":\"user\",\"message\":{\"content\":\"First\"}}\n",
+        &[],
+    );
+    assert!(first.status.success());
+    let first_lines = lines(&first);
+    let id = first_lines[0]["session_id"].as_str().unwrap().to_owned();
+    let resumed = execute_input(
+        temp.path(),
+        &script,
+        b"{\"type\":\"user\",\"message\":{\"content\":\"Next\"}}\n",
+        &["--resume", &id],
+    );
+    assert!(
+        resumed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&resumed.stderr)
+    );
+    let resumed_lines = lines(&resumed);
+    assert_eq!(resumed_lines[0]["session_id"], id);
+    assert_eq!(resumed_lines[0]["resumed"], true);
+    let store = Store::open(temp.path().join("recode-home/data/recode.db")).unwrap();
+    let take = store.resolve_take(&id).unwrap();
+    let messages = store.messages(&take.id).unwrap();
+    let prompts: Vec<_> = messages
+        .iter()
+        .filter(|entry| {
+            entry.message.meta.kind == recode_core::MessageKind::Normal
+                && entry.message.role == recode_core::Role::User
+        })
+        .map(|entry| entry.message.text())
+        .collect();
+    assert_eq!(prompts, ["First", "Next"]);
+}
+
 #[test]
 fn stream_orders_tool_results_and_keeps_user_text_redacted() {
     let temp = tempfile::tempdir().unwrap();

@@ -5,11 +5,12 @@ use anyhow::{Context, Result, bail};
 use recode_agent::budget::RunBudget;
 use recode_agent::{Agent, TurnObservation, Update};
 use recode_core::{
-    AgentEvent, Answer, CancellationToken, Coded, Delivery, GateVerdict, NoticeLevel, RunId,
-    StopReason, ToolOutput, Usage,
+    AgentCommand, AgentEvent, Answer, Block, CancellationToken, Coded, Delivery, GateVerdict,
+    NoticeLevel, RunId, StopReason, ToolOutput, Usage,
 };
 use recode_line::{Encoder, EncoderOptions, OutMessage, SessionInfo};
 use std::cell::RefCell;
+use std::io::Read;
 use std::path::Path;
 use std::time::Instant;
 use tokio::io::AsyncWriteExt;
@@ -18,6 +19,43 @@ use tokio::sync::mpsc;
 // Bound both queued lines and individual lines. Rejection cancels rather than dropping output.
 const QUEUED_LINES: usize = 32;
 const MAX_LINE_BYTES: usize = 1024 * 1024;
+const MAX_INPUT_BYTES: u64 = 256 * 1024;
+
+/// Read exactly one complete text prompt before opening a conversation or a model connection.
+pub(super) fn read_one_prompt() -> Result<(String, Delivery)> {
+    let mut bytes = Vec::new();
+    std::io::stdin()
+        .lock()
+        .take(MAX_INPUT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .context("could not read JSON input")?;
+    if bytes.len() as u64 > MAX_INPUT_BYTES {
+        bail!("JSON input exceeds 256 KiB");
+    }
+    if bytes.last() == Some(&b'\n') {
+        bytes.pop();
+        if bytes.last() == Some(&b'\r') {
+            bytes.pop();
+        }
+    }
+    if bytes.contains(&b'\n') || bytes.contains(&b'\r') {
+        bail!("JSON input must contain exactly one line");
+    }
+    let text =
+        std::str::from_utf8(&bytes).map_err(|_| anyhow::anyhow!("JSON input is not UTF-8"))?;
+    let command = recode_line::decode_line(text, 1, &recode_line::DecoderOptions::default())
+        .map_err(|_| anyhow::anyhow!("invalid JSON input message"))?;
+    match command {
+        Some(AgentCommand::Send {
+            mut blocks,
+            delivery,
+        }) if blocks.len() == 1 => match blocks.pop() {
+            Some(Block::Text { text }) => Ok((text, delivery)),
+            _ => bail!("JSON input must contain one text block"),
+        },
+        _ => bail!("JSON input must contain one text-only user message"),
+    }
+}
 
 struct Emitter {
     encoder: Encoder,
@@ -29,6 +67,14 @@ struct Emitter {
 pub(super) struct SavedTake {
     pub record: recode_store::Take,
     pub resumed: bool,
+}
+
+pub(super) struct Options<'a> {
+    pub cwd: &'a Path,
+    pub saved: Option<SavedTake>,
+    pub model: Option<&'a str>,
+    pub budget: &'a RunBudget,
+    pub delivery: Delivery,
 }
 
 impl Emitter {
@@ -69,11 +115,15 @@ pub(super) async fn run(
     agent: &mut Agent,
     prompt: &str,
     interrupts: &InterruptState,
-    cwd: &Path,
-    saved: Option<SavedTake>,
-    model: Option<&str>,
-    budget: &RunBudget,
+    options: Options<'_>,
 ) -> Result<()> {
+    let Options {
+        cwd,
+        saved,
+        model,
+        budget,
+        delivery,
+    } = options;
     // A resumed take can contain older untracked helper usage, so its lifetime total is unknown.
     let complete_take_usage = saved.as_ref().is_none_or(|take| !take.resumed);
     let cancel = CancellationToken::new();
@@ -154,7 +204,7 @@ pub(super) async fn run(
                     TurnObservation::UserMessage(message) => AgentEvent::UserMessage {
                         message: message.id.clone(),
                         text: message.text(),
-                        delivery: Delivery::PunchIn,
+                        delivery,
                     },
                     TurnObservation::RequestStarted { step } => AgentEvent::StepStarted {
                         run: run.clone(),
