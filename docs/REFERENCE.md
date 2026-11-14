@@ -155,6 +155,52 @@ long, and credential-like paths are skipped. Directory sorting, a complex match,
 filesystem call can exceed the deadline, and path checks can race other processes. Local worker
 batches can also use `find_files` with the version 2 batch format described below.
 
+## Read-only delegated investigations
+
+A normal conversation can opt into a helper that gets a separate context and a filtered local
+project copy. Set an explicit shared request limit, for example:
+
+```sh
+recode --provider openai --model YOUR_OPENAI_MODEL --delegate-readonly \
+  --max-requests 12 -x "Use a read-only helper to investigate the tests"
+```
+
+The parent model may call `delegate_investigation` with a `code`, `tests`, or `review` task. The
+helper uses the same provider and model, reads with file tools, and returns a bounded report and
+tool-error count to the parent. It receives the task and filtered files, not the parent conversation
+or a Git diff automatically; a review request needs its relevant context in the task. All parent and helper model requests count toward `--max-requests`;
+each helper can make at most eight requests, and at most three helper attempts may be admitted in a
+user turn. A failed snapshot preparation still uses an attempt; a gate-denied call does not.
+Calls are currently sequential. The model decides whether to use the tool; enabling it does not
+guarantee a helper will be called. Use the existing output and cost-reservation flags to set
+additional limits.
+
+To try the plumbing without a model account, run this from the Recodeing checkout after building:
+
+```sh
+RECODE_CHECKOUT="$PWD"
+RECODE_HELPER_DEMO="$(mktemp -d)"
+printf 'hello\n' > "$RECODE_HELPER_DEMO/public.txt"
+cd "$RECODE_HELPER_DEMO"
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --delegate-readonly --max-requests 5 \
+  --mock "$RECODE_CHECKOUT/examples/mock-delegate.json" -x "Find public.txt"
+```
+
+The fixed responses exercise the helper workflow without contacting a model; they do not measure
+the quality of a real model's investigation. The demo file remains unchanged.
+
+**Limits:** This is read-only investigation, not a general editable or background subagent. The
+helper cannot run a shell, write files, or start another helper. It uses temporary copies on the
+same machine; those are not an operating-system sandbox. The source snapshot excludes ignored,
+protected, credential-like, binary, and files over 256 KiB; it is limited to 2,000 files, 4,000
+entries, and 8 MiB. Missing files in the copy do not prove absence from the original project.
+The final report is limited to 16 KiB; omitted report text is not retained. Tool failures are counted, and claims
+need verification. The task and relevant file contents can reach your chosen model provider and
+incur charges. Temporary copies are normally deleted but may remain after interruption or a crash.
+The permission gate may deny the temporary copy; one-shot `--gate ask` cannot approve it. A failed
+or interrupted started helper stops the turn without an automatic retry, and model outcomes can remain
+unknown. The helper's own transcript is not saved as a separate take.
+
 ## Local swarm
 
 For the ImOrb-backed workflow and its `recode imorb` commands, see the

@@ -325,7 +325,7 @@ async fn make_role(
     Ok((agent, take))
 }
 
-async fn run_role(
+pub(crate) async fn run_role(
     agent: &mut Agent,
     take: Option<TakeId>,
     prompt: String,
@@ -389,6 +389,17 @@ async fn run_role(
         worker_statuses,
         worker_statuses_omitted,
     })
+}
+
+/// Create a bounded filtered copy for an opt-in read-only helper.
+pub(crate) fn readonly_copy(
+    project: &std::path::Path,
+    home: &std::path::Path,
+    parent: &std::path::Path,
+    dirs: &Dirs,
+) -> Result<(PathBuf, SnapshotStats), String> {
+    let snapshot = snapshot::create_workers(project, home, parent, Some(dirs))?;
+    Ok((snapshot.base, snapshot.stats))
 }
 
 fn merge_worker_statuses(previous: &RoleReport, current: &mut RoleReport) {

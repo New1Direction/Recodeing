@@ -52,6 +52,9 @@ struct Args {
     /// Let the normal agent or swarm roles batch reads across temporary local snapshots.
     #[arg(long, conflicts_with_all = ["list_takes", "export_take", "eval", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade"])]
     local_workers: bool,
+    /// Allow up to three read-only helpers per turn, sharing the required model request limit.
+    #[arg(long, requires = "max_requests", conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade"])]
+    delegate_readonly: bool,
     /// Resume a completed saved conversation by its take ID or unique prefix.
     #[arg(long, value_name = "TAKE_ID", conflicts_with = "no_save")]
     resume: Option<String>,
@@ -1043,6 +1046,14 @@ async fn run_cli() -> Result<()> {
     } else {
         None
     };
+    if args.delegate_readonly {
+        agent.enable_readonly_delegation(
+            Dirs::from_env().context("read-only helpers require configured user directories")?,
+        );
+        eprintln!(
+            "[read-only helpers enabled; separate local copies share the model request limit]"
+        );
+    }
     agent.set_gate_mode(gate_mode)?;
     let booth = match args.booth {
         BoothArg::Off => Booth::Off,
@@ -1420,6 +1431,34 @@ async fn run(
                 Update::ToolResult(output) => {
                     if active_tool.as_deref() == Some("batch_read") && !output.is_error {
                         print_batch_status(&output.text());
+                    }
+                    if active_tool.as_deref() == Some("delegate_investigation") && !output.is_error
+                    {
+                        let kind = output
+                            .data
+                            .get("helper_kind")
+                            .and_then(|value| value.as_str())
+                            .map(terminal_safe)
+                            .unwrap_or_else(|| "unknown".into());
+                        let errors = output
+                            .data
+                            .get("tool_errors")
+                            .and_then(|value| value.as_u64())
+                            .map(|count| count.to_string())
+                            .unwrap_or_else(|| "unknown".into());
+                        let truncated = if output
+                            .data
+                            .get("report_truncated")
+                            .and_then(|value| value.as_bool())
+                            == Some(true)
+                        {
+                            "; report truncated"
+                        } else {
+                            ""
+                        };
+                        eprintln!(
+                            "[read-only {kind} helper finished; tool errors: {errors}{truncated}]"
+                        );
                     }
                     if output.data.get("booth").and_then(|value| value.as_str())
                         == Some("unavailable")

@@ -1,0 +1,495 @@
+use recode_agent::budget::{RunBudget, RunLimits};
+use recode_agent::{Agent, Update};
+use recode_core::config::GateMode;
+use recode_core::paths::Dirs;
+use recode_core::{Answer, CancellationToken, Effect};
+use recode_llm::{MockProvider, MockStep};
+use serde_json::json;
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+
+fn dirs(home: &Path, root: &Path) -> Dirs {
+    Dirs {
+        home: home.into(),
+        config: root.join("private-config"),
+        data: root.join("private-data"),
+        cache: root.join("private-cache"),
+    }
+}
+
+fn budget(max_requests: u32) -> Arc<RunBudget> {
+    Arc::new(
+        RunBudget::new(RunLimits {
+            max_requests,
+            output_per_request: 1024,
+            max_requested_output: None,
+        })
+        .unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn helper_has_separate_read_only_context_and_shares_the_request_budget() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let home = temp.path().join("home");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&home).unwrap();
+    fs::create_dir(root.join("private-data")).unwrap();
+    fs::write(root.join("public.txt"), "visible evidence\n").unwrap();
+    fs::write(
+        root.join("private-data/secret.txt"),
+        "PRIVATE_HELPER_TEST\n",
+    )
+    .unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool(
+                "delegate_investigation",
+                json!({"kind":"code","task":"Find public.txt"}),
+            ),
+            MockStep::tool("read_file", json!({"path":"public.txt"})),
+            MockStep::text("Evidence: public.txt is present."),
+            MockStep::text("Finished."),
+        ],
+    ));
+    let budget = budget(8);
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.set_budget(budget.clone());
+    agent.enable_readonly_delegation(dirs(&home, &root));
+    let mut outputs = Vec::new();
+    agent
+        .turn("UNIQUE PARENT CONTEXT: raspberry telescope", |event| {
+            if let Update::ToolResult(output) = event {
+                outputs.push((output.is_error, output.text(), output.data.clone()));
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(outputs.len(), 1);
+    assert!(!outputs[0].0, "{}", outputs[0].1);
+    assert!(outputs[0].1.contains("Evidence: public.txt is present."));
+    assert!(outputs[0].1.contains("untrusted"));
+    assert_eq!(outputs[0].2["helper_kind"], "code");
+    assert_eq!(outputs[0].2["tool_errors"], 0);
+    assert!(
+        outputs[0].2["snapshot"]["omitted_by_policy"]
+            .as_u64()
+            .unwrap()
+            >= 1
+    );
+    assert_eq!(budget.usage().unwrap().admitted_requests, 4);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 4);
+    assert!(
+        requests[0]
+            .tools
+            .iter()
+            .any(|tool| tool.name == "delegate_investigation"
+                && tool.effect == Effect::NonIdempotentEffect)
+    );
+    assert!(!requests[1].tools.iter().any(|tool| matches!(
+        tool.name.as_str(),
+        "delegate_investigation" | "write_file" | "edit_file" | "execute_command"
+    )));
+    assert!(
+        requests[1]
+            .tools
+            .iter()
+            .any(|tool| tool.name == "read_file")
+    );
+    assert!(
+        !serde_json::to_string(&requests[1])
+            .unwrap()
+            .contains("raspberry telescope")
+    );
+    let all_requests = serde_json::to_string(&requests).unwrap();
+    assert!(!all_requests.contains("PRIVATE_HELPER_TEST"));
+    assert!(
+        serde_json::to_string(&requests[3])
+            .unwrap()
+            .contains("Evidence: public.txt is present.")
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("public.txt")).unwrap(),
+        "visible evidence\n"
+    );
+    let snapshot_root = requests[1]
+        .system
+        .iter()
+        .find_map(|part| part.text.strip_prefix("Project root: ").map(str::to_string))
+        .unwrap();
+    assert!(
+        !Path::new(&snapshot_root).exists(),
+        "temporary helper copy was not removed"
+    );
+}
+
+#[tokio::test]
+async fn helper_cannot_use_write_tools_even_if_provider_requests_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let home = temp.path().join("home");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&home).unwrap();
+    fs::write(root.join("public.txt"), "original\n").unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool(
+                "delegate_investigation",
+                json!({"kind":"review","task":"Review public.txt"}),
+            ),
+            MockStep::tool(
+                "write_file",
+                json!({"path":"public.txt","content":"changed\n"}),
+            ),
+            MockStep::text("The write was refused."),
+            MockStep::text("Finished."),
+        ],
+    ));
+    let mut agent = Agent::new(provider, "mock", &root, &home).unwrap();
+    agent.set_budget(budget(8));
+    agent.enable_readonly_delegation(dirs(&home, &root));
+    let mut outputs = Vec::new();
+    agent
+        .turn("Review", |event| {
+            if let Update::ToolResult(output) = event {
+                outputs.push((output.is_error, output.data.clone()));
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(outputs.len(), 1);
+    assert!(!outputs[0].0);
+    assert_eq!(outputs[0].1["tool_errors"], 1);
+    assert_eq!(
+        fs::read_to_string(root.join("public.txt")).unwrap(),
+        "original\n"
+    );
+}
+
+#[tokio::test]
+async fn helper_cannot_read_the_original_project_or_protected_user_data() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let home = temp.path().join("home");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&home).unwrap();
+    fs::create_dir(root.join("private-data")).unwrap();
+    fs::write(
+        root.join("private-data/secret.txt"),
+        "PRIVATE_ABSOLUTE_PATH_TEST\n",
+    )
+    .unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool(
+                "delegate_investigation",
+                json!({"kind":"code","task":"Investigate"}),
+            ),
+            MockStep::tool(
+                "read_file",
+                json!({"path":root.join("private-data/secret.txt")}),
+            ),
+            MockStep::text("The file was not available."),
+            MockStep::text("Finished."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.set_budget(budget(8));
+    agent.enable_readonly_delegation(dirs(&home, &root));
+    let mut output_data = Vec::new();
+    agent
+        .turn("Investigate", |event| {
+            if let Update::ToolResult(output) = event {
+                output_data.push(output.data.clone());
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(output_data.len(), 1);
+    assert_eq!(output_data[0]["tool_errors"], 1);
+    assert!(
+        !serde_json::to_string(&provider.requests())
+            .unwrap()
+            .contains("PRIVATE_ABSOLUTE_PATH_TEST")
+    );
+}
+
+#[tokio::test]
+async fn helper_report_is_bounded_and_keeps_utf8_valid() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let home = temp.path().join("home");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&home).unwrap();
+    let long_report = format!("{}{}", "ordinary line\n".repeat(1151), "😀".repeat(500));
+    assert!(long_report.len() > 16 * 1024);
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool(
+                "delegate_investigation",
+                json!({"kind":"code","task":"Inspect"}),
+            ),
+            MockStep::text(long_report),
+            MockStep::text("Finished."),
+        ],
+    ));
+    let mut agent = Agent::new(provider, "mock", &root, &home).unwrap();
+    agent.set_budget(budget(6));
+    agent.enable_readonly_delegation(dirs(&home, &root));
+    let mut results = Vec::new();
+    agent
+        .turn("Inspect", |event| {
+            if let Update::ToolResult(output) = event {
+                results.push((output.text(), output.data.clone()));
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].1["report_truncated"], true);
+    assert!(results[0].0.contains("helper report truncated;"));
+    assert!(results[0].0.ends_with("bytes omitted and not retained]"));
+    assert!(results[0].1["omitted_bytes"].as_u64().unwrap() > 0);
+    assert!(results[0].0.len() < 17 * 1024);
+}
+
+#[tokio::test]
+async fn helpers_require_a_shared_budget_and_obey_the_per_turn_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let home = temp.path().join("home");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&home).unwrap();
+    let task = json!({"kind":"code","task":"Find evidence"});
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("delegate_investigation", task.clone()),
+            MockStep::text("Finished."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.enable_readonly_delegation(dirs(&home, &root));
+    let mut errors = Vec::new();
+    agent
+        .turn("Investigate", |event| {
+            if let Update::ToolResult(output) = event {
+                errors.push((output.is_error, output.text()));
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(provider.request_count(), 2);
+    assert_eq!(errors.len(), 1);
+    assert!(
+        errors[0].0
+            && errors[0]
+                .1
+                .contains("requires a shared model request limit")
+    );
+
+    let four = MockStep::tool("delegate_investigation", task.clone())
+        .tool_call("delegate_investigation", task.clone())
+        .tool_call("delegate_investigation", task.clone())
+        .tool_call("delegate_investigation", task);
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            four,
+            MockStep::text("One."),
+            MockStep::text("Two."),
+            MockStep::text("Three."),
+            MockStep::text("Finished."),
+            MockStep::tool(
+                "delegate_investigation",
+                json!({"kind":"code","task":"Look again"}),
+            ),
+            MockStep::text("Four."),
+            MockStep::text("Finished again."),
+        ],
+    ));
+    let budget = budget(8);
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.set_budget(budget.clone());
+    agent.enable_readonly_delegation(dirs(&home, &root));
+    let mut results = Vec::new();
+    agent
+        .turn("Investigate", |event| {
+            if let Update::ToolResult(output) = event {
+                results.push((output.is_error, output.text()));
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(results.len(), 4);
+    assert!(results[..3].iter().all(|item| !item.0));
+    assert!(results[3].0 && results[3].1.contains("per-turn helper limit"));
+    assert_eq!(provider.request_count(), 5);
+    assert_eq!(budget.usage().unwrap().admitted_requests, 5);
+    let mut next_results = Vec::new();
+    agent
+        .turn("Look again", |event| {
+            if let Update::ToolResult(output) = event {
+                next_results.push((output.is_error, output.text()));
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(next_results.len(), 1);
+    assert!(!next_results[0].0);
+    assert!(next_results[0].1.contains("Four."));
+    assert_eq!(provider.request_count(), 8);
+    assert_eq!(budget.usage().unwrap().admitted_requests, 8);
+}
+
+#[tokio::test]
+async fn unavailable_or_declined_delegation_never_starts_a_helper() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let home = temp.path().join("home");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&home).unwrap();
+    let task = json!({"kind":"code","task":"Find evidence"});
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("delegate_investigation", task.clone()),
+            MockStep::text("Finished."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.set_budget(budget(6));
+    let mut errors = Vec::new();
+    agent
+        .turn("Investigate", |event| {
+            if let Update::ToolResult(output) = event {
+                errors.push(output.is_error);
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(errors, vec![true]);
+    assert_eq!(provider.request_count(), 2);
+    assert!(
+        !provider.requests()[0]
+            .tools
+            .iter()
+            .any(|tool| tool.name == "delegate_investigation")
+    );
+
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("delegate_investigation", task),
+            MockStep::text("Finished."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.set_budget(budget(6));
+    agent.enable_readonly_delegation(dirs(&home, &root));
+    agent.set_gate_mode(GateMode::Ask).unwrap();
+    let mut questions = 0;
+    agent
+        .turn_asking(
+            "Investigate",
+            |_| {},
+            true,
+            |_| {
+                questions += 1;
+                Answer::Chose { value: "no".into() }
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(questions, 1);
+    assert_eq!(provider.request_count(), 2);
+}
+
+#[tokio::test]
+async fn shared_request_limit_stops_a_helper_without_retrying() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let home = temp.path().join("home");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&home).unwrap();
+    fs::write(root.join("public.txt"), "visible\n").unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool(
+                "delegate_investigation",
+                json!({"kind":"code","task":"Read public.txt"}),
+            ),
+            MockStep::tool("read_file", json!({"path":"public.txt"})),
+            MockStep::text("Must not be sent."),
+        ],
+    ));
+    let budget = budget(2);
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.set_budget(budget.clone());
+    agent.enable_readonly_delegation(dirs(&home, &root));
+    assert!(agent.turn("Read", |_| {}).await.is_err());
+    assert_eq!(provider.request_count(), 2);
+    assert_eq!(budget.usage().unwrap().admitted_requests, 2);
+    assert_eq!(
+        fs::read_to_string(root.join("public.txt")).unwrap(),
+        "visible\n"
+    );
+}
+
+#[tokio::test]
+async fn interruption_stops_a_helper_without_retrying_the_model_call() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let home = temp.path().join("home");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&home).unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool(
+                "delegate_investigation",
+                json!({"kind":"tests","task":"Find tests"}),
+            ),
+            MockStep::text("Too late.").after_ms(5000),
+            MockStep::text("Must not be sent."),
+        ],
+    ));
+    let budget = budget(8);
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.set_budget(budget.clone());
+    agent.enable_readonly_delegation(dirs(&home, &root));
+    let cancel = CancellationToken::new();
+    let signal = cancel.clone();
+    let observer = provider.clone();
+    let canceller = tokio::spawn(async move {
+        let started = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while observer.request_count() < 2 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        signal.cancel();
+        assert!(started.is_ok(), "helper request did not start");
+    });
+    let result = agent
+        .turn_asking_with_cancel("Find tests", |_| {}, false, |_| Answer::Unavailable, cancel)
+        .await;
+    canceller.await.unwrap();
+    assert!(result.is_err());
+    assert_eq!(provider.request_count(), 2);
+    assert_eq!(budget.usage().unwrap().admitted_requests, 2);
+    let snapshot_root = provider.requests()[1]
+        .system
+        .iter()
+        .find_map(|part| part.text.strip_prefix("Project root: ").map(str::to_string))
+        .unwrap();
+    assert!(!Path::new(&snapshot_root).exists());
+}

@@ -183,7 +183,7 @@ impl Agent {
     }
 }
 
-fn safe_scratch_path(path: &Path) -> bool {
+pub(crate) fn safe_scratch_path(path: &Path) -> bool {
     path.to_str().is_some_and(|text| {
         !text.chars().any(char::is_control)
             && crate::require_clean(&serde_json::Value::String(text.to_owned())).is_ok()

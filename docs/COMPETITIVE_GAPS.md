@@ -10,7 +10,7 @@ The links below describe the products as reviewed on 14 November 2026. Their fea
 
 | Area | Published reference | Recodeing today |
 | --- | --- | --- |
-| Delegated work | [Amp's tools and subagents](https://ampcode.com/docs/tools) describe focused agents with separate context. | The local swarm has fixed scout, builder, and reviewer roles. General-purpose delegation from an ordinary conversation is not wired. |
+| Delegated work | [Amp's tools and subagents](https://ampcode.com/docs/tools) describe focused agents with separate context. | An ordinary conversation can opt into sequential read-only helpers with separate contexts and a shared request budget. Editable, background, and parallel helpers are not wired. |
 | Scripted use | [Amp execute mode](https://ampcode.com/docs/cli/execute-mode) documents one-shot use and streaming integrations. | One-shot prompts work. Local swarm inspection and reviewed handoffs have JSON output; the broader `recode-line@v1` streaming protocol is not wired to the CLI. |
 | Long-running work | [Amp's introduction](https://ampcode.com/docs) and [Reason Agent](https://github.com/reason-machines/reason-agent) describe managed sessions and remote access. | ImOrb has durable goals and workspaces on a configured host. The bridge does not dispatch its goal steps to ImOrb's optional remote runner. |
 | Evidence for changes | [Reason Agent](https://github.com/reason-machines/reason-agent) describes pull requests with supporting evidence. | Local swarms provide a bounded diff, optional check, reviewer report, and a plan with a content-bound ID. A host-check input can be compared with the proposal; the record is unauthenticated and does not prove test coverage. |
@@ -30,9 +30,9 @@ of its quality or security.
 2. **Scriptable agent runs.** Wire the existing `recode-line@v1` encoder into the actual CLI,
    then test stream ordering, errors, cancellation, and compatibility with an independent client.
    A JSON plan alone is not a streaming agent API.
-3. **General-purpose delegation.** Let an agent request bounded, separately contextualized
-   helpers with explicit tool permissions, shared budgets, cancellation, and clearly attributed
-   results. Test concurrent calls, partial failures, and hostile project content.
+3. **General-purpose delegation.** Build on the opt-in read-only helper with safely bounded
+   editable and parallel helpers, explicit permissions, shared budgets, cancellation, and
+   attributable results. Test concurrent calls, partial failures, and hostile project content.
 4. **Durable execution.** Exercise complete ImOrb goals on a disposable Docker host, including
    supervisor restart, provider errors, budget exhaustion, and recovery. Only add remote
    dispatch after defining authentication, permissions, replay handling, and failure semantics.

@@ -2006,6 +2006,80 @@ fn opt_in_local_workers_show_individual_model_requested_results() {
 }
 
 #[test]
+fn readonly_delegation_requires_a_limit_and_runs_with_a_mock() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("public.txt"), "visible\n").unwrap();
+    let missing_limit = run(temp.path(), &project, &["--delegate-readonly"]);
+    assert!(!missing_limit.status.success());
+    assert!(missing_limit.stdout.is_empty());
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mock-delegate.json");
+    let output = run(
+        temp.path(),
+        &project,
+        &[
+            "--no-save",
+            "--delegate-readonly",
+            "--max-requests",
+            "5",
+            "--mock",
+            script.to_str().unwrap(),
+            "-x",
+            "Investigate",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Done."));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("read-only helpers enabled"));
+    assert!(stderr.contains("delegate_investigation"));
+    assert!(stderr.contains("read-only code helper finished; tool errors: 0"));
+    assert_eq!(
+        fs::read_to_string(project.join("public.txt")).unwrap(),
+        "visible\n"
+    );
+    let denied_script = temp.path().join("delegate-denied.json");
+    let denied_mock = serde_json::json!({
+        "format":"recode-mock@v1",
+        "steps":[
+            {"tool_calls":[{"name":"delegate_investigation", "input":{"kind":"code", "task":"Inspect"}}]},
+            {"text":"Finished without a helper."}
+        ]
+    });
+    fs::write(&denied_script, denied_mock.to_string()).unwrap();
+    let denied = run(
+        temp.path(),
+        &project,
+        &[
+            "--no-save",
+            "--delegate-readonly",
+            "--max-requests",
+            "5",
+            "--gate",
+            "ask",
+            "--mock",
+            denied_script.to_str().unwrap(),
+            "-x",
+            "Investigate",
+        ],
+    );
+    assert!(
+        denied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&denied.stderr)
+    );
+    assert!(String::from_utf8_lossy(&denied.stdout).contains("Finished without a helper."));
+    let stderr = String::from_utf8_lossy(&denied.stderr);
+    assert!(stderr.contains("[tool failed]"));
+    assert!(!stderr.contains("helper finished"));
+}
+
+#[test]
 fn swarm_can_show_local_worker_statuses_for_each_role() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");

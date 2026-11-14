@@ -27,6 +27,8 @@ durable workspaces and budgeted goals for work you want to follow over time.
 
 The local swarm and durable goals are separate workflows in the same project. The latter uses
 ImOrb's first-party agents, not the local agents running inside an orb.
+For a normal conversation, you can also opt into a bounded [read-only helper](docs/REFERENCE.md#read-only-delegated-investigations)
+with a shared request limit.
 
 ## From task to proposal
 

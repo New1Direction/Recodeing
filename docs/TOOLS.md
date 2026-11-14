@@ -1,7 +1,8 @@
 # Built-in tools
 
 This is the contract for the tools the model can call: names, inputs, what comes back, and the
-rules each one keeps. `recode-tools` implements it. Tool names are plain on purpose.
+rules each one keeps. Most live in `recode-tools`; the opt-in worker and helper tools are in
+`recode-agent`. Tool names are plain on purpose.
 
 Rules every tool keeps:
 
@@ -12,9 +13,29 @@ Rules every tool keeps:
 - Results are text the model reads, plus a `Display` for the screen and small `data` for the tape.
 - Text that came from outside (file contents, command output, web pages) is returned as is and is
   never interpreted as instructions. Tool descriptions say so where it applies.
-- Every result is bounded. When something was cut, the result says how much and how to get the rest.
+- Every result is bounded. When something is cut, the result reports truncation and, where
+  available, how to retrieve the rest.
 - Cancelling requests a stop. Commands are terminated; file and snapshot operations may need to
   finish their current work, and a timed-out worker read may continue after its result is unknown.
+
+## Read-only helper
+
+### `delegate_investigation`
+
+Available only to a normal conversation started with `--delegate-readonly` and a shared model
+request limit. Input has `kind` (`code`, `tests`, or `review`) and a nonblank `task` of at most
+4096 UTF-8 bytes. The helper has a separate context, the same provider and model, and read-only file
+tools. It receives the task and filtered files, not the parent history or a Git diff automatically.
+It cannot run shell commands, edit files, or start another helper. Its bounded report and
+tool-error count return to the parent as untrusted evidence.
+
+The call is a `non_idempotent_effect`: it creates temporary copies and sends model requests. The
+gate sees the project in `reads` and the temporary directory in `writes`. At most three helpers
+start per user turn, sequentially; each can make up to eight model requests, all counted against
+the shared run budget. Failed snapshot preparation still uses an attempt; gate-denied calls do
+not. A failed or interrupted started helper stops the parent turn and is not retried.
+The filtered copies normally disappear after use, but may remain after interruption. See the
+[reference](REFERENCE.md#read-only-delegated-investigations) for cost and snapshot limits.
 
 ## Local worker batch
 

@@ -1,0 +1,32 @@
+{
+  "format": "recode-mock@v1",
+  "steps": [
+    {
+      "tool_calls": [
+        {
+          "name": "delegate_investigation",
+          "input": {
+            "kind": "code",
+            "task": "Find public.txt and report what you can see."
+          }
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        {
+          "name": "read_file",
+          "input": {
+            "path": "public.txt"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The filtered copy contains public.txt."
+    },
+    {
+      "text": "Done. The scripted helper inspected public.txt in a filtered copy."
+    }
+  ]
+}

@@ -2,14 +2,15 @@
 //!
 //! # Limits
 //! Saved takes use the store's append-only history and run journal. The tape writer, automatic
-//! context compaction, settings loading, MCP and general-purpose subagent tools are not wired in
-//! yet; the fixed local swarm is available separately. Initial guidance is optional; mentioned
+//! context compaction, settings loading, MCP and general-purpose editable subagents are not wired
+//! in yet. An opt-in read-only helper and a fixed local swarm are available. Initial guidance is optional; mentioned
 //! files and guidance below the project root are not loaded automatically.
 //! Commands run in the foreground. The redaction policy recognizes common credential formats but
 //! cannot detect every secret. File tools and the gate are not a substitute for an OS sandbox.
 
 mod batch_read;
 pub mod budget;
+mod delegate;
 pub mod eval;
 pub mod imorb;
 mod session;
@@ -30,6 +31,7 @@ use serde_json::Value;
 use session::{Session, blocking};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const MAX_REQUESTS_PER_TURN: usize = 20;
 const MAX_SWARM_REQUESTS_PER_ROLE: usize = 8;
@@ -116,6 +118,8 @@ pub struct Agent {
     swarm_write_scope: Option<SwarmWriteScope>,
     budget: Option<Arc<budget::RunBudget>>,
     worker_dirs: Option<Dirs>,
+    delegate_dirs: Option<Dirs>,
+    delegate_calls: AtomicUsize,
 }
 
 #[derive(Clone)]
@@ -227,12 +231,19 @@ impl Agent {
             swarm_write_scope: None,
             budget: None,
             worker_dirs: None,
+            delegate_dirs: None,
+            delegate_calls: AtomicUsize::new(0),
         })
     }
 
     /// Enable opt-in batched reads on local snapshots, using these protected user directories.
     pub fn enable_local_workers(&mut self, dirs: Dirs) {
         self.worker_dirs = Some(dirs);
+    }
+
+    /// Enable bounded read-only helpers. A shared request budget is required when they run.
+    pub fn enable_readonly_delegation(&mut self, dirs: Dirs) {
+        self.delegate_dirs = Some(dirs);
     }
 
     /// Set the command confinement to use for this conversation.
@@ -403,6 +414,7 @@ impl Agent {
                 "the previous turn failed; start a new conversation".into(),
             ));
         }
+        self.delegate_calls.store(0, Ordering::Relaxed);
         let run = if let Some(session) = &self.session {
             let run = RunId::new();
             let take = session.take.clone();
@@ -483,6 +495,9 @@ impl Agent {
             .collect();
         if self.worker_dirs.is_some() {
             tools.push(batch_read::spec());
+        }
+        if self.delegate_dirs.is_some() && matches!(self.profile, AgentProfile::Normal) {
+            tools.push(delegate::spec());
         }
         let max_requests = self.profile.request_limit(self.normal_turn_request_limit);
         let mut warned_about_context = false;
@@ -800,6 +815,9 @@ impl Agent {
         };
         if call.name == "batch_read" {
             return self.call_batch_read(call, spec, can_ask, ask, cancel).await;
+        }
+        if call.name == "delegate_investigation" {
+            return self.call_delegate(call, spec, can_ask, ask, cancel).await;
         }
         let prepared = match recode_tools::prepare(call, &self.root) {
             Ok(prepared) => prepared,
