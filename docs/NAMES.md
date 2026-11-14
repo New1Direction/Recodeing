@@ -65,7 +65,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Saved prompts, custom commands | **Presets** | Reusable prompts stored as Markdown files. | planned |
 | Execute mode (`-x`) | **One-shot** (`recode -x`) | Run one prompt with no UI and print the answer; approval questions are unavailable. | partial |
 | Stream JSON | **Line out** (`recode-line@v1`) | One JSON object per line for scripts. | Partial: queued and live text input with cut and unsend, and JSON output; live deltas planned |
-| Capability discovery | **Capabilities** (`recode-cli-capabilities@v2`) | Describe built-in integration modes without a model call. | available |
+| Capability discovery | **Capabilities** (`recode-cli-capabilities@v3`) | Describe built-in integration modes without a model call. | available |
 | SDK (TypeScript, Python) | **librecode** | A C header and a Rust crate that drive `recode` over line out. | planned |
 | IDE connect | **Tether** | The editor tells the agent which file and selection you are on. | not planned |
 
@@ -136,7 +136,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | Plugin events | **Taps** | `take.start`, `turn.start`, `tool.call`, `tool.result`, `turn.end`. | planned |
 | Toolboxes (legacy) | **Rack** | Drop an executable in a folder and it becomes a tool. | planned |
 | MCP | MCP | Open standard. `recode mcp list` and `recode mcp inspect NAME` inspect configured servers without connecting; the agent cannot use MCP tools yet. | partial |
-| Workspace MCP approval | `recode mcp approve` | A repo's MCP servers do not start until you approve them. | planned |
+| Workspace MCP approval | `recode mcp approve`, `recode mcp revoke` | Record or remove project-server approval without starting a server; the agent cannot connect servers yet. | partial |
 | Checks, `amp review` | **Soundcheck** | Review rules in Markdown, run against a diff. | planned |
 | Permissions (rule engine) | **Gate** | File and command tools use the gate; CLI modes support interactive approvals, but settings and hooks are not wired in. | partial |
 | Secret redaction | **Bleep** | Recognized credential shapes are redacted before sending or storage; the policy cannot recognize every secret. | partial |

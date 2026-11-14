@@ -82,10 +82,13 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v2` | `crates/recode/src/line.rs` | Built-in JSON and delegation capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v3` | `crates/recode/src/line.rs` | Built-in JSON and delegation capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-mcp-fingerprint@v2` | `crates/recode-mcp/src/config.rs` | Project MCP approval identity; version 1 approvals require renewed approval |
 | `recode-mcp-inventory@v1` | `crates/recode/src/mcp.rs` | Offline view of configured MCP server preflight and stored approval state |
 | `recode-mcp-inspection@v1` | `crates/recode/src/mcp.rs` | Offline review of one MCP server definition and its fingerprint |
+| `recode-mcp-review@v1` | `crates/recode/src/mcp.rs` | Project- and definition-bound review ID required to record approval |
+| `recode-mcp-approval-result@v1` | `crates/recode/src/mcp.rs` | Offline result of recording a reviewed project-server approval |
+| `recode-mcp-revocation-result@v1` | `crates/recode/src/mcp.rs` | Offline result of removing a stored project-server approval |
 | `recode-pedal@v1` | `spec/recode-pedal-v1.md` | Pedals: JSON-RPC over a child process's stdin and stdout |
 | `recode-rack@v1` | `spec/recode-rack-v1.md` | Rack tools: an executable that describes itself and runs |
 | `recode-eval@v1`, `recode-project-eval@v1`, `recode-code-eval@v2` | `crates/recode-agent/src/eval.rs` | Results from the default, multi-file, and VM-backed C comparison suites; C v2 expands the tested inputs |

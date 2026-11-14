@@ -39,6 +39,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Version tag written to the approvals file.
 pub const APPROVALS_VERSION: &str = "recode-mcp-approvals@v1";
+const MAX_APPROVAL_BYTES: u64 = 4 * 1024 * 1024;
 
 /// One stored approval.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,13 +149,48 @@ impl Approvals {
     }
 
     fn read(&self) -> Result<ApprovalsFile, McpError> {
-        let text = match std::fs::read_to_string(&self.path) {
-            Ok(text) => text,
+        use std::io::Read;
+        let metadata = match std::fs::symlink_metadata(&self.path) {
+            Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(ApprovalsFile::default());
             }
             Err(error) => return Err(McpError::io(&self.path, error)),
         };
+        if !metadata.file_type().is_file() || metadata.len() > MAX_APPROVAL_BYTES {
+            return Err(McpError::io(
+                &self.path,
+                "approval file is not a regular file or is too large",
+            ));
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+        }
+        let file = options
+            .open(&self.path)
+            .map_err(|error| McpError::io(&self.path, error))?;
+        let opened = file
+            .metadata()
+            .map_err(|error| McpError::io(&self.path, error))?;
+        if !opened.is_file() || opened.len() > MAX_APPROVAL_BYTES {
+            return Err(McpError::io(
+                &self.path,
+                "approval file is not a regular file or is too large",
+            ));
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_APPROVAL_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| McpError::io(&self.path, error))?;
+        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_APPROVAL_BYTES {
+            return Err(McpError::io(&self.path, "approval file is too large"));
+        }
+        let text = String::from_utf8(bytes)
+            .map_err(|_| McpError::io(&self.path, "approval file is not UTF-8"))?;
         if text.trim().is_empty() {
             return Ok(ApprovalsFile::default());
         }
@@ -183,9 +219,30 @@ impl Approvals {
                 .map(|(project, servers)| (project.clone(), servers.clone()))
                 .collect(),
         };
+        // Project paths and server names are JSON keys, so inspect them explicitly: the common
+        // redactor deliberately does not rewrite object keys. Refuse rather than collapse distinct
+        // names to one redaction marker or write a recognized secret back to disk.
+        let clean = |text: &str| recode_tape::redact::redact_string(text).0 == text;
+        if !body.projects.iter().all(|(project, servers)| {
+            clean(project)
+                && servers
+                    .iter()
+                    .all(|(name, approval)| clean(name) && clean(&approval.fingerprint))
+        }) {
+            return Err(McpError::Io {
+                path: recode_tape::redact::redact_string(&self.path.to_string_lossy()).0,
+                reason: "approval data contains credential-like text".into(),
+            });
+        }
         let mut text =
             serde_json::to_string_pretty(&body).map_err(|error| McpError::io(&self.path, error))?;
         text.push('\n');
+        if u64::try_from(text.len()).unwrap_or(u64::MAX) > MAX_APPROVAL_BYTES {
+            return Err(McpError::io(
+                &self.path,
+                "approval file would exceed its size limit",
+            ));
+        }
         write_atomic(&self.path, text.as_bytes(), None)
     }
 }
@@ -205,41 +262,33 @@ fn now_ms() -> u64 {
 /// reader never sees half a file. `mode` sets the Unix permission bits of the new file.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result<(), McpError> {
     use std::io::Write;
-    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
-    if let Some(parent) = parent {
-        std::fs::create_dir_all(parent).map_err(|error| McpError::io(parent, error))?;
-    }
-    let file_name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "file".to_string());
-    let temp = path.with_file_name(format!(".{file_name}.{}.tmp", std::process::id()));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent).map_err(|error| McpError::io(parent, error))?;
+    // The file is created exclusively with an unpredictable name in the target directory.
+    // A pre-existing file or symlink can never be opened and truncated as our temporary file.
+    let mut temp = tempfile::Builder::new()
+        .prefix(".recode-")
+        .tempfile_in(parent)
+        .map_err(|error| McpError::io(path, error))?;
     #[cfg(unix)]
     if let Some(mode) = mode {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(mode);
+        use std::os::unix::fs::PermissionsExt;
+        temp.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(mode))
+            .map_err(|error| McpError::io(path, error))?;
     }
     #[cfg(not(unix))]
     let _ = mode;
-    let result = (|| {
-        let mut handle = options.open(&temp)?;
-        #[cfg(unix)]
-        if let Some(mode) = mode {
-            // `mode` on open is filtered by the umask and ignored when the file already existed.
-            use std::os::unix::fs::PermissionsExt;
-            handle.set_permissions(std::fs::Permissions::from_mode(mode))?;
-        }
-        handle.write_all(bytes)?;
-        handle.sync_all()?;
-        drop(handle);
-        std::fs::rename(&temp, path)
-    })();
-    if let Err(error) = result {
-        let _ = std::fs::remove_file(&temp);
-        return Err(McpError::io(path, error));
-    }
+    temp.write_all(bytes)
+        .map_err(|error| McpError::io(path, error))?;
+    temp.as_file()
+        .sync_all()
+        .map_err(|error| McpError::io(path, error))?;
+    temp.persist(path)
+        .map_err(|error| McpError::io(path, error.error))?;
     Ok(())
 }
 
@@ -360,6 +409,121 @@ mod tests {
         .unwrap();
         let error = approvals.list(Path::new("/p")).unwrap_err();
         assert!(error.to_string().contains("v9"), "{error}");
+    }
+
+    #[test]
+    fn writing_refuses_credential_like_names_and_preserves_existing_data() {
+        let (_dir, approvals) = store();
+        let secret = format!("ghp_{}", "a".repeat(36));
+        let error = approvals
+            .approve(Path::new("/work"), &secret, "f1")
+            .unwrap_err();
+        assert!(!error.to_string().contains(&secret));
+        assert!(!approvals.path().exists());
+
+        std::fs::create_dir_all(approvals.path().parent().unwrap()).unwrap();
+        let previous = serde_json::json!({
+            "version": APPROVALS_VERSION,
+            "projects": {
+                (format!("/work/{secret}")): {"db": {"fingerprint":"f1","approved_ms":1}}
+            }
+        })
+        .to_string();
+        std::fs::write(approvals.path(), &previous).unwrap();
+        let error = approvals
+            .approve(Path::new("/safe"), "db", "f2")
+            .unwrap_err();
+        assert!(!error.to_string().contains(&secret));
+        assert_eq!(std::fs::read_to_string(approvals.path()).unwrap(), previous);
+    }
+
+    #[test]
+    fn oversized_and_nonregular_approval_files_fail_closed() {
+        let (_dir, approvals) = store();
+        std::fs::create_dir_all(approvals.path()).unwrap();
+        assert!(approvals.list(Path::new("/work")).is_err());
+        assert!(approvals.approve(Path::new("/work"), "db", "f1").is_err());
+        assert!(approvals.path().is_dir());
+        std::fs::remove_dir(approvals.path()).unwrap();
+        let file = std::fs::File::create(approvals.path()).unwrap();
+        file.set_len(MAX_APPROVAL_BYTES + 1).unwrap();
+        assert!(approvals.list(Path::new("/work")).is_err());
+        assert!(approvals.approve(Path::new("/work"), "db", "f1").is_err());
+        assert_eq!(
+            std::fs::metadata(approvals.path()).unwrap().len(),
+            MAX_APPROVAL_BYTES + 1
+        );
+    }
+
+    #[test]
+    fn an_oversized_update_does_not_replace_the_existing_approval_file() {
+        let (_dir, approvals) = store();
+        approvals.approve(Path::new("/work"), "db", "f1").unwrap();
+        let previous = std::fs::read(approvals.path()).unwrap();
+        let oversized = "x".repeat(MAX_APPROVAL_BYTES as usize);
+        assert!(
+            approvals
+                .approve(Path::new("/work"), &oversized, "f2")
+                .is_err()
+        );
+        assert_eq!(std::fs::read(approvals.path()).unwrap(), previous);
+        assert!(
+            approvals
+                .is_approved(Path::new("/work"), "db", "f1")
+                .unwrap()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn approval_file_symlinks_are_not_followed_or_replaced() {
+        use std::os::unix::fs::symlink;
+
+        let (dir, approvals) = store();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "untouched").unwrap();
+        std::fs::create_dir_all(approvals.path().parent().unwrap()).unwrap();
+        symlink(&victim, approvals.path()).unwrap();
+        assert!(approvals.list(Path::new("/work")).is_err());
+        assert!(approvals.approve(Path::new("/work"), "db", "f1").is_err());
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "untouched");
+        assert!(
+            std::fs::symlink_metadata(approvals.path())
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_never_follows_a_preexisting_temp_or_target_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "untouched").unwrap();
+        let target = dir.path().join("approvals.json");
+        let predictable_temp = dir
+            .path()
+            .join(format!(".approvals.json.{}.tmp", std::process::id()));
+        symlink(&victim, &predictable_temp).unwrap();
+        symlink(&victim, &target).unwrap();
+        write_atomic(&target, b"new data", Some(0o600)).unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "untouched");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new data");
+        assert!(
+            std::fs::symlink_metadata(&predictable_temp)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(
+            std::fs::symlink_metadata(&target)
+                .unwrap()
+                .file_type()
+                .is_file()
+        );
     }
 
     #[cfg(unix)]

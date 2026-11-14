@@ -3,10 +3,12 @@
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use recode_core::Coded;
+use recode_core::config::McpServer;
 use recode_core::paths::{Dirs, find_project_root};
 use recode_ext::settings::{self, LoadedSettings, SettingsSource};
-use recode_mcp::{Hub, HubOptions};
+use recode_mcp::{Approvals, Hub, HubOptions, Origin, ServerState, ServerStatus};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
@@ -22,6 +24,15 @@ pub(super) enum Action {
     List,
     /// Show one server's configuration for review without starting it.
     Inspect { name: String },
+    /// Record approval for a reviewed project server without starting it.
+    Approve {
+        name: String,
+        /// Review ID from `recode mcp inspect NAME` in the same project.
+        #[arg(long)]
+        review_id: String,
+    },
+    /// Remove a project-server approval without contacting a server.
+    Revoke { name: String },
 }
 
 pub(super) async fn run(action: Action) -> Result<()> {
@@ -31,6 +42,8 @@ pub(super) async fn run(action: Action) -> Result<()> {
     let report = tokio::task::spawn_blocking(move || match action {
         Action::List => inventory(&dirs, &root),
         Action::Inspect { name } => inspect(&dirs, &root, &name),
+        Action::Approve { name, review_id } => approve(&dirs, &root, &name, &review_id),
+        Action::Revoke { name } => revoke(&dirs, &root, &name),
     })
     .await
     .context("MCP inspection task failed")??;
@@ -117,8 +130,20 @@ fn inventory(dirs: &Dirs, root: &Path) -> Result<String> {
     Ok(serde_json::to_string_pretty(&report)?)
 }
 
-fn inspect(dirs: &Dirs, root: &Path, name: &str) -> Result<String> {
-    let loaded = load(dirs, root)?;
+struct Review<'a> {
+    root: &'a str,
+    def: &'a McpServer,
+    status: ServerStatus,
+    fingerprint: String,
+    review_id: String,
+}
+
+fn review<'a>(
+    loaded: &'a LoadedSettings,
+    dirs: &Dirs,
+    root: &'a Path,
+    name: &str,
+) -> Result<Review<'a>> {
     let def = loaded
         .settings
         .mcp
@@ -128,18 +153,50 @@ fn inspect(dirs: &Dirs, root: &Path, name: &str) -> Result<String> {
     // Fail before displaying or hashing recognized credentials; do not echo the bad definition.
     let fingerprint = recode_mcp::fingerprint(name, def)
         .map_err(|error| anyhow::anyhow!("cannot inspect MCP server ({})", error.code()))?;
-    let status = hub(&loaded, dirs, root)
+    let status = hub(loaded, dirs, root)
         .server_status(name)
         .context("MCP server status is unavailable")?;
+    let root = safe_context(root, name)?;
+    let identity = json!(["recode-mcp-review@v1", root, name, fingerprint]);
+    let review_id = hex::encode(Sha256::digest(serde_json::to_vec(&identity)?));
+    Ok(Review {
+        root,
+        def,
+        status,
+        fingerprint,
+        review_id,
+    })
+}
+
+fn safe_context<'a>(root: &'a Path, name: &str) -> Result<&'a str> {
+    if name.is_empty() || name.len() > MAX_NAME_BYTES {
+        bail!("MCP server name is empty or too long");
+    }
+    let root = root.to_str().context("project path is not valid UTF-8")?;
+    if !recode_tape::redact::scan(&json!([root, name])).is_empty() {
+        bail!("project path or server name cannot be safely used for MCP approval");
+    }
+    Ok(root)
+}
+
+fn inspect(dirs: &Dirs, root: &Path, name: &str) -> Result<String> {
+    let loaded = load(dirs, root)?;
+    let review = review(&loaded, dirs, root, name)?;
+    inspection_report(name, &review)
+}
+
+fn inspection_report(name: &str, review: &Review<'_>) -> Result<String> {
     let report = json!({
         "format": "recode-mcp-inspection@v1",
         "name": name,
-        "origin": status.origin.as_str(),
-        "transport": status.transport.map(|transport| transport.as_str()),
-        "preflight": status.state.as_str(),
-        "error_code": status.error.map(|error| error.code()),
-        "fingerprint": fingerprint,
-        "definition": def,
+        "project_root": review.root,
+        "origin": review.status.origin.as_str(),
+        "transport": review.status.transport.map(|transport| transport.as_str()),
+        "preflight": review.status.state.as_str(),
+        "error_code": review.status.error.as_ref().map(|error| error.code()),
+        "fingerprint": review.fingerprint,
+        "review_id": review.review_id,
+        "definition": review.def,
         "environment_values_checked": false,
         "servers_started": false,
         "agent_integration": false,
@@ -150,4 +207,85 @@ fn inspect(dirs: &Dirs, root: &Path, name: &str) -> Result<String> {
         bail!("MCP inspection exceeds {MAX_INSPECTION_BYTES} bytes");
     }
     Ok(report)
+}
+
+fn approve(dirs: &Dirs, root: &Path, name: &str, expected: &str) -> Result<String> {
+    let loaded = load(dirs, root)?;
+    let review = review(&loaded, dirs, root, name)?;
+    // Only a definition that fits the inspection output can be approved through this CLI.
+    inspection_report(name, &review)?;
+    let Review {
+        root: root_text,
+        status,
+        fingerprint,
+        review_id,
+        ..
+    } = review;
+    if status.origin != Origin::Project {
+        bail!("only project MCP servers use project approval");
+    }
+    if expected != review_id {
+        bail!("MCP review ID does not match this project and definition; inspect it again");
+    }
+    match status.state {
+        ServerState::AwaitingApproval if status.error.is_none() => {}
+        ServerState::Stopped => {}
+        ServerState::AwaitingApproval => bail!("could not read the MCP approvals file"),
+        ServerState::Disabled => {
+            bail!("enable the MCP server and inspect it again before approval")
+        }
+        ServerState::Failed => bail!("MCP server configuration failed preflight"),
+        _ => bail!("MCP server is not in an approvable state"),
+    }
+    let approvals = Approvals::new(dirs.mcp_approvals_file());
+    let already = approvals
+        .is_approved(root, name, &fingerprint)
+        .map_err(|error| anyhow::anyhow!("could not check MCP approval ({})", error.code()))?;
+    if !already {
+        approvals
+            .approve(root, name, &fingerprint)
+            .map_err(|error| anyhow::anyhow!("could not record MCP approval ({})", error.code()))?;
+        let recorded = approvals
+            .is_approved(root, name, &fingerprint)
+            .map_err(|error| anyhow::anyhow!("could not verify MCP approval ({})", error.code()))?;
+        if !recorded {
+            bail!("MCP approval was not found after writing; inspect it before trying again");
+        }
+    }
+    let report = json!({
+        "format": "recode-mcp-approval-result@v1",
+        "name": name,
+        "project_root": root_text,
+        "fingerprint": fingerprint,
+        "review_id": review_id,
+        "status": if already { "already_approved" } else { "approved" },
+        "servers_started": false,
+        "agent_integration": false,
+    });
+    Ok(serde_json::to_string_pretty(&report)?)
+}
+
+fn revoke(dirs: &Dirs, root: &Path, name: &str) -> Result<String> {
+    let root_text = safe_context(root, name)?;
+    let approvals = Approvals::new(dirs.mcp_approvals_file());
+    let removed = approvals
+        .revoke(root, name)
+        .map_err(|error| anyhow::anyhow!("could not remove MCP approval ({})", error.code()))?;
+    if removed {
+        let remaining = approvals.list(root).map_err(|error| {
+            anyhow::anyhow!("could not verify MCP revocation ({})", error.code())
+        })?;
+        if remaining.iter().any(|approval| approval.server == name) {
+            bail!("MCP approval still exists; inspect it before trying again");
+        }
+    }
+    let report = json!({
+        "format": "recode-mcp-revocation-result@v1",
+        "name": name,
+        "project_root": root_text,
+        "status": if removed { "revoked" } else { "not_found" },
+        "running_servers_stopped": false,
+        "agent_integration": false,
+    });
+    Ok(serde_json::to_string_pretty(&report)?)
 }

@@ -27,13 +27,13 @@ globset.workspace = true
 reqwest.workspace = true
 url.workspace = true
 libc.workspace = true
+tempfile.workspace = true
 # Not in the workspace list. Already in the tree through rmcp's `transport-child-process`
 # feature; named here so a stdio server can be put in its own process group and the whole group
 # signalled, without `unsafe` in this crate.
 process-wrap = { version = "10.0", features = ["tokio1"] }
 
 [dev-dependencies]
-tempfile.workspace = true
 axum.workspace = true
 
 # A fake MCP server speaking newline-delimited JSON-RPC on stdin and stdout. Used only by this

@@ -235,6 +235,12 @@ what environment a process gets and what it redacts.
 - A fingerprint covers settings as written, not the contents of the program, files it reads,
   inherited variables or the current values behind environment references. An approval does not
   guarantee the behavior or safety of a server. Credential detection cannot find every secret.
+- A write to the approvals file is refused if any existing project path, server name or stored
+  fingerprint contains recognized credential-like text. The existing file is left untouched.
+- The approvals file must be a regular file, not a symlink, and no larger than 4 MiB. A write uses
+  an exclusively created temporary file and replaces the destination; on Unix the new file is
+  private to its owner. An update that would exceed the limit leaves the old file untouched.
+  Concurrent approval-file writers are not coordinated.
 - Redaction finds exact values of 8 bytes or more that were read from the environment. It does
   not find parts of a value, encoded forms, or values written directly in settings. Tool results
   are never redacted here. The SDK's own debug logging is outside this crate.

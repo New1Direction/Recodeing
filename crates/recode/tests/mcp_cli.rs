@@ -1,6 +1,7 @@
 use recode_core::config::McpServer;
 use recode_mcp::{Approvals, fingerprint};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::net::TcpListener;
 use std::path::Path;
@@ -269,6 +270,8 @@ fn inspection_shows_the_unexpanded_definition_without_starting_it() {
     assert_eq!(report["origin"], "project");
     assert_eq!(report["preflight"], "awaiting-approval");
     assert_eq!(report["fingerprint"], fingerprint("repo", &def).unwrap());
+    assert_eq!(report["project_root"], project.to_str().unwrap());
+    assert_eq!(report["review_id"].as_str().unwrap().len(), 64);
     assert_eq!(
         report["definition"]["env"]["API_TOKEN"],
         "${RECODE_TEST_SECRET}"
@@ -279,6 +282,224 @@ fn inspection_shows_the_unexpanded_definition_without_starting_it() {
     assert_eq!(report["servers_started"], false);
     assert!(!marker.exists());
     assert!(!home.join("state/data").exists());
+}
+
+#[test]
+fn approval_requires_the_current_review_and_never_starts_the_server() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let project = home.join("project");
+    let marker = home.join("server-was-started");
+    write_json(
+        &project.join(".recode/settings.json"),
+        &json!({"mcp":{"servers":{"repo":{"command":"/bin/sh","args":["-c",format!("touch {}",marker.display())]}}}}),
+    );
+    let inspection = mcp(home, &project, &[], &["inspect", "repo"]);
+    assert!(inspection.status.success());
+    let inspected: Value = serde_json::from_slice(&inspection.stdout).unwrap();
+    let review_id = inspected["review_id"].as_str().unwrap();
+    let approved = mcp(
+        home,
+        &project,
+        &[],
+        &["approve", "repo", "--review-id", review_id],
+    );
+    assert!(
+        approved.status.success(),
+        "{}",
+        String::from_utf8_lossy(&approved.stderr)
+    );
+    let report: Value = serde_json::from_slice(&approved.stdout).unwrap();
+    assert_eq!(report["format"], "recode-mcp-approval-result@v1");
+    assert_eq!(report["status"], "approved");
+    assert_eq!(report["review_id"], review_id);
+    assert_eq!(report["servers_started"], false);
+    assert!(!marker.exists());
+    let approval_file = home.join("state/data/mcp-approvals.json");
+    let before = fs::read(&approval_file).unwrap();
+    let second = mcp(
+        home,
+        &project,
+        &[],
+        &["approve", "repo", "--review-id", review_id],
+    );
+    assert!(second.status.success());
+    let second_report: Value = serde_json::from_slice(&second.stdout).unwrap();
+    assert_eq!(second_report["status"], "already_approved");
+    assert_eq!(fs::read(&approval_file).unwrap(), before);
+    let inventory: Value = serde_json::from_slice(&list(home, &project, &[]).stdout).unwrap();
+    assert_eq!(server(&inventory, "repo")["preflight"], "stopped");
+    assert!(!marker.exists());
+    let revoked = mcp(home, &project, &[], &["revoke", "repo"]);
+    assert!(revoked.status.success());
+    let report: Value = serde_json::from_slice(&revoked.stdout).unwrap();
+    assert_eq!(report["format"], "recode-mcp-revocation-result@v1");
+    assert_eq!(report["status"], "revoked");
+    assert_eq!(report["running_servers_stopped"], false);
+    let inventory: Value = serde_json::from_slice(&list(home, &project, &[]).stdout).unwrap();
+    assert_eq!(server(&inventory, "repo")["preflight"], "awaiting-approval");
+    let again = mcp(home, &project, &[], &["revoke", "repo"]);
+    assert!(again.status.success());
+    let report: Value = serde_json::from_slice(&again.stdout).unwrap();
+    assert_eq!(report["status"], "not_found");
+}
+
+#[test]
+fn approval_refuses_changed_definitions_and_a_different_project() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let project = home.join("first");
+    let other = home.join("second");
+    let settings = project.join(".recode/settings.json");
+    let def =
+        json!({"command":"/bin/true","env":{"NODE_OPTIONS":"first"},"include_tools":["read_*"]});
+    write_json(&settings, &json!({"mcp":{"servers":{"repo":def}}}));
+    write_json(
+        &other.join(".recode/settings.json"),
+        &json!({"mcp":{"servers":{"repo":def}}}),
+    );
+    let inspection = mcp(home, &project, &[], &["inspect", "repo"]);
+    assert!(inspection.status.success());
+    let value: Value = serde_json::from_slice(&inspection.stdout).unwrap();
+    let review_id = value["review_id"].as_str().unwrap();
+    let different = mcp(
+        home,
+        &other,
+        &[],
+        &["approve", "repo", "--review-id", review_id],
+    );
+    assert!(!different.status.success());
+    assert!(different.stdout.is_empty());
+    write_json(
+        &settings,
+        &json!({"mcp":{"servers":{"repo":{"command":"/bin/true","env":{"NODE_OPTIONS":"second"}}}}}),
+    );
+    let changed = mcp(
+        home,
+        &project,
+        &[],
+        &["approve", "repo", "--review-id", review_id],
+    );
+    assert!(!changed.status.success());
+    assert!(changed.stdout.is_empty());
+    assert!(!home.join("state/data").exists());
+}
+
+#[test]
+fn approval_refuses_invalid_untrusted_or_unreadable_states_without_echoing_them() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let project = home.join("project");
+    let settings = project.join(".recode/settings.json");
+    write_json(
+        &settings,
+        &json!({"mcp":{"servers":{"repo":{"command":"/bin/true"}}}}),
+    );
+    let inspection = mcp(home, &project, &[], &["inspect", "repo"]);
+    let report: Value = serde_json::from_slice(&inspection.stdout).unwrap();
+    let review_id = report["review_id"].as_str().unwrap();
+    let stale = mcp(
+        home,
+        &project,
+        &[],
+        &["approve", "repo", "--review-id", "PRIVATE_FIXTURE"],
+    );
+    assert!(!stale.status.success());
+    assert!(!String::from_utf8_lossy(&stale.stderr).contains("PRIVATE_FIXTURE"));
+    let approval_file = home.join("state/data/mcp-approvals.json");
+    fs::create_dir_all(approval_file.parent().unwrap()).unwrap();
+    fs::write(&approval_file, "private-fixture invalid").unwrap();
+    let broken = mcp(
+        home,
+        &project,
+        &[],
+        &["approve", "repo", "--review-id", review_id],
+    );
+    assert!(!broken.status.success());
+    assert!(broken.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&broken.stderr).contains("private-fixture"));
+    assert_eq!(
+        fs::read_to_string(&approval_file).unwrap(),
+        "private-fixture invalid"
+    );
+    let revoke = mcp(home, &project, &[], &["revoke", "repo"]);
+    assert!(!revoke.status.success());
+    assert!(revoke.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&revoke.stderr).contains("private-fixture"));
+    assert_eq!(
+        fs::read_to_string(&approval_file).unwrap(),
+        "private-fixture invalid"
+    );
+    fs::remove_file(&approval_file).unwrap();
+    write_json(
+        &settings,
+        &json!({"mcp":{"servers":{"repo":{"command":"/bin/true","disabled":true}}}}),
+    );
+    let disabled = mcp(home, &project, &[], &["inspect", "repo"]);
+    let disabled: Value = serde_json::from_slice(&disabled.stdout).unwrap();
+    let disabled_id = disabled["review_id"].as_str().unwrap();
+    let refused = mcp(
+        home,
+        &project,
+        &[],
+        &["approve", "repo", "--review-id", disabled_id],
+    );
+    assert!(!refused.status.success());
+    assert!(!approval_file.exists());
+}
+
+#[test]
+fn approval_rejects_personal_servers_and_credential_like_project_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let project = home.join("project");
+    write_json(&project.join(".recode/settings.json"), &json!({}));
+    write_json(
+        &home.join("state/config/settings.json"),
+        &json!({"mcp":{"servers":{"personal":{"command":"/bin/true"}}}}),
+    );
+    let inspection = mcp(home, &project, &[], &["inspect", "personal"]);
+    assert!(inspection.status.success());
+    let report: Value = serde_json::from_slice(&inspection.stdout).unwrap();
+    let review_id = report["review_id"].as_str().unwrap();
+    let refused = mcp(
+        home,
+        &project,
+        &[],
+        &["approve", "personal", "--review-id", review_id],
+    );
+    assert!(!refused.status.success());
+    assert!(refused.stdout.is_empty());
+    assert!(!home.join("state/data").exists());
+
+    let secret_name = format!("ghp_{}", "a".repeat(36));
+    let unsafe_project = home.join(&secret_name);
+    write_json(
+        &unsafe_project.join(".recode/settings.json"),
+        &json!({"mcp":{"servers":{"repo":{"command":"/bin/true"}}}}),
+    );
+    let unsafe_inspection = mcp(home, &unsafe_project, &[], &["inspect", "repo"]);
+    assert!(!unsafe_inspection.status.success());
+    assert!(unsafe_inspection.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&unsafe_inspection.stderr).contains(&secret_name));
+    assert!(!home.join("state/data").exists());
+}
+
+#[test]
+fn revocation_can_remove_approval_for_a_server_no_longer_configured() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let project = home.join("project");
+    write_json(&project.join(".recode/settings.json"), &json!({}));
+    let approvals = Approvals::new(home.join("state/data/mcp-approvals.json"));
+    approvals
+        .approve(&project, "old-server", "old-fingerprint")
+        .unwrap();
+    let output = mcp(home, &project, &[], &["revoke", "old-server"]);
+    assert!(output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["status"], "revoked");
+    assert!(approvals.list(&project).unwrap().is_empty());
 }
 
 #[test]
@@ -307,6 +528,25 @@ fn inspection_rejects_secrets_missing_servers_and_oversized_reports() {
     assert!(!oversized.status.success());
     assert!(oversized.stdout.is_empty());
     assert!(String::from_utf8_lossy(&oversized.stderr).contains("exceeds"));
+    let def: McpServer =
+        serde_json::from_value(json!({"command":"/bin/true","args":["x".repeat(256*1024)]}))
+            .unwrap();
+    let identity = json!([
+        "recode-mcp-review@v1",
+        project.to_str().unwrap(),
+        "repo",
+        fingerprint("repo", &def).unwrap()
+    ]);
+    let review_id = hex::encode(Sha256::digest(serde_json::to_vec(&identity).unwrap()));
+    let refused = mcp(
+        home,
+        &project,
+        &[],
+        &["approve", "repo", "--review-id", &review_id],
+    );
+    assert!(!refused.status.success());
+    assert!(refused.stdout.is_empty());
+    assert!(!home.join("state/data").exists());
     write_json(
         &settings,
         &json!({"mcp":{"servers":{"repo":{"command":"/bin/true","args":["\u{202e}".repeat(50_000)]}}}}),

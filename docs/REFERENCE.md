@@ -60,10 +60,10 @@ shortens long fields; it may still reveal other private information in project p
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v2` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v3` JSON object describing the built-in
 JSON input and output limits and read-only delegation support. It does not contact a provider or
-open a project. Older builds can report version `v1`; clients should inspect the format and ignore
-fields they do not recognize.
+open a project. Older builds can report version `v1` or `v2`; clients should inspect the format
+and ignore fields they do not recognize.
 
 **Discovery limits:** This reports what the binary implements, not whether a model account,
 permission, sandbox or provider is available. Use `recode --doctor` for local setup checks; it
@@ -78,7 +78,7 @@ The discovery object's fields are:
 | `json_output` | The flag, line and queue limits, saved-take support, live-delta support, and whether a result may be missing after an output failure. Lifetime usage on resume and actual cost are unknown. |
 | `live_json_input` | The live-input flag, byte and queue limits, EOF behavior and supported controls. |
 | `delegation` | The opt-in flag, project access, whether batches run in parallel on the same machine, and whether OS sandboxing, editable helpers or background helpers are implemented. |
-| `mcp` | The read-only inventory command and its limits; server startup and agent integration are not implemented by that command. |
+| `mcp` | Offline inventory and inspection, local approval and revocation, their limits, and whether they start servers or integrate tools into the agent. |
 
 A one-shot run can write [`recode-line@v1`](../spec/recode-line-v1.md) JSON lines to stdout,
 with diagnostics on stderr:
@@ -266,11 +266,27 @@ level also has `format`, `environment_values_checked`, `servers_started`, and `a
 
 To review a particular definition, run `recode mcp inspect NAME` from the intended project.
 Its `recode-mcp-inspection@v1` report includes the configured command, arguments, URL,
-environment and header expressions, tool filter, preflight status, and approval fingerprint.
-It does not expand environment references. The fingerprint identifies the definition, not the
-project root or the server's actual behavior; it is not an approval or an authentication.
+environment and header expressions, tool filter, project root, preflight status, fingerprint and
+`review_id`. It does not expand environment references. The review ID binds the project path and
+server name to the fingerprint; it is not an authentication or an approval.
 
-**MCP inventory limits:** The command accepts at most 256 servers and server names up to 256
+After checking the project, definition and limits, a person can record project-server approval:
+
+```sh
+recode mcp approve NAME --review-id REVIEW_ID_FROM_INSPECTION
+```
+
+The command refuses a changed definition, a different project, a disabled or invalid server, and
+an unreadable approvals file. It writes a local approval and prints `recode-mcp-approval-result@v1`;
+it does not start or contact the server. Personal servers from the user settings do not use
+project approval. Approvals are stored in `~/.local/share/recode/mcp-approvals.json`, or under
+`RECODE_HOME/data` when that override is set. Use `recode mcp list` to check the preflight state.
+
+`recode mcp revoke NAME` removes a stored approval for the current project, including one for a
+server no longer configured. It reports whether an approval was removed. It does not stop a server
+already running in another process.
+
+**MCP limits:** The commands accept at most 256 servers and server names up to 256
 UTF-8 bytes. It stops if settings cannot be read or have warnings, rather than silently omitting
 them. It validates environment references with placeholders, so it cannot say whether the real
 variables exist or whether a connection will succeed. Server names are redacted for common
@@ -282,8 +298,16 @@ or fingerprint recognized credentials, including literal values under sensitive 
 header names, but its detector cannot recognize every secret. An inspection report is capped at
 256 KiB; review it before sharing.
 Stored version 1 approvals do not match the newer fingerprint and require renewed approval.
-There is not yet a CLI command to approve or start a server, and the main agent cannot use MCP
-tools. The library is available to developers with its own [limits](../crates/recode-mcp/src/INTERFACE.md#limits).
+Review, approval and revocation require a UTF-8 project path and server name with no recognized
+credentials. They do not bind
+program contents, files read by a server or the values behind environment references; those can
+change after review. The local approvals file does not coordinate concurrent writers, which can
+lose one another's updates. A write is refused if the existing approval data contains recognized
+credential-like text. The approval file must be a regular file, not a symlink, and at most 4 MiB.
+If approval or revocation output fails after the write, inspect the recorded
+state before trying again. There is not yet a CLI command to start a server, and the
+main agent cannot use MCP tools. The library is available to developers with its own
+[limits](../crates/recode-mcp/src/INTERFACE.md#limits).
 
 ## Offline demo
 

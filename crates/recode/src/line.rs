@@ -28,7 +28,7 @@ pub(super) fn print_capabilities() -> Result<()> {
     use std::io::Write;
 
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v2",
+        "format": "recode-cli-capabilities@v3",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -80,10 +80,17 @@ pub(super) fn print_capabilities() -> Result<()> {
         "mcp": {
             "inventory_command": "recode mcp list",
             "inspection_command": "recode mcp inspect",
+            "approval_command": "recode mcp approve",
+            "revocation_command": "recode mcp revoke",
+            "approval_requires_review_id": true,
+            "approval_writes_local_file": true,
+            "revocation_writes_local_file": true,
+            "revocation_stops_running_servers": false,
             "max_servers": super::mcp::MAX_SERVERS,
             "max_name_bytes": super::mcp::MAX_NAME_BYTES,
             "max_inspection_bytes": super::mcp::MAX_INSPECTION_BYTES,
-            "preflight_only": true,
+            "inventory_preflight_only": true,
+            "inspection_preflight_only": true,
             "real_server_environment_checked": false,
             "servers_started": false,
             "agent_integration": false
