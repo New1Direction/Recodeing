@@ -285,6 +285,84 @@ fn inspection_shows_the_unexpanded_definition_without_starting_it() {
 }
 
 #[test]
+fn personal_inspection_uses_only_user_settings_and_does_not_start_a_server() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let project = home.join("project");
+    let marker = home.join("started");
+    fs::create_dir_all(&project).unwrap();
+    write_json(
+        &home.join("state/config/settings.json"),
+        &json!({"mcp":{
+            "startup_timeout_secs":12,
+            "servers":{"shared":{"command":"/bin/sh","args":["-c",format!("touch {}", marker.display())],
+            "env":{"API_TOKEN":"${RECODE_TEST_SECRET}"}}}
+        }}),
+    );
+    write_json(
+        &project.join(".recode/settings.json"),
+        &json!({"mcp":{"servers":{
+            "shared":{"command":"/bin/false","args":[]}
+        }}}),
+    );
+    let fake_secret = format!("ghp_{}", "z".repeat(36));
+    let personal_list = mcp(home, &project, &[], &["list", "--personal"]);
+    assert!(personal_list.status.success());
+    let listing: Value = serde_json::from_slice(&personal_list.stdout).unwrap();
+    assert_eq!(listing["format"], "recode-mcp-personal-inventory@v1");
+    assert_eq!(listing["servers"].as_array().unwrap().len(), 1);
+    assert_eq!(server(&listing, "shared")["origin"], "user");
+    assert_eq!(listing["environment_values_checked"], false);
+    assert_eq!(listing["servers_started"], false);
+    let output = mcp(
+        home,
+        &project,
+        &[("RECODE_TEST_SECRET", &fake_secret)],
+        &["inspect", "shared", "--personal"],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let raw = String::from_utf8(output.stdout).unwrap();
+    assert!(!raw.contains(&fake_secret));
+    let report: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(report["format"], "recode-mcp-personal-inspection@v1");
+    assert_eq!(report["origin"], "user");
+    assert_eq!(report["definition"]["command"], "/bin/sh");
+    assert_eq!(
+        report["definition"]["env"]["API_TOKEN"],
+        "${RECODE_TEST_SECRET}"
+    );
+    assert_eq!(
+        report["project_root"],
+        project.canonicalize().unwrap().to_str().unwrap()
+    );
+    assert_eq!(report["selection_preflight"], "eligible-offline");
+    assert_eq!(report["startup_timeout_secs"], 12);
+    assert_eq!(report["environment_values_checked"], false);
+    assert_eq!(report["servers_started"], false);
+    assert_eq!(report["review_id"].as_str().unwrap().len(), 64);
+    assert!(!marker.exists());
+
+    // Even malformed project settings are irrelevant to this personal-only review.
+    fs::write(project.join(".recode/settings.json"), "invalid").unwrap();
+    let personal_again = mcp(home, &project, &[], &["inspect", "shared", "--personal"]);
+    assert!(personal_again.status.success());
+    assert_eq!(personal_again.stdout, raw.as_bytes());
+    let personal_list_again = mcp(home, &project, &[], &["list", "--personal"]);
+    assert!(personal_list_again.status.success());
+    assert_eq!(personal_list_again.stdout, personal_list.stdout);
+    assert!(
+        !mcp(home, &project, &[], &["inspect", "shared"])
+            .status
+            .success()
+    );
+    assert!(!marker.exists());
+}
+
+#[test]
 fn approval_requires_the_current_review_and_never_starts_the_server() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path();

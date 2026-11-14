@@ -65,6 +65,9 @@ struct Args {
     /// Start a named personal MCP server for this conversation (repeat for several).
     #[arg(long = "mcp-server", value_name = "NAME", conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
     mcp_servers: Vec<String>,
+    /// Bind each selected personal server to its inspected review ID, in selection order.
+    #[arg(long = "mcp-review-id", value_name = "ID", requires = "mcp_servers")]
+    mcp_review_ids: Vec<String>,
     /// Let the normal agent or swarm roles batch reads across temporary local snapshots.
     #[arg(long, conflicts_with_all = ["list_takes", "export_take", "eval", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade"])]
     local_workers: bool,
@@ -1150,6 +1153,7 @@ async fn run_cli() -> Result<()> {
             start_personal_mcp(
                 &mut agent,
                 &args.mcp_servers,
+                &args.mcp_review_ids,
                 &cwd,
                 &interrupts,
                 &mut active_hub,
@@ -1246,6 +1250,7 @@ async fn run_cli() -> Result<()> {
 async fn start_personal_mcp(
     agent: &mut Agent,
     names: &[String],
+    review_ids: &[String],
     cwd: &Path,
     interrupts: &InterruptState,
     active_hub: &mut Option<recode_mcp::Hub>,
@@ -1256,10 +1261,13 @@ async fn start_personal_mcp(
         .canonicalize()
         .context("cannot resolve the project directory")?;
     let names = names.to_vec();
+    let review_ids = review_ids.to_vec();
     let count = names.len();
-    let hub = tokio::task::spawn_blocking(move || mcp::selected_user_hub(&dirs, &root, &names))
-        .await
-        .context("the personal MCP settings reader stopped unexpectedly")??;
+    let hub = tokio::task::spawn_blocking(move || {
+        mcp::selected_user_hub(&dirs, &root, &names, &review_ids)
+    })
+    .await
+    .context("the personal MCP settings reader stopped unexpectedly")??;
     *active_hub = Some(hub.clone());
     *interrupts
         .mcp

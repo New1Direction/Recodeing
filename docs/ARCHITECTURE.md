@@ -82,10 +82,13 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v4` | `crates/recode/src/line.rs` | Built-in JSON, delegation and opt-in personal MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v5` | `crates/recode/src/line.rs` | Built-in JSON, delegation and opt-in personal MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-mcp-fingerprint@v2` | `crates/recode-mcp/src/config.rs` | Project MCP approval identity; version 1 approvals require renewed approval |
 | `recode-mcp-inventory@v1` | `crates/recode/src/mcp.rs` | Offline view of configured MCP server preflight and stored approval state |
+| `recode-mcp-personal-inventory@v1` | `crates/recode/src/mcp.rs` | Offline list of personal MCP server preflight states |
 | `recode-mcp-inspection@v1` | `crates/recode/src/mcp.rs` | Offline review of one MCP server definition and its fingerprint |
+| `recode-mcp-personal-inspection@v1` | `crates/recode/src/mcp.rs` | Offline review of the personal definition used by `--mcp-server` |
+| `recode-mcp-personal-review@v1` | `crates/recode/src/mcp.rs` | Optional binding of a personal server, project root, definition and startup timeout |
 | `recode-mcp-review@v1` | `crates/recode/src/mcp.rs` | Project- and definition-bound review ID required to record approval |
 | `recode-mcp-approval-result@v1` | `crates/recode/src/mcp.rs` | Offline result of recording a reviewed project-server approval |
 | `recode-mcp-revocation-result@v1` | `crates/recode/src/mcp.rs` | Offline result of removing a stored project-server approval |

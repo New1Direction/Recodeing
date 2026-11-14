@@ -22,9 +22,18 @@ pub(super) const MAX_SELECTED_SERVERS: usize = 8;
 #[derive(Subcommand)]
 pub(super) enum Action {
     /// List server preflight states as JSON without starting a server.
-    List,
+    List {
+        /// List only personal settings, as used by --mcp-server.
+        #[arg(long)]
+        personal: bool,
+    },
     /// Show one server's configuration for review without starting it.
-    Inspect { name: String },
+    Inspect {
+        name: String,
+        /// Inspect only personal settings, as used by --mcp-server.
+        #[arg(long)]
+        personal: bool,
+    },
     /// Record approval for a reviewed project server without starting it.
     Approve {
         name: String,
@@ -39,10 +48,18 @@ pub(super) enum Action {
 pub(super) async fn run(action: Action) -> Result<()> {
     let dirs = Dirs::from_env().context("could not locate Recode settings")?;
     let cwd = std::env::current_dir().context("could not locate the project")?;
-    let root = find_project_root(&cwd, Path::exists);
+    let root = if matches!(
+        &action,
+        Action::Inspect { personal: true, .. } | Action::List { personal: true }
+    ) {
+        cwd.canonicalize()
+            .context("cannot resolve the project directory")?
+    } else {
+        find_project_root(&cwd, Path::exists)
+    };
     let report = tokio::task::spawn_blocking(move || match action {
-        Action::List => inventory(&dirs, &root),
-        Action::Inspect { name } => inspect(&dirs, &root, &name),
+        Action::List { personal } => inventory(&dirs, &root, personal),
+        Action::Inspect { name, personal } => inspect(&dirs, &root, &name, personal),
         Action::Approve { name, review_id } => approve(&dirs, &root, &name, &review_id),
         Action::Revoke { name } => revoke(&dirs, &root, &name),
     })
@@ -69,6 +86,11 @@ fn load(dirs: &Dirs, root: &Path) -> Result<LoadedSettings> {
             .join(", ");
         bail!("could not inspect MCP settings ({codes}); fix the settings warnings first");
     }
+    validate_inventory(&loaded)?;
+    Ok(loaded)
+}
+
+fn validate_inventory(loaded: &LoadedSettings) -> Result<()> {
     if loaded.settings.mcp.servers.len() > MAX_SERVERS {
         bail!("MCP inventory supports at most {MAX_SERVERS} servers");
     }
@@ -81,11 +103,16 @@ fn load(dirs: &Dirs, root: &Path) -> Result<LoadedSettings> {
     {
         bail!("an MCP server name exceeds {MAX_NAME_BYTES} bytes");
     }
-    Ok(loaded)
+    Ok(())
 }
 
 /// Build a hub from explicitly selected personal servers. Project settings are not read.
-pub(super) fn selected_user_hub(dirs: &Dirs, root: &Path, names: &[String]) -> Result<Hub> {
+pub(super) fn selected_user_hub(
+    dirs: &Dirs,
+    root: &Path,
+    names: &[String],
+    review_ids: &[String],
+) -> Result<Hub> {
     if names.is_empty() || names.len() > MAX_SELECTED_SERVERS {
         bail!("select between 1 and {MAX_SELECTED_SERVERS} personal MCP servers");
     }
@@ -101,18 +128,24 @@ pub(super) fn selected_user_hub(dirs: &Dirs, root: &Path, names: &[String]) -> R
     if unique.len() != names.len() {
         bail!("a personal MCP server was selected more than once");
     }
-    let loaded = settings::load(dirs, None, None).map_err(|error| {
-        anyhow::anyhow!("could not load personal MCP settings ({})", error.code())
-    })?;
-    if !loaded.warnings.is_empty() {
-        bail!("personal MCP settings have warnings; inspect and fix them before starting servers");
+    if !review_ids.is_empty()
+        && (review_ids.len() != names.len()
+            || review_ids.iter().any(|id| {
+                id.len() != 64
+                    || !id
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            }))
+    {
+        bail!("provide one valid personal review ID per selected server, in the same order");
     }
+    let loaded = load_personal(dirs)?;
     let timeout = loaded.settings.mcp.startup_timeout_secs;
     if timeout.is_some_and(|value| !(1..=120).contains(&value)) {
         bail!("personal MCP startup timeout must be between 1 and 120 seconds");
     }
     let mut selected = BTreeMap::new();
-    for name in names {
+    for (index, name) in names.iter().enumerate() {
         let server =
             loaded.settings.mcp.servers.get(name).ok_or_else(|| {
                 anyhow::anyhow!("a selected personal MCP server is not configured")
@@ -120,12 +153,18 @@ pub(super) fn selected_user_hub(dirs: &Dirs, root: &Path, names: &[String]) -> R
         if server.disabled || server.deferred {
             bail!("a selected personal MCP server is disabled or deferred");
         }
-        recode_mcp::fingerprint(name, server).map_err(|error| {
+        let fingerprint = recode_mcp::fingerprint(name, server).map_err(|error| {
             anyhow::anyhow!(
                 "a selected personal MCP server cannot be reviewed ({})",
                 error.code()
             )
         })?;
+        if let Some(expected) = review_ids.get(index) {
+            let actual = personal_review_id(root, name, &fingerprint, timeout)?;
+            if expected != &actual {
+                bail!("a personal MCP review ID no longer matches; inspect the server again");
+            }
+        }
         selected.insert(name.clone(), server.clone());
     }
     let hub = Hub::new(HubOptions::new(
@@ -147,6 +186,16 @@ pub(super) fn selected_user_hub(dirs: &Dirs, root: &Path, names: &[String]) -> R
         );
     }
     Ok(hub)
+}
+
+fn load_personal(dirs: &Dirs) -> Result<LoadedSettings> {
+    let loaded = settings::load(dirs, None, None).map_err(|error| {
+        anyhow::anyhow!("could not load personal MCP settings ({})", error.code())
+    })?;
+    if !loaded.warnings.is_empty() {
+        bail!("personal MCP settings have warnings; inspect and fix them before starting servers");
+    }
+    Ok(loaded)
 }
 
 pub(super) fn failure_codes(hub: &Hub) -> String {
@@ -185,8 +234,14 @@ fn hub(loaded: &LoadedSettings, dirs: &Dirs, root: &Path) -> Hub {
     Hub::new(options)
 }
 
-fn inventory(dirs: &Dirs, root: &Path) -> Result<String> {
-    let loaded = load(dirs, root)?;
+fn inventory(dirs: &Dirs, root: &Path, personal: bool) -> Result<String> {
+    let loaded = if personal {
+        let loaded = load_personal(dirs)?;
+        validate_inventory(&loaded)?;
+        loaded
+    } else {
+        load(dirs, root)?
+    };
     let hub = hub(&loaded, dirs, root);
     let servers: Vec<_> = hub
         .status()
@@ -206,7 +261,7 @@ fn inventory(dirs: &Dirs, root: &Path) -> Result<String> {
         })
         .collect();
     let report = json!({
-        "format": "recode-mcp-inventory@v1",
+        "format": if personal { "recode-mcp-personal-inventory@v1" } else { "recode-mcp-inventory@v1" },
         "servers": servers,
         "environment_values_checked": false,
         "servers_started": false,
@@ -228,6 +283,7 @@ fn review<'a>(
     dirs: &Dirs,
     root: &'a Path,
     name: &str,
+    personal: bool,
 ) -> Result<Review<'a>> {
     let def = loaded
         .settings
@@ -238,7 +294,23 @@ fn review<'a>(
     // Fail before displaying or hashing recognized credentials; do not echo the bad definition.
     let fingerprint = recode_mcp::fingerprint(name, def)
         .map_err(|error| anyhow::anyhow!("cannot inspect MCP server ({})", error.code()))?;
-    let status = hub(loaded, dirs, root)
+    let inspection_hub = if personal {
+        let mut servers = BTreeMap::new();
+        servers.insert(name.to_string(), def.clone());
+        let options = HubOptions::new(
+            McpSettings {
+                servers,
+                startup_timeout_secs: loaded.settings.mcp.startup_timeout_secs,
+            },
+            dirs,
+            root,
+        )
+        .with_env(Arc::new(|_| Some("not-evaluated".to_owned())));
+        Hub::new(options)
+    } else {
+        hub(loaded, dirs, root)
+    };
+    let status = inspection_hub
         .server_status(name)
         .context("MCP server status is unavailable")?;
     let root = safe_context(root, name)?;
@@ -264,10 +336,76 @@ fn safe_context<'a>(root: &'a Path, name: &str) -> Result<&'a str> {
     Ok(root)
 }
 
-fn inspect(dirs: &Dirs, root: &Path, name: &str) -> Result<String> {
-    let loaded = load(dirs, root)?;
-    let review = review(&loaded, dirs, root, name)?;
-    inspection_report(name, &review)
+fn inspect(dirs: &Dirs, root: &Path, name: &str, personal: bool) -> Result<String> {
+    let loaded = if personal {
+        load_personal(dirs)?
+    } else {
+        load(dirs, root)?
+    };
+    if personal && name.chars().any(char::is_control) {
+        bail!("a personal MCP server name cannot contain control characters");
+    }
+    let review = review(&loaded, dirs, root, name, personal)?;
+    if personal {
+        personal_inspection_report(name, &review, loaded.settings.mcp.startup_timeout_secs)
+    } else {
+        inspection_report(name, &review)
+    }
+}
+
+fn personal_review_id(
+    root: &Path,
+    name: &str,
+    fingerprint: &str,
+    timeout: Option<u64>,
+) -> Result<String> {
+    let root = safe_context(root, name)?;
+    let effective_timeout = timeout.unwrap_or(recode_mcp::hub::DEFAULT_STARTUP_TIMEOUT.as_secs());
+    let identity = json!([
+        "recode-mcp-personal-review@v1",
+        root,
+        name,
+        fingerprint,
+        effective_timeout
+    ]);
+    Ok(hex::encode(Sha256::digest(serde_json::to_vec(&identity)?)))
+}
+
+fn personal_inspection_report(
+    name: &str,
+    review: &Review<'_>,
+    timeout: Option<u64>,
+) -> Result<String> {
+    let effective_timeout = timeout.unwrap_or(recode_mcp::hub::DEFAULT_STARTUP_TIMEOUT.as_secs());
+    let selection_preflight = if review.def.disabled {
+        "disabled"
+    } else if review.def.deferred {
+        "deferred"
+    } else if !(1..=120).contains(&effective_timeout) {
+        "invalid-timeout"
+    } else if review.status.state != ServerState::Stopped {
+        "failed"
+    } else {
+        "eligible-offline"
+    };
+    let report = json!({
+        "format": "recode-mcp-personal-inspection@v1",
+        "name": name,
+        "project_root": review.root,
+        "origin": "user",
+        "transport": review.status.transport.map(|transport| transport.as_str()),
+        "preflight": review.status.state.as_str(),
+        "selection_preflight": selection_preflight,
+        "error_code": review.status.error.as_ref().map(|error| error.code()),
+        "startup_timeout_secs": effective_timeout,
+        "fingerprint": review.fingerprint,
+        "review_id": personal_review_id(Path::new(review.root), name, &review.fingerprint, timeout)?,
+        "definition": review.def,
+        "environment_values_checked": false,
+        "servers_started": false,
+        "agent_integration": false,
+    });
+    bounded_inspection(&report)
 }
 
 fn inspection_report(name: &str, review: &Review<'_>) -> Result<String> {
@@ -286,6 +424,10 @@ fn inspection_report(name: &str, review: &Review<'_>) -> Result<String> {
         "servers_started": false,
         "agent_integration": false,
     });
+    bounded_inspection(&report)
+}
+
+fn bounded_inspection(report: &serde_json::Value) -> Result<String> {
     // Direction/control escapes can expand the JSON, so measure what will actually be written.
     let report = super::json_terminal_safe(&serde_json::to_string_pretty(&report)?);
     if report.len().saturating_add(1) > MAX_INSPECTION_BYTES {
@@ -296,7 +438,7 @@ fn inspection_report(name: &str, review: &Review<'_>) -> Result<String> {
 
 fn approve(dirs: &Dirs, root: &Path, name: &str, expected: &str) -> Result<String> {
     let loaded = load(dirs, root)?;
-    let review = review(&loaded, dirs, root, name)?;
+    let review = review(&loaded, dirs, root, name, false)?;
     // Only a definition that fits the inspection output can be approved through this CLI.
     inspection_report(name, &review)?;
     let Review {

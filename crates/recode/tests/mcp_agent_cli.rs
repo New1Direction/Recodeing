@@ -119,6 +119,25 @@ impl Fixture {
     fn log(&self) -> String {
         fs::read_to_string(&self.log).unwrap_or_default()
     }
+
+    fn personal_review_id(&self, name: &str) -> String {
+        let output = Command::new(env!("CARGO_BIN_EXE_recode"))
+            .current_dir(&self.project)
+            .env_clear()
+            .env("HOME", self.dir.path())
+            .env("RECODE_HOME", self.dir.path().join("home"))
+            .env("PATH", "/usr/bin:/bin")
+            .args(["mcp", "inspect", name, "--personal"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        report["review_id"].as_str().unwrap().to_string()
+    }
 }
 
 fn write_json(path: &Path, value: &Value) {
@@ -207,6 +226,159 @@ fn all_selected_servers_must_pass_preflight_before_any_start() {
         !fixture.log.exists(),
         "another server started before preflight completed"
     );
+}
+
+#[test]
+fn personal_review_id_blocks_changed_configuration_timeout_and_project() {
+    let fixture = Fixture::new("ok");
+    let original = fixture.personal_review_id("local");
+    assert!(!fixture.log.exists());
+    let wrong_count = fixture.output(&[
+        "--mcp-server",
+        "local",
+        "--mcp-review-id",
+        &original,
+        "--mcp-review-id",
+        &original,
+        "-x",
+        "Inspect",
+    ]);
+    assert!(!wrong_count.status.success());
+    assert!(String::from_utf8_lossy(&wrong_count.stderr).contains("one valid personal review ID"));
+    assert!(!fixture.log.exists());
+    let output = fixture.output(&[
+        "--mcp-server",
+        "local",
+        "--mcp-review-id",
+        &original,
+        "-x",
+        "Inspect",
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(fixture.log().ends_with("closed\n"));
+    fs::remove_file(&fixture.log).unwrap();
+
+    fixture.settings(
+        &json!({"mcp":{"startup_timeout_secs":42,"servers":{"local":{
+            "command":"python3", "args":[fixture.server,"ok"],
+            "env":{"RECODE_MCP_TEST_LOG":fixture.log}
+        }}}}),
+    );
+    let output = fixture.output(&[
+        "--mcp-server",
+        "local",
+        "--mcp-review-id",
+        &original,
+        "-x",
+        "Inspect",
+    ]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("review ID no longer matches"));
+    assert!(!fixture.log.exists());
+    let current = fixture.personal_review_id("local");
+    assert_ne!(current, original);
+
+    let other_project = fixture.dir.path().join("other-project");
+    fs::create_dir(&other_project).unwrap();
+    let output = fixture
+        .command()
+        .current_dir(&other_project)
+        .args([
+            "--mcp-server",
+            "local",
+            "--mcp-review-id",
+            &current,
+            "-x",
+            "Inspect",
+        ])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("review ID no longer matches"));
+    assert!(!fixture.log.exists());
+
+    fixture.settings(
+        &json!({"mcp":{"startup_timeout_secs":42,"servers":{"local":{
+            "command":"python3", "args":[fixture.server,"ok","changed"],
+            "env":{"RECODE_MCP_TEST_LOG":fixture.log}
+        }}}}),
+    );
+    let output = fixture.output(&[
+        "--mcp-server",
+        "local",
+        "--mcp-review-id",
+        &current,
+        "-x",
+        "Inspect",
+    ]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("review ID no longer matches"));
+    assert!(!fixture.log.exists());
+    let refreshed = fixture.personal_review_id("local");
+    let output = fixture.output(&[
+        "--mcp-server",
+        "local",
+        "--mcp-review-id",
+        &refreshed,
+        "-x",
+        "Inspect",
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(fixture.log().ends_with("closed\n"));
+}
+
+#[test]
+fn multiple_review_ids_must_match_server_selection_order() {
+    let fixture = Fixture::new("ok");
+    let def = json!({"command":"python3", "args":[fixture.server,"ok"],
+                     "env":{"RECODE_MCP_TEST_LOG":fixture.log}});
+    fixture.settings(&json!({"mcp":{"servers":{"local":def,"other":def}}}));
+    let local = fixture.personal_review_id("local");
+    let other = fixture.personal_review_id("other");
+    assert_ne!(local, other);
+    let wrong_order = fixture.output(&[
+        "--mcp-server",
+        "local",
+        "--mcp-server",
+        "other",
+        "--mcp-review-id",
+        &other,
+        "--mcp-review-id",
+        &local,
+        "-x",
+        "Inspect",
+    ]);
+    assert!(!wrong_order.status.success());
+    assert!(String::from_utf8_lossy(&wrong_order.stderr).contains("review ID no longer matches"));
+    assert!(!fixture.log.exists());
+
+    let correct = fixture.output(&[
+        "--mcp-server",
+        "local",
+        "--mcp-server",
+        "other",
+        "--mcp-review-id",
+        &local,
+        "--mcp-review-id",
+        &other,
+        "-x",
+        "Inspect",
+    ]);
+    assert!(
+        correct.status.success(),
+        "{}",
+        String::from_utf8_lossy(&correct.stderr)
+    );
+    assert_eq!(fixture.log().matches("started\n").count(), 2);
+    assert_eq!(fixture.log().matches("closed\n").count(), 2);
 }
 
 #[test]

@@ -60,9 +60,9 @@ shortens long fields; it may still reveal other private information in project p
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v4` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v5` JSON object describing the built-in
 JSON input and output limits and read-only delegation support. It does not contact a provider or
-open a project. Older builds can report version `v1` or `v2`; clients should inspect the format
+open a project. Older builds can report earlier versions; clients should inspect the format
 and ignore fields they do not recognize.
 
 **Discovery limits:** This reports what the binary implements, not whether a model account,
@@ -322,17 +322,39 @@ below with the path and arguments of a server you trust:
 {"mcp":{"servers":{"my_server":{"command":"/absolute/path/to/server","args":[]}}}}
 ```
 
-Start an interactive conversation with `recode --mcp-server my_server --gate workspace`. Repeat
-`--mcp-server NAME` to select more personal servers, up to eight. Only selected servers start.
-Their tools are offered to the normal agent and cross its permission gate. The default `free`
-mode allows external tool calls without a question; `workspace` and `ask` require approval for
-each external call unless a rule or remembered approval allows it. In one-shot and JSON modes
-where nobody can answer, calls requiring approval are refused.
+List and review personal definitions without connecting:
+
+```sh
+recode mcp list --personal
+recode mcp inspect my_server --personal
+```
+
+The list uses `recode-mcp-personal-inventory@v1`. The `recode-mcp-personal-inspection@v1` report
+contains the unexpanded definition, fingerprint, effective startup timeout and a `review_id`.
+`selection_preflight: eligible-offline` means offline checks passed; it does not check the real
+environment or connect to the server. To bind
+startup to that review, run from the same working directory:
+
+```sh
+recode --mcp-server my_server --mcp-review-id REVIEW_ID_FROM_INSPECTION --gate workspace
+```
+
+`--mcp-review-id` is optional. When provided, the CLI checks the current personal definition,
+server name, canonical working directory and effective startup timeout before starting anything.
+Repeat `--mcp-server NAME` to select more personal servers, up to eight. If using review IDs, give
+one `--mcp-review-id ID` for every server, in the same order. A stale or mismatched ID stops the
+run. IDs are not authentication and do not bind server executable contents, files it reads, or
+environment-variable values.
+
+Only selected servers start. Their tools are offered to the normal agent and cross its permission
+gate. The default `free` mode allows external tool calls without a question; `workspace` and
+`ask` require approval for each external call unless a rule or remembered approval allows it.
+In one-shot and JSON modes where nobody can answer, calls requiring approval are refused.
 
 The CLI reads **only user settings** for this option. It does not load or start project MCP
-settings, even if a project uses the same server name. The offline `recode mcp inspect` command
-merges user and project definitions, so its report may differ from the personal server started
-by this option; review the user settings file for the actual personal definition.
+settings, even if a project uses the same server name. Without `--personal`, `recode mcp inspect`
+merges user and project definitions and its report can differ from the personal server started
+by this option.
 
 **Limits:** A selected server starts before the model request and may run code or make network
 requests. Server processes are not confined by the command booth and can access resources

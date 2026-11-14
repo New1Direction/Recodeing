@@ -28,7 +28,7 @@ pub(super) fn print_capabilities() -> Result<()> {
     use std::io::Write;
 
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v4",
+        "format": "recode-cli-capabilities@v5",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -95,6 +95,10 @@ pub(super) fn print_capabilities() -> Result<()> {
             "servers_started": false,
             "agent_integration": true,
             "personal_server_flag": "--mcp-server",
+            "personal_list_flag": "--personal",
+            "personal_inspection_flag": "--personal",
+            "personal_review_id_flag": "--mcp-review-id",
+            "personal_review_ids_required": false,
             "max_selected_servers": super::mcp::MAX_SELECTED_SERVERS,
             "project_servers_supported": false,
             "deferred_tools_supported": false,
