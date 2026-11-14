@@ -1,0 +1,24 @@
+[package]
+name = "orbd-runner"
+version = "0.1.0"
+edition = "2024"
+description = "ImOrb remote runner: executes allowlisted build/test jobs for a control host"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "orbd-runner"
+path = "src/main.rs"
+
+# Pure Rust only (no C build steps), so it builds for aarch64-apple-darwin anywhere.
+[dependencies]
+anyhow = "1"
+ed25519-dalek = "2"
+getrandom = "0.2"
+hex = "0.4"
+libc = "0.2"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"

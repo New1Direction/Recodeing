@@ -8,13 +8,14 @@ demo is a useful first step: it uses fixed responses and does not contact an AI 
 You need Rust 1.92 or newer, Cargo, and a C/C++ toolchain. From the Recodeing checkout:
 
 ```sh
-cargo build -p recode
+cargo build --locked
 RECODE_BIN="$PWD/target/debug/recode"
 RECODE_CHECKOUT="$PWD"
 "$RECODE_BIN" --doctor
 ```
 
-Cargo may download dependencies. `--doctor` reports local configuration and native sandbox
+This builds the terminal and the bundled workspace runtime. Cargo may download dependencies.
+`--doctor` reports local configuration and native sandbox
 capabilities without contacting a provider; it cannot confirm that an API key or model is valid.
 Keep `RECODE_BIN` and `RECODE_CHECKOUT` in the same shell for the examples below.
 
@@ -69,6 +70,7 @@ and enter `/end` on its own line. `/cancel` discards a paste.
 | `--gate ask` | In an interactive session, ask before actions that change things. One-shot mode refuses those requiring approval. |
 | `--booth required` | Require the native sandbox for shell commands; it does not sandbox every part of the agent. |
 | `--swarm` | Run the fixed team on separate copies and leave a proposal for review. |
+| `imorb` | Plan and control a durable, budgeted goal using the included workspace runtime. |
 | `--no-save` | Keep conversation history out of the local conversation store. Swarm workspaces can still remain on disk. |
 
 For a real swarm task, add `--swarm -x "YOUR TASK"`; see the [swarm guide](SWARM_GUIDE.md).

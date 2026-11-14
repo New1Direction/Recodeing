@@ -5,10 +5,13 @@ before touching code and `docs/NAMES.md` before naming anything.
 
 ## Hard rules
 
-1. **`unsafe` lives in `crates/recode-ffi` and nowhere else.** Every other crate inherits
-   `unsafe_code = "deny"` from the workspace. Every `unsafe` block has a `// SAFETY:` comment.
+1. **New `unsafe` lives in `crates/recode-ffi`.** Recodeing crates inherit `unsafe_code = "deny"`
+   from the workspace. Every new `unsafe` block has a `// SAFETY:` comment. The imported `orbd/`
+   runtime and runner retain pre-existing unsafe OS calls as a tracked integration exception;
+   do not add more outside `recode-ffi`. See `docs/MERGE_NOTES.md` before changing them.
 2. **Languages have jobs.** C (`native/`) talks to the operating system. C++ (`engine/`) does the
-   heavy text work. Rust (`crates/`) is everything else. Do not move a job across that line.
+   heavy text work. Rust (`crates/`) is everything else. The existing imported `orbd/` OS calls
+   are legacy integration debt, not a precedent for new cross-boundary work.
 3. **The headers are the contract.** `native/include/recode_native.h` and
    `engine/include/recode_engine.h` say what each function does. If an implementation needs the
    contract to change, change the header and say so in your report; never drift from it silently.
@@ -53,7 +56,8 @@ before touching code and `docs/NAMES.md` before naming anything.
 | Task | Command |
 | --- | --- |
 | Build everything | `cargo build --workspace` |
-| Test everything | `cargo test --workspace` |
+| Test without Docker | `scripts/check.sh` |
+| Test everything, on a disposable Docker host | `ORBD_ISOLATION_DISPOSABLE=1 orbd/scripts/check.sh --full` plus Recodeing tests |
 | Test one crate | `cargo test -p recode-core` |
 | C layer tests | `make -C native test` |
 | C++ engine tests | `make -C engine test` |

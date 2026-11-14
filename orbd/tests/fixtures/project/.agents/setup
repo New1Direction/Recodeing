@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Fixture setup: idempotent, observable, and records what it could see.
+set -euo pipefail
+mkdir -p prepared
+echo "setup run at $(date +%s%N) attempt=${ORB_HOOK_ATTEMPT:-?}" >> prepared/setup-runs.log
+# Idempotent "install": only does work when missing.
+if [ ! -f prepared/tool.txt ]; then
+  echo "prepared tool v1" > prepared/tool.txt
+fi
+# Record only the *names* of visible ORB_SECRET_* variables (must be none).
+env | cut -d= -f1 | grep '^ORB_SECRET_' > prepared/setup-secret-names.txt || true
+echo "setup done"

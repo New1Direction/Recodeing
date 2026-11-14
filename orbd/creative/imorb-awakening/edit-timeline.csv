@@ -1,0 +1,6 @@
+shot,scene,start_frame,end_frame_exclusive,frame_count,start_timecode,end_timecode_exclusive,duration_seconds,clip
+S01,sleep,0,120,120,00:00:00:00,00:00:05:00,5,S01.mov
+S02,wake,120,216,96,00:00:05:00,00:00:09:00,4,S02.mov
+S03,work,216,312,96,00:00:09:00,00:00:13:00,4,S03.mov
+S04,wave,312,456,144,00:00:13:00,00:00:19:00,6,S04.mov
+S05,network,456,600,144,00:00:19:00,00:00:25:00,6,S05.mov

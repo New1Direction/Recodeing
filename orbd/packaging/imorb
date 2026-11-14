@@ -1,0 +1,5 @@
+#!/bin/sh
+# The package owns these files; no shell profiles or global Bun installation.
+export ORBD_PACKAGED=1
+export PATH="$HOME/.local/share/imorb/runtime/bin:/usr/lib/imorb/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+exec /usr/lib/imorb/orbd app --bind 127.0.0.1:0 "$@"

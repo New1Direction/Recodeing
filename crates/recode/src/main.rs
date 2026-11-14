@@ -1,7 +1,7 @@
 //! The first, deliberately small `recode` command.
 
 use anyhow::{Context, Result, bail};
-use clap::{Parser, ValueEnum};
+use clap::{Parser, Subcommand, ValueEnum};
 use recode_agent::budget::{CostReservation, RunBudget, RunLimits, RunUsage};
 use recode_agent::eval::{self, EvalOptions, EvalOutcome};
 use recode_agent::swarm::{self, SwarmCheck, SwarmOptions, SwarmProviders, SwarmUpdate};
@@ -20,9 +20,17 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+mod imorb;
+
 #[derive(Parser)]
-#[command(version, about = "A small terminal coding assistant")]
+#[command(
+    version,
+    about = "A small terminal coding assistant",
+    args_conflicts_with_subcommands = true
+)]
 struct Args {
+    #[command(subcommand)]
+    command: Option<Command>,
     /// Run one prompt and exit. Without this, read prompts from stdin.
     #[arg(short = 'x', long)]
     prompt: Option<String>,
@@ -151,6 +159,15 @@ struct Args {
     doctor: bool,
 }
 
+#[derive(Subcommand)]
+enum Command {
+    /// Plan and control an explicitly configured ImOrb swarm.
+    Imorb {
+        #[command(subcommand)]
+        action: imorb::Action,
+    },
+}
+
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum BoothArg {
     Off,
@@ -184,7 +201,10 @@ fn main() -> Result<()> {
 }
 
 async fn run_cli() -> Result<()> {
-    let args = Args::parse();
+    let mut args = Args::parse();
+    if let Some(Command::Imorb { action }) = args.command.take() {
+        return imorb::run(action);
+    }
     let reservation = cost_reservation(&args);
     if args.fixture_list {
         println!("Suite: {}", eval::PROJECT_FORMAT);

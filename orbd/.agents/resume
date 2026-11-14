@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Ensure the Docker daemon (needed by the end-to-end tests) is running.
+# Idempotent and fast; installs nothing. Works with or without Amp:
+#   * already running (a normal Linux host, CI): nothing to do;
+#   * a dockerd process exists but is not answering yet: wait for it;
+#   * inside an Amp orb: run dockerd as a supervised orb service;
+#   * systemd present: start the docker unit;
+#   * otherwise: start dockerd in the background with its log in /tmp.
+set -euo pipefail
+# Inside an ImOrb orb (ORB_ID is set by the hook runner) there is no Docker
+# daemon; only the unit tests run there.
+if [ -n "${ORB_ID:-}" ]; then
+  exit 0
+fi
+if docker info >/dev/null 2>&1; then
+  exit 0
+fi
+if pgrep -x dockerd >/dev/null 2>&1; then
+  # A daemon is already running (or still starting): wait for it. Never start
+  # a second path to it. `systemctl start docker` here once activated
+  # docker.socket, which replaced the live daemon's socket.
+  how="the running dockerd (pid $(pgrep -x dockerd | head -1))"
+elif command -v amp >/dev/null 2>&1; then
+  amp orb service start docker-daemon --command 'sudo dockerd' >/dev/null
+  how="amp orb service logs docker-daemon"
+elif command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files docker.service >/dev/null 2>&1 \
+   && sudo -n systemctl start docker 2>/dev/null; then
+  how="systemctl status docker"
+else
+  sudo -n sh -c 'nohup dockerd >/tmp/dockerd.log 2>&1 &'
+  how="/tmp/dockerd.log"
+fi
+for _ in $(seq 1 60); do
+  docker info >/dev/null 2>&1 && exit 0
+  sleep 0.25
+done
+echo "docker daemon did not come up within ~15s; check: $how" >&2
+exit 1

@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# The Linux orb only edits this package; Swift builds run on a runner.
+set -euo pipefail
+echo "swiftcalc: nothing to install in the orb"

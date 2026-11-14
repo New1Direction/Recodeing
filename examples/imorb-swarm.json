@@ -1,0 +1,21 @@
+{
+  "format": "recode-imorb-swarm@v1",
+  "objective": "Replace this with the coding task",
+  "acceptance": "Replace this with the behavior you will review",
+  "max_usd": 1.0,
+  "deadline_secs": 1800,
+  "code_scout": { "orb": "code-scout", "model": "provider/scout-model", "max_usd": 0.15, "max_tokens": 50000 },
+  "test_scout": { "orb": "test-scout", "model": "provider/scout-model", "max_usd": 0.15, "max_tokens": 50000 },
+  "builder": { "orb": "builder", "model": "provider/builder-model", "max_usd": 0.5, "max_tokens": 50000 },
+  "reviewer": { "orb": "reviewer", "model": "provider/different-review-model", "max_usd": 0.2, "max_tokens": 50000 },
+  "baseline": {
+    "command": "scripts/check.sh",
+    "criteria": [{ "id": "baseline", "description": "The combined project's fast checks pass", "command": "scripts/check.sh" }]
+  },
+  "proposal": {
+    "command": "scripts/check.sh",
+    "criteria": [{ "id": "proposal", "description": "The combined project's fast checks pass with the proposal", "command": "scripts/check.sh" }]
+  },
+  "protect": [],
+  "require": []
+}

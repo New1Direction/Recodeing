@@ -1,0 +1,24 @@
+# Project registry spec for ImOrb itself (reviewed in Git).
+# In an orb only the unit tests run: there is no Docker daemon inside.
+
+id = "imorb"
+url = "https://github.com/New1Direction/ImOrb"
+identity = "github.com/New1Direction/ImOrb"
+default_branch = "main"
+
+[[tests]]
+name = "unit"
+command = "cargo test --lib --offline --locked && (cd agent && bun test) && (cd worker && bun test)"
+timeout_secs = 1200
+
+[verification]
+test = "unit"
+protect = ["tests/", "migrations/", "scripts/acceptance/"]
+
+[restrictions]
+network = "restricted"
+allow_egress = []
+effects = []
+push = false
+forbidden_commands = ['\bgit\s+push\b', '\bgh\s', '\bcurl\b', '\bwget\b', '\bdocker\b', '\bcargo\s+(publish|login|install)\b']
+notes = "No Docker in the orb: verify with `cargo test --lib --offline --locked`, never the end-to-end suites."

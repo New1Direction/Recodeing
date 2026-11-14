@@ -1,0 +1,57 @@
+# Project registry spec for repo.ing (reviewed in Git; load with
+#   orbd host project add --file projects/repo.ing.toml)
+#
+# repo.ing runs markets on Solana and moves real money in production. Agents
+# working on it investigate and fix code in isolated orbs only: no secrets,
+# no production URLs, no chain or database access beyond local tests, no
+# pushes, no external effects.
+
+id = "repo.ing"
+url = "https://github.com/New1Direction/repo.ing"
+identity = "github.com/New1Direction/repo.ing"
+default_branch = "main"
+
+# Provisioning (runs once per environment key, with network, no secrets;
+# captured in the orb snapshot so independent verification sees the same
+# toolchain). Node 22 to match CI (.github/workflows/test.yml), verified
+# against nodejs.org's published SHA-256.
+setup = '''
+arch=$(uname -m); case "$arch" in x86_64) arch=x64;; aarch64) arch=arm64;; esac
+base=https://nodejs.org/dist/latest-v22.x
+name=$(curl -fsSL "$base/SHASUMS256.txt" | awk -v a="linux-$arch.tar.gz" '$2 ~ a"$" {print $2; exit}')
+curl -fsSL "$base/SHASUMS256.txt" | grep " $name\$" > /tmp/node.sha256
+curl -fsSL -o "/tmp/$name" "$base/$name"
+(cd /tmp && sha256sum -c node.sha256)
+sudo mkdir -p /opt/node && sudo tar -xzf "/tmp/$name" -C /opt/node --strip-components=1
+for b in node npm npx; do sudo ln -sf "/opt/node/bin/$b" "/usr/local/bin/$b"; done
+node --version
+npm ci --no-audit --no-fund
+'''
+
+# Approved test commands. "quick" is the repo's required pre-merge check:
+# every tests/*.test.mjs that needs no database or validator.
+[[tests]]
+name = "quick"
+command = "node scripts/ci/run-quick-tests.mjs"
+timeout_secs = 900
+
+[verification]
+test = "quick"
+protect = ["tests/"]   # existing tests may not be edited or deleted to make a run pass
+
+[restrictions]
+network = "restricted"
+allow_egress = ["registry.npmjs.org"]
+effects = []      # no deploy, payment or any other external effect
+push = false
+forbidden_commands = [
+  # live / production scripts (package.json): workers, indexers, earnings, migrations, live GitHub callbacks
+  'npm\s+run\s+(dev|start|worker|meteora:spike|index:once|fees:index|fees:earned|reconcile:repo|github:verify-live|db:migrate)\b',
+  'scripts/(run-worker|github-live-callback|meteora-spike|index-launches|index-external-fees|read-repo-earnings|reconcile-repo)\.mjs',
+  'drizzle-kit\s+(migrate|push|drop)',
+  '\bsolana(-keygen)?\s',
+  '\brailway\b',
+  '\bgit\s+push\b',
+  '\bgh\s',
+]
+notes = "No secrets exist in the orb: never ask for or create wallets, keys, RPC URLs or database URLs. Investigate with the quick tests and code reading."

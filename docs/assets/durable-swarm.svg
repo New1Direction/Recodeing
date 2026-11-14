@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="560" viewBox="0 0 1600 560" role="img" aria-labelledby="title description">
+  <title id="title">A durable swarm goal</title>
+  <desc id="description">A person reviews a task and budget. In ImOrb, two scouts investigate in parallel and share reports with a builder. The builder's diff goes to a reviewer, then the person inspects the findings and proof.</desc>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#c9f13c"/></marker></defs>
+  <rect width="1600" height="560" fill="#101114"/>
+  <text x="48" y="60" fill="#c9f13c" font-family="Arial,sans-serif" font-size="18" font-weight="700" letter-spacing="3">RECODEING / DURABLE GOALS</text>
+  <text x="48" y="101" fill="#f3f0e6" font-family="Arial,sans-serif" font-size="25">One reviewed goal. Four roles. Evidence you can inspect.</text>
+  <rect x="270" y="140" width="1035" height="292" rx="12" fill="none" stroke="#646a70" stroke-dasharray="7 8"/>
+  <text x="292" y="170" fill="#aeb3b2" font-family="Arial,sans-serif" font-size="15" font-weight="700" letter-spacing="2">IMORB / DURABLE WORKSPACES</text>
+  <g fill="none" stroke="#c9f13c" stroke-width="3">
+    <path d="M226 287H257V238H303" marker-end="url(#arrow)"/>
+    <path d="M257 287V348H303" marker-end="url(#arrow)"/>
+    <path d="M527 238H558V287H603" marker-end="url(#arrow)"/>
+    <path d="M527 348H558V287"/>
+    <path d="M808 287H882" marker-end="url(#arrow)"/>
+    <path d="M1098 287H1350" marker-end="url(#arrow)"/>
+  </g>
+  <g font-family="Arial,sans-serif">
+    <rect x="48" y="224" width="178" height="126" fill="#183ce3"/>
+    <text x="68" y="255" fill="#dce3ff" font-size="15" font-weight="700" letter-spacing="2">01 / YOUR PLAN</text>
+    <text x="68" y="292" fill="#fff" font-size="25" font-weight="700">Task + budget</text>
+    <text x="68" y="322" fill="#dce3ff" font-size="17">Review, then start</text>
+    <rect x="303" y="193" width="224" height="90" fill="#1b1d21" stroke="#888b8d"/>
+    <text x="322" y="226" fill="#c9f13c" font-size="15" font-weight="700" letter-spacing="2">READ ONLY</text>
+    <text x="322" y="258" fill="#f3f0e6" font-size="24" font-weight="700">Code scout</text>
+    <rect x="303" y="303" width="224" height="90" fill="#1b1d21" stroke="#888b8d"/>
+    <text x="322" y="336" fill="#c9f13c" font-size="15" font-weight="700" letter-spacing="2">READ ONLY</text>
+    <text x="322" y="368" fill="#f3f0e6" font-size="24" font-weight="700">Test scout</text>
+    <rect x="603" y="224" width="205" height="126" fill="#1b1d21" stroke="#888b8d"/>
+    <text x="623" y="255" fill="#c9f13c" font-size="15" font-weight="700" letter-spacing="2">02 / BUILD</text>
+    <text x="623" y="292" fill="#f3f0e6" font-size="28" font-weight="700">Builder</text>
+    <text x="623" y="322" fill="#b6b7b2" font-size="17">Proposes a diff</text>
+    <rect x="882" y="224" width="216" height="126" fill="#1b1d21" stroke="#888b8d"/>
+    <text x="902" y="255" fill="#c9f13c" font-size="15" font-weight="700" letter-spacing="2">03 / REVIEW</text>
+    <text x="902" y="292" fill="#f3f0e6" font-size="28" font-weight="700">Reviewer</text>
+    <text x="902" y="322" fill="#b6b7b2" font-size="17">Reports findings</text>
+    <rect x="1350" y="224" width="202" height="126" fill="#eeeade"/>
+    <text x="1370" y="255" fill="#3a3d40" font-size="15" font-weight="700" letter-spacing="2">04 / HANDOFF</text>
+    <text x="1370" y="292" fill="#101114" font-size="27" font-weight="700">You decide</text>
+    <text x="1370" y="322" fill="#43464a" font-size="17">Inspect diff + proof</text>
+  </g>
+  <text x="48" y="497" fill="#b6b7b2" font-family="Arial,sans-serif" font-size="18">Scouts run in parallel. Reports are untrusted claims. A review is not a blocking approval gate.</text>
+</svg>

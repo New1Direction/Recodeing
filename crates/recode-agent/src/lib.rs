@@ -11,6 +11,7 @@
 mod batch_read;
 pub mod budget;
 pub mod eval;
+pub mod imorb;
 mod session;
 pub mod swarm;
 

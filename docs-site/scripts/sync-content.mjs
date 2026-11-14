@@ -14,6 +14,7 @@ const pages = [
   ['OVERVIEW.md', 'overview', 'Recodeing and its swarm', 'The idea, the workflow, and what is built today.'],
   ['GETTING_STARTED.md', 'getting-started', 'Getting started', 'Build Recodeing and try a scripted swarm without an AI account.'],
   ['SWARM_GUIDE.md', 'swarm-guide', 'Follow a swarm task', 'From a task to a proposal you can review.'],
+  ['IMORB.md', 'workspaces', 'Durable workspaces and goals', 'Use the bundled workspace runtime for a budgeted swarm goal.'],
   ['SAFETY.md', 'safety', 'Safety and boundaries', 'Understand permissions, copies, model providers, and checks.'],
   ['FAQ.md', 'faq', 'Frequently asked questions', 'Plain answers to common questions.'],
   ['REFERENCE.md', 'reference', 'CLI reference', 'Commands, configuration, workflows, and limits.'],
@@ -21,6 +22,7 @@ const pages = [
   ['TOOLS.md', 'tools', 'Tool contracts', 'The tools and their current contracts.'],
   ['NAMES.md', 'names', 'Names and status', 'A map of implemented, partial, and planned features.'],
   ['REMOTE_EXECUTION.md', 'remote-execution', 'Remote execution', 'Research and open questions for future remote workers.'],
+  ['MERGE_NOTES.md', 'merge-notes', 'Combined project notes', 'The runtime import, shared workspace, and legacy boundaries.'],
   ['CONTRIBUTING.md', 'contributing', 'Contributing', 'Work on the code and documentation.'],
 ];
 const routes = new Map(pages.map(([file, slug]) => [file, slug === 'index' ? '/docs' : `/docs/${slug}`]));
@@ -31,6 +33,7 @@ function targetFor(target) {
   let result;
   if (filename === '../README.md') result = fragment ? '/docs/reference' : '/';
   else if (filename === '../AGENTS.md') result = `${repository}/AGENTS.md`;
+  else if (filename.startsWith('../orbd/') || filename.startsWith('../examples/')) result = `${repository}/${filename.slice(3)}`;
   else if (filename === 'explorer.html') result = '/field-guide.html';
   else if (filename === 'assets/README.md') result = `${repository}/docs/assets/README.md`;
   else if (filename.startsWith('assets/')) result = `/${filename}`;

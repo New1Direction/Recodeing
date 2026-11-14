@@ -295,7 +295,7 @@ fn number_equals_integer(raw: &str, expected: i64) -> bool {
 
 // `serde_json::Value` normally keeps the last of any duplicate object keys. A config with
 // ambiguous duplicate keys must not pass a fixture that requires the other values unchanged.
-struct UniqueJson(Value);
+pub(crate) struct UniqueJson(pub(crate) Value);
 
 impl<'de> Deserialize<'de> for UniqueJson {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

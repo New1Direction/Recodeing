@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+command -v bun >/dev/null
+echo "mathlib: no dependencies to install (bun $(bun --version))"

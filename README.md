@@ -35,7 +35,7 @@ those agents. A model review or passing test cannot guarantee correctness.
 You need **Rust 1.92 or newer**, a C/C++ toolchain, and Cargo. Build from the repository root:
 
 ```sh
-cargo build -p recode
+cargo build --locked
 RECODE_BIN="$PWD/target/debug/recode"
 "$RECODE_BIN" --doctor
 ```
@@ -91,6 +91,14 @@ Use `--swarm-review-repair` for one optional review-and-repair round. Ctrl-C req
 inspect the retained workspace because an in-flight outcome may be unknown.
 
 [Walk through a complete swarm run →](docs/SWARM_GUIDE.md)
+
+### Durable workspaces and goals
+
+This repository includes the ImOrb runtime alongside Recodeing. The
+[workspace guide](docs/IMORB.md) explains how to run the four-role swarm as a
+durable goal with isolated workspaces and fixed budgets. ImOrb's first-party
+agents perform this workflow; you review a draft and explicitly authorize
+spending before it starts. The local `--swarm` remains available too.
 
 ### Review and apply a swarm proposal
 

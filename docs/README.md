@@ -1,8 +1,8 @@
 # Recodeing documentation
 
 **Start with the idea, try it safely, then go as deep as you need.** Recodeing is an early
-terminal coding assistant. Its swarm coordinates a small team on separate local copies and leaves
-the decision to apply a proposal with you.
+terminal coding assistant with an included durable workspace runtime. Its swarm coordinates a
+small team and leaves the decision to apply a proposal with you.
 
 ![The original project produces a frozen investigation copy and a builder's work copy; an optional check uses a further copy.](assets/copy-boundaries.svg)
 
@@ -13,6 +13,7 @@ the decision to apply a proposal with you.
 | Understand the project in plain English | [Overview](OVERVIEW.md) |
 | Build it and run an offline demo | [Getting started](GETTING_STARTED.md) |
 | Follow a task through the swarm | [Swarm guide](SWARM_GUIDE.md) |
+| Use durable ImOrb workspaces and goals | [Workspace guide](IMORB.md) |
 | Understand permissions and where data goes | [Safety and boundaries](SAFETY.md) |
 | Get quick answers | [Frequently asked questions](FAQ.md) |
 | Look up flags, commands, and limits | [CLI reference](REFERENCE.md) |
@@ -42,8 +43,8 @@ This uses only your local loopback connection; the page does not contact a model
 4. You inspect the result and choose whether to apply it. The Linux plan/apply flow is explicit.
 
 The workers available through `--local-workers` are two filtered snapshots on the **same
-machine**. Remote machines and model-written cross-machine code execution are future directions.
-The model provider still receives the conversation and relevant project information.
+machine**. The included ImOrb runtime has a separate optional runner; the `recode imorb` workflow
+does not yet dispatch runner jobs. The model provider still receives relevant project information.
 
 ## Limits
 

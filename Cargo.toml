@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
-default-members = ["crates/recode"]
+members = ["crates/*", "orbd", "orbd/runner"]
+default-members = ["crates/recode", "orbd", "orbd/runner"]
 
 [workspace.package]
 version = "0.1.0"

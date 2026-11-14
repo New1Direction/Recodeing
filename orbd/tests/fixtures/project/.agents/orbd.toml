@@ -1,0 +1,14 @@
+[hooks.setup]
+timeout_secs = 120
+
+[hooks.resume]
+timeout_secs = 15
+
+[services.web]
+command = "exec bun server.ts"
+cwd = "app"
+env = { GREETING = "hello from the orb" }
+health = "/healthz"
+restart = "on-failure"
+max_restarts = 3
+startup_timeout_secs = 20

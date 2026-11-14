@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Prepare the combined project in an orb. This does not install system software.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [ -r "$HOME/.cargo/env" ]; then
+  # shellcheck disable=SC1091
+  source "$HOME/.cargo/env"
+fi
+command -v cargo >/dev/null || { echo 'Rust and Cargo must already be installed.' >&2; exit 1; }
+command -v bun >/dev/null || { echo 'Bun must already be installed.' >&2; exit 1; }
+cargo build --locked --workspace --tests

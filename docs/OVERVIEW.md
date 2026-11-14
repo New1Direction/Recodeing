@@ -21,7 +21,7 @@ request still sends its conversation and relevant project information to that pr
 of Rust, C, and C++ does not by itself make the model smarter or prove that the agent is faster.
 There is not yet evidence that Recodeing outperforms Amp or other coding agents.
 
-## How the swarm works
+## How the local swarm works
 
 ```mermaid
 flowchart TD
@@ -62,7 +62,11 @@ flowchart TD
     rust --> engine["C++: search and text"]
 ```
 
-Rust brings the pieces together. C handles operating-system work such as process management and sandbox interfaces. C++ provides text-processing components, including search and diffs. Recodeing uses operating-system features from a normal program; it does not require modifying your kernel.
+In the local agent, Rust brings the pieces together. C handles operating-system work such as
+process management and sandbox interfaces. C++ provides text-processing components, including
+search and diffs. The included ImOrb runtime retains existing Rust operating-system calls; see
+the [merge notes](MERGE_NOTES.md). The project uses operating-system features from a normal
+program; it does not require modifying your kernel.
 
 ## Workers and parallel tasks
 
@@ -77,7 +81,10 @@ flowchart TD
     b --> report
 ```
 
-Today both workers run on the same machine, using separate copies of the same filtered project snapshot. A normal conversation or swarm can opt in with `--local-workers`, allowing its model roles to request a batch. Connecting actual machines is a future direction, not a feature available today.
+Today both local workers run on the same machine, using separate copies of the same filtered
+project snapshot. A normal conversation or swarm can opt in with `--local-workers`. The included
+ImOrb runtime also has an optional remote runner; the `recode imorb` goal workflow does not yet
+dispatch runner jobs. See the [workspace guide](IMORB.md).
 
 ## Try the swarm without an AI account
 

@@ -3,8 +3,9 @@
 Recodeing has a small local worker batch, described in the README. Both workers run on one host
 and use separate filtered snapshots. Normal conversations and swarm roles can opt in to a
 model-facing batch tool. The batch has no durable journal or automatic resume. The remaining
-remote execution described here is a design, not a shipped feature: Recodeing cannot attach remote
-machines or run model-written JavaScript cells today.
+remote worker-batch execution described here is a design: Recodeing cannot attach remote machines
+to that batch or run model-written JavaScript cells today. The included ImOrb runtime has its own
+[remote runner](../orbd/docs/runners.md); the `recode imorb` goal workflow does not yet use it.
 
 ## What we found
 

@@ -1,0 +1,68 @@
+#!/usr/bin/python3 -I
+"""Fixed root-owned operation. No paths, commands or usernames from the browser."""
+import os
+from pathlib import Path
+import pwd
+import re
+import subprocess
+import sys
+import tempfile
+
+
+def account():
+    if os.geteuid() != 0 or len(sys.argv) != 1:
+        raise RuntimeError("Use the installed ImOrb authorization flow.")
+    uid = int(os.environ.get("PKEXEC_UID", "0"))
+    user = pwd.getpwuid(uid)
+    if uid < 1000 or not re.fullmatch(r"[a-z_][a-z0-9_-]*\$?", user.pw_name):
+        raise RuntimeError("A regular local desktop account is required.")
+    return user
+
+
+def write_owned(path, content, mode):
+    """Never overwrite someone else's configuration or follow a destination link."""
+    if path.is_symlink() or path.exists() and path.read_text() != content:
+        raise RuntimeError(f"Existing configuration differs: {path}")
+    fd, temporary = tempfile.mkstemp(prefix=".imorb-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as out:
+            out.write(content)
+            out.flush()
+            os.fsync(out.fileno())
+        os.chmod(temporary, mode)
+        if path.parent == Path("/etc/sudoers.d"):
+            subprocess.run(["/usr/sbin/visudo", "-cf", temporary], check=True)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def configure():
+    user = account()
+    if not Path("/run/systemd/system").is_dir():
+        raise RuntimeError("A systemd Linux desktop host is required.")
+    files = [
+        (Path("/etc/modules-load.d/imorb.conf"), "br_netfilter\n", 0o644),
+        (Path("/etc/sysctl.d/90-imorb.conf"), "net.bridge.bridge-nf-call-iptables = 1\n", 0o644),
+        (Path(f"/etc/sudoers.d/imorb-{user.pw_uid}"),
+         f"{user.pw_name} ALL=(root) NOPASSWD: /usr/sbin/nft\n"
+         f"{user.pw_name} ALL=({user.pw_name}:docker) NOPASSWD: /usr/bin/docker\n", 0o440),
+    ]
+    # Refuse conflicts before changing services or permissions.
+    for path, content, _ in files:
+        if path.is_symlink() or path.exists() and path.read_text() != content:
+            raise RuntimeError(f"Existing configuration differs: {path}")
+    subprocess.run(["/usr/sbin/modprobe", "br_netfilter"], check=True)
+    subprocess.run(["/usr/sbin/sysctl", "-w", "net.bridge.bridge-nf-call-iptables=1"], check=True)
+    for path, content, mode in files:
+        write_owned(path, content, mode)
+    subprocess.run(["/usr/sbin/usermod", "-aG", "docker", user.pw_name], check=True)
+    subprocess.run(["/usr/bin/systemctl", "enable", "--now", "docker.service"], check=True)
+
+
+if __name__ == "__main__":
+    try:
+        configure()
+    except Exception:
+        sys.exit("Host preparation failed; no changes are automatically undone or retried.")

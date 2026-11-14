@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Chat with your ImOrb coding agent and inspect its changes and test results.">
+  <title>ImOrb · Workbench</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="sidebar-tools">
+      <button id="toggle-runs" class="icon-button" aria-label="Toggle runs sidebar" aria-controls="run-sidebar" aria-expanded="true" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M8 4v12"/></svg></button>
+      <a class="brand" href="/" aria-label="ImOrb workbench">ImOrb</a>
+      <button id="find-runs" class="icon-button" aria-label="Find a run" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5"/><path d="m12 12 4 4"/></svg></button>
+    </div>
+    <div class="thread-tools">
+      <span id="thread-title">Workbench</span>
+      <div class="top-actions">
+        <p id="connection" class="connection" role="status">Connect to your host to read its coding runs.</p>
+        <span class="readonly">Read-only</span>
+        <button id="open-setup" hidden>Setup</button>
+        <details id="run-menu" class="run-menu" hidden>
+          <summary>Run <span aria-hidden="true">⌄</span></summary>
+          <div class="run-menu-panel">
+            <nav class="tabs" role="tablist" aria-label="Run views" aria-orientation="vertical">
+              <button id="tab-chat" role="tab" aria-selected="true" aria-controls="panel" tabindex="0" data-tab="chat">Chat</button>
+              <button id="tab-activity" role="tab" aria-selected="false" aria-controls="panel" tabindex="-1" data-tab="activity">Activity</button>
+              <button id="tab-changes" role="tab" aria-selected="false" aria-controls="panel" tabindex="-1" data-tab="changes">Changes</button>
+              <button id="tab-proof" role="tab" aria-selected="false" aria-controls="panel" tabindex="-1" data-tab="proof">Proof & receipt</button>
+            </nav>
+            <div id="run-controls" hidden></div>
+          </div>
+        </details>
+        <button id="disconnect" hidden>Disconnect</button>
+      </div>
+    </div>
+  </header>
+  <section id="login" class="login" aria-labelledby="login-title">
+    <h1 id="login-title">Welcome to ImOrb</h1>
+    <p>Open ImOrb from its desktop launcher to connect automatically. Chat with your coding agent, inspect changes, and check its work.</p>
+    <p class="hint">Advanced connection: use the private host token below. A read-only host cannot start tasks or change setup.</p>
+    <form id="connect-form">
+      <label for="token">Local access token</label>
+      <input id="token" type="password" required autocomplete="off" spellcheck="false" placeholder="Paste the token from your host">
+      <p class="hint">Read the private <code>workbench.token</code> file in your ORBD_HOME. Never put it in a URL or share it.</p>
+      <button class="primary" type="submit">Connect</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </section>
+  <div id="workspace" class="workspace" hidden>
+    <aside id="run-sidebar" class="sidebar" aria-label="Coding runs">
+      <div class="sidebar-heading"><h2>Runs</h2><span id="run-count" class="count">0</span></div>
+      <button id="new-run" hidden>+ New task</button>
+      <label class="sr-only" for="filter">Filter runs</label>
+      <input id="filter" type="search" placeholder="Filter by goal, orb or status…">
+      <div id="runs" class="runs"></div>
+      <div class="sidebar-heading"><h2>Goals</h2><span id="goal-count" class="count">0</span></div>
+      <div id="goals" class="runs" aria-label="Stored goals"></div>
+      <p class="sidebar-note">Showing the latest 200 runs.<br>Refreshes automatically from your host.</p>
+    </aside>
+    <main id="detail" class="detail" aria-label="Run inspection">
+      <div class="reading-area">
+        <div class="thread">
+          <section id="setup" hidden aria-labelledby="setup-title">
+            <p class="eyebrow">Your first task</p>
+            <h1 id="setup-title">A clear path from setup to checked work</h1>
+            <p class="hint">Connect a provider, create a workspace, then authorize a bounded task. Provider validation does not run inference or spend model credit.</p>
+            <p id="setup-access" class="notice"></p>
+            <section id="installation-card" class="proof-card" hidden aria-labelledby="installation-title">
+              <h2 id="installation-title">Prepare this host</h2>
+              <p id="installation-status" role="status" aria-live="polite"></p>
+              <p id="installation-error" class="error" role="alert"></p>
+              <p id="installation-reopen" class="notice" hidden>Reopen ImOrb from the application menu to refresh Docker group membership.</p>
+              <form id="installation-form" class="setup-mutation" hidden>
+                <p id="installation-disclosure" class="hint">A dedicated, trusted Linux host is required. Preparation downloads a verified Bun runtime, starts and enables Docker, grants this user Docker group access (root-equivalent) and passwordless nftables permission, and makes persistent bridge-netfilter configuration changes. Expect an OS administrator authorization prompt. No model credits are spent.</p>
+                <label class="check-label"><input id="installation-consent" type="checkbox" required aria-describedby="installation-disclosure"> I authorize these host changes on this dedicated, trusted Linux host.</label>
+                <button id="prepare-host" class="primary command-button" type="submit" disabled>Finish installation</button>
+              </form>
+              <p id="installation-feedback" class="error" role="alert"></p>
+            </section>
+            <section class="proof-card" aria-labelledby="setup-workspace-title">
+              <h2 id="setup-workspace-title">1. Choose a workspace</h2>
+              <p id="setup-orbs"></p>
+              <form id="workspace-form" class="setup-mutation">
+                <label for="workspace-name">Workspace name</label><input id="workspace-name" required placeholder="my-project">
+                <label for="workspace-source">Repository</label><input id="workspace-source" required placeholder="/absolute/host/folder or https://github.com/owner/repo">
+                <p class="hint">Use a folder on the host (not your browser’s computer), or a public GitHub repository. Review repository setup hooks before continuing.</p>
+                <label class="check-label"><input id="workspace-consent" type="checkbox" required> I allow this repository’s setup hooks to run and its dependencies/images to download.</label>
+                <button class="primary command-button" type="submit" disabled>Create workspace</button>
+              </form>
+              <div id="setup-jobs" aria-live="polite"></div>
+            </section>
+            <section class="proof-card" aria-labelledby="setup-provider-title">
+              <h2 id="setup-provider-title">2. Connect your model provider</h2>
+              <p id="provider-status" class="hint"></p>
+              <form id="provider-form" class="setup-mutation">
+                <label for="setup-provider">Provider</label><select id="setup-provider"><option value="anthropic">Anthropic API</option><option value="openrouter">OpenRouter</option></select>
+                <label for="provider-key">API key</label><input id="provider-key" type="password" required autocomplete="off" spellcheck="false">
+                <p class="hint">Saved only in the host credential store. Never use a consumer subscription or OAuth credential. Your key is not saved in this tab’s command history.</p>
+                <button id="load-models" type="button">Validate key & load models</button>
+                <p id="provider-feedback" class="error" role="alert"></p>
+                <label for="setup-model">Default model</label><select id="setup-model" required><option value="">Load models first</option></select>
+                <details id="provider-pricing">
+                  <summary>Pricing · used for your dollar cap</summary>
+                  <label for="price-input">Input USD per million tokens</label><input id="price-input" type="number" min="0" step="any" required>
+                  <label for="price-output">Output USD per million tokens</label><input id="price-output" type="number" min="0" step="any" required>
+                  <p class="hint">Confirm current prices with your provider; fill any missing prices before saving.</p>
+                </details>
+                <p class="hint">Saving does not authorize a task or spend model credit.</p>
+                <button id="save-provider" class="primary" type="submit">Save provider & default model</button>
+              </form>
+            </section>
+            <section class="proof-card" aria-labelledby="setup-daemon-title">
+              <h2 id="setup-daemon-title">3. Ready for a task</h2>
+              <p id="setup-daemon"></p>
+              <p class="hint">Starting a task starts the supervisor automatically. A heartbeat is not a provider, Docker or billing health check.</p>
+            </section>
+            <p id="setup-error" class="error" role="alert"></p>
+            <button id="setup-new-task" class="primary" hidden>Create a bounded task</button>
+            <p class="hint">Choose a model, describe the change and its checks, set a dollar cap, then explicitly authorize spending. Completion includes recorded changes and verification evidence—not automatic merge or deployment.</p>
+          </section>
+          <section id="new-task" hidden aria-labelledby="new-task-title">
+            <h1 id="new-task-title">What do you want to work on?</h1>
+            <p class="hint">Choose an existing orb. Its project rules still apply. Provider keys stay on the host.</p>
+            <p id="new-task-readiness" class="notice" role="status"></p>
+            <form id="start-form">
+              <label for="new-orb">Workspace</label><select id="new-orb" required></select>
+              <label for="new-goal">Task</label><textarea id="new-goal" rows="4" maxlength="24000" required placeholder="Describe the change and how to check it"></textarea>
+              <label for="new-budget">Maximum spend (USD)</label><input id="new-budget" type="number" min="0.01" step="0.01" value="0.50" required>
+              <details id="task-advanced"><summary>Advanced · model, verification & protected paths</summary>
+                <label for="new-model">Model selected in Setup</label><input id="new-model" required readonly placeholder="Connect a provider first">
+                <p class="hint">Change models in Setup when no work is active, so the saved prices always match your task.</p>
+                <label for="new-verify">Verification command (required unless the project has registered checks)</label><input id="new-verify" placeholder="e.g. bun test">
+                <p class="hint">No checks are inferred. Leave blank only to use registered project checks; the host validates this before starting.</p>
+                <label for="new-protect">Protected paths (comma-separated)</label><input id="new-protect" placeholder="Existing tests or files the agent must not change">
+              </details>
+              <p class="hint">15 turns · 30 tool calls · 15 minutes · restricted network · no push remote. The supervisor starts automatically.</p>
+              <label class="check-label"><input id="start-spend" type="checkbox" required> I authorize API spending up to this budget.</label>
+              <button id="start-run" class="primary command-button" type="submit">Start task</button>
+              <button id="cancel-new-task" type="button">Back to setup</button>
+            </form>
+          </section>
+          <div id="summary"></div>
+          <div id="review" hidden>
+            <section id="panel" class="panel" role="tabpanel" aria-label="Chat" tabindex="0"></section>
+          </div>
+        </div>
+      </div>
+      <div id="run-tabs" class="thread-footer" hidden>
+        <form id="composer" hidden>
+          <label class="sr-only" for="instruction">Message your coding agent</label>
+          <textarea id="instruction" rows="1" maxlength="24000" placeholder="Message your agent…" aria-describedby="composer-help"></textarea>
+          <label id="continue-spend-label" class="check-label" hidden><input id="continue-spend" type="checkbox"> Continue using the remaining run budget (no budget increase).</label>
+          <button id="send-message" class="command-button" type="submit"><span id="send-label">Send</span></button>
+        </form>
+        <p id="composer-help" class="sr-only" hidden>Ctrl/⌘ + Enter to send · Shift + Enter for a new line</p>
+        <p id="read-only-note" class="hint">Read-only. Restart the workbench with --control to send instructions.</p>
+        <p id="command-status" role="status" aria-live="polite"></p><button id="check-delivery" hidden>Check delivery</button>
+      </div>
+    </main>
+  </div>
+  <footer>ImOrb workbench <span>Private access to this host</span></footer>
+</body>
+</html>

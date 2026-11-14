@@ -1,7 +1,9 @@
 # Architecture
 
-**The model proposes work. The Rust core decides what runs, the C layer runs it, the C++ engine
-finds and changes text, and the tape records what happened.**
+**In the local Recodeing agent, the model proposes work, Rust coordinates it, C handles native
+operations, and the C++ engine finds and changes text.** The included ImOrb runtime provides
+durable workspace goals through its own control plane; its legacy operating-system code is
+documented in the [merge notes](MERGE_NOTES.md).
 
 This document is the map. The two C headers and the `recode-core` crate are the contracts.
 
@@ -12,8 +14,10 @@ This document is the map. The two C headers and the `recode-core` crate are the 
 | Native | C11 | `native/` | Run processes (pipes, pty, process groups, timeouts), confine them (the booth), and compute the tape's hashes | These are system-call jobs. C is the operating system's own interface, with no runtime between us and `posix_spawn`, Seatbelt or Landlock |
 | Engine | C++20 | `engine/` | Regex, parallel code search, globs, fuzzy ranking, diff and patch, HTML to Markdown | CPU-heavy text work over many files: threads, tight loops over bytes, no I/O policy |
 | Core | Rust | `crates/` | Everything else: models, the agent loop, tools, the gate, storage, MCP, the UI | Async I/O, strict types at every boundary, and one place where memory safety is the default |
+| Workspace runtime | Rust and TypeScript | `orbd/` | Durable goals, host control, workspaces and the optional runner | Existing ImOrb control plane, now in the same repository |
 
-`recode-ffi` is the only crate that calls C or C++, and the only crate allowed to contain `unsafe`.
+Within Recodeing's local crates, `recode-ffi` is the boundary to C and C++. The imported runtime
+retains pre-existing `unsafe` OS calls; new unsafe code belongs in `recode-ffi`.
 
 ## Crates
 

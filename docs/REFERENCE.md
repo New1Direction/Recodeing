@@ -157,6 +157,9 @@ batches can also use `find_files` with the version 2 batch format described belo
 
 ## Local swarm
 
+For the ImOrb-backed workflow and its `recode imorb` commands, see the
+[workspace guide](IMORB.md). That workflow runs ImOrb's own agents.
+
 Run a one-shot task with `--swarm` to create a private, separate project copy. Two read-only
 agents investigate code and tests in parallel, a builder makes changes in the copy, and a
 read-only reviewer examines the native diff. The coordinator prints each report, the workspace
