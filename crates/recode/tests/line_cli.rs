@@ -109,6 +109,8 @@ fn invalid_json_input_cannot_create_a_take_or_contact_a_provider() {
         format!("{{\"type\":\"invalid\",\"secret\":\"sk-{}\"}}\n", "abcdefghijklmnopqrstuvwxyz0123456789").into_bytes(),
         b"\xff\n".to_vec(),
         b"{\"type\":\"cut\"}\n".to_vec(),
+        b"{\"type\":\"user\",\"type\":\"cut\",\"message\":{\"content\":\"first\"}}\n".to_vec(),
+        b"{\"type\":\"user\",\"message\":{\"content\":\"first\",\"content\":\"second\"}}\n".to_vec(),
         b"{\"type\":\"user\",\"message\":{\"content\":\"first\"}}\n{\"type\":\"user\",\"message\":{\"content\":\"second\"}}\n".to_vec(),
         b"{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"a\"},{\"type\":\"text\",\"text\":\"b\"}]}}\n".to_vec(),
         b"{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"url\",\"url\":\"https://example.invalid/image.png\"}}]}}\n".to_vec(),

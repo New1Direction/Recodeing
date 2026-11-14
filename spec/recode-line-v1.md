@@ -450,7 +450,8 @@ tool. Everything the helper does is written to the same stream, in the same shap
 ## Input
 
 With line in on, stdin is read as one JSON object per line. Blank lines are skipped. Unknown
-fields are ignored.
+fields are ignored. Repeated keys in any object, including nested objects, are rejected as
+`bad_json` so different readers cannot interpret the same input differently.
 
 ### `user`
 

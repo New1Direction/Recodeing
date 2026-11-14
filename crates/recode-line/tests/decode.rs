@@ -41,6 +41,21 @@ fn user_message_with_plain_string_content_and_no_role() {
 }
 
 #[test]
+fn duplicate_keys_are_rejected_at_every_depth_without_echoing_the_key() {
+    for line in [
+        r#"{"type":"user","type":"cut","message":{"content":"hello"}}"#,
+        r#"{"type":"user","message":{"content":"first","content":"second"}}"#,
+        r#"{"type":"user","message":{"content":[{"type":"text","text":"a","text":"b"}]}}"#,
+        r#"{"type":"user","message":{"content":"a","cont\u0065nt":"b"}}"#,
+        r#"{"type":"user","PRIVATE_FIXTURE":1,"PRIVATE_FIXTURE":2,"message":{"content":"a"}}"#,
+    ] {
+        let error = decode(line).unwrap_err();
+        assert!(matches!(error, LineError::BadJson { .. }));
+        assert!(!error.to_string().contains("PRIVATE_FIXTURE"));
+    }
+}
+
+#[test]
 fn user_message_with_several_blocks() {
     let line = r#"{"type":"user","message":{"role":"user","content":[
         {"type":"text","text":"What is in these?"},

@@ -102,7 +102,8 @@ printf '%s\n' '{"type":"user","message":{"content":"Explain this project"}}' |
 
 **Input limits:** The input must end at EOF and contain exactly one line, at most 256 KiB
 including its line ending, with one text block. Images, documents, multiple messages and control
-commands are rejected; this is not an interactive input stream. A delivery choice is preserved in
+commands are rejected; duplicate JSON keys are also rejected. This is not an interactive input
+stream. A delivery choice is preserved in
 JSON output. Invalid input is reported on stderr before creating a take or contacting a provider,
 and may produce no JSON output. `--stream-input` cannot be combined with `-x` or a local swarm.
 

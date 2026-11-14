@@ -1285,11 +1285,9 @@ fn odd_but_decidable_input_lines() {
     // Two objects on one line are one bad line, not two messages.
     let error = decode_line(r#"{"type":"cut"}{"type":"cut"}"#, 5, &options).unwrap_err();
     assert_eq!((error.code(), error.line()), ("bad_json", Some(5)));
-    // A repeated key: the last one counts, as in every JSON reader.
-    assert_eq!(
-        decode_line(r#"{"type":"bounce","type":"cut"}"#, 1, &options),
-        Ok(Some(AgentCommand::Cut))
-    );
+    // Repeated keys are ambiguous across readers, so no command is accepted.
+    let error = decode_line(r#"{"type":"bounce","type":"cut"}"#, 1, &options).unwrap_err();
+    assert_eq!((error.code(), error.line()), ("bad_json", Some(1)));
     // Other agents' drivers send these; they are ignored, not errors.
     let line = r#"{"type":"user","request_id":"r1","session_id":"T-1","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"image","source_path":"file:///tmp/a.png","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}}"#;
     assert!(matches!(

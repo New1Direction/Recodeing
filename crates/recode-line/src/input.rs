@@ -10,7 +10,11 @@
 use crate::error::{LineError, QUOTE_MAX, quoted};
 use crate::message::json_kind;
 use recode_core::{AgentCommand, Answer, Block, Delivery, ImageSource};
+use serde::Deserialize;
+use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value, json};
+use std::collections::HashSet;
+use std::fmt;
 
 /// Every `type` this build accepts as input.
 pub const IN_TYPES: [&str; 6] = ["user", "cut", "answer", "unsend", "bounce", "shutdown"];
@@ -640,11 +644,79 @@ pub fn parse_in_line(line: &str, number: u64) -> Result<Option<InMessage>, LineE
     if line.is_empty() {
         return Ok(None);
     }
+    // Different JSON parsers disagree on duplicate keys. Reject them before interpreting a
+    // command, including duplicates inside nested message or media objects.
+    let mut validator = serde_json::Deserializer::from_str(line);
+    UniqueJson::deserialize(&mut validator)
+        .and_then(|_| validator.end())
+        .map_err(|error| LineError::BadJson {
+            line: number,
+            message: error.to_string(),
+        })?;
     let value: Value = serde_json::from_str(line).map_err(|error| LineError::BadJson {
         line: number,
         message: error.to_string(),
     })?;
     InMessage::from_value(&value, number).map(Some)
+}
+
+/// Traverse JSON without retaining its values, rejecting duplicate keys in every object.
+struct UniqueJson;
+
+impl<'de> Deserialize<'de> for UniqueJson {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(UniqueVisitor)
+    }
+}
+
+struct UniqueVisitor;
+
+impl<'de> Visitor<'de> for UniqueVisitor {
+    type Value = UniqueJson;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("JSON with unique object keys")
+    }
+
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(UniqueJson)
+    }
+
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(UniqueJson)
+    }
+
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(UniqueJson)
+    }
+
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(UniqueJson)
+    }
+
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(UniqueJson)
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(UniqueJson)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<Self::Value, A::Error> {
+        while sequence.next_element::<UniqueJson>()?.is_some() {}
+        Ok(UniqueJson)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut seen = HashSet::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if !seen.insert(key) {
+                return Err(de::Error::custom("duplicate object key"));
+            }
+            map.next_value::<UniqueJson>()?;
+        }
+        Ok(UniqueJson)
+    }
 }
 
 #[cfg(test)]

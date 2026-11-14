@@ -89,6 +89,9 @@ subtype this build does not know. Unknown content blocks, stream events and delt
 
 ## In: lines to commands
 
+Input objects with repeated keys at any depth are rejected as `bad_json`; the error does not echo
+the repeated key. Other unknown fields remain ignored as described in the specification.
+
 ```rust
 // Blocking, on its own thread:
 for item in CommandReader::new(stdin.lock(), DecoderOptions::default()) {
