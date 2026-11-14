@@ -32,6 +32,7 @@ use session::{Session, blocking};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
 
 const MAX_REQUESTS_PER_TURN: usize = 20;
 const MAX_SWARM_REQUESTS_PER_ROLE: usize = 8;
@@ -99,17 +100,25 @@ pub enum Update<'a> {
     Notice(&'a str),
 }
 
-/// Completed, checked pieces of a turn for front ends that need structured messages.
+/// Checked messages and request progress for front ends that need structured observations.
 ///
 /// Messages arrive only after the entire provider response has been received and checked for
 /// credential-like text. Tool results arrive after output text is redacted and the result is
 /// recorded, when a store is attached. They are not live provider deltas or tool progress.
 /// A message may contain model thinking; observers must decide whether to expose it.
 pub enum TurnObservation<'a> {
+    /// The accepted user message, after redaction and optional persistence.
+    UserMessage(&'a Message),
+    /// The numbered request is about to be dispatched; this does not prove the provider received it.
+    RequestStarted {
+        step: u32,
+    },
     AssistantMessage(&'a Message),
     ToolFinished {
         call: &'a ToolCall,
         output: &'a ToolOutput,
+        /// Time from announcing the call through result redaction and optional persistence.
+        duration_ms: u64,
     },
 }
 
@@ -517,6 +526,7 @@ impl Agent {
         }
         let message = Message::user(cleaned);
         self.append_message(&message).await?;
+        on_observation(TurnObservation::UserMessage(&message));
         self.messages.push(message);
         if let Some(guidance) = self.pending_guidance.take() {
             // Guidance may have been committed by an untrusted project. Keep it at user-message
@@ -576,6 +586,8 @@ impl Agent {
             } else {
                 None
             };
+            let step = u32::try_from(index.saturating_add(1)).unwrap_or(u32::MAX);
+            on_observation(TurnObservation::RequestStarted { step });
             let reply = match self.provider.stream(request, cancel.clone()).await {
                 Ok(stream) => recode_llm::drain(stream).await,
                 Err(error) => Err(error),
@@ -669,6 +681,7 @@ impl Agent {
                             })
                             .await?;
                         }
+                        let started = Instant::now();
                         on_update(Update::ToolCall(&call));
                         let mut output = self
                             .call_tool(&call, &tools, can_ask, ask, Some(cancel))
@@ -702,6 +715,8 @@ impl Agent {
                         on_observation(TurnObservation::ToolFinished {
                             call: &call,
                             output: &output,
+                            duration_ms: u64::try_from(started.elapsed().as_millis())
+                                .unwrap_or(u64::MAX),
                         });
                         on_update(Update::ToolResult(&output));
                         if let Some(error) = batch_read::interruption_for_unknown(&call, &output) {

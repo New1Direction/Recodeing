@@ -18,8 +18,9 @@ The links below describe the products as reviewed on 14 November 2026. Their fea
 | Integrations and customization | [Amp's documentation](https://ampcode.com/docs) lists skills, plugins, MCP, and apps. | Pieces exist in separate crates, but several are not wired into the main agent. See [names and status](NAMES.md) for the local CLI. |
 | Measured quality | [Reason's benchmark repository](https://github.com/reason-machines/benchmark) publishes a benchmark harness and methodology. | Recodeing has small local evaluation fixtures, but no comparable independent benchmark result. Mock runs establish plumbing, not model quality. |
 
-The Rust agent now offers an optional observer for completed, checked assistant messages and tool
-results, including their call IDs. This is groundwork for the line protocol, not yet a CLI stream.
+The Rust agent now offers an optional observer for accepted user messages, model request attempts,
+and completed, checked assistant messages and tool results with their call IDs and elapsed times.
+This is groundwork for the line protocol, not yet a CLI stream.
 **Limits:** Responses are buffered before observation; there are no live token deltas or complete
 turn lifecycle events. Observers may receive model thinking and tool data and must handle them
 carefully. The existing redaction policy detects common credential patterns, not every secret.
