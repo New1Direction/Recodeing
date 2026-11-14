@@ -92,6 +92,25 @@ lines; a saved take may already have been created. The stream can contain projec
 metadata and tool output; common credential patterns are redacted but other private content may
 remain. No failed or uncertain model request or tool call is retried automatically.
 
+For a small independent consumer, pipe the stream to the included Python 3 example. In Bash,
+enable `pipefail` so the pipeline also reports a producer failure:
+
+```bash
+set -o pipefail
+recode --no-save --stream-json --model YOUR_ANTHROPIC_MODEL -x "Explain this project" |
+  python3 /path/to/Recodeing/examples/consume_recode_json.py
+```
+
+It writes a `recode-line-client-summary@v1` object with counts and status, without echoing prompt,
+project or model text. It checks the initial and final lines, session consistency and tool-call
+IDs, and fails if the stream ends early. Its exit code is 0 for success, 1 for an execution
+failure and 2 for invalid input or a configuration failure.
+
+**Consumer limits:** This example handles one session from the current CLI, not nested agents or
+all possible protocol extensions. It accepts lines up to 1 MiB, IDs up to 256 UTF-8 bytes and
+at most 10,000 pending tool calls. It does not validate every protocol field. Unknown error
+subtypes are reported as `other_error`; the original stream can still contain private content.
+
 Find saved conversations locally without calling a model:
 
 ```sh

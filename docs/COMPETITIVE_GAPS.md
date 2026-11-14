@@ -35,8 +35,9 @@ of its quality or security.
    results understandable to people and scripts. Next, strengthen check provenance and independent
    verification, report unknown outcomes honestly, and test interrupted and changed-workspace cases.
 2. **Scriptable agent runs.** Extend the one-shot `recode-line@v1` output to streamed input and
-   live token deltas; test cancellation and compatibility with an independent
-   client. A JSON plan alone is not a streaming agent API.
+   live token deltas. A small independent Python example checks ordering and tool IDs, but no
+   third-party client compatibility has been established. A JSON plan alone is not a streaming
+   agent API.
 3. **General-purpose delegation.** Build on the opt-in read-only helper batch with safely bounded
    editable and background helpers, explicit permissions, shared budgets, cancellation, and
    attributable results. Test concurrent calls, partial failures, and hostile project content.
