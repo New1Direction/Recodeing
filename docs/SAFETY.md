@@ -29,6 +29,8 @@ claims. By default, `ask` and `workspace` modes ask before those calls; configur
 remembered approvals can allow them. `free` allows them; `bypass` skips the core checks but still
 runs hooks. MCP tools are not yet connected to the main agent. This gate is not a sandbox for an
 external server.
+The MCP library marks server-reported failures and errors after possible dispatch as having unknown
+side effects; callers should stop and review before retrying.
 
 `--booth required` requires the native sandbox for a normal shell command and refuses the command
 if it cannot be applied. The sandbox restricts writes and network, not reads, and temporary

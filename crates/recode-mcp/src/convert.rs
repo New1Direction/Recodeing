@@ -287,7 +287,8 @@ fn describe_resource(resource: &ResourceContent) -> String {
 ///
 /// Text beyond `limits.max_text_bytes` is dropped and a note says how much was returned.
 /// Images beyond `limits.max_image_bytes` are replaced by a one-line note. `isError` becomes
-/// [`ToolOutput::is_error`]. `data` carries `server`, `tool` and `truncated`.
+/// [`ToolOutput::is_error`]. An error also sets `data.outcome_unknown`, since the server may
+/// have changed things before reporting failure. `data` carries `server`, `tool` and `truncated`.
 pub fn tool_output(
     server: &str,
     tool: &str,
@@ -347,11 +348,20 @@ pub fn tool_output(
             "(the tool returned no content)".to_string()
         }));
     }
+    let is_error = result.is_error == Some(true);
+    let mut data = json!({"server": server, "tool": tool, "truncated": truncated});
+    if is_error {
+        // A server reporting failure does not prove it made no changes before failing.
+        data["outcome_unknown"] = json!(true);
+        parts.push(Part::text(
+            "[The tool reported an error; its side effects are unknown. Review before retrying.]",
+        ));
+    }
     ToolOutput {
         parts,
-        is_error: result.is_error == Some(true),
+        is_error,
         display: None,
-        data: json!({"server": server, "tool": tool, "truncated": truncated}),
+        data,
     }
 }
 
@@ -415,18 +425,38 @@ fn apply_limits(server: &str, parts: Vec<Part>, limits: OutputLimits) -> (Vec<Pa
 }
 
 /// Turn a call that did not complete into what the model reads. The text always names the server
-/// and the tool, and `data` carries the error's stable code.
+/// and the tool, and `data` carries the error's stable code. Unless failure is known to have
+/// happened before dispatch, `data.outcome_unknown` is true and callers must not silently retry.
 ///
 /// The error may quote the server (a JSON-RPC error message, the end of its stderr) and the tool
 /// name is the server's own, so the text is cut at [`MAX_ERROR_BYTES`]: a failure must not be a
 /// way around the size limit a result has.
 pub fn error_output(server: &str, tool: &str, error: &McpError) -> ToolOutput {
+    // A caller of this general helper has not supplied whether dispatch happened.
+    error_output_with_outcome(server, tool, error, true)
+}
+
+/// A refusal before dispatch cannot have caused the tool to run.
+pub(crate) fn rejected_error_output(server: &str, tool: &str, error: &McpError) -> ToolOutput {
+    error_output_with_outcome(server, tool, error, false)
+}
+
+/// Once a call may have been sent, an error cannot prove that its effects did not happen.
+pub(crate) fn attempted_error_output(server: &str, tool: &str, error: &McpError) -> ToolOutput {
+    error_output_with_outcome(server, tool, error, true)
+}
+
+fn error_output_with_outcome(
+    server: &str,
+    tool: &str,
+    error: &McpError,
+    outcome_unknown: bool,
+) -> ToolOutput {
     let tool = cut(tool, MAX_NAME_IN_ERROR_BYTES);
-    let advice = match error {
-        McpError::Timeout { .. } | McpError::Transport { .. } => {
-            " If the tool changes anything, check what happened before calling it again."
-        }
-        _ => "",
+    let advice = if outcome_unknown {
+        " Its outcome is unknown; check what happened before calling it again."
+    } else {
+        ""
     };
     let head = format!("The MCP tool `{tool}` did not complete: ");
     let detail = error.to_string();
@@ -440,11 +470,15 @@ pub fn error_output(server: &str, tool: &str, error: &McpError) -> ToolOutput {
     } else {
         format!("{head}{detail}.{advice}")
     };
-    ToolOutput::error(text).with_data(json!({
+    let mut data = json!({
         "server": server,
         "tool": tool,
         "error": error.code(),
-    }))
+    });
+    if outcome_unknown {
+        data["outcome_unknown"] = json!(true);
+    }
+    ToolOutput::error(text).with_data(data)
 }
 
 #[cfg(test)]
@@ -733,7 +767,9 @@ mod tests {
         };
         let output = tool_output("s", "t", failed, OutputLimits::default());
         assert!(output.is_error);
-        assert_eq!(output.text(), "boom");
+        assert!(output.text().starts_with("boom"));
+        assert!(output.text().contains("side effects are unknown"));
+        assert_eq!(output.data["outcome_unknown"], true);
 
         let silent_failure = CallResult {
             is_error: Some(true),
@@ -741,10 +777,12 @@ mod tests {
         };
         let output = tool_output("s", "t", silent_failure, OutputLimits::default());
         assert!(output.is_error);
+        assert_eq!(output.data["outcome_unknown"], true);
         assert!(output.text().contains("`t`") && output.text().contains("`s`"));
 
         let empty = tool_output("s", "t", CallResult::default(), OutputLimits::default());
         assert!(!empty.is_error);
+        assert!(empty.data.get("outcome_unknown").is_none());
         assert_eq!(empty.text(), "(the tool returned no content)");
     }
 
@@ -851,6 +889,7 @@ mod tests {
             "says how long it was: {text}"
         );
         assert_eq!(output.data["error"], "mcp_protocol_error");
+        assert_eq!(output.data["outcome_unknown"], true);
         let tool_in_data = output.data["tool"].as_str().unwrap();
         assert!(tool_in_data.len() <= 256, "{}", tool_in_data.len());
 

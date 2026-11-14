@@ -1015,7 +1015,7 @@ fn context_warning(usage: &recode_core::Usage, window: Option<u64>) -> Option<St
 fn require_known_tool_outcome(output: ToolOutput) -> Result<ToolOutput, AgentError> {
     if output.data.get("outcome_unknown").and_then(Value::as_bool) == Some(true) {
         return Err(AgentError::Session(
-            "the command outcome is unknown; start a new conversation and review changes".into(),
+            "the tool outcome is unknown; start a new conversation and review changes".into(),
         ));
     }
     Ok(output)

@@ -297,6 +297,7 @@ async fn a_server_that_goes_away_later_gives_an_error_output_that_names_it() {
         "{message}"
     );
     assert_eq!(output.data["error"], "mcp_transport_error", "{message}");
+    assert_eq!(output.data["outcome_unknown"], true);
     hub.shutdown().await;
 }
 
@@ -344,6 +345,7 @@ async fn calls_over_http_overlap_time_out_and_cancel() {
             "{reply:?}: {}",
             text(&slow)
         );
+        assert_eq!(slow.data["outcome_unknown"], true);
 
         let context = cx();
         let cancel = context.cancel.clone();
@@ -363,6 +365,7 @@ async fn calls_over_http_overlap_time_out_and_cancel() {
             "{reply:?}"
         );
         assert_eq!(output.data["error"], "mcp_cancelled", "{reply:?}");
+        assert_eq!(output.data["outcome_unknown"], true);
 
         assert_eq!(
             text(&call(&hub, "remote", "echo", json!({"text": "after"})).await),

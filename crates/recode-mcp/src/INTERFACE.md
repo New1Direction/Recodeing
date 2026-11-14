@@ -120,14 +120,20 @@ however many there were.
 | `resource_link` | one text line: `[resource link: <name> <<uri>> (<mime>): <description>]` |
 | embedded `resource` | `[embedded resource <uri> (<mime>)]` and the text; binary data is described, not shown |
 | `structuredContent` | pretty JSON text, only when the result has no text of its own |
-| `isError: true` | `is_error: true`, with the tool's own text |
+| `isError: true` | `is_error: true`, with the tool's own text and an unknown-side-effects warning |
 | JSON-RPC error, broken connection, timeout, cancel, tool not on offer | `is_error: true`; the text names the server and the tool and is at most about 4 KiB; `data.error` is the `McpError` code |
 
 Text over `limits.max_text_bytes` is cut on a character boundary and a note says how much the
 server returned. Images over `limits.max_image_bytes` are replaced by a note. `data` is
 `{"server", "tool", "truncated"}`.
 
-A timeout or a lost connection has an unknown outcome. The output says so, and nothing is retried.
+A server-reported failure or an error after a call may have been dispatched sets
+`data.outcome_unknown: true`; the server might have changed something before failing. A refusal
+known to happen before dispatch leaves that marker absent. A general `error_output` has no phase
+information and marks the outcome unknown conservatively. Callers must stop and review unknown
+outcomes rather than silently retry them. Nothing in this crate retries a call automatically.
+The lower-level `call_raw` returns an error instead of a `ToolOutput`; its caller must treat errors
+after possible dispatch as unknown too.
 
 ## Questions from a server (`elicit.rs`)
 

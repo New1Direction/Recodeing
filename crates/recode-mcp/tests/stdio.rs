@@ -288,10 +288,9 @@ async fn a_tool_that_is_no_longer_offered_cannot_be_called_through_an_old_handle
     };
     let echo = handle("mcp__fake__echo");
     let fail = handle("mcp__fake__fail");
-    assert_eq!(
-        text(&fail.call(json!({}), &cx()).await),
-        "boom: the fake tool failed"
-    );
+    let failed = fail.call(json!({}), &cx()).await;
+    assert!(text(&failed).starts_with("boom: the fake tool failed"));
+    assert_eq!(failed.data["outcome_unknown"], true);
 
     // The person narrows the server down to one tool. The agent still holds the old handles.
     let mut narrowed = fake("modern", &[]);
@@ -312,6 +311,7 @@ async fn a_tool_that_is_no_longer_offered_cannot_be_called_through_an_old_handle
         text(&refused)
     );
     assert_eq!(refused.data["error"], "mcp_unknown_tool");
+    assert!(refused.data.get("outcome_unknown").is_none());
     // Nor by its raw name, nor a tool that was left out for its schema.
     for name in ["fail", "bad_schema", "no_such_tool"] {
         let refused = call(&hub, "fake", name, json!({})).await;
@@ -427,7 +427,8 @@ async fn a_failing_tool_and_a_protocol_error_are_both_error_outputs() {
     // The tool ran and says it failed: its own words go to the model.
     let failed = call(&hub, "fake", "fail", json!({})).await;
     assert!(failed.is_error);
-    assert_eq!(text(&failed), "boom: the fake tool failed");
+    assert!(text(&failed).starts_with("boom: the fake tool failed"));
+    assert_eq!(failed.data["outcome_unknown"], true);
 
     // The call itself was refused: the text names the server and carries the code.
     let refused = call(&hub, "fake", "protocol_error", json!({})).await;
@@ -440,6 +441,13 @@ async fn a_failing_tool_and_a_protocol_error_are_both_error_outputs() {
         "{message}"
     );
     assert_eq!(refused.data["error"], "mcp_protocol_error");
+    assert_eq!(refused.data["outcome_unknown"], true);
+
+    // Bad input is rejected before dispatch, so it is not marked as an unknown outcome.
+    let bad_input = call(&hub, "fake", "echo", json!(["not an object"])).await;
+    assert!(bad_input.is_error);
+    assert_eq!(bad_input.data["error"], "mcp_unsupported");
+    assert!(bad_input.data.get("outcome_unknown").is_none());
 
     // Neither took the server down.
     assert_ready(&hub, "fake");
@@ -505,6 +513,7 @@ async fn a_call_that_takes_too_long_times_out_and_the_server_is_told() {
             "{era}: says the outcome is unknown: {message}"
         );
         assert_eq!(output.data["error"], "mcp_timeout");
+        assert_eq!(output.data["outcome_unknown"], true);
 
         // The server stays usable, and it was told to stop working on the abandoned call.
         assert_ready(&hub, "fake");
@@ -553,6 +562,7 @@ async fn cutting_the_turn_cancels_a_running_call() {
             text(&output)
         );
         assert_eq!(output.data["error"], "mcp_cancelled");
+        assert_eq!(output.data["outcome_unknown"], true);
 
         let mut cancelled = 0;
         for _ in 0..40 {
@@ -865,6 +875,7 @@ async fn a_server_that_crashes_mid_call_is_reported_and_can_be_reloaded() {
         );
         assert!(message.contains("check what happened"), "{era}: {message}");
         assert_eq!(output.data["error"], "mcp_transport_error");
+        assert_eq!(output.data["outcome_unknown"], true);
 
         // The hub notices on its own: the server shows as failed and its tools are gone.
         let failed = eventually(Duration::from_secs(3), || {

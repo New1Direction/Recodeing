@@ -1313,14 +1313,14 @@ impl Hub {
                         convert::json_kind(&other)
                     ),
                 };
-                return convert::error_output(server, tool, &error);
+                return convert::rejected_error_output(server, tool, &error);
             }
         };
         // The model may only call what is on offer right now. A handle from an earlier tool
         // list, or a name that was guessed, must not reach a tool that `include_tools` leaves
         // out, that the server dropped, or that was left out as unusable.
         if let Err(error) = self.offered(server, tool) {
-            return convert::error_output(server, tool, &error);
+            return convert::rejected_error_output(server, tool, &error);
         }
         let options = CallOptions {
             cancel: Some(cx.cancel.clone()),
@@ -1328,7 +1328,7 @@ impl Hub {
         };
         match self.call_raw(server, tool, arguments, options).await {
             Ok(result) => convert::tool_output(server, tool, result, self.inner.options.limits),
-            Err(error) => convert::error_output(server, tool, &error),
+            Err(error) => convert::attempted_error_output(server, tool, &error),
         }
     }
 
