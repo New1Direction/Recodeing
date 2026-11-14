@@ -193,12 +193,28 @@ impl RmcpConnector {
         // never the whole of it: a person's environment holds credentials (model provider
         // keys, cloud logins) that an MCP server was never meant to see.
         command.env_clear();
+        let mut secrets = target.secrets.clone();
         for (name, value) in std::env::vars_os() {
             let passed_on = name.to_str().is_some_and(|name| {
                 crate::config::inherits(name)
                     || self.env_allow.iter().any(|allowed| allowed == name)
             });
             if passed_on {
+                // Inherited values can also contain credentials, notably proxy URLs. Record
+                // only values the server receives; configured env entries override these.
+                if let Some(name) = name.to_str()
+                    && !target.env.contains_key(name)
+                {
+                    let safe_name = if name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                    {
+                        name
+                    } else {
+                        "INHERITED_ENV"
+                    };
+                    secrets.note(safe_name, &value.to_string_lossy());
+                }
                 command.env(name, value);
             }
         }
@@ -246,12 +262,12 @@ impl RmcpConnector {
                 }
                 // A server that refuses to start often says which credential it did not like.
                 // What it was given is taken out before the text goes anywhere.
-                let stderr = stderr_quote(&process, &target.secrets);
+                let stderr = stderr_quote(&process, &secrets);
                 if !stderr.is_empty() {
                     reason.push_str(&format!("; its stderr ended with: {stderr}"));
                 }
                 // Dropping `process` here kills whatever is left of the server.
-                return Err(start_failed(target.secrets.redact(&reason)));
+                return Err(start_failed(secrets.redact(&reason)));
             }
         };
         Ok(RmcpClient::start(
@@ -260,7 +276,7 @@ impl RmcpConnector {
             Some(process),
             askers,
             events,
-            target.secrets.clone(),
+            secrets,
         ))
     }
 

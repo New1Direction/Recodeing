@@ -201,7 +201,9 @@ with `"env": {"GITHUB_TOKEN": "${GITHUB_TOKEN}"}`.
 
 `Target::secrets()` (`recode_mcp::Secrets`) remembers which values were read from the environment
 for a server. They are replaced by `[redacted: NAME]` in that server's `stderr_tail` and in every
-`McpError` that quotes the server. `Debug` output of a target shows names only.
+`McpError` that quotes the server. For local servers, the connector also redacts the exact values
+it passes through from the inherited allowlist and `env_allow`; these extra values are not part of
+`Target::secrets()`. `Debug` output of a target shows names only.
 
 ## Login (`oauth.rs`)
 
@@ -263,9 +265,11 @@ what environment a process gets and what it redacts.
   an exclusively created temporary file and replaces the destination; on Unix the new file is
   private to its owner. An update that would exceed the limit leaves the old file untouched.
   Concurrent approval-file writers are not coordinated.
-- Redaction finds exact values of 8 bytes or more that were read from the environment. It does
-  not find parts of a value, encoded forms, or values written directly in settings. Tool results
-  are never redacted here. The SDK's own debug logging is outside this crate.
+- Redaction finds exact values of 8 bytes or more that were read from the environment. Inherited
+  non-UTF-8 values are compared as lossy text. It does not find parts of a value, encoded forms,
+  or values written directly in settings. Server identity, tool metadata and tool results are
+  not searched for these values here. SDK logging and subscription warnings are outside this
+  diagnostic redaction.
 - No limit on how many tools one server lists; mark large catalogs `deferred`.
 - A project approval is checked before each tool, resource and prompt request, including one
   removed by another process. Revocation does not stop a running server, and a request already

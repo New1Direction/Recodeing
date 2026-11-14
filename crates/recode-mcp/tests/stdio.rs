@@ -1077,6 +1077,102 @@ async fn a_local_server_gets_a_short_list_of_our_environment_and_what_its_settin
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn inherited_environment_values_are_redacted_from_server_diagnostics() {
+    const CHILD: &str = "RECODE_MCP_INHERITED_REDACTION_CHILD";
+    const PROXY: &str = "http://fixture-user:fixture-password@proxy.invalid:3128";
+    const EXTRA: &str = "fixture-extra-sensitive-value";
+    const ODD_NAME: &str = "RECODE_FIXTURE_\nTOKEN";
+    const ODD_VALUE: &str = "fixture-odd-sensitive-value";
+    if std::env::var_os(CHILD).is_none() {
+        // Set the child environment through Command rather than mutating this test process's
+        // shared environment while other tests are running.
+        let home = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", home.path())
+            .env("HTTPS_PROXY", PROXY)
+            .env("RECODE_FIXTURE_EXTRA", EXTRA)
+            .env(ODD_NAME, ODD_VALUE)
+            .env(CHILD, "1")
+            .args([
+                "--exact",
+                "inherited_environment_values_are_redacted_from_server_diagnostics",
+                "--nocapture",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "child test failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let sandbox = Sandbox::new();
+    let prints = "printf 'proxy=%s extra=%s\\n' \"$HTTPS_PROXY\" \"$RECODE_FIXTURE_EXTRA\" >&2;";
+    let server = |script: String| McpServer {
+        command: Some("/bin/sh".into()),
+        args: vec!["-c".into(), script],
+        ..McpServer::default()
+    };
+    let refuses = server(format!("{prints} exit 3"));
+    let runs = server(format!("{prints} exec '{}' --era modern", fake_bin()));
+    // Start the last fixture directly: /bin/sh drops environment names containing newlines.
+    let odd_server = fake("modern", &[]);
+    let mut options = sandbox.options(
+        vec![("refuses", refuses), ("runs", runs), ("odd", odd_server)],
+        &[],
+    );
+    options.connector = std::sync::Arc::new(recode_mcp::RmcpConnector {
+        shutdown_grace: Duration::from_millis(400),
+        env_allow: vec!["RECODE_FIXTURE_EXTRA".into(), ODD_NAME.into()],
+        ..recode_mcp::RmcpConnector::default()
+    });
+    let hub = Hub::new(options);
+    hub.start().await;
+    let refused = hub.server_status("refuses").unwrap();
+    assert_eq!(refused.state, ServerState::Failed);
+    let error = refused.error.unwrap().to_string();
+    assert!(error.contains("[redacted: HTTPS_PROXY]"), "{error}");
+    assert!(
+        error.contains("[redacted: RECODE_FIXTURE_EXTRA]"),
+        "{error}"
+    );
+    assert!(!error.contains(PROXY) && !error.contains(EXTRA), "{error}");
+
+    assert_ready(&hub, "runs");
+    let seen = eventually(Duration::from_secs(2), || {
+        hub.server_status("runs")
+            .unwrap()
+            .stderr_tail
+            .contains("proxy=")
+    })
+    .await;
+    let tail = hub.server_status("runs").unwrap().stderr_tail;
+    assert!(seen, "{tail}");
+    assert!(tail.contains("[redacted: HTTPS_PROXY]"), "{tail}");
+    assert!(tail.contains("[redacted: RECODE_FIXTURE_EXTRA]"), "{tail}");
+    assert!(!tail.contains(PROXY) && !tail.contains(EXTRA), "{tail}");
+    let error = call(&hub, "runs", "leak_error", json!({"name":"HTTPS_PROXY"})).await;
+    assert!(error.is_error);
+    assert!(!text(&error).contains(PROXY), "{}", text(&error));
+    assert_ready(&hub, "odd");
+    let odd = call(&hub, "odd", "leak_error", json!({"name":ODD_NAME})).await;
+    assert!(odd.is_error);
+    let text = text(&odd);
+    assert!(text.contains("[redacted: INHERITED_ENV]"), "{text}");
+    assert!(
+        !text.contains(ODD_VALUE) && !text.contains(ODD_NAME),
+        "{text}"
+    );
+    hub.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_secret_given_to_a_server_is_not_repeated_in_errors_status_or_logs() {
     const SECRET: &str = "sk-test-0123456789abcdef";
     let sandbox = Sandbox::new();

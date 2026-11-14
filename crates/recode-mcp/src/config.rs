@@ -67,7 +67,7 @@ pub struct StdioTarget {
     /// Program to run, looked up on `PATH` when it has no slash.
     pub command: String,
     pub args: Vec<String>,
-    /// Extra environment for the process, on top of this process's own environment.
+    /// Extra environment for the process, on top of the connector's inherited allowlist.
     pub env: BTreeMap<String, String>,
     /// Working directory. `None` means this process's own.
     pub cwd: Option<PathBuf>,

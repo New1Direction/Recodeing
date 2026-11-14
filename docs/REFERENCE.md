@@ -409,7 +409,12 @@ requests. Server processes are not confined by the command booth and can access 
 available to the user. `--booth required` cannot be combined with either MCP selection flag,
 because it cannot confine the server. Environment references are expanded when starting the selected server;
 recognizable literal credentials in its definition are refused. The detector cannot recognize
-every secret. Disabled or deferred selections, missing names, duplicate names, settings
+every secret. A local server inherits a limited set of environment variables, including proxy
+settings, plus values named in its `env` configuration; it can also read files and access other
+resources available to the user. Exact inherited values of at least eight bytes are redacted from
+MCP diagnostic errors and stderr, but fragments and encoded values may remain. Server identity,
+tool metadata, tool results and some logs are not covered by this exact-value check. Disabled or
+deferred selections, missing names, duplicate names, settings
 warnings, and startup timeouts outside 1–120 seconds are refused before any server starts. If a
 selected server fails or the hub reports a tool-list warning, the turn stops rather than silently
 dropping the reported tool. The MCP SDK can drop some malformed entries before the hub sees them.
