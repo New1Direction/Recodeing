@@ -99,6 +99,20 @@ pub enum Update<'a> {
     Notice(&'a str),
 }
 
+/// Completed, checked pieces of a turn for front ends that need structured messages.
+///
+/// Messages arrive only after the entire provider response has been received and checked for
+/// credential-like text. Tool results arrive after output text is redacted and the result is
+/// recorded, when a store is attached. They are not live provider deltas or tool progress.
+/// A message may contain model thinking; observers must decide whether to expose it.
+pub enum TurnObservation<'a> {
+    AssistantMessage(&'a Message),
+    ToolFinished {
+        call: &'a ToolCall,
+        output: &'a ToolOutput,
+    },
+}
+
 /// A conversation with one provider and a fixed project root.
 pub struct Agent {
     provider: Arc<dyn Provider>,
@@ -401,6 +415,21 @@ impl Agent {
         prompt: &str,
         on_update: impl FnMut(Update<'_>),
         can_ask: bool,
+        ask: impl FnMut(&Question) -> Answer,
+        cancel: CancellationToken,
+    ) -> Result<(), AgentError> {
+        self.turn_asking_observed_with_cancel(prompt, on_update, |_| {}, can_ask, ask, cancel)
+            .await
+    }
+
+    /// Run an interruptible turn while also observing completed structured messages and tools.
+    /// An observation is not evidence that a failed or interrupted turn completed successfully.
+    pub async fn turn_asking_observed_with_cancel(
+        &mut self,
+        prompt: &str,
+        on_update: impl FnMut(Update<'_>),
+        mut on_observation: impl FnMut(TurnObservation<'_>),
+        can_ask: bool,
         mut ask: impl FnMut(&Question) -> Answer,
         cancel: CancellationToken,
     ) -> Result<(), AgentError> {
@@ -439,7 +468,14 @@ impl Agent {
             None
         };
         let result = self
-            .run_turn(prompt, run.as_ref(), on_update, can_ask, &mut ask, &cancel)
+            .run_turn(
+                prompt,
+                run.as_ref(),
+                (on_update, &mut on_observation),
+                can_ask,
+                &mut ask,
+                &cancel,
+            )
             .await;
         let outcome = match &result {
             Ok(()) => RunOutcome::Finished {
@@ -467,11 +503,12 @@ impl Agent {
         &mut self,
         prompt: &str,
         run: Option<&RunId>,
-        mut on_update: impl FnMut(Update<'_>),
+        callbacks: (impl FnMut(Update<'_>), &mut impl FnMut(TurnObservation<'_>)),
         can_ask: bool,
         ask: &mut impl FnMut(&Question) -> Answer,
         cancel: &CancellationToken,
     ) -> Result<(), AgentError> {
+        let (mut on_update, on_observation) = callbacks;
         let cleaned = clean_text(prompt)?;
         if cleaned != prompt {
             on_update(Update::Notice(
@@ -588,6 +625,7 @@ impl Agent {
                     "the turn was interrupted; review any changes before continuing".into(),
                 ));
             }
+            on_observation(TurnObservation::AssistantMessage(&completion.message));
             for block in &completion.message.blocks {
                 if let Block::Text { text } = block {
                     on_update(Update::Text(text));
@@ -661,6 +699,10 @@ impl Agent {
                             })
                             .await?;
                         }
+                        on_observation(TurnObservation::ToolFinished {
+                            call: &call,
+                            output: &output,
+                        });
                         on_update(Update::ToolResult(&output));
                         if let Some(error) = batch_read::interruption_for_unknown(&call, &output) {
                             return Err(error);
