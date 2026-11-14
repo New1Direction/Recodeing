@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 /// A tool offered by an MCP server, callable like any built-in tool.
 ///
-/// It keeps the server's name and the server's own name for the tool, so it keeps calling the
-/// same thing even if a later change to the tool list gives the public name to something else.
-/// If its server has since stopped, the call returns an error output saying so.
+/// It keeps the server, remote name and offered definition. A server restart or a change notice
+/// invalidates its old handles: obtain a fresh list before calling again. If its server has since
+/// stopped, the call returns an error output saying so.
 ///
 /// [`Tool::facts`] is left at its default: an outside tool cannot say what it will touch, and
 /// the gate treats it as unknown.
@@ -20,15 +20,17 @@ pub struct McpTool {
     spec: ToolSpec,
     server: String,
     tool: String,
+    revision: u64,
 }
 
 impl McpTool {
-    pub(crate) fn new(hub: Hub, spec: ToolSpec, server: &str, tool: &str) -> Self {
+    pub(crate) fn new(hub: Hub, spec: ToolSpec, server: &str, tool: &str, revision: u64) -> Self {
         Self {
             hub,
             spec,
             server: server.to_string(),
             tool: tool.to_string(),
+            revision,
         }
     }
 
@@ -61,7 +63,14 @@ impl Tool for McpTool {
 
     async fn call(&self, input: Value, cx: &ToolCx) -> ToolOutput {
         self.hub
-            .call_tool(&self.server, &self.tool, input, cx)
+            .call_registered(
+                &self.server,
+                &self.tool,
+                &self.spec,
+                self.revision,
+                input,
+                cx,
+            )
             .await
     }
 }

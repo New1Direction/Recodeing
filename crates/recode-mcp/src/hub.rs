@@ -75,6 +75,13 @@ struct CallFailure {
     may_have_dispatched: bool,
 }
 
+#[derive(Clone)]
+struct ToolRevision {
+    spec: ToolSpec,
+    remote_name: String,
+    revision: u64,
+}
+
 impl CallFailure {
     fn before(error: McpError) -> Self {
         Self {
@@ -268,6 +275,11 @@ struct Slot {
     /// [`State::fresh_generation`] and are never used twice in one hub, not even by a server
     /// that was removed from settings and later added again under the same name.
     generation: u64,
+    /// Changes as soon as this connection announces a new tool list. A failed refresh keeps
+    /// the old list for inspection, but its handles cannot be called until a refresh succeeds.
+    tool_revision: u64,
+    /// A change was announced but a complete, current listing has not yet been stored.
+    tools_uncertain: bool,
     /// A listing after a tool-list change is under way for the current connection.
     relisting: bool,
     /// Another change was announced meanwhile (or before the connection was stored): list once
@@ -291,6 +303,8 @@ impl Slot {
             last_exit: None,
             challenge: None,
             generation: 0,
+            tool_revision: 0,
+            tools_uncertain: false,
             relisting: false,
             relist_again: false,
         }
@@ -299,6 +313,8 @@ impl Slot {
     /// Give the slot a new generation: whatever was in flight for the old one is now stale.
     fn renew(&mut self, generation: u64) {
         self.generation = generation;
+        self.tool_revision = generation;
+        self.tools_uncertain = false;
         self.relisting = false;
         self.relist_again = false;
     }
@@ -309,6 +325,7 @@ struct Entry {
     spec: ToolSpec,
     server: String,
     tool: String,
+    revision: u64,
 }
 
 #[derive(Default)]
@@ -616,6 +633,7 @@ impl Hub {
                     slot.error = None;
                     slot.stderr_tail.clear();
                     let changed = std::mem::take(&mut slot.relist_again);
+                    slot.tools_uncertain = changed;
                     Self::rebuild(&mut state);
                     Some(changed)
                 }
@@ -710,7 +728,7 @@ impl Hub {
                 match convert::usable_schema(&tool.input_schema) {
                     Ok(_) => {
                         pairs.push((server.clone(), tool.name.clone()));
-                        sources.push((tool.clone(), slot.def.deferred));
+                        sources.push((tool.clone(), slot.def.deferred, slot.tool_revision));
                     }
                     Err(reason) => {
                         // The name is the server's own text and may be any length.
@@ -724,7 +742,7 @@ impl Hub {
         }
         let names = naming::assign(&pairs);
         let mut entries = Vec::with_capacity(pairs.len());
-        for (((server, tool_name), public), (tool, deferred)) in
+        for (((server, tool_name), public), (tool, deferred, revision)) in
             pairs.into_iter().zip(names).zip(sources)
         {
             let warn = |state: &mut State, reason: String| {
@@ -744,6 +762,7 @@ impl Hub {
                     spec,
                     server: server.clone(),
                     tool: tool_name.clone(),
+                    revision,
                 }),
                 Err(reason) => warn(state, reason),
             }
@@ -768,12 +787,15 @@ impl Hub {
     async fn relist(&self, name: &str, generation: u64) {
         let client = {
             let mut state = lock(&self.inner.state);
+            let revision = state.fresh_generation();
             let Some(slot) = state.slots.get_mut(name) else {
                 return;
             };
             if slot.generation != generation {
                 return;
             }
+            slot.tool_revision = revision;
+            slot.tools_uncertain = true;
             match &slot.client {
                 Some(_) if slot.relisting => {
                     slot.relist_again = true;
@@ -812,6 +834,7 @@ impl Hub {
                 }
                 let again = std::mem::take(&mut slot.relist_again);
                 slot.relisting = again;
+                slot.tools_uncertain = again || !matches!(&listed, Ok(Ok(_)));
                 // A listing that failed keeps what was there.
                 if let Ok(Ok(tools)) = listed
                     && slot.state == ServerState::Ready
@@ -1239,7 +1262,15 @@ impl Hub {
             .catalog
             .entries
             .iter()
-            .map(|entry| McpTool::new(self.clone(), entry.spec.clone(), &entry.server, &entry.tool))
+            .map(|entry| {
+                McpTool::new(
+                    self.clone(),
+                    entry.spec.clone(),
+                    &entry.server,
+                    &entry.tool,
+                    entry.revision,
+                )
+            })
             .collect()
     }
 
@@ -1278,7 +1309,35 @@ impl Hub {
         }
     }
 
-    fn checked_client_now(&self, server: &str) -> Result<Arc<dyn McpClient>, McpError> {
+    fn revision_matches(state: &State, server: &str, expected: &ToolRevision) -> bool {
+        let Some(slot) = state.slots.get(server) else {
+            return false;
+        };
+        if slot.tool_revision != expected.revision
+            || slot.tools_uncertain
+            || slot.relisting
+            || slot.relist_again
+        {
+            return false;
+        }
+        state
+            .catalog
+            .by_name
+            .get(&expected.spec.name)
+            .and_then(|index| state.catalog.entries.get(*index))
+            .is_some_and(|entry| {
+                entry.server == server
+                    && entry.tool == expected.remote_name
+                    && entry.revision == expected.revision
+                    && entry.spec == expected.spec
+            })
+    }
+
+    fn checked_client_now(
+        &self,
+        server: &str,
+        expected: Option<&ToolRevision>,
+    ) -> Result<Arc<dyn McpClient>, McpError> {
         let client = self.ready_client(server)?;
         let (def, origin, generation) = {
             let state = lock(&self.inner.state);
@@ -1295,6 +1354,12 @@ impl Hub {
                 return Err(McpError::NotReady {
                     server: server.into(),
                     state: "server changed before the request".into(),
+                });
+            }
+            if expected.is_some_and(|expected| !Self::revision_matches(&state, server, expected)) {
+                return Err(McpError::NotReady {
+                    server: server.into(),
+                    state: "tool list changed or is being refreshed; obtain a new tool list".into(),
                 });
             }
             (slot.def.clone(), slot.origin, slot.generation)
@@ -1326,7 +1391,9 @@ impl Hub {
                     .as_ref()
                     .is_some_and(|current| Arc::ptr_eq(current, &client))
         });
-        if !still_current {
+        if !still_current
+            || expected.is_some_and(|expected| !Self::revision_matches(&state, server, expected))
+        {
             return Err(McpError::NotReady {
                 server: server.into(),
                 state: "server changed before the request".into(),
@@ -1341,6 +1408,7 @@ impl Hub {
         cancel: &CancellationToken,
         deadline: Instant,
         timeout_ms: u64,
+        expected: Option<ToolRevision>,
     ) -> Result<Arc<dyn McpClient>, McpError> {
         if cancel.is_cancelled() {
             return Err(McpError::Cancelled {
@@ -1349,7 +1417,8 @@ impl Hub {
         }
         let hub = self.clone();
         let name = server.to_string();
-        let worker = tokio::task::spawn_blocking(move || hub.checked_client_now(&name));
+        let worker =
+            tokio::task::spawn_blocking(move || hub.checked_client_now(&name, expected.as_ref()));
         tokio::select! {
             result = worker => result.map_err(|_| McpError::NotReady {
                 server: server.into(), state: "approval check worker stopped".into()
@@ -1384,22 +1453,33 @@ impl Hub {
 
     /// Whether `tool` of `server` is on offer right now. A server that is not ready says why
     /// first.
-    fn offered(&self, server: &str, tool: &str) -> Result<(), McpError> {
+    fn offered(&self, server: &str, tool: &str) -> Result<ToolRevision, McpError> {
         self.ready_client(server)?;
         let state = lock(&self.inner.state);
-        let listed = state
+        if state
+            .slots
+            .get(server)
+            .is_some_and(|slot| slot.tools_uncertain || slot.relisting || slot.relist_again)
+        {
+            return Err(McpError::NotReady {
+                server: server.into(),
+                state: "tool list is being refreshed or could not be verified".into(),
+            });
+        }
+        let entry = state
             .catalog
             .entries
             .iter()
-            .any(|entry| entry.server == server && entry.tool == tool);
-        if listed {
-            Ok(())
-        } else {
-            Err(McpError::ToolNotOffered {
+            .find(|entry| entry.server == server && entry.tool == tool)
+            .ok_or_else(|| McpError::ToolNotOffered {
                 server: server.to_string(),
                 tool: clip(tool, NAME_IN_WARNING_BYTES),
-            })
-        }
+            })?;
+        Ok(ToolRevision {
+            spec: entry.spec.clone(),
+            remote_name: entry.tool.clone(),
+            revision: entry.revision,
+        })
     }
 
     /// Call the tool the model knows as `public_name`. Never fails: whatever goes wrong becomes
@@ -1428,6 +1508,36 @@ impl Hub {
         input: Value,
         cx: &ToolCx,
     ) -> ToolOutput {
+        self.call_tool_with_revision(server, tool, input, cx, None)
+            .await
+    }
+
+    pub(crate) async fn call_registered(
+        &self,
+        server: &str,
+        tool: &str,
+        spec: &ToolSpec,
+        revision: u64,
+        input: Value,
+        cx: &ToolCx,
+    ) -> ToolOutput {
+        let expected = ToolRevision {
+            spec: spec.clone(),
+            remote_name: tool.to_string(),
+            revision,
+        };
+        self.call_tool_with_revision(server, tool, input, cx, Some(expected))
+            .await
+    }
+
+    async fn call_tool_with_revision(
+        &self,
+        server: &str,
+        tool: &str,
+        input: Value,
+        cx: &ToolCx,
+        expected: Option<ToolRevision>,
+    ) -> ToolOutput {
         let arguments = match input {
             Value::Object(map) => map,
             Value::Null => Map::new(),
@@ -1445,15 +1555,17 @@ impl Hub {
         // The model may only call what is on offer right now. A handle from an earlier tool
         // list, or a name that was guessed, must not reach a tool that `include_tools` leaves
         // out, that the server dropped, or that was left out as unusable.
-        if let Err(error) = self.offered(server, tool) {
-            return convert::rejected_error_output(server, tool, &error);
-        }
+        let current = match self.offered(server, tool) {
+            Ok(current) => current,
+            Err(error) => return convert::rejected_error_output(server, tool, &error),
+        };
+        let expected = Some(expected.unwrap_or(current));
         let options = CallOptions {
             cancel: Some(cx.cancel.clone()),
             asker: Some(Arc::new(HostAsker(cx.host.clone()))),
         };
         match self
-            .call_raw_with_phase(server, tool, arguments, options)
+            .call_raw_with_phase(server, tool, arguments, options, expected)
             .await
         {
             Ok(result) => convert::tool_output(server, tool, result, self.inner.options.limits),
@@ -1475,7 +1587,7 @@ impl Hub {
         arguments: Map<String, Value>,
         options: CallOptions,
     ) -> Result<CallResult, McpError> {
-        self.call_raw_with_phase(server, tool, arguments, options)
+        self.call_raw_with_phase(server, tool, arguments, options, None)
             .await
             .map_err(|failure| failure.error)
     }
@@ -1486,11 +1598,12 @@ impl Hub {
         tool: &str,
         arguments: Map<String, Value>,
         mut options: CallOptions,
+        expected: Option<ToolRevision>,
     ) -> Result<CallResult, CallFailure> {
         let (deadline, timeout_ms) = self.call_deadline(server).map_err(CallFailure::before)?;
         let cancel = options.cancel.clone().unwrap_or_default();
         let client = self
-            .checked_client(server, &cancel, deadline, timeout_ms)
+            .checked_client(server, &cancel, deadline, timeout_ms, expected)
             .await
             .map_err(CallFailure::before)?;
         if cancel.is_cancelled() {
@@ -1561,7 +1674,13 @@ impl Hub {
     pub async fn list_resources(&self, server: &str) -> Result<Vec<ResourceInfo>, McpError> {
         let (deadline, timeout_ms) = self.call_deadline(server)?;
         let client = self
-            .checked_client(server, &CancellationToken::new(), deadline, timeout_ms)
+            .checked_client(
+                server,
+                &CancellationToken::new(),
+                deadline,
+                timeout_ms,
+                None,
+            )
             .await?;
         Self::ensure_time(server, deadline, timeout_ms)?;
         self.timed(server, deadline, timeout_ms, client.list_resources())
@@ -1577,7 +1696,13 @@ impl Hub {
     ) -> Result<Vec<ResourceContent>, McpError> {
         let (deadline, timeout_ms) = self.call_deadline(server)?;
         let client = self
-            .checked_client(server, &CancellationToken::new(), deadline, timeout_ms)
+            .checked_client(
+                server,
+                &CancellationToken::new(),
+                deadline,
+                timeout_ms,
+                None,
+            )
             .await?;
         Self::ensure_time(server, deadline, timeout_ms)?;
         self.timed(server, deadline, timeout_ms, client.read_resource(uri))
@@ -1588,7 +1713,13 @@ impl Hub {
     pub async fn list_prompts(&self, server: &str) -> Result<Vec<PromptInfo>, McpError> {
         let (deadline, timeout_ms) = self.call_deadline(server)?;
         let client = self
-            .checked_client(server, &CancellationToken::new(), deadline, timeout_ms)
+            .checked_client(
+                server,
+                &CancellationToken::new(),
+                deadline,
+                timeout_ms,
+                None,
+            )
             .await?;
         Self::ensure_time(server, deadline, timeout_ms)?;
         self.timed(server, deadline, timeout_ms, client.list_prompts())
@@ -1604,7 +1735,13 @@ impl Hub {
     ) -> Result<PromptResult, McpError> {
         let (deadline, timeout_ms) = self.call_deadline(server)?;
         let client = self
-            .checked_client(server, &CancellationToken::new(), deadline, timeout_ms)
+            .checked_client(
+                server,
+                &CancellationToken::new(),
+                deadline,
+                timeout_ms,
+                None,
+            )
             .await?;
         Self::ensure_time(server, deadline, timeout_ms)?;
         self.timed(
@@ -2196,10 +2333,40 @@ mod tests {
         hub.start().await;
         let client = scripted.client("srv");
         let sink = scripted.sink("srv", 0);
+        let revision = |hub: &Hub, name: &str| {
+            let state = lock(&hub.inner.state);
+            let entry = state
+                .catalog
+                .entries
+                .iter()
+                .find(|entry| entry.tool == name)
+                .unwrap();
+            ToolRevision {
+                spec: entry.spec.clone(),
+                remote_name: entry.tool.clone(),
+                revision: entry.revision,
+            }
+        };
+        let old = revision(&hub, "t");
+        assert!(hub.checked_client_now("srv", Some(&old)).is_ok());
+        assert!(hub.offered("srv", "t").is_ok());
 
         lock(&client.tools).push(tool("added", object()));
         client.list_fails.store(true, Ordering::SeqCst);
+        client.list_delay_ms.store(80, Ordering::SeqCst);
         sink(ClientEvent::ToolsChanged);
+        assert!(until(|| lock(&hub.inner.state).slots["srv"].relisting).await);
+        assert_eq!(
+            hub.checked_client_now("srv", Some(&old))
+                .err()
+                .unwrap()
+                .code(),
+            "mcp_not_ready"
+        );
+        assert_eq!(
+            hub.offered("srv", "t").err().unwrap().code(),
+            "mcp_not_ready"
+        );
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(
             names(&hub),
@@ -2207,10 +2374,36 @@ mod tests {
             "the old list stays when listing fails"
         );
         assert_eq!(hub.server_status("srv").unwrap().state, ServerState::Ready);
+        // A fresh handle obtained from the retained, stale list must not make a call either.
+        let retained = revision(&hub, "t");
+        assert_eq!(
+            hub.checked_client_now("srv", Some(&retained))
+                .err()
+                .unwrap()
+                .code(),
+            "mcp_not_ready"
+        );
+        assert_eq!(
+            hub.offered("srv", "t").err().unwrap().code(),
+            "mcp_not_ready"
+        );
 
         client.list_fails.store(false, Ordering::SeqCst);
+        client.list_delay_ms.store(0, Ordering::SeqCst);
         sink(ClientEvent::ToolsChanged);
         assert!(until(|| names(&hub) == ["mcp__srv__added", "mcp__srv__t"]).await);
+        assert!(
+            hub.checked_client_now("srv", Some(&revision(&hub, "t")))
+                .is_ok()
+        );
+        assert!(hub.offered("srv", "t").is_ok());
+        assert_eq!(
+            hub.checked_client_now("srv", Some(&old))
+                .err()
+                .unwrap()
+                .code(),
+            "mcp_not_ready"
+        );
 
         lock(&client.tools).clear();
         sink(ClientEvent::ToolsChanged);

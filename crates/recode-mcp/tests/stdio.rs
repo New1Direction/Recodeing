@@ -321,9 +321,13 @@ async fn a_tool_that_is_no_longer_offered_cannot_be_called_through_an_old_handle
             text(&refused)
         );
     }
-    // What is still offered still works through its old handle.
+    // Even a tool with the same name belongs to a different server connection after reload.
+    let stale = echo.call(json!({"text": "must not arrive"}), &cx()).await;
+    assert_eq!(stale.data["error"], "mcp_not_ready");
+    assert!(stale.data.get("outcome_unknown").is_none());
+    let fresh = handle("mcp__fake__echo");
     assert_eq!(
-        text(&echo.call(json!({"text": "still offered"}), &cx()).await),
+        text(&fresh.call(json!({"text": "still offered"}), &cx()).await),
         "still offered"
     );
     hub.shutdown().await;
@@ -1400,6 +1404,10 @@ async fn a_list_changed_notification_makes_the_hub_list_again() {
         let mut changes = hub.subscribe();
         changes.borrow_and_update();
         assert!(hub.resolve("mcp__fake__extra").is_none(), "{era}");
+        let old_echo = tools(&hub)
+            .into_iter()
+            .find(|tool| tool.spec().name == "mcp__fake__echo")
+            .unwrap();
 
         let output = call(&hub, "fake", "grow", json!({})).await;
         assert_eq!(text(&output), "grown", "{era}");
@@ -1413,6 +1421,34 @@ async fn a_list_changed_notification_makes_the_hub_list_again() {
         );
         assert!(changes.has_changed().unwrap(), "{era}: watchers were told");
         assert_eq!(text(&call(&hub, "fake", "extra", json!({})).await), "extra");
+        let count = |log: Value| {
+            log["methods"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|method| *method == "tools/call")
+                .count()
+        };
+        let before = count(fake_log(&hub, "fake").await);
+        let stale = old_echo
+            .call(json!({"text": "must not arrive"}), &cx())
+            .await;
+        assert_eq!(stale.data["error"], "mcp_not_ready", "{era}");
+        assert!(stale.data.get("outcome_unknown").is_none(), "{era}");
+        assert_eq!(
+            count(fake_log(&hub, "fake").await),
+            before + 1,
+            "only the log call arrived: {era}"
+        );
+        let fresh_echo = tools(&hub)
+            .into_iter()
+            .find(|tool| tool.spec().name == "mcp__fake__echo")
+            .unwrap();
+        assert_eq!(
+            text(&fresh_echo.call(json!({"text": "refreshed"}), &cx()).await),
+            "refreshed",
+            "{era}"
+        );
 
         // A reload is a new process, which starts with the short list again.
         hub.reload("fake").await.unwrap();

@@ -102,12 +102,21 @@ the flow, then the URL the person must open.
 
 `McpTool` implements `recode_core::Tool`. `facts()` reports nothing, so the gate treats MCP calls
 as unknown. `McpTool::server()` and `McpTool::remote_name()` give the pair behind the name.
+Each handle is tied to the connection and tool list from which it was created. A restart, a
+reported list change, a renamed public tool or a changed definition causes an old handle to
+return `mcp_not_ready` before dispatch; obtain a fresh list. If a refresh fails, the old list
+remains visible for inspection but its handles cannot be called until a refresh succeeds. Calls
+by name through `Hub::call` or `Hub::call_tool` use the current list and refuse calls during an
+uncertain refresh, but they do not carry the earlier snapshot shown to a model.
 
 `settings.tools.enable` / `disable` are **not** applied here. Whoever registers the tools does it.
 
 A tool-list change a server announces is followed by one new listing. Announcements that arrive
 while a listing runs, or while the server is still starting, lead to one more listing afterwards,
 however many there were.
+The server may change a tool before its notification reaches the hub, or after the final check
+but before dispatch. A server may also change behavior without announcing it, so a matching
+definition is not proof of what it will do.
 
 ## Call results (`convert.rs`)
 
