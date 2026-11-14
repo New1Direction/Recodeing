@@ -1,38 +1,47 @@
 # Recodeing
 
-![Abstract geometric signal splitting into parallel paths and joining again.](docs/assets/recodeing-hero.png)
+![A team of small floating robots gathered around a luminous glass workspace.](docs/assets/orb-swarm-hero.png)
 
-**A small coding team, coordinated in your terminal.**
+**A coding team, with room to think and work.**
 
-Give Recodeing a task. Its local swarm can investigate the code and tests in parallel, build a
-proposal in a separate copy, and review the result. You stay in the loop: inspect what changed
-and decide whether to apply it.
+Recodeing is an early-stage coding assistant you run from your terminal. Give it a task and
+its agents can investigate, build a proposal, and review it. The included ImOrb runtime adds
+durable workspaces and budgeted goals for work you want to follow over time.
 
-[Start here](docs/README.md) · [Try the offline demo](#offline-demo) · [Follow a swarm](docs/SWARM_GUIDE.md) · [CLI reference](docs/REFERENCE.md) · [Interactive field guide](docs/explorer.html)
+[Understand the project](docs/EXPLAINED.md) · [Try the offline demo](#offline-demo) · [Set up workspaces](docs/IMORB.md) · [Explore the interactive guide](docs/explorer.html) · [Documentation](docs/README.md)
 
-> **Early build.** Recodeing brings its own workflow, not its own AI model. Normal use sends
-> conversation and relevant project information to your selected provider. In ordinary non-swarm
-> mode the default permission setting allows file edits and commands without asking. Read
-> [the boundaries](docs/SAFETY.md) before using it on a project that matters to you.
+*The artwork is a visual concept, not a screenshot of the software.*
 
-## The idea
+> **Early build:** review generated changes yourself. Model requests can include project data and
+> incur charges. In normal, non-swarm mode, the default permission setting allows file edits and
+> commands without asking. Read [safety and boundaries](docs/SAFETY.md) before using a project
+> or data that matters to you.
 
-![A task branches to a code investigator and a test scout, then moves to a builder, an optional check, a reviewer, and the person's decision.](docs/assets/swarm-flow.svg)
+## Choose how to work
 
-1. **Investigate.** Two read-only roles look at the code and tests at the same time.
-2. **Build.** A builder uses those findings to make changes in a project copy.
-3. **Check and review.** An optional, explicitly requested check runs in another copy. A
-   reviewer examines the proposal; an optional repair round can follow.
-4. **Decide.** Inspect the report and files. On Linux, you can create a plan and apply that
-   exact plan as a separate action.
+| | What happens | A good place to start |
+| --- | --- | --- |
+| **Coding assistant** | Talk to one agent in your terminal. | Understand a project or work on a focused task. |
+| **Local swarm** | Two scouts investigate in parallel; a builder works in a copy and a reviewer examines the proposal. | Explore a change with several roles and inspect the result. |
+| **Durable goal** | ImOrb's own agents work in separate containerized workspaces, with recorded state, checks, and budgets. | Follow a longer task through a managed host. |
 
-This is an explicit workflow, not proof of a better result. Other coding agents also offer
-parallel helpers, reviews, and isolated workspaces; Recodeing has not been benchmarked against
-those agents. A model review or passing test cannot guarantee correctness.
+The local swarm and durable goals are separate workflows in the same project. The latter uses
+ImOrb's first-party agents, not the local agents running inside an orb.
+
+## From task to proposal
+
+![A task branches to two read-only scouts, then passes to a builder, an optional check, a reviewer, and the person's decision.](docs/assets/orb-workflow.svg)
+
+For a **local swarm**, the code scout and test scout read a filtered project copy in parallel.
+The builder makes changes in a separate copy. If you request a check, it runs separately; the
+reviewer then reports concerns. You inspect the proposal and decide whether to apply it.
+
+A review is not proof of correctness, and the check is optional. The
+[plain-English explainer](docs/EXPLAINED.md) covers both workflows and their limits.
 
 ## Try it
 
-You need **Rust 1.92 or newer**, a C/C++ toolchain, and Cargo. Build from the repository root:
+You need **Rust 1.92 or newer**, Cargo, and a C/C++ toolchain. From the repository root:
 
 ```sh
 cargo build --locked
@@ -40,26 +49,23 @@ RECODE_BIN="$PWD/target/debug/recode"
 "$RECODE_BIN" --doctor
 ```
 
-`--doctor` checks local configuration and probes the native command sandbox; it does not contact
-or validate a model provider. Cargo may need network access to fetch build dependencies.
+Cargo may need network access to fetch dependencies. `--doctor` checks local configuration and
+probes the native command sandbox; it does not validate a model provider.
 
-For a real conversation, set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in your environment and
-choose a model available to your account. With `RECODE_BIN` set in the same shell, move to the
-project you want to work on:
+To use a real model, set `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in your environment and choose a
+model available to your account. With `RECODE_BIN` set in the same shell:
 
 ```sh
 cd /path/to/your/project
 "$RECODE_BIN" --provider openai --model YOUR_OPENAI_MODEL -x "Explain this project"
 ```
 
-Omit `-x` and its prompt for an interactive session; enter `/quit` to leave. Model calls can incur
-charges. See [getting started](docs/GETTING_STARTED.md) for Anthropic, permissions, and a safe
-first run.
+Leave out `-x` and its prompt for an interactive session; enter `/quit` to leave. See
+[getting started](docs/GETTING_STARTED.md) for providers and permission settings.
 
 ## Offline demo
 
-This demo uses fixed responses. It needs no AI account and does not contact a model. From the
-Recodeing checkout, after building:
+After building, run a scripted swarm without an AI account or a model call:
 
 ```sh
 RECODE_CHECKOUT="$PWD"
@@ -72,89 +78,67 @@ cd "$RECODE_DEMO"
 cat hello.txt
 ```
 
-The swarm prints the location of its workspace and proposal. `cat` still prints `before` from
-the original demo file: the proposed edit is in the workspace copy. The workspace remains for
-you to inspect and remove when finished. Scripted responses test the plumbing, not model quality.
+The original file still says `before`. The swarm prints the location of its retained workspace and
+proposal; inspect it there and remove the workspace when finished. Fixed responses exercise the
+workflow, not model quality.
 
-## Local swarm
+## Run a local swarm
 
-From the target project, run a one-shot task with `--swarm`:
+From the project you want to work on, with `RECODE_BIN` and your provider credentials set:
 
 ```sh
 "$RECODE_BIN" --provider openai --model YOUR_OPENAI_MODEL \
   --swarm -x "Fix the login bug"
 ```
 
-The role agents use file tools, not a shell. A check runs only if you supply
-`--swarm-check "YOUR_TEST_COMMAND"`; it requires the OS sandbox or an explicitly configured VM.
-Use `--swarm-review-repair` for one optional review-and-repair round. Ctrl-C requests a stop;
-inspect the retained workspace because an in-flight outcome may be unknown.
-
-[Walk through a complete swarm run →](docs/SWARM_GUIDE.md)
-
-### Durable workspaces and goals
-
-This repository includes the ImOrb runtime alongside Recodeing. The
-[workspace guide](docs/IMORB.md) explains how to run the four-role swarm as a
-durable goal with isolated workspaces and fixed budgets. ImOrb's first-party
-agents perform this workflow; you review a draft and explicitly authorize
-spending before it starts. The local `--swarm` remains available too.
-
-### Review and apply a swarm proposal
-
-From the original project directory on Linux, inspect a completed workspace and create a plan:
+Add `--swarm-check "YOUR_TEST_COMMAND"` to request a check; it requires the operating-system
+sandbox or an explicitly configured VM. `--swarm-review-repair` enables one optional
+review-and-repair round. On Linux, inspect a completed workspace and create an explicit apply plan:
 
 ```sh
 "$RECODE_BIN" --swarm-inspect /path/to/swarm-workspace
 "$RECODE_BIN" --swarm-plan /path/to/swarm-workspace
 ```
 
-Review the files, diff, conflicts, and printed plan ID. If you choose to apply it, use the exact
-ID printed by the plan:
+Review the diff, conflicts, and printed plan ID before choosing whether to apply it. Applying
+multiple files is not atomic, so stop other editors and inspect an interrupted attempt before
+retrying. The [swarm guide](docs/SWARM_GUIDE.md) and [handoff reference](docs/REFERENCE.md#review-and-apply-a-swarm-proposal)
+cover the complete process.
+
+## Work with durable goals
+
+The included ImOrb runtime can run a four-role goal with separate workspaces and explicit
+spending limits. To prepare it you need an ImOrb host, a supervisor, four distinct orbs for the
+same project, real model IDs, budgets, and meaningful project checks. Its host setup requires
+Linux and Docker.
+
+From the repository root, with `RECODE_BIN` set as in [Try it](#try-it), you can inspect the
+example plan without contacting a model:
 
 ```sh
-"$RECODE_BIN" --swarm-apply /path/to/swarm-workspace --swarm-plan-id PLAN_ID
+"$RECODE_BIN" imorb plan examples/imorb-swarm.json
 ```
 
-Stop other processes that might edit the project before applying. A multi-file application is
-not atomic, and an interrupted attempt needs inspection rather than an automatic retry. The
-[full handoff instructions](docs/REFERENCE.md#review-and-apply-a-swarm-proposal) cover conflicts,
-failed checks, journals, and file limits.
-
-### Local worker batch
-
-`--local-workers` lets a normal conversation or swarm role request bounded batches of read-only
-file operations. The two named workers use filtered snapshots **on the same machine**. They are
-not remote machines; their results can omit files or be incomplete.
-
-[Worker operations, limits, and an offline demo →](docs/REFERENCE.md#local-worker-batch)
-
-### Disposable VM checks
-
-An experimental, explicitly configured QEMU VM can run a requested check without a host project
-mount or network device. It has prerequisites and security limits, and its components are trusted
-inputs. It is not an automatic fallback when an OS sandbox fails.
-
-[Set up and use the VM →](docs/REFERENCE.md#disposable-vm-checks)
-
-## Finding files
-
-The agent can use `find_files` for bounded, ignore-aware glob searches without running a shell.
-It is available to swarm roles and local worker batches as well. See the
-[file-discovery reference](docs/REFERENCE.md#finding-files) for supported patterns and limits.
-
-## Compare the swarm
-
-Recodeing includes small, repeatable fixtures for comparing a single builder with the swarm. It
-can also create and grade multi-file fixtures for a manual comparison with another agent.
-Scripted mock runs are useful for checking the machinery; they are not AI-quality benchmarks.
-
-[Evaluation suites and limitations →](docs/REFERENCE.md#compare-the-swarm)
+The example uses placeholders; edit a copy before creating a real goal. Starting a goal requires
+an explicit `--confirm-spend`. Its reviewer produces findings, but that review is not a blocking
+semantic approval gate. See the [workspace guide](docs/IMORB.md) for setup, the lifecycle,
+evidence, and limitations.
 
 ## Documentation
 
-The [Fumadocs site](docs-site/README.md) brings the guides, search, diagrams, and the interactive
-field guide together. To run it locally, install Node.js 22 or newer and npm, then run:
+| Guide | What it covers |
+| --- | --- |
+| [Recodeing, explained](docs/EXPLAINED.md) | The whole project, in plain language |
+| [Getting started](docs/GETTING_STARTED.md) | Build, try the offline demo, and configure permissions |
+| [Swarm guide](docs/SWARM_GUIDE.md) | Follow a local task from investigation to handoff |
+| [Workspace guide](docs/IMORB.md) | Set up and follow durable ImOrb goals |
+| [Safety and boundaries](docs/SAFETY.md) | Permissions, copies, model providers, and data |
+| [FAQ](docs/FAQ.md) · [CLI reference](docs/REFERENCE.md) | Answers, commands, and implementation limits |
+| [Architecture](docs/ARCHITECTURE.md) · [Contributing](docs/CONTRIBUTING.md) | Internals, contracts, and validation |
+| [Documentation index](docs/README.md) | All guides, including remote-execution notes |
+
+The [Fumadocs site](docs-site/README.md) brings the guides, search, artwork, and interactive
+field guide together. With Node.js 22 or newer and npm installed:
 
 ```sh
 cd docs-site
@@ -162,49 +146,27 @@ npm ci
 npm run dev
 ```
 
-Open <http://localhost:3000>. The original Markdown guides below are also available directly on GitHub.
+Open <http://localhost:3000>. The [interactive field guide](docs/explorer.html) is also available
+offline after cloning the repository. It is a simulation, not a live agent dashboard.
 
-| Start with | What you will find |
-| --- | --- |
-| [Documentation index](docs/README.md) | A map of the guides and reference material |
-| [Getting started](docs/GETTING_STARTED.md) | Build, run a demo, and choose permissions |
-| [Swarm guide](docs/SWARM_GUIDE.md) | A practical walkthrough from task to handoff |
-| [Safety and boundaries](docs/SAFETY.md) | Permissions, copies, providers, checks, and data |
-| [FAQ](docs/FAQ.md) | Plain answers about privacy, kernels, checks, and remote workers |
-| [Plain-English overview](docs/OVERVIEW.md) | The concepts, diagrams, and what is still planned |
-| [CLI reference](docs/REFERENCE.md) | Detailed commands, limits, and examples |
-| [Contributing](docs/CONTRIBUTING.md) | Repository layout, contracts, and validation |
-| [Architecture](docs/ARCHITECTURE.md) · [Tools](docs/TOOLS.md) · [Names](docs/NAMES.md) | Internals and current feature status |
+## Boundaries
 
-The [interactive field guide](docs/explorer.html) is a local, offline walkthrough. Open
-`docs/explorer.html` in a browser after cloning or downloading the repository; GitHub's file view
-shows the HTML source. It is a simulation and does not control an agent. If your browser blocks
-local files, the [documentation index](docs/README.md) has a local-server alternative.
+- **Copies are filtered, not complete.** Ignored, sensitive, oversized, binary, and other files
+  can be omitted. A project copy is not an operating-system sandbox.
+- **Permissions matter.** Normal mode defaults to `free`; interactive `--gate ask` requests
+  approval for changes. `--booth required` restricts command writes and network, not reads.
+- **Providers receive data.** Relevant project content can be sent to your selected model provider;
+  redaction cannot identify every secret.
+- **Evidence needs judgment.** Reports and generated diffs may be incomplete or misleading; checks
+  and model reviews cannot guarantee correctness.
+- **The local swarm is local.** ImOrb has a separate optional remote runner, but `recode imorb`
+  does not currently dispatch its goal steps to that runner.
 
-## Limits
-
-- **Copies are filtered.** Ignored files, binaries, symlinks, oversized files, and some sensitive
-  content can be left out. A project copy is not an operating-system sandbox.
-- **Permissions matter.** Normal mode defaults to `free`. Interactive `--gate ask` requests
-  approval for changes; one-shot mode refuses actions that need approval. `--booth required`
-  requires a command sandbox, which restricts writes and network, not reads.
-- **Your provider receives data.** Recodeing coordinates locally, but model requests go to the
-  selected provider. Redaction cannot recognize every secret.
-- **The swarm is local.** The current workers are local snapshots; attaching remote machines and
-  running model-written code across them are not implemented.
-- **Results need review.** Checks are opt-in, generated diffs can be truncated or redacted, and
-  the existing evaluations are small. There is no evidence yet that this project outperforms
-  another coding agent.
-
-See the [detailed limits](docs/REFERENCE.md#limits) and [safety guide](docs/SAFETY.md).
-
-## Contributing
-
-Read [AGENTS.md](AGENTS.md), [architecture](docs/ARCHITECTURE.md), and
-[tool contracts](docs/TOOLS.md) before changing the implementation. The
-[contributing guide](docs/CONTRIBUTING.md) explains the layout and validation commands.
+See the [full safety guide](docs/SAFETY.md), [workspace limits](docs/IMORB.md#limits), and
+[reference](docs/REFERENCE.md#limits) before deciding where to use it.
 
 ## License
 
-The [workspace manifest](Cargo.toml) declares `MIT OR Apache-2.0`. This checkout does not
-currently include root license text files.
+The Recodeing workspace package metadata declares `MIT OR Apache-2.0`. This checkout does not
+currently include root license text files; review the bundled runtime's own metadata and
+attribution before redistribution.

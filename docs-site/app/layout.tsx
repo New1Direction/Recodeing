@@ -4,7 +4,7 @@ import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
   title: { default: 'Recodeing — The Field Guide', template: '%s | Recodeing' },
-  description: 'A practical guide to the Recodeing terminal coding agent and its local swarm.',
+  description: 'A practical guide to Recodeing, its coding swarm, and durable ImOrb workspaces.',
 };
 
 export default function Layout({ children }: LayoutProps<'/'>) {

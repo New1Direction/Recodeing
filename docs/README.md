@@ -4,13 +4,14 @@
 terminal coding assistant with an included durable workspace runtime. Its swarm coordinates a
 small team and leaves the decision to apply a proposal with you.
 
-![The original project produces a frozen investigation copy and a builder's work copy; an optional check uses a further copy.](assets/copy-boundaries.svg)
+![A task moves from parallel scouts to a builder, an optional check, a reviewer, and your decision.](assets/orb-workflow.svg)
 
 ## Choose your path
 
 | I want to… | Start here |
 | --- | --- |
-| Understand the project in plain English | [Overview](OVERVIEW.md) |
+| Understand the combined project in plain English | [Recodeing, explained](EXPLAINED.md) |
+| Explore the original local swarm | [Overview](OVERVIEW.md) |
 | Build it and run an offline demo | [Getting started](GETTING_STARTED.md) |
 | Follow a task through the swarm | [Swarm guide](SWARM_GUIDE.md) |
 | Use durable ImOrb workspaces and goals | [Workspace guide](IMORB.md) |

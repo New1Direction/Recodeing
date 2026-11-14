@@ -11,6 +11,7 @@ const publicDir = path.join(root, 'public');
 
 const pages = [
   ['README.md', 'index', 'Documentation', 'A map of the guides, visuals, and reference.'],
+  ['EXPLAINED.md', 'explained', 'Recodeing, explained', 'A plain-English guide to the coding team and its workspaces.'],
   ['OVERVIEW.md', 'overview', 'Recodeing and its swarm', 'The idea, the workflow, and what is built today.'],
   ['GETTING_STARTED.md', 'getting-started', 'Getting started', 'Build Recodeing and try a scripted swarm without an AI account.'],
   ['SWARM_GUIDE.md', 'swarm-guide', 'Follow a swarm task', 'From a task to a proposal you can review.'],

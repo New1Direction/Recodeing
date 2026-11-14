@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="640" viewBox="0 0 1600 640" role="img" aria-labelledby="title description">
+  <title id="title">The local swarm, from task to decision</title>
+  <desc id="description">A task branches to two read-only investigators, one for code and one for tests. Their reports reach the builder's work copy. An optional check can run in a separate copy before a reviewer examines the proposal. The person inspects it and decides what to do.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0a1b29"/><stop offset="1" stop-color="#06111d"/></linearGradient>
+    <linearGradient id="panel" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#203e49"/><stop offset="1" stop-color="#102631"/></linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#8fe4d9"/></marker>
+  </defs>
+  <rect width="1600" height="640" rx="22" fill="url(#bg)"/>
+  <circle cx="1340" cy="55" r="230" fill="none" stroke="#1d4650" stroke-width="1" opacity=".65"/>
+  <circle cx="1340" cy="55" r="286" fill="none" stroke="#1d4650" stroke-width="1" opacity=".4"/>
+  <path d="M48 120H1552M48 536H1552" stroke="#28404a"/>
+  <text x="50" y="60" fill="#8fe4d9" font-family="Arial,sans-serif" font-size="17" font-weight="700" letter-spacing="3">RECODEING / LOCAL SWARM</text>
+  <text x="50" y="100" fill="#f5f1e7" font-family="Arial,sans-serif" font-size="27">A task becomes a proposal you can inspect.</text>
+  <g fill="none" stroke="#8fe4d9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M235 300H264V230H300" marker-end="url(#arrow)"/>
+    <path d="M264 300V374H300" marker-end="url(#arrow)"/>
+    <path d="M520 230H558V300H600" marker-end="url(#arrow)"/>
+    <path d="M520 374H558V300"/>
+    <path d="M790 300H1050" marker-end="url(#arrow)"/>
+    <path d="M818 300V434H846" marker-end="url(#arrow)"/>
+    <path d="M1005 434H1022V300"/>
+    <path d="M1240 300H1320" marker-end="url(#arrow)"/>
+  </g>
+  <g fill="#e9b977"><circle cx="264" cy="300" r="5"/><circle cx="558" cy="300" r="5"/><circle cx="818" cy="300" r="5"/><circle cx="1022" cy="300" r="5"/></g>
+  <g font-family="Arial,sans-serif">
+    <rect x="50" y="235" width="185" height="130" rx="18" fill="#214851" stroke="#68b8b1"/>
+    <text x="72" y="268" fill="#aeece3" font-size="15" font-weight="700" letter-spacing="2">01 / YOU</text>
+    <text x="72" y="306" fill="#fffaf0" font-size="29" font-weight="700">Your task</text>
+    <text x="72" y="336" fill="#c4d8d7" font-size="17">What should change?</text>
+    <rect x="300" y="180" width="220" height="100" rx="18" fill="url(#panel)" stroke="#5c8c91"/>
+    <text x="322" y="212" fill="#8fe4d9" font-size="15" font-weight="700" letter-spacing="2">READ ONLY</text>
+    <text x="322" y="250" fill="#fffaf0" font-size="25" font-weight="700">Code scout</text>
+    <rect x="300" y="324" width="220" height="100" rx="18" fill="url(#panel)" stroke="#5c8c91"/>
+    <text x="322" y="356" fill="#8fe4d9" font-size="15" font-weight="700" letter-spacing="2">READ ONLY</text>
+    <text x="322" y="394" fill="#fffaf0" font-size="25" font-weight="700">Test scout</text>
+    <rect x="600" y="235" width="190" height="130" rx="18" fill="url(#panel)" stroke="#5c8c91"/>
+    <text x="622" y="268" fill="#8fe4d9" font-size="15" font-weight="700" letter-spacing="2">02 / BUILD</text>
+    <text x="622" y="306" fill="#fffaf0" font-size="29" font-weight="700">Builder</text>
+    <text x="622" y="336" fill="#c4d8d7" font-size="17">Edits a copy</text>
+    <rect x="846" y="388" width="159" height="92" rx="16" fill="#352b25" stroke="#d49f5f"/>
+    <text x="865" y="421" fill="#f1c98d" font-size="14" font-weight="700" letter-spacing="1.5">IF REQUESTED</text>
+    <text x="865" y="455" fill="#fff5e7" font-size="22" font-weight="700">Run a check</text>
+    <rect x="1050" y="235" width="190" height="130" rx="18" fill="url(#panel)" stroke="#5c8c91"/>
+    <text x="1072" y="268" fill="#8fe4d9" font-size="15" font-weight="700" letter-spacing="2">03 / REVIEW</text>
+    <text x="1072" y="306" fill="#fffaf0" font-size="29" font-weight="700">Reviewer</text>
+    <text x="1072" y="336" fill="#c4d8d7" font-size="17">Reports concerns</text>
+    <rect x="1320" y="235" width="230" height="130" rx="18" fill="#eee8dc"/>
+    <text x="1342" y="268" fill="#506266" font-size="15" font-weight="700" letter-spacing="2">04 / HANDOFF</text>
+    <text x="1342" y="306" fill="#10212a" font-size="28" font-weight="700">You decide</text>
+    <text x="1342" y="336" fill="#465b60" font-size="17">Inspect the proposal</text>
+  </g>
+  <text x="50" y="584" fill="#b6cbc9" font-family="Arial,sans-serif" font-size="18">The scouts run in parallel. Copies are filtered; a model review is not proof of correctness.</text>
+</svg>

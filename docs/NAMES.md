@@ -1,5 +1,9 @@
 # Names
 
+This map describes the original `recode` CLI. The included ImOrb runtime has its own names and
+features, including orbs, receipts, and optional remote runners; a status here does not describe
+that runtime. See [Recodeing, explained](EXPLAINED.md) and the [workspace guide](IMORB.md).
+
 Recodeing is the project. `recode` is the command. A **take** is one recorded conversation with the agent.
 
 The name sounds like "recording", so every feature borrows a word from a recording studio. Each name below

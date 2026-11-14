@@ -2,10 +2,14 @@
 
 | File | Purpose |
 | --- | --- |
+| `orb-swarm-hero.png` | AI-generated conceptual artwork of a team around a shared workspace. |
+| `orb-workspace.png` | AI-generated conceptual artwork for the plain-English explainer. |
+| `orb-workflow.svg` | Editable diagram of the local swarm's parallel scouts, builder, optional check, reviewer, and handoff. |
 | `recodeing-hero.png` | Original AI-generated editorial artwork made for the documentation. It is conceptual, not an architecture diagram. |
 | `swarm-flow.svg` | Editable diagram of the swarm's investigation, build, optional check, review, and handoff. |
 | `copy-boundaries.svg` | Editable diagram of the original project, base, work, and optional check copies. |
 
+The AI-generated artwork illustrates an idea; it is not a screenshot or evidence of capabilities.
 The SVGs use text, paths, and local system fonts only. Their descriptions are included inside the
 files, and the accompanying guides explain the same flows in text. When behavior changes, update
 the diagrams and their adjacent explanations together.
@@ -13,5 +17,7 @@ the diagrams and their adjacent explanations together.
 ## Limits
 
 The visuals simplify the implementation. In particular, a project copy is not an operating-system
-sandbox, remote workers are not implemented, and a model review does not guarantee correctness.
+sandbox, the local swarm's workers run on one machine, and a model review does not guarantee
+correctness. ImOrb includes a separate optional remote runner; the `recode imorb` goal workflow
+does not currently dispatch steps to it.
 See [safety and boundaries](../SAFETY.md) and the [CLI reference](../REFERENCE.md).

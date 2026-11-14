@@ -6,13 +6,13 @@
   <meta name="description" content="An offline, interactive introduction to the Recodeing swarm workflow.">
   <title>Recodeing — Interactive Field Guide</title>
   <style>
-    :root { color-scheme: light; --ink:#111317; --paper:#f1eee5; --cream:#f8f6ef; --muted:#626861; --line:#c7cbc0; --acid:#c9f13c; --blue:#2045e8; --dark:#101114; }
+    :root { color-scheme: light; --ink:#102028; --paper:#f3eee5; --cream:#f8f6ef; --muted:#626861; --line:#c7cbc0; --acid:#9be7dc; --blue:#14525f; --dark:#091722; }
     * { box-sizing:border-box; }
     html { scroll-behavior:smooth; }
     body { margin:0; background:var(--paper); color:var(--ink); font-family:Arial, Helvetica, sans-serif; -webkit-font-smoothing:antialiased; }
     a { color:inherit; text-underline-offset:.22em; }
     button, input { font:inherit; }
-    button:focus-visible, input:focus-visible, a:focus-visible, summary:focus-visible { outline:3px solid #647fff; outline-offset:4px; }
+    button:focus-visible, input:focus-visible, a:focus-visible, summary:focus-visible { outline:3px solid #68b7ae; outline-offset:4px; }
     .wrap { width:min(1440px, calc(100% - 96px)); margin-inline:auto; }
     .top { background:var(--dark); color:var(--cream); }
     .nav { min-height:84px; display:flex; align-items:center; justify-content:space-between; gap:24px; border-bottom:1px solid #424348; }
@@ -31,7 +31,7 @@
     h1 span { color:var(--acid); }
     .hero-copy { max-width:510px; color:#c4c7c0; font-size:18px; line-height:1.65; }
     .hero-action { display:inline-flex; align-items:center; gap:35px; margin-top:20px; padding:16px 19px; background:var(--acid); color:var(--dark); font-size:14px; font-weight:700; text-decoration:none; }
-    .hero-action:hover { background:#e2ff7b; }
+    .hero-action:hover { background:#cbf5ed; }
     .hero-visual { position:relative; margin:0; border:1px solid #44464b; overflow:hidden; }
     .hero-visual img { display:block; width:100%; height:auto; }
     .hero-visual figcaption { display:flex; justify-content:space-between; gap:16px; padding:14px 16px; color:#b6b9b1; font:11px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing:.08em; text-transform:uppercase; }
@@ -52,7 +52,7 @@
     .steps { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); border:1px solid var(--ink); }
     .step { min-width:0; padding:19px 16px 17px; border:0; border-right:1px solid var(--ink); background:transparent; color:var(--ink); text-align:left; cursor:pointer; }
     .step:last-child { border-right:0; }
-    .step:hover { background:#e4e8d9; }
+    .step:hover { background:#deebe5; }
     .step[aria-selected="true"] { background:var(--ink); color:var(--cream); }
     .step-num { display:block; margin-bottom:16px; font:11px/1.2 ui-monospace, SFMono-Regular, Consolas, monospace; color:#535c50; }
     .step[aria-selected="true"] .step-num { color:var(--acid); }
@@ -62,7 +62,7 @@
     .panel-top { display:flex; justify-content:space-between; gap:20px; color:#687066; font:11px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing:.12em; text-transform:uppercase; }
     .panel h3 { max-width:680px; margin:50px 0 18px; font-size:clamp(32px,3.6vw,55px); line-height:1.02; letter-spacing:-.055em; }
     .panel p { max-width:660px; margin-bottom:0; color:#4b5249; font-size:17px; line-height:1.65; }
-    .options { display:flex; flex-direction:column; gap:0; padding:38px 40px; background:#e4e9d9; border-left:1px solid var(--ink); }
+    .options { display:flex; flex-direction:column; gap:0; padding:38px 40px; background:#deebe5; border-left:1px solid var(--ink); }
     .option-title { margin:0 0 20px; font:700 11px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing:.12em; text-transform:uppercase; }
     .option { display:grid; grid-template-columns:1fr auto; gap:20px; padding:19px 0; border-top:1px solid #b6c0ae; cursor:pointer; }
     .option strong { display:block; font-size:16px; }
@@ -119,8 +119,8 @@
         <a class="hero-action" href="#workflow">Explore the workflow <span class="arrow" aria-hidden="true"></span></a>
       </div>
       <figure class="hero-visual">
-        <img src="assets/recodeing-hero.png" alt="Abstract parallel signals converge through layered geometric forms.">
-        <figcaption><span>One task / multiple perspectives</span><span>Visual metaphor, not a system diagram</span></figcaption>
+        <img src="assets/orb-workspace.png" alt="A floating robot beside a glowing glass workspace.">
+        <figcaption><span>One task / multiple perspectives</span><span>Concept art / not a product screen</span></figcaption>
       </figure>
     </section>
     <div class="wrap hero-bottom" aria-label="Workflow at a glance">
