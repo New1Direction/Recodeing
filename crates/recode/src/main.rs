@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod imorb;
+mod line;
 
 #[derive(Parser)]
 #[command(
@@ -34,6 +35,9 @@ struct Args {
     /// Run one prompt and exit. Without this, read prompts from stdin.
     #[arg(short = 'x', long)]
     prompt: Option<String>,
+    /// Emit recode-line@v1 JSON lines for one unsaved prompt.
+    #[arg(long, requires_all = ["prompt", "no_save"], conflicts_with = "swarm")]
+    stream_json: bool,
     /// Model ID. Can also be set with RECODE_MODEL.
     #[arg(long, env = "RECODE_MODEL")]
     model: Option<String>,
@@ -1090,7 +1094,11 @@ async fn run_cli() -> Result<()> {
     let can_ask = args.prompt.is_none() && io::stdin().is_terminal();
     if let Some(prompt) = args.prompt {
         let prompt = add_context(&prompt, context.take())?;
-        let result = run(&mut agent, &prompt, can_ask, &interrupts).await;
+        let result = if args.stream_json {
+            line::run(&mut agent, &prompt, &interrupts, &cwd).await
+        } else {
+            run(&mut agent, &prompt, can_ask, &interrupts).await
+        };
         if let Some(budget) = &budget {
             print_usage(&budget.usage()?);
         }

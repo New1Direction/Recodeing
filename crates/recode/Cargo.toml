@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 recode-core.workspace = true
 recode-agent.workspace = true
+recode-line.workspace = true
 recode-llm.workspace = true
 recode-ffi.workspace = true
 recode-tools.workspace = true

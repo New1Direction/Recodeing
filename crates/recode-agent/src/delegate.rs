@@ -221,7 +221,9 @@ impl Agent {
         };
         match decision {
             Decision::Allow => {}
-            Decision::Block { message, .. } => return Ok(Err(ToolOutput::error(message))),
+            Decision::Block { code, message, by } => {
+                return Ok(Err(crate::gate_blocked(code.as_str(), &message, &by)));
+            }
             Decision::Ask { .. } => {
                 return Ok(Err(ToolOutput::error(
                     "approval is unavailable; no helper ran",

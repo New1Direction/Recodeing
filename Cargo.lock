@@ -1793,6 +1793,7 @@ dependencies = [
  "recode-agent",
  "recode-core",
  "recode-ffi",
+ "recode-line",
  "recode-llm",
  "recode-store",
  "recode-tape",

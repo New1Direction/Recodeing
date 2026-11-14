@@ -58,6 +58,33 @@ cannot be resumed automatically: start a new take and review any changes first.
 The list redacts recognized credential patterns, replaces terminal control characters, and
 shortens long fields; it may still reveal other private information in project paths.
 
+## JSON output for scripts
+
+An unsaved one-shot run can write [`recode-line@v1`](../spec/recode-line-v1.md) JSON lines to
+stdout, with diagnostics on stderr:
+
+```sh
+recode --no-save --stream-json --model YOUR_ANTHROPIC_MODEL -x "Explain this project"
+```
+
+The first line is `system`/`init` with a null session ID. Completed assistant messages and tool
+results follow in order; the final `result` reports success or failure. Tool result IDs match the
+assistant's tool calls. Direction controls are JSON-escaped so viewing the output cannot apply
+them to a terminal; their values are unchanged when parsed. Permission settings and optional
+request limits still apply.
+
+**Limits:** This first version requires `--no-save` and `-x`; it does not accept streamed input,
+support local swarms, or emit live token deltas. Responses are buffered and checked before they
+are written. The final result does not aggregate usage or cost, even if the provider reports them.
+A line over 1 MiB or a
+queue of 32 lines that cannot drain stops the turn; work already started may have taken effect.
+A closed pipe stops the run; a reader that stops consuming output can leave it waiting on the
+writer. When output cannot be written, the stream may end without a `result` line. Errors before
+the stream is set up
+(including invalid arguments or provider configuration) may produce no JSON lines. The stream can
+contain project files and tool output; common credential patterns are redacted but other private
+content may remain. No failed or uncertain model request or tool call is retried automatically.
+
 Find saved conversations locally without calling a model:
 
 ```sh

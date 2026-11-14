@@ -140,7 +140,9 @@ impl Agent {
             other => other,
         };
         match decision {
-            Decision::Block { message, .. } => return Ok(ToolOutput::error(message)),
+            Decision::Block { code, message, by } => {
+                return Ok(crate::gate_blocked(code.as_str(), &message, &by));
+            }
             Decision::Ask { .. } => {
                 return Ok(ToolOutput::error(
                     "approval is not available in this version",

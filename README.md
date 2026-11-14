@@ -64,6 +64,7 @@ cd /path/to/your/project
 
 Leave out `-x` and its prompt for an interactive session; enter `/quit` to leave. See
 [getting started](docs/GETTING_STARTED.md) for providers and permission settings.
+For scripts, an unsaved one-shot run can emit [JSON lines](docs/REFERENCE.md#json-output-for-scripts).
 
 ## Offline demo
 

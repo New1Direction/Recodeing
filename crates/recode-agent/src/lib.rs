@@ -508,6 +508,29 @@ impl Agent {
         result.and(end)
     }
 
+    /// Names offered to the current model profile; the permission gate can still refuse a call.
+    pub fn offered_tool_names(&self) -> Vec<String> {
+        self.offered_tools()
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect()
+    }
+
+    fn offered_tools(&self) -> Vec<recode_core::ToolSpec> {
+        let mut tools: Vec<_> = recode_tools::specs()
+            .into_iter()
+            .filter(|spec| self.profile.allows(&spec.name))
+            .collect();
+        if self.worker_dirs.is_some() {
+            tools.push(batch_read::spec());
+        }
+        if self.delegate_dirs.is_some() && matches!(self.profile, AgentProfile::Normal) {
+            tools.push(delegate::spec());
+            tools.push(delegate::batch_spec());
+        }
+        tools
+    }
+
     async fn run_turn(
         &mut self,
         prompt: &str,
@@ -536,17 +559,7 @@ impl Agent {
             self.append_message(&message).await?;
             self.messages.push(message);
         }
-        let mut tools: Vec<_> = recode_tools::specs()
-            .into_iter()
-            .filter(|spec| self.profile.allows(&spec.name))
-            .collect();
-        if self.worker_dirs.is_some() {
-            tools.push(batch_read::spec());
-        }
-        if self.delegate_dirs.is_some() && matches!(self.profile, AgentProfile::Normal) {
-            tools.push(delegate::spec());
-            tools.push(delegate::batch_spec());
-        }
+        let tools = self.offered_tools();
         let max_requests = self.profile.request_limit(self.normal_turn_request_limit);
         let mut warned_about_context = false;
         for index in 0..max_requests {
@@ -963,7 +976,7 @@ impl Agent {
                 .await?;
                 require_known_tool_outcome(output)
             }
-            Decision::Block { message, .. } => Ok(ToolOutput::error(message)),
+            Decision::Block { code, message, by } => Ok(gate_blocked(code.as_str(), &message, &by)),
             Decision::Ask { .. } => Ok(ToolOutput::error(
                 "approval is not available in this version",
             )),
@@ -972,6 +985,12 @@ impl Agent {
             )),
         }
     }
+}
+
+fn gate_blocked(code: &str, message: &str, by: &str) -> ToolOutput {
+    ToolOutput::error(message).with_data(serde_json::json!({
+        "_recode_gate_denial_v1": {"code": code, "message": message, "by": by}
+    }))
 }
 
 fn context_warning(usage: &recode_core::Usage, window: Option<u64>) -> Option<String> {
