@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex};
 mod imorb;
 mod line;
 mod live_input;
+mod mcp;
 
 #[derive(Parser)]
 #[command(
@@ -184,6 +185,11 @@ struct Args {
 enum Command {
     /// Print built-in integration capabilities as versioned JSON, without contacting a model.
     Capabilities,
+    /// Inspect configured MCP servers without starting them.
+    Mcp {
+        #[command(subcommand)]
+        action: mcp::Action,
+    },
     /// Plan and control an explicitly configured ImOrb swarm.
     Imorb {
         #[command(subcommand)]
@@ -243,6 +249,7 @@ async fn run_cli() -> Result<()> {
     if let Some(command) = args.command.take() {
         return match command {
             Command::Capabilities => line::print_capabilities(),
+            Command::Mcp { action } => mcp::run(action).await,
             Command::Imorb { action } => imorb::run(action),
         };
     }

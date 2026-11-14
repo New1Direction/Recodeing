@@ -47,6 +47,12 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     );
     assert_eq!(report["delegation"]["os_sandbox"], false);
     assert_eq!(report["delegation"]["editable"], false);
+    assert_eq!(report["mcp"]["inventory_command"], "recode mcp list");
+    assert_eq!(report["mcp"]["max_servers"], 256);
+    assert_eq!(report["mcp"]["max_name_bytes"], 256);
+    assert_eq!(report["mcp"]["servers_started"], false);
+    assert_eq!(report["mcp"]["real_server_environment_checked"], false);
+    assert_eq!(report["mcp"]["agent_integration"], false);
     assert!(!state.exists());
     assert_eq!(temp.path().read_dir().unwrap().count(), 0);
 }

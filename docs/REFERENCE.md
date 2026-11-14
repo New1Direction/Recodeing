@@ -78,6 +78,7 @@ The discovery object's fields are:
 | `json_output` | The flag, line and queue limits, saved-take support, live-delta support, and whether a result may be missing after an output failure. Lifetime usage on resume and actual cost are unknown. |
 | `live_json_input` | The live-input flag, byte and queue limits, EOF behavior and supported controls. |
 | `delegation` | The opt-in flag, project access, whether batches run in parallel on the same machine, and whether OS sandboxing, editable helpers or background helpers are implemented. |
+| `mcp` | The read-only inventory command and its limits; server startup and agent integration are not implemented by that command. |
 
 A one-shot run can write [`recode-line@v1`](../spec/recode-line-v1.md) JSON lines to stdout,
 with diagnostics on stderr:
@@ -245,6 +246,34 @@ tool, the coordinator finishes its wait; a worker read that timed out may still 
 at an idle prompt exits. At an approval prompt it exits before that tool starts; review earlier
 changes. This handling is not yet wired to evaluation, standalone worker batches, or swarm
 plan/apply commands. An interrupted conversation or swarm is not automatically resumed.
+
+## Inspect MCP configuration
+
+`recode mcp list` prints a `recode-mcp-inventory@v1` JSON report for servers in the user and
+current project's settings. It reads stored project approvals, but does not launch a process,
+contact a server or read the real values named by server environment references. A server is
+marked `project` if any part of its merged definition came from the project.
+
+`preflight` is `disabled`, `stopped`, `awaiting-approval`, or `failed`. `stopped` means the
+definition passed this offline preflight and, for project servers, has a matching stored approval;
+it does not mean the server was contacted or is ready. `error_code` gives a reason when known.
+`fingerprint_available` means the configured definition could be fingerprinted, not that the
+server is safe. The `servers_started` and `agent_integration` fields are always false.
+
+Each `servers` entry includes `name`, `name_redacted`, `origin` (`user` or `project`), `transport` (`stdio`,
+`http`, or null), `deferred`, `preflight`, `error_code`, and `fingerprint_available`. The top
+level also has `format`, `environment_values_checked`, `servers_started`, and `agent_integration`.
+
+**MCP inventory limits:** The command accepts at most 256 servers and server names up to 256
+UTF-8 bytes. It stops if settings cannot be read or have warnings, rather than silently omitting
+them. It validates environment references with placeholders, so it cannot say whether the real
+variables exist or whether a connection will succeed. Server names are redacted for common
+credential patterns and direction controls are escaped; other private information may remain.
+A redacted name is a display value and may not uniquely identify its server.
+The report is a snapshot; settings or approvals can change after it is made.
+Stored version 1 approvals do not match the newer fingerprint and require renewed approval.
+There is not yet a CLI command to approve or start a server, and the main agent cannot use MCP
+tools. The library is available to developers with its own [limits](../crates/recode-mcp/src/INTERFACE.md#limits).
 
 ## Offline demo
 

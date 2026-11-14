@@ -16,9 +16,11 @@ path = "src/main.rs"
 
 [dependencies]
 recode-core.workspace = true
+recode-ext.workspace = true
 recode-agent.workspace = true
 recode-line.workspace = true
 recode-llm.workspace = true
+recode-mcp.workspace = true
 recode-ffi.workspace = true
 recode-tools.workspace = true
 recode-store.workspace = true

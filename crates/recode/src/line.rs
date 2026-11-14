@@ -76,6 +76,15 @@ pub(super) fn print_capabilities() -> Result<()> {
             "parallel_batches": true,
             "editable": false,
             "background": false
+        },
+        "mcp": {
+            "inventory_command": "recode mcp list",
+            "max_servers": super::mcp::MAX_SERVERS,
+            "max_name_bytes": super::mcp::MAX_NAME_BYTES,
+            "preflight_only": true,
+            "real_server_environment_checked": false,
+            "servers_started": false,
+            "agent_integration": false
         }
     });
     let mut stdout = std::io::stdout().lock();
