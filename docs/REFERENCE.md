@@ -387,8 +387,10 @@ Given an agent, trusted merged settings, directories, and the names of project-o
 
 ```rust
 let root = project_root.canonicalize()?;
+let trust = recode_mcp::ProjectTrust::new(dirs.mcp_project_trust_file());
 let options = recode_mcp::HubOptions::new(settings.mcp.clone(), &dirs, root)
-    .with_project_servers(project_server_names);
+    .with_project_servers(project_server_names)
+    .with_project_trust(trust);
 let hub = recode_mcp::Hub::new(options);
 hub.start().await;
 // Check hub.status() and report any server errors before using the agent.
@@ -397,8 +399,10 @@ agent.attach_mcp(hub.clone())?;
 hub.shutdown().await;
 ```
 
-Marking project-origin servers correctly is the caller's responsibility. `Agent::offered_tool_names`
-returns a `Result`, because the current catalog can fail validation.
+Marking project-origin servers and recording trust after a person's authorization are the caller's
+responsibility. Without a configured trust store, the caller must enforce trust independently;
+per-server approvals still apply. `Agent::offered_tool_names` returns a `Result`, because the
+current catalog can fail validation and its trust checks can block on the filesystem.
 
 **Limits:** The CLI attaches only explicitly selected personal servers. Only the normal agent profile can use MCP tools;
 helpers and swarm roles cannot. A turn refuses deferred MCP tools, more than 64 tools, or a
@@ -413,7 +417,9 @@ dispatched call can have an unknown outcome and stops the turn without retry. A 
 can race with dispatch, and a server can change behavior without notice. Callers must inspect
 server status themselves. Unless a configured server is ready or explicitly disabled, the turn
 stops before the model request; an uncertain tool list or reported list warning also stops it.
-A server may still change state after that check.
+A server may still change state after that check. Project trust and approval are reread before
+offering a project tool; the agent uses a blocking worker so cancellation can stop the turn, though
+a hung filesystem read can continue in the background.
 
 ## Offline demo
 

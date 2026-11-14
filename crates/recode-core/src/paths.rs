@@ -112,6 +112,11 @@ impl Dirs {
     pub fn mcp_approvals_file(&self) -> PathBuf {
         self.data.join("mcp-approvals.json")
     }
+
+    /// Records which project roots are trusted for project-origin MCP settings.
+    pub fn mcp_project_trust_file(&self) -> PathBuf {
+        self.data.join("mcp-project-trust.json")
+    }
 }
 
 /// `<root>/.recode`.
@@ -180,6 +185,10 @@ mod tests {
         assert_eq!(dirs.config, PathBuf::from("/tmp/r/config"));
         assert_eq!(dirs.data, PathBuf::from("/tmp/r/data"));
         assert_eq!(dirs.cache, PathBuf::from("/tmp/r/cache"));
+        assert_eq!(
+            dirs.mcp_project_trust_file(),
+            PathBuf::from("/tmp/r/data/mcp-project-trust.json")
+        );
     }
 
     #[test]

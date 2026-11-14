@@ -540,6 +540,7 @@ impl Agent {
     }
 
     /// Names offered to the current model profile; the permission gate can still refuse a call.
+    /// Checking an attached project hub performs blocking trust and approval file reads.
     pub fn offered_tool_names(&self) -> Result<Vec<String>, AgentError> {
         Ok(self
             .offered_tools()?
@@ -550,6 +551,11 @@ impl Agent {
     }
 
     fn offered_tools(&self) -> Result<mcp::Snapshot, AgentError> {
+        let hub = self.offered_hub();
+        mcp::Snapshot::capture(self.builtin_tools(), hub.as_ref())
+    }
+
+    fn builtin_tools(&self) -> Vec<ToolSpec> {
         let mut tools: Vec<_> = recode_tools::specs()
             .into_iter()
             .filter(|spec| self.profile.allows(&spec.name))
@@ -561,10 +567,35 @@ impl Agent {
             tools.push(delegate::spec());
             tools.push(delegate::batch_spec());
         }
-        let hub = matches!(self.profile, AgentProfile::Normal)
-            .then_some(self.mcp.as_ref())
-            .flatten();
-        mcp::Snapshot::capture(tools, hub)
+        tools
+    }
+
+    fn offered_hub(&self) -> Option<recode_mcp::Hub> {
+        matches!(self.profile, AgentProfile::Normal)
+            .then(|| self.mcp.clone())
+            .flatten()
+    }
+
+    async fn offered_tools_for_turn(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<mcp::Snapshot, AgentError> {
+        if cancel.is_cancelled() {
+            return Err(AgentError::Stop(
+                "the turn was interrupted before tool discovery".into(),
+            ));
+        }
+        let tools = self.builtin_tools();
+        let hub = self.offered_hub();
+        if hub.is_none() {
+            return mcp::Snapshot::capture(tools, None);
+        }
+        let worker =
+            tokio::task::spawn_blocking(move || mcp::Snapshot::capture(tools, hub.as_ref()));
+        tokio::select! {
+            result = worker => result.map_err(|_| AgentError::Session("the tool catalog worker stopped unexpectedly".into()))?,
+            _ = cancel.cancelled() => Err(AgentError::Stop("the turn was interrupted during tool discovery".into())),
+        }
     }
 
     async fn run_turn(
@@ -595,7 +626,7 @@ impl Agent {
             self.append_message(&message).await?;
             self.messages.push(message);
         }
-        let tools = self.offered_tools()?;
+        let tools = self.offered_tools_for_turn(cancel).await?;
         let runtime_run = run.cloned().unwrap_or_default();
         let max_requests = self.profile.request_limit(self.normal_turn_request_limit);
         let mut warned_about_context = false;

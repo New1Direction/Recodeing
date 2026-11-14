@@ -11,12 +11,13 @@ outside content: it is labelled, kept to a bounded size, and passed on as data, 
 ## The short version
 
 ```rust
-use recode_mcp::{Hub, HubOptions, tools};
+use recode_mcp::{Hub, HubOptions, ProjectTrust, tools};
 
 // `settings` is the merged recode_core::config::Settings; `project_names` are the keys of
 // `mcp.servers` that came from <project>/.recode/settings.json.
 let options = HubOptions::new(settings.mcp.clone(), &dirs, project_root)
-    .with_project_servers(project_names);
+    .with_project_servers(project_names)
+    .with_project_trust(ProjectTrust::new(dirs.mcp_project_trust_file()));
 let hub = Hub::new(options);          // no I/O except reading the approvals file
 hub.start().await;                    // starts every server at once; never fails
 let mcp_tools: Vec<Arc<dyn recode_core::Tool>> = tools(&hub);   // sorted by name
@@ -34,7 +35,7 @@ hub.shutdown().await;                 // stdin closed, then SIGTERM, then SIGKIL
 
 | Method | What it does |
 | --- | --- |
-| `Hub::new(HubOptions) -> Hub` | Builds the hub. Each server gets a first state: `disabled`, `awaiting-approval`, `failed` (bad settings) or `stopped`. Nothing is started. |
+| `Hub::new(HubOptions) -> Hub` | Builds the hub. Each server gets a first state: `disabled`, `awaiting-trust`, `awaiting-approval`, `failed` (bad settings) or `stopped`. Nothing is started. |
 | `project_root() -> &Path` | Returns the project path used for approvals and server working directories. |
 | `start().await` | Starts every eligible server concurrently, each under `startup_timeout`. Returns when all have settled. Safe to call again: running servers are left alone, failed ones are tried again. |
 | `shutdown().await` | Stops every server and waits for the processes. The hub can be started again. |
@@ -44,7 +45,7 @@ hub.shutdown().await;                 // stdin closed, then SIGTERM, then SIGKIL
 | `status() -> Vec<ServerStatus>` / `server_status(name)` | Sorted by name. |
 | `specs() -> Vec<ToolSpec>` | Every MCP tool on offer, sorted by name. |
 | `tools() -> Vec<McpTool>` | The same as callable tools. `recode_mcp::tools(&hub)` gives `Vec<Arc<dyn Tool>>`. |
-| `ready_tools() -> Result<Vec<McpTool>, McpError>` | Snapshots tools only when every configured server is ready or disabled and its tool list is current, without reported warnings. Readiness can change after the snapshot. |
+| `ready_tools() -> Result<Vec<McpTool>, McpError>` | Snapshots tools only when every configured server is ready or disabled and its tool list is current, without reported warnings. Rechecks project trust and approval using blocking file reads. Readiness can change after the snapshot. |
 | `resolve(public_name) -> Option<(server, tool)>` | The reverse map, exact even for sanitized or suffixed names. |
 | `call(public_name, input, &ToolCx).await -> ToolOutput` | Calls by public name. Never fails; errors are outputs with `is_error`. |
 | `call_tool(server, tool, input, &ToolCx).await -> ToolOutput` | Calls by the server's own tool name. **Only a tool on offer right now is called.** A tool that `include_tools` leaves out, that the server stopped listing, or that was left out as unusable gives an error output (`mcp_unknown_tool`), also through an `McpTool` handed out earlier. |
@@ -63,6 +64,7 @@ public; builder methods exist for the common ones.
 | --- | --- | --- |
 | `settings` | given | `recode_core::config::McpSettings` |
 | `project_servers` | empty | Names that came from the project's settings file |
+| `project_trust` | `None` | Optional separate project MCP trust store. If omitted, the caller must enforce project trust itself; per-server approval still applies. |
 | `project_root` | given | Approvals are kept per project root; local servers start with it as working directory |
 | `approvals` | `Approvals::new(dirs.mcp_approvals_file())` | |
 | `tokens_dir` | `Some(dirs.data/mcp-logins)` | `None` turns logins off |
@@ -82,7 +84,7 @@ public; builder methods exist for the common ones.
 `ServerStatus { name, origin, transport, state, error: Option<McpError>, tools, warnings,
 identity: Option<ServerIdentity>, stderr_tail, fingerprint, last_exit, deferred }`.
 
-`ServerState::as_str()` is stable: `disabled`, `awaiting-approval`, `stopped`, `starting`, `ready`,
+`ServerState::as_str()` is stable: `disabled`, `awaiting-trust`, `awaiting-approval`, `stopped`, `starting`, `ready`,
 `needs-login`, `failed`. `NeedsLogin { authorization_url }` is `None` until `login` has started
 the flow, then the URL the person must open.
 
@@ -270,6 +272,21 @@ what environment a process gets and what it redacts.
   dispatched can still finish. Background tool-list refreshes can still occur until the hub stops.
   Its connection status can remain `ready` even though those requests are refused.
   Approval-file reads use a blocking worker and can linger if the filesystem itself hangs.
+- When a caller configures `ProjectTrust`, a project server also needs the MCP-only trust record;
+  it is checked before expanding project environment references and before each tool, resource
+  and prompt request. Revocation blocks later requests but does not stop the server or cancel
+  already-dispatched work; it can race with a server start or request already passing its check.
+  The separate trust store uses the same atomic-file limits and has the
+  same uncoordinated-writer limits as server approvals. Trust is tied to a canonical path and the
+  directory's device and inode, not its contents; a filesystem can reuse identities and checks can
+  race with path replacement. The file is not authenticated against code running as the same user.
+  This trust check is Unix-only. Omitting the store
+  delegates project-trust enforcement to the caller. No CLI trust command or project server startup
+  is wired yet.
+- Project trust and approval are also rechecked before a ready-tool snapshot, so a removed
+  decision is not silently sent to a model as an available tool. The agent performs the snapshot
+  in a blocking worker; cancellation stops the turn but a hung filesystem read may linger. A
+  decision can still change after the snapshot, and handles check again before dispatch.
 - Tool names can change when the set of tools on offer does (a collision appears or goes away,
   for example when another server stops).
 - Process groups and `SIGTERM` are Unix. Not built or tested on Windows.

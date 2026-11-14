@@ -7,7 +7,7 @@ use recode_core::{
     Answer, Block, Channel, Effect, Host, HostError, OverdubReport, OverdubRequest, Question,
     TakeOp, Tool, ToolProgress, ToolSource, ToolSpec,
 };
-use recode_mcp::{Hub, McpTool};
+use recode_mcp::{Hub, McpError, McpTool};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -26,11 +26,7 @@ impl Snapshot {
         let mut external = HashMap::new();
         let mut names: HashSet<String> = specs.iter().map(|spec| spec.name.clone()).collect();
         if let Some(hub) = hub {
-            let tools = hub.ready_tools().map_err(|_| {
-                AgentError::Session(
-                    "an MCP server or its tool list is not ready; inspect the hub status before continuing".into(),
-                )
-            })?;
+            let tools = hub.ready_tools().map_err(catalog_error)?;
             if tools.len() > MAX_TOOLS {
                 return Err(AgentError::Session(format!(
                     "the MCP tool catalog exceeds the limit of {MAX_TOOLS} tools"
@@ -67,6 +63,27 @@ impl Snapshot {
         }
         Ok(Self { specs, external })
     }
+}
+
+fn catalog_error(error: McpError) -> AgentError {
+    let reason = match &error {
+        McpError::NotReady { state, .. } if state == "awaiting-trust" => {
+            "project MCP trust is no longer valid"
+        }
+        McpError::NotReady { state, .. } if state == "awaiting-approval" => {
+            "a project MCP server approval is no longer valid"
+        }
+        McpError::NotReady { state, .. } if state == "project trust could not be verified" => {
+            "project MCP trust could not be verified"
+        }
+        McpError::NotReady { state, .. } if state == "project approval could not be verified" => {
+            "a project MCP server approval could not be verified"
+        }
+        _ => "inspect the hub status before continuing",
+    };
+    AgentError::Session(format!(
+        "an MCP server or its tool list is not ready: {reason}"
+    ))
 }
 
 /// The agent does not yet expose server-initiated questions, progress, or host operations.

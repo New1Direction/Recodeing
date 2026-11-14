@@ -10,6 +10,7 @@
 //! | State | Meaning | How it leaves |
 //! | --- | --- | --- |
 //! | `disabled` | `disabled: true` in settings | change settings, [`Hub::reload_with`] |
+//! | `awaiting-trust` | optional project MCP trust is missing or unreadable | record trust, then [`Hub::reload`] |
 //! | `awaiting-approval` | a project server nobody has approved, or whose definition changed | [`Hub::approve`] |
 //! | `stopped` | not started yet, or stopped on purpose | [`Hub::start`], [`Hub::reload`] |
 //! | `starting` | connecting and listing tools | by itself |
@@ -26,9 +27,9 @@
 //! - `settings.tools.enable` / `disable` are not applied here. The hub offers every tool that
 //!   passes the server's own `include_tools`; whoever registers the tools applies the rest.
 //! - The call timeout and the result size limits are [`HubOptions`] fields, not settings keys.
-//! - Project approval is checked again before tool, resource and prompt requests. A revocation
-//!   does not stop a running server; background tool-list refreshes can still occur, and a
-//!   revocation can race with a request already dispatched.
+//! - Project approval and optional project trust are checked again before tool, resource and
+//!   prompt requests. A revocation does not stop a running server; background tool-list refreshes
+//!   can still occur, and a revocation can race with a request already dispatched.
 //! - There is no limit on how many tools one server may list. A server with a very large
 //!   catalog should be marked `deferred` in settings.
 //! - A server that announces tool-list changes without pause is listed again and again, one
@@ -47,6 +48,7 @@ use crate::naming;
 use crate::oauth::{self, LoginOptions};
 use crate::rmcp_client::RmcpConnector;
 use crate::tool::McpTool;
+use crate::trust::ProjectTrust;
 use crate::util::{clip, lock};
 use async_trait::async_trait;
 use globset::GlobSet;
@@ -106,6 +108,9 @@ pub struct HubOptions {
     /// Names in `settings.servers` that came from the project's settings file. These do not
     /// start until approved.
     pub project_servers: BTreeSet<String>,
+    /// Optional independent trust requirement for project-origin MCP settings. Without one,
+    /// callers must enforce project trust themselves; server approval remains required either way.
+    pub project_trust: Option<ProjectTrust>,
     /// The project the approvals belong to, and the working directory local servers start in.
     pub project_root: PathBuf,
     /// Where approvals are stored.
@@ -139,6 +144,7 @@ impl HubOptions {
         Self {
             settings,
             project_servers: BTreeSet::new(),
+            project_trust: None,
             project_root: project_root.into(),
             approvals: Approvals::new(dirs.mcp_approvals_file()),
             tokens_dir: Some(tokens_dir.clone()),
@@ -160,6 +166,12 @@ impl HubOptions {
         names: impl IntoIterator<Item = impl Into<String>>,
     ) -> Self {
         self.project_servers = names.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Require this independent project-trust store before starting or calling project servers.
+    pub fn with_project_trust(mut self, trust: ProjectTrust) -> Self {
+        self.project_trust = Some(trust);
         self
     }
 
@@ -199,6 +211,8 @@ impl HubOptions {
 pub enum ServerState {
     /// Switched off in settings.
     Disabled,
+    /// Project MCP settings require separate project trust.
+    AwaitingTrust,
     /// A project server that has not been approved, or whose definition changed since it was.
     AwaitingApproval,
     /// Not running: never started, or stopped on purpose.
@@ -219,6 +233,7 @@ impl ServerState {
     pub fn as_str(&self) -> &'static str {
         match self {
             ServerState::Disabled => "disabled",
+            ServerState::AwaitingTrust => "awaiting-trust",
             ServerState::AwaitingApproval => "awaiting-approval",
             ServerState::Stopped => "stopped",
             ServerState::Starting => "starting",
@@ -361,6 +376,8 @@ struct Inner {
 enum Preflight {
     Disabled,
     Invalid(McpError),
+    /// Project MCP trust is absent or could not be checked.
+    AwaitingTrust(Option<McpError>),
     /// Not approved. The error, when there is one, is why the approvals could not be read.
     AwaitingApproval(Option<McpError>),
     Go {
@@ -438,6 +455,15 @@ impl Hub {
             return Preflight::Disabled;
         }
         let options = &self.inner.options;
+        if origin == Origin::Project
+            && let Some(trust) = &options.project_trust
+        {
+            match trust.is_trusted(&options.project_root) {
+                Ok(true) => {}
+                Ok(false) => return Preflight::AwaitingTrust(None),
+                Err(error) => return Preflight::AwaitingTrust(Some(error)),
+            }
+        }
         let cwd = (!options.project_root.as_os_str().is_empty())
             .then_some(options.project_root.as_path());
         // Settings mistakes are reported before approval is asked for: nobody should be asked to
@@ -477,6 +503,10 @@ impl Hub {
             Preflight::Invalid(error) => {
                 slot.state = ServerState::Failed;
                 slot.error = Some(error.clone());
+            }
+            Preflight::AwaitingTrust(error) => {
+                slot.state = ServerState::AwaitingTrust;
+                slot.error = error.clone();
             }
             Preflight::AwaitingApproval(error) => {
                 slot.state = ServerState::AwaitingApproval;
@@ -1131,6 +1161,9 @@ impl Hub {
         match self.preflight(name, &def, origin) {
             Preflight::Go { .. } => {}
             Preflight::Disabled => return Err(may_not_start(ServerState::Disabled, None)),
+            Preflight::AwaitingTrust(error) => {
+                return Err(may_not_start(ServerState::AwaitingTrust, error));
+            }
             Preflight::AwaitingApproval(error) => {
                 return Err(may_not_start(ServerState::AwaitingApproval, error));
             }
@@ -1267,25 +1300,77 @@ impl Hub {
     }
 
     /// Capture tools only when every configured server is ready or disabled and its tool list
-    /// is current, with no reported tool-list warnings. The readiness check and snapshot are
-    /// taken under the same lock. A server may still change after this returns; the resulting
-    /// handles check again before dispatch.
+    /// is current, with no reported tool-list warnings. Project approval and configured project
+    /// trust are read again. This performs blocking filesystem I/O and must not be called on a
+    /// latency-sensitive async worker. A server may change after this returns; handles check
+    /// again before dispatch.
     pub fn ready_tools(&self) -> Result<Vec<McpTool>, McpError> {
+        let (projects, versions, tools) = {
+            let state = lock(&self.inner.state);
+            if let Some((name, _)) = state.slots.iter().find(|(_, slot)| {
+                !matches!(slot.state, ServerState::Ready | ServerState::Disabled)
+                    || (slot.state == ServerState::Ready
+                        && (slot.tools_uncertain
+                            || slot.relisting
+                            || slot.relist_again
+                            || !slot.warnings.is_empty()))
+            }) {
+                return Err(McpError::NotReady {
+                    server: name.clone(),
+                    state: "server or tool list is not ready".into(),
+                });
+            }
+            let projects = state
+                .slots
+                .iter()
+                .filter(|(_, slot)| {
+                    slot.origin == Origin::Project && slot.state == ServerState::Ready
+                })
+                .map(|(name, slot)| (name.clone(), slot.def.clone()))
+                .collect::<Vec<_>>();
+            let versions = state
+                .slots
+                .iter()
+                .map(|(name, slot)| {
+                    (
+                        name.clone(),
+                        slot.state.clone(),
+                        slot.generation,
+                        slot.tool_revision,
+                    )
+                })
+                .collect::<Vec<_>>();
+            (projects, versions, self.tools_in(&state))
+        };
+        for (name, def) in &projects {
+            self.check_project_access(name, def)?;
+        }
         let state = lock(&self.inner.state);
-        if let Some((name, _)) = state.slots.iter().find(|(_, slot)| {
-            !matches!(slot.state, ServerState::Ready | ServerState::Disabled)
-                || (slot.state == ServerState::Ready
-                    && (slot.tools_uncertain
-                        || slot.relisting
-                        || slot.relist_again
-                        || !slot.warnings.is_empty()))
-        }) {
+        if state.slots.len() != versions.len() {
             return Err(McpError::NotReady {
-                server: name.clone(),
-                state: "server or tool list is not ready".into(),
+                server: "project".into(),
+                state: "server list changed during the project access check".into(),
             });
         }
-        Ok(self.tools_in(&state))
+        for (name, previous_state, generation, revision) in &versions {
+            let current = state.slots.get(name).is_some_and(|slot| {
+                slot.state == *previous_state
+                    && slot.generation == *generation
+                    && slot.tool_revision == *revision
+                    && (slot.state == ServerState::Disabled
+                        || (!slot.tools_uncertain
+                            && !slot.relisting
+                            && !slot.relist_again
+                            && slot.warnings.is_empty()))
+            });
+            if !current {
+                return Err(McpError::NotReady {
+                    server: name.clone(),
+                    state: "server changed during the project access check".into(),
+                });
+            }
+        }
+        Ok(tools)
     }
 
     fn tools_in(&self, state: &State) -> Vec<McpTool> {
@@ -1396,22 +1481,7 @@ impl Hub {
             (slot.def.clone(), slot.origin, slot.generation)
         };
         if origin == Origin::Project {
-            let fingerprint = config::fingerprint(server, &def)?;
-            let approved = self
-                .inner
-                .options
-                .approvals
-                .is_approved(&self.inner.options.project_root, server, &fingerprint)
-                .map_err(|_| McpError::NotReady {
-                    server: server.into(),
-                    state: "project approval could not be verified".into(),
-                })?;
-            if !approved {
-                return Err(McpError::NotReady {
-                    server: server.into(),
-                    state: "awaiting-approval".into(),
-                });
-            }
+            self.check_project_access(server, &def)?;
         }
         let state = lock(&self.inner.state);
         let still_current = state.slots.get(server).is_some_and(|slot| {
@@ -1431,6 +1501,40 @@ impl Hub {
             });
         }
         Ok(client)
+    }
+
+    fn check_project_access(&self, server: &str, def: &McpServer) -> Result<(), McpError> {
+        if let Some(trust) = &self.inner.options.project_trust {
+            let trusted = trust
+                .is_trusted(&self.inner.options.project_root)
+                .map_err(|_| McpError::NotReady {
+                    server: server.into(),
+                    state: "project trust could not be verified".into(),
+                })?;
+            if !trusted {
+                return Err(McpError::NotReady {
+                    server: server.into(),
+                    state: "awaiting-trust".into(),
+                });
+            }
+        }
+        let fingerprint = config::fingerprint(server, def)?;
+        let approved = self
+            .inner
+            .options
+            .approvals
+            .is_approved(&self.inner.options.project_root, server, &fingerprint)
+            .map_err(|_| McpError::NotReady {
+                server: server.into(),
+                state: "project approval could not be verified".into(),
+            })?;
+        if !approved {
+            return Err(McpError::NotReady {
+                server: server.into(),
+                state: "awaiting-approval".into(),
+            });
+        }
+        Ok(())
     }
 
     async fn checked_client(
@@ -2825,6 +2929,10 @@ mod tests {
         let approvals = hub.inner.options.approvals.clone();
         let project = hub.inner.options.project_root.clone();
         assert!(approvals.revoke(&project, "repo").unwrap());
+        assert!(
+            hub.ready_tools().is_err(),
+            "revoked tools must not be offered to a model"
+        );
         let error = hub
             .call_raw("repo", "t", Map::new(), CallOptions::default())
             .await
@@ -2869,6 +2977,118 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.code(), "mcp_not_ready");
         assert!(!error.to_string().contains("private-fixture"));
+        assert_eq!(client.calls.load(Ordering::SeqCst), 2);
+        hub.shutdown().await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn project_trust_and_server_approval_are_independent_and_rechecked() {
+        let scripted = Scripted::with(&[
+            ("repo", vec![tool("t", object())]),
+            ("personal", vec![tool("t", object())]),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let trust_file = dir.path().join("trust.json");
+        let trust = ProjectTrust::new(&trust_file);
+        let mut options = options(&scripted, &dir).with_project_trust(trust.clone());
+        options.project_root = root.clone();
+        options.project_servers.insert("repo".into());
+        options
+            .settings
+            .servers
+            .get_mut("repo")
+            .unwrap()
+            .env
+            .insert("TEST_VALUE".into(), "${TEST_VALUE}".into());
+        let env_reads = Arc::new(AtomicUsize::new(0));
+        let counter = env_reads.clone();
+        options.env = Arc::new(move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Some("fixture".into())
+        });
+        let hub = Hub::new(options);
+        assert_eq!(
+            hub.server_status("repo").unwrap().state,
+            ServerState::AwaitingTrust
+        );
+        hub.start().await;
+        assert_eq!(
+            hub.server_status("personal").unwrap().state,
+            ServerState::Ready
+        );
+        assert_eq!(
+            env_reads.load(Ordering::SeqCst),
+            0,
+            "untrusted settings were expanded"
+        );
+        trust.grant(&root).unwrap();
+        hub.reload("repo").await.unwrap();
+        assert_eq!(
+            hub.server_status("repo").unwrap().state,
+            ServerState::AwaitingApproval
+        );
+        assert!(lock(&scripted.clients).get("repo").is_none());
+        assert!(trust.revoke(&root).unwrap());
+        env_reads.store(0, Ordering::SeqCst);
+        hub.approve("repo").await.unwrap();
+        assert_eq!(
+            env_reads.load(Ordering::SeqCst),
+            0,
+            "untrusted settings were expanded"
+        );
+        assert!(lock(&scripted.clients).get("repo").is_none());
+
+        trust.grant(&root).unwrap();
+        hub.reload("repo").await.unwrap();
+        assert_eq!(hub.server_status("repo").unwrap().state, ServerState::Ready);
+        assert!(env_reads.load(Ordering::SeqCst) > 0);
+        let client = scripted.client("repo");
+        hub.call_raw("repo", "t", Map::new(), CallOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(client.calls.load(Ordering::SeqCst), 1);
+
+        // A separate process removes trust while the server stays connected.
+        let external_trust = ProjectTrust::new(&trust_file);
+        assert!(external_trust.revoke(&root).unwrap());
+        assert!(
+            hub.ready_tools().is_err(),
+            "untrusted tools must not be offered to a model"
+        );
+        let error = hub
+            .call_raw("repo", "t", Map::new(), CallOptions::default())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "mcp_not_ready");
+        assert!(error.to_string().contains("awaiting-trust"));
+        assert_eq!(
+            hub.list_resources("repo").await.unwrap_err().code(),
+            "mcp_not_ready"
+        );
+        assert_eq!(
+            hub.list_prompts("repo").await.unwrap_err().code(),
+            "mcp_not_ready"
+        );
+        hub.call_raw("personal", "t", Map::new(), CallOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(client.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(client.resource_requests.load(Ordering::SeqCst), 0);
+
+        trust.grant(&root).unwrap();
+        hub.call_raw("repo", "t", Map::new(), CallOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(client.calls.load(Ordering::SeqCst), 2);
+        std::fs::write(&trust_file, "{invalid private fixture").unwrap();
+        let error = hub
+            .call_raw("repo", "t", Map::new(), CallOptions::default())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "mcp_not_ready");
+        assert!(!error.to_string().contains("private fixture"));
         assert_eq!(client.calls.load(Ordering::SeqCst), 2);
         hub.shutdown().await;
     }
@@ -3026,6 +3246,7 @@ mod tests {
     fn states_have_stable_names() {
         let states = [
             (ServerState::Disabled, "disabled"),
+            (ServerState::AwaitingTrust, "awaiting-trust"),
             (ServerState::AwaitingApproval, "awaiting-approval"),
             (ServerState::Stopped, "stopped"),
             (ServerState::Starting, "starting"),

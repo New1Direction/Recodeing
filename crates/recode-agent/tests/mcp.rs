@@ -6,8 +6,8 @@ use recode_core::{Answer, Block, CancellationToken, Effect};
 use recode_llm::{MockProvider, MockStep};
 use recode_mcp::{
     Approvals, CallOptions, CallResult, Connector, Content, EventSink, Hub, HubOptions, McpClient,
-    McpError, PromptInfo, PromptResult, ResourceContent, ResourceInfo, ServerIdentity, Target,
-    ToolHints, ToolInfo,
+    McpError, ProjectTrust, PromptInfo, PromptResult, ResourceContent, ResourceInfo,
+    ServerIdentity, Target, ToolHints, ToolInfo,
 };
 use recode_store::{RunState, Store};
 use serde_json::{Map, Value, json};
@@ -92,7 +92,7 @@ async fn setup(
     result: &str,
 ) -> (Hub, Arc<Fake>, Approvals) {
     let canonical = root.canonicalize().unwrap();
-    setup_with_root(&canonical, project, deferred, description, result).await
+    setup_with_root(&canonical, project, deferred, description, result, None).await
 }
 
 async fn setup_with_root(
@@ -101,6 +101,7 @@ async fn setup_with_root(
     deferred: bool,
     description: &str,
     result: &str,
+    project_trust: Option<ProjectTrust>,
 ) -> (Hub, Arc<Fake>, Approvals) {
     let fake = Arc::new(Fake {
         calls: AtomicUsize::new(0),
@@ -134,6 +135,7 @@ async fn setup_with_root(
     if project {
         options.project_servers.insert("local".into());
     }
+    options.project_trust = project_trust;
     let approvals = options.approvals.clone();
     let hub = Hub::new(options);
     if project {
@@ -374,7 +376,7 @@ async fn refuses_a_hub_from_another_project() {
 
     // Approval keys use the exact path spelling, so an alias to the same directory is unsafe.
     let alias = first.path().canonicalize().unwrap().join(".");
-    let (hub, _, _) = setup_with_root(&alias, false, false, "Inspect", "ok").await;
+    let (hub, _, _) = setup_with_root(&alias, false, false, "Inspect", "ok", None).await;
     let mut agent = Agent::new(provider(), "mock", first.path(), first.path()).unwrap();
     assert!(agent.attach_mcp(hub.clone()).is_err());
     hub.shutdown().await;
@@ -418,4 +420,36 @@ async fn stopped_server_does_not_disappear_silently_from_a_turn() {
     assert!(error.to_string().contains("not ready"));
     assert_eq!(provider.request_count(), 0);
     assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn revoked_project_access_stops_before_sending_the_tool_catalog_to_the_model() {
+    for revoke_trust in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let trust = ProjectTrust::new(dir.path().join("trust.json"));
+        trust.grant(&root).unwrap();
+        let (hub, fake, approvals) =
+            setup_with_root(&root, true, false, "Inspect", "ok", Some(trust.clone())).await;
+        let provider = provider();
+        let mut agent = Agent::new(provider.clone(), "mock", &root, &root).unwrap();
+        agent.attach_mcp(hub.clone()).unwrap();
+        if revoke_trust {
+            assert!(trust.revoke(&root).unwrap());
+        } else {
+            assert!(approvals.revoke(&root, "local").unwrap());
+        }
+        assert!(agent.offered_tool_names().is_err());
+        let error = agent.turn("Inspect", |_| {}).await.err().unwrap();
+        assert!(error.to_string().contains("not ready"));
+        if revoke_trust {
+            assert!(error.to_string().contains("project MCP trust"));
+        } else {
+            assert!(error.to_string().contains("project MCP server approval"));
+        }
+        assert_eq!(provider.request_count(), 0);
+        assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+        hub.shutdown().await;
+    }
 }

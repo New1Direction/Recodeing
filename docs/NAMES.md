@@ -136,7 +136,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | Plugin events | **Taps** | `take.start`, `turn.start`, `tool.call`, `tool.result`, `turn.end`. | planned |
 | Toolboxes (legacy) | **Rack** | Drop an executable in a folder and it becomes a tool. | planned |
 | MCP | MCP | Select personal servers with `--mcp-server NAME`; the CLI does not load project servers. Rust callers can attach a hub. | partial |
-| Workspace MCP approval | `recode mcp approve`, `recode mcp revoke` | Record or remove project-server approval without starting a server; the CLI agent does not connect project servers yet. | partial |
+| Workspace MCP approval | `recode mcp approve`, `recode mcp revoke` | Record or remove project-server approval without starting a server. Rust callers can separately enforce project MCP trust; the CLI agent does not connect project servers yet. | partial |
 | Checks, `amp review` | **Soundcheck** | Review rules in Markdown, run against a diff. | planned |
 | Permissions (rule engine) | **Gate** | File and command tools use the gate; CLI modes support interactive approvals, but settings and hooks are not wired in. | partial |
 | Secret redaction | **Bleep** | Recognized credential shapes are redacted before sending or storage; the policy cannot recognize every secret. | partial |

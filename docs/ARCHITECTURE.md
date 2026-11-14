@@ -90,6 +90,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `recode-mcp-personal-inspection@v1` | `crates/recode/src/mcp.rs` | Offline review of the personal definition used by `--mcp-server` |
 | `recode-mcp-personal-review@v1` | `crates/recode/src/mcp.rs` | Optional binding of a personal server, project root, definition and startup timeout |
 | `recode-mcp-review@v1` | `crates/recode/src/mcp.rs` | Project- and definition-bound review ID required to record approval |
+| `recode-mcp-project-trust@v1` | `crates/recode-mcp/src/trust.rs` | Optional library trust for a canonical project directory and its filesystem identity; separate from server approval |
 | `recode-mcp-approval-result@v1` | `crates/recode/src/mcp.rs` | Offline result of recording a reviewed project-server approval |
 | `recode-mcp-revocation-result@v1` | `crates/recode/src/mcp.rs` | Offline result of removing a stored project-server approval |
 | `recode-pedal@v1` | `spec/recode-pedal-v1.md` | Pedals: JSON-RPC over a child process's stdin and stdout |

@@ -12,6 +12,7 @@
 //! | [`config`] | Checking one settings entry, expanding it, fingerprinting it |
 //! | [`expand`] | `${NAME}` and `${NAME:-default}`, and [`Secrets`]: what was read, so it can be redacted |
 //! | [`approval`] | Which project servers the person approved |
+//! | [`trust`] | Optional separate project MCP trust for callers that enforce it |
 //! | [`naming`] | `mcp__<server>__<tool>` names that are valid, unique and stable |
 //! | [`convert`] | MCP tool listings and results into `recode_core` specs and outputs |
 //! | [`elicit`] | Answering a server that asks for input in the middle of a call |
@@ -33,6 +34,7 @@ pub mod naming;
 pub mod oauth;
 pub mod rmcp_client;
 pub mod tool;
+pub mod trust;
 mod util;
 
 pub use approval::{Approval, Approvals};
@@ -49,3 +51,4 @@ pub use hub::{Hub, HubOptions, ServerState, ServerStatus};
 pub use oauth::LoginOptions;
 pub use rmcp_client::RmcpConnector;
 pub use tool::{McpTool, tools};
+pub use trust::ProjectTrust;
