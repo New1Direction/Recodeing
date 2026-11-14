@@ -294,7 +294,7 @@ pub const OUT_TYPES: [&str; 5] = ["system", "assistant", "user", "stream_event",
 pub struct Init {
     /// Always `recode-line@v1`. Only this line carries it.
     pub protocol: String,
-    /// The take id. `null` only when the run failed before a take existed.
+    /// The take id. `null` when no take exists, including unsaved or early-failure runs.
     pub session_id: Option<String>,
     /// The working directory.
     pub cwd: Option<String>,

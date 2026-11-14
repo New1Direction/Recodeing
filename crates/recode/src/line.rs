@@ -70,6 +70,7 @@ pub(super) async fn run(
     interrupts: &InterruptState,
     cwd: &Path,
     saved: Option<SavedTake>,
+    model: Option<&str>,
 ) -> Result<()> {
     let cancel = CancellationToken::new();
     *interrupts
@@ -123,6 +124,10 @@ pub(super) async fn run(
                     .map(|title| recode_tape::redact::redact_string(&title).0),
                 resumed: saved.resumed,
             })
+        } else if let Some(model) = model {
+            emitter
+                .encoder
+                .start_without_take_with_model(recode_tape::redact::redact_string(model).0)
         } else {
             emitter.encoder.start_without_take()
         };

@@ -38,8 +38,11 @@ Three switches change what is written. Their command-line spelling is in `recode
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `type` | string | `system`, `assistant`, `user`, `stream_event` or `result`. |
-| `session_id` | string or null | The take id (`tk_` and 26 characters). `null` only when the run ended before a take existed. |
+| `session_id` | string or null | The take id (`tk_` and 26 characters). `null` when no take exists, including unsaved runs and failures before a take is opened. |
 | `parent_tool_use_id` | string or null | On every line except `init` and `result`. `null` for the main agent. Inside an overdub: the `id` of the `tool_use` that started it. See [Nested work](#nested-work). |
+
+An in-memory run can complete successfully without a take. Its `session_id` is `null`; readers
+must use the `result` line, rather than the session ID, to determine whether the run succeeded.
 
 ### `system` / `init`
 

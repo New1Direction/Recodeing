@@ -1022,6 +1022,9 @@ async fn run_cli() -> Result<()> {
         }
         return Ok(());
     }
+    let line_model = args
+        .stream_json
+        .then(|| format!("{}/{}", provider.connection(), model));
     let mut agent = Agent::new(provider, model, &cwd, &home)?;
     if args.local_workers {
         agent.enable_local_workers(
@@ -1103,7 +1106,15 @@ async fn run_cli() -> Result<()> {
     if let Some(prompt) = args.prompt {
         let prompt = add_context(&prompt, context.take())?;
         let result = if args.stream_json {
-            line::run(&mut agent, &prompt, &interrupts, &cwd, line_take).await
+            line::run(
+                &mut agent,
+                &prompt,
+                &interrupts,
+                &cwd,
+                line_take,
+                line_model.as_deref(),
+            )
+            .await
         } else {
             run(&mut agent, &prompt, can_ask, &interrupts).await
         };

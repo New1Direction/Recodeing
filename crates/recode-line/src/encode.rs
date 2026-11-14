@@ -458,6 +458,16 @@ impl Encoder {
         out
     }
 
+    /// Start without a saved take while reporting a known `connection/model` identity.
+    /// Like [`Self::start_without_take`], this does nothing after the stream starts or finishes.
+    pub fn start_without_take_with_model(&mut self, model: impl Into<String>) -> Vec<OutMessage> {
+        let mut out = self.start_without_take();
+        if let Some(OutMessage::System(SystemMessage::Init(init))) = out.first_mut() {
+            init.model = Some(model.into());
+        }
+        out
+    }
+
     /// Convert one event. Returns the lines to write, in order; often none.
     ///
     /// Events that arrive before [`AgentEvent::TakeOpened`] are held, so that `init` can be the

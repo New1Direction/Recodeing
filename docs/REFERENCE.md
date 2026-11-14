@@ -69,8 +69,10 @@ recode --stream-json --resume TAKE_ID --model YOUR_ANTHROPIC_MODEL -x "Continue"
 ```
 
 The first line is `system`/`init` with the saved take ID and its initial metadata. Pass `--no-save`
-for a null session ID and an in-memory conversation. On resume, the stream contains only the new
-turn; previous messages remain in the model's context. Completed assistant messages and tool
+for a null session ID and an in-memory conversation. A null ID does not mean the run failed;
+clients should use the `result` line, including when interoperating with older readers that assumed
+otherwise. On resume, the stream contains only the new turn; previous messages remain in the
+model's context. Completed assistant messages and tool
 results follow in order; the final `result` reports success or failure. Tool result IDs match the
 assistant's tool calls. Direction controls are JSON-escaped so viewing the output cannot apply
 them to a terminal; their values are unchanged when parsed. Permission settings and optional

@@ -28,6 +28,7 @@ std::process::exit(encoder.exit_code().unwrap_or(EXIT_ERROR));
 | `SessionInfo { tools, mcp_servers, cwd, version }` | What `init` needs that no event carries. `cwd` is used only when no take is ever opened. `version` defaults to the build's version. `McpServerInfo { name, status }`; use a status from `MCP_STATUSES`. |
 | `Encoder::new(options, session)` | Nothing is written until the first event. |
 | `Encoder::start_without_take()` | Write `init` with a null session ID and replay held events, allowing an unsaved run to stream immediately. Does nothing once started or finished. A later opened take gets its own `init`. |
+| `Encoder::start_without_take_with_model(model)` | Start the same way, including the known `connection/model` identity in `init`. |
 | `Encoder::encode(&mut self, &AgentEvent) -> Vec<OutMessage>` | Lines to write, in order; often none. Events before `TakeOpened` are held and written right after `init` (at most `HOLD_LIMIT`, 256). Returns nothing once finished. |
 | `Encoder::finish(&mut self, duration_ms) -> Vec<OutMessage>` | Ends the stream. The last line returned is the `result`, decided by the main agent's last turn. Writes `init` first if nothing was written yet. A second call returns nothing. |
 | `Encoder::fail(&mut self, Failure, duration_ms) -> Vec<OutMessage>` | Ends the stream with an error the agent did not report (bad settings, a signal). Same guarantees as `finish`. |

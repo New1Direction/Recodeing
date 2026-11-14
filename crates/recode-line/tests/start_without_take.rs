@@ -80,3 +80,17 @@ fn a_take_opened_later_is_announced_with_its_actual_id() {
     assert_eq!(lines[0]["subtype"], "init");
     assert_eq!(lines[0]["session_id"], take.as_str());
 }
+
+#[test]
+fn a_known_model_can_be_reported_without_a_saved_take() {
+    let mut encoder = Encoder::new(EncoderOptions::default(), SessionInfo::default());
+    let lines = values(&encoder.start_without_take_with_model("mock/fixture"));
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0]["session_id"].is_null());
+    assert_eq!(lines[0]["model"], "mock/fixture");
+    assert!(
+        encoder
+            .start_without_take_with_model("mock/other")
+            .is_empty()
+    );
+}

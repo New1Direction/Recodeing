@@ -10,7 +10,13 @@ fn execute(home: &Path, project: &Path, script: &Path, prompt: &str) -> Output {
         .env("HOME", home)
         .env("RECODE_HOME", home.join("recode-home"))
         .env("PATH", "/usr/bin:/bin")
-        .args(["--no-save", "--stream-json", "--mock"])
+        .args([
+            "--no-save",
+            "--stream-json",
+            "--model",
+            "fixture-model",
+            "--mock",
+        ])
         .arg(script)
         .args(["-x", prompt])
         .output()
@@ -58,6 +64,7 @@ fn stream_orders_tool_results_and_keeps_user_text_redacted() {
     assert_eq!(lines[0]["subtype"], "init");
     assert_eq!(lines[0]["protocol"], "recode-line@v1");
     assert!(lines[0]["session_id"].is_null());
+    assert_eq!(lines[0]["model"], "mock/fixture-model");
     assert!(
         lines[0]["tools"]
             .as_array()
