@@ -20,6 +20,7 @@ small team and leaves the decision to apply a proposal with you.
 | Look up flags, commands, and limits | [CLI reference](REFERENCE.md) |
 | Explore the workflow visually | [Interactive field guide](explorer.html) |
 | Understand the code and contracts | [Architecture](ARCHITECTURE.md), [tools](TOOLS.md), and [names and status](NAMES.md) |
+| Compare the remaining product gaps | [Competitive roadmap](COMPETITIVE_GAPS.md) |
 | Change or verify the project | [Contributing](CONTRIBUTING.md) |
 | Investigate the remote-worker idea | [Remote execution note](REMOTE_EXECUTION.md) |
 

@@ -1551,16 +1551,90 @@ fn requested_swarm_check_reports_failure_or_runs_only_in_its_check_copy() {
     );
     assert!(!project.join("check-marker").exists());
     assert!(!workspace.join("work/check-marker").exists());
+    assert_eq!(
+        fs::read_to_string(workspace.join("check-reference/hello.txt")).unwrap(),
+        "after\n"
+    );
+    assert!(!workspace.join("check-reference/check-marker").exists());
     if output.status.success() {
         assert!(stdout.contains("Check command exited successfully"));
         assert_eq!(
             fs::read_to_string(workspace.join("check/check-marker")).unwrap(),
             "checked"
         );
+        let plan = run(
+            temp.path(),
+            &project,
+            &[
+                "--swarm-plan",
+                workspace.to_str().unwrap(),
+                "--swarm-plan-json",
+            ],
+        );
+        assert!(
+            plan.status.success(),
+            "{}",
+            String::from_utf8_lossy(&plan.stderr)
+        );
+        let plan: serde_json::Value = serde_json::from_slice(&plan.stdout).unwrap();
+        assert_eq!(plan["check"]["matches_current_proposal"], true);
+        fs::write(workspace.join("work/hello.txt"), "changed after check\n").unwrap();
+        let changed = run(
+            temp.path(),
+            &project,
+            &[
+                "--swarm-plan",
+                workspace.to_str().unwrap(),
+                "--swarm-plan-json",
+            ],
+        );
+        assert!(changed.status.success());
+        let changed: serde_json::Value = serde_json::from_slice(&changed.stdout).unwrap();
+        assert_eq!(changed["check"]["matches_current_proposal"], false);
+        assert_ne!(plan["plan_id"], changed["plan_id"]);
     } else {
         assert!(stdout.contains("Check failed or could not run"));
         assert!(!workspace.join("check/check-marker").exists());
     }
+}
+
+#[test]
+fn requested_check_cannot_modify_its_retained_input_reference() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("hello.txt"), "before\n").unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mock-swarm.json");
+    let output = run(
+        temp.path(),
+        &project,
+        &[
+            "--no-save",
+            "--swarm",
+            "--swarm-dir",
+            temp.path().to_str().unwrap(),
+            "--swarm-check",
+            "printf damaged > ../check-reference/hello.txt",
+            "--mock",
+            script.to_str().unwrap(),
+            "-x",
+            "Update hello.txt",
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let workspace = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("Workspace: "))
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(
+        fs::read_to_string(Path::new(workspace).join("check-reference/hello.txt")).unwrap(),
+        "after\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("hello.txt")).unwrap(),
+        "before\n"
+    );
 }
 
 #[test]
@@ -2018,6 +2092,65 @@ fn inspecting_interrupted_swarm_does_not_require_a_provider() {
     assert!(stdout.contains("outcome of the active Build phase is unknown"));
     assert!(stdout.contains("no action was replayed"));
     assert!(!stdout.contains("Stored role counts"));
+
+    let json = run(
+        temp.path(),
+        &project,
+        &[
+            "--swarm-inspect",
+            workspace.to_str().unwrap(),
+            "--swarm-inspect-json",
+        ],
+    );
+    assert!(json.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(json["format"], "recode-swarm-inspection@v1");
+    assert_eq!(json["journal"]["active"], "build");
+    assert_eq!(json["journal"]["complete"], false);
+    assert_eq!(json["summary"]["status"], "withheld");
+    assert!(json["summary"]["data"].is_null());
+    assert!(json["application"].is_null());
+    assert_eq!(json["preview"]["status"], "unavailable");
+    assert!(json["preview"]["paths"].is_null());
+    assert_eq!(json["authenticated"], false);
+
+    use std::io::Write;
+    fs::OpenOptions::new()
+        .append(true)
+        .open(workspace.join("progress.jsonl"))
+        .unwrap()
+        .write_all(b"{\"format\":\"recode-swarm")
+        .unwrap();
+    fs::write(workspace.join("apply.jsonl"), b"{\"format\":\"recode-swarm").unwrap();
+    let torn = run(
+        temp.path(),
+        &project,
+        &[
+            "--swarm-inspect",
+            workspace.to_str().unwrap(),
+            "--swarm-inspect-json",
+        ],
+    );
+    assert!(torn.status.success());
+    let torn: serde_json::Value = serde_json::from_slice(&torn.stdout).unwrap();
+    assert_eq!(torn["journal"]["incomplete_tail"], true);
+    assert_eq!(torn["journal"]["active"], "build");
+    assert_eq!(torn["summary"]["status"], "withheld");
+    assert_eq!(torn["application"]["incomplete_tail"], true);
+    assert_eq!(torn["application"]["complete"], false);
+    assert!(torn["application"]["plan_id"].is_null());
+    fs::write(workspace.join("apply.jsonl"), b"{}\n").unwrap();
+    let invalid = run(
+        temp.path(),
+        &project,
+        &[
+            "--swarm-inspect",
+            workspace.to_str().unwrap(),
+            "--swarm-inspect-json",
+        ],
+    );
+    assert!(!invalid.status.success());
+    assert!(invalid.stdout.is_empty());
 }
 
 #[test]
@@ -2039,7 +2172,7 @@ fn inspecting_a_completed_swarm_does_not_guess_missing_or_bad_counts() {
             "{{\"format\":\"recode-swarm-progress@v1\",\"phase\":\"{phase}\",\"status\":\"{status}\"}}\n"
         ));
     }
-    fs::write(workspace.join("progress.jsonl"), journal).unwrap();
+    fs::write(workspace.join("progress.jsonl"), &journal).unwrap();
     let args = ["--swarm-inspect", workspace.to_str().unwrap()];
     let missing = run(temp.path(), &project, &args);
     assert!(missing.status.success());
@@ -2047,12 +2180,42 @@ fn inspecting_a_completed_swarm_does_not_guess_missing_or_bad_counts() {
     assert!(stdout.contains("No role-count summary is available"));
     assert!(!stdout.contains("Stored role counts"));
 
+    let json_args = [
+        "--swarm-inspect",
+        workspace.to_str().unwrap(),
+        "--swarm-inspect-json",
+    ];
+    let json = run(temp.path(), &project, &json_args);
+    assert!(json.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(json["summary"]["status"], "missing");
+    assert!(json["summary"]["data"].is_null());
+
+    use std::io::Write;
+    fs::OpenOptions::new()
+        .append(true)
+        .open(workspace.join("progress.jsonl"))
+        .unwrap()
+        .write_all(b"{\"format\":\"recode-swarm")
+        .unwrap();
+    let torn = run(temp.path(), &project, &json_args);
+    assert!(torn.status.success());
+    let torn: serde_json::Value = serde_json::from_slice(&torn.stdout).unwrap();
+    assert_eq!(torn["journal"]["complete"], true);
+    assert_eq!(torn["journal"]["incomplete_tail"], true);
+    assert_eq!(torn["summary"]["status"], "withheld");
+    fs::write(workspace.join("progress.jsonl"), &journal).unwrap();
+
     fs::write(workspace.join("summary.json"), b"{bad json").unwrap();
     let malformed = run(temp.path(), &project, &args);
     assert!(malformed.status.success());
     let stdout = String::from_utf8_lossy(&malformed.stdout);
     assert!(stdout.contains("those counts are unknown"));
     assert!(!stdout.contains("Stored role counts"));
+    let json = run(temp.path(), &project, &json_args);
+    let json: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(json["summary"]["status"], "invalid");
+    assert!(json["summary"]["data"].is_null());
 
     let role = serde_json::json!({"tool_errors":0,"worker_statuses_observed":0,"worker_statuses_omitted":0});
     for (check, expected) in [
@@ -2168,6 +2331,239 @@ fn swarm_can_review_and_apply_a_change_to_a_large_file() {
         fs::read_to_string(project.join("hello.txt")).unwrap(),
         format!("{prefix}after\n")
     );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn swarm_json_handoff_describes_the_reviewed_plan_and_rejects_changes() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let workspace_parent = temp.path().join("workspaces");
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(&workspace_parent).unwrap();
+    fs::write(project.join("hello.txt"), "before\n").unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mock-swarm.json");
+    let swarm = run(
+        temp.path(),
+        &project,
+        &[
+            "--no-save",
+            "--swarm",
+            "--swarm-dir",
+            workspace_parent.to_str().unwrap(),
+            "--mock",
+            script.to_str().unwrap(),
+            "-x",
+            "Update hello.txt",
+        ],
+    );
+    assert!(
+        swarm.status.success(),
+        "{}",
+        String::from_utf8_lossy(&swarm.stderr)
+    );
+    let output = String::from_utf8(swarm.stdout).unwrap();
+    let workspace = output
+        .lines()
+        .find_map(|line| line.strip_prefix("Workspace: "))
+        .unwrap();
+    fs::write(Path::new(workspace).join("work/new.txt"), "added\n").unwrap();
+
+    let text = run(temp.path(), &project, &["--swarm-plan", workspace]);
+    assert!(text.status.success());
+    let text = String::from_utf8(text.stdout).unwrap();
+    let id = text
+        .lines()
+        .find_map(|line| line.strip_prefix("Plan ID: "))
+        .unwrap();
+    let machine = run(
+        temp.path(),
+        &project,
+        &["--swarm-plan", workspace, "--swarm-plan-json"],
+    );
+    assert!(
+        machine.status.success(),
+        "{}",
+        String::from_utf8_lossy(&machine.stderr)
+    );
+    let handoff: serde_json::Value = serde_json::from_slice(&machine.stdout).unwrap();
+    assert_eq!(handoff["format"], "recode-swarm-handoff@v1");
+    assert_eq!(handoff["plan_id"], id);
+    assert_eq!(handoff["project"], project.to_str().unwrap());
+    assert_eq!(handoff["workspace"], workspace);
+    assert_eq!(handoff["check"]["status"], "not_requested");
+    assert!(handoff["check"]["matches_current_proposal"].is_null());
+    assert_eq!(handoff["authenticated"], false);
+    assert_eq!(handoff["diff_truncated"], false);
+    assert!(
+        handoff["diff"]
+            .as_str()
+            .unwrap()
+            .contains("-before\n+after")
+    );
+    let changes = handoff["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 2);
+    assert_eq!(changes[0]["path"], "hello.txt");
+    assert_eq!(changes[0]["kind"], "update");
+    assert_eq!(
+        changes[0]["before_sha256"],
+        "9160d4be34c8695bd172a76c7c7966587ea5a4d991ad22c87b2b91af54aa9ebb"
+    );
+    assert_eq!(
+        changes[0]["after_sha256"],
+        "7b9a72466d3960eb2aacccfc848939453490db0678bd4725def3f789b891c919"
+    );
+    assert!(changes[0]["new_mode"].is_u64());
+    assert_eq!(changes[1]["path"], "new.txt");
+    assert_eq!(changes[1]["kind"], "create");
+    assert!(changes[1]["before_sha256"].is_null());
+    assert_eq!(
+        changes[1]["after_sha256"],
+        "3428719b7688c78a0cc8ba4b9e80b4e464c815fbccfd4b20695a15ffcefc22af"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("hello.txt")).unwrap(),
+        "before\n"
+    );
+    assert!(!project.join("new.txt").exists());
+
+    let inspection = run(
+        temp.path(),
+        &project,
+        &["--swarm-inspect", workspace, "--swarm-inspect-json"],
+    );
+    assert!(inspection.status.success());
+    let inspection: serde_json::Value = serde_json::from_slice(&inspection.stdout).unwrap();
+    assert_eq!(inspection["journal"]["complete"], true);
+    assert_eq!(inspection["summary"]["status"], "available");
+    assert_eq!(inspection["preview"]["status"], "available");
+    assert_eq!(
+        inspection["preview"]["paths"],
+        serde_json::json!(["hello.txt", "new.txt"])
+    );
+    assert!(
+        inspection["preview"]["diff"]
+            .as_str()
+            .unwrap()
+            .contains("-before\n+after")
+    );
+    assert!(inspection["application"].is_null());
+
+    // JSON escapes terminal control bytes while preserving the diff as data.
+    fs::write(
+        Path::new(workspace).join("work/hello.txt"),
+        "after\n\u{1b}[31m\u{9b}untrusted\u{202e}\n",
+    )
+    .unwrap();
+    let controls = run(
+        temp.path(),
+        &project,
+        &["--swarm-plan", workspace, "--swarm-plan-json"],
+    );
+    assert!(controls.status.success());
+    assert!(!controls.stdout.contains(&0x1b));
+    let controls_text = std::str::from_utf8(&controls.stdout).unwrap();
+    assert!(!controls_text.contains('\u{9b}'));
+    assert!(!controls_text.contains('\u{202e}'));
+    let controls: serde_json::Value = serde_json::from_slice(&controls.stdout).unwrap();
+    assert!(controls["diff"].as_str().unwrap().contains('\u{1b}'));
+    assert!(controls["diff"].as_str().unwrap().contains('\u{9b}'));
+    assert!(controls["diff"].as_str().unwrap().contains('\u{202e}'));
+    let inspection = run(
+        temp.path(),
+        &project,
+        &["--swarm-inspect", workspace, "--swarm-inspect-json"],
+    );
+    assert!(inspection.status.success());
+    assert!(!inspection.stdout.contains(&0x1b));
+    let inspection: serde_json::Value = serde_json::from_slice(&inspection.stdout).unwrap();
+    assert!(
+        inspection["preview"]["diff"]
+            .as_str()
+            .unwrap()
+            .contains('\u{1b}')
+    );
+    fs::write(Path::new(workspace).join("work/hello.txt"), "after\n").unwrap();
+
+    fs::write(Path::new(workspace).join("work/new.txt"), "changed later\n").unwrap();
+    let stale = run(
+        temp.path(),
+        &project,
+        &["--swarm-apply", workspace, "--swarm-plan-id", id],
+    );
+    assert!(!stale.status.success());
+    assert!(!Path::new(workspace).join("apply.jsonl").exists());
+    assert!(!project.join("new.txt").exists());
+
+    fs::write(
+        Path::new(workspace).join("work/new.txt"),
+        "sk-abcdefghijklmnopqrstuvwxyz012345\n",
+    )
+    .unwrap();
+    let secret = run(
+        temp.path(),
+        &project,
+        &["--swarm-plan", workspace, "--swarm-plan-json"],
+    );
+    assert!(!secret.status.success());
+    assert!(secret.stdout.is_empty());
+    assert!(
+        !String::from_utf8_lossy(&secret.stderr).contains("sk-abcdefghijklmnopqrstuvwxyz012345")
+    );
+    let inspection = run(
+        temp.path(),
+        &project,
+        &["--swarm-inspect", workspace, "--swarm-inspect-json"],
+    );
+    assert!(inspection.status.success());
+    assert!(
+        !String::from_utf8_lossy(&inspection.stdout)
+            .contains("sk-abcdefghijklmnopqrstuvwxyz012345")
+    );
+
+    fs::write(Path::new(workspace).join("work/new.txt"), "added\n").unwrap();
+    let applied = run(
+        temp.path(),
+        &project,
+        &["--swarm-apply", workspace, "--swarm-plan-id", id],
+    );
+    assert!(
+        applied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("hello.txt")).unwrap(),
+        "after\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("new.txt")).unwrap(),
+        "added\n"
+    );
+    let inspection = run(
+        temp.path(),
+        &project,
+        &["--swarm-inspect", workspace, "--swarm-inspect-json"],
+    );
+    assert!(inspection.status.success());
+    let inspection: serde_json::Value = serde_json::from_slice(&inspection.stdout).unwrap();
+    assert_eq!(inspection["application"]["complete"], true);
+    assert!(inspection["application"]["active"].is_null());
+    assert_eq!(
+        inspection["application"]["applied"],
+        serde_json::json!(["hello.txt", "new.txt"])
+    );
+}
+
+#[test]
+fn swarm_json_handoff_requires_a_plan() {
+    let temp = tempfile::tempdir().unwrap();
+    let output = run(temp.path(), temp.path(), &["--swarm-plan-json"]);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let output = run(temp.path(), temp.path(), &["--swarm-inspect-json"]);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
 }
 
 #[test]

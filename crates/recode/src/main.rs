@@ -139,9 +139,15 @@ struct Args {
     /// Inspect a swarm workspace's phase journal without contacting a model.
     #[arg(long, value_name = "DIR", conflicts_with_all = ["prompt", "resume", "list_takes", "swarm", "eval"])]
     swarm_inspect: Option<PathBuf>,
+    /// Print the inspection as versioned JSON, including a redacted diff when available.
+    #[arg(long, requires = "swarm_inspect")]
+    swarm_inspect_json: bool,
     /// Review and verify a finished swarm proposal against the current project without writing it.
     #[arg(long, value_name = "DIR", conflicts_with_all = ["prompt", "resume", "list_takes", "swarm", "eval", "swarm_inspect", "swarm_apply", "doctor"])]
     swarm_plan: Option<PathBuf>,
+    /// Print the reviewed plan as a versioned JSON handoff (contains project paths and diff).
+    #[arg(long, requires = "swarm_plan")]
+    swarm_plan_json: bool,
     /// Apply a previously reviewed plan to the current project; requires its exact plan ID.
     #[arg(long, value_name = "DIR", requires = "swarm_plan_id", conflicts_with_all = ["prompt", "resume", "list_takes", "swarm", "eval", "swarm_inspect", "swarm_plan", "doctor"])]
     swarm_apply: Option<PathBuf>,
@@ -376,6 +382,37 @@ async fn run_cli() -> Result<()> {
     }
     if let Some(workspace) = &args.swarm_inspect {
         let summary = swarm::progress::inspect(workspace)?;
+        if args.swarm_inspect_json {
+            let stored = if summary.complete && !summary.incomplete_tail && summary.active.is_none()
+            {
+                match swarm::progress::read_summary(workspace) {
+                    Ok(Some(run)) => serde_json::json!({"status":"available", "data":run}),
+                    Ok(None) => serde_json::json!({"status":"missing", "data":null}),
+                    Err(_) => serde_json::json!({"status":"invalid", "data":null}),
+                }
+            } else {
+                serde_json::json!({"status":"withheld", "data":null})
+            };
+            let application = swarm::handoff::inspect(workspace)?;
+            let preview = match swarm::progress::preview(workspace) {
+                Ok(preview) => serde_json::json!({"status":"available", "paths":preview.paths,
+                    "diff":preview.diff, "truncated":preview.truncated}),
+                Err(_) => serde_json::json!({"status":"unavailable", "paths":null,
+                    "diff":null, "truncated":null}),
+            };
+            let inspection = serde_json::json!({
+                "format":"recode-swarm-inspection@v1",
+                "journal":{"records":summary.records, "active":summary.active,
+                    "complete":summary.complete, "incomplete_tail":summary.incomplete_tail},
+                "summary":stored, "application":application, "preview":preview,
+                "authenticated":false
+            });
+            println!(
+                "{}",
+                json_terminal_safe(&serde_json::to_string_pretty(&inspection)?)
+            );
+            return Ok(());
+        }
         println!(
             "Phase journal: {}",
             terminal_safe(&workspace.join("progress.jsonl").to_string_lossy())
@@ -509,6 +546,9 @@ async fn run_cli() -> Result<()> {
                 terminal_safe(&workspace.join("apply.jsonl").to_string_lossy())
             );
             println!("Review and test the resulting project.");
+        } else if args.swarm_plan_json {
+            let json = serde_json::to_string_pretty(&plan.handoff())?;
+            println!("{}", json_terminal_safe(&json));
         } else {
             println!(
                 "Project: {}",
@@ -519,11 +559,17 @@ async fn run_cli() -> Result<()> {
                 terminal_safe(&plan.workspace().to_string_lossy())
             );
             match plan.check() {
-                swarm::handoff::CheckState::Passed => {
-                    println!(
-                        "The last requested check passed earlier in a separate copy; this plan does not prove it covered these exact files."
-                    )
-                }
+                swarm::handoff::CheckState::Passed => match plan.check_matches_current_proposal() {
+                    Some(true) => println!(
+                        "The current proposal's regular-file contents and modes match the retained host-check input. This does not prove test coverage or authenticate the record."
+                    ),
+                    Some(false) => println!(
+                        "The current proposal's regular files or modes differ from the retained host-check input. The earlier check does not establish results for this proposal."
+                    ),
+                    None => println!(
+                        "The last requested check passed earlier in a separate copy; whether it covered these files is unknown."
+                    ),
+                },
                 swarm::handoff::CheckState::NotRequested => println!(
                     "No check was requested; the proposal has not been tested by the swarm."
                 ),
@@ -1450,6 +1496,23 @@ fn terminal_safe(text: &str) -> String {
             }
         })
         .collect()
+}
+
+// Keep JSON semantically unchanged while preventing terminal controls and text-direction
+// characters from taking effect if a person views the machine-readable output directly.
+fn json_terminal_safe(json: &str) -> String {
+    let mut safe = String::with_capacity(json.len());
+    for ch in json.chars() {
+        if (ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+            || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        {
+            safe.push_str("\\u");
+            safe.push_str(&format!("{:04x}", u32::from(ch)));
+        } else {
+            safe.push(ch);
+        }
+    }
+    safe
 }
 
 fn require_saved_database(path: &Path) -> Result<()> {

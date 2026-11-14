@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 
 const FORMAT: &str = "recode-swarm-progress@v1";
 const MAX_BYTES: u64 = 64 * 1024;
-const SUMMARY_FORMAT: &str = "recode-swarm-summary@v1";
+const LEGACY_SUMMARY_FORMAT: &str = "recode-swarm-summary@v1";
+const SUMMARY_FORMAT: &str = "recode-swarm-summary@v2";
 const MAX_SUMMARY_BYTES: u64 = 8 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +78,25 @@ pub struct CheckSummary {
     pub is_error: bool,
     pub completed: bool,
     pub stale: bool,
+    /// A retained host-check input copy, if this run recorded one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_stage: Option<CheckedSnapshot>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckedSnapshot {
+    Initial,
+    Recheck,
+}
+
+impl CheckedSnapshot {
+    pub(super) fn directory(self) -> &'static str {
+        match self {
+            Self::Initial => "check-reference",
+            Self::Recheck => "check-after-repair-reference",
+        }
+    }
 }
 
 impl From<&super::CheckReport> for CheckSummary {
@@ -85,6 +105,7 @@ impl From<&super::CheckReport> for CheckSummary {
             is_error: report.is_error,
             completed: report.completed,
             stale: report.stale,
+            snapshot_stage: report.snapshot_stage,
         }
     }
 }
@@ -257,7 +278,14 @@ pub fn read_summary(workspace: &Path) -> Result<Option<RunSummary>, ProgressErro
         summary.first_review.as_ref(),
         Some(&summary.reviewer),
     ];
-    if summary.format != SUMMARY_FORMAT
+    if !matches!(
+        summary.format.as_str(),
+        SUMMARY_FORMAT | LEGACY_SUMMARY_FORMAT
+    ) || (summary.format == LEGACY_SUMMARY_FORMAT
+        && summary
+            .check
+            .as_ref()
+            .is_some_and(|check| check.snapshot_stage.is_some()))
         || roles
             .into_iter()
             .flatten()
@@ -343,6 +371,7 @@ mod tests {
                 is_error: false,
                 completed: true,
                 stale: false,
+                snapshot_stage: Some(CheckedSnapshot::Initial),
             }),
         };
         write_summary(temp.path(), &summary).unwrap();
@@ -370,6 +399,28 @@ mod tests {
         let path = temp.path().join("summary.json");
         let mut value: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let mut legacy = value.clone();
+        legacy["format"] = serde_json::json!(LEGACY_SUMMARY_FORMAT);
+        legacy["check"]
+            .as_object_mut()
+            .unwrap()
+            .remove("snapshot_stage");
+        fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        assert!(
+            read_summary(temp.path())
+                .unwrap()
+                .unwrap()
+                .check
+                .unwrap()
+                .snapshot_stage
+                .is_none()
+        );
+        legacy["check"]["snapshot_stage"] = serde_json::json!("initial");
+        fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        assert!(matches!(
+            read_summary(temp.path()),
+            Err(ProgressError::Invalid)
+        ));
         for field in ["first_review", "check"] {
             let mut missing = value.clone();
             missing.as_object_mut().unwrap().remove(field);

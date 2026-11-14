@@ -9,8 +9,9 @@ Recodeing is the project. `recode` is the command. A **take** is one recorded co
 The name sounds like "recording", so every feature borrows a word from a recording studio. Each name below
 comes with one plain sentence, because the studio word is flavor and the sentence is the contract.
 
-This file maps every Amp feature (as Amp exists in November 2026) to its Recodeing name. The **Status** column
-says what is in this repository today. It is updated when code lands, not before.
+This file maps selected Amp features to their Recodeing names. It is not an exhaustive or live
+inventory of Amp. The **Status** column describes the original local CLI and is updated when code
+lands, not before.
 
 Status values: `built` (code and tests are in this repo), `partial` (works, with the listed gap), `planned`
 (designed, not written), `not planned` (out of scope, with the reason).
@@ -164,7 +165,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 
 | Amp | Recodeing | In plain words | Status |
 | --- | --- | --- | --- |
-| Changes pane | **Mix** | Everything a take changed, as a diff, in a sensible reading order. | planned |
+| Changes pane | **Mix** | A local swarm has bounded previews, JSON inspection, and a versioned plan handoff; there is no general live changes pane. | partial |
 | Ship | **Release** | Commit and open a pull request. | planned |
 | Push to Branch | **Send** | Commit and push, no pull request. | planned |
 | Review | **Audition** | Ask the agent to review the mix. | planned |

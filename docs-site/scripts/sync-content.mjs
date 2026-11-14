@@ -22,6 +22,7 @@ const pages = [
   ['ARCHITECTURE.md', 'architecture', 'Architecture', 'How the Rust, C, and C++ layers fit together.'],
   ['TOOLS.md', 'tools', 'Tool contracts', 'The tools and their current contracts.'],
   ['NAMES.md', 'names', 'Names and status', 'A map of implemented, partial, and planned features.'],
+  ['COMPETITIVE_GAPS.md', 'competitive-gaps', 'Competitive roadmap', 'Evidence-backed gaps and milestones for the combined project.'],
   ['REMOTE_EXECUTION.md', 'remote-execution', 'Remote execution', 'Research and open questions for future remote workers.'],
   ['MERGE_NOTES.md', 'merge-notes', 'Combined project notes', 'The runtime import, shared workspace, and legacy boundaries.'],
   ['CONTRIBUTING.md', 'contributing', 'Contributing', 'Work on the code and documentation.'],

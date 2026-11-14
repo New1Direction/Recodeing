@@ -18,7 +18,9 @@ use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
-const PLAN_FORMAT: &str = "recode-swarm-plan@v1";
+const PLAN_FORMAT: &str = "recode-swarm-plan@v2";
+/// The versioned, machine-readable view of a reviewed plan.
+pub const HANDOFF_FORMAT: &str = "recode-swarm-handoff@v1";
 const JOURNAL_FORMAT: &str = "recode-swarm-apply@v1";
 const JOURNAL_NAME: &str = "apply.jsonl";
 const MAX_JOURNAL: u64 = 1024 * 1024;
@@ -73,7 +75,8 @@ pub enum CheckState {
     NotRequested,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ChangeKind {
     Update,
     Create,
@@ -94,9 +97,42 @@ pub struct Plan {
     workspace: PathBuf,
     project: PathBuf,
     check: CheckState,
+    check_matches_current_proposal: Option<bool>,
     changes: Vec<Change>,
     diff: String,
     diff_truncated: bool,
+}
+
+/// A local, unauthenticated description of the same plan shown to a person.
+/// It contains project paths and a potentially sensitive diff; sharing it is explicit.
+#[derive(Serialize)]
+pub struct PlanHandoff<'a> {
+    pub format: &'static str,
+    pub plan_id: &'a str,
+    pub project: &'a Path,
+    pub workspace: &'a Path,
+    pub check: HandoffCheck,
+    pub changes: Vec<HandoffChange<'a>>,
+    pub diff: &'a str,
+    pub diff_truncated: bool,
+    pub authenticated: bool,
+}
+
+/// The phase journal's last observed check and any local comparison to its recorded input files.
+#[derive(Serialize)]
+pub struct HandoffCheck {
+    pub status: CheckState,
+    pub matches_current_proposal: Option<bool>,
+}
+
+/// Hashes bind the bytes examined for the plan, not any later filesystem state.
+#[derive(Serialize)]
+pub struct HandoffChange<'a> {
+    pub path: &'a str,
+    pub kind: ChangeKind,
+    pub before_sha256: Option<String>,
+    pub after_sha256: String,
+    pub new_mode: u32,
 }
 
 impl Plan {
@@ -112,6 +148,9 @@ impl Plan {
     pub fn check(&self) -> CheckState {
         self.check
     }
+    pub fn check_matches_current_proposal(&self) -> Option<bool> {
+        self.check_matches_current_proposal
+    }
     pub fn changes(&self) -> &[Change] {
         &self.changes
     }
@@ -121,6 +160,37 @@ impl Plan {
     pub fn diff_truncated(&self) -> bool {
         self.diff_truncated
     }
+
+    /// Export this exact plan without writing to the project or rerunning a check.
+    pub fn handoff(&self) -> PlanHandoff<'_> {
+        PlanHandoff {
+            format: HANDOFF_FORMAT,
+            plan_id: &self.id,
+            project: &self.project,
+            workspace: &self.workspace,
+            check: HandoffCheck {
+                status: self.check,
+                matches_current_proposal: self.check_matches_current_proposal,
+            },
+            changes: self
+                .changes
+                .iter()
+                .map(|change| HandoffChange {
+                    path: &change.path,
+                    kind: change.kind,
+                    before_sha256: change
+                        .before
+                        .as_ref()
+                        .map(|bytes| hex::encode(recode_ffi::sha256(bytes))),
+                    after_sha256: hex::encode(recode_ffi::sha256(&change.after)),
+                    new_mode: change.new_mode,
+                })
+                .collect(),
+            diff: &self.diff,
+            diff_truncated: self.diff_truncated,
+            authenticated: false,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -129,6 +199,7 @@ struct Seal<'a> {
     workspace: &'a str,
     project: &'a str,
     check: CheckState,
+    check_matches_current_proposal: Option<bool>,
     changes: Vec<SealChange<'a>>,
 }
 
@@ -205,6 +276,42 @@ fn check_progress(workspace: &Path) -> Result<CheckState, HandoffError> {
     }
 }
 
+/// Compare only local regular-file contents and modes. Missing or inconsistent evidence is unknown.
+fn check_matches_current_proposal(workspace: &Path, check: CheckState) -> Option<bool> {
+    if check != CheckState::Passed {
+        return None;
+    }
+    let journal = progress::inspect(workspace).ok()?;
+    if !journal.complete || journal.incomplete_tail || journal.active.is_some() {
+        return None;
+    }
+    let checks: Vec<_> = journal
+        .records
+        .iter()
+        .filter(|record| {
+            record.phase == progress::Phase::Check
+                && matches!(
+                    record.status,
+                    progress::Status::Finished | progress::Status::Failed
+                )
+        })
+        .collect();
+    let summary = progress::read_summary(workspace).ok()??;
+    let latest = summary.check?;
+    if latest.is_error || !latest.completed || latest.stale {
+        return None;
+    }
+    let stage = latest.snapshot_stage?;
+    if !matches!(
+        (checks.len(), stage),
+        (1, progress::CheckedSnapshot::Initial) | (2, progress::CheckedSnapshot::Recheck)
+    ) || checks.last()?.status != progress::Status::Finished
+    {
+        return None;
+    }
+    snapshot::same_regular_files(&workspace.join("work"), &workspace.join(stage.directory())).ok()
+}
+
 /// Compare the retained proposal with an explicitly selected project, without changing either.
 /// This checks only files the proposal changes; other project files may have changed.
 pub fn plan(
@@ -234,6 +341,7 @@ pub fn plan(
         ));
     }
     let check = check_progress(&workspace)?;
+    let check_matches_current_proposal = check_matches_current_proposal(&workspace, check);
     let guard = guarded(&project, home, dirs)?;
     let base = workspace.join("base");
     let work = workspace.join("work");
@@ -379,6 +487,7 @@ pub fn plan(
         workspace: clean_path(&workspace)?,
         project: clean_path(&project)?,
         check,
+        check_matches_current_proposal,
         changes: changes
             .iter()
             .map(|change| SealChange {
@@ -402,6 +511,7 @@ pub fn plan(
         workspace,
         project,
         check,
+        check_matches_current_proposal,
         changes,
         diff,
         diff_truncated,
@@ -734,6 +844,7 @@ fn apply_one(project: &Path, change: &Change) -> Result<(), String> {
 }
 
 /// Read-only state of an application attempt. An unfinished or torn journal is never replayed.
+#[derive(Serialize)]
 pub struct ApplyStatus {
     pub plan_id: Option<String>,
     pub project: Option<String>,
@@ -933,6 +1044,9 @@ mod tests {
         f.put("project", "unrelated", "keep\n");
         let plan = f.plan().unwrap();
         assert_eq!(plan.check(), CheckState::Passed);
+        let handoff = serde_json::to_value(plan.handoff()).unwrap();
+        assert_eq!(handoff["check"]["status"], "passed");
+        assert!(handoff["check"]["matches_current_proposal"].is_null());
         assert_eq!(plan.changes().len(), 3);
         assert!(plan.diff().contains("-old\n+new"));
         assert!(plan.diff().contains("empty file created"));
@@ -963,6 +1077,108 @@ mod tests {
         assert!(state.complete && state.active.is_none() && !state.incomplete_tail);
         assert_eq!(state.plan_id.as_deref(), Some(id.as_str()));
         assert_eq!(state.applied, vec!["file.c", "new/code.c", "new/empty.txt"]);
+    }
+
+    #[test]
+    fn check_input_comparison_is_bound_to_the_plan_and_old_runs_remain_unknown() {
+        let f = Fixture::new(Some(true));
+        f.put("base", "file.c", "old\n");
+        f.put("work", "file.c", "new\n");
+        f.put("project", "file.c", "old\n");
+        f.put("check-reference", "file.c", "new\n");
+        let role = serde_json::json!({
+            "tool_errors": 0, "worker_statuses_observed": 0, "worker_statuses_omitted": 0
+        });
+        let mut summary = serde_json::json!({
+            "format": "recode-swarm-summary@v2", "investigator": role,
+            "test_scout": role, "builder": role, "first_review": null, "reviewer": role,
+            "check": {"is_error": false, "completed": true, "stale": false,
+                      "snapshot_stage": "initial"}
+        });
+        let summary_path = f.workspace.join("summary.json");
+        fs::write(&summary_path, summary.to_string()).unwrap();
+
+        let reviewed = f.plan().unwrap();
+        assert_eq!(reviewed.check_matches_current_proposal(), Some(true));
+        let id = reviewed.id().to_owned();
+        f.put("check-reference", "file.c", "different\n");
+        let changed = f.plan().unwrap();
+        assert_eq!(changed.check_matches_current_proposal(), Some(false));
+        assert_ne!(id, changed.id());
+        assert!(matches!(
+            apply(changed, &id),
+            Err(HandoffError::PlanChanged)
+        ));
+        assert_eq!(
+            fs::read_to_string(f.project.join("file.c")).unwrap(),
+            "old\n"
+        );
+        assert!(!f.workspace.join("apply.jsonl").exists());
+
+        summary["check"]["stale"] = serde_json::json!(true);
+        fs::write(&summary_path, summary.to_string()).unwrap();
+        assert_eq!(f.plan().unwrap().check_matches_current_proposal(), None);
+        summary["check"]["stale"] = serde_json::json!(false);
+        summary["check"]["snapshot_stage"] = serde_json::json!("recheck");
+        fs::write(&summary_path, summary.to_string()).unwrap();
+        assert_eq!(f.plan().unwrap().check_matches_current_proposal(), None);
+
+        fs::remove_dir_all(f.workspace.join("check-reference")).unwrap();
+        summary["check"]["snapshot_stage"] = serde_json::json!("initial");
+        fs::write(&summary_path, summary.to_string()).unwrap();
+        assert_eq!(f.plan().unwrap().check_matches_current_proposal(), None);
+        summary["format"] = serde_json::json!("recode-swarm-summary@v1");
+        summary["check"]
+            .as_object_mut()
+            .unwrap()
+            .remove("snapshot_stage");
+        fs::write(&summary_path, summary.to_string()).unwrap();
+        assert_eq!(f.plan().unwrap().check_matches_current_proposal(), None);
+    }
+
+    #[test]
+    fn a_recheck_compares_against_its_own_retained_input() {
+        let f = Fixture::new(None);
+        f.put("base", "file.c", "old\n");
+        f.put("work", "file.c", "new\n");
+        f.put("project", "file.c", "old\n");
+        f.put("check-reference", "file.c", "earlier\n");
+        f.put("check-after-repair-reference", "file.c", "new\n");
+        fs::remove_file(f.workspace.join("progress.jsonl")).unwrap();
+        let mut journal = progress::Writer::create(&f.workspace).unwrap();
+        for phase in [
+            progress::Phase::Build,
+            progress::Phase::Check,
+            progress::Phase::Review,
+            progress::Phase::Repair,
+            progress::Phase::Check,
+            progress::Phase::Review,
+        ] {
+            journal.record(phase, progress::Status::Started).unwrap();
+            journal.record(phase, progress::Status::Finished).unwrap();
+        }
+        journal
+            .record(progress::Phase::Run, progress::Status::Complete)
+            .unwrap();
+        let role = serde_json::json!({
+            "tool_errors": 0, "worker_statuses_observed": 0, "worker_statuses_omitted": 0
+        });
+        let summary = serde_json::json!({
+            "format": "recode-swarm-summary@v2", "investigator": role,
+            "test_scout": role, "builder": role, "first_review": role, "reviewer": role,
+            "check": {"is_error": false, "completed": true, "stale": false,
+                      "snapshot_stage": "recheck"}
+        });
+        fs::write(f.workspace.join("summary.json"), summary.to_string()).unwrap();
+        assert_eq!(
+            f.plan().unwrap().check_matches_current_proposal(),
+            Some(true)
+        );
+        f.put("check-after-repair-reference", "file.c", "changed\n");
+        assert_eq!(
+            f.plan().unwrap().check_matches_current_proposal(),
+            Some(false)
+        );
     }
 
     #[test]

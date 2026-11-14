@@ -239,6 +239,20 @@ copies are stable and does not replay any action. The journal is not tamper-evid
 `--swarm` cannot automatically resume a prior swarm. One-shot `--gate ask` cannot ask for approval
 and therefore refuses builder edits and checks that need approval.
 
+For programmatic inspection, add `--swarm-inspect-json` to the inspection command. The
+`recode-swarm-inspection@v1` object contains the phase journal, any application journal, and a
+redacted preview when one is available. `summary.status` is `available`, `missing`, `invalid`,
+or `withheld`; an incomplete or torn run withholds the summary even if a file exists. An
+unavailable preview has `null` paths, diff, and truncation flag. A `null` application means no
+application journal was found, not proof that no other process changed the project. A journal's
+`complete` value must be considered alongside `active` and `incomplete_tail`.
+Readers should ignore new object fields and treat unrecognized statuses as unknown. A breaking
+format change will use a new version name.
+
+The JSON is a local, unauthenticated observation, not a checkpoint or a replay instruction. Its
+paths and diff can contain private information; redaction cannot identify every secret. Treat
+decoded content as untrusted, and inspect the workspace before acting on an unknown outcome.
+
 ### Review and apply a swarm proposal
 
 From the target project directory, inspect a finished swarm workspace without contacting a model:
@@ -251,9 +265,35 @@ The plan lists created and updated files, shows a bounded diff, and prints a pla
 each affected project file against the swarm's starting copy. A file changed in the project, an
 already occupied new-file destination, or a symlink in an affected path is a conflict. If the
 diff is truncated or control characters are replaced, inspect the actual files in the workspace
-before deciding. A failed requested check or an incomplete swarm run prevents a plan. When a prior
-check passed, the plan reports
-that fact but cannot prove it tested the current retained files.
+before deciding. A failed requested check or an incomplete swarm run prevents a plan. For a host
+check with a retained input reference, the plan compares that reference's regular-file contents
+and modes with the current proposal. Older runs and VM checks report the comparison as unknown.
+
+For scripts, request the same plan as a versioned JSON handoff:
+
+```sh
+recode --swarm-plan /path/to/swarm-workspace --swarm-plan-json
+```
+
+The `recode-swarm-handoff@v1` object contains the plan ID, absolute project and workspace paths,
+the last recorded check status, the bounded diff and its truncation flag. Each created or updated
+file has a relative path, kind, retained-copy POSIX mode as a decimal integer, and SHA-256 hashes
+for the examined contents; `before_sha256` is `null` for a new file. On apply, an existing target
+keeps its own mode; the retained-copy mode is used for a new file. `kind` is `create` or `update`;
+`check.status` is `passed` or `not_requested`. The JSON uses the same conflict and safety checks as
+the human-readable plan. It does not apply files or contact a model. A consumer can pass the
+`plan_id` to the separate apply command after a person reviews the result.
+
+The handoff is **not authenticated**. `check.matches_current_proposal` is `true` if the local
+regular-file contents and modes match the retained host-check input, `false` if they differ, and
+`null` when the comparison is unavailable. A mismatch is reported but does not itself block apply.
+The comparison does not cover directory state, the test environment, later changes in the target
+project, or whether the check actually tested the changed behavior. It is not a tamper-proof
+receipt; concurrent filesystem changes can race the comparison. The retained reference is another
+private copy of the proposal and consumes disk space. The diff and paths can contain private
+project information, and automatic secret detection is incomplete.
+Treat the diff as untrusted data when displaying or sharing the handoff; a consumer should use
+`diff_truncated` and inspect the actual files when needed.
 
 After reviewing the plan, stop other processes that might edit the project and run the command
 it prints, with its exact ID:
@@ -262,7 +302,9 @@ it prints, with its exact ID:
 recode --swarm-apply /path/to/swarm-workspace --swarm-plan-id PLAN_ID
 ```
 
-The ID binds the target directory, workspace, affected file paths and contents, and new-file modes.
+The ID binds the target directory, workspace, affected file paths and contents, new-file modes, and
+the recorded check-comparison result. This version uses a new plan-ID format; regenerate and review
+any plan created by an older version before applying it.
 The command rebuilds the plan and refuses it if those details changed. It rechecks all affected project files
 before writing the first one and rechecks each destination before replacing it. New files never
 intentionally overwrite an existing path. The workspace gets an append-only `apply.jsonl` with a

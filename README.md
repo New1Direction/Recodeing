@@ -103,7 +103,8 @@ review-and-repair round. On Linux, inspect a completed workspace and create an e
 Review the diff, conflicts, and printed plan ID before choosing whether to apply it. Applying
 multiple files is not atomic, so stop other editors and inspect an interrupted attempt before
 retrying. The [swarm guide](docs/SWARM_GUIDE.md) and [handoff reference](docs/REFERENCE.md#review-and-apply-a-swarm-proposal)
-cover the complete process.
+cover the complete process. Add `--swarm-plan-json` to the plan command for a versioned JSON
+handoff with file hashes and a bounded diff.
 
 ## Work with durable goals
 

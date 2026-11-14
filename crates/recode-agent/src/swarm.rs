@@ -183,6 +183,8 @@ pub struct CheckReport {
     pub stale: bool,
     /// A definite process exit was observed, so an explicitly requested recheck is possible.
     pub completed: bool,
+    /// A separate retained input copy for a host check, if one was created.
+    pub snapshot_stage: Option<progress::CheckedSnapshot>,
 }
 
 /// What changed between the first review and the follow-up review.
@@ -442,6 +444,30 @@ async fn run_check(
         reason,
     })?;
     check_cancelled(options, workspace)?;
+    // VM packaging can transform metadata; do not report a host-copy match as a guest match.
+    let reference = if check.vm.is_none() {
+        let snapshot_copy = snapshot::Snapshot {
+            root: snapshot.root.clone(),
+            project: snapshot.project.clone(),
+            base: snapshot.base.clone(),
+            work: snapshot.work.clone(),
+            stats: snapshot.stats.clone(),
+        };
+        let source = check_root.clone();
+        let path = tokio::task::spawn_blocking(move || {
+            snapshot::check_reference(&snapshot_copy, &source, after_repair)
+        })
+        .await
+        .map_err(|_| SwarmError::Worker)?
+        .map_err(|reason| SwarmError::Compare {
+            workspace: workspace.to_path_buf(),
+            reason,
+        })?;
+        Some(path)
+    } else {
+        None
+    };
+    check_cancelled(options, workspace)?;
     let role = if after_repair { "recheck" } else { "check" };
     let (mut checker, check_take) = make_role(
         provider,
@@ -453,6 +479,14 @@ async fn run_check(
         update,
     )
     .await?;
+    let mut protected_paths = vec![
+        snapshot.project.clone(),
+        snapshot.base.clone(),
+        snapshot.work.clone(),
+    ];
+    if let Some(path) = &reference {
+        protected_paths.push(path.clone());
+    }
     checker.set_execution_options(recode_tools::ExecutionOptions {
         booth: if check.vm.is_some() {
             recode_tools::Booth::Vm
@@ -460,11 +494,7 @@ async fn run_check(
             recode_tools::Booth::Required
         },
         launcher: check.launcher.clone(),
-        protected_paths: vec![
-            snapshot.project.clone(),
-            snapshot.base.clone(),
-            snapshot.work.clone(),
-        ],
+        protected_paths,
         read_allowed: None,
         vm: check.vm.clone(),
         cancel: options.cancel.clone(),
@@ -504,6 +534,13 @@ async fn run_check(
         take: check_take,
         stale: false,
         completed,
+        snapshot_stage: reference.map(|_| {
+            if after_repair {
+                progress::CheckedSnapshot::Recheck
+            } else {
+                progress::CheckedSnapshot::Initial
+            }
+        }),
     })
 }
 

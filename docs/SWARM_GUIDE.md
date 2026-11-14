@@ -51,8 +51,12 @@ The run prints a path such as `/path/to/swarm-workspace`. Use that actual path b
 "$RECODE_BIN" --swarm-inspect /path/to/swarm-workspace
 ```
 
+Add `--swarm-inspect-json` to obtain the journal state and available preview as JSON for a script.
+
 The workspace may contain `base/` (the frozen snapshot), `work/` (the proposal), a check copy,
-a diff, `progress.jsonl`, and a content-free `summary.json` for a completed run. The inspector
+a separate retained host-check input reference, a diff, `progress.jsonl`, and a content-free
+`summary.json` for a completed run. The reference contains project files and uses additional disk
+space; it is local evidence, not an authenticated receipt. The inspector
 reads local records and reconstructs a bounded, redacted preview; it does not resume or replay
 work. The records are editable local files, not authenticated evidence.
 

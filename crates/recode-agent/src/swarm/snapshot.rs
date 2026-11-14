@@ -584,6 +584,83 @@ pub(super) fn recheck_copy(snapshot: &Snapshot) -> Result<PathBuf, String> {
     copy_work(snapshot, "check-after-repair")
 }
 
+/// Retain the regular files that a host check is about to receive, separately from its writable copy.
+pub(super) fn check_reference(
+    snapshot: &Snapshot,
+    check_root: &Path,
+    after_repair: bool,
+) -> Result<PathBuf, String> {
+    let reference = Snapshot {
+        root: snapshot.root.clone(),
+        project: snapshot.project.clone(),
+        base: snapshot.base.clone(),
+        work: check_root.to_path_buf(),
+        stats: snapshot.stats.clone(),
+    };
+    copy_work(
+        &reference,
+        if after_repair {
+            "check-after-repair-reference"
+        } else {
+            "check-reference"
+        },
+    )
+}
+
+/// Compare retained regular-file contents and modes, without claiming directory or environment equality.
+#[cfg(unix)]
+pub(super) fn same_regular_files(left: &Path, right: &Path) -> Result<bool, String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    for root in [left, right] {
+        let metadata = fs::symlink_metadata(root).map_err(|_| "cannot inspect a swarm copy")?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err("a swarm copy is not a directory".into());
+        }
+    }
+    let left = files(left)?;
+    let right = files(right)?;
+    if left.keys().ne(right.keys()) {
+        return Ok(false);
+    }
+    let mut total = 0u64;
+    for (name, left_path) in left {
+        let right_path = right.get(&name).ok_or("a swarm file disappeared")?;
+        let left_meta =
+            fs::symlink_metadata(&left_path).map_err(|_| "cannot inspect a swarm file")?;
+        let right_meta =
+            fs::symlink_metadata(right_path).map_err(|_| "cannot inspect a swarm file")?;
+        if !left_meta.is_file()
+            || !right_meta.is_file()
+            || left_meta.file_type().is_symlink()
+            || right_meta.file_type().is_symlink()
+        {
+            return Err("a swarm file is not regular".into());
+        }
+        if left_meta.permissions().mode() & 0o7777 != right_meta.permissions().mode() & 0o7777 {
+            return Ok(false);
+        }
+        let left_bytes = read_snapshot_file(&left_path)?;
+        let right_bytes = read_snapshot_file(right_path)?;
+        total = total
+            .checked_add(left_bytes.len() as u64)
+            .and_then(|n| n.checked_add(right_bytes.len() as u64))
+            .ok_or("comparison size overflow")?;
+        if total > MAX_TOTAL_BYTES * 2 {
+            return Err("the copies exceed the comparison limit".into());
+        }
+        if left_bytes != right_bytes {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(not(unix))]
+pub(super) fn same_regular_files(_left: &Path, _right: &Path) -> Result<bool, String> {
+    Err("comparing swarm file modes requires Unix".into())
+}
+
 /// Freeze the proposed files before an optional repair, so its incremental changes can be reviewed.
 pub(super) fn review_copy(snapshot: &Snapshot) -> Result<PathBuf, String> {
     copy_work(snapshot, "review-before-repair")
@@ -620,6 +697,34 @@ fn copy_work(snapshot: &Snapshot, name: &str) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn retained_check_comparison_detects_content_names_and_mode_changes() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let temp = tempfile::tempdir().unwrap();
+        let left = temp.path().join("left");
+        let right = temp.path().join("right");
+        fs::create_dir(&left).unwrap();
+        fs::create_dir(&right).unwrap();
+        fs::write(left.join("file"), "same").unwrap();
+        fs::write(right.join("file"), "same").unwrap();
+        assert!(same_regular_files(&left, &right).unwrap());
+
+        fs::write(right.join("file"), "different").unwrap();
+        assert!(!same_regular_files(&left, &right).unwrap());
+        fs::write(right.join("file"), "same").unwrap();
+        fs::set_permissions(right.join("file"), fs::Permissions::from_mode(0o600)).unwrap();
+        fs::set_permissions(left.join("file"), fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!same_regular_files(&left, &right).unwrap());
+        fs::set_permissions(right.join("file"), fs::Permissions::from_mode(0o644)).unwrap();
+        fs::write(right.join("extra"), "x").unwrap();
+        assert!(!same_regular_files(&left, &right).unwrap());
+        fs::remove_file(right.join("extra")).unwrap();
+        symlink("file", right.join("link")).unwrap();
+        assert!(same_regular_files(&left, &right).is_err());
+    }
 
     #[test]
     fn large_changed_files_are_bounded_by_line_count() {

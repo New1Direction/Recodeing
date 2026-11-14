@@ -86,7 +86,10 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `recode-rack@v1` | `spec/recode-rack-v1.md` | Rack tools: an executable that describes itself and runs |
 | `recode-eval@v1`, `recode-project-eval@v1`, `recode-code-eval@v2` | `crates/recode-agent/src/eval.rs` | Results from the default, multi-file, and VM-backed C comparison suites; C v2 expands the tested inputs |
 | `recode-worker-batch@v1` and `@v2`, `recode-worker-report@v1` and `@v2`, `recode-worker-snapshot@v1` | `crates/recode-agent/src/swarm/workers.rs` | Bounded local read-only dispatch, results and snapshot identities; v2 adds file discovery and long-line continuation; no network transport |
-| `recode-swarm-progress@v1`, `recode-swarm-summary@v1` | `crates/recode-agent/src/swarm/progress.rs` | Local phase journal and content-free counts/check flags; neither is authenticated |
+| `recode-swarm-progress@v1`, `recode-swarm-summary@v1` and `@v2` | `crates/recode-agent/src/swarm/progress.rs` | Local phase journal and content-free counts/check flags; v2 identifies an optional retained host-check input; neither is authenticated |
+| `recode-swarm-plan@v2` | `crates/recode-agent/src/swarm/handoff.rs` | Input to the reviewed plan ID, including the check-comparison result; older plan IDs require a fresh review |
+| `recode-swarm-handoff@v1` | `crates/recode-agent/src/swarm/handoff.rs` | JSON view of a reviewed local plan, file hashes, check status, and bounded diff; not authenticated |
+| `recode-swarm-inspection@v1` | `crates/recode/src/main.rs` | JSON view of local phase and application journals, summary availability, and a redacted preview; not authenticated |
 | Native ABI v1 | `native/include/recode_native.h` | Rust to C |
 | Engine ABI v1 | `engine/include/recode_engine.h` | Rust to C++ |
 

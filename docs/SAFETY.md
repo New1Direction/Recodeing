@@ -12,6 +12,7 @@ the result before relying on it.
 | Normal conversation | Uses the current project. The default `free` gate allows changes and commands without asking, subject to the built-in floor. |
 | Swarm base and work copies | Hold a filtered snapshot of project files. Investigators read the base; the builder edits the work copy. Copies alone are not a sandbox. |
 | Optional check copy | Receives a copy of the proposal and runs your explicit command with a required OS sandbox or configured VM. |
+| Retained host-check reference | Holds another private copy of regular files from before a host check, so a later plan can compare them. It is not an authenticated receipt. |
 | Local conversation store | Saves conversations by default. `--no-save` disables conversation storage, but does not remove swarm workspaces. |
 | ImOrb host and orbs | Store goal state and evidence on the host and run work in configured containers. Model providers can receive relevant project data and scout reports. |
 
