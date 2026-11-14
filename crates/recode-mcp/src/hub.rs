@@ -26,8 +26,9 @@
 //! - `settings.tools.enable` / `disable` are not applied here. The hub offers every tool that
 //!   passes the server's own `include_tools`; whoever registers the tools applies the rest.
 //! - The call timeout and the result size limits are [`HubOptions`] fields, not settings keys.
-//! - An approval that is taken back by another process (a second `recode mcp revoke` while this
-//!   hub runs) is only noticed the next time the server is started or reloaded here.
+//! - Project approval is checked again before tool, resource and prompt requests. A revocation
+//!   does not stop a running server; background tool-list refreshes can still occur, and a
+//!   revocation can race with a request already dispatched.
 //! - There is no limit on how many tools one server may list. A server with a very large
 //!   catalog should be marked `deferred` in settings.
 //! - A server that announces tool-list changes without pause is listed again and again, one
@@ -68,6 +69,27 @@ pub const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(120);
 /// Bytes of a tool's own name quoted in a warning about it.
 const NAME_IN_WARNING_BYTES: usize = 200;
+
+struct CallFailure {
+    error: McpError,
+    may_have_dispatched: bool,
+}
+
+impl CallFailure {
+    fn before(error: McpError) -> Self {
+        Self {
+            error,
+            may_have_dispatched: false,
+        }
+    }
+
+    fn after(error: McpError) -> Self {
+        Self {
+            error,
+            may_have_dispatched: true,
+        }
+    }
+}
 
 /// Everything a [`Hub`] is built from.
 #[derive(Clone)]
@@ -1256,6 +1278,110 @@ impl Hub {
         }
     }
 
+    fn checked_client_now(&self, server: &str) -> Result<Arc<dyn McpClient>, McpError> {
+        let client = self.ready_client(server)?;
+        let (def, origin, generation) = {
+            let state = lock(&self.inner.state);
+            let slot = state
+                .slots
+                .get(server)
+                .ok_or_else(|| McpError::UnknownServer(server.into()))?;
+            if slot.state != ServerState::Ready
+                || !slot
+                    .client
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &client))
+            {
+                return Err(McpError::NotReady {
+                    server: server.into(),
+                    state: "server changed before the request".into(),
+                });
+            }
+            (slot.def.clone(), slot.origin, slot.generation)
+        };
+        if origin == Origin::Project {
+            let fingerprint = config::fingerprint(server, &def)?;
+            let approved = self
+                .inner
+                .options
+                .approvals
+                .is_approved(&self.inner.options.project_root, server, &fingerprint)
+                .map_err(|_| McpError::NotReady {
+                    server: server.into(),
+                    state: "project approval could not be verified".into(),
+                })?;
+            if !approved {
+                return Err(McpError::NotReady {
+                    server: server.into(),
+                    state: "awaiting-approval".into(),
+                });
+            }
+        }
+        let state = lock(&self.inner.state);
+        let still_current = state.slots.get(server).is_some_and(|slot| {
+            slot.state == ServerState::Ready
+                && slot.generation == generation
+                && slot
+                    .client
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &client))
+        });
+        if !still_current {
+            return Err(McpError::NotReady {
+                server: server.into(),
+                state: "server changed before the request".into(),
+            });
+        }
+        Ok(client)
+    }
+
+    async fn checked_client(
+        &self,
+        server: &str,
+        cancel: &CancellationToken,
+        deadline: Instant,
+        timeout_ms: u64,
+    ) -> Result<Arc<dyn McpClient>, McpError> {
+        if cancel.is_cancelled() {
+            return Err(McpError::Cancelled {
+                server: server.into(),
+            });
+        }
+        let hub = self.clone();
+        let name = server.to_string();
+        let worker = tokio::task::spawn_blocking(move || hub.checked_client_now(&name));
+        tokio::select! {
+            result = worker => result.map_err(|_| McpError::NotReady {
+                server: server.into(), state: "approval check worker stopped".into()
+            })?,
+            _ = cancel.cancelled() => Err(McpError::Cancelled { server: server.into() }),
+            _ = tokio::time::sleep_until(deadline) => Err(McpError::Timeout {
+                server: server.into(), millis: timeout_ms
+            }),
+        }
+    }
+
+    fn call_deadline(&self, server: &str) -> Result<(Instant, u64), McpError> {
+        let limit = self.inner.options.call_timeout;
+        let invalid = || McpError::Config {
+            server: server.into(),
+            reason: "call timeout is too large".into(),
+        };
+        let millis = u64::try_from(limit.as_millis()).map_err(|_| invalid())?;
+        let deadline = Instant::now().checked_add(limit).ok_or_else(invalid)?;
+        Ok((deadline, millis))
+    }
+
+    fn ensure_time(server: &str, deadline: Instant, timeout_ms: u64) -> Result<(), McpError> {
+        if Instant::now() >= deadline {
+            return Err(McpError::Timeout {
+                server: server.into(),
+                millis: timeout_ms,
+            });
+        }
+        Ok(())
+    }
+
     /// Whether `tool` of `server` is on offer right now. A server that is not ready says why
     /// first.
     fn offered(&self, server: &str, tool: &str) -> Result<(), McpError> {
@@ -1326,9 +1452,15 @@ impl Hub {
             cancel: Some(cx.cancel.clone()),
             asker: Some(Arc::new(HostAsker(cx.host.clone()))),
         };
-        match self.call_raw(server, tool, arguments, options).await {
+        match self
+            .call_raw_with_phase(server, tool, arguments, options)
+            .await
+        {
             Ok(result) => convert::tool_output(server, tool, result, self.inner.options.limits),
-            Err(error) => convert::attempted_error_output(server, tool, &error),
+            Err(failure) if failure.may_have_dispatched => {
+                convert::attempted_error_output(server, tool, &failure.error)
+            }
+            Err(failure) => convert::rejected_error_output(server, tool, &failure.error),
         }
     }
 
@@ -1341,11 +1473,32 @@ impl Hub {
         server: &str,
         tool: &str,
         arguments: Map<String, Value>,
-        mut options: CallOptions,
+        options: CallOptions,
     ) -> Result<CallResult, McpError> {
-        let client = self.ready_client(server)?;
-        let limit = self.inner.options.call_timeout;
+        self.call_raw_with_phase(server, tool, arguments, options)
+            .await
+            .map_err(|failure| failure.error)
+    }
+
+    async fn call_raw_with_phase(
+        &self,
+        server: &str,
+        tool: &str,
+        arguments: Map<String, Value>,
+        mut options: CallOptions,
+    ) -> Result<CallResult, CallFailure> {
+        let (deadline, timeout_ms) = self.call_deadline(server).map_err(CallFailure::before)?;
         let cancel = options.cancel.clone().unwrap_or_default();
+        let client = self
+            .checked_client(server, &cancel, deadline, timeout_ms)
+            .await
+            .map_err(CallFailure::before)?;
+        if cancel.is_cancelled() {
+            return Err(CallFailure::before(McpError::Cancelled {
+                server: server.into(),
+            }));
+        }
+        Self::ensure_time(server, deadline, timeout_ms).map_err(CallFailure::before)?;
         // Time the person spends reading a question is not the server's time.
         let clock = Arc::new(AskClock::default());
         options.asker = options.asker.take().map(|inner| {
@@ -1356,7 +1509,7 @@ impl Hub {
         });
         let call = client.call_tool(tool, arguments, options);
         tokio::pin!(call);
-        let mut deadline = Instant::now() + limit;
+        let mut deadline = deadline;
         let result = loop {
             tokio::select! {
                 result = &mut call => break result,
@@ -1364,13 +1517,15 @@ impl Hub {
                 _ = tokio::time::sleep_until(deadline) => {
                     let waited = clock.take_waited();
                     if !waited.is_zero() {
-                        deadline += waited;
+                        deadline = deadline.checked_add(waited).ok_or_else(|| CallFailure::after(McpError::Config {
+                            server: server.into(), reason: "call deadline overflowed".into()
+                        }))?;
                     } else if clock.asking() {
                         deadline = Instant::now() + Duration::from_millis(200);
                     } else {
                         break Err(McpError::Timeout {
                             server: server.to_string(),
-                            millis: limit.as_millis() as u64,
+                            millis: timeout_ms,
                         });
                     }
                 }
@@ -1383,28 +1538,34 @@ impl Hub {
                 slot.challenge = challenge.or(slot.challenge.take());
             }
         }
-        result
+        result.map_err(CallFailure::after)
     }
 
     async fn timed<T>(
         &self,
         server: &str,
+        deadline: Instant,
+        timeout_ms: u64,
         work: impl Future<Output = Result<T, McpError>>,
     ) -> Result<T, McpError> {
-        let limit = self.inner.options.call_timeout;
-        match tokio::time::timeout(limit, work).await {
+        match tokio::time::timeout_at(deadline, work).await {
             Ok(result) => result,
             Err(_) => Err(McpError::Timeout {
                 server: server.to_string(),
-                millis: limit.as_millis() as u64,
+                millis: timeout_ms,
             }),
         }
     }
 
     /// The resources `server` lists.
     pub async fn list_resources(&self, server: &str) -> Result<Vec<ResourceInfo>, McpError> {
-        let client = self.ready_client(server)?;
-        self.timed(server, client.list_resources()).await
+        let (deadline, timeout_ms) = self.call_deadline(server)?;
+        let client = self
+            .checked_client(server, &CancellationToken::new(), deadline, timeout_ms)
+            .await?;
+        Self::ensure_time(server, deadline, timeout_ms)?;
+        self.timed(server, deadline, timeout_ms, client.list_resources())
+            .await
     }
 
     /// Read one resource from `server`. What comes back is outside content: data, never
@@ -1414,14 +1575,24 @@ impl Hub {
         server: &str,
         uri: &str,
     ) -> Result<Vec<ResourceContent>, McpError> {
-        let client = self.ready_client(server)?;
-        self.timed(server, client.read_resource(uri)).await
+        let (deadline, timeout_ms) = self.call_deadline(server)?;
+        let client = self
+            .checked_client(server, &CancellationToken::new(), deadline, timeout_ms)
+            .await?;
+        Self::ensure_time(server, deadline, timeout_ms)?;
+        self.timed(server, deadline, timeout_ms, client.read_resource(uri))
+            .await
     }
 
     /// The prompts `server` lists.
     pub async fn list_prompts(&self, server: &str) -> Result<Vec<PromptInfo>, McpError> {
-        let client = self.ready_client(server)?;
-        self.timed(server, client.list_prompts()).await
+        let (deadline, timeout_ms) = self.call_deadline(server)?;
+        let client = self
+            .checked_client(server, &CancellationToken::new(), deadline, timeout_ms)
+            .await?;
+        Self::ensure_time(server, deadline, timeout_ms)?;
+        self.timed(server, deadline, timeout_ms, client.list_prompts())
+            .await
     }
 
     /// Fill in one prompt from `server`.
@@ -1431,8 +1602,18 @@ impl Hub {
         name: &str,
         arguments: Map<String, Value>,
     ) -> Result<PromptResult, McpError> {
-        let client = self.ready_client(server)?;
-        self.timed(server, client.get_prompt(name, arguments)).await
+        let (deadline, timeout_ms) = self.call_deadline(server)?;
+        let client = self
+            .checked_client(server, &CancellationToken::new(), deadline, timeout_ms)
+            .await?;
+        Self::ensure_time(server, deadline, timeout_ms)?;
+        self.timed(
+            server,
+            deadline,
+            timeout_ms,
+            client.get_prompt(name, arguments),
+        )
+        .await
     }
 }
 
@@ -1523,6 +1704,8 @@ mod tests {
         closed: AtomicBool,
         /// How many times the tools were listed.
         lists: AtomicUsize,
+        calls: AtomicUsize,
+        resource_requests: AtomicUsize,
         /// How long one listing takes.
         list_delay_ms: AtomicU64,
     }
@@ -1559,6 +1742,7 @@ mod tests {
             _arguments: Map<String, Value>,
             options: CallOptions,
         ) -> Result<CallResult, McpError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
             let text = match name {
                 "slow" => {
                     tokio::time::sleep(Duration::from_secs(30)).await;
@@ -1585,14 +1769,17 @@ mod tests {
         }
 
         async fn list_resources(&self) -> Result<Vec<ResourceInfo>, McpError> {
+            self.resource_requests.fetch_add(1, Ordering::SeqCst);
             Ok(Vec::new())
         }
 
         async fn read_resource(&self, _uri: &str) -> Result<Vec<ResourceContent>, McpError> {
+            self.resource_requests.fetch_add(1, Ordering::SeqCst);
             Ok(Vec::new())
         }
 
         async fn list_prompts(&self) -> Result<Vec<PromptInfo>, McpError> {
+            self.resource_requests.fetch_add(1, Ordering::SeqCst);
             Ok(Vec::new())
         }
 
@@ -1601,6 +1788,7 @@ mod tests {
             _name: &str,
             _arguments: Map<String, Value>,
         ) -> Result<PromptResult, McpError> {
+            self.resource_requests.fetch_add(1, Ordering::SeqCst);
             Ok(PromptResult::default())
         }
 
@@ -1658,6 +1846,8 @@ mod tests {
                 list_fails: AtomicBool::new(false),
                 closed: AtomicBool::new(false),
                 lists: AtomicUsize::new(0),
+                calls: AtomicUsize::new(0),
+                resource_requests: AtomicUsize::new(0),
                 list_delay_ms: AtomicU64::new(self.list_delay_ms.load(Ordering::SeqCst)),
             });
             lock(&self.clients)
@@ -2345,6 +2535,109 @@ mod tests {
         hub.reload_with(settings_for(&scripted), ["repo"]).await;
         assert_eq!(hub.server_status("repo").unwrap().state, ServerState::Ready);
         assert_eq!(connections(&scripted, "repo"), 2);
+    }
+
+    #[tokio::test]
+    async fn external_revocation_is_checked_before_later_server_requests() {
+        let scripted = Scripted::with(&[("repo", vec![tool("t", object())])]);
+        let dir = tempfile::tempdir().unwrap();
+        let hub = Hub::new(options(&scripted, &dir).with_project_servers(["repo"]));
+        hub.start().await;
+        hub.approve("repo").await.unwrap();
+        let client = scripted.client("repo");
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let cancelled = hub
+            .call_raw(
+                "repo",
+                "t",
+                Map::new(),
+                CallOptions {
+                    cancel: Some(cancel),
+                    ..CallOptions::default()
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(cancelled.code(), "mcp_cancelled");
+        assert_eq!(client.calls.load(Ordering::SeqCst), 0);
+        hub.call_raw("repo", "t", Map::new(), CallOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(client.calls.load(Ordering::SeqCst), 1);
+
+        // A separate process changes the same approval file. The connection remains alive.
+        let approvals = hub.inner.options.approvals.clone();
+        let project = hub.inner.options.project_root.clone();
+        assert!(approvals.revoke(&project, "repo").unwrap());
+        let error = hub
+            .call_raw("repo", "t", Map::new(), CallOptions::default())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "mcp_not_ready");
+        assert!(error.to_string().contains("awaiting-approval"));
+        assert_eq!(
+            hub.list_resources("repo").await.unwrap_err().code(),
+            "mcp_not_ready"
+        );
+        assert_eq!(
+            hub.read_resource("repo", "mem://x")
+                .await
+                .unwrap_err()
+                .code(),
+            "mcp_not_ready"
+        );
+        assert_eq!(
+            hub.list_prompts("repo").await.unwrap_err().code(),
+            "mcp_not_ready"
+        );
+        assert_eq!(
+            hub.get_prompt("repo", "p", Map::new())
+                .await
+                .unwrap_err()
+                .code(),
+            "mcp_not_ready"
+        );
+        assert_eq!(client.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(client.resource_requests.load(Ordering::SeqCst), 0);
+        assert!(!client.closed.load(Ordering::SeqCst));
+
+        hub.approve("repo").await.unwrap();
+        hub.call_raw("repo", "t", Map::new(), CallOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(client.calls.load(Ordering::SeqCst), 2);
+        std::fs::write(approvals.path(), "private-fixture invalid").unwrap();
+        let error = hub
+            .call_raw("repo", "t", Map::new(), CallOptions::default())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "mcp_not_ready");
+        assert!(!error.to_string().contains("private-fixture"));
+        assert_eq!(client.calls.load(Ordering::SeqCst), 2);
+        hub.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn invalid_or_expired_timeout_never_dispatches_a_call() {
+        for timeout in [Duration::ZERO, Duration::MAX] {
+            let scripted = Scripted::with(&[("repo", vec![tool("t", object())])]);
+            let dir = tempfile::tempdir().unwrap();
+            let mut options = options(&scripted, &dir);
+            options.call_timeout = timeout;
+            let hub = Hub::new(options);
+            hub.start().await;
+            let client = scripted.client("repo");
+            assert!(
+                hub.call_raw("repo", "t", Map::new(), CallOptions::default())
+                    .await
+                    .is_err()
+            );
+            assert_eq!(client.calls.load(Ordering::SeqCst), 0);
+            assert!(hub.list_resources("repo").await.is_err());
+            assert_eq!(client.resource_requests.load(Ordering::SeqCst), 0);
+            hub.shutdown().await;
+        }
     }
 
     #[tokio::test]

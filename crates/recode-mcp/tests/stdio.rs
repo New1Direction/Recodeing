@@ -1295,6 +1295,68 @@ async fn a_project_server_does_not_start_until_it_is_approved() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_running_project_server_is_not_called_after_external_revocation() {
+    let sandbox = Sandbox::new();
+    let mut options = sandbox.options(vec![("repo", fake("modern", &[]))], &[]);
+    options.project_servers.insert("repo".into());
+    let approval_file = options.approvals.clone();
+    let project = options.project_root.clone();
+    let hub = Hub::new(options);
+    hub.start().await;
+    hub.approve("repo").await.unwrap();
+    assert_ready(&hub, "repo");
+    let calls = |log: Value| {
+        log["methods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|method| *method == "tools/call")
+            .count()
+    };
+    let initial = calls(fake_log(&hub, "repo").await);
+    let cancelled_cx = cx();
+    cancelled_cx.cancel.cancel();
+    let cancelled = hub
+        .call_tool(
+            "repo",
+            "echo",
+            json!({"text":"must not arrive"}),
+            &cancelled_cx,
+        )
+        .await;
+    assert_eq!(cancelled.data["error"], "mcp_cancelled");
+    assert!(cancelled.data.get("outcome_unknown").is_none());
+    let before = calls(fake_log(&hub, "repo").await);
+    assert_eq!(
+        before,
+        initial + 1,
+        "only the later log call reached the server"
+    );
+
+    // A separate CLI or process removes the approval while this server remains connected.
+    assert!(approval_file.revoke(&project, "repo").unwrap());
+    let blocked = call(&hub, "repo", "echo", json!({"text":"must not arrive"})).await;
+    assert!(blocked.is_error);
+    assert_eq!(blocked.data["error"], "mcp_not_ready");
+    assert!(blocked.data.get("outcome_unknown").is_none());
+    assert!(text(&blocked).contains("awaiting-approval"));
+    assert_eq!(
+        hub.list_resources("repo").await.unwrap_err().code(),
+        "mcp_not_ready"
+    );
+    assert_eq!(hub.server_status("repo").unwrap().state, ServerState::Ready);
+
+    hub.approve("repo").await.unwrap();
+    let after = calls(fake_log(&hub, "repo").await);
+    assert_eq!(
+        after,
+        before + 1,
+        "only the later log call reached the server"
+    );
+    hub.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn approving_before_start_only_records_the_approval() {
     let sandbox = Sandbox::new();
     let marker = sandbox.path().join("started.txt");

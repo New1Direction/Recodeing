@@ -284,7 +284,9 @@ project approval. Approvals are stored in `~/.local/share/recode/mcp-approvals.j
 
 `recode mcp revoke NAME` removes a stored approval for the current project, including one for a
 server no longer configured. It reports whether an approval was removed. It does not stop a server
-already running in another process.
+already running in another process. The library checks project approval before later tool, resource
+and prompt requests, but an already-dispatched request can still finish and background tool-list
+refreshes can continue until the server is stopped.
 
 **MCP limits:** The commands accept at most 256 servers and server names up to 256
 UTF-8 bytes. It stops if settings cannot be read or have warnings, rather than silently omitting

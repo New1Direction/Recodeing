@@ -128,9 +128,10 @@ server returned. Images over `limits.max_image_bytes` are replaced by a note. `d
 `{"server", "tool", "truncated"}`.
 
 A server-reported failure or an error after a call may have been dispatched sets
-`data.outcome_unknown: true`; the server might have changed something before failing. A refusal
-known to happen before dispatch leaves that marker absent. A general `error_output` has no phase
-information and marks the outcome unknown conservatively. Callers must stop and review unknown
+`data.outcome_unknown: true`; the server might have changed something before failing. Input,
+catalog, approval and cancellation refusals known to occur before dispatch leave that marker
+absent. A general `error_output` lacks phase information and marks the outcome unknown
+conservatively. Callers must stop and review unknown
 outcomes rather than silently retry them. Nothing in this crate retries a call automatically.
 The lower-level `call_raw` returns an error instead of a `ToolOutput`; its caller must treat errors
 after possible dispatch as unknown too.
@@ -251,7 +252,11 @@ what environment a process gets and what it redacts.
   not find parts of a value, encoded forms, or values written directly in settings. Tool results
   are never redacted here. The SDK's own debug logging is outside this crate.
 - No limit on how many tools one server lists; mark large catalogs `deferred`.
-- An approval taken back by another process is noticed at the next start or reload, not at once.
+- A project approval is checked before each tool, resource and prompt request, including one
+  removed by another process. Revocation does not stop a running server, and a request already
+  dispatched can still finish. Background tool-list refreshes can still occur until the hub stops.
+  Its connection status can remain `ready` even though those requests are refused.
+  Approval-file reads use a blocking worker and can linger if the filesystem itself hangs.
 - Tool names can change when the set of tools on offer does (a collision appears or goes away,
   for example when another server stops).
 - Process groups and `SIGTERM` are Unix. Not built or tested on Windows.
