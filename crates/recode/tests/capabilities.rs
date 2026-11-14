@@ -30,6 +30,10 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(report["json_output"]["max_line_bytes"], 1024 * 1024);
     assert_eq!(report["json_output"]["max_queued_lines"], 32);
     assert_eq!(report["json_output"]["live_token_deltas"], false);
+    assert_eq!(report["live_json_input"]["flag"], "--live-input");
+    assert_eq!(report["live_json_input"]["cut"], true);
+    assert_eq!(report["live_json_input"]["additional_prompts"], false);
+    assert_eq!(report["live_json_input"]["resume_started_cut_turn"], false);
     assert_eq!(report["delegation"]["parallel_batches"], true);
     assert_eq!(
         report["delegation"]["project_access"],

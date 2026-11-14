@@ -90,6 +90,16 @@ class ConsumerTests(unittest.TestCase):
         self.assertEqual(output.stdout, b"")
         self.assertNotIn(b"PRIVATE_FIXTURE", output.stderr)
 
+    def test_rejected_input_is_not_reported_as_complete_success(self):
+        rejected = {"type": "system", "subtype": "input_error", "session_id": None,
+                    "error": "PRIVATE_FIXTURE"}
+        output = subprocess.run([sys.executable, str(Path(client.__file__))],
+                                input=stream(init(), rejected, result()).getvalue(),
+                                capture_output=True, check=False)
+        self.assertEqual(output.returncode, 1)
+        self.assertEqual(json.loads(output.stdout)["input_errors"], 1)
+        self.assertNotIn(b"PRIVATE_FIXTURE", output.stdout + output.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

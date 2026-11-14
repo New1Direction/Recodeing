@@ -29,7 +29,7 @@ mod live_input;
     version,
     about = "A small terminal coding assistant",
     args_conflicts_with_subcommands = true,
-    group(ArgGroup::new("prompt_source").args(["prompt", "stream_input"]).multiple(false))
+    group(ArgGroup::new("prompt_source").args(["prompt", "stream_input", "live_input"]).multiple(false))
 )]
 struct Args {
     #[command(subcommand)]
@@ -40,6 +40,9 @@ struct Args {
     /// Read up to 16 queued text-only recode-line@v1 user messages from stdin until EOF.
     #[arg(long, conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
     stream_input: bool,
+    /// Start one text prompt without waiting for EOF; accept a live cut command while it runs.
+    #[arg(long, requires = "stream_json", conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
+    live_input: bool,
     /// Emit recode-line@v1 JSON lines for one prompt.
     #[arg(long, requires = "prompt_source", conflicts_with = "swarm")]
     stream_json: bool,
@@ -223,10 +226,19 @@ fn main() -> Result<()> {
 async fn run_cli() -> Result<()> {
     let mut args = Args::parse();
     let mut queued_prompts = None;
+    let mut live_input = None;
     if args.stream_input {
         let prompts = line::read_prompts().await?;
         args.prompt = prompts.first().map(|(text, _)| text.clone());
         queued_prompts = Some(prompts);
+    }
+    if args.live_input {
+        let mut input = live_input::LiveInput::stdin(line::MAX_INPUT_BYTES)
+            .context("could not start live JSON input")?;
+        let prompt = line::read_live_first(&mut input).await?;
+        args.prompt = Some(prompt.0.clone());
+        queued_prompts = Some(vec![prompt]);
+        live_input = Some(input);
     }
     if let Some(command) = args.command.take() {
         return match command {
@@ -1139,6 +1151,7 @@ async fn run_cli() -> Result<()> {
                     saved: line_take,
                     model: line_model.as_deref(),
                     budget: budget.as_deref().context("JSON usage meter unavailable")?,
+                    live_input,
                 },
             )
             .await

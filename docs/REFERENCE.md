@@ -75,6 +75,7 @@ The discovery object's fields are:
 | `format`, `version`, `line_protocol` | Format identifier, binary version and line protocol identifier. |
 | `json_input` | The flag, total-byte and message limits, text-only restriction, delivery rule, EOF requirement and support for controls. Duplicate keys are rejected. |
 | `json_output` | The flag, line and queue limits, saved-take support, live-delta support, and whether a result may be missing after an output failure. Lifetime usage on resume and actual cost are unknown. |
+| `live_json_input` | The single-turn live-input flag, byte limit, EOF behavior, supported cut command and unsupported controls. |
 | `delegation` | The opt-in flag, project access, whether batches run in parallel on the same machine, and whether OS sandboxing, editable helpers or background helpers are implemented. |
 
 A one-shot run can write [`recode-line@v1`](../spec/recode-line-v1.md) JSON lines to stdout,
@@ -95,7 +96,7 @@ assistant's tool calls. Direction controls are JSON-escaped so viewing the outpu
 them to a terminal; their values are unchanged when parsed. Permission settings and optional
 request limits still apply.
 
-**Limits:** This version requires `-x` or `--stream-input`; it does not support local swarms or
+**Limits:** This version requires `-x`, `--stream-input` or `--live-input`; it does not support local swarms or
 emit live token deltas. Responses are buffered and checked before they are written. For a new
 take or unsaved run, final usage includes parent and helper requests; a token field is null if any
 admitted request did not report it or its outcome is unknown. On a resumed take, lifetime usage
@@ -126,6 +127,26 @@ on stderr and may produce no JSON output. Messages then run in order and stop at
 turn. Earlier turns may already have changed files, and are not rolled back. `--context-file`
 applies to the first message only. `--stream-input` cannot be combined with `-x` or a local swarm.
 
+For one turn that can be interrupted without closing stdin, use `--live-input` with JSON output:
+
+```sh
+recode --no-save --live-input --stream-json --model YOUR_ANTHROPIC_MODEL
+```
+
+Send one text-only `user` JSON line as above. The turn starts as soon as that line is complete;
+while it runs, a later `{"type":"cut"}` line requests cancellation. Closing stdin lets the
+active turn finish. The `result` line reports whether the turn succeeded or was cancelled.
+
+**Live-input limits:** This mode accepts one prompt and at most 256 KiB total input. Additional
+user messages and other control commands are rejected with `input_error`; they are not queued.
+The turn can still succeed after a rejected line, so clients must inspect those errors. Exceeding
+the byte limit reports an input error and cancels the turn. A cut can race with completion and
+does not roll back file changes or prove that a provider did no work. Lines remaining after a cut
+or after the turn completes are not processed. A started saved turn that
+was cut cannot be resumed automatically. This mode cannot answer permission questions; with
+`--gate ask`, actions requiring approval are refused. There are no live token deltas. The stdin reader may
+remain blocked in a detached thread until the process exits.
+
 For a small independent consumer, pipe the stream to the included Python 3 example. In Bash,
 enable `pipefail` so the pipeline also reports a producer failure:
 
@@ -138,7 +159,7 @@ recode --no-save --stream-json --model YOUR_ANTHROPIC_MODEL -x "Explain this pro
 It writes a `recode-line-client-summary@v1` object with counts and status, without echoing prompt,
 project or model text. It checks the initial and final lines, session consistency and tool-call
 IDs, and fails if the stream ends early. Its exit code is 0 for success, 1 for an execution
-failure and 2 for invalid input or a configuration failure.
+failure or rejected input, and 2 for invalid input or a configuration failure.
 
 **Consumer limits:** This example handles one session from the current CLI, not nested agents or
 all possible protocol extensions. It accepts lines up to 1 MiB, IDs up to 256 UTF-8 bytes and

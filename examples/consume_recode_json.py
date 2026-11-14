@@ -40,6 +40,7 @@ def consume(stream):
     pending = set()
     assistant_messages = 0
     tool_results = 0
+    input_errors = 0
     count = 0
     while True:
         raw = stream.readline(MAX_LINE_BYTES + 2)
@@ -77,7 +78,9 @@ def consume(stream):
             raise InvalidStream(f"line {count} has an inconsistent session ID")
         if item.get("parent_tool_use_id") is not None:
             raise InvalidStream("nested agent streams are outside this example's scope")
-        if kind in ("assistant", "user"):
+        if kind == "system" and item.get("subtype") == "input_error":
+            input_errors += 1
+        elif kind in ("assistant", "user"):
             message = item.get("message")
             if not isinstance(message, dict) or not isinstance(message.get("content"), list):
                 raise InvalidStream(f"line {count} has no message content")
@@ -126,6 +129,7 @@ def consume(stream):
                 "assistant_messages": assistant_messages,
                 "tool_results": tool_results,
                 "unfinished_tool_calls": len(pending),
+                "input_errors": input_errors,
             }
     if not started or finished is None:
         raise InvalidStream("stream ended before its result")
@@ -139,7 +143,7 @@ def main():
         print("Invalid or incomplete Recode JSON stream.", file=sys.stderr)
         return 2
     print(json.dumps(summary, separators=(",", ":")))
-    if not summary["is_error"]:
+    if not summary["is_error"] and not summary["input_errors"]:
         return 0
     return 2 if summary["subtype"] == "error_configuration" else 1
 
