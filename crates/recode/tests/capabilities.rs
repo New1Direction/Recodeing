@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v1");
+    assert_eq!(report["format"], "recode-cli-capabilities@v2");
     assert_eq!(report["line_protocol"], "recode-line@v1");
     assert_eq!(report["json_input"]["flag"], "--stream-input");
     assert_eq!(report["json_input"]["max_total_bytes"], 256 * 1024);
@@ -32,7 +32,13 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(report["json_output"]["live_token_deltas"], false);
     assert_eq!(report["live_json_input"]["flag"], "--live-input");
     assert_eq!(report["live_json_input"]["cut"], true);
-    assert_eq!(report["live_json_input"]["additional_prompts"], false);
+    assert_eq!(report["live_json_input"]["additional_prompts"], true);
+    assert_eq!(report["live_json_input"]["max_queued_messages"], 16);
+    assert_eq!(report["live_json_input"]["unsend"], true);
+    assert_eq!(report["live_json_input"]["shutdown_when_idle"], true);
+    assert_eq!(report["live_json_input"]["punch_in_while_running"], false);
+    assert_eq!(report["live_json_input"]["bounce"], false);
+    assert_eq!(report["live_json_input"]["answer"], false);
     assert_eq!(report["live_json_input"]["resume_started_cut_turn"], false);
     assert_eq!(report["delegation"]["parallel_batches"], true);
     assert_eq!(

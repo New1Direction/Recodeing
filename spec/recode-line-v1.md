@@ -7,7 +7,11 @@ object per line on stdin: user messages, a cut, answers to questions.
 The four basic output messages (`system`/`init`, `assistant`, `user`, `result`) have the same
 shape as the stream-json format of Claude Code, which Amp also writes. A program that reads that
 format can read this one. Everything that format has no word for is a `system` message with its
-own `subtype`, and is marked **ext** below.
+own `subtype`, and is marked **ext** below. No third-party reader has been tested against it.
+
+**CLI implementation limits:** This document describes the line format and its intended controls.
+The current CLI implements a subset; see [JSON output for scripts](../docs/REFERENCE.md#json-output-for-scripts)
+for its supported modes, queue limits and cancellation behavior.
 
 The Rust types and the encoder live in `crates/recode-line`. Its golden files
 (`crates/recode-line/tests/golden/*.jsonl`) are complete example streams.
@@ -488,7 +492,8 @@ message must hold some text that is not blank, or an image, or a document.
 
 ### `cut`
 
-Stop the turn in progress now. Running tools are cancelled. The take stays usable.
+Request that the turn in progress stop now. Running tools are cancelled. The CLI does not
+automatically resume a saved turn once it has started and been cut; earlier side effects remain.
 
 ```json
 {"type":"cut"}

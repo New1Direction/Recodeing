@@ -1,4 +1,4 @@
-//! Bounded one-shot output for saved or unsaved conversations.
+//! Bounded JSON input and output for saved or unsaved conversations.
 
 use super::InterruptState;
 use super::live_input::{InputLines, LiveEvent, LiveInput};
@@ -11,6 +11,7 @@ use recode_core::{
 };
 use recode_line::{Encoder, EncoderOptions, OutMessage, SessionInfo};
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::path::Path;
 use std::time::Instant;
 use tokio::io::{AsyncWriteExt, BufReader};
@@ -27,7 +28,7 @@ pub(super) fn print_capabilities() -> Result<()> {
     use std::io::Write;
 
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v1",
+        "format": "recode-cli-capabilities@v2",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -56,11 +57,15 @@ pub(super) fn print_capabilities() -> Result<()> {
             "flag": "--live-input",
             "requires": "--stream-json",
             "max_total_bytes": MAX_INPUT_BYTES,
-            "text_prompts": 1,
+            "max_queued_messages": MAX_INPUT_PROMPTS,
             "requires_eof": false,
             "cut": true,
-            "additional_prompts": false,
-            "other_controls": false,
+            "additional_prompts": true,
+            "unsend": true,
+            "shutdown_when_idle": true,
+            "punch_in_while_running": false,
+            "bounce": false,
+            "answer": false,
             "resume_started_cut_turn": false
         },
         "delegation": {
@@ -255,24 +260,109 @@ impl Emitter {
     }
 }
 
-// False means input is closed or cut; the current turn must settle before returning.
+// False means input is closed or cut; any active turn must settle before returning.
 fn handle_live(
     event: Option<LiveEvent>,
     emitter: &mut Emitter,
     cancel: &CancellationToken,
+    pending: &mut VecDeque<(String, Delivery)>,
+    running: bool,
 ) -> bool {
     match event {
         Some(LiveEvent::Line { number, bytes }) => match parse_command(&bytes, number) {
             Ok(None) => true,
-            Ok(Some(AgentCommand::Cut)) => {
+            Ok(Some(AgentCommand::Cut)) if running => {
+                let discarded = pending.len();
+                pending.clear();
+                emitter.event(AgentEvent::Pending { count: 0 });
+                if discarded > 0 {
+                    emitter.event(AgentEvent::Notice {
+                        level: NoticeLevel::Warn,
+                        text: format!("{discarded} queued messages were not run after cut"),
+                    });
+                }
                 cancel.cancel();
                 false
+            }
+            Ok(Some(AgentCommand::Cut)) => {
+                emitter.input_error(recode_line::LineError::BadField {
+                    line: number,
+                    field: "type".into(),
+                    problem: "cannot cut while no turn is running".into(),
+                });
+                true
+            }
+            Ok(Some(AgentCommand::Send {
+                mut blocks,
+                delivery,
+            })) => {
+                let text = if blocks.len() == 1 {
+                    match blocks.pop() {
+                        Some(Block::Text { text }) => Some(text),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                let Some(text) = text else {
+                    emitter.input_error(recode_line::LineError::BadField {
+                        line: number,
+                        field: "message".into(),
+                        problem: "must contain one text block".into(),
+                    });
+                    return true;
+                };
+                let problem = if running && delivery != Delivery::LineUp {
+                    Some("punch_in is not supported during a turn")
+                } else if pending.len() >= MAX_INPUT_PROMPTS {
+                    Some("live queue is full")
+                } else {
+                    None
+                };
+                if let Some(problem) = problem {
+                    emitter.input_error(recode_line::LineError::BadField {
+                        line: number,
+                        field: "message".into(),
+                        problem: problem.into(),
+                    });
+                } else {
+                    pending.push_back((text, delivery));
+                    emitter.event(AgentEvent::Pending {
+                        count: u32::try_from(pending.len()).unwrap_or(u32::MAX),
+                    });
+                }
+                true
+            }
+            Ok(Some(AgentCommand::Unsend { index })) => {
+                if let Ok(index) = usize::try_from(index)
+                    && pending.remove(index).is_some()
+                {
+                    emitter.event(AgentEvent::Pending {
+                        count: u32::try_from(pending.len()).unwrap_or(u32::MAX),
+                    });
+                } else {
+                    emitter.input_error(recode_line::LineError::BadField {
+                        line: number,
+                        field: "index".into(),
+                        problem: "does not identify a queued message".into(),
+                    });
+                }
+                true
+            }
+            Ok(Some(AgentCommand::Shutdown)) if !running => false,
+            Ok(Some(AgentCommand::Shutdown)) => {
+                emitter.input_error(recode_line::LineError::BadField {
+                    line: number,
+                    field: "type".into(),
+                    problem: "shutdown is supported only while idle".into(),
+                });
+                true
             }
             Ok(Some(_)) => {
                 emitter.input_error(recode_line::LineError::BadField {
                     line: number,
                     field: "type".into(),
-                    problem: "is not supported while the live turn runs".into(),
+                    problem: "is not supported by live input".into(),
                 });
                 true
             }
@@ -287,6 +377,8 @@ fn handle_live(
                 field: "input".into(),
                 problem: "exceeds the total byte limit".into(),
             });
+            pending.clear();
+            emitter.event(AgentEvent::Pending { count: 0 });
             cancel.cancel();
             false
         }
@@ -295,6 +387,8 @@ fn handle_live(
                 line: number,
                 message: "could not read live input".into(),
             });
+            pending.clear();
+            emitter.event(AgentEvent::Pending { count: 0 });
             cancel.cancel();
             false
         }
@@ -302,7 +396,7 @@ fn handle_live(
     }
 }
 
-/// Emit one complete-message stream. Provider token deltas and input streaming are not available.
+/// Emit complete-message output for queued or live text sessions. Token deltas are not available.
 pub(super) async fn run(
     agent: &mut Agent,
     prompts: &[(String, Delivery)],
@@ -320,7 +414,7 @@ pub(super) async fn run(
         mut live_input,
     } = options;
     if live_input.is_some() && prompts.len() != 1 {
-        bail!("live input supports one prompt");
+        bail!("live input requires exactly one initial prompt");
     }
     // A resumed take can contain older untracked helper usage, so its lifetime total is unknown.
     let complete_take_usage = saved.as_ref().is_none_or(|take| !take.resumed);
@@ -384,18 +478,45 @@ pub(super) async fn run(
         };
         emitter.send(lines);
     }
+    let live_mode = live_input.is_some();
+    let mut pending: VecDeque<_> = prompts.iter().cloned().collect();
+    let mut idle_announced = false;
     let mut run = RunId::new();
     let mut result = Ok(());
-    for (index, (prompt, delivery)) in prompts.iter().enumerate() {
+    loop {
         if cancel.is_cancelled() {
             break;
+        }
+        let Some((prompt, delivery)) = pending.pop_front() else {
+            if let Some(input) = &mut live_input {
+                if !idle_announced {
+                    emitter.borrow_mut().event(AgentEvent::Idle);
+                    idle_announced = true;
+                }
+                tokio::select! {
+                    event = input.next() => {
+                        if !handle_live(event, &mut emitter.borrow_mut(), &cancel, &mut pending, false) {
+                            live_input = None;
+                        }
+                    }
+                    _ = cancel.cancelled() => {}
+                }
+                continue;
+            }
+            break;
+        };
+        idle_announced = false;
+        if live_mode {
+            emitter.borrow_mut().event(AgentEvent::Pending {
+                count: u32::try_from(pending.len()).unwrap_or(u32::MAX),
+            });
         }
         run = RunId::new();
         emitter
             .borrow_mut()
             .event(AgentEvent::TurnStarted { run: run.clone() });
         let turn = agent.turn_asking_observed_with_cancel(
-            prompt,
+            &prompt,
             |update| {
                 if let Update::Notice(text) = update {
                     emitter.borrow_mut().event(AgentEvent::Notice {
@@ -409,7 +530,7 @@ pub(super) async fn run(
                     TurnObservation::UserMessage(message) => AgentEvent::UserMessage {
                         message: message.id.clone(),
                         text: message.text(),
-                        delivery: *delivery,
+                        delivery,
                     },
                     TurnObservation::RequestStarted { step } => AgentEvent::StepStarted {
                         run: run.clone(),
@@ -483,7 +604,7 @@ pub(super) async fn run(
                 tokio::select! {
                     result = &mut turn => break result,
                     event = input.next() => {
-                        if !handle_live(event, &mut emitter.borrow_mut(), &cancel) {
+                        if !handle_live(event, &mut emitter.borrow_mut(), &cancel, &mut pending, true) {
                             live_input = None;
                         }
                     }
@@ -492,7 +613,18 @@ pub(super) async fn run(
                 break turn.await;
             }
         };
-        if result.is_err() || cancel.is_cancelled() || index + 1 == prompts.len() {
+        if result.is_err() || cancel.is_cancelled() {
+            if live_mode && !pending.is_empty() {
+                let discarded = pending.len();
+                pending.clear();
+                emitter.borrow_mut().event(AgentEvent::Pending { count: 0 });
+                emitter.borrow_mut().event(AgentEvent::Notice {
+                    level: NoticeLevel::Warn,
+                    text: format!(
+                        "{discarded} queued messages were not run after the turn stopped"
+                    ),
+                });
+            }
             break;
         }
         emitter.borrow_mut().event(AgentEvent::TurnFinished {
@@ -528,10 +660,7 @@ pub(super) async fn run(
             }
         }
         match (&result, &usage, interrupted) {
-            (Ok(()), Ok(_), false) => emitter.event(AgentEvent::TurnFinished {
-                run: run.clone(),
-                stop: StopReason::EndTurn,
-            }),
+            (Ok(()), Ok(_), false) => {}
             (Ok(()), Err(error), false) => emitter.event(AgentEvent::Failed {
                 run: Some(run),
                 code: error.code().into(),
@@ -646,10 +775,13 @@ mod tests {
         };
         let init = emitter.encoder.start_without_take();
         emitter.send(init);
+        let mut pending = VecDeque::new();
         assert!(!handle_live(
             Some(LiveEvent::ReadError { number: 2 }),
             &mut emitter,
-            &cancel
+            &cancel,
+            &mut pending,
+            true,
         ));
         assert!(cancel.is_cancelled());
         let _init = receiver.try_recv().unwrap();

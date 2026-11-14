@@ -60,9 +60,10 @@ shortens long fields; it may still reveal other private information in project p
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v1` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v2` JSON object describing the built-in
 JSON input and output limits and read-only delegation support. It does not contact a provider or
-open a project. Clients should ignore fields they do not recognize.
+open a project. Older builds can report version `v1`; clients should inspect the format and ignore
+fields they do not recognize.
 
 **Discovery limits:** This reports what the binary implements, not whether a model account,
 permission, sandbox or provider is available. Use `recode --doctor` for local setup checks; it
@@ -75,7 +76,7 @@ The discovery object's fields are:
 | `format`, `version`, `line_protocol` | Format identifier, binary version and line protocol identifier. |
 | `json_input` | The flag, total-byte and message limits, text-only restriction, delivery rule, EOF requirement and support for controls. Duplicate keys are rejected. |
 | `json_output` | The flag, line and queue limits, saved-take support, live-delta support, and whether a result may be missing after an output failure. Lifetime usage on resume and actual cost are unknown. |
-| `live_json_input` | The single-turn live-input flag, byte limit, EOF behavior, supported cut command and unsupported controls. |
+| `live_json_input` | The live-input flag, byte and queue limits, EOF behavior and supported controls. |
 | `delegation` | The opt-in flag, project access, whether batches run in parallel on the same machine, and whether OS sandboxing, editable helpers or background helpers are implemented. |
 
 A one-shot run can write [`recode-line@v1`](../spec/recode-line-v1.md) JSON lines to stdout,
@@ -127,25 +128,33 @@ on stderr and may produce no JSON output. Messages then run in order and stop at
 turn. Earlier turns may already have changed files, and are not rolled back. `--context-file`
 applies to the first message only. `--stream-input` cannot be combined with `-x` or a local swarm.
 
-For one turn that can be interrupted without closing stdin, use `--live-input` with JSON output:
+For a live session that can receive messages without closing stdin, use `--live-input` with JSON output:
 
 ```sh
 recode --no-save --live-input --stream-json --model YOUR_ANTHROPIC_MODEL
 ```
 
-Send one text-only `user` JSON line as above. The turn starts as soon as that line is complete;
-while it runs, a later `{"type":"cut"}` line requests cancellation. Closing stdin lets the
-active turn finish. The `result` line reports whether the turn succeeded or was cancelled.
+Send a text-only `user` JSON line as above. Its turn starts as soon as the line is complete. While
+it runs, further text messages with `line_up` delivery (the default) join a queue of up to 16
+messages. `system`/`pending` lines report its size. Send `{"type":"unsend","index":0}` to
+remove the first queued message; the index is zero-based when the command is processed.
 
-**Live-input limits:** This mode accepts one prompt and at most 256 KiB total input. Additional
-user messages and other control commands are rejected with `input_error`; they are not queued.
-The turn can still succeed after a rejected line, so clients must inspect those errors. Exceeding
-the byte limit reports an input error and cancels the turn. A cut can race with completion and
-does not roll back file changes or prove that a provider did no work. Lines remaining after a cut
-or after the turn completes are not processed. A started saved turn that
-was cut cannot be resumed automatically. This mode cannot answer permission questions; with
-`--gate ask`, actions requiring approval are refused. There are no live token deltas. The stdin reader may
-remain blocked in a detached thread until the process exits.
+When a turn finishes, the next queued message runs. A `system`/`idle` line means the queue is
+empty and the session is waiting for more input. Send `{"type":"shutdown"}` while idle to finish;
+closing stdin instead lets the active turn and queued messages finish before the final `result`.
+While a turn is active, `{"type":"cut"}` requests cancellation and discards queued messages.
+
+**Live-input limits:** The entire session accepts at most 256 KiB of input, including controls
+and line endings. `punch_in` during an active turn, `shutdown` during an active turn, `bounce`,
+`answer`, images and multiple text blocks are rejected with `input_error`; commands are evaluated
+when processed. A turn can still succeed after a rejected line, so clients must inspect those
+errors. Unlike the batch mode, live input is validated as it arrives; earlier turns may already
+have changed files when a later line is rejected. Exceeding the byte limit or an input read error
+reports an error and cancels the session. A cut can race with completion and does not roll back
+file changes or prove that a provider did no work. A started saved turn that was cut cannot be
+resumed automatically. With `--gate ask`, actions requiring approval are refused because live input
+cannot answer permission questions. There are no live token deltas. The stdin reader may remain
+blocked in a detached thread until the process exits.
 
 For a small independent consumer, pipe the stream to the included Python 3 example. In Bash,
 enable `pipefail` so the pipeline also reports a producer failure:

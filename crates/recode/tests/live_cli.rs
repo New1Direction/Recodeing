@@ -71,6 +71,40 @@ fn wait_for_user(receiver: &Receiver<String>) {
     }
 }
 
+fn until(child: &mut Child, receiver: &Receiver<String>, subtype: &str) -> Vec<Value> {
+    until_matching(child, receiver, |value| value["subtype"] == subtype)
+}
+
+fn until_pending(child: &mut Child, receiver: &Receiver<String>, count: u32) -> Vec<Value> {
+    until_matching(child, receiver, |value| {
+        value["subtype"] == "pending" && value["count"] == count
+    })
+}
+
+fn until_matching(
+    child: &mut Child,
+    receiver: &Receiver<String>,
+    matches: impl Fn(&Value) -> bool,
+) -> Vec<Value> {
+    let mut values = Vec::new();
+    loop {
+        let line = match receiver.recv_timeout(Duration::from_secs(5)) {
+            Ok(line) => line,
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("live stream did not reach the expected event");
+            }
+        };
+        let value: Value = serde_json::from_str(&line).unwrap();
+        let found = matches(&value);
+        values.push(value);
+        if found {
+            return values;
+        }
+    }
+}
+
 fn finish(
     mut child: Child,
     receiver: Receiver<String>,
@@ -96,7 +130,7 @@ fn finish(
 }
 
 #[test]
-fn live_turn_finishes_without_waiting_for_input_eof() {
+fn live_turn_reports_idle_and_shuts_down_without_input_eof() {
     let temp = tempfile::tempdir().unwrap();
     let script = temp.path().join("script.json");
     fs::write(
@@ -111,6 +145,9 @@ fn live_turn_finishes_without_waiting_for_input_eof() {
         "{\"type\":\"user\",\"message\":{\"content\":\"Inspect\"}}\n",
     );
     first(&receiver);
+    let _values = until(&mut child, &receiver, "idle");
+    assert!(child.try_wait().unwrap().is_none());
+    send(&mut child, "{\"type\":\"shutdown\"}\n");
     let (status, values) = finish(child, receiver, reader);
     assert!(status.success());
     assert_eq!(values.last().unwrap()["result"], "Finished.");
@@ -242,9 +279,12 @@ fn unsupported_live_messages_are_reported_without_echoing_them() {
     first(&receiver);
     send(
         &mut child,
-        "{\"type\":\"user\",\"message\":{\"content\":\"PRIVATE_FIXTURE\"}}\n{\"type\":\"PRIVATE_FIXTURE\"}\n{\"type\":\"cut\",\"type\":\"user\",\"message\":{\"content\":\"ignored\"}}\n",
+        "{\"type\":\"user\",\"delivery\":\"punch_in\",\"message\":{\"content\":\"PRIVATE_FIXTURE\"}}\n{\"type\":\"PRIVATE_FIXTURE\"}\n{\"type\":\"cut\",\"type\":\"user\",\"message\":{\"content\":\"ignored\"}}\n",
     );
-    let (status, values) = finish(child, receiver, reader);
+    let mut values = until(&mut child, &receiver, "idle");
+    send(&mut child, "{\"type\":\"shutdown\"}\n");
+    let (status, rest) = finish(child, receiver, reader);
+    values.extend(rest);
     assert!(status.success());
     let codes: Vec<_> = values
         .iter()
@@ -257,6 +297,303 @@ fn unsupported_live_messages_are_reported_without_echoing_them() {
         !serde_json::to_string(&values)
             .unwrap()
             .contains("PRIVATE_FIXTURE")
+    );
+}
+
+#[test]
+fn live_line_up_messages_are_run_in_order_before_idle_shutdown() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"text":"First reply.","delay_ms":800}, {"text":"Second reply."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"First\"}}\n",
+    );
+    first(&receiver);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Second\"}}\n",
+    );
+    let mut values = until_pending(&mut child, &receiver, 1);
+    values.extend(until(&mut child, &receiver, "idle"));
+    send(&mut child, "{\"type\":\"shutdown\"}\n");
+    let (status, rest) = finish(child, receiver, reader);
+    values.extend(rest);
+    assert!(status.success());
+    let texts: Vec<_> = values
+        .iter()
+        .filter_map(|v| match v["type"].as_str() {
+            Some("user" | "assistant") => v["message"]["content"][0]["text"].as_str(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, ["First", "First reply.", "Second", "Second reply."]);
+    assert!(
+        values
+            .iter()
+            .any(|v| v["subtype"] == "pending" && v["count"] == 1)
+    );
+    assert_eq!(values.last().unwrap()["num_turns"], 2);
+}
+
+#[test]
+fn live_unsend_removes_a_queued_message() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"text":"First reply.","delay_ms":800}, {"text":"Must not run."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"First\"}}\n",
+    );
+    first(&receiver);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Queued\"}}\n",
+    );
+    let mut values = until_pending(&mut child, &receiver, 1);
+    send(&mut child, "{\"type\":\"unsend\",\"index\":0}\n");
+    values.extend(until_pending(&mut child, &receiver, 0));
+    values.extend(until(&mut child, &receiver, "idle"));
+    send(&mut child, "{\"type\":\"shutdown\"}\n");
+    let (status, rest) = finish(child, receiver, reader);
+    values.extend(rest);
+    assert!(status.success());
+    assert!(
+        values
+            .iter()
+            .any(|v| v["subtype"] == "pending" && v["count"] == 1)
+    );
+    assert!(!serde_json::to_string(&values).unwrap().contains("Queued"));
+    assert_eq!(values.last().unwrap()["num_turns"], 1);
+}
+
+#[test]
+fn live_eof_drains_queued_messages() {
+    use recode_store::Store;
+
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"text":"First reply.","delay_ms":800}, {"text":"Second reply."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) = start_mode(temp.path(), &script, true);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"First\"}}\n",
+    );
+    let init = first(&receiver);
+    let id = init["session_id"].as_str().unwrap().to_owned();
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Second\"}}\n",
+    );
+    until_pending(&mut child, &receiver, 1);
+    drop(child.stdin.take());
+    let (status, values) = finish(child, receiver, reader);
+    assert!(status.success());
+    assert_eq!(values.last().unwrap()["result"], "Second reply.");
+    assert_eq!(values.last().unwrap()["num_turns"], 2);
+    let store = Store::open(temp.path().join("recode-home/data/recode.db")).unwrap();
+    let take = store.resolve_take(&id).unwrap();
+    assert_eq!(store.runs(&take.id).unwrap().len(), 2);
+    let messages = store.messages(&take.id).unwrap();
+    let prompts: Vec<_> = messages
+        .iter()
+        .filter(|entry| {
+            entry.message.meta.kind == recode_core::MessageKind::Normal
+                && entry.message.role == recode_core::Role::User
+        })
+        .map(|entry| entry.message.text())
+        .collect();
+    assert_eq!(prompts, ["First", "Second"]);
+}
+
+#[test]
+fn live_cut_discards_queued_messages_and_reports_cancellation() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"text":"Too late.","delay_ms":10000}, {"text":"Must not run."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"First\"}}\n",
+    );
+    first(&receiver);
+    wait_for_user(&receiver);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Queued\"}}\n",
+    );
+    until_pending(&mut child, &receiver, 1);
+    send(&mut child, "{\"type\":\"cut\"}\n");
+    let (status, values) = finish(child, receiver, reader);
+    assert!(!status.success());
+    assert_eq!(values.last().unwrap()["subtype"], "error_cancelled");
+    assert!(values.iter().any(|v| {
+        v["subtype"] == "notice"
+            && v["text"]
+                .as_str()
+                .unwrap()
+                .contains("queued messages were not run")
+    }));
+    assert!(!serde_json::to_string(&values).unwrap().contains("Queued"));
+    assert_eq!(values.last().unwrap()["num_turns"], 1);
+}
+
+#[test]
+fn live_queue_rejects_the_seventeenth_pending_message() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[{"text":"Too late.","delay_ms":10000}]})
+            .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"First\"}}\n",
+    );
+    first(&receiver);
+    wait_for_user(&receiver);
+    for _ in 0..16 {
+        send(
+            &mut child,
+            "{\"type\":\"user\",\"message\":{\"content\":\"Queued\"}}\n",
+        );
+    }
+    until_pending(&mut child, &receiver, 16);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Rejected\"}}\n",
+    );
+    let mut values = until(&mut child, &receiver, "input_error");
+    send(&mut child, "{\"type\":\"cut\"}\n");
+    let (status, rest) = finish(child, receiver, reader);
+    values.extend(rest);
+    assert!(!status.success());
+    assert_eq!(values[0]["error_code"], "bad_field");
+    assert!(values.iter().any(|value| {
+        value["subtype"] == "notice"
+            && value["text"]
+                .as_str()
+                .unwrap()
+                .contains("16 queued messages")
+    }));
+    assert_eq!(values.last().unwrap()["subtype"], "error_cancelled");
+    assert_eq!(values.last().unwrap()["num_turns"], 1);
+    assert!(!serde_json::to_string(&values).unwrap().contains("Rejected"));
+}
+
+#[test]
+fn live_shutdown_and_invalid_unsend_are_rejected_during_a_turn() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[{"text":"Finished.","delay_ms":1500}]})
+            .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"First\"}}\n",
+    );
+    first(&receiver);
+    wait_for_user(&receiver);
+    send(
+        &mut child,
+        "{\"type\":\"shutdown\"}\n{\"type\":\"unsend\",\"index\":0}\n",
+    );
+    let mut values = until(&mut child, &receiver, "input_error");
+    values.extend(until(&mut child, &receiver, "input_error"));
+    values.extend(until(&mut child, &receiver, "idle"));
+    send(&mut child, "{\"type\":\"shutdown\"}\n");
+    let (status, rest) = finish(child, receiver, reader);
+    values.extend(rest);
+    assert!(status.success());
+    assert_eq!(
+        values
+            .iter()
+            .filter(|value| value["subtype"] == "input_error")
+            .count(),
+        2
+    );
+    assert_eq!(values.last().unwrap()["result"], "Finished.");
+    assert_eq!(values.last().unwrap()["num_turns"], 1);
+}
+
+#[test]
+fn a_failed_live_turn_discards_queued_messages_without_retrying() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"error":{"code":"outcome_unknown"},"delay_ms":800},
+            {"text":"Must not run."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"First\"}}\n",
+    );
+    first(&receiver);
+    wait_for_user(&receiver);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Queued\"}}\n",
+    );
+    until_pending(&mut child, &receiver, 1);
+    let (status, values) = finish(child, receiver, reader);
+    assert!(!status.success());
+    assert!(values.iter().any(|value| {
+        value["subtype"] == "notice"
+            && value["text"]
+                .as_str()
+                .unwrap()
+                .contains("queued messages were not run")
+    }));
+    assert_eq!(values.last().unwrap()["subtype"], "error_during_execution");
+    assert_eq!(values.last().unwrap()["num_turns"], 1);
+    assert!(!serde_json::to_string(&values).unwrap().contains("Queued"));
+    assert!(
+        !serde_json::to_string(&values)
+            .unwrap()
+            .contains("Must not run.")
     );
 }
 
