@@ -445,6 +445,19 @@ impl Encoder {
         self.exit_code
     }
 
+    /// Start a stream without a saved take, so later events can be written immediately.
+    ///
+    /// The init line has a null session id. Events already held while waiting are replayed after
+    /// it, in order. Calling this after the stream has started or finished does nothing. If a
+    /// take is subsequently opened, its own init is emitted as usual.
+    pub fn start_without_take(&mut self) -> Vec<OutMessage> {
+        let mut out = Vec::new();
+        if self.phase == Phase::Waiting {
+            self.open_without_take(&mut out);
+        }
+        out
+    }
+
     /// Convert one event. Returns the lines to write, in order; often none.
     ///
     /// Events that arrive before [`AgentEvent::TakeOpened`] are held, so that `init` can be the
