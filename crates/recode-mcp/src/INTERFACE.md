@@ -141,9 +141,16 @@ declined without asking.
 
 Servers named in `HubOptions::project_servers` do not start until approved, and nothing is sent
 to them before that: no connect, no call, no resource or prompt request, no login. The approval
-is the fingerprint `recode_mcp::fingerprint(name, &McpServer)`: SHA-256 over the name, `command`,
-`args`, `url` and the **names** of `env` and `headers`. Change any of those and approval is needed
-again. Approvals are stored per project root in `Dirs::mcp_approvals_file()`
+is `recode_mcp::fingerprint(name, &McpServer)`: SHA-256 over the complete configured definition
+and name, including the expressions in `env` and `headers` and the tool filter. A change needs
+approval again. Expanded environment values are never hashed. The function returns an error
+instead of hashing credential-like content; sensitive env and header fields must name an environment
+variable as `${NAME}` (an authorization header may use `Bearer ${NAME}`). Version 2 fingerprints
+do not match version 1 approvals, so existing project servers need approval again. The public
+`fingerprint` function now returns `Result<String, McpError>`; the status fingerprint is
+`Option<String>` and is `None` when a definition cannot be fingerprinted. Callers using the old
+infallible API must handle these results. Approvals are stored per project root in
+`Dirs::mcp_approvals_file()`
 (`recode-mcp-approvals@v1`). An approvals file that cannot be read approves nothing.
 
 For a command-line front end:
@@ -225,9 +232,9 @@ what environment a process gets and what it redacts.
 - A malformed entry in `tools/list` costs that one tool and one extra request for its page. An
   entry with no name is logged and dropped without a warning in the status. A malformed entry in
   a resource or prompt listing still fails that listing.
-- The fingerprint covers the names of `env` and `headers`, not their values. A project that
-  changes a value under an approved name (`NODE_OPTIONS`, or which variable a header reads) is
-  not asked again.
+- A fingerprint covers settings as written, not the contents of the program, files it reads,
+  inherited variables or the current values behind environment references. An approval does not
+  guarantee the behavior or safety of a server. Credential detection cannot find every secret.
 - Redaction finds exact values of 8 bytes or more that were read from the environment. It does
   not find parts of a value, encoded forms, or values written directly in settings. Tool results
   are never redacted here. The SDK's own debug logging is outside this crate.

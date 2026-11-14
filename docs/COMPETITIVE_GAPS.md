@@ -28,6 +28,11 @@ Queued JSON input uses a byte-bounded asynchronous line reader that keeps partia
 cancelled reads and waits for EOF. A separate live mode supports queued messages and `cut`; its stdin
 reader can remain blocked in a detached thread until the process exits.
 
+The MCP library binds project-server approval to the full configured definition, including
+environment references and tool filters. Changing one requires approval again. It does not bind
+the contents of a server program, files it reads or inherited environment values, and the main
+agent does not yet connect MCP servers.
+
 The public Reason Agent repository documents the product and results; it is not the product's
 source code. A product's own description is evidence of its stated features, not independent proof
 of its quality or security.

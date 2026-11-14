@@ -83,6 +83,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
 | `recode-cli-capabilities@v2` | `crates/recode/src/line.rs` | Built-in JSON and delegation capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-mcp-fingerprint@v2` | `crates/recode-mcp/src/config.rs` | Project MCP approval identity; version 1 approvals require renewed approval |
 | `recode-pedal@v1` | `spec/recode-pedal-v1.md` | Pedals: JSON-RPC over a child process's stdin and stdout |
 | `recode-rack@v1` | `spec/recode-rack-v1.md` | Rack tools: an executable that describes itself and runs |
 | `recode-eval@v1`, `recode-project-eval@v1`, `recode-code-eval@v2` | `crates/recode-agent/src/eval.rs` | Results from the default, multi-file, and VM-backed C comparison suites; C v2 expands the tested inputs |

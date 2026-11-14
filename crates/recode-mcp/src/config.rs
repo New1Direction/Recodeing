@@ -6,12 +6,9 @@
 //!   written, so a secret cannot be put into a URL or onto a command line through `${NAME}`.
 //! - A definition is checked for shape, not for whether its command exists or its URL answers.
 //!   That is found out when the server is started.
-//! - The fingerprint covers what decides which program runs or which host is called. It does not
-//!   cover the files the command reads, the short list of variables every local server inherits
-//!   ([`inherits`]), or the **values** of `env` and `headers`, only their names. So a project
-//!   that changes `"NODE_OPTIONS": "..."` to another value, or points a header at another
-//!   variable, is not asked about again. That is the fingerprint as it was specified; covering
-//!   the values as written in settings (never the expanded ones) would close the gap.
+//! - The fingerprint covers the whole server definition as written, including environment and
+//!   header references, but not the values read from the process environment, inherited variables,
+//!   files read by the server, or changes to the program on disk.
 //! - The inherited list is fixed here. A server that needs more of the person's environment
 //!   (`SSH_AUTH_SOCK`, `NVM_DIR`, a cloud profile) gets it by naming it in `env`, as
 //!   `"NAME": "${NAME}"`, or through `RmcpConnector::env_allow`.
@@ -165,8 +162,8 @@ const INHERITED: [&str; 19] = [
 /// A local server's environment is built, never inherited whole. It gets the short list a
 /// program needs to run at all (the same one `execute_command` uses: `PATH`, `HOME`, `USER`,
 /// `LOGNAME`, `SHELL`, `LANG`, `LC_*`, `TZ`, the temp directory, `XDG_*`, proxy variables) and,
-/// on top of that, exactly what its `env` setting names. So a credential reaches a server only
-/// when the settings say so by name, which is also what the approval fingerprint covers.
+/// on top of that, exactly what its `env` setting names. An inherited variable, such as a proxy
+/// URL, can contain sensitive data; inherited values are not covered by the fingerprint.
 pub fn inherits(name: &str) -> bool {
     INHERITED.contains(&name) || name.starts_with("LC_") || name.starts_with("XDG_")
 }
@@ -295,30 +292,80 @@ pub fn include_filter(name: &str, def: &McpServer) -> Result<Option<GlobSet>, Mc
 
 /// The approval fingerprint of one server definition.
 ///
-/// SHA-256, in lowercase hex, over the server's name, `command`, `args`, `url`, and the **names**
-/// of its `env` and `headers` entries. Values are left out on purpose: they are references to
-/// secrets and may change without the server becoming a different program. Anything else in the
-/// definition (`include_tools`, `disabled`, `deferred`) only narrows what an approved server may
-/// do, so it is left out too.
-pub fn fingerprint(name: &str, def: &McpServer) -> String {
-    let mut header_names: Vec<String> =
-        def.headers.keys().map(|k| k.to_ascii_lowercase()).collect();
-    header_names.sort();
-    header_names.dedup();
-    let canonical = json!({
-        "contract": "recode-mcp-fingerprint@v1",
-        "name": name,
-        "command": def.command,
-        "args": def.args,
-        "url": def.url,
-        "env": def.env.keys().collect::<Vec<_>>(),
-        "headers": header_names,
+/// SHA-256, in lowercase hex, over the complete configured definition and server name. Values are
+/// the expressions in settings, never the expanded environment values. Literal credentials and
+/// credential-like strings are refused before hashing. Sensitive env or header entries must use
+/// a single `${NAME}` reference, optionally prefixed by `Bearer ` for authorization headers.
+/// Version 2 intentionally does not match approvals recorded against version 1.
+pub fn fingerprint(name: &str, def: &McpServer) -> Result<String, McpError> {
+    // Listing every field makes new settings a compile error until the approval identity covers it.
+    let McpServer {
+        command,
+        args,
+        env,
+        url,
+        headers,
+        include_tools,
+        disabled,
+        deferred,
+    } = def;
+    let unsafe_values = env.iter().chain(headers).any(|(key, value)| {
+        recode_tape::redact::is_sensitive_key(key) && !named_secret_reference(key, value)
     });
-    // `json!` keeps insertion order (serde_json's `preserve_order`), and `BTreeMap` keys are
+    // Pairs are arrays rather than object members: a safe `${NAME}` under `TOKEN` is a name,
+    // not a credential value to redact. Header names are case-insensitive.
+    let env: Vec<_> = env.iter().map(|(key, value)| [key, value]).collect();
+    let headers: Vec<_> = headers
+        .iter()
+        .map(|(key, value)| (key.to_ascii_lowercase(), value))
+        .collect();
+    let canonical = json!([
+        "recode-mcp-fingerprint@v2",
+        name,
+        command,
+        args,
+        url,
+        env,
+        headers,
+        include_tools,
+        disabled,
+        deferred,
+    ]);
+    if unsafe_values || !recode_tape::redact::scan(&canonical).is_empty() {
+        return Err(McpError::Config {
+            server: recode_tape::redact::redact_string(name).0,
+            reason: "credential-like settings cannot be fingerprinted; use environment references"
+                .into(),
+        });
+    }
+    // Arrays have stable order regardless of serde_json's map-order feature. BTreeMap keys are
     // sorted, so the same definition always serializes to the same bytes.
     let mut hasher = Sha256::new();
     hasher.update(canonical.to_string().as_bytes());
-    hex::encode(hasher.finalize())
+    Ok(hex::encode(hasher.finalize()))
+}
+
+fn named_secret_reference(key: &str, value: &str) -> bool {
+    let value = if key.eq_ignore_ascii_case("authorization") {
+        value
+            .strip_prefix("Bearer ")
+            .or_else(|| value.strip_prefix("bearer "))
+            .or_else(|| value.strip_prefix("BEARER "))
+            .unwrap_or(value)
+    } else {
+        value
+    };
+    let Some(name) = value
+        .strip_prefix("${")
+        .and_then(|value| value.strip_suffix('}'))
+    else {
+        return false;
+    };
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 #[cfg(test)]
@@ -511,40 +558,61 @@ mod tests {
     }
 
     #[test]
-    fn fingerprint_covers_identity_and_names_but_not_values() {
+    fn fingerprint_covers_the_complete_configured_definition() {
         let mut def = stdio("npx");
         def.args = vec!["-y".into(), "pkg".into()];
         def.env.insert("TOKEN".into(), "${A}".into());
-        let base = fingerprint("srv", &def);
+        let base = fingerprint("srv", &def).unwrap();
         assert_eq!(base.len(), 64);
-        assert_eq!(base, fingerprint("srv", &def.clone()), "stable");
+        assert_eq!(
+            base,
+            "527a5fd1147be5af5a142bc7e627675c2fe2a2203a96d93752f0213dfe79e610"
+        );
+        assert_eq!(base, fingerprint("srv", &def.clone()).unwrap(), "stable");
 
-        // Values of env do not matter.
+        // Changing which secret is read requires fresh approval, without reading the secret.
         let mut value_changed = def.clone();
-        value_changed.env.insert("TOKEN".into(), "${B:-x}".into());
-        assert_eq!(base, fingerprint("srv", &value_changed));
+        value_changed.env.insert("TOKEN".into(), "${B}".into());
+        assert_ne!(base, fingerprint("srv", &value_changed).unwrap());
 
-        // Narrowing settings do not matter.
+        // Filter or delivery settings can change what the server exposes.
         let mut narrowed = def.clone();
         narrowed.include_tools = vec!["read_*".into()];
-        narrowed.deferred = true;
-        assert_eq!(base, fingerprint("srv", &narrowed));
+        assert_ne!(base, fingerprint("srv", &narrowed).unwrap());
+        let mut deferred = def.clone();
+        deferred.deferred = true;
+        assert_ne!(base, fingerprint("srv", &deferred).unwrap());
+        let mut disabled = def.clone();
+        disabled.disabled = true;
+        assert_ne!(base, fingerprint("srv", &disabled).unwrap());
+
+        let legacy = json!({
+            "contract": "recode-mcp-fingerprint@v1",
+            "name": "srv",
+            "command": def.command,
+            "args": def.args,
+            "url": def.url,
+            "env": def.env.keys().collect::<Vec<_>>(),
+            "headers": Vec::<String>::new(),
+        });
+        let legacy = hex::encode(Sha256::digest(legacy.to_string().as_bytes()));
+        assert_ne!(base, legacy, "v1 approvals must not match the new contract");
 
         // Everything that decides what runs does.
-        assert_ne!(base, fingerprint("other", &def));
+        assert_ne!(base, fingerprint("other", &def).unwrap());
         let mut command = def.clone();
         command.command = Some("node".into());
-        assert_ne!(base, fingerprint("srv", &command));
+        assert_ne!(base, fingerprint("srv", &command).unwrap());
         let mut args = def.clone();
         args.args.push("--danger".into());
-        assert_ne!(base, fingerprint("srv", &args));
+        assert_ne!(base, fingerprint("srv", &args).unwrap());
         let mut env_name = def.clone();
         env_name.env.insert("EXTRA".into(), "1".into());
-        assert_ne!(base, fingerprint("srv", &env_name));
+        assert_ne!(base, fingerprint("srv", &env_name).unwrap());
         let mut url = def.clone();
         url.command = None;
         url.url = Some("https://example.test".into());
-        assert_ne!(base, fingerprint("srv", &url));
+        assert_ne!(base, fingerprint("srv", &url).unwrap());
 
         let mut header_a = McpServer {
             url: Some("https://example.test".into()),
@@ -552,14 +620,41 @@ mod tests {
         };
         header_a.headers.insert("X-Key".into(), "1".into());
         let mut header_b = header_a.clone();
-        header_b.headers = BTreeMap::from([("x-key".to_string(), "2".to_string())]);
+        header_b.headers = BTreeMap::from([("x-key".to_string(), "1".to_string())]);
         assert_eq!(
             fingerprint("srv", &header_a),
             fingerprint("srv", &header_b),
-            "header names are case-insensitive and values are ignored"
+            "header names are case-insensitive"
         );
+        header_b.headers.insert("x-key".into(), "2".into());
+        assert_ne!(fingerprint("srv", &header_a), fingerprint("srv", &header_b));
         header_b.headers.insert("X-Other".into(), "3".into());
         assert_ne!(fingerprint("srv", &header_a), fingerprint("srv", &header_b));
+    }
+
+    #[test]
+    fn fingerprint_refuses_literal_credentials_before_hashing() {
+        let mut def = stdio("npx");
+        def.env.insert("API_TOKEN".into(), "${MY_TOKEN}".into());
+        assert!(fingerprint("srv", &def).is_ok());
+        def.env.insert("API_TOKEN".into(), "short-literal".into());
+        let error = fingerprint("srv", &def).unwrap_err().to_string();
+        assert!(!error.contains("short-literal"));
+        def.env.clear();
+        def.args.push(format!("ghp_{}", "a".repeat(36)));
+        assert!(fingerprint("srv", &def).is_err());
+        let mut remote = McpServer {
+            url: Some("https://example.test".into()),
+            ..McpServer::default()
+        };
+        remote
+            .headers
+            .insert("Authorization".into(), "Bearer ${AUTH}".into());
+        assert!(fingerprint("srv", &remote).is_ok());
+        remote
+            .headers
+            .insert("Authorization".into(), "Bearer literal".into());
+        assert!(fingerprint("srv", &remote).is_err());
     }
 
     #[test]

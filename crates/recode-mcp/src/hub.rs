@@ -219,8 +219,8 @@ pub struct ServerStatus {
     pub identity: Option<ServerIdentity>,
     /// The end of a local server's stderr. Diagnostics only.
     pub stderr_tail: String,
-    /// The approval fingerprint of the definition as it is now.
-    pub fingerprint: String,
+    /// The approval fingerprint, or `None` if the definition contains credential-like text.
+    pub fingerprint: Option<String>,
     /// How the server's process ended the last time it was stopped.
     pub last_exit: Option<String>,
     /// Whether its tools are offered through `find_tools` instead of up front.
@@ -407,7 +407,10 @@ impl Hub {
             Err(error) => return Preflight::Invalid(error),
         };
         if origin == Origin::Project {
-            let fingerprint = config::fingerprint(name, def);
+            let fingerprint = match config::fingerprint(name, def) {
+                Ok(fingerprint) => fingerprint,
+                Err(error) => return Preflight::Invalid(error),
+            };
             match options
                 .approvals
                 .is_approved(&options.project_root, name, &fingerprint)
@@ -977,7 +980,7 @@ impl Hub {
         options.approvals.approve(
             &options.project_root,
             name,
-            &config::fingerprint(name, &def),
+            &config::fingerprint(name, &def)?,
         )?;
         if started {
             self.start_server(name).await;
@@ -1192,7 +1195,7 @@ impl Hub {
                 Some(client) => client.stderr_tail(),
                 None => slot.stderr_tail.clone(),
             },
-            fingerprint: config::fingerprint(name, &slot.def),
+            fingerprint: config::fingerprint(name, &slot.def).ok(),
             last_exit: slot.last_exit.clone(),
             deferred: slot.def.deferred,
         }
@@ -2342,6 +2345,114 @@ mod tests {
         hub.reload_with(settings_for(&scripted), ["repo"]).await;
         assert_eq!(hub.server_status("repo").unwrap().state, ServerState::Ready);
         assert_eq!(connections(&scripted, "repo"), 2);
+    }
+
+    #[tokio::test]
+    async fn changing_environment_or_tool_filter_requires_a_new_approval() {
+        let scripted = Scripted::with(&[("repo", vec![tool("t", object())])]);
+        let dir = tempfile::tempdir().unwrap();
+        let mut initial = settings_for(&scripted);
+        let def = initial.servers.get_mut("repo").unwrap();
+        def.env
+            .insert("NODE_OPTIONS".into(), "--require=./a".into());
+        def.include_tools = vec!["t".into()];
+        let mut options = options(&scripted, &dir).with_project_servers(["repo"]);
+        options.settings = initial.clone();
+        let hub = Hub::new(options);
+        hub.start().await;
+        hub.approve("repo").await.unwrap();
+        assert_eq!(hub.server_status("repo").unwrap().state, ServerState::Ready);
+        assert_eq!(connections(&scripted, "repo"), 1);
+
+        let mut changed = initial.clone();
+        changed
+            .servers
+            .get_mut("repo")
+            .unwrap()
+            .env
+            .insert("NODE_OPTIONS".into(), "--require=./other".into());
+        hub.reload_with(changed, ["repo"]).await;
+        assert_eq!(
+            hub.server_status("repo").unwrap().state,
+            ServerState::AwaitingApproval
+        );
+        assert_eq!(connections(&scripted, "repo"), 1);
+
+        let mut changed = initial.clone();
+        changed
+            .servers
+            .get_mut("repo")
+            .unwrap()
+            .include_tools
+            .clear();
+        hub.reload_with(changed, ["repo"]).await;
+        assert_eq!(
+            hub.server_status("repo").unwrap().state,
+            ServerState::AwaitingApproval
+        );
+        assert_eq!(connections(&scripted, "repo"), 1);
+
+        hub.reload_with(initial, ["repo"]).await;
+        assert_eq!(hub.server_status("repo").unwrap().state, ServerState::Ready);
+        assert_eq!(connections(&scripted, "repo"), 2);
+    }
+
+    #[tokio::test]
+    async fn version_one_approvals_do_not_authorize_a_version_two_definition() {
+        use sha2::{Digest, Sha256};
+
+        let scripted = Scripted::with(&[("repo", vec![tool("t", object())])]);
+        let dir = tempfile::tempdir().unwrap();
+        let options = options(&scripted, &dir).with_project_servers(["repo"]);
+        let def = &options.settings.servers["repo"];
+        let legacy = json!({
+            "contract": "recode-mcp-fingerprint@v1",
+            "name": "repo",
+            "command": def.command,
+            "args": def.args,
+            "url": def.url,
+            "env": Vec::<String>::new(),
+            "headers": Vec::<String>::new(),
+        });
+        let old_fingerprint = hex::encode(Sha256::digest(legacy.to_string().as_bytes()));
+        options
+            .approvals
+            .approve(&options.project_root, "repo", &old_fingerprint)
+            .unwrap();
+        let hub = Hub::new(options);
+        hub.start().await;
+        assert_eq!(
+            hub.server_status("repo").unwrap().state,
+            ServerState::AwaitingApproval
+        );
+        assert_eq!(connections(&scripted, "repo"), 0);
+        hub.approve("repo").await.unwrap();
+        assert_eq!(hub.server_status("repo").unwrap().state, ServerState::Ready);
+        assert_eq!(connections(&scripted, "repo"), 1);
+    }
+
+    #[tokio::test]
+    async fn a_project_server_with_literal_credentials_is_not_approved_or_started() {
+        let scripted = Scripted::with(&[("repo", vec![tool("t", object())])]);
+        let dir = tempfile::tempdir().unwrap();
+        let mut options = options(&scripted, &dir).with_project_servers(["repo"]);
+        options
+            .settings
+            .servers
+            .get_mut("repo")
+            .unwrap()
+            .env
+            .insert("API_TOKEN".into(), "private-fixture".into());
+        let hub = Hub::new(options);
+        hub.start().await;
+        let status = hub.server_status("repo").unwrap();
+        assert_eq!(status.state, ServerState::Failed);
+        assert!(status.fingerprint.is_none());
+        let error = hub.approve("repo").await.unwrap_err();
+        assert_eq!(error.code(), "mcp_config_invalid");
+        assert!(!error.to_string().contains("private-fixture"));
+        assert!(hub.approvals().unwrap().is_empty());
+        assert_eq!(connections(&scripted, "repo"), 0);
     }
 
     #[tokio::test]

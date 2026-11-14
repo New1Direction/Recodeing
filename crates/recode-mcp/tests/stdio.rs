@@ -1217,7 +1217,7 @@ async fn a_project_server_does_not_start_until_it_is_approved() {
     assert_eq!(approvals.len(), 1);
     assert_eq!(approvals[0].server, "repo");
     assert_eq!(
-        approvals[0].fingerprint,
+        Some(approvals[0].fingerprint.clone()),
         hub.server_status("repo").unwrap().fingerprint
     );
     hub.shutdown().await;
@@ -1243,7 +1243,7 @@ async fn a_project_server_does_not_start_until_it_is_approved() {
     hub.start().await;
     let status = hub.server_status("repo").unwrap();
     assert_eq!(status.state, ServerState::AwaitingApproval);
-    assert_ne!(status.fingerprint, approvals[0].fingerprint);
+    assert_ne!(status.fingerprint, Some(approvals[0].fingerprint.clone()));
     assert!(!changed_marker.exists(), "the changed command was not run");
     hub.shutdown().await;
 
