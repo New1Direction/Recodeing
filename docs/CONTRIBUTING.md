@@ -32,6 +32,16 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+The GitHub workflow also checks all Rust targets against the documented minimum Rust version,
+1.92.0. To run that compiler check locally, install the toolchain and use:
+
+```sh
+rustup toolchain install 1.92.0 --profile minimal
+cargo +1.92.0 check --locked --workspace --all-targets
+```
+
+This checks compilation; the stable-toolchain test run is separate.
+
 For changes affecting the C or C++ layers, also run their tests and sanitizer builds:
 
 ```sh
