@@ -36,7 +36,7 @@ struct Args {
     /// Run one prompt and exit. Without this, read prompts from stdin.
     #[arg(short = 'x', long)]
     prompt: Option<String>,
-    /// Read exactly one text-only recode-line@v1 user message from stdin, then wait for EOF.
+    /// Read up to 16 queued text-only recode-line@v1 user messages from stdin until EOF.
     #[arg(long, conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
     stream_input: bool,
     /// Emit recode-line@v1 JSON lines for one prompt.
@@ -219,13 +219,13 @@ fn main() -> Result<()> {
 
 async fn run_cli() -> Result<()> {
     let mut args = Args::parse();
-    let mut input_delivery = Delivery::PunchIn;
+    let mut queued_prompts = None;
     if args.stream_input {
-        let (prompt, delivery) = tokio::task::spawn_blocking(line::read_one_prompt)
+        let prompts = tokio::task::spawn_blocking(line::read_prompts)
             .await
             .context("JSON input reader stopped unexpectedly")??;
-        args.prompt = Some(prompt);
-        input_delivery = delivery;
+        args.prompt = prompts.first().map(|(text, _)| text.clone());
+        queued_prompts = Some(prompts);
     }
     if let Some(Command::Imorb { action }) = args.command.take() {
         return imorb::run(action);
@@ -1117,22 +1117,36 @@ async fn run_cli() -> Result<()> {
     let can_ask = args.prompt.is_none() && io::stdin().is_terminal();
     if let Some(prompt) = args.prompt {
         let prompt = add_context(&prompt, context.take())?;
+        let prompts = if let Some(mut queued) = queued_prompts {
+            if let Some(first) = queued.first_mut() {
+                first.0 = prompt;
+            }
+            queued
+        } else {
+            vec![(prompt, Delivery::PunchIn)]
+        };
         let result = if args.stream_json {
             line::run(
                 &mut agent,
-                &prompt,
+                &prompts,
                 &interrupts,
                 line::Options {
                     cwd: &cwd,
                     saved: line_take,
                     model: line_model.as_deref(),
                     budget: budget.as_deref().context("JSON usage meter unavailable")?,
-                    delivery: input_delivery,
                 },
             )
             .await
         } else {
-            run(&mut agent, &prompt, can_ask, &interrupts).await
+            let mut result = Ok(());
+            for (prompt, _) in &prompts {
+                result = run(&mut agent, prompt, can_ask, &interrupts).await;
+                if result.is_err() {
+                    break;
+                }
+            }
+            result
         };
         if report_budget && let Some(budget) = &budget {
             print_usage(&budget.usage()?);

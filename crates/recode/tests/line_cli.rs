@@ -111,7 +111,9 @@ fn invalid_json_input_cannot_create_a_take_or_contact_a_provider() {
         b"{\"type\":\"cut\"}\n".to_vec(),
         b"{\"type\":\"user\",\"type\":\"cut\",\"message\":{\"content\":\"first\"}}\n".to_vec(),
         b"{\"type\":\"user\",\"message\":{\"content\":\"first\",\"content\":\"second\"}}\n".to_vec(),
-        b"{\"type\":\"user\",\"message\":{\"content\":\"first\"}}\n{\"type\":\"user\",\"message\":{\"content\":\"second\"}}\n".to_vec(),
+        b"{\"type\":\"user\",\"message\":{\"content\":\"first\"}}\n{\"type\":\"cut\"}\n".to_vec(),
+        b"{\"type\":\"user\",\"message\":{\"content\":\"first\"},\"delivery\":\"punch_in\"}\n{\"type\":\"user\",\"message\":{\"content\":\"second\"}}\n".to_vec(),
+        b"{\"type\":\"user\",\"message\":{\"content\":\"a\"}}\n".repeat(17),
         b"{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"a\"},{\"type\":\"text\",\"text\":\"b\"}]}}\n".to_vec(),
         b"{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"url\",\"url\":\"https://example.invalid/image.png\"}}]}}\n".to_vec(),
         vec![b'x'; 256 * 1024 + 1],
@@ -130,6 +132,173 @@ fn invalid_json_input_cannot_create_a_take_or_contact_a_provider() {
         assert!(!String::from_utf8_lossy(&output.stderr).contains("sk-"));
         assert!(!temp.path().join("recode-home/data/recode.db").exists());
     }
+}
+
+#[test]
+fn queued_json_messages_run_in_order_in_one_stream() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"text":"First reply.", "usage":{"input":2,"output":1}},
+            {"text":"Second reply.", "usage":{"input":3,"output":2}}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let input = b"\n{\"type\":\"user\",\"message\":{\"content\":\"First\"}}\r\n{\"type\":\"user\",\"message\":{\"content\":\"Second\"}}\n";
+    let output = execute_input(temp.path(), &script, input, &["--no-save"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let values = lines(&output);
+    assert_eq!(values.iter().filter(|v| v["subtype"] == "init").count(), 1);
+    assert_eq!(values.iter().filter(|v| v["type"] == "result").count(), 1);
+    let sequence: Vec<_> = values
+        .iter()
+        .filter_map(|value| match value["type"].as_str() {
+            Some("user" | "assistant") => value["message"]["content"][0]["text"].as_str(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sequence,
+        ["First", "First reply.", "Second", "Second reply."]
+    );
+    assert_eq!(values.last().unwrap()["result"], "Second reply.");
+    assert_eq!(values.last().unwrap()["num_turns"], 2);
+    assert_eq!(values.last().unwrap()["usage"]["input_tokens"], 5);
+    assert_eq!(values.last().unwrap()["usage"]["output_tokens"], 3);
+}
+
+#[test]
+fn context_file_is_attached_only_to_the_first_queued_prompt() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    let context = temp.path().join("context.txt");
+    fs::write(&context, "unique context fixture").unwrap();
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"text":"First reply."}, {"text":"Second reply."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let input = b"{\"type\":\"user\",\"message\":{\"content\":\"First\"}}\n{\"type\":\"user\",\"message\":{\"content\":\"Second\"}}\n";
+    let output = execute_input(
+        temp.path(),
+        &script,
+        input,
+        &["--no-save", "--context-file", context.to_str().unwrap()],
+    );
+    assert!(output.status.success());
+    let values = lines(&output);
+    let prompts: Vec<_> = values
+        .iter()
+        .filter(|value| value["type"] == "user" && value["delivery"].is_string())
+        .map(|value| value["message"]["content"][0]["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(prompts.len(), 2);
+    assert!(prompts[0].contains("unique context fixture"));
+    assert_eq!(prompts[1], "Second");
+}
+
+#[test]
+fn queued_json_messages_stop_after_the_first_failed_turn() {
+    use recode_store::Store;
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"error":{"code":"outcome_unknown"}}, {"text":"Must not run."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let input = b"{\"type\":\"user\",\"message\":{\"content\":\"First\"}}\n{\"type\":\"user\",\"message\":{\"content\":\"Second\"}}\n";
+    let output = execute_input(temp.path(), &script, input, &[]);
+    assert!(!output.status.success());
+    let values = lines(&output);
+    assert_eq!(values.last().unwrap()["error_code"], "outcome_unknown");
+    assert_eq!(values.iter().filter(|v| v["type"] == "user").count(), 1);
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("Second"));
+    let id = values[0]["session_id"].as_str().unwrap();
+    let store = Store::open(temp.path().join("recode-home/data/recode.db")).unwrap();
+    let take = store.resolve_take(id).unwrap();
+    assert_eq!(store.runs(&take.id).unwrap().len(), 1);
+}
+
+#[test]
+fn a_later_failure_keeps_earlier_edits_and_skips_remaining_prompts() {
+    use recode_store::Store;
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"tool_calls":[{"name":"write_file","input":{"path":"earlier.txt","content":"kept"}}]},
+            {"text":"First done."},
+            {"error":{"code":"outcome_unknown"}},
+            {"text":"Must not run."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let input = b"{\"type\":\"user\",\"message\":{\"content\":\"First\"}}\n{\"type\":\"user\",\"message\":{\"content\":\"Second\"}}\n{\"type\":\"user\",\"message\":{\"content\":\"Third\"}}\n";
+    let output = execute_input(temp.path(), &script, input, &[]);
+    assert!(!output.status.success());
+    assert_eq!(
+        fs::read_to_string(temp.path().join("earlier.txt")).unwrap(),
+        "kept"
+    );
+    let values = lines(&output);
+    assert_eq!(values.last().unwrap()["error_code"], "outcome_unknown");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("Third"));
+    let id = values[0]["session_id"].as_str().unwrap();
+    let store = Store::open(temp.path().join("recode-home/data/recode.db")).unwrap();
+    let take = store.resolve_take(id).unwrap();
+    assert_eq!(store.runs(&take.id).unwrap().len(), 2);
+}
+
+#[test]
+fn queued_json_messages_can_use_normal_text_output() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"text":"First reply."}, {"text":"Second reply."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_recode"))
+        .current_dir(temp.path())
+        .env_clear()
+        .env("HOME", temp.path())
+        .env("RECODE_HOME", temp.path().join("recode-home"))
+        .args(["--no-save", "--stream-input", "--mock"])
+        .arg(script)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"{\"type\":\"user\",\"message\":{\"content\":\"First\"}}\n{\"type\":\"user\",\"message\":{\"content\":\"Second\"}}\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "First reply.\nSecond reply.\n"
+    );
 }
 
 #[test]

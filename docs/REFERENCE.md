@@ -92,20 +92,22 @@ lines; a saved take may already have been created. The stream can contain projec
 metadata and tool output; common credential patterns are redacted but other private content may
 remain. No failed or uncertain model request or tool call is retried automatically.
 
-For a single structured prompt, `--stream-input` reads one `recode-line@v1` user message from
-standard input. It can be combined with JSON output:
+For structured prompts, `--stream-input` reads a bounded batch of `recode-line@v1` user messages
+from standard input. It can be combined with JSON output:
 
 ```sh
 printf '%s\n' '{"type":"user","message":{"content":"Explain this project"}}' |
   recode --no-save --stream-input --stream-json --model YOUR_ANTHROPIC_MODEL
 ```
 
-**Input limits:** The input must end at EOF and contain exactly one line, at most 256 KiB
-including its line ending, with one text block. Images, documents, multiple messages and control
-commands are rejected; duplicate JSON keys are also rejected. This is not an interactive input
-stream. A delivery choice is preserved in
-JSON output. Invalid input is reported on stderr before creating a take or contacting a provider,
-and may produce no JSON output. `--stream-input` cannot be combined with `-x` or a local swarm.
+**Input limits:** Input must end at EOF and contain at most 16 user messages and 256 KiB total,
+including line endings. Each message must have one text block; blank lines are skipped. For more
+than one message, delivery must be `line_up` (the default). Images, documents, control commands
+and duplicate JSON keys are rejected. This is a queued batch, not an interactive input stream.
+All input is validated before creating a take or contacting a provider; invalid input is reported
+on stderr and may produce no JSON output. Messages then run in order and stop at the first failed
+turn. Earlier turns may already have changed files, and are not rolled back. `--context-file`
+applies to the first message only. `--stream-input` cannot be combined with `-x` or a local swarm.
 
 For a small independent consumer, pipe the stream to the included Python 3 example. In Bash,
 enable `pipefail` so the pipeline also reports a producer failure:

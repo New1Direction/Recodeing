@@ -20,9 +20,10 @@ use tokio::sync::mpsc;
 const QUEUED_LINES: usize = 32;
 const MAX_LINE_BYTES: usize = 1024 * 1024;
 const MAX_INPUT_BYTES: u64 = 256 * 1024;
+const MAX_INPUT_PROMPTS: usize = 16;
 
-/// Read exactly one complete text prompt before opening a conversation or a model connection.
-pub(super) fn read_one_prompt() -> Result<(String, Delivery)> {
+/// Validate every queued prompt before opening a conversation or a model connection.
+pub(super) fn read_prompts() -> Result<Vec<(String, Delivery)>> {
     let mut bytes = Vec::new();
     std::io::stdin()
         .lock()
@@ -32,29 +33,44 @@ pub(super) fn read_one_prompt() -> Result<(String, Delivery)> {
     if bytes.len() as u64 > MAX_INPUT_BYTES {
         bail!("JSON input exceeds 256 KiB");
     }
-    if bytes.last() == Some(&b'\n') {
-        bytes.pop();
-        if bytes.last() == Some(&b'\r') {
-            bytes.pop();
-        }
-    }
-    if bytes.contains(&b'\n') || bytes.contains(&b'\r') {
-        bail!("JSON input must contain exactly one line");
-    }
     let text =
         std::str::from_utf8(&bytes).map_err(|_| anyhow::anyhow!("JSON input is not UTF-8"))?;
-    let command = recode_line::decode_line(text, 1, &recode_line::DecoderOptions::default())
-        .map_err(|_| anyhow::anyhow!("invalid JSON input message"))?;
-    match command {
-        Some(AgentCommand::Send {
-            mut blocks,
-            delivery,
-        }) if blocks.len() == 1 => match blocks.pop() {
-            Some(Block::Text { text }) => Ok((text, delivery)),
-            _ => bail!("JSON input must contain one text block"),
-        },
-        _ => bail!("JSON input must contain one text-only user message"),
+    let mut prompts = Vec::new();
+    for (index, line) in text.split('\n').enumerate() {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.contains('\r') {
+            bail!("invalid JSON input line ending");
+        }
+        let number = u64::try_from(index.saturating_add(1)).unwrap_or(u64::MAX);
+        let command =
+            recode_line::decode_line(line, number, &recode_line::DecoderOptions::default())
+                .map_err(|_| anyhow::anyhow!("invalid JSON input message on line {number}"))?;
+        match command {
+            None => continue,
+            Some(AgentCommand::Send {
+                mut blocks,
+                delivery,
+            }) if blocks.len() == 1 => match blocks.pop() {
+                Some(Block::Text { text }) => prompts.push((text, delivery)),
+                _ => bail!("JSON input must contain text-only user messages"),
+            },
+            _ => bail!("JSON input must contain text-only user messages"),
+        }
+        if prompts.len() > MAX_INPUT_PROMPTS {
+            bail!("JSON input exceeds 16 user messages");
+        }
     }
+    if prompts.is_empty() {
+        bail!("JSON input must contain at least one user message");
+    }
+    if prompts.len() > 1
+        && prompts
+            .iter()
+            .any(|(_, delivery)| *delivery != Delivery::LineUp)
+    {
+        bail!("multiple JSON messages require line_up delivery");
+    }
+    Ok(prompts)
 }
 
 struct Emitter {
@@ -74,7 +90,6 @@ pub(super) struct Options<'a> {
     pub saved: Option<SavedTake>,
     pub model: Option<&'a str>,
     pub budget: &'a RunBudget,
-    pub delivery: Delivery,
 }
 
 impl Emitter {
@@ -113,16 +128,18 @@ impl Emitter {
 /// Emit one complete-message stream. Provider token deltas and input streaming are not available.
 pub(super) async fn run(
     agent: &mut Agent,
-    prompt: &str,
+    prompts: &[(String, Delivery)],
     interrupts: &InterruptState,
     options: Options<'_>,
 ) -> Result<()> {
+    if prompts.is_empty() {
+        bail!("at least one prompt is required");
+    }
     let Options {
         cwd,
         saved,
         model,
         budget,
-        delivery,
     } = options;
     // A resumed take can contain older untracked helper usage, so its lifetime total is unknown.
     let complete_take_usage = saved.as_ref().is_none_or(|take| !take.resumed);
@@ -162,7 +179,6 @@ pub(super) async fn run(
         cancel: cancel.clone(),
         failed: false,
     });
-    let run = RunId::new();
     let started = Instant::now();
     {
         let mut emitter = emitter.borrow_mut();
@@ -186,93 +202,112 @@ pub(super) async fn run(
             emitter.encoder.start_without_take()
         };
         emitter.send(lines);
-        emitter.event(AgentEvent::TurnStarted { run: run.clone() });
     }
-    let result = agent
-        .turn_asking_observed_with_cancel(
-            prompt,
-            |update| {
-                if let Update::Notice(text) = update {
-                    emitter.borrow_mut().event(AgentEvent::Notice {
-                        level: NoticeLevel::Info,
-                        text: text.to_owned(),
-                    });
-                }
-            },
-            |observation| {
-                let event = match observation {
-                    TurnObservation::UserMessage(message) => AgentEvent::UserMessage {
-                        message: message.id.clone(),
-                        text: message.text(),
-                        delivery,
-                    },
-                    TurnObservation::RequestStarted { step } => AgentEvent::StepStarted {
-                        run: run.clone(),
-                        step,
-                    },
-                    TurnObservation::AssistantMessage(message) => AgentEvent::AssistantMessage {
-                        run: run.clone(),
-                        message: message.clone(),
-                    },
-                    TurnObservation::ToolFinished {
-                        call,
-                        output,
-                        duration_ms,
-                    } => {
-                        // Tool metadata can contain outside content too; redact it before output.
-                        let safe = serde_json::to_value(output)
-                            .map(|value| recode_tape::redact::redact(&value).0)
-                            .and_then(serde_json::from_value::<ToolOutput>);
-                        let Ok(mut output) = safe else {
-                            let mut emitter = emitter.borrow_mut();
-                            emitter.failed = true;
-                            emitter.cancel.cancel();
-                            return;
-                        };
-                        if let Some(denial) = output.data.get("_recode_gate_denial_v1") {
-                            let details = denial
-                                .get("code")
-                                .and_then(|v| v.as_str())
-                                .zip(denial.get("message").and_then(|v| v.as_str()))
-                                .zip(denial.get("by").and_then(|v| v.as_str()));
-                            let Some(((code, message), by)) = details else {
+    let mut run = RunId::new();
+    let mut result = Ok(());
+    for (index, (prompt, delivery)) in prompts.iter().enumerate() {
+        if cancel.is_cancelled() {
+            break;
+        }
+        run = RunId::new();
+        emitter
+            .borrow_mut()
+            .event(AgentEvent::TurnStarted { run: run.clone() });
+        result = agent
+            .turn_asking_observed_with_cancel(
+                prompt,
+                |update| {
+                    if let Update::Notice(text) = update {
+                        emitter.borrow_mut().event(AgentEvent::Notice {
+                            level: NoticeLevel::Info,
+                            text: text.to_owned(),
+                        });
+                    }
+                },
+                |observation| {
+                    let event = match observation {
+                        TurnObservation::UserMessage(message) => AgentEvent::UserMessage {
+                            message: message.id.clone(),
+                            text: message.text(),
+                            delivery: *delivery,
+                        },
+                        TurnObservation::RequestStarted { step } => AgentEvent::StepStarted {
+                            run: run.clone(),
+                            step,
+                        },
+                        TurnObservation::AssistantMessage(message) => {
+                            AgentEvent::AssistantMessage {
+                                run: run.clone(),
+                                message: message.clone(),
+                            }
+                        }
+                        TurnObservation::ToolFinished {
+                            call,
+                            output,
+                            duration_ms,
+                        } => {
+                            // Tool metadata can contain outside content too; redact it before output.
+                            let safe = serde_json::to_value(output)
+                                .map(|value| recode_tape::redact::redact(&value).0)
+                                .and_then(serde_json::from_value::<ToolOutput>);
+                            let Ok(mut output) = safe else {
                                 let mut emitter = emitter.borrow_mut();
                                 emitter.failed = true;
                                 emitter.cancel.cancel();
                                 return;
                             };
-                            emitter.borrow_mut().event(AgentEvent::Gate {
-                                run: run.clone(),
-                                call_id: call.id.clone(),
-                                verdict: GateVerdict::Blocked {
-                                    code: code.to_owned(),
-                                    message: message.to_owned(),
-                                    by: by.to_owned(),
-                                },
-                            });
-                            if let Some(data) = output.data.as_object_mut() {
-                                data.remove("_recode_gate_denial_v1");
-                                if data.is_empty() {
-                                    output.data = serde_json::Value::Null;
+                            if let Some(denial) = output.data.get("_recode_gate_denial_v1") {
+                                let details = denial
+                                    .get("code")
+                                    .and_then(|v| v.as_str())
+                                    .zip(denial.get("message").and_then(|v| v.as_str()))
+                                    .zip(denial.get("by").and_then(|v| v.as_str()));
+                                let Some(((code, message), by)) = details else {
+                                    let mut emitter = emitter.borrow_mut();
+                                    emitter.failed = true;
+                                    emitter.cancel.cancel();
+                                    return;
+                                };
+                                emitter.borrow_mut().event(AgentEvent::Gate {
+                                    run: run.clone(),
+                                    call_id: call.id.clone(),
+                                    verdict: GateVerdict::Blocked {
+                                        code: code.to_owned(),
+                                        message: message.to_owned(),
+                                        by: by.to_owned(),
+                                    },
+                                });
+                                if let Some(data) = output.data.as_object_mut() {
+                                    data.remove("_recode_gate_denial_v1");
+                                    if data.is_empty() {
+                                        output.data = serde_json::Value::Null;
+                                    }
                                 }
                             }
+                            AgentEvent::ToolFinished {
+                                run: run.clone(),
+                                call_id: call.id.clone(),
+                                name: call.name.clone(),
+                                output,
+                                duration_ms,
+                            }
                         }
-                        AgentEvent::ToolFinished {
-                            run: run.clone(),
-                            call_id: call.id.clone(),
-                            name: call.name.clone(),
-                            output,
-                            duration_ms,
-                        }
-                    }
-                };
-                emitter.borrow_mut().event(event);
-            },
-            false,
-            |_| Answer::Unavailable,
-            cancel.clone(),
-        )
-        .await;
+                    };
+                    emitter.borrow_mut().event(event);
+                },
+                false,
+                |_| Answer::Unavailable,
+                cancel.clone(),
+            )
+            .await;
+        if result.is_err() || cancel.is_cancelled() || index + 1 == prompts.len() {
+            break;
+        }
+        emitter.borrow_mut().event(AgentEvent::TurnFinished {
+            run: run.clone(),
+            stop: StopReason::EndTurn,
+        });
+    }
     *interrupts
         .active
         .lock()
