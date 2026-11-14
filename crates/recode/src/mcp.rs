@@ -204,21 +204,7 @@ pub(super) fn selected_user_hub(
     names: &[String],
     review_ids: &[String],
 ) -> Result<Hub> {
-    if names.is_empty() || names.len() > MAX_SELECTED_SERVERS {
-        bail!("select between 1 and {MAX_SELECTED_SERVERS} personal MCP servers");
-    }
-    if names.iter().any(|name| {
-        name.is_empty()
-            || name.len() > MAX_NAME_BYTES
-            || name.chars().any(char::is_control)
-            || !recode_tape::redact::scan(&json!(name)).is_empty()
-    }) {
-        bail!("an MCP server name is invalid or contains credential-like text");
-    }
-    let unique: BTreeSet<_> = names.iter().collect();
-    if unique.len() != names.len() {
-        bail!("a personal MCP server was selected more than once");
-    }
+    validate_selected_names(names)?;
     if !review_ids.is_empty()
         && (review_ids.len() != names.len()
             || review_ids.iter().any(|id| {
@@ -231,25 +217,14 @@ pub(super) fn selected_user_hub(
         bail!("provide one valid personal review ID per selected server, in the same order");
     }
     let loaded = load_personal(dirs)?;
-    let timeout = loaded.settings.mcp.startup_timeout_secs;
-    if timeout.is_some_and(|value| !(1..=120).contains(&value)) {
-        bail!("personal MCP startup timeout must be between 1 and 120 seconds");
-    }
+    let timeout = checked_startup_timeout(&loaded)?;
     let mut selected = BTreeMap::new();
     for (index, name) in names.iter().enumerate() {
         let server =
             loaded.settings.mcp.servers.get(name).ok_or_else(|| {
                 anyhow::anyhow!("a selected personal MCP server is not configured")
             })?;
-        if server.disabled || server.deferred {
-            bail!("a selected personal MCP server is disabled or deferred");
-        }
-        let fingerprint = recode_mcp::fingerprint(name, server).map_err(|error| {
-            anyhow::anyhow!(
-                "a selected personal MCP server cannot be reviewed ({})",
-                error.code()
-            )
-        })?;
+        let fingerprint = validate_selected_server(name, server)?;
         if let Some(expected) = review_ids.get(index) {
             let actual = personal_review_id(root, name, &fingerprint, timeout)?;
             if expected != &actual {
@@ -277,6 +252,94 @@ pub(super) fn selected_user_hub(
         );
     }
     Ok(hub)
+}
+
+/// Build a hub from explicitly selected project-origin servers after checking project trust.
+pub(super) fn selected_project_hub(dirs: &Dirs, root: &Path, names: &[String]) -> Result<Hub> {
+    validate_selected_names(names)?;
+    let trust = ProjectTrust::new(dirs.mcp_project_trust_file());
+    let trusted = trust
+        .is_trusted(root)
+        .map_err(|error| anyhow::anyhow!("cannot verify project MCP trust ({})", error.code()))?;
+    if !trusted {
+        bail!("project MCP settings are not trusted; inspect project MCP trust first");
+    }
+    // Project settings are read only after trust has been checked. Hub preflight checks again.
+    let loaded = load(dirs, root)?;
+    let timeout = checked_startup_timeout(&loaded)?;
+    let mut selected = BTreeMap::new();
+    for name in names {
+        let server =
+            loaded.settings.mcp.servers.get(name).ok_or_else(|| {
+                anyhow::anyhow!("a selected project MCP server is not configured")
+            })?;
+        if loaded.origin_of(&["mcp", "servers", name]) != Some(SettingsSource::Project) {
+            bail!("a selected MCP server does not originate in project settings");
+        }
+        validate_selected_server(name, server)?;
+        selected.insert(name.clone(), server.clone());
+    }
+    let options = HubOptions::new(
+        McpSettings {
+            servers: selected,
+            startup_timeout_secs: timeout,
+        },
+        dirs,
+        root,
+    )
+    .with_project_servers(names.iter().cloned())
+    .with_project_trust(trust);
+    let hub = Hub::new(options);
+    if hub
+        .status()
+        .iter()
+        .any(|status| status.state != ServerState::Stopped)
+    {
+        bail!(
+            "a selected project MCP server failed preflight ({}); check trust, approval and configuration",
+            failure_codes(&hub)
+        );
+    }
+    Ok(hub)
+}
+
+fn validate_selected_names(names: &[String]) -> Result<()> {
+    if names.is_empty() || names.len() > MAX_SELECTED_SERVERS {
+        bail!("select between 1 and {MAX_SELECTED_SERVERS} MCP servers");
+    }
+    if names.iter().any(|name| {
+        name.is_empty()
+            || name.len() > MAX_NAME_BYTES
+            || name.chars().any(char::is_control)
+            || !recode_tape::redact::scan(&json!(name)).is_empty()
+    }) {
+        bail!("an MCP server name is invalid or contains credential-like text");
+    }
+    let unique: BTreeSet<_> = names.iter().collect();
+    if unique.len() != names.len() {
+        bail!("an MCP server was selected more than once");
+    }
+    Ok(())
+}
+
+fn checked_startup_timeout(loaded: &LoadedSettings) -> Result<Option<u64>> {
+    let timeout = loaded.settings.mcp.startup_timeout_secs;
+    if timeout.is_some_and(|value| !(1..=120).contains(&value)) {
+        bail!("MCP startup timeout must be between 1 and 120 seconds");
+    }
+    Ok(timeout)
+}
+
+fn validate_selected_server(name: &str, server: &McpServer) -> Result<String> {
+    if server.disabled || server.deferred {
+        bail!("a selected MCP server is disabled or deferred");
+    }
+    recode_mcp::fingerprint(name, server).map_err(|error| {
+        anyhow::anyhow!(
+            "a selected MCP server cannot be reviewed ({})",
+            error.code()
+        )
+    })
 }
 
 fn load_personal(dirs: &Dirs) -> Result<LoadedSettings> {

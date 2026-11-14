@@ -70,8 +70,10 @@ to review configured MCP servers and manage project approvals without connecting
 personal server, list them with `recode mcp list --personal`, review one with
 `recode mcp inspect NAME --personal`, then run
 `recode --mcp-server NAME --mcp-review-id REVIEW_ID --gate workspace`.
-The CLI starts only the servers you name and does not load project MCP settings. See the
-[setup and limits](docs/REFERENCE.md#use-a-personal-mcp-server).
+The CLI starts only the servers you name. You can also use a project server after separately
+trusting the project's MCP settings and approving that server's reviewed definition. See the
+[personal setup](docs/REFERENCE.md#use-a-personal-mcp-server) and
+[project setup and limits](docs/REFERENCE.md#trust-project-mcp-settings).
 
 ## Offline demo
 

@@ -15,7 +15,7 @@ The links below describe the products as reviewed on 14 November 2026. Their fea
 | Long-running work | [Amp's introduction](https://ampcode.com/docs) and [Reason Agent](https://github.com/reason-machines/reason-agent) describe managed sessions and remote access. | ImOrb has durable goals and workspaces on a configured host. The bridge does not dispatch its goal steps to ImOrb's optional remote runner. |
 | Evidence for changes | [Reason Agent](https://github.com/reason-machines/reason-agent) describes pull requests with supporting evidence. | Local swarms provide a bounded diff, optional check, reviewer report, and a plan with a content-bound ID. A host-check input can be compared with the proposal; the record is unauthenticated and does not prove test coverage. |
 | Agent-to-agent communication | [Reason Network](https://github.com/reason-machines/reason-network) describes peer-to-peer communication for agents. | The local worker batch uses filtered copies on one machine. It is not a peer network and does not provide end-to-end encrypted agent messaging. |
-| Integrations and customization | [Amp's documentation](https://ampcode.com/docs) lists skills, plugins, MCP, and apps. | The CLI can use explicitly selected personal MCP servers and review project-server approvals offline. Project server startup, skills, and other pieces are not wired. See [names and status](NAMES.md). |
+| Integrations and customization | [Amp's documentation](https://ampcode.com/docs) lists skills, plugins, MCP, and apps. | The CLI can use explicitly selected personal MCP servers or project servers with scoped trust and individual approval. Skills, OAuth login, and other pieces are not wired. See [names and status](NAMES.md). |
 | Measured quality | [Reason's benchmark repository](https://github.com/reason-machines/benchmark) publishes a benchmark harness and methodology. | Recodeing has small local evaluation fixtures, but no comparable independent benchmark result. Mock runs establish plumbing, not model quality. |
 
 The Rust agent now offers an optional observer for accepted user messages, model request attempts,
@@ -31,7 +31,7 @@ reader can remain blocked in a detached thread until the process exits.
 The MCP library binds project-server approval to the full configured definition, including
 environment references and tool filters. Changing one requires approval again. It does not bind
 the contents of a server program, files it reads or inherited environment values. The CLI can
-start explicitly selected personal servers, but not project-configured servers.
+start explicitly selected personal or approved project servers.
 
 The public Reason Agent repository documents the product and results; it is not the product's
 source code. A product's own description is evidence of its stated features, not independent proof

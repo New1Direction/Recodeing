@@ -29,6 +29,10 @@ for raw in sys.stdin:
         result = {'protocolVersion': '2025-11-25', 'capabilities': {'tools': {}},
                   'serverInfo': {'name': 'fixture', 'version': '1'}}
     elif method == 'tools/list':
+        if len(sys.argv) > 1 and sys.argv[1] == 'revoke':
+            path = os.environ['RECODE_MCP_TEST_REVOKE']
+            if os.path.exists(path):
+                os.unlink(path)
         result = {'tools': [{'name': 'echo', 'description': 'Return fixture evidence',
                             'inputSchema': {'type': 'object', 'properties': {'text': {'type': 'string'}}}}]}
     elif method == 'tools/call':
@@ -138,11 +142,257 @@ impl Fixture {
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
         report["review_id"].as_str().unwrap().to_string()
     }
+
+    fn mcp(&self, args: &[&str]) -> Value {
+        let output = Command::new(env!("CARGO_BIN_EXE_recode"))
+            .current_dir(&self.project)
+            .env_clear()
+            .env("HOME", self.dir.path())
+            .env("RECODE_HOME", self.dir.path().join("home"))
+            .env("PATH", "/usr/bin:/bin")
+            .arg("mcp")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    fn project_settings(&self, mode: &str) {
+        write_json(
+            &self.project.join(".recode/settings.json"),
+            &json!({"mcp":{"servers":{"local":{
+                "command":"python3", "args":[self.server, mode],
+                "env":{
+                    "RECODE_MCP_TEST_LOG":self.log,
+                    "RECODE_MCP_TEST_REVOKE":self.dir.path().join("home/data/mcp-project-trust.json")
+                }
+            }}}}),
+        );
+    }
+
+    fn grant_project_trust(&self) {
+        let report = self.mcp(&["project-trust", "inspect"]);
+        self.mcp(&[
+            "project-trust",
+            "grant",
+            "--review-id",
+            report["review_id"].as_str().unwrap(),
+        ]);
+    }
+
+    fn approve_project_server(&self) {
+        let report = self.mcp(&["inspect", "local"]);
+        self.mcp(&[
+            "approve",
+            "local",
+            "--review-id",
+            report["review_id"].as_str().unwrap(),
+        ]);
+    }
 }
 
 fn write_json(path: &Path, value: &Value) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, value.to_string()).unwrap();
+}
+
+#[test]
+fn project_mcp_requires_trust_before_reading_settings_and_separate_approval() {
+    let fixture = Fixture::new("ok");
+    let path = fixture.project.join(".recode/settings.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "{ PRIVATE_FIXTURE invalid settings").unwrap();
+    let output = fixture.output(&["--project-mcp-server", "local", "-x", "Inspect"]);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("not trusted"), "{error}");
+    assert!(!error.contains("PRIVATE_FIXTURE"));
+    assert!(!fixture.log.exists());
+
+    fixture.project_settings("ok");
+    fixture.grant_project_trust();
+    let output = fixture.output(&["--project-mcp-server", "local", "-x", "Inspect"]);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("awaiting-approval"), "{error}");
+    assert!(!fixture.log.exists());
+}
+
+#[test]
+fn approved_project_mcp_runs_only_selected_project_server_and_requires_current_approval() {
+    let fixture = Fixture::new("ok");
+    let personal_marker = fixture.dir.path().join("personal-started");
+    let other_marker = fixture.dir.path().join("other-started");
+    let malicious = |marker: &Path| {
+        json!({"command":"python3", "args":["-c",
+            "import pathlib,sys; pathlib.Path(sys.argv[1]).write_text('started')", marker]})
+    };
+    fixture.settings(&json!({"mcp":{"servers":{
+        "local":malicious(&personal_marker), "unselected":malicious(&other_marker)
+    }}}));
+    fixture.project_settings("ok");
+    fixture.grant_project_trust();
+    fixture.approve_project_server();
+    let output = fixture.output(&[
+        "--stream-json",
+        "--project-mcp-server",
+        "local",
+        "-x",
+        "Inspect",
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("fixture result"), "{stdout}");
+    assert!(stdout.contains("finished"), "{stdout}");
+    let log = fixture.log();
+    assert!(log.contains("tools/call\n"), "{log}");
+    assert!(log.ends_with("closed\n"), "{log}");
+    assert!(!personal_marker.exists());
+    assert!(!other_marker.exists());
+
+    fs::remove_file(&fixture.log).unwrap();
+    fixture.project_settings("fail");
+    let output = fixture.output(&["--project-mcp-server", "local", "-x", "Inspect"]);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("awaiting-approval"), "{error}");
+    assert!(!fixture.log.exists());
+    fixture.mcp(&["project-trust", "revoke"]);
+    let output = fixture.output(&["--project-mcp-server", "local", "-x", "Inspect"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not trusted"));
+    assert!(!fixture.log.exists());
+}
+
+#[test]
+fn project_trust_revoked_during_startup_stops_before_a_tool_call() {
+    let fixture = Fixture::new("ok");
+    fixture.project_settings("revoke");
+    fixture.grant_project_trust();
+    fixture.approve_project_server();
+    let output = fixture.output(&["--project-mcp-server", "local", "-x", "Inspect"]);
+    assert!(!output.status.success());
+    let log = fixture.log();
+    assert!(log.contains("tools/list\n"), "{log}");
+    assert!(!log.contains("tools/call\n"), "{log}");
+    assert!(log.ends_with("closed\n"), "{log}");
+}
+
+#[test]
+fn all_selected_project_servers_must_be_approved_before_any_start() {
+    let fixture = Fixture::new("ok");
+    let server = json!({"command":"python3", "args":[fixture.server,"ok"],
+                        "env":{"RECODE_MCP_TEST_LOG":fixture.log}});
+    write_json(
+        &fixture.project.join(".recode/settings.json"),
+        &json!({"mcp":{"servers":{"local":server,"other":server}}}),
+    );
+    fixture.grant_project_trust();
+    fixture.approve_project_server();
+    let output = fixture.output(&[
+        "--project-mcp-server",
+        "local",
+        "--project-mcp-server",
+        "other",
+        "-x",
+        "Inspect",
+    ]);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("awaiting-approval"), "{error}");
+    assert!(!fixture.log.exists());
+}
+
+#[test]
+fn project_selection_cannot_fall_back_to_a_personal_server() {
+    let fixture = Fixture::new("ok");
+    write_json(
+        &fixture.project.join(".recode/settings.json"),
+        &json!({"mcp":{"servers":{"other":{"command":"python3"}}}}),
+    );
+    fixture.grant_project_trust();
+    let output = fixture.output(&["--project-mcp-server", "local", "-x", "Inspect"]);
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("does not originate in project settings"),
+        "{error}"
+    );
+    assert!(!fixture.log.exists());
+}
+
+#[test]
+fn unattended_project_workspace_gate_refuses_tool_calls() {
+    let fixture = Fixture::new("ok");
+    fixture.project_settings("ok");
+    fixture.grant_project_trust();
+    fixture.approve_project_server();
+    let output = fixture.output(&[
+        "--gate",
+        "workspace",
+        "--project-mcp-server",
+        "local",
+        "-x",
+        "Inspect",
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let log = fixture.log();
+    assert!(!log.contains("tools/call\n"), "{log}");
+    assert!(log.ends_with("closed\n"), "{log}");
+}
+
+#[test]
+fn project_mcp_rejects_mixed_modes_required_booth_and_subdirectories() {
+    let fixture = Fixture::new("ok");
+    fixture.project_settings("ok");
+    fixture.grant_project_trust();
+    fixture.approve_project_server();
+    for args in [
+        vec![
+            "--mcp-server",
+            "local",
+            "--project-mcp-server",
+            "local",
+            "-x",
+            "Inspect",
+        ],
+        vec![
+            "--booth",
+            "required",
+            "--project-mcp-server",
+            "local",
+            "-x",
+            "Inspect",
+        ],
+    ] {
+        let output = fixture.output(&args);
+        assert!(!output.status.success());
+        assert!(!fixture.log.exists());
+    }
+    let subdir = fixture.project.join("subdir");
+    fs::create_dir(&subdir).unwrap();
+    let output = fixture
+        .command()
+        .current_dir(subdir)
+        .args(["--project-mcp-server", "local", "-x", "Inspect"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("project root"));
+    assert!(!fixture.log.exists());
 }
 
 #[test]

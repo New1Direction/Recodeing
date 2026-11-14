@@ -82,7 +82,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v6` | `crates/recode/src/line.rs` | Built-in JSON, delegation and opt-in personal MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v7` | `crates/recode/src/line.rs` | Built-in JSON, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-mcp-fingerprint@v2` | `crates/recode-mcp/src/config.rs` | Project MCP approval identity; version 1 approvals require renewed approval |
 | `recode-mcp-inventory@v1` | `crates/recode/src/mcp.rs` | Offline view of configured MCP server preflight and stored approval state |
 | `recode-mcp-personal-inventory@v1` | `crates/recode/src/mcp.rs` | Offline list of personal MCP server preflight states |
@@ -127,11 +127,11 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 - **Project executable configuration must not run before project trust.** Settings can start
   programs, loosen the gate or redirect a model connection. The CLI can record trust scoped to
   project MCP settings, but general project trust is not implemented and the CLI does not start
-  project MCP servers, hooks, pedals or rack tools.
+  project hooks, pedals or rack tools.
   Explicit offline MCP inspection reads project settings for review but does not start anything;
-  a recorded server approval alone does not start it. The conversation CLI can start only
-  explicitly selected personal MCP servers. Future project support must enforce project trust
-  and separate approval for each project server.
+  a recorded server approval alone does not start it. The conversation CLI can start explicitly
+  selected personal servers or project servers with MCP-only project trust and separate
+  definition-bound approval for each project server.
 - **Pedals and MCP servers are long-lived children that speak JSON on pipes, so they are started
   from Rust.** The C process runner is for commands the model runs: process groups, timeouts,
   output capture, the booth.

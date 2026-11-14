@@ -550,6 +550,21 @@ impl Agent {
             .collect())
     }
 
+    /// Capture offered names without blocking the async worker on project trust or approval I/O.
+    /// Cancellation stops waiting; an underlying filesystem operation may continue in its worker.
+    pub async fn offered_tool_names_with_cancel(
+        &self,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<String>, AgentError> {
+        Ok(self
+            .offered_tools_for_turn(cancel)
+            .await?
+            .specs
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect())
+    }
+
     fn offered_tools(&self) -> Result<mcp::Snapshot, AgentError> {
         let hub = self.offered_hub();
         mcp::Snapshot::capture(self.builtin_tools(), hub.as_ref())

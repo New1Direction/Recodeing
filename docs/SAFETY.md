@@ -27,8 +27,9 @@ project context. `--gate workspace` and the default `--gate free` have different
 The gate treats external tools as having unverified effects, regardless of their own read-only
 claims. By default, `ask` and `workspace` modes ask before those calls; configured rules or
 remembered approvals can allow them. `free` allows them; `bypass` skips the core checks but still
-runs hooks. `--mcp-server NAME` starts an explicitly selected personal server; project servers
-are not started by the CLI. MCP server processes are not confined by the gate or the command
+runs hooks. `--mcp-server NAME` starts an explicitly selected personal server;
+`--project-mcp-server NAME` requires MCP-only project trust and a separate approval of that
+server's definition. MCP server processes are not confined by the gate or the command
 booth, and can access resources available to the user.
 The MCP library marks server-reported failures and errors after possible dispatch as having unknown
 side effects; callers should stop and review before retrying.
@@ -37,7 +38,7 @@ side effects; callers should stop and review before retrying.
 if it cannot be applied. The sandbox restricts writes and network, not reads, and temporary
 locations remain writable. `--booth auto` can run a command without confinement when the sandbox
 is unavailable and reports that fallback. It is not equivalent to `required`. The CLI refuses to
-combine `--booth required` with `--mcp-server` because the booth cannot confine MCP servers.
+combine `--booth required` with either MCP selection flag because the booth cannot confine MCP servers.
 
 Swarm role agents have file tools but no shell. An explicit `--swarm-check` is separate: it runs
 in a check copy with the required OS sandbox or a configured VM. A VM adds a different boundary,

@@ -441,6 +441,12 @@ async fn revoked_project_access_stops_before_sending_the_tool_catalog_to_the_mod
             assert!(approvals.revoke(&root, "local").unwrap());
         }
         assert!(agent.offered_tool_names().is_err());
+        assert!(
+            agent
+                .offered_tool_names_with_cancel(&CancellationToken::new())
+                .await
+                .is_err()
+        );
         let error = agent.turn("Inspect", |_| {}).await.err().unwrap();
         assert!(error.to_string().contains("not ready"));
         if revoke_trust {
@@ -452,4 +458,23 @@ async fn revoked_project_access_stops_before_sending_the_tool_catalog_to_the_mod
         assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
         hub.shutdown().await;
     }
+}
+
+#[tokio::test]
+async fn cancelled_async_catalog_check_stops_before_discovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, fake, _) = setup(dir.path(), false, false, "Inspect", "ok").await;
+    let provider = provider();
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.attach_mcp(hub.clone()).unwrap();
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let error = agent
+        .offered_tool_names_with_cancel(&cancel)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("interrupted"));
+    assert_eq!(provider.request_count(), 0);
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+    hub.shutdown().await;
 }

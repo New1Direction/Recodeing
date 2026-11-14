@@ -55,7 +55,12 @@ pub(super) fn print_capabilities() -> Result<()> {
         "project_trust_scope": "project_mcp_settings",
         "project_trust_unix_only": true,
         "max_selected_servers": super::mcp::MAX_SELECTED_SERVERS,
-        "project_servers_supported": false,
+        "project_servers_supported": true,
+        "project_server_flag": "--project-mcp-server",
+        "project_trust_required": true,
+        "project_server_approval_required": true,
+        "project_root_required": true,
+        "mix_personal_and_project_supported": false,
         "deferred_tools_supported": false,
         "server_questions_supported": false,
         "oauth_login_command_supported": false,
@@ -64,7 +69,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         "server_processes_sandboxed": false
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v6",
+        "format": "recode-cli-capabilities@v7",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -481,7 +486,7 @@ pub(super) async fn run(
         EncoderOptions::default(),
         SessionInfo {
             cwd: Some(safe_cwd.clone()),
-            tools: agent.offered_tool_names()?,
+            tools: agent.offered_tool_names_with_cancel(&cancel).await?,
             ..SessionInfo::default()
         },
     );

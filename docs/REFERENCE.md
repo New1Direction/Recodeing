@@ -60,7 +60,7 @@ shortens long fields; it may still reveal other private information in project p
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v6` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v7` JSON object describing the built-in
 JSON input and output limits and read-only delegation support. It does not contact a provider or
 open a project. Older builds can report earlier versions; clients should inspect the format
 and ignore fields they do not recognize.
@@ -260,7 +260,8 @@ it does not mean the server was contacted, project trust was checked, or the ser
 `error_code` gives a reason when known.
 `fingerprint_available` means the configured definition could be fingerprinted, not that the
 server is safe. The `servers_started` and `agent_integration` fields are always false for this
-offline inspection command; a separate conversation can use explicitly selected personal servers.
+offline inspection command; a separate conversation can use explicitly selected personal or
+approved project servers.
 
 Each `servers` entry includes `name`, `name_redacted`, `origin` (`user` or `project`), `transport` (`stdio`,
 `http`, or null), `deferred`, `preflight`, `error_code`, and `fingerprint_available`. The top
@@ -308,14 +309,29 @@ recode mcp project-trust grant --review-id REVIEW_ID_FROM_INSPECTION
 The ID binds the canonical project root and its observed directory device and inode. A changed
 directory invalidates the review and requires a new inspection. Trust does not approve any MCP
 server, enable hooks, pedals, rack tools, or trust other project settings. Each project server
-still needs its own definition-bound approval. Recording trust and approval does not start it;
-the CLI cannot yet start project-configured servers.
+still needs its own definition-bound approval. Recording trust and approval does not start it.
 
-`recode mcp project-trust revoke` removes the MCP-only trust record. A running library hub using
-that store checks trust again before offering or calling project tools, but revocation does not
-stop an existing process or undo work already sent. Checks can race with directory replacement,
-server startup, or dispatch. Filesystems can reuse directory identities; the ID does not bind
-directory contents. Project MCP trust currently supports Unix only.
+From the project root, inspect and approve the server separately, then explicitly select it:
+
+```sh
+recode mcp inspect NAME
+recode mcp approve NAME --review-id SERVER_REVIEW_ID_FROM_INSPECTION
+recode --project-mcp-server NAME --gate workspace
+```
+
+The CLI checks project MCP trust before loading project settings for this option, and requires
+the selected definition to originate in project settings. It checks every selection before
+starting any of them. Repeat `--project-mcp-server NAME` to select up to eight servers; personal
+and project server flags cannot be mixed in one conversation. The CLI rechecks trust and each
+server's approval before offering or calling its tools. The explicit offline inspection commands
+read settings for review without requiring a trust grant. Project trust applies only to MCP: the
+CLI does not apply other project settings to enable hooks, pedals, rack tools or model connections.
+
+`recode mcp project-trust revoke` removes the MCP-only trust record. Revocation does not stop an
+existing process or undo work already sent, and background tool-list refreshes can continue until
+the server stops. Checks can race with directory replacement, server startup, or dispatch.
+Filesystems can reuse directory identities; the ID does not bind directory contents. Project MCP
+trust currently supports Unix only.
 
 The trust file is `~/.local/share/recode/mcp-project-trust.json` (or under `RECODE_HOME/data`).
 It has the same file size, symlink and uncoordinated-writer limits as MCP approvals and is not
@@ -341,8 +357,7 @@ change after review. The local approvals file does not coordinate concurrent wri
 lose one another's updates. A write is refused if the existing approval data contains recognized
 credential-like text. The approval file must be a regular file, not a symlink, and at most 4 MiB.
 If approval or revocation output fails after the write, inspect the recorded
-state before trying again. The CLI agent does not start project-configured servers. The library
-is available to developers with its own
+state before trying again. The library is available to developers with its own
 [limits](../crates/recode-mcp/src/INTERFACE.md#limits).
 
 ## Use a personal MCP server
@@ -391,16 +406,16 @@ by this option.
 
 **Limits:** A selected server starts before the model request and may run code or make network
 requests. Server processes are not confined by the command booth and can access resources
-available to the user. `--booth required` cannot be combined with `--mcp-server`, because it
-cannot confine the server. Environment references are expanded when starting the selected server;
+available to the user. `--booth required` cannot be combined with either MCP selection flag,
+because it cannot confine the server. Environment references are expanded when starting the selected server;
 recognizable literal credentials in its definition are refused. The detector cannot recognize
 every secret. Disabled or deferred selections, missing names, duplicate names, settings
 warnings, and startup timeouts outside 1–120 seconds are refused before any server starts. If a
 selected server fails or the hub reports a tool-list warning, the turn stops rather than silently
 dropping the reported tool. The MCP SDK can drop some malformed entries before the hub sees them.
 MCP tool catalogs are limited to 64 tools and 1 MiB in the agent. Server questions and progress
-are not available. The CLI has no MCP OAuth login command, and project servers and swarm-role
-MCP tools are not wired. On normal exit, errors, and handled interrupts, the CLI requests server
+are not available. The CLI has no MCP OAuth login command, and swarm-role MCP tools are not wired.
+These limits also apply to selected project servers. On normal exit, errors, and handled interrupts, the CLI requests server
 shutdown and waits for cleanup. Interrupting startup can wait for its configured deadline;
 a forced kill, power loss, a process that does not exit, or descendants escaping the server's
 process group can leave work running. A server may change behavior without notice, and a dispatched call can have an unknown
@@ -435,9 +450,10 @@ hub.shutdown().await;
 Marking project-origin servers and recording trust after a person's authorization are the caller's
 responsibility. Without a configured trust store, the caller must enforce trust independently;
 per-server approvals still apply. `Agent::offered_tool_names` returns a `Result`, because the
-current catalog can fail validation and its trust checks can block on the filesystem.
+current catalog can fail validation and its trust checks can block on the filesystem. Async callers
+can use `Agent::offered_tool_names_with_cancel` to perform those checks on a blocking worker.
 
-**Limits:** The CLI attaches only explicitly selected personal servers. Only the normal agent profile can use MCP tools;
+**Limits:** The CLI attaches only explicitly selected servers. Only the normal agent profile can use MCP tools;
 helpers and swarm roles cannot. A turn refuses deferred MCP tools, more than 64 tools, or a
 catalog over 1 MiB. A server's initial listing is allocated before these agent limits apply.
 Recognized credentials in tool metadata are refused; text results are redacted before observation

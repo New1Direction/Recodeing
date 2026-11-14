@@ -7,7 +7,7 @@ use recode_agent::eval::{self, EvalOptions, EvalOutcome};
 use recode_agent::swarm::{self, SwarmCheck, SwarmOptions, SwarmProviders, SwarmUpdate};
 use recode_agent::{Agent, Update};
 use recode_core::config::{ConnectionKind, GateMode};
-use recode_core::paths::Dirs;
+use recode_core::paths::{Dirs, find_project_root};
 use recode_core::{Answer, Block, CancellationToken, Coded, Delivery, MessageKind, Provider, Role};
 use recode_llm::{
     AnthropicProvider, ConnectionSpec, HttpOptions, MockProvider, OpenAiResponsesProvider,
@@ -68,6 +68,9 @@ struct Args {
     /// Bind each selected personal server to its inspected review ID, in selection order.
     #[arg(long = "mcp-review-id", value_name = "ID", requires = "mcp_servers")]
     mcp_review_ids: Vec<String>,
+    /// Start a named, trusted and approved project MCP server (repeat for several).
+    #[arg(long = "project-mcp-server", value_name = "NAME", conflicts_with_all = ["mcp_servers", "mcp_review_ids", "swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
+    project_mcp_servers: Vec<String>,
     /// Let the normal agent or swarm roles batch reads across temporary local snapshots.
     #[arg(long, conflicts_with_all = ["list_takes", "export_take", "eval", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade"])]
     local_workers: bool,
@@ -237,7 +240,9 @@ fn main() -> Result<()> {
 
 async fn run_cli() -> Result<()> {
     let mut args = Args::parse();
-    if !args.mcp_servers.is_empty() && matches!(args.booth, BoothArg::Required) {
+    if (!args.mcp_servers.is_empty() || !args.project_mcp_servers.is_empty())
+        && matches!(args.booth, BoothArg::Required)
+    {
         bail!("--booth required cannot confine MCP servers; no server was started");
     }
     let mut queued_prompts = None;
@@ -1150,10 +1155,22 @@ async fn run_cli() -> Result<()> {
     let mut active_hub = None;
     let completion: Result<()> = async {
         if !args.mcp_servers.is_empty() {
-            start_personal_mcp(
+            start_mcp(
                 &mut agent,
                 &args.mcp_servers,
                 &args.mcp_review_ids,
+                false,
+                &cwd,
+                &interrupts,
+                &mut active_hub,
+            )
+            .await?;
+        } else if !args.project_mcp_servers.is_empty() {
+            start_mcp(
+                &mut agent,
+                &args.project_mcp_servers,
+                &[],
+                true,
                 &cwd,
                 &interrupts,
                 &mut active_hub,
@@ -1247,35 +1264,53 @@ async fn run_cli() -> Result<()> {
     completion
 }
 
-async fn start_personal_mcp(
+async fn start_mcp(
     agent: &mut Agent,
     names: &[String],
     review_ids: &[String],
+    project: bool,
     cwd: &Path,
     interrupts: &InterruptState,
     active_hub: &mut Option<recode_mcp::Hub>,
 ) -> Result<()> {
-    let dirs =
-        Dirs::from_env().context("personal MCP servers require configured user directories")?;
+    let dirs = Dirs::from_env().context("MCP servers require configured user directories")?;
     let root = cwd
         .canonicalize()
         .context("cannot resolve the project directory")?;
+    if project {
+        let discovered = find_project_root(&root, Path::exists)
+            .canonicalize()
+            .context("cannot resolve the project root")?;
+        if discovered != root {
+            bail!("run from the project root to use project MCP servers");
+        }
+    }
     let names = names.to_vec();
     let review_ids = review_ids.to_vec();
     let count = names.len();
     let hub = tokio::task::spawn_blocking(move || {
-        mcp::selected_user_hub(&dirs, &root, &names, &review_ids)
+        if project {
+            mcp::selected_project_hub(&dirs, &root, &names)
+        } else {
+            mcp::selected_user_hub(&dirs, &root, &names, &review_ids)
+        }
     })
     .await
-    .context("the personal MCP settings reader stopped unexpectedly")??;
+    .context("the MCP settings reader stopped unexpectedly")??;
     *active_hub = Some(hub.clone());
     *interrupts
         .mcp
         .lock()
         .map_err(|_| anyhow::anyhow!("interrupt controller unavailable"))? = Some(hub.clone());
-    eprintln!(
-        "[starting {count} selected personal MCP server(s); project settings are not loaded; servers are not sandboxed]"
-    );
+    if project {
+        eprintln!(
+            "[starting {count} selected project MCP server(s); trust and approvals checked; servers are not sandboxed]"
+        );
+    } else {
+        eprintln!(
+            "[starting {count} selected personal MCP server(s); project settings are not loaded; servers are not sandboxed]"
+        );
+    }
     let startup_cancel = CancellationToken::new();
     *interrupts
         .active
@@ -1294,22 +1329,21 @@ async fn start_personal_mcp(
         start.await;
         bail!("MCP startup was interrupted");
     }
+    if startup_cancel.is_cancelled() {
+        bail!("MCP startup was interrupted");
+    }
+    agent.attach_mcp(hub.clone())?;
+    // Validate metadata and project access before beginning a model request, off the async worker.
+    agent
+        .offered_tool_names_with_cancel(&startup_cancel)
+        .await?;
+    if startup_cancel.is_cancelled() {
+        bail!("MCP startup was interrupted");
+    }
     *interrupts
         .active
         .lock()
         .map_err(|_| anyhow::anyhow!("interrupt controller unavailable"))? = None;
-    if startup_cancel.is_cancelled() {
-        bail!("MCP startup was interrupted");
-    }
-    hub.ready_tools().map_err(|_| {
-        anyhow::anyhow!(
-            "a selected personal MCP server or its tool list is not ready ({}); check its configuration",
-            mcp::failure_codes(&hub)
-        )
-    })?;
-    agent.attach_mcp(hub.clone())?;
-    // Validate metadata before beginning a model request.
-    agent.offered_tool_names()?;
     Ok(())
 }
 
