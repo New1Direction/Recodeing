@@ -72,6 +72,11 @@ pub enum McpError {
     /// The server sent something this client does not handle.
     #[error("MCP server `{server}` sent something this client cannot use: {reason}")]
     Unsupported { server: String, reason: String },
+    /// A tool definition repeats a value supplied through a server environment reference.
+    #[error(
+        "MCP server `{server}` advertised tool metadata containing a configured environment value"
+    )]
+    SensitiveToolMetadata { server: String },
 }
 
 impl Coded for McpError {
@@ -92,6 +97,7 @@ impl Coded for McpError {
             McpError::Login { .. } => "mcp_login_failed",
             McpError::Io { .. } => "mcp_io",
             McpError::Unsupported { .. } => "mcp_unsupported",
+            McpError::SensitiveToolMetadata { .. } => "mcp_sensitive_metadata",
         }
     }
 
@@ -130,6 +136,11 @@ mod tests {
         );
         assert!(text.contains("${DB_TOKEN:-default}"), "{text}");
         assert!(!error.retryable());
+        let metadata = McpError::SensitiveToolMetadata {
+            server: "db".into(),
+        };
+        assert_eq!(metadata.code(), "mcp_sensitive_metadata");
+        assert!(!metadata.retryable());
         assert!(
             McpError::StartTimeout {
                 server: "db".into(),

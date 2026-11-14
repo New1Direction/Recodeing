@@ -277,6 +277,7 @@ impl RmcpConnector {
             askers,
             events,
             secrets,
+            target.secrets.clone(),
         ))
     }
 
@@ -353,6 +354,7 @@ impl RmcpConnector {
             None,
             askers,
             events,
+            target.secrets.clone(),
             target.secrets.clone(),
         ))
     }
@@ -700,6 +702,8 @@ struct RmcpClient {
     /// What the server was given from the environment. Taken out of its stderr and of its error
     /// messages before they leave this file.
     secrets: Secrets,
+    /// Values explicitly expanded into settings; tool metadata containing one is not offered.
+    metadata_secrets: Secrets,
 }
 
 impl RmcpClient {
@@ -710,6 +714,7 @@ impl RmcpClient {
         askers: Arc<AskerStack>,
         events: EventSink,
         secrets: Secrets,
+        metadata_secrets: Secrets,
     ) -> Arc<dyn McpClient> {
         let peer = service.peer().clone();
         let info = peer.peer_info();
@@ -774,6 +779,7 @@ impl RmcpClient {
             listener: Mutex::new(listener),
             closed: Mutex::new(None),
             secrets,
+            metadata_secrets,
         });
         // Never serve an expired answer because a fresh request failed: a caller must see the
         // failure. Fresh answers within the server's own `ttlMs` are still reused.
@@ -792,6 +798,28 @@ impl RmcpClient {
     /// environment is taken out, and the rest is kept to a sensible length.
     fn server_text(&self, text: &str) -> String {
         clip(&self.secrets.redact(text), SERVER_TEXT_IN_ERROR_BYTES)
+    }
+
+    fn checked_tool_metadata(&self, tool: ToolInfo) -> Result<ToolInfo, McpError> {
+        if self.metadata_secrets.is_empty() {
+            return Ok(tool);
+        }
+        let sensitive = self.metadata_secrets.contains_in(&tool.name)
+            || tool
+                .title
+                .as_deref()
+                .is_some_and(|text| self.metadata_secrets.contains_in(text))
+            || tool
+                .description
+                .as_deref()
+                .is_some_and(|text| self.metadata_secrets.contains_in(text))
+            || self.metadata_secrets.contains_in_json(&tool.input_schema);
+        if sensitive {
+            return Err(McpError::SensitiveToolMetadata {
+                server: self.server.clone(),
+            });
+        }
+        Ok(tool)
     }
 
     async fn service_error(&self, error: ServiceError) -> McpError {
@@ -1019,7 +1047,7 @@ impl McpClient for RmcpClient {
             let next_cursor = match self.peer.list_tools(Some(params)).await {
                 Ok(page) => {
                     for tool in &page.tools {
-                        tools.push(self.convert("tool list", tool)?);
+                        tools.push(self.checked_tool_metadata(self.convert("tool list", tool)?)?);
                     }
                     page.next_cursor
                 }
@@ -1028,7 +1056,9 @@ impl McpClient for RmcpClient {
                 // page again entry by entry, so that one bad tool costs one tool.
                 Err(ServiceError::UnexpectedResponse) => {
                     let (page, next_cursor) = self.list_tools_page_loosely(cursor.clone()).await?;
-                    tools.extend(page);
+                    for tool in page {
+                        tools.push(self.checked_tool_metadata(tool)?);
+                    }
                     next_cursor
                 }
                 Err(error) => return Err(self.service_error(error).await),

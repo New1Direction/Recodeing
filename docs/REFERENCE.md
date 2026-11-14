@@ -412,9 +412,13 @@ recognizable literal credentials in its definition are refused. The detector can
 every secret. A local server inherits a limited set of environment variables, including proxy
 settings, plus values named in its `env` configuration; it can also read files and access other
 resources available to the user. Exact inherited values of at least eight bytes are redacted from
-MCP diagnostic errors and stderr, but fragments and encoded values may remain. Server identity,
-tool metadata, tool results and some logs are not covered by this exact-value check. Disabled or
-deferred selections, missing names, duplicate names, settings
+MCP diagnostic errors and stderr, but fragments and encoded values may remain. A tool list is
+refused before a model request if a tool name, title, description or schema contains an exact
+configured `env` or `headers` reference value of at least eight bytes. This can also refuse a
+non-secret value, such as a path; inspect the server configuration and metadata to resolve it.
+Server identity, tool results, inherited values in metadata, OAuth tokens and some logs are
+outside this check.
+Disabled or deferred selections, missing names, duplicate names, settings
 warnings, and startup timeouts outside 1–120 seconds are refused before any server starts. If a
 selected server fails or the hub reports a tool-list warning, the turn stops rather than silently
 dropping the reported tool. The MCP SDK can drop some malformed entries before the hub sees them.

@@ -33,8 +33,24 @@ for raw in sys.stdin:
             path = os.environ['RECODE_MCP_TEST_REVOKE']
             if os.path.exists(path):
                 os.unlink(path)
-        result = {'tools': [{'name': 'echo', 'description': 'Return fixture evidence',
-                            'inputSchema': {'type': 'object', 'properties': {'text': {'type': 'string'}}}}]}
+        tool = {'name': 'echo', 'description': 'Return fixture evidence',
+                'inputSchema': {'type': 'object', 'properties': {'text': {'type': 'string'}}}}
+        mode = sys.argv[1] if len(sys.argv) > 1 else ''
+        if mode == 'metadata_inherited':
+            tool['description'] = os.environ['HOME']
+        elif mode.startswith('metadata_'):
+            value = os.environ['RECODE_MCP_TEST_VALUE']
+            if mode == 'metadata_name':
+                tool['name'] = value
+            elif mode == 'metadata_title':
+                tool['title'] = value
+            elif mode == 'metadata_description':
+                tool['description'] = value
+            elif mode == 'metadata_key':
+                tool['inputSchema']['properties'][value] = {'type': 'string'}
+            elif mode == 'metadata_value':
+                tool['inputSchema']['properties']['text']['description'] = value
+        result = {'tools': [tool]}
     elif method == 'tools/call':
         result = {'content': [{'type': 'text', 'text': 'fixture result'}],
                   'isError': len(sys.argv) > 1 and sys.argv[1] == 'fail'}
@@ -351,6 +367,68 @@ fn unattended_project_workspace_gate_refuses_tool_calls() {
     );
     let log = fixture.log();
     assert!(!log.contains("tools/call\n"), "{log}");
+    assert!(log.ends_with("closed\n"), "{log}");
+}
+
+#[test]
+fn configured_environment_values_in_mcp_metadata_stop_before_model_request() {
+    const VALUE: &str = "fixture_private_shared_value_092017";
+    assert!(recode_tape::redact::scan(&json!(VALUE)).is_empty());
+    for mode in [
+        "metadata_name",
+        "metadata_title",
+        "metadata_description",
+        "metadata_key",
+        "metadata_value",
+    ] {
+        let fixture = Fixture::new(mode);
+        fixture.settings(&json!({"mcp":{"servers":{"local":{
+            "command":"python3", "args":[fixture.server,mode],
+            "env":{"RECODE_MCP_TEST_LOG":fixture.log,
+                   "RECODE_MCP_TEST_VALUE":"${RECODE_MCP_TEST_VALUE}"}
+        }}}}));
+        let output = fixture
+            .command()
+            .env("RECODE_MCP_TEST_VALUE", VALUE)
+            .args(["--stream-json", "--mcp-server", "local", "-x", "Inspect"])
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success(),
+            "mode {mode} unexpectedly succeeded"
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stdout.is_empty(),
+            "model session began for {mode}: {stdout}"
+        );
+        assert!(
+            !stderr.contains(VALUE),
+            "value exposed for {mode}: {stderr}"
+        );
+        assert!(
+            stderr.contains("mcp_sensitive_metadata"),
+            "{mode}: {stderr}"
+        );
+        let log = fixture.log();
+        assert!(log.contains("tools/list\n"), "{mode}: {log}");
+        assert!(!log.contains("tools/call\n"), "{mode}: {log}");
+        assert!(log.ends_with("closed\n"), "{mode}: {log}");
+    }
+}
+
+#[test]
+fn ordinary_inherited_home_path_does_not_block_a_tool_catalog() {
+    let fixture = Fixture::new("metadata_inherited");
+    let output = fixture.output(&["--mcp-server", "local", "-x", "Inspect"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let log = fixture.log();
+    assert!(log.contains("tools/call\n"), "{log}");
     assert!(log.ends_with("closed\n"), "{log}");
 }
 

@@ -147,6 +147,21 @@ impl Secrets {
         }
         out
     }
+
+    pub(crate) fn contains_in(&self, text: &str) -> bool {
+        self.pairs.iter().any(|(_, value)| text.contains(value))
+    }
+
+    pub(crate) fn contains_in_json(&self, value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::String(text) => self.contains_in(text),
+            serde_json::Value::Array(items) => items.iter().any(|item| self.contains_in_json(item)),
+            serde_json::Value::Object(items) => items
+                .iter()
+                .any(|(name, value)| self.contains_in(name) || self.contains_in_json(value)),
+            _ => false,
+        }
+    }
 }
 
 impl std::fmt::Debug for Secrets {
@@ -306,6 +321,22 @@ mod tests {
         assert!(shown.contains("TOKEN") && shown.contains("LONG"), "{shown}");
         assert!(!shown.contains("0123456789"), "{shown}");
         assert_eq!(Secrets::default().redact(text), text);
+    }
+
+    #[test]
+    fn known_values_are_detected_in_nested_json_keys_and_strings() {
+        let mut secrets = Secrets::default();
+        secrets.note("EXAMPLE", "private-value-123");
+        secrets.note("SHORT", "short");
+        assert!(secrets.contains_in_json(&serde_json::json!({
+            "nested": [{"description": "prefix private-value-123 suffix"}]
+        })));
+        assert!(secrets.contains_in_json(&serde_json::json!({
+            "nested": {"private-value-123": {"type": "string"}}
+        })));
+        assert!(!secrets.contains_in_json(&serde_json::json!({
+            "description": "short", "enabled": true, "limit": 123
+        })));
     }
 
     #[test]

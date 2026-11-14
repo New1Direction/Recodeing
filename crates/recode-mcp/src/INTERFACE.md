@@ -203,7 +203,11 @@ with `"env": {"GITHUB_TOKEN": "${GITHUB_TOKEN}"}`.
 for a server. They are replaced by `[redacted: NAME]` in that server's `stderr_tail` and in every
 `McpError` that quotes the server. For local servers, the connector also redacts the exact values
 it passes through from the inherited allowlist and `env_allow`; these extra values are not part of
-`Target::secrets()`. `Debug` output of a target shows names only.
+`Target::secrets()`. `Debug` output of a target shows names only. The standard connector refuses a
+tool list if a tool name, title, description, or schema repeats an exact value expanded from an
+`env` or `headers` reference. This stops the catalog before it is offered to an agent; it may also
+reject a non-secret value such as a path. Custom `Connector` implementations must provide their
+own protection.
 
 ## Login (`oauth.rs`)
 
@@ -267,9 +271,10 @@ what environment a process gets and what it redacts.
   Concurrent approval-file writers are not coordinated.
 - Redaction finds exact values of 8 bytes or more that were read from the environment. Inherited
   non-UTF-8 values are compared as lossy text. It does not find parts of a value, encoded forms,
-  or values written directly in settings. Server identity, tool metadata and tool results are
-  not searched for these values here. SDK logging and subscription warnings are outside this
-  diagnostic redaction.
+  or values written directly in settings. The tool-metadata check covers explicitly expanded
+  values, not inherited values or OAuth tokens; it has the same length and exact-match limits.
+  Server identity and tool results are not searched for these values here. SDK logging and
+  subscription warnings are outside this diagnostic redaction.
 - No limit on how many tools one server lists; mark large catalogs `deferred`.
 - A project approval is checked before each tool, resource and prompt request, including one
   removed by another process. Revocation does not stop a running server, and a request already

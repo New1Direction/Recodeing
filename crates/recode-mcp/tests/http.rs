@@ -175,6 +175,40 @@ async fn header_values_are_expanded_and_sent_with_every_request() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tool_metadata_cannot_repeat_a_configured_header_value() {
+    const VALUE: &str = "fixture_private_header_value_80492";
+    assert!(recode_tape::redact::scan(&json!(VALUE)).is_empty());
+    for era in [Era::Modern, Era::Handshake] {
+        let server = HttpFake::start(
+            era,
+            Reply::Json,
+            Guard::Header {
+                name: "x-api-key".into(),
+                value: VALUE.into(),
+            },
+        )
+        .await;
+        *server.app.tool_description.lock().unwrap() = Some(VALUE.into());
+        let sandbox = Sandbox::new();
+        let hub = started(
+            &sandbox,
+            remote(&server.url, &[("X-Api-Key", "${API_KEY}")]),
+            &[("API_KEY", VALUE)],
+        )
+        .await;
+        let status = hub.server_status("remote").unwrap();
+        assert_eq!(status.state, ServerState::Failed);
+        let error = status.error.unwrap();
+        assert_eq!(error.code(), "mcp_sensitive_metadata");
+        assert!(!error.to_string().contains(VALUE));
+        assert!(hub.specs().is_empty());
+        assert!(server.methods().iter().any(|method| method == "tools/list"));
+        assert!(!server.methods().iter().any(|method| method == "tools/call"));
+        hub.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_static_bearer_token_authenticates_and_a_wrong_one_is_a_plain_failure() {
     for era in [Era::Modern, Era::Handshake] {
         let server = HttpFake::start(

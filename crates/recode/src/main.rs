@@ -1334,9 +1334,15 @@ async fn start_mcp(
     }
     agent.attach_mcp(hub.clone())?;
     // Validate metadata and project access before beginning a model request, off the async worker.
-    agent
-        .offered_tool_names_with_cancel(&startup_cancel)
-        .await?;
+    if let Err(error) = agent.offered_tool_names_with_cancel(&startup_cancel).await {
+        if startup_cancel.is_cancelled() {
+            bail!("MCP startup was interrupted");
+        }
+        bail!(
+            "MCP startup or its tool catalog could not be validated ({}): {error}",
+            mcp::failure_codes(&hub)
+        );
+    }
     if startup_cancel.is_cancelled() {
         bail!("MCP startup was interrupted");
     }
