@@ -63,6 +63,8 @@ pub struct VmConfig {
 
 #[derive(Debug, thiserror::Error)]
 pub enum VmError {
+    #[error("the VM check was cancelled before it started")]
+    CancelledBeforeStart,
     #[error("VM configuration or an asset cannot be read")]
     Io,
     #[error("invalid or unsupported VM configuration")]
@@ -80,6 +82,7 @@ pub enum VmError {
 impl Coded for VmError {
     fn code(&self) -> &'static str {
         match self {
+            Self::CancelledBeforeStart => "cancelled_before_start",
             Self::Io => "vm_io",
             Self::Config => "vm_config",
             Self::Digest => "vm_digest",
@@ -202,7 +205,7 @@ fn read_asset(asset: &Asset, limit: u64) -> Result<Vec<u8>, VmError> {
 
 /// Run one user-requested command without host mounts or a network device.
 pub fn run_vm_check(config: &VmConfig, root: &Path, command: &str, timeout_ms: u64) -> ToolOutput {
-    run(config, root, root, command, timeout_ms)
+    run(config, root, root, command, timeout_ms, None)
 }
 
 pub(crate) fn run(
@@ -211,30 +214,35 @@ pub(crate) fn run(
     cwd: &Path,
     command: &str,
     timeout_ms: u64,
+    cancel: Option<&recode_core::CancellationToken>,
 ) -> ToolOutput {
-    match execute(config, root, cwd, command, timeout_ms) {
-        Ok((code, stdout, dropped)) => {
-            let text = format!(
-                "disposable VM (no host mount or network device)\nexit code {code}\n--- output ---\n{stdout}"
-            );
-            let output = if code == 0 {
-                ToolOutput::ok(text)
-            } else {
-                ToolOutput::error(text)
-            };
-            output
-                .with_display(Display::Command {
-                    command: command.into(),
-                    exit_code: Some(code),
-                    background_pid: None,
-                    timed_out: false,
-                })
-                .with_data(json!({"booth":"vm","exit_code":code,"stdout_dropped":dropped}))
-        }
+    match execute(config, root, cwd, command, timeout_ms, cancel) {
+        Ok((code, stdout, dropped)) => completed_result(command, code, &stdout, dropped),
         Err(error) => ToolOutput::error(format!("VM check did not complete: {error}")).with_data(
             json!({"booth":"vm","outcome_unknown":matches!(error, VmError::OutcomeUnknown)}),
         ),
     }
+}
+
+fn completed_result(command: &str, code: i32, stdout: &str, dropped: u64) -> ToolOutput {
+    let incomplete = dropped > 0;
+    let safe = crate::command::safe_captured_output(stdout, incomplete);
+    let text = format!(
+        "disposable VM (no host mount or network device)\nexit code {code}\n--- output ---\n{safe}"
+    );
+    let output = if code == 0 {
+        ToolOutput::ok(text)
+    } else {
+        ToolOutput::error(text)
+    };
+    output
+        .with_display(Display::Command {
+            command: command.into(),
+            exit_code: Some(code),
+            background_pid: None,
+            timed_out: false,
+        })
+        .with_data(json!({"booth":"vm","exit_code":code,"stdout_dropped":dropped,"output_omitted":incomplete}))
 }
 
 fn execute(
@@ -243,10 +251,11 @@ fn execute(
     cwd: &Path,
     command: &str,
     timeout_ms: u64,
+    cancel: Option<&recode_core::CancellationToken>,
 ) -> Result<(i32, String, u64), VmError> {
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     {
-        let _ = (config, root, cwd, command, timeout_ms);
+        let _ = (config, root, cwd, command, timeout_ms, cancel);
         return Err(VmError::Config);
     }
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -329,17 +338,26 @@ fn execute(
                 library_dir.as_os_str().to_os_string(),
             ));
         }
-        let result = recode_ffi::run(&ProcessOptions {
+        let options = ProcessOptions {
             argv,
             env,
             cwd: temporary.path().to_path_buf(),
             timeout_ms,
-        })
+        };
+        let result = match cancel {
+            Some(cancel) => recode_ffi::run_cancellable(&options, &|| cancel.is_cancelled()),
+            None => recode_ffi::run(&options),
+        }
         .map_err(|error| match error {
+            NativeError::CancelledBeforeStart => VmError::CancelledBeforeStart,
             NativeError::OutcomeUnknown { .. } => VmError::OutcomeUnknown,
             _ => VmError::Io,
         })?;
-        if result.timed_out || result.spawn_errno.is_some() || result.exit_code != Some(0) {
+        if result.cancelled
+            || result.timed_out
+            || result.spawn_errno.is_some()
+            || result.exit_code != Some(0)
+        {
             return Err(VmError::OutcomeUnknown);
         }
         let (code, output) =
@@ -528,6 +546,17 @@ fn build_archive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vm_discards_truncated_output_before_it_can_expose_a_secret_fragment() {
+        let result = completed_result("check", 0, "ghp_0000", 42);
+        assert!(!result.is_error);
+        assert!(!result.text().contains("ghp_0000"));
+        assert!(result.text().contains("output omitted"));
+        assert_eq!(result.data["output_omitted"], true);
+        let complete = completed_result("check", 0, "ordinary output", 0);
+        assert!(complete.text().contains("ordinary output"));
+    }
 
     #[test]
     fn guest_result_requires_the_exact_random_marker() {

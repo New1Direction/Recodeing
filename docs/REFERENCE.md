@@ -1,0 +1,584 @@
+# Recodeing CLI reference
+
+This reference preserves the detailed setup, commands, workflows, and limits. Start with the [README](../README.md) or the [documentation index](README.md) for a guided path.
+
+Recodeing is an early coding assistant for the terminal. It can talk to Anthropic or OpenAI,
+search, read and edit project files, run foreground commands, and save conversations locally.
+
+New to the project? Start with the [plain-English guide to Recodeing and its swarm](OVERVIEW.md).
+
+## Try it
+
+You need Rust 1.92 or newer, a C/C++ toolchain, and a provider API key. Set
+`ANTHROPIC_API_KEY` in your environment and choose a model available to your account. In the
+Recodeing checkout, build and run it with:
+
+```sh
+cargo build -p recode
+./target/debug/recode --model YOUR_ANTHROPIC_MODEL -x "Describe this project"
+```
+
+To work in another project, change to that project directory and invoke the built `recode` binary
+by its absolute path. To start an interactive conversation, omit `-x` and its prompt; enter `/quit`
+to leave. `RECODE_MODEL` can supply the model instead of
+`--model`. Without either, Anthropic uses the repository's `claude-sonnet-5-5` default; model
+availability depends on the provider and account. To use OpenAI, set `OPENAI_API_KEY` and pass
+`--provider openai --model YOUR_OPENAI_MODEL`.
+
+For a multi-line request in an interactive session, enter `/paste`, paste or type the text, then
+enter `/end` on its own line to send it as one prompt. Enter `/cancel` on its own line to discard
+it. Blank lines are kept. An input stream that ends before `/end` is discarded without a model call.
+Paste mode accepts UTF-8 up to 256 KiB, including line endings; `/end` and `/cancel` are reserved
+as complete lines. Ordinary terminal pastes are not detected automatically, so enter `/paste` first.
+
+Run `recode --doctor` before starting to check whether the selected provider's key is present, the
+model is configured, and the command shell and Git appear to be available. For OpenAI use
+`recode --doctor --provider openai --model YOUR_OPENAI_MODEL`. It never prints key values or contacts
+a provider; a configured key or model may still be invalid or unavailable.
+
+The default permission mode is `free`: the model can change files and run commands without asking.
+For an interactive confirmation before changes, pass `--gate ask`; in one-shot mode a change that
+needs confirmation is refused. Commands run with your ordinary permissions unless you select
+`--booth required`, which refuses commands if the OS sandbox is unavailable. `--booth auto`
+reports when it falls back to an unconfined command. The booth restricts writes and network, not
+reads; temporary directories remain writable. Review changes before using them.
+
+In regular agent turns, the proposed command and its result appear on stderr, tool failures include
+their reason, and file edits show a bounded diff. Whole-file writes show a short summary. Result
+previews are redacted and capped at 8 KiB; the model's answer remains on stdout. Inspect the file
+when a diff is redacted or shortened. If a command's output exceeded capture limits or was
+interrupted, its streams are omitted because partial credentials may not be recognizable. The
+known exit status is retained, and the command is not repeated automatically.
+
+Conversations are saved to `~/.local/share/recode/recode.db` by default. `RECODE_HOME` moves the
+data under that directory. The command prints the take ID; use `--list-takes` to list saved takes
+and `--resume TAKE_ID` to continue a completed take from its original project with the same
+provider and model. `--no-save` keeps a conversation in memory. A failed or interrupted turn
+cannot be resumed automatically: start a new take and review any changes first.
+The list redacts recognized credential patterns, replaces terminal control characters, and
+shortens long fields; it may still reveal other private information in project paths.
+
+Find saved conversations locally without calling a model:
+
+```sh
+recode --search-takes 'retry repo:my-project'
+recode --search-takes '"timeout" after:7d'
+```
+
+The search uses indexed conversation text and titles, plus filters such as `repo:`, `dir:`,
+`after:`, `before:`, `state:`, `tag:`, and `shelved:`. Dates without a time zone use UTC. Use
+`shelved:yes` or `held:yes` to find conversations hidden from the default search. Results show
+IDs, titles when present, and sanitized metadata; use `--export-take ID` to read the text. Name
+or rename a saved conversation locally, using its full ID or a unique prefix:
+
+```sh
+recode --rename-take TAKE_ID --title "Swarm reliability"
+```
+
+Titles must be a nonblank single line of at most 256 UTF-8 bytes. Known credential patterns are
+redacted before the title is stored, but redaction cannot recognize every secret. Titles may
+contain private information and appear in list and search results. Very long existing titles are
+omitted from listings. A rename replaces the previous title and does not detect simultaneous
+renames by another process. Existing conversations are not automatically given a title; list and
+search show them as `untitled` until you name them.
+
+**Search limits:** Queries are limited to 8,192 UTF-8 bytes and 64 words, phrases and list
+filters; results are capped at 50. Only indexed text is searchable, and `--no-save` conversations
+are not stored. Search is token-based, not substring matching; scripts without spaces may not
+match individual words. Snippets are not shown. Project paths, titles, and other private metadata may
+still appear despite redaction. The database is opened normally and may be migrated, but search
+does not recover interrupted takes. Search queries and titles are ordinary command-line arguments
+and may be visible in shell history or process listings.
+
+To help prepare a handoff, `recode --export-take TAKE_ID > conversation.md` prints a readable
+Markdown transcript of the saved conversation's user and assistant text. It runs locally without
+calling a model. You can also use a unique take ID prefix from `--list-takes`.
+
+**Export limits:** This is a reading aid, not a generated summary or an importable backup. It
+omits tool inputs and results, reasoning, guidance, and attachments; inspect the project and
+original conversation when those details matter. An active or interrupted take may be incomplete.
+The transcript can contain private project details: it redacts common credential patterns, but
+redaction cannot recognize every secret. Review it before sharing. Exporting loads the saved
+conversation in memory, and messages may contain Markdown that imitates transcript headings.
+
+After reviewing the transcript, you can write your own brief summary and start a fresh normal
+conversation with it:
+
+```sh
+recode --context-file summary.md -x "Continue the work"
+```
+
+**Context file limits:** The file is added to the first prompt and remains in the conversation
+history sent on later model requests. It is saved with that conversation unless `--no-save` is
+used. It must be a regular UTF-8 file of at most 256 KiB, and a large file uses more input tokens.
+The agent redacts common credential patterns but cannot recognize every secret; review the file
+before sending it to your provider. File contents are treated as untrusted data, though the model
+may still misinterpret them. This starts a new conversation and cannot be combined with `--resume`.
+No summary is generated or linked to the original take. `--context-file` also works with `--swarm`;
+in that case the encoded context and prompt together must fit the swarm's 16 KiB task limit, and
+the task is sent to each role.
+
+In a normal terminal session or swarm run, Ctrl-C requests cancellation of active model calls and
+commands and waits for running command process groups to stop before exiting. A request may already
+have reached the provider, and a command may already have changed files; no action is retried or
+rolled back. Interrupted swarm work stays in its workspace; use `--swarm-inspect` to see whether a
+phase has an unknown outcome. File operations and snapshot copies in progress are allowed to finish,
+and descendants that leave a command's process group may survive. With the opt-in `batch_read`
+tool, the coordinator finishes its wait; a worker read that timed out may still be running. Ctrl-C
+at an idle prompt exits. At an approval prompt it exits before that tool starts; review earlier
+changes. This handling is not yet wired to evaluation, standalone worker batches, or swarm
+plan/apply commands. An interrupted conversation or swarm is not automatically resumed.
+
+## Offline demo
+
+The mock provider needs no key and does not contact a model. From this repository, run:
+
+```sh
+cargo run -p recode -- --no-save --mock examples/mock-demo.json -x "List the project"
+```
+
+The mock follows a fixed script; its answer is not AI-generated. Tests also use mock providers
+and local test servers rather than real credentials.
+
+## Finding files
+
+The agent and swarm roles can use `find_files` to find project paths by glob without running a
+shell. For example, `{"glob":"**/*.rs","path":"src"}` finds Rust files under `src`; returned
+paths are relative to the project root. `path` defaults to the root, and `limit` defaults to 100
+results (maximum 1,000). Globs are matched relative to the selected directory.
+
+**Limits:** This supports globs, not fuzzy queries. Results follow a deterministic path traversal,
+honor project `.gitignore` and `.ignore` files, and skip symlinks and protected paths; global Git
+ignore rules are not loaded. Searches stop at 100,000 entries, 32 levels, a 20-second deadline
+checked between entries, or 24 KiB of output, and report incomplete results. Non-UTF-8, very
+long, and credential-like paths are skipped. Directory sorting, a complex match, or a blocked
+filesystem call can exceed the deadline, and path checks can race other processes. Local worker
+batches can also use `find_files` with the version 2 batch format described below.
+
+## Local swarm
+
+Run a one-shot task with `--swarm` to create a private, separate project copy. Two read-only
+agents investigate code and tests in parallel, a builder makes changes in the copy, and a
+read-only reviewer examines the native diff. The coordinator prints each report, the workspace
+path, and a `changes.diff` report when there are changes. The original project is not changed
+by the file tools; review the copy and apply any changes yourself.
+
+```sh
+./target/debug/recode --provider openai --model YOUR_OPENAI_MODEL --swarm -x "Fix the login bug"
+```
+
+To run an explicit test command after building, add `--swarm-check "YOUR_TEST_COMMAND"`. This
+command runs in a third copy, only if the OS sandbox can be applied, with a two-minute timeout.
+The sandbox restricts writes and network, not reads; temporary directories remain writable. If
+the sandbox is unavailable, the check is refused and its error is reported; there is no automatic
+unconfined retry. A failed or unavailable requested check makes the CLI exit unsuccessfully after
+showing the report. No checks run unless requested. The model roles themselves have no shell tool.
+The original project and both swarm copies are requested as protected paths. On Linux the native
+sandbox cannot protect paths inside `/tmp` or `/dev/shm`, so checks are refused if the project or
+swarm copies are there. Use a project and an existing `--swarm-dir` outside those locations if the
+host supports the sandbox.
+
+Add `--swarm-review-repair` to have the builder consider the first review and then have the
+reviewer inspect the result again. The original diff, final diff, and diff since the first review
+are kept in the workspace when they have changes. If the repair attempts a write or changes files,
+a completed check is repeated once in a fresh copy. The original and final check results are shown.
+If the first check times out or its outcome is unknown, the run stops without repeating it. If a
+check could not start and the run continues, any later edit makes it stale. A requested check that failed, could not run, or is stale causes the CLI to exit
+unsuccessfully. Additional role turns use more model calls. A copy of the files as they stood
+before repair remains in the workspace. The review is model output, not proof of correctness.
+
+Each swarm has one shared limit of 32 admitted model calls by default. Override it with
+`--max-requests N`. `--output-per-request N` changes the output-token cap requested for each
+call, and `--max-requested-output N` caps the sum of those requested maxima across the run.
+Concurrent agents reserve capacity atomically; reservations are not refunded after a failure.
+The meter reports fresh input, cache reads and writes, output, and reasoning counts separately
+only when every admitted call reported each count; otherwise it prints `unknown`. Reasoning may
+already be included in output. On a normal conversation, specifying any of these flags enables the shared
+limit for that CLI invocation. Normal turns allow up to 20 requests by default; an explicit
+`--max-requests` above 20 raises that per-turn ceiling to the chosen shared maximum. Lower limits
+still stop the run at the chosen number, and swarm roles retain their separate eight-request limits.
+Budgets are not persisted across a resumed conversation or a new invocation. Long conversations can
+still exceed a provider's context limit; automatic compaction is not yet implemented. When the
+build knows the model's context window and observed input counts total at least 90% of it, the
+agent warns once per turn. Missing counts remain unknown, so no warning does not prove the next
+request will fit. Model limits in the build may be outdated. You can export a saved conversation
+as described above and write a summary for a fresh take; export does not do this automatically.
+
+For an optional, shared estimate-based guard, pass both `--max-reserved-micro-usd N` and
+`--reserve-micro-usd-per-request N`. The second amount is the estimate you choose to reserve for
+each logical call, in millionths of a US dollar. Reservations are atomic and never refunded,
+including after an unknown outcome. For example, a 5,000,000 limit and a 100,000 per-call
+reservation admit at most 50 calls by this guard. This is not a provider billing limit: actual
+charges can exceed the amount you chose. Set a provider-side account limit for a hard spending
+limit where your provider supports one. This guard is not available for `--eval`.
+
+These limits do **not** cap dollars, input tokens, provider-side fees, or actual usage if a
+provider does not honor the requested output maximum. A model call can incur charges even when
+its outcome is unknown. The count is admitted logical calls; provider adapters may retry a call
+only when their transport rules say the provider did no work.
+
+The copies and diff report remain under the system temporary directory, or under your home
+directory when a check was requested. `--swarm-dir` selects another existing parent directory;
+remove the workspace when no longer needed. `--no-save` disables
+conversation storage, but does not delete the copies. By default, each role and requested check
+gets its own saved take. Each workspace also has an append-only `progress.jsonl` phase journal,
+even with `--no-save`; it contains phase names and statuses, not task or model text. Completed
+runs also retain a small `summary.json` with per-role tool-error counts, counts of observed worker
+statuses, and check flags; it contains no task, model, file, command, worker-ID, or tool-output
+text. One tool error can cover a batch containing multiple failed worker calls. Run
+`recode --swarm-inspect WORKSPACE` to inspect the journal and any summary without a provider or
+API key. If the summary cannot be written, the coordinator reports an error and does not record
+the run as complete. Older or interrupted workspaces may have no summary; a missing or unreadable
+summary leaves these counts unknown. The local files are editable, not authenticated evidence. A started phase
+without a finished record has an unknown outcome. Inspection also reconstructs a redacted,
+bounded diff from retained `base` and `work` copies when possible. It does not verify that the
+copies are stable and does not replay any action. The journal is not tamper-evident, and
+`--swarm` cannot automatically resume a prior swarm. One-shot `--gate ask` cannot ask for approval
+and therefore refuses builder edits and checks that need approval.
+
+### Review and apply a swarm proposal
+
+From the target project directory, inspect a finished swarm workspace without contacting a model:
+
+```sh
+recode --swarm-plan /path/to/swarm-workspace
+```
+
+The plan lists created and updated files, shows a bounded diff, and prints a plan ID. It checks
+each affected project file against the swarm's starting copy. A file changed in the project, an
+already occupied new-file destination, or a symlink in an affected path is a conflict. If the
+diff is truncated or control characters are replaced, inspect the actual files in the workspace
+before deciding. A failed requested check or an incomplete swarm run prevents a plan. When a prior
+check passed, the plan reports
+that fact but cannot prove it tested the current retained files.
+
+After reviewing the plan, stop other processes that might edit the project and run the command
+it prints, with its exact ID:
+
+```sh
+recode --swarm-apply /path/to/swarm-workspace --swarm-plan-id PLAN_ID
+```
+
+The ID binds the target directory, workspace, affected file paths and contents, and new-file modes.
+The command rebuilds the plan and refuses it if those details changed. It rechecks all affected project files
+before writing the first one and rechecks each destination before replacing it. New files never
+intentionally overwrite an existing path. The workspace gets an append-only `apply.jsonl` with a
+record before and after each file. Use `recode --swarm-inspect WORKSPACE` to inspect an interrupted
+attempt; an existing application journal blocks automatic retries. Review and test the result.
+
+**Limits:** Handoff currently requires Linux. Changed files may be up to 8 MiB; files over 256 KiB
+are limited to 100,000 lines before and after the change. File deletions, changes to existing file permissions,
+binary files, credential-like contents, protected paths, read-only targets, hard links, visible
+extended attributes or ACLs on existing targets, and special permission bits are refused. New files
+inherit the target directory's defaults. Replacement also stops if it cannot preserve the original
+owner and group. Some attributes may be hidden by filesystem permissions, so their absence cannot be
+proven. Up to 200 changed files and 100,000 entries per retained copy are supported; the scan has a
+30-second limit checked between filesystem operations. Changes to other project files are not checked
+and may invalidate a prior test. Filesystem checks can race
+another process; stop concurrent writers. Each file replacement is atomic, but a multi-file apply
+is not a transaction: a crash or I/O failure can leave some files changed, directories created or
+temporary files behind. The journal says what was observed, and a file with a started but unfinished record has an unknown
+outcome. Inspect and reconcile it manually; nothing is replayed or rolled back automatically. The
+workspace and its journal are trusted local files, not tamper-evident evidence.
+
+For the investigation of Nanocode's cross-machine approach and a proposed next step for Recodeing,
+see [remote execution](REMOTE_EXECUTION.md). Remote workers are not implemented here yet.
+
+### Local worker batch
+
+The first dispatcher runs read-only calls against two separately identified project copies on the
+**same machine**. It takes a local JSON file, needs no model or API key, and returns one JSON report
+with a result for each requested call. From the Recodeing checkout after building:
+
+```sh
+./target/debug/recode --worker-batch examples/worker-batch.json --worker-parallelism 2
+```
+
+To let a model-driven conversation or swarm use the dispatcher, start it with `--local-workers`.
+The model can then call `batch_read` to request several local reads in one tool call; the terminal
+shows each call's status. The model chooses whether to use it. This option is not available for
+`--eval` and does not connect remote machines. The option is not saved with a take; pass it again
+when resuming if you want the tool available.
+
+To try it without an AI account, from the built Recodeing checkout:
+
+```sh
+RECODE_CHECKOUT="$PWD"
+RECODE_DEMO="$(mktemp -d)"
+printf 'hello\n' > "$RECODE_DEMO/hello.txt"
+cd "$RECODE_DEMO"
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --local-workers \
+  --mock "$RECODE_CHECKOUT/examples/mock-batch-read.json" -x "Inspect the demo"
+```
+
+This is a fixed script that exercises the tool; it does not contact a model or measure AI quality.
+To try the same mechanism in the swarm from that demo directory:
+
+```sh
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --swarm --local-workers \
+  --mock "$RECODE_CHECKOUT/examples/mock-swarm-batch.json" -x "Inspect the demo"
+```
+
+The swarm demo is also scripted and makes no changes. Swarm roles use the tool on their existing
+role copies, so a second filtering step may omit additional files. Each role's report shows up to
+64 worker statuses and the number omitted; up to 16 are passed to later roles with the tool-error
+count. Worker statuses are not a substitute for verifying the actual files.
+
+**Agent batch limits:** Each call creates two filtered temporary snapshots and removes them on
+normal completion; interruption or a crash can leave copies behind. Project operations are
+read-only, but snapshot creation writes to the temporary directory, so the permission gate treats
+the tool as a non-idempotent effect. `--gate ask` requires approval; one-shot mode cannot approve.
+`--gate workspace` may also require approval if the temporary directory is not considered safe
+for that project. The temporary directory path must be UTF-8 and cannot contain control characters
+or recognized credential patterns. Model-visible results over 2 KiB when JSON-encoded are omitted per call and
+marked as such; the complete model report is limited to 64 KiB. Call IDs are unique within each
+batch, not persisted across tool calls. A timeout after dispatch is an unknown outcome, not proof
+that work stopped. If any call has an unknown outcome, the agent shows the statuses and stops the
+turn without another model request or automatic retry; that interrupted take cannot be resumed
+automatically. Snapshots may be incomplete or stale by
+the time results are read, and copying them adds overhead; batching is not guaranteed to be faster.
+
+The input format is `recode-worker-batch@v2`; each call names `local-a` or `local-b`, has a unique
+ID, and requests one of the read-only operations below. Paths are relative to the snapshot. An
+optional `timeout_ms` on each call is 1–30,000 milliseconds; it defaults to 20,000. Version 1
+batches still work with their original operations and return version 1 reports; `find_files`, the
+capability advertising it and `line_byte_offset` require version 2. Older Recodeing versions will
+refuse version 2.
+
+| Operation | Fields inside `operation` |
+| --- | --- |
+| `list_files` | Optional `path`, default `.`. |
+| `read_file` | Required `path`; optional one-based `offset` and `limit` for a line range. Version 2 supports `line_byte_offset` with explicit `offset` and `limit: 1` to continue a long line. Worker snapshots omit files over 256 KiB. |
+| `search_code` | Required `pattern`; optional `path` (default `.`), `literal` (default false), and `max_results` (default 20, maximum 100). |
+| `find_files` | Required `glob`; optional `path` (default `.`) and `limit` (default 100, maximum 1,000). |
+
+The report names the worker instance and snapshot for each target. Both copies must have the same
+fingerprint when attached. A missing worker, mismatched identity, protected path or changed
+snapshot is refused without running that tool. The report keeps successful and unsuccessful calls
+separate and preserves input order. The command exits unsuccessfully if any call was not completed.
+
+The dispatcher limits a batch to 16 calls, four concurrent calls overall and two per worker; the
+default overall limit is two. A call's timeout includes its time in the queue. Expiry after
+dispatch is reported as an unknown outcome and is not retried. A timed-out call keeps its worker
+slot until it actually finishes. Cancelling a batch abandons calls still queued; calls already
+dispatched may continue. Results are redacted before they are returned, then cut at 8 KiB
+per call; a raw result above 2 MiB is refused. Snapshot omission counts are included in the report.
+Each dispatcher reserves call IDs for its lifetime, including after cancellation or a
+not-dispatched result. A reused ID rejects its entire batch before any of that batch is dispatched.
+The dispatcher retains at most 4,096 IDs. This memory is not shared or persisted, so it does not
+prevent a new dispatcher or a different ID from repeating a call.
+Worker `read_file` accepts line offsets up to 262,145 and line byte offsets up to 8 MiB, matching
+the smaller snapshots; the ordinary agent's read limits are larger.
+
+**Limits:** This is local plumbing, not cross-machine execution. Model roles use this dispatcher
+only when `--local-workers` is enabled, and it cannot run tests, shell commands, network calls or
+model-written code. Each worker snapshot is limited to 2,000 files, 4,000 entries, 8 MiB of file
+contents and 32 levels. Copying and fingerprinting each check a 20-second deadline between
+filesystem operations; a single operation or directory sort can take longer.
+The digest describes the filtered copy, not files omitted from it. Path checks, fingerprints and
+redaction are not an OS sandbox and can race filesystem changes; secret scanning is incomplete.
+A blocked filesystem operation may continue after its async timeout. Temporary copies are removed
+after the report; an interrupted process may leave them behind. There is no durable batch journal:
+if the process stops, results can be lost and calls are not automatically resumed.
+
+`recode --doctor` also shows the native sandbox capabilities detected on the current host. It does
+not prove that a specific check can be confined: its paths and the actual launch are checked
+separately. VM checks use a separate, explicit configuration and are not tested by `--doctor`.
+The doctor does not execute the shell or Git, validate a mock script, or verify provider credentials,
+model availability or network connectivity. A successful exit does not mean every item is ready.
+
+### Disposable VM checks
+
+On Linux x86-64, an experimental QEMU backend can run an explicit check without mounting the
+host project or adding a network device. The check receives a bounded in-memory copy, runs as
+an unprivileged guest user, and does not receive the host environment. For Debian-compatible
+x86-64 hosts with Python, `gpg`, `dpkg-deb`, a Debian archive keyring, and compatible QEMU host
+libraries, create a **new** directory outside the project:
+
+```sh
+python3 scripts/setup-vm.py --output /path/to/new-recode-vm
+/path/to/recode --no-save --swarm --swarm-dir /path/to/workspaces \
+  --swarm-check 'YOUR_TEST_COMMAND' --swarm-vm /path/to/new-recode-vm/config.json \
+  -x 'YOUR_TASK'
+```
+
+The setup downloads Debian 13 packages after verifying the signed archive index and each package
+hash; it extracts files without running package installation scripts. It includes BusyBox and a
+small C compiler (TinyCC). The guest is not a complete development environment: it does not
+include C++, Rust, standard development headers, or the project's usual dependencies. Checks
+must fit the available tools. The installer does not update itself; create a fresh VM directory
+with current trusted packages when updates are needed. `--swarm-check-timeout-ms N` sets the
+per-check wall-clock timeout, including VM boot (default 120,000 ms).
+
+**Limits:** The configuration pins the QEMU executable, guest kernel, BusyBox, firmware, and
+optional guest files by SHA-256. These components and the selected configuration are trusted;
+host shared libraries used by QEMU are not pinned. QEMU and the guest kernel can have security
+bugs, and verification can race a local process changing files. This backend has not received an
+independent security audit. Guest RAM is limited to 256 MiB and runtime has a wall-clock timeout,
+but there is no host cgroup or hard host CPU and memory cap. There is no guest network device or
+host mount, but this is defense in depth, not a guarantee against a hypervisor escape. A missing
+asset, failed verification, failed boot, or unknown result fails closed with no unconfined retry.
+The check command and its test inputs are visible to code running in the guest. No test room can
+make malicious code trustworthy.
+
+For an offline, scripted example, start in the Recodeing checkout after building the binary:
+
+```sh
+RECODE_CHECKOUT="$PWD"
+RECODE_DEMO="$(mktemp -d)"
+printf 'before\n' > "$RECODE_DEMO/hello.txt"
+cd "$RECODE_DEMO"
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --swarm --mock "$RECODE_CHECKOUT/examples/mock-swarm.json" -x "Update hello.txt"
+```
+
+For a scripted review-and-repair demo, use the same setup with:
+
+```sh
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --swarm --swarm-review-repair --mock "$RECODE_CHECKOUT/examples/mock-swarm-repair.json" -x "Change hello.txt to after"
+```
+
+## Compare the swarm
+
+`recode --eval` compares a single builder and the fixed swarm using the same model on three
+private, built-in file-editing fixtures. Each arm gets an independent copy and the same per-attempt
+request limits. It reports passed, failed, and errored attempts separately, along with time,
+admitted requests, fresh and cached token counts when known, and unknown cost. Nothing is saved from the model
+conversations and the evaluation does not load the current project or user guidance. Generated
+temporary directories are removed on completion; a killed process may leave them behind.
+The text report also pairs the results for each fixture and attempt, separating both-passed,
+single-only, swarm-only, neither-passed and unscored pairs.
+
+```sh
+# Scripted plumbing demo: does not contact a model and is not a quality measurement.
+./target/debug/recode --eval --mock examples/mock-eval.json --model offline
+
+# Real comparison: the model is contacted and calls can cost money.
+./target/debug/recode --eval --provider openai --model YOUR_OPENAI_MODEL --max-requests 72
+```
+
+`--eval-attempts N` sets repetitions per fixture and arm (1 to 5). `--max-requests` limits the
+entire evaluation; it is split equally across all attempts before starting. The default is 12
+requests per attempt. `--max-requested-output` is split the same way when supplied. Use
+`--eval-json` for a versioned JSON report. The command exits unsuccessfully after producing
+the report if an attempt could not be scored; a scored failure is not an infrastructure error.
+
+The default fixtures check JSON values, unchanged inputs, and an exact C source edit as text;
+they do not compile or run model-written code and can reject equivalent C solutions. The default
+JSON report is `recode-eval@v1`.
+
+For a small multi-file comparison, use `--eval-project`. It checks a configuration rename across
+code and documentation, a matching port change in configuration and documentation, and a summary
+across two data files. It also checks that unrelated files are unchanged. The report format is
+`recode-project-eval@v1`. For an offline demonstration of its plumbing:
+
+```sh
+./target/debug/recode --eval --eval-project --mock examples/mock-project-eval.json --model offline
+```
+
+These are fixed, synthetic text and JSON fixtures, not real repositories. They do not run the
+edited code, and exact text checks can reject otherwise valid solutions. JSON configuration checks
+reject duplicate keys; summaries accept equivalent numeric forms such as `20` and `20.0`. Scripted
+mock responses do not measure model quality. `--eval-project` cannot be combined with `--eval-vm`.
+
+To try the same fixture with another coding agent, create a new directory and give that agent the
+task printed by the first command:
+
+```sh
+recode --fixture-create project-config-rename --fixture-dir /tmp/agent-fixture
+# If the other agent requires a Git repository, initialize one in the fixture first.
+# git -C /tmp/agent-fixture init
+# Run your chosen agent in /tmp/agent-fixture using the printed task, then stop it.
+recode --fixture-grade project-config-rename --fixture-dir /tmp/agent-fixture
+```
+
+Run `recode --fixture-list` to see all available case IDs and task prompts. The other case IDs
+are `project-port-update` and `project-data-summary`. The create
+command requires a new directory and an existing parent; it never overwrites an existing root.
+The grade command applies the same content checks as `--eval-project`, but ignores a root `.git`
+directory so agents can use Git. Neither command
+contacts a model or runs the other agent. Track the model, guidance, tools, budgets and timing
+yourself when comparing runs: different conditions can make the results incomparable. The commands
+print the fixture-suite version; use the same version and case for both sides of a comparison.
+
+**Fixture limits:** These are small, public, fixed tasks and do not establish general performance.
+Grading allows at most 32 entries, eight directory levels and 256 KiB per file. It does not inspect
+the ignored root `.git` directory; elsewhere it rejects symlinks. A `.git` symlink or file at the
+root is rejected. Grading does not protect against concurrent filesystem changes. Creation can also race with another
+process changing the directory. Stop the agent before grading. A
+failed creation can leave a partially populated directory for you to inspect or remove. Run other
+agents only in an environment whose permissions and sandbox you understand.
+
+To run three different, behavioral C exercises instead, supply a VM configuration with TinyCC:
+
+```sh
+./target/debug/recode --eval --eval-vm /path/to/new-recode-vm/config.json \
+  --mock examples/mock-code-eval.json --model offline
+```
+
+This preflights the compiler before model calls, then compiles and runs candidate solutions and
+fixed tests in a fresh guest per attempt. The report format is `recode-code-eval@v2`, which adds
+boundary and repeated-value cases; its results are not directly comparable with v1. A VM or
+compiler preflight failure stops the evaluation, and an unknown guest outcome is an error rather
+than a failed solution. The tests check observed behavior and cannot prove the absence of undefined
+behavior, including signed overflow. They are not secret from adversarial guest code. All three suites are
+small smoke comparisons, not evidence of general coding ability; none covers real repositories,
+C++, or Rust. Repeated attempts alternate which arm goes first; with one attempt the single arm
+runs first. The order is not randomized, and real models can vary between attempts.
+No live model was tested in this environment.
+
+## Limits
+
+- This is not the complete product in `docs/ARCHITECTURE.md`. The tape writer, background
+  commands, multi-file patch tool, MCP tools, general-purpose helpers, browser server, and full
+  terminal UI remain unfinished. Commands are foreground-only and time out after two minutes by default.
+- Reads and edits support UTF-8 files up to 8 MiB. Whole-file writes and individual edit inputs are
+  limited to 256 KiB. Edits of files over 256 KiB are limited to 100,000 lines before and after the
+  edit and 10,000 exact matches; large diffs use more time and memory. Reads return up
+  to 200 lines by default, with an optional one-based offset and limit. Output stops at 24 KiB and lines over 2,000 bytes are
+  shortened with a continuation point. `line_byte_offset` continues one line using a zero-based
+  UTF-8 byte position in the redacted text; the file must stay unchanged between requests.
+  Recognized credentials are redacted from the entire file before paging, so large reads cost more
+  time and memory. Files with recognized multiline secrets are refused when redaction
+  would change line numbers. File tools stay within the current directory and refuse symlinks;
+  directory listings stop after 1,000 entries. Path checks are not an OS sandbox and can race with
+  other processes changing the filesystem.
+- Search uses the native regex engine with ignore-aware walking. Recognized secrets are redacted
+  from complete files before matching or shortening lines; files are skipped if redaction would
+  change line numbers, and changed lines do not report a column. Redaction cannot recognize every
+  secret. Search is bounded to 20 seconds checked between entries and lines, 100,000 files, 32
+  directory levels, 8 MiB per file and 16 KiB per searched line; matched lines are shown up to
+  2,000 bytes. Skipped or shortened work is reported. A file read, redaction, match or directory
+  sort can exceed the deadline. The experimental C++ tree API implements serial listing, fuzzy ranking, and
+  line search, but requires `no_ignore=1` and refuses symlink following; it does not yet support
+  ignore files or multiline matches. The existing product search still uses the Rust walker.
+- Edits prefer exact matches and can also use a unique whole-line match with line-ending, trailing
+  whitespace or added-indentation differences. Ambiguous and overlapping matches are refused;
+  replace-all remains exact. The returned diff is redacted and capped at 16 KiB. A replacement
+  containing newlines is refused in a file with mixed line endings rather than guessing its style.
+- File tools block known credential paths, and `korg-redact@v1` removes recognized credential
+  shapes before sending or saving text. A shell command can still access files that the file tools
+  block. No pattern-based redactor catches every secret. Responses are
+  buffered before display so they can be checked.
+- At the start of a conversation, the CLI loads user and ancestor `AGENTS.md` guidance (or its
+  documented fallbacks), redacts recognized credentials, and keeps a snapshot when saving. A
+  resumed conversation keeps its original snapshot; start a new one to pick up changes. `@`
+  mentions, symlinked guidance files, and guidance below the working directory are not followed
+  automatically. Guidance may contain instructions from whoever wrote the project; it is sent
+  as user-message content rather than a system instruction. Project settings are not loaded.
+- The swarm's snapshot contains only unignored UTF-8 files up to 8 MiB each, with a maximum of
+  10,000 files, 64 MiB and 32 directory levels. A 30-second limit is checked between filesystem
+  entries; a blocked filesystem operation may take longer. Known credential paths or values,
+  symlinks, binary files, large files, `.git`, `.recode`, and common dependency/cache directories
+  are omitted; omission counts are reported, but not every ignored file is counted. Pattern-based
+  secret checks cannot identify every secret. The builder refuses to replace an existing source
+  file omitted from its copy. A changed file over 256 KiB may have at most 100,000 lines before and
+  after the change. Comparing retained copies reads at most 128 MiB in total. Concurrent source
+  changes can race the snapshot and later checks.
+  Its copies are not an OS security boundary. The diff is capped at 128 KiB and may be redacted,
+  incomplete or have terminal control characters replaced; inspect the actual files. The agents
+  cannot delete files or run shell commands.
+  Each role can make up to eight model requests per turn, including the optional repair turn,
+  subject to the shared run limit. The optional cost reservation is an estimate, not a billing cap. The initial swarm
+  guidance includes the user config and snapshot-root guidance, not the source's ancestor files.
+- OpenAI Responses currently supports text and function calls with buffered replies. OpenAI Chat
+  and Gemini remain placeholders. Neither live provider was tested here without API keys.

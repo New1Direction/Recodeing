@@ -13,7 +13,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-const MAX_FILE_BYTES: u64 = 256 * 1024;
+pub(super) const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_WORKER_FILE_BYTES: u64 = 256 * 1024;
+pub(super) const MAX_WORKER_TOTAL_BYTES: u64 = 8 * 1024 * 1024;
+pub(super) const MAX_WORKER_FILES: usize = 2_000;
+pub(super) const MAX_WORKER_ENTRIES: usize = 4_000;
+pub(super) const WORKER_DEADLINE: Duration = Duration::from_secs(20);
+const LARGE_FILE_THRESHOLD: usize = 256 * 1024;
+const MAX_LARGE_DIFF_LINES: usize = 100_000;
 const MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_FILES: usize = 10_000;
 const MAX_SCAN_ENTRIES: usize = 100_000;
@@ -109,19 +116,27 @@ pub(super) fn sensitive_name(name: &std::ffi::OsStr) -> bool {
             .any(|suffix| name.ends_with(suffix))
 }
 
-pub(super) fn read_small(path: &Path) -> Result<Vec<u8>, String> {
+pub(super) fn read_snapshot_file(path: &Path) -> Result<Vec<u8>, String> {
+    read_with_limit(path, MAX_FILE_BYTES)
+}
+
+pub(super) fn read_worker_file(path: &Path) -> Result<Vec<u8>, String> {
+    read_with_limit(path, MAX_WORKER_FILE_BYTES)
+}
+
+fn read_with_limit(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
     let file = File::open(path).map_err(|_| "could not open a project file".to_string())?;
     let metadata = file
         .metadata()
         .map_err(|_| "could not inspect a project file".to_string())?;
-    if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
-        return Err("project file is not a small regular file".into());
+    if !metadata.is_file() || metadata.len() > max_bytes {
+        return Err("project file is not regular or exceeds the size limit".into());
     }
     let mut bytes = Vec::new();
-    file.take(MAX_FILE_BYTES + 1)
+    file.take(max_bytes + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "could not read a project file".to_string())?;
-    if bytes.len() as u64 > MAX_FILE_BYTES {
+    if bytes.len() as u64 > max_bytes {
         return Err("project file grew past the size limit".into());
     }
     Ok(bytes)
@@ -132,6 +147,57 @@ pub(super) fn create(
     home: &Path,
     parent: &Path,
     user_dirs: Option<&Dirs>,
+) -> Result<Snapshot, String> {
+    create_with_limit(
+        project,
+        home,
+        parent,
+        user_dirs,
+        CopyLimits {
+            file_bytes: MAX_FILE_BYTES,
+            total_bytes: MAX_TOTAL_BYTES,
+            files: MAX_FILES,
+            entries: None,
+            deadline: DEADLINE,
+        },
+    )
+}
+
+pub(super) fn create_workers(
+    project: &Path,
+    home: &Path,
+    parent: &Path,
+    user_dirs: Option<&Dirs>,
+) -> Result<Snapshot, String> {
+    create_with_limit(
+        project,
+        home,
+        parent,
+        user_dirs,
+        CopyLimits {
+            file_bytes: MAX_WORKER_FILE_BYTES,
+            total_bytes: MAX_WORKER_TOTAL_BYTES,
+            files: MAX_WORKER_FILES,
+            entries: Some(MAX_WORKER_ENTRIES),
+            deadline: WORKER_DEADLINE,
+        },
+    )
+}
+
+struct CopyLimits {
+    file_bytes: u64,
+    total_bytes: u64,
+    files: usize,
+    entries: Option<usize>,
+    deadline: Duration,
+}
+
+fn create_with_limit(
+    project: &Path,
+    home: &Path,
+    parent: &Path,
+    user_dirs: Option<&Dirs>,
+    limits: CopyLimits,
 ) -> Result<Snapshot, String> {
     let project = project
         .canonicalize()
@@ -167,7 +233,7 @@ pub(super) fn create(
             .map(|dirs| vec![dirs.config.clone()])
             .unwrap_or_default(),
         data: user_dirs
-            .map(|dirs| vec![dirs.data.clone()])
+            .map(|dirs| vec![dirs.data.clone(), dirs.config.clone(), dirs.cache.clone()])
             .unwrap_or_default(),
     };
     // Case-insensitive checks are conservative even on a case-sensitive filesystem.
@@ -193,9 +259,13 @@ pub(super) fn create(
     let started = Instant::now();
     let mut stats = SnapshotStats::default();
     let mut bytes_total = 0u64;
+    let mut copied_dirs = BTreeSet::from([PathBuf::new()]);
     for item in walk.build() {
-        if started.elapsed() >= DEADLINE {
-            return Err("snapshot exceeded its 30-second limit".into());
+        if started.elapsed() >= limits.deadline {
+            return Err(format!(
+                "snapshot exceeded its {}-second limit",
+                limits.deadline.as_secs()
+            ));
         }
         let entry = match item {
             Ok(entry) => entry,
@@ -241,7 +311,7 @@ pub(super) fn create(
             stats.protected_or_secret += 1;
             continue;
         }
-        let bytes = match read_small(entry.path()) {
+        let bytes = match read_with_limit(entry.path(), limits.file_bytes) {
             Ok(bytes) => bytes,
             Err(_) => {
                 stats.unsupported += 1;
@@ -260,14 +330,30 @@ pub(super) fn create(
             stats.protected_or_secret += 1;
             continue;
         }
-        if stats.copied >= MAX_FILES {
-            return Err("snapshot exceeded its 10000-file limit".into());
+        if stats.copied >= limits.files {
+            return Err(format!("snapshot exceeded its {}-file limit", limits.files));
         }
         bytes_total = bytes_total
             .checked_add(bytes.len() as u64)
             .ok_or("snapshot size overflow")?;
-        if bytes_total > MAX_TOTAL_BYTES {
-            return Err("snapshot exceeded its 64 MiB limit".into());
+        if bytes_total > limits.total_bytes {
+            return Err(format!(
+                "snapshot exceeded its {} MiB limit",
+                limits.total_bytes / (1024 * 1024)
+            ));
+        }
+        if let Some(max_entries) = limits.entries {
+            let mut ancestor = relative.parent();
+            while let Some(dir) = ancestor {
+                copied_dirs.insert(dir.to_path_buf());
+                if dir.as_os_str().is_empty() {
+                    break;
+                }
+                ancestor = dir.parent();
+            }
+            if copied_dirs.len() + stats.copied + 1 > max_entries {
+                return Err(format!("snapshot exceeded its {max_entries}-entry limit"));
+            }
         }
         let permissions = fs::metadata(entry.path())
             .map_err(|_| "cannot inspect project file permissions")?
@@ -353,6 +439,10 @@ pub(super) fn changes(snapshot: &Snapshot) -> Result<Changes, String> {
 }
 
 pub(super) fn changes_between(base: &Path, work: &Path) -> Result<Changes, String> {
+    changes_between_with_limit(base, work, MAX_TOTAL_BYTES * 2)
+}
+
+fn changes_between_with_limit(base: &Path, work: &Path, max_read: u64) -> Result<Changes, String> {
     for root in [base, work] {
         let metadata = fs::symlink_metadata(root).map_err(|_| "cannot inspect a swarm copy")?;
         if !metadata.is_dir() || metadata.file_type().is_symlink() {
@@ -367,17 +457,27 @@ pub(super) fn changes_between(base: &Path, work: &Path) -> Result<Changes, Strin
         diff: String::new(),
         truncated: false,
     };
+    let mut read_bytes = 0u64;
     for name in names {
         let old = before
             .get(&name)
-            .map(|path| read_small(path))
+            .map(|path| read_snapshot_file(path))
             .transpose()?
             .unwrap_or_default();
         let new = after
             .get(&name)
-            .map(|path| read_small(path))
+            .map(|path| read_snapshot_file(path))
             .transpose()?
             .unwrap_or_default();
+        read_bytes = read_bytes
+            .checked_add(old.len() as u64)
+            .and_then(|total| total.checked_add(new.len() as u64))
+            .ok_or("retained swarm copy read size overflow")?;
+        if read_bytes > max_read {
+            return Err(format!(
+                "retained swarm copies exceed the {max_read}-byte read limit"
+            ));
+        }
         if old == new && before.contains_key(&name) == after.contains_key(&name) {
             continue;
         }
@@ -385,6 +485,7 @@ pub(super) fn changes_between(base: &Path, work: &Path) -> Result<Changes, Strin
             return Err("the swarm changed more than 200 files".into());
         }
         result.paths.push(name.clone());
+        check_large_diff_lines(&old, &new)?;
         let old_label = if before.contains_key(&name) {
             format!("a/{name}")
         } else {
@@ -409,6 +510,20 @@ pub(super) fn changes_between(base: &Path, work: &Path) -> Result<Changes, Strin
         }
     }
     Ok(result)
+}
+
+pub(super) fn check_large_diff_lines(old: &[u8], new: &[u8]) -> Result<(), String> {
+    for text in [old, new] {
+        if text.len() > LARGE_FILE_THRESHOLD {
+            let content = std::str::from_utf8(text).map_err(|_| "a changed file is not UTF-8")?;
+            if content.lines().take(MAX_LARGE_DIFF_LINES + 1).count() > MAX_LARGE_DIFF_LINES {
+                return Err(format!(
+                    "a large changed file exceeds the {MAX_LARGE_DIFF_LINES}-line limit"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) enum DiffStage {
@@ -480,7 +595,7 @@ fn copy_work(snapshot: &Snapshot, name: &str) -> Result<PathBuf, String> {
     let source = files(&snapshot.work)?;
     let mut total = 0u64;
     for (name, path) in source {
-        let bytes = read_small(&path)?;
+        let bytes = read_snapshot_file(&path)?;
         total = total
             .checked_add(bytes.len() as u64)
             .ok_or("check copy size overflow")?;
@@ -507,11 +622,135 @@ mod tests {
     use super::*;
 
     #[test]
+    fn large_changed_files_are_bounded_by_line_count() {
+        let valid = "text\n".repeat(100_000);
+        let invalid = format!("{valid}extra\n");
+        assert!(check_large_diff_lines(valid.as_bytes(), valid.as_bytes()).is_ok());
+        assert!(check_large_diff_lines(valid.as_bytes(), invalid.as_bytes()).is_err());
+        // Existing small files retain the old behavior even if they contain many short lines.
+        let small = "\n".repeat(100_001);
+        assert!(check_large_diff_lines(small.as_bytes(), small.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn comparing_retained_copies_obeys_the_total_read_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().join("base");
+        let work = temp.path().join("work");
+        fs::create_dir(&base).unwrap();
+        fs::create_dir(&work).unwrap();
+        fs::write(base.join("file.txt"), "before").unwrap();
+        fs::write(work.join("file.txt"), "after").unwrap();
+        assert!(changes_between_with_limit(&base, &work, 11).is_ok());
+        let error = match changes_between_with_limit(&base, &work, 10) {
+            Ok(_) => panic!("comparison exceeded the read limit"),
+            Err(error) => error,
+        };
+        assert!(error.contains("read limit"));
+    }
+
+    #[test]
+    fn swarm_snapshot_copies_large_safe_files_and_omits_secrets_and_oversized_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        fs::create_dir(&project).unwrap();
+        fs::write(project.join("safe.txt"), "x".repeat(300_000)).unwrap();
+        let fake_token = format!("ghp_{}", "a".repeat(36));
+        fs::write(
+            project.join("data.txt"),
+            format!("{} {fake_token}", "x".repeat(300_000)),
+        )
+        .unwrap();
+        fs::write(
+            project.join("too-large.txt"),
+            "x".repeat(8 * 1024 * 1024 + 1),
+        )
+        .unwrap();
+        let snapshot = create(&project, temp.path(), temp.path(), None).unwrap();
+        assert!(snapshot.work.join("safe.txt").exists());
+        assert!(!snapshot.work.join("data.txt").exists());
+        assert!(!snapshot.work.join("too-large.txt").exists());
+        assert!(snapshot.stats.protected_or_secret >= 1);
+        assert!(snapshot.stats.unsupported >= 1);
+        let check = check_copy(&snapshot).unwrap();
+        assert_eq!(fs::metadata(check.join("safe.txt")).unwrap().len(), 300_000);
+        assert!(!check.join("data.txt").exists());
+    }
+
+    #[test]
     fn copy_enumeration_counts_directories_as_well_as_files() {
         let temp = tempfile::tempdir().unwrap();
         fs::create_dir(temp.path().join("directory")).unwrap();
         fs::write(temp.path().join("directory/file"), "text").unwrap();
         assert!(files_bounded(temp.path(), 1).is_err());
         assert_eq!(files_bounded(temp.path(), 2).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn worker_copy_rejects_excess_bytes_before_writing_the_last_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        fs::create_dir(&project).unwrap();
+        let contents = "x".repeat(MAX_WORKER_FILE_BYTES as usize);
+        for number in 0..33 {
+            fs::write(project.join(format!("file-{number:02}.txt")), &contents).unwrap();
+        }
+        let error = match create_workers(&project, temp.path(), temp.path(), None) {
+            Ok(_) => panic!("worker copy exceeded its size limit"),
+            Err(error) => error,
+        };
+        assert!(error.contains("8 MiB"));
+        assert_eq!(fs::read_dir(&project).unwrap().count(), 33);
+        assert!(!fs::read_dir(temp.path()).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("recode-swarm-")
+        }));
+    }
+
+    #[test]
+    fn worker_copy_counts_directories_and_files_before_copying() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        fs::create_dir_all(project.join("dir")).unwrap();
+        fs::write(project.join("dir/a.txt"), "a").unwrap();
+        fs::write(project.join("dir/b.txt"), "b").unwrap();
+        let limits = |entries| CopyLimits {
+            file_bytes: 16,
+            total_bytes: 16,
+            files: 8,
+            entries: Some(entries),
+            deadline: DEADLINE,
+        };
+        let snapshot =
+            create_with_limit(&project, temp.path(), temp.path(), None, limits(4)).unwrap();
+        assert_eq!(snapshot.stats.copied, 2);
+        fs::remove_dir_all(snapshot.root).unwrap();
+        let error = match create_with_limit(&project, temp.path(), temp.path(), None, limits(3)) {
+            Ok(_) => panic!("worker copy exceeded its entry limit"),
+            Err(error) => error,
+        };
+        assert!(error.contains("3-entry"));
+        let file_limit = CopyLimits {
+            file_bytes: 16,
+            total_bytes: 16,
+            files: 1,
+            entries: Some(10),
+            deadline: DEADLINE,
+        };
+        let error = match create_with_limit(&project, temp.path(), temp.path(), None, file_limit) {
+            Ok(_) => panic!("worker copy exceeded its file limit"),
+            Err(error) => error,
+        };
+        assert!(error.contains("1-file"));
+        assert!(!fs::read_dir(temp.path()).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("recode-swarm-")
+        }));
     }
 }

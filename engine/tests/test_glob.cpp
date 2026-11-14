@@ -6,6 +6,7 @@
 #include "glob.hpp"
 #include "recode_engine.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <string>
@@ -934,6 +935,39 @@ void test_differential_cases() {
   });
 }
 
+void test_compiled_glob_abi() {
+  rce_glob* glob = nullptr;
+  rce_buf err{};
+  CHECK_EQ(rce_glob_new("**/*.rs", 7, 0, &glob, &err), RCE_OK);
+  CHECK(glob != nullptr);
+  CHECK_EQ(rce_glob_test(glob, "src/main.rs", 11), 1);
+  CHECK_EQ(rce_glob_test(glob, "main.rs", 7), 1);
+  CHECK_EQ(rce_glob_test(glob, "src/main.c", 10), 0);
+  CHECK_EQ(rce_glob_test(glob, nullptr, 1), RCE_E_INVAL);
+  std::atomic<int> failures{0};
+  std::vector<std::thread> threads;
+  for (int i = 0; i < 4; i++) {
+    threads.emplace_back([&] {
+      for (int j = 0; j < 1000; j++) {
+        if (rce_glob_test(glob, "src/main.rs", 11) != 1 || rce_glob_test(glob, "src/main.c", 10) != 0) failures++;
+      }
+    });
+  }
+  for (std::thread& thread : threads) thread.join();
+  CHECK_EQ(failures.load(), 0);
+  rce_glob_free(glob);
+  rce_glob_free(nullptr);
+  rce_buf_free(&err);
+
+  glob = nullptr;
+  CHECK_EQ(rce_glob_new("[", 1, 0, &glob, &err), RCE_E_INVAL);
+  CHECK(glob == nullptr);
+  CHECK(err.len > 0);
+  rce_buf_free(&err);
+  CHECK_EQ(rce_glob_new("*.rs", 4, 0, nullptr, nullptr), RCE_E_INVAL);
+  CHECK_EQ(rce_glob_test(nullptr, "x", 1), RCE_E_INVAL);
+}
+
 }  // namespace
 
 int main() {
@@ -952,6 +986,7 @@ int main() {
   RUN(test_expansion_limit);
   RUN(test_icase);
   RUN(test_glob_class);
+  RUN(test_compiled_glob_abi);
   RUN(test_shapes_agree);
   RUN(test_shapes_agree_on_any_bytes);
   RUN(test_no_blowup);

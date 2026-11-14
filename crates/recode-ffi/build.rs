@@ -22,17 +22,31 @@ fn sources(dir: &Path, ext: &str) -> Vec<PathBuf> {
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let root = manifest.parent().and_then(Path::parent).expect("workspace root").to_path_buf();
+    let root = manifest
+        .parent()
+        .and_then(Path::parent)
+        .expect("workspace root")
+        .to_path_buf();
     let native = root.join("native");
     let engine = root.join("engine");
     println!("cargo:rerun-if-changed={}", native.join("src").display());
-    println!("cargo:rerun-if-changed={}", native.join("include").display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        native.join("include").display()
+    );
     println!("cargo:rerun-if-changed={}", engine.join("src").display());
-    println!("cargo:rerun-if-changed={}", engine.join("include").display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        engine.join("include").display()
+    );
     println!("cargo:rerun-if-env-changed=RECODE_NATIVE_SANITIZE");
 
-    let sanitize = std::env::var("RECODE_NATIVE_SANITIZE").ok().filter(|s| !s.trim().is_empty());
-    let release = std::env::var("PROFILE").map(|p| p == "release").unwrap_or(false);
+    let sanitize = std::env::var("RECODE_NATIVE_SANITIZE")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    let release = std::env::var("PROFILE")
+        .map(|p| p == "release")
+        .unwrap_or(false);
 
     // The engine is far too slow at -O0, so both libraries are always optimised.
     let c_sources = sources(&native.join("src"), "c");
@@ -53,7 +67,9 @@ fn main() {
             c.define("NDEBUG", None);
         }
         if let Some(list) = &sanitize {
-            c.flag(format!("-fsanitize={list}")).flag("-fno-omit-frame-pointer").flag("-g");
+            c.flag(format!("-fsanitize={list}"))
+                .flag("-fno-omit-frame-pointer")
+                .flag("-g");
         }
         c.compile("recode_native");
     }
@@ -75,7 +91,9 @@ fn main() {
             cpp.define("NDEBUG", None);
         }
         if let Some(list) = &sanitize {
-            cpp.flag(format!("-fsanitize={list}")).flag("-fno-omit-frame-pointer").flag("-g");
+            cpp.flag(format!("-fsanitize={list}"))
+                .flag("-fno-omit-frame-pointer")
+                .flag("-g");
         }
         cpp.compile("recode_engine");
     }
@@ -97,7 +115,9 @@ fn link_sanitizer_runtimes(list: &str) {
                 other => other,
             };
             let file = format!("libclang_rt.{short}_osx_dynamic.dylib");
-            let output = std::process::Command::new("clang").arg(format!("-print-file-name={file}")).output();
+            let output = std::process::Command::new("clang")
+                .arg(format!("-print-file-name={file}"))
+                .output();
             if let Ok(output) = output {
                 let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
                 if Path::new(&path).is_absolute() {

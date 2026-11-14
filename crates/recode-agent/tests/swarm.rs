@@ -60,11 +60,557 @@ fn options(parent: &Path, project: &Path, store: Option<Arc<Store>>) -> SwarmOpt
         check: None,
         budget: None,
         review_repair: false,
+        local_workers: false,
+        cancel: None,
     }
 }
 
 fn mock(steps: Vec<MockStep>) -> Arc<MockProvider> {
     Arc::new(MockProvider::with_steps("mock", steps))
+}
+
+#[tokio::test]
+async fn an_already_cancelled_swarm_does_not_create_a_snapshot_or_call_a_model() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let provider = mock(vec![]);
+    let token = CancellationToken::new();
+    token.cancel();
+    let mut settings = options(temp.path(), &project, None);
+    settings.cancel = Some(token);
+    let result = swarm::run(
+        settings,
+        SwarmProviders::single(provider.clone()),
+        "Inspect the project",
+        |_| {},
+    )
+    .await;
+    assert!(matches!(result, Err(SwarmError::CancelledBeforeStart)));
+    assert!(provider.requests().is_empty());
+    assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+}
+
+#[tokio::test]
+async fn cancellation_after_snapshot_keeps_an_inspectable_workspace_without_model_calls() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let provider = mock(vec![]);
+    let token = CancellationToken::new();
+    let signal = token.clone();
+    let mut settings = options(temp.path(), &project, None);
+    settings.cancel = Some(token);
+    let result = swarm::run(
+        settings,
+        SwarmProviders::single(provider.clone()),
+        "Inspect the project",
+        |event| {
+            if matches!(event, SwarmUpdate::Workspace { .. }) {
+                signal.cancel();
+            }
+        },
+    )
+    .await;
+    let workspace = match result {
+        Err(SwarmError::Cancelled { workspace }) => workspace,
+        _ => panic!("an interrupted swarm did not retain its workspace"),
+    };
+    let journal = swarm::progress::inspect(&workspace).unwrap();
+    assert!(!journal.complete);
+    assert!(journal.records.is_empty());
+    assert!(provider.requests().is_empty());
+}
+
+#[tokio::test]
+async fn cancelling_parallel_investigators_keeps_their_phase_unknown_and_stops_the_builder() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("hello.txt"), "hello\n").unwrap();
+    let investigator = mock(vec![MockStep::text("late").after_ms(10_000)]);
+    let scout = mock(vec![MockStep::text("late").after_ms(10_000)]);
+    let builder = mock(vec![]);
+    let reviewer = mock(vec![]);
+    let token = CancellationToken::new();
+    let (signal_investigator, signal_scout, signal_token) =
+        (investigator.clone(), scout.clone(), token.clone());
+    let signal = tokio::spawn(async move {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while signal_investigator.request_count() == 0 || signal_scout.request_count() == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        signal_token.cancel();
+    });
+    let mut settings = options(temp.path(), &project, None);
+    settings.cancel = Some(token);
+    let result = tokio::time::timeout(
+        Duration::from_secs(5),
+        swarm::run(
+            settings,
+            SwarmProviders {
+                investigator: investigator.clone(),
+                test_scout: scout.clone(),
+                builder: builder.clone(),
+                reviewer: reviewer.clone(),
+            },
+            "Inspect the project",
+            |_| {},
+        ),
+    )
+    .await
+    .unwrap();
+    signal.await.unwrap();
+    let workspace = match result {
+        Err(SwarmError::Cancelled { workspace }) => workspace,
+        _ => panic!("an interrupted swarm did not report cancellation"),
+    };
+    let journal = swarm::progress::inspect(&workspace).unwrap();
+    assert_eq!(journal.active, Some(swarm::progress::Phase::Investigation));
+    assert!(!journal.complete);
+    assert!(!workspace.join("summary.json").exists());
+    assert_eq!(investigator.request_count(), 1);
+    assert_eq!(scout.request_count(), 1);
+    assert!(builder.requests().is_empty());
+    assert!(reviewer.requests().is_empty());
+    assert_eq!(
+        fs::read_to_string(project.join("hello.txt")).unwrap(),
+        "hello\n"
+    );
+}
+
+#[tokio::test]
+async fn cancellation_at_the_check_boundary_does_not_start_the_check_or_reviewer() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let role = || mock(vec![MockStep::text("Finished.")]);
+    let reviewer = mock(vec![]);
+    let token = CancellationToken::new();
+    let signal = token.clone();
+    let mut settings = options(temp.path(), &project, None);
+    settings.cancel = Some(token);
+    settings.check = Some(SwarmCheck {
+        command: "echo should-not-run".into(),
+        launcher: None,
+        timeout_ms: 1_000,
+        vm: None,
+    });
+    let result = swarm::run(
+        settings,
+        SwarmProviders {
+            investigator: role(),
+            test_scout: role(),
+            builder: role(),
+            reviewer: reviewer.clone(),
+        },
+        "Inspect the project",
+        |event| {
+            if let SwarmUpdate::Phase("Running the requested check in a separate sandboxed copy") =
+                event
+            {
+                signal.cancel();
+            }
+        },
+    )
+    .await;
+    let workspace = match result {
+        Err(SwarmError::Cancelled { workspace }) => workspace,
+        _ => panic!("an interrupted swarm did not report cancellation"),
+    };
+    let journal = swarm::progress::inspect(&workspace).unwrap();
+    assert!(!journal.complete);
+    assert!(
+        journal
+            .records
+            .iter()
+            .all(|record| record.phase != swarm::progress::Phase::Check)
+    );
+    assert!(!workspace.join("check").exists());
+    assert!(reviewer.requests().is_empty());
+}
+
+#[tokio::test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+async fn cancelling_a_running_mock_vm_check_leaves_its_outcome_unknown() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("hello.txt"), "hello\n").unwrap();
+    let started = temp.path().join("fake-vm-started");
+    let finished = temp.path().join("fake-vm-finished");
+    let quote = |path: &Path| format!("'{}'", path.display().to_string().replace('\'', "'\\''"));
+    let qemu = temp.path().join("fake-qemu");
+    let script = format!(
+        "#!/bin/sh\nprintf started > {}\nsleep 10\nprintf finished > {}\n",
+        quote(&started),
+        quote(&finished)
+    );
+    fs::write(&qemu, &script).unwrap();
+    fs::set_permissions(&qemu, fs::Permissions::from_mode(0o700)).unwrap();
+    let dummy = temp.path().join("dummy-asset");
+    fs::write(&dummy, b"test asset").unwrap();
+    let asset = |path: &Path| json!({"path":path,"sha256":hex::encode(recode_ffi::sha256(&fs::read(path).unwrap()))});
+    let config_path = temp.path().join("vm.json");
+    fs::write(
+        &config_path,
+        json!({"format":"recode-vm@v1", "qemu":asset(&qemu), "kernel":asset(&dummy),
+            "busybox":asset(&dummy), "bios":asset(&dummy), "linuxboot_dma":asset(&dummy),
+            "kvmvapic":asset(&dummy), "library_dir":null})
+        .to_string(),
+    )
+    .unwrap();
+    let vm = Arc::new(recode_tools::VmConfig::from_file(&config_path).unwrap());
+    let role = || mock(vec![MockStep::text("Finished.")]);
+    let reviewer = mock(vec![]);
+    let token = CancellationToken::new();
+    let signal_token = token.clone();
+    let signal_started = started.clone();
+    let signal = tokio::spawn(async move {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !signal_started.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        signal_token.cancel();
+    });
+    let mut settings = options(temp.path(), &project, None);
+    settings.cancel = Some(token);
+    settings.check = Some(SwarmCheck {
+        command: "never executed by this fake VM".into(),
+        launcher: None,
+        timeout_ms: 15_000,
+        vm: Some(vm),
+    });
+    let result = tokio::time::timeout(
+        Duration::from_secs(5),
+        swarm::run(
+            settings,
+            SwarmProviders {
+                investigator: role(),
+                test_scout: role(),
+                builder: role(),
+                reviewer: reviewer.clone(),
+            },
+            "Inspect the project",
+            |_| {},
+        ),
+    )
+    .await
+    .unwrap();
+    signal.await.unwrap();
+    let workspace = match result {
+        Err(SwarmError::Role { workspace, .. }) => workspace,
+        _ => panic!("a cancelled mock VM check did not stop the swarm"),
+    };
+    let journal = swarm::progress::inspect(&workspace).unwrap();
+    assert_eq!(journal.active, Some(swarm::progress::Phase::Check));
+    assert!(!journal.complete);
+    assert!(started.exists());
+    assert!(!finished.exists());
+    assert!(reviewer.requests().is_empty());
+    assert_eq!(
+        fs::read_to_string(project.join("hello.txt")).unwrap(),
+        "hello\n"
+    );
+}
+
+#[tokio::test]
+async fn swarm_roles_can_opt_in_to_local_batches_and_keep_failure_statuses() {
+    use recode_core::paths::Dirs;
+
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("hello.txt"), "hello\n").unwrap();
+    let batch = || {
+        MockStep::tool(
+            "batch_read",
+            json!({"calls":[
+                {"id":"read", "worker":"local-a", "operation":{"type":"read_file", "path":"hello.txt"}},
+                {"id":"absent", "worker":"missing", "operation":{"type":"list_files"}}
+            ]}),
+        )
+    };
+    let role = || mock(vec![batch(), MockStep::text("Inspected the snapshots.")]);
+    let investigator = role();
+    let scout = role();
+    let builder = role();
+    let reviewer = role();
+    let providers = SwarmProviders {
+        investigator: investigator.clone(),
+        test_scout: scout.clone(),
+        builder: builder.clone(),
+        reviewer: reviewer.clone(),
+    };
+    let mut settings = options(temp.path(), &project, None);
+    settings.local_workers = true;
+    settings.dirs = Some(Dirs {
+        home: temp.path().into(),
+        config: temp.path().join("config"),
+        data: temp.path().join("data"),
+        cache: temp.path().join("cache"),
+    });
+    let report = swarm::run(settings, providers, "Inspect hello.txt", |_| {})
+        .await
+        .unwrap();
+    for role in [
+        &report.investigator,
+        &report.test_scout,
+        &report.builder,
+        &report.reviewer,
+    ] {
+        assert_eq!(role.tool_errors, 1);
+        assert_eq!(role.worker_statuses.len(), 2);
+        assert!(role.worker_statuses[0].contains("read @ local-a: completed"));
+        assert!(role.worker_statuses[1].contains("absent @ missing: not_dispatched"));
+        assert_eq!(role.worker_statuses_omitted, 0);
+    }
+    let stored = swarm::progress::read_summary(&report.workspace)
+        .unwrap()
+        .unwrap();
+    for role in [
+        &stored.investigator,
+        &stored.test_scout,
+        &stored.builder,
+        &stored.reviewer,
+    ] {
+        assert_eq!(role.tool_errors, 1);
+        assert_eq!(role.worker_statuses_observed, 2);
+        assert_eq!(role.worker_statuses_omitted, 0);
+    }
+    assert!(stored.check.is_none());
+    let saved = fs::read_to_string(report.workspace.join("summary.json")).unwrap();
+    for content in [
+        "Inspect hello.txt",
+        "Inspected the snapshots",
+        "hello.txt",
+        "absent",
+    ] {
+        assert!(!saved.contains(content));
+    }
+    let builder_requests = builder.requests();
+    let builder_prompt = builder_requests[0]
+        .messages
+        .iter()
+        .map(|message| message.text())
+        .find(|text| text.contains("Investigator report"))
+        .unwrap();
+    assert!(builder_prompt.contains("Tool errors: 1"));
+    assert!(builder_prompt.contains("absent @ missing: not_dispatched"));
+    let reviewer_requests = reviewer.requests();
+    let reviewer_prompt = reviewer_requests[0]
+        .messages
+        .iter()
+        .map(|message| message.text())
+        .find(|text| text.contains("Builder report"))
+        .unwrap();
+    assert!(reviewer_prompt.contains("absent @ missing: not_dispatched"));
+    for provider in [investigator, scout, builder, reviewer] {
+        assert!(
+            provider.requests()[0]
+                .tools
+                .iter()
+                .any(|tool| tool.name == "batch_read")
+        );
+    }
+    assert!(report.changed_paths.is_empty());
+    assert_eq!(
+        fs::read_to_string(project.join("hello.txt")).unwrap(),
+        "hello\n"
+    );
+}
+
+#[tokio::test]
+async fn swarm_local_workers_require_protected_directories_before_snapshotting() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let provider = mock(vec![]);
+    let mut settings = options(temp.path(), &project, None);
+    settings.local_workers = true;
+    let result = swarm::run(
+        settings,
+        SwarmProviders::single(provider.clone()),
+        "Inspect",
+        |_| {},
+    )
+    .await;
+    assert!(matches!(result, Err(SwarmError::Workspace(_))));
+    assert!(provider.requests().is_empty());
+    assert!(!fs::read_dir(temp.path()).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("recode-swarm-")
+    }));
+}
+
+#[tokio::test]
+async fn a_summary_write_failure_does_not_record_the_run_as_complete() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("hello.txt"), "hello\n").unwrap();
+    let role = || mock(vec![MockStep::text("Finished.")]);
+    let providers = SwarmProviders {
+        investigator: role(),
+        test_scout: role(),
+        builder: role(),
+        reviewer: role(),
+    };
+    let mut workspace = None;
+    let result = swarm::run(
+        options(temp.path(), &project, None),
+        providers,
+        "Inspect the project",
+        |event| {
+            if let SwarmUpdate::Workspace { path, .. } = event {
+                fs::write(path.join("summary.json"), "already present").unwrap();
+                workspace = Some(path.to_path_buf());
+            }
+        },
+    )
+    .await;
+    assert!(matches!(result, Err(SwarmError::Progress { .. })));
+    let workspace = workspace.unwrap();
+    let progress = swarm::progress::inspect(&workspace).unwrap();
+    assert!(!progress.complete);
+    assert_eq!(
+        fs::read_to_string(workspace.join("summary.json")).unwrap(),
+        "already present"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("hello.txt")).unwrap(),
+        "hello\n"
+    );
+}
+
+#[tokio::test]
+async fn swarm_repair_retains_worker_statuses_from_both_builder_turns() {
+    use recode_core::paths::Dirs;
+
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("hello.txt"), "hello\n").unwrap();
+    let batch = || {
+        MockStep::tool(
+            "batch_read",
+            json!({"calls":[{"id":"read", "worker":"local-a", "operation":{"type":"read_file", "path":"hello.txt"}}]}),
+        )
+    };
+    let one_turn = || mock(vec![batch(), MockStep::text("Inspected.")]);
+    let two_turns = || {
+        mock(vec![
+            batch(),
+            MockStep::text("Inspected."),
+            batch(),
+            MockStep::text("Inspected again."),
+        ])
+    };
+    let builder = mock(vec![
+        MockStep::tool(
+            "batch_read",
+            json!({"calls":[
+                {"id":"read", "worker":"local-a", "operation":{"type":"read_file", "path":"hello.txt"}},
+                {"id":"absent", "worker":"missing", "operation":{"type":"list_files"}}
+            ]}),
+        ),
+        MockStep::text("Inspected."),
+        batch(),
+        MockStep::text("Inspected again."),
+    ]);
+    let providers = SwarmProviders {
+        investigator: one_turn(),
+        test_scout: one_turn(),
+        builder,
+        reviewer: two_turns(),
+    };
+    let mut settings = options(temp.path(), &project, None);
+    settings.local_workers = true;
+    settings.review_repair = true;
+    settings.dirs = Some(Dirs {
+        home: temp.path().into(),
+        config: temp.path().join("config"),
+        data: temp.path().join("data"),
+        cache: temp.path().join("cache"),
+    });
+    let report = swarm::run(settings, providers, "Inspect hello.txt", |_| {})
+        .await
+        .unwrap();
+    assert_eq!(report.builder.tool_errors, 1);
+    assert_eq!(report.builder.worker_statuses.len(), 3);
+    assert!(report.builder.worker_statuses[0].starts_with("initial: "));
+    assert!(
+        report.builder.worker_statuses[1].contains("initial: absent @ missing: not_dispatched")
+    );
+    assert!(report.builder.worker_statuses[2].starts_with("repair: "));
+    let stored = swarm::progress::read_summary(&report.workspace)
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.builder.tool_errors, 1);
+    assert_eq!(stored.builder.worker_statuses_observed, 3);
+    assert!(stored.first_review.is_some());
+    assert_eq!(report.reviewer.worker_statuses.len(), 1);
+    assert_eq!(report.repair.unwrap().first_review.worker_statuses.len(), 1);
+    assert_eq!(
+        fs::read_to_string(project.join("hello.txt")).unwrap(),
+        "hello\n"
+    );
+}
+
+#[tokio::test]
+async fn each_swarm_role_can_find_files_in_its_project_copy() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(project.join("src")).unwrap();
+    fs::write(project.join("src/main.rs"), "fn main() {}\n").unwrap();
+    let role = || {
+        mock(vec![
+            MockStep::tool("find_files", json!({"glob":"*.rs"})),
+            MockStep::text("Found the Rust file."),
+        ])
+    };
+    let investigator = role();
+    let scout = role();
+    let builder = role();
+    let reviewer = role();
+    let report = swarm::run(
+        options(temp.path(), &project, None),
+        SwarmProviders {
+            investigator: investigator.clone(),
+            test_scout: scout.clone(),
+            builder: builder.clone(),
+            reviewer: reviewer.clone(),
+        },
+        "Find the source",
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.investigator.tool_errors, 0);
+    assert_eq!(report.test_scout.tool_errors, 0);
+    assert_eq!(report.builder.tool_errors, 0);
+    assert_eq!(report.reviewer.tool_errors, 0);
+    for provider in [&investigator, &scout, &builder, &reviewer] {
+        let requests = provider.requests();
+        let result = format!("{:?}", requests[1].messages.last().unwrap().blocks);
+        assert!(result.contains("src/main.rs"), "{result}");
+    }
+    assert_eq!(
+        fs::read_to_string(project.join("src/main.rs")).unwrap(),
+        "fn main() {}\n"
+    );
 }
 
 #[tokio::test]

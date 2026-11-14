@@ -1,0 +1,19 @@
+{
+  "format": "recode-mock@v1",
+  "steps": [
+    {
+      "tool_calls": [
+        {
+          "name": "batch_read",
+          "input": {
+            "calls": [
+              {"id": "list", "worker": "local-a", "operation": {"type": "list_files"}},
+              {"id": "read", "worker": "local-b", "operation": {"type": "read_file", "path": "hello.txt"}}
+            ]
+          }
+        }
+      ]
+    },
+    {"text": "The scripted local batch finished. This is a fixed demo, not an AI assessment."}
+  ]
+}

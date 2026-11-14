@@ -91,6 +91,7 @@ unsafe extern "C" {
         event: *mut PumpEvent,
     ) -> i32;
     fn rcn_proc_exit_info(proc: *const c_void, out: *mut ExitInfo) -> i32;
+    fn rcn_proc_terminate(proc: *mut c_void) -> i32;
     fn rcn_proc_retained(proc: *const c_void, stream: i32, out: *mut NativeBuf) -> i32;
     fn rcn_proc_free(proc: *mut c_void);
     fn rcn_buf_free(buf: *mut NativeBuf);
@@ -109,6 +110,8 @@ unsafe extern "C" {
 /// An invalid argument or an error reported by the native library.
 #[derive(Debug, thiserror::Error)]
 pub enum NativeError {
+    #[error("the process was cancelled before it started")]
+    CancelledBeforeStart,
     #[error("invalid {0}: it contains a NUL byte or cannot be represented")]
     Invalid(&'static str),
     #[error("native {operation} failed (status {status}, OS error {os_error})")]
@@ -124,6 +127,7 @@ pub enum NativeError {
 impl recode_core::Coded for NativeError {
     fn code(&self) -> &'static str {
         match self {
+            Self::CancelledBeforeStart => "cancelled_before_start",
             Self::Invalid(_) => "native_invalid_argument",
             Self::Native { .. } => "native_error",
             Self::OutcomeUnknown { .. } => "outcome_unknown",
@@ -208,6 +212,7 @@ pub struct ProcessResult {
     pub exit_code: Option<i32>,
     pub signal: Option<i32>,
     pub timed_out: bool,
+    pub cancelled: bool,
     pub spawn_errno: Option<i32>,
     pub stdout: String,
     pub stderr: String,
@@ -276,6 +281,25 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
 
 /// Run one process with no stdin and return when it exits or times out.
 pub fn run(options: &ProcessOptions) -> Result<ProcessResult, NativeError> {
+    run_inner(options, None)
+}
+
+/// Run one process while checking for cancellation. After dispatch, cancellation terminates the
+/// process group and waits for native cleanup. It does not undo any effects the process made.
+pub fn run_cancellable(
+    options: &ProcessOptions,
+    is_cancelled: &impl Fn() -> bool,
+) -> Result<ProcessResult, NativeError> {
+    run_inner(options, Some(is_cancelled))
+}
+
+fn run_inner(
+    options: &ProcessOptions,
+    is_cancelled: Option<&dyn Fn() -> bool>,
+) -> Result<ProcessResult, NativeError> {
+    if is_cancelled.is_some_and(|check| check()) {
+        return Err(NativeError::CancelledBeforeStart);
+    }
     if options.argv.is_empty() {
         return Err(NativeError::Invalid("arguments"));
     }
@@ -309,6 +333,9 @@ pub fn run(options: &ProcessOptions) -> Result<ProcessResult, NativeError> {
         cap_tail: 48 * 1024,
     };
     let mut raw = ptr::null_mut();
+    if is_cancelled.is_some_and(|check| check()) {
+        return Err(NativeError::CancelledBeforeStart);
+    }
     // SAFETY: opts matches the public C header, strings and pointer arrays outlive the call,
     // and raw is a valid out-parameter. The native library copies the spawn options.
     // The C contract does not promise that a failed spawn had no effects: launching the child
@@ -317,14 +344,21 @@ pub fn run(options: &ProcessOptions) -> Result<ProcessResult, NativeError> {
     let proc =
         Process(NonNull::new(raw).ok_or_else(|| unknown(NativeError::Invalid("process handle")))?);
     let mut chunk = [0u8; 4096];
+    let mut termination_requested = false;
     loop {
+        if !termination_requested && is_cancelled.is_some_and(|check| check()) {
+            // SAFETY: the handle remains live and the C contract allows termination while pumping.
+            checked(unsafe { rcn_proc_terminate(proc.0.as_ptr()) }, "terminate")
+                .map_err(unknown)?;
+            termination_requested = true;
+        }
         let mut event = PumpEvent::default();
         // SAFETY: proc is live, chunk is writable, and only this thread pumps the handle.
         checked(
             unsafe {
                 rcn_proc_pump(
                     proc.0.as_ptr(),
-                    1000,
+                    if is_cancelled.is_some() { 100 } else { 1000 },
                     chunk.as_mut_ptr(),
                     chunk.len(),
                     &mut event,
@@ -350,6 +384,7 @@ pub fn run(options: &ProcessOptions) -> Result<ProcessResult, NativeError> {
         exit_code: (info.exited != 0).then_some(info.exit_code),
         signal: (info.signaled != 0).then_some(info.term_signal),
         timed_out: info.timed_out != 0,
+        cancelled: info.cancelled != 0,
         spawn_errno: (info.spawn_errno != 0).then_some(info.spawn_errno),
         stdout,
         stderr,

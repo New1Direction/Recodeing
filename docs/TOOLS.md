@@ -13,7 +13,31 @@ Rules every tool keeps:
 - Text that came from outside (file contents, command output, web pages) is returned as is and is
   never interpreted as instructions. Tool descriptions say so where it applies.
 - Every result is bounded. When something was cut, the result says how much and how to get the rest.
-- Cancelling the turn stops the tool promptly.
+- Cancelling requests a stop. Commands are terminated; file and snapshot operations may need to
+  finish their current work, and a timed-out worker read may continue after its result is unknown.
+
+## Local worker batch
+
+### `batch_read`
+
+Available to a normal agent or swarm roles started with `--local-workers`. Its `calls` array holds 1–16
+entries with `id`, `worker`, `operation`, and optional `timeout_ms`. Workers are `local-a` and
+`local-b`; operations are `list_files`, `read_file`, `search_code`, and `find_files`. The input
+uses the operation fields listed in the [worker batch documentation](REFERENCE.md#local-worker-batch).
+All paths are relative to the filtered snapshot. IDs must be unique within the batch.
+
+The tool creates two private temporary copies of the current role's project copy and reads them in
+parallel. A swarm role's source copy was already filtered, so more files may be omitted. It returns one bounded
+JSON report with a status for each call, snapshot identities and omission counts. A result whose
+JSON-encoded output exceeds 2 KiB is omitted and marked as truncated. A timeout after dispatch
+has an unknown outcome. The agent shows the statuses and stops the turn without another model
+request or automatic retry. Snapshot preparation and output are
+outside data, not instructions. These are local workers, not a JavaScript runtime or remote hosts.
+
+Effect: `non_idempotent_effect` because temporary copies are written. Facts: project root in
+`reads`, temporary directory in `writes`. The permission gate may require approval. Copies are
+normally cleaned up, but a crash or interruption can leave them behind. The [CLI reference](REFERENCE.md#local-worker-batch)
+states the snapshot, cancellation and report limits.
 
 ## Commands
 
@@ -25,27 +49,30 @@ Run a shell command and return its output.
 | --- | --- | --- |
 | `command` | string, required | Passed to `bash -c` (or `sh -c` where there is no bash). |
 | `workdir` | string | Directory to run in. Default: the turn's working directory. Must exist. |
-| `timeout_ms` | integer | Stop the command after this long. Default: no limit. |
+| `timeout_ms` | integer | Stop the command after this long. Default: 120000; maximum 1800000. |
 
 - No terminal: stdin is `/dev/null`, no pager, no editor, no prompts.
 - The environment is built from an allowlist, never inherited whole: `PATH`, `HOME`, `USER`,
-  `LOGNAME`, `SHELL`, `LANG`, `LC_*`, `TZ`, `TMPDIR`, `XDG_*`, proxy variables, plus names in
-  `booth.env_allow`. Variables that look like secrets (`*_API_KEY`, `*_TOKEN`, `*_SECRET`,
-  `*PASSWORD*`), loader injection (`DYLD_*`, `LD_PRELOAD`) and Recodeing's own keys are never
-  passed unless named in `booth.env_allow`. Always set: `RECODE_AGENT=recode`, `PAGER=cat`,
+  `LOGNAME`, `SHELL`, `LANG`, `LC_*`, `TZ`, `TMPDIR`, `XDG_*` and proxy variables. Variables
+  that look like secrets (`*_API_KEY`, `*_TOKEN`, `*_SECRET`, `*PASSWORD*`), loader injection
+  (`DYLD_*`, `LD_PRELOAD`) and Recodeing's own keys are omitted. Always set: `RECODE_AGENT=recode`, `PAGER=cat`,
   `GIT_PAGER=cat`, `GIT_TERMINAL_PROMPT=0`, `GIT_EDITOR=true`, `EDITOR=true`, `NO_COLOR=1`,
   `TERM=dumb`.
-- With a booth (`booth.mode` `auto` or `required`), the command runs inside it. `required`
+- With a booth (`--booth auto` or `--booth required`), the command runs inside it. `required`
   refuses to run when the booth cannot be applied. `auto` runs unconfined in that case and the
   result says so in its first line.
-- A command still running after `tools.command_yield_ms` (default two minutes) keeps running in
-  the background. The result says `still running, pid N` and carries the output so far.
-- Output keeps the first 16 KiB and the last 48 KiB of each stream. The cut is marked.
+- Commands run in the foreground. Background jobs are not supported.
+- Ctrl-C in a normal agent turn requests termination of the command's process group and waits for
+  cleanup. Effects already made are not undone, and descendants that leave the group can survive.
+- The process runner retains up to 64 KiB per stream. If either stream was cut, or the process was
+  interrupted, both streams are omitted from the result: a partial credential may no longer match
+  redaction rules. The result reports the omission and any known exit status; it is not rerun.
+  VM output is similarly omitted when its captured stream was cut.
 
 Result text:
 
 ```
-exit code 0            (or: killed by signal 15 | timed out after 30000 ms | still running, pid 4242)
+exit code 0            (or: killed by signal 15 | timed out after 30000 ms)
 --- stdout ---
 ...
 --- stderr ---
@@ -80,16 +107,20 @@ Effect: `idempotent_effect`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `path` | string, required | A file or a directory. |
-| `offset` | integer | First line to return, counting from 1. Default 1. |
-| `limit` | integer | Number of lines. Default 2000. |
+| `path` | string, required | A UTF-8 file inside the project. |
+| `offset` | integer | First line to return, counting from 1. Default 1; maximum 8388609. |
+| `limit` | integer | Maximum number of lines. Default 200; maximum 2000. |
+| `line_byte_offset` | integer | Zero-based byte position in the redacted line. Requires an explicit `offset` and `limit=1`; maximum 268435456. |
 
-- A text file comes back as `N: text` lines. Lines longer than 2000 characters are cut. The last
-  line says how many lines the file has when not all were returned.
-- A directory comes back as a listing, directories marked with a trailing `/`.
-- PNG, JPEG, GIF and WebP images come back as an image the model can see (to a model without
-  vision: a note saying so). Other binary files are refused with their size and type.
-- At most `tools.read_max_bytes` are returned per call.
+- A text file comes back as `N: text` lines. A partial result reports the total line count and the
+  next offset. Output is bounded to 24 KiB; lines longer than 2,000 bytes are shortened at a UTF-8
+  boundary and include the next `line_byte_offset` for reading the rest of the same line.
+- `line_byte_offset` must be on a UTF-8 character boundary. It applies to the redacted line, not
+  necessarily to the original file. Continuation assumes the file did not change between calls.
+- Files larger than 8 MiB, binary files, directories and symlinks are refused. Each read redacts
+  the complete file before returning the requested page, so large files cost more time and memory.
+- Recognized credentials are redacted from the entire file before selecting or shortening lines.
+  A file is refused when redacting a recognized multiline secret would change its line numbers.
 
 Effect: `read_only`. Facts: `reads`.
 
@@ -97,8 +128,8 @@ Effect: `read_only`. Facts: `reads`.
 
 Create a file or replace its whole content. Fields: `path` (string, required), `content` (string,
 required). Creates missing parent directories. Writes to a temporary file in the same directory,
-then renames it into place, keeping the old file's mode. Returns the number of lines written and a
-unified diff against the old content. Effect: `idempotent_effect`. Facts: `writes`.
+then renames it into place, keeping the old file's mode. Returns the number of bytes written.
+Effect: `idempotent_effect`. Facts: `writes`.
 
 ### `edit_file`
 
@@ -111,16 +142,23 @@ Replace one piece of text in a file.
 | `new_text` | string, required | The replacement. |
 | `replace_all` | boolean | Replace every occurrence. Default false. |
 
-- `old_text` must occur exactly once unless `replace_all` is set. More than one occurrence is an
-  error that lists the line numbers.
+- `old_text` must occur exactly once unless `replace_all` is set. Multiple or overlapping matches
+  are refused. `replace_all` uses non-overlapping exact matches only.
 - When there is no exact match, three looser comparisons are tried in order: ignoring CRLF versus
-  LF, ignoring trailing spaces, ignoring a uniform change of indentation. If exactly one place
-  matches, the edit is applied there with the replacement re-indented to fit, and the result says
-  which comparison was used. Looser matching never applies with `replace_all`.
-- No match at all is an error that shows the most similar lines in the file.
-- The file's line endings, byte-order mark and final-newline state are kept. The write is atomic.
-- Returns a unified diff and the changed line range. `data` carries the SHA-256 of the file
-  before and after, so an interrupted edit can be told apart from a finished one.
+  LF, ignoring trailing spaces, and allowing the same whitespace prefix on each nonblank line.
+  These comparisons match whole lines; a unique match is required, and the result says which
+  comparison was used. Looser matching never applies with `replace_all`.
+- If no match is found, the error reports nearby line numbers when available, without applying an edit.
+- The byte-order mark and final-newline state are kept. For a file with consistent LF or CRLF
+  endings, replacement newlines use that style. A replacement containing newlines is refused in a
+  mixed-ending file. The file is rechecked before replacement, although another writer can race it.
+- Original and edited files may be up to 8 MiB. Files over 256 KiB are limited to 100,000 lines
+  before and after the edit and at most 10,000 exact matches; narrow `old_text` if needed. The
+  individual `old_text` and `new_text` inputs remain limited to 256 KiB each. Large edits and their
+  diffs use more time and memory.
+- Returns a unified diff, redacted before being capped at 16 KiB. Inspect the file when the diff
+  is redacted or truncated. The replacement uses a temporary file and rename; it is not an atomic
+  transaction with other files or concurrent writers.
 
 Effect: `non_idempotent_effect`. Facts: `writes`.
 
@@ -170,23 +208,27 @@ Search file contents with a regex. Uses the built-in engine; nothing needs to be
 | `case_insensitive` | boolean | |
 | `literal` | boolean | Treat `pattern` as plain text. |
 | `word` | boolean | Match whole words only. |
-| `context` | integer 0-5 | Lines shown before and after each match. |
-| `files_only` | boolean | List matching files with counts instead of lines. |
 | `max_results` | integer | Default 100, at most 500. |
 
-Honours `.gitignore` and `.ignore`. Skips binary files. Results are sorted by path, then line:
+Honors `.gitignore` and `.ignore`. Results are sorted by path, then line, with one-based byte
+columns:
 
 ```
-src/agent/loop.rs
-  41: fn dispatch(&mut self, call: ToolCall) {
-  88:     self.dispatch(next);
-tests/loop.rs
-  12:     agent.dispatch(call);
-3 matches in 2 files
+src/agent/loop.rs:41:8:     fn dispatch(&mut self, call: ToolCall) {
+tests/loop.rs:12:5:     agent.dispatch(call);
 ```
 
-When results were cut, the last line says how many matches were seen and suggests narrowing.
-A pattern the engine does not support is an error that names the construct. Effect: `read_only`.
+Recognized secrets are redacted from a complete file before matching or shortening its lines.
+When a matching line changes during redaction, its column is marked unavailable. A file is skipped
+with a notice if redaction changes its line count or cannot finish safely, so line numbers remain
+accurate. The redaction policy does not recognize every secret.
+
+**Limits:** Search checks at most 100,000 files, 32 directory levels and 8 MiB per file, with a
+20-second deadline checked between entries and lines. One file read, redaction, match or directory
+sort can exceed the deadline. It searches only the first 16,384 bytes of each line and returns at
+most the first 2,000 bytes of a matched line. Binary, non-UTF-8, unreadable and overlarge files are
+skipped. Notices identify incomplete searches. Filesystem checks can race concurrent changes.
+Unsupported regex constructs return an error. Effect: `read_only`.
 
 ### `find_files`
 
@@ -194,12 +236,21 @@ Find files by name.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `glob` | string | For example `**/*.rs`. Results newest first. |
-| `query` | string | Fuzzy match against paths, best first. Give `glob` or `query`, or both to rank within the glob. |
-| `path` | string | Where to look. Default: the project root. |
+| `glob` | string, required | For example `**/*.rs`, relative to the selected directory. |
+| `path` | string | Directory to search. Default: the project root. |
 | `limit` | integer | Default 100, at most 1000. |
 
-Effect: `read_only`.
+Returns JSON-quoted project-relative paths in deterministic traversal order. A glob without `/`
+matches basenames at any depth; `**` may match multiple directories. Project `.gitignore` and
+`.ignore` rules are honored, and symlinks and protected paths are skipped. Global Git ignores are
+not loaded. The result says when a limit or unreadable entry makes the search incomplete.
+
+**Limits:** Fuzzy queries and modification-time ordering are not implemented. The walk stops after
+100,000 entries, at 32 levels, after 20 seconds checked between filesystem operations, or when
+output reaches 24 KiB. A blocked filesystem operation, directory sort, or complex match may exceed that time.
+Non-UTF-8, overlong, and credential-like paths are omitted. Path checks can race other processes.
+
+Effect: `read_only`. Facts: `reads`.
 
 ## Web
 

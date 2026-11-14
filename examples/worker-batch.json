@@ -1,8 +1,9 @@
 {
-  "format": "recode-worker-batch@v1",
+  "format": "recode-worker-batch@v2",
   "calls": [
     {"id":"files", "worker":"local-a", "operation":{"type":"list_files", "path":"."}},
     {"id":"readme", "worker":"local-b", "operation":{"type":"read_file", "path":"README.md"}},
+    {"id":"find-rust", "worker":"local-b", "operation":{"type":"find_files", "path":"crates", "glob":"**/*.rs", "limit":5}},
     {"id":"find-functions", "worker":"local-a", "operation":{"type":"search_code", "path":"crates", "pattern":"pub fn", "literal":true, "max_results":5}}
   ]
 }

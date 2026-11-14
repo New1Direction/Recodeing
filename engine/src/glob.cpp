@@ -572,6 +572,44 @@ bool Glob::has_separator() const noexcept { return impl_ != nullptr && impl_->ha
 
 }  // namespace rce
 
+struct rce_glob {
+  rce::Glob::Impl impl;
+};
+
+extern "C" rce_status rce_glob_new(const char* glob, size_t glob_len, uint32_t flags, rce_glob** out, rce_buf* err) {
+  if (out == nullptr) {
+    rce::set_err(err, "out is NULL");
+    return RCE_E_INVAL;
+  }
+  *out = nullptr;
+  if (glob == nullptr && glob_len != 0) {
+    rce::set_err(err, "glob is NULL but its length is not 0");
+    return RCE_E_INVAL;
+  }
+  return rce::guard(err, [&]() -> rce_status {
+    auto handle = std::make_unique<rce_glob>();
+    std::string message;
+    const rce_status status = rce::compile_into(
+        glob_len == 0 ? std::string_view() : std::string_view(glob, glob_len), flags, handle->impl, &message);
+    if (status != RCE_OK) {
+      rce::set_err(err, message);
+      return status;
+    }
+    *out = handle.release();
+    return RCE_OK;
+  });
+}
+
+extern "C" int32_t rce_glob_test(const rce_glob* glob, const char* path, size_t path_len) {
+  if (glob == nullptr || (path == nullptr && path_len != 0)) return RCE_E_INVAL;
+  return rce::guard(nullptr, [&]() -> rce_status {
+    const std::string_view subject = path_len == 0 ? std::string_view() : std::string_view(path, path_len);
+    return rce::match_user_rule(glob->impl, subject) ? 1 : 0;
+  });
+}
+
+extern "C" void rce_glob_free(rce_glob* glob) { delete glob; }
+
 extern "C" int32_t rce_glob_match(const char* glob, size_t glob_len, const char* path, size_t path_len,
                                   uint32_t flags) {
   return rce::guard(nullptr, [&]() -> rce_status {

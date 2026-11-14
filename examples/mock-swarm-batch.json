@@ -1,0 +1,7 @@
+{
+  "format": "recode-mock@v1",
+  "rules": [
+    {"user_contains": "[Recodeing guidance snapshot]", "reply": {"tool_calls": [{"name": "batch_read", "input": {"calls": [{"id": "list", "worker": "local-a", "operation": {"type": "list_files"}}]}}]}},
+    {"tool_result_contains": "recode-worker-report@v2", "reply": {"text": "Inspected the local snapshot. This is a fixed demo; no tests were run."}}
+  ]
+}

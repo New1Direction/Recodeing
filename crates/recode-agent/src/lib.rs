@@ -8,6 +8,7 @@
 //! Commands run in the foreground. The redaction policy recognizes common credential formats but
 //! cannot detect every secret. File tools and the gate are not a substitute for an OS sandbox.
 
+mod batch_read;
 pub mod budget;
 pub mod eval;
 mod session;
@@ -110,8 +111,10 @@ pub struct Agent {
     guidance_checked: bool,
     pending_guidance: Option<String>,
     profile: AgentProfile,
+    normal_turn_request_limit: usize,
     swarm_write_scope: Option<SwarmWriteScope>,
     budget: Option<Arc<budget::RunBudget>>,
+    worker_dirs: Option<Dirs>,
 }
 
 #[derive(Clone)]
@@ -153,18 +156,27 @@ impl AgentProfile {
         match self {
             Self::Normal => true,
             Self::Investigator | Self::TestScout | Self::Reviewer => {
-                matches!(name, "list_files" | "read_file" | "search_code")
+                matches!(
+                    name,
+                    "list_files" | "read_file" | "search_code" | "find_files" | "batch_read"
+                )
             }
             Self::Builder => matches!(
                 name,
-                "list_files" | "read_file" | "search_code" | "write_file" | "edit_file"
+                "list_files"
+                    | "read_file"
+                    | "search_code"
+                    | "find_files"
+                    | "batch_read"
+                    | "write_file"
+                    | "edit_file"
             ),
         }
     }
 
-    fn request_limit(self) -> usize {
+    fn request_limit(self, normal_limit: usize) -> usize {
         match self {
-            Self::Normal => MAX_REQUESTS_PER_TURN,
+            Self::Normal => normal_limit,
             _ => MAX_SWARM_REQUESTS_PER_ROLE,
         }
     }
@@ -210,9 +222,16 @@ impl Agent {
             guidance_checked: false,
             pending_guidance: None,
             profile: AgentProfile::Normal,
+            normal_turn_request_limit: MAX_REQUESTS_PER_TURN,
             swarm_write_scope: None,
             budget: None,
+            worker_dirs: None,
         })
+    }
+
+    /// Enable opt-in batched reads on local snapshots, using these protected user directories.
+    pub fn enable_local_workers(&mut self, dirs: Dirs) {
+        self.worker_dirs = Some(dirs);
     }
 
     /// Set the command confinement to use for this conversation.
@@ -223,6 +242,12 @@ impl Agent {
     /// Share a model request budget with this agent and, optionally, other agents.
     pub fn set_budget(&mut self, budget: Arc<budget::RunBudget>) {
         self.budget = Some(budget);
+    }
+
+    /// Raise the normal agent's per-turn request ceiling. This does not change a shared budget
+    /// or the fixed swarm-role limits. Callers should set a budget for their intended total.
+    pub fn raise_turn_request_limit(&mut self, limit: u32) {
+        self.normal_turn_request_limit = self.normal_turn_request_limit.max(limit as usize);
     }
 
     /// Select the permission mode before starting a turn.
@@ -349,8 +374,29 @@ impl Agent {
         prompt: &str,
         on_update: impl FnMut(Update<'_>),
         can_ask: bool,
-        mut ask: impl FnMut(&Question) -> Answer,
+        ask: impl FnMut(&Question) -> Answer,
     ) -> Result<(), AgentError> {
+        let cancel = self.execution.cancel.clone().unwrap_or_default();
+        self.turn_asking_with_cancel(prompt, on_update, can_ask, ask, cancel)
+            .await
+    }
+
+    /// Run a turn that can be interrupted. This token also controls its commands and takes
+    /// precedence over the execution-options token. A started command may already have changed
+    /// files; cancellation never retries it or implies rollback.
+    pub async fn turn_asking_with_cancel(
+        &mut self,
+        prompt: &str,
+        on_update: impl FnMut(Update<'_>),
+        can_ask: bool,
+        mut ask: impl FnMut(&Question) -> Answer,
+        cancel: CancellationToken,
+    ) -> Result<(), AgentError> {
+        if cancel.is_cancelled() {
+            return Err(AgentError::Stop(
+                "the turn was cancelled before it started".into(),
+            ));
+        }
         if self.failed {
             return Err(AgentError::Stop(
                 "the previous turn failed; start a new conversation".into(),
@@ -380,7 +426,7 @@ impl Agent {
             None
         };
         let result = self
-            .run_turn(prompt, run.as_ref(), on_update, can_ask, &mut ask)
+            .run_turn(prompt, run.as_ref(), on_update, can_ask, &mut ask, &cancel)
             .await;
         let outcome = match &result {
             Ok(()) => RunOutcome::Finished {
@@ -411,6 +457,7 @@ impl Agent {
         mut on_update: impl FnMut(Update<'_>),
         can_ask: bool,
         ask: &mut impl FnMut(&Question) -> Answer,
+        cancel: &CancellationToken,
     ) -> Result<(), AgentError> {
         let cleaned = clean_text(prompt)?;
         if cleaned != prompt {
@@ -429,12 +476,21 @@ impl Agent {
             self.append_message(&message).await?;
             self.messages.push(message);
         }
-        let tools: Vec<_> = recode_tools::specs()
+        let mut tools: Vec<_> = recode_tools::specs()
             .into_iter()
             .filter(|spec| self.profile.allows(&spec.name))
             .collect();
-        let max_requests = self.profile.request_limit();
+        if self.worker_dirs.is_some() {
+            tools.push(batch_read::spec());
+        }
+        let max_requests = self.profile.request_limit(self.normal_turn_request_limit);
+        let mut warned_about_context = false;
         for index in 0..max_requests {
+            if cancel.is_cancelled() {
+                return Err(AgentError::Stop(
+                    "the turn was interrupted; review any changes before continuing".into(),
+                ));
+            }
             let mut request =
                 ModelRequest::simple(&self.model, Channel::Main, SYSTEM, self.messages.clone());
             if let Some(instruction) = self.profile.instruction() {
@@ -466,11 +522,7 @@ impl Agent {
             } else {
                 None
             };
-            let reply = match self
-                .provider
-                .stream(request, CancellationToken::new())
-                .await
-            {
+            let reply = match self.provider.stream(request, cancel.clone()).await {
                 Ok(stream) => recode_llm::drain(stream).await,
                 Err(error) => Err(error),
             };
@@ -492,6 +544,15 @@ impl Agent {
                     return Err(error.into());
                 }
             };
+            if !warned_about_context
+                && let Some(notice) = context_warning(
+                    &completion.usage,
+                    self.provider.caps(&self.model).context_window,
+                )
+            {
+                on_update(Update::Notice(&notice));
+                warned_about_context = true;
+            }
             let reply_clean = require_clean(&serde_json::to_value(&completion.message)?).is_ok();
             if let (Some(session), Some(call_id)) = (&self.session, call_id) {
                 let done = ModelCallDone::from_completion(&completion, None);
@@ -504,6 +565,11 @@ impl Agent {
             }
             if !reply_clean {
                 return Err(AgentError::Redaction);
+            }
+            if cancel.is_cancelled() {
+                return Err(AgentError::Stop(
+                    "the turn was interrupted; review any changes before continuing".into(),
+                ));
             }
             for block in &completion.message.blocks {
                 if let Block::Text { text } = block {
@@ -521,6 +587,12 @@ impl Agent {
                     }
                     let mut results = Vec::with_capacity(calls.len());
                     for call in calls {
+                        if cancel.is_cancelled() {
+                            return Err(AgentError::Stop(
+                                "the turn was interrupted; review any changes before continuing"
+                                    .into(),
+                            ));
+                        }
                         let input_hash = checked_hash(&call.input)?;
                         if let (Some(session), Some(run)) = (&self.session, run) {
                             let effect = tools
@@ -543,7 +615,15 @@ impl Agent {
                             .await?;
                         }
                         on_update(Update::ToolCall(&call));
-                        let mut output = self.call_tool(&call, &tools, can_ask, ask).await?;
+                        let mut output = self
+                            .call_tool(&call, &tools, can_ask, ask, Some(cancel))
+                            .await?;
+                        if cancel.is_cancelled() {
+                            return Err(AgentError::Stop(
+                                "the turn was interrupted; review any changes before continuing"
+                                    .into(),
+                            ));
+                        }
                         for part in &mut output.parts {
                             if let Part::Text { text } = part {
                                 *text = clean_text(text)?;
@@ -565,6 +645,9 @@ impl Agent {
                             .await?;
                         }
                         on_update(Update::ToolResult(&output));
+                        if let Some(error) = batch_read::interruption_for_unknown(&call, &output) {
+                            return Err(error);
+                        }
                         results.push(Block::ToolResult {
                             call_id: call.id,
                             is_error: output.is_error,
@@ -633,7 +716,7 @@ impl Agent {
                 .await?;
             }
             let mut output = self
-                .call_tool(call, &tools, false, &mut |_| Answer::Unavailable)
+                .call_tool(call, &tools, false, &mut |_| Answer::Unavailable, None)
                 .await?;
             for part in &mut output.parts {
                 if let Part::Text { text } = part {
@@ -689,6 +772,7 @@ impl Agent {
         tools: &[recode_core::ToolSpec],
         can_ask: bool,
         ask: &mut impl FnMut(&Question) -> Answer,
+        cancel: Option<&CancellationToken>,
     ) -> Result<ToolOutput, AgentError> {
         if !self.profile.allows(&call.name) {
             return Ok(ToolOutput::error(
@@ -713,6 +797,9 @@ impl Agent {
         let Some(spec) = tools.iter().find(|spec| spec.name == call.name) else {
             return Ok(ToolOutput::error(format!("unknown tool `{}`", call.name)));
         };
+        if call.name == "batch_read" {
+            return self.call_batch_read(call, spec, can_ask, ask, cancel).await;
+        }
         let prepared = match recode_tools::prepare(call, &self.root) {
             Ok(prepared) => prepared,
             Err(error) => return Ok(ToolOutput::error(error)),
@@ -761,8 +848,16 @@ impl Agent {
         };
         match decision {
             Decision::Allow => {
+                if cancel.is_some_and(CancellationToken::is_cancelled) {
+                    return Err(AgentError::Stop(
+                        "the turn was interrupted before the tool ran".into(),
+                    ));
+                }
                 let root = self.root.clone();
                 let mut options = self.execution.clone();
+                if let Some(cancel) = cancel {
+                    options.cancel = Some(cancel.clone());
+                }
                 let guard = self.guarded.clone();
                 let guard_root = root.clone();
                 options.read_allowed = Some(Arc::new(move |path| {
@@ -772,7 +867,18 @@ impl Agent {
                 }));
                 // A worker can stop after changing the filesystem. Do not record a normal
                 // result or allow the model to retry when the outcome is unknown.
-                let output = run_tool_worker(move || prepared.run_with(&root, &options)).await?;
+                let output = run_tool_worker(move || {
+                    if options
+                        .cancel
+                        .as_ref()
+                        .is_some_and(CancellationToken::is_cancelled)
+                    {
+                        ToolOutput::error("the tool was cancelled before it started")
+                    } else {
+                        prepared.run_with(&root, &options)
+                    }
+                })
+                .await?;
                 require_known_tool_outcome(output)
             }
             Decision::Block { message, .. } => Ok(ToolOutput::error(message)),
@@ -784,6 +890,25 @@ impl Agent {
             )),
         }
     }
+}
+
+fn context_warning(usage: &recode_core::Usage, window: Option<u64>) -> Option<String> {
+    let window = window.filter(|window| *window > 0)?;
+    let mut observed = false;
+    let mut lower_bound = 0u64;
+    for value in [usage.input, usage.cache_read, usage.cache_write]
+        .into_iter()
+        .flatten()
+    {
+        observed = true;
+        lower_bound = lower_bound.checked_add(value)?;
+    }
+    if !observed || lower_bound < window - window / 10 {
+        return None;
+    }
+    Some(format!(
+        "the last request used at least {lower_bound} input tokens; this build lists a {window}-token context window. Automatic compaction is not yet available; consider starting a new conversation with a summary."
+    ))
 }
 
 fn require_known_tool_outcome(output: ToolOutput) -> Result<ToolOutput, AgentError> {
@@ -829,6 +954,31 @@ fn checked_hash(value: &impl Serialize) -> Result<String, AgentError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn context_warning_uses_only_observed_nonoverflowing_lower_bounds() {
+        let usage = recode_core::Usage {
+            input: Some(40),
+            cache_read: Some(50),
+            cache_write: None,
+            ..recode_core::Usage::default()
+        };
+        assert!(context_warning(&usage, Some(100)).is_some());
+        assert!(context_warning(&usage, Some(101)).is_none());
+        assert!(context_warning(&usage, None).is_none());
+        assert!(context_warning(&recode_core::Usage::default(), Some(100)).is_none());
+        assert!(
+            context_warning(
+                &recode_core::Usage {
+                    input: Some(u64::MAX),
+                    cache_read: Some(1),
+                    ..recode_core::Usage::default()
+                },
+                Some(100),
+            )
+            .is_none()
+        );
+    }
 
     #[tokio::test]
     async fn a_crashed_tool_worker_stops_the_turn_with_an_unknown_outcome() {

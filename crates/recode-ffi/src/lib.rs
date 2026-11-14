@@ -8,9 +8,12 @@ mod engine;
 #[cfg(unix)]
 mod process;
 
-pub use engine::{EngineError, Match, Regex, UnifiedDiff, diff_unified, locate_exact};
+pub use engine::{
+    EngineError, Glob, LocateResult, LocateRung, Match, NearestMatch, Regex, UnifiedDiff,
+    diff_unified, locate, locate_exact,
+};
 #[cfg(unix)]
 pub use process::{
     JailCapabilities, NativeError, ProcessOptions, ProcessResult, file_has_visible_xattrs,
-    jail_main, probe_jail, run, sha256, wrap_jail, wrap_jail_with_protected,
+    jail_main, probe_jail, run, run_cancellable, sha256, wrap_jail, wrap_jail_with_protected,
 };

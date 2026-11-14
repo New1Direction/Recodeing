@@ -52,8 +52,8 @@ Arrows point at what a crate may depend on. Nothing depends upward.
    meanwhile is appended after the results.
 7. Steps 2 to 6 repeat until the model stops asking for tools, a limit is reached, or the person
    cuts the turn.
-8. Each model request and each tool call is written to the tape before the next step begins. If
-   the last request used 90% or more of the context window, the take is bounced.
+8. Model and tool calls can be written to the tape where it is wired. If observed input usage is
+   at least 90% of a known context window, a normal turn warns; automatic bounce is not wired.
 
 ## Where things live on disk
 
@@ -80,7 +80,9 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
 | `recode-pedal@v1` | `spec/recode-pedal-v1.md` | Pedals: JSON-RPC over a child process's stdin and stdout |
 | `recode-rack@v1` | `spec/recode-rack-v1.md` | Rack tools: an executable that describes itself and runs |
-| `recode-worker-batch@v1`, `recode-worker-report@v1`, `recode-worker-snapshot@v1` | `crates/recode-agent/src/swarm/workers.rs` | Bounded local read-only dispatch, results and snapshot identities; no network transport |
+| `recode-eval@v1`, `recode-project-eval@v1`, `recode-code-eval@v2` | `crates/recode-agent/src/eval.rs` | Results from the default, multi-file, and VM-backed C comparison suites; C v2 expands the tested inputs |
+| `recode-worker-batch@v1` and `@v2`, `recode-worker-report@v1` and `@v2`, `recode-worker-snapshot@v1` | `crates/recode-agent/src/swarm/workers.rs` | Bounded local read-only dispatch, results and snapshot identities; v2 adds file discovery and long-line continuation; no network transport |
+| `recode-swarm-progress@v1`, `recode-swarm-summary@v1` | `crates/recode-agent/src/swarm/progress.rs` | Local phase journal and content-free counts/check flags; neither is authenticated |
 | Native ABI v1 | `native/include/recode_native.h` | Rust to C |
 | Engine ABI v1 | `engine/include/recode_engine.h` | Rust to C++ |
 

@@ -1,6 +1,6 @@
 use recode_agent::{Agent, AgentError, Update};
-use recode_core::{Block, StopReason};
-use recode_llm::{MockProvider, MockStep};
+use recode_core::{Answer, Block, CancellationToken, ModelCaps, StopReason, Usage};
+use recode_llm::{MockProvider, MockScript, MockStep};
 use serde_json::json;
 use std::fs;
 use std::sync::Arc;
@@ -8,6 +8,136 @@ use std::sync::Arc;
 #[allow(dead_code)]
 #[path = "../../recode-llm/tests/it/common.rs"]
 mod test_server;
+
+#[tokio::test]
+async fn warns_once_when_observed_input_is_near_a_known_context_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let usage = Usage {
+        input: Some(95),
+        cache_read: None,
+        cache_write: None,
+        ..Usage::default()
+    };
+    let script = MockScript::new()
+        .with_caps(ModelCaps {
+            context_window: Some(100),
+            ..ModelCaps::default()
+        })
+        .step(MockStep::tool("list_files", json!({})).with_usage(usage))
+        .step(MockStep::text("Done.").with_usage(usage));
+    let provider = Arc::new(MockProvider::new("mock", script));
+    let mut agent = Agent::new(provider, "mock", dir.path(), dir.path()).unwrap();
+    let mut notices = Vec::new();
+    agent
+        .turn("Inspect", |event| {
+            if let Update::Notice(notice) = event {
+                notices.push(notice.to_owned());
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("at least 95"));
+    assert!(notices[0].contains("100"));
+    assert!(notices[0].contains("compaction"));
+}
+
+#[tokio::test]
+async fn unknown_or_low_context_usage_is_not_guessed() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = MockScript::new()
+        .with_caps(ModelCaps {
+            context_window: Some(100),
+            ..ModelCaps::default()
+        })
+        .step(MockStep::text("Done.").with_usage(Usage {
+            input: Some(20),
+            cache_read: None,
+            cache_write: None,
+            ..Usage::default()
+        }));
+    let provider = Arc::new(MockProvider::new("mock", script));
+    let mut agent = Agent::new(provider, "mock", dir.path(), dir.path()).unwrap();
+    let mut notices = Vec::new();
+    agent
+        .turn("Inspect", |event| {
+            if let Update::Notice(notice) = event {
+                notices.push(notice.to_owned());
+            }
+        })
+        .await
+        .unwrap();
+    assert!(notices.is_empty());
+}
+
+#[tokio::test]
+async fn cancelling_a_model_request_stops_the_turn_without_retrying() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::text("Too late.").after_ms(5000)],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    let cancel = CancellationToken::new();
+    let trigger = cancel.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        trigger.cancel();
+    });
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        agent.turn_asking_with_cancel("Inspect", |_| {}, false, |_| Answer::Unavailable, cancel),
+    )
+    .await
+    .expect("cancellation did not stop the request");
+    assert!(result.is_err());
+    assert_eq!(provider.request_count(), 1);
+}
+
+#[tokio::test]
+async fn cancelling_a_running_command_stops_it_and_does_not_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool(
+                "execute_command",
+                json!({"command":"printf started > started; sleep 10; printf done > done"}),
+            ),
+            MockStep::text("Should not be requested."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    let cancel = CancellationToken::new();
+    let trigger = cancel.clone();
+    let marker = dir.path().join("started");
+    let waiter = tokio::spawn(async move {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !marker.exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("command did not start");
+        trigger.cancel();
+    });
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(7),
+        agent.turn_asking_with_cancel(
+            "Run the command",
+            |_| {},
+            false,
+            |_| Answer::Unavailable,
+            cancel,
+        ),
+    )
+    .await
+    .expect("cancelled command did not stop");
+    waiter.await.unwrap();
+    assert!(result.is_err());
+    assert_eq!(provider.request_count(), 1);
+    assert!(!dir.path().join("done").exists());
+}
 
 #[tokio::test]
 async fn interactive_turns_keep_the_prior_conversation() {
@@ -75,6 +205,154 @@ async fn reads_a_file_writes_a_change_and_returns_a_final_answer() {
             ..
         }
     ));
+}
+
+#[tokio::test]
+async fn agent_reads_a_page_and_receives_a_whitespace_aware_edit_diff() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut original = (1..=210)
+        .map(|number| format!("line {number}\r\n"))
+        .collect::<String>();
+    original.push_str("    if ready {\r\n      old();\r\n    }\r\n");
+    fs::write(dir.path().join("code.txt"), original).unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool(
+                "read_file",
+                json!({"path":"code.txt","offset":201,"limit":15}),
+            ),
+            MockStep::tool(
+                "edit_file",
+                json!({"path":"code.txt","old_text":"if ready {\n  old();\n}\n","new_text":"if ready {\n  new();\n}\n"}),
+            ),
+            MockStep::text("Updated the file."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.turn("Update code.txt", |_| {}).await.unwrap();
+    let requests = provider.requests();
+    let read = format!("{:?}", requests[1].messages.last().unwrap().blocks);
+    assert!(read.contains("201: line 201"));
+    assert!(!read.contains("200: line 200"));
+    let edit = format!("{:?}", requests[2].messages.last().unwrap().blocks);
+    assert!(edit.contains("match: indentation"));
+    assert!(edit.contains("-      old();"));
+    assert!(edit.contains("+      new();"));
+    assert!(
+        fs::read_to_string(dir.path().join("code.txt"))
+            .unwrap()
+            .ends_with("    if ready {\r\n      new();\r\n    }\r\n")
+    );
+}
+
+#[tokio::test]
+async fn agent_can_edit_a_large_project_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let prefix = "ordinary filler text\n".repeat(15_000);
+    fs::write(
+        dir.path().join("large.rs"),
+        format!("{prefix}fn old() {{}}\n"),
+    )
+    .unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool(
+                "edit_file",
+                json!({"path":"large.rs", "old_text":"fn old()", "new_text":"fn new()"}),
+            ),
+            MockStep::text("Updated the function."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.turn("Rename the function", |_| {}).await.unwrap();
+    let output = format!(
+        "{:?}",
+        provider.requests()[1].messages.last().unwrap().blocks
+    );
+    assert!(output.contains("-fn old()"));
+    assert!(output.contains("+fn new()"));
+    assert_eq!(
+        fs::read_to_string(dir.path().join("large.rs")).unwrap(),
+        format!("{prefix}fn new() {{}}\n")
+    );
+}
+
+#[tokio::test]
+async fn agent_reads_a_late_page_of_a_larger_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut content = "line\n".repeat(280_000);
+    content.push_str("later section\n");
+    fs::write(dir.path().join("large.txt"), content).unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool(
+                "read_file",
+                json!({"path":"large.txt", "offset":280001, "limit":1}),
+            ),
+            MockStep::text("Read the later section."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.turn("Read the later section", |_| {}).await.unwrap();
+    let requests = provider.requests();
+    let output = format!("{:?}", requests[1].messages.last().unwrap().blocks);
+    assert!(output.contains("280001: later section"));
+}
+
+#[tokio::test]
+async fn agent_can_continue_reading_a_long_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let contents = format!("{}🦀the end", "x".repeat(1999));
+    fs::write(dir.path().join("long.txt"), contents).unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("read_file", json!({"path":"long.txt"})),
+            MockStep::tool(
+                "read_file",
+                json!({"path":"long.txt", "offset":1, "limit":1, "line_byte_offset":1999}),
+            ),
+            MockStep::text("Read the whole line."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.turn("Read the long line", |_| {}).await.unwrap();
+    let requests = provider.requests();
+    let first = format!("{:?}", requests[1].messages.last().unwrap().blocks);
+    let second = format!("{:?}", requests[2].messages.last().unwrap().blocks);
+    assert!(first.contains("line_byte_offset=1999"));
+    assert!(second.contains("1: 🦀the end"));
+}
+
+#[tokio::test]
+async fn edit_diff_is_redacted_before_it_returns_to_the_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let secret = "abcdefghijklmnopqrstuvwx";
+    fs::write(
+        dir.path().join("note.txt"),
+        format!("API_TOKEN={secret}\nold\n"),
+    )
+    .unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool(
+                "edit_file",
+                json!({"path":"note.txt","old_text":"old","new_text":"new"}),
+            ),
+            MockStep::text("Finished."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.turn("Update the note", |_| {}).await.unwrap();
+    let requests = provider.requests();
+    let result = format!("{:?}", requests[1].messages.last().unwrap().blocks);
+    assert!(!result.contains(secret));
+    assert!(result.contains("-old"));
+    assert!(result.contains("+new"));
 }
 
 #[tokio::test]
@@ -165,6 +443,39 @@ async fn search_honors_ignore_rules_and_skips_protected_files() {
     assert!(result.contains("source.rs:2"));
     assert!(!result.contains("ignored.txt"));
     assert!(!result.contains("secret file"));
+}
+
+#[tokio::test]
+async fn agent_can_find_project_files_without_a_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("src/main.rs"), "fn main() {}\n").unwrap();
+    fs::write(dir.path().join(".gitignore"), "ignored.rs\n").unwrap();
+    fs::write(dir.path().join("ignored.rs"), "ignored\n").unwrap();
+    fs::write(
+        dir.path().join(".env"),
+        "API_TOKEN=abcdefghijklmnopqrstuvwx\n",
+    )
+    .unwrap();
+    fs::create_dir(dir.path().join(".ssh")).unwrap();
+    fs::write(dir.path().join(".ssh/id_rsa"), "fictional private file\n").unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("find_files", json!({"glob":"*.rs"}))
+                .tool_call("find_files", json!({"glob":"*"})),
+            MockStep::text("Found the project files."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.turn("Find Rust files", |_| {}).await.unwrap();
+    let requests = provider.requests();
+    let result = format!("{:?}", requests[1].messages.last().unwrap().blocks);
+    assert!(result.contains("src/main.rs"));
+    assert!(!result.contains("ignored.rs"));
+    assert!(!result.contains("abcdefghijklmnopqrstuvwx"));
+    assert!(!result.contains(".env"));
+    assert!(!result.contains("id_rsa"));
 }
 
 #[tokio::test]

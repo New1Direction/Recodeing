@@ -1,5 +1,104 @@
 #[cfg(unix)]
 #[test]
+fn cancelling_before_a_command_starts_has_a_known_outcome() {
+    use recode_core::{CancellationToken, ToolCall};
+    use recode_tools::ExecutionOptions;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let call = ToolCall {
+        id: "command".into(),
+        name: "execute_command".into(),
+        input: json!({"command":"printf started > started"}),
+    };
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let options = ExecutionOptions {
+        cancel: Some(cancel),
+        ..ExecutionOptions::default()
+    };
+    let result = recode_tools::prepare(&call, &root)
+        .unwrap()
+        .run_with(&root, &options);
+    assert!(result.is_error);
+    assert_eq!(result.data["cancelled"], true);
+    assert_eq!(result.data["outcome_unknown"], false);
+    assert!(!root.join("started").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn cancelling_a_running_command_reports_an_unknown_outcome_and_hides_output() {
+    use recode_core::{CancellationToken, ToolCall};
+    use recode_tools::ExecutionOptions;
+    use serde_json::json;
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let call = ToolCall {
+        id: "command".into(),
+        name: "execute_command".into(),
+        input: json!({"command":"printf started > started; printf ghp_0000; sleep 10; printf finished > finished"}),
+    };
+    let prepared = recode_tools::prepare(&call, &root).unwrap();
+    let cancel = CancellationToken::new();
+    let options = ExecutionOptions {
+        cancel: Some(cancel.clone()),
+        ..ExecutionOptions::default()
+    };
+    let worker_root = root.clone();
+    let worker = std::thread::spawn(move || prepared.run_with(&worker_root, &options));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !root.join("started").exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if !root.join("started").exists() {
+        cancel.cancel();
+        let _ = worker.join();
+        panic!("command did not start");
+    }
+    cancel.cancel();
+    let result = worker.join().unwrap();
+    assert!(result.is_error);
+    assert_eq!(result.data["cancelled"], true);
+    assert_eq!(result.data["outcome_unknown"], true);
+    assert_eq!(result.data["output_omitted"], true);
+    assert!(!result.text().contains("ghp_0000"));
+    assert!(!root.join("finished").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn truncated_command_output_does_not_expose_a_partial_secret() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let payload = "printf '%*s' 16376 '' | tr ' ' x; printf ghp_; printf '%036d' 0; printf '%*s' 70000 '' | tr ' ' y";
+    for (command, field) in [
+        (format!("({payload}); printf intact >&2"), "stdout_dropped"),
+        (format!("({payload}) >&2; printf intact"), "stderr_dropped"),
+    ] {
+        let call = ToolCall {
+            id: "command".into(),
+            name: "execute_command".into(),
+            input: json!({"command":command}),
+        };
+        let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+        assert!(!result.is_error, "command should exit successfully");
+        assert!(result.data[field].as_u64().unwrap() > 0);
+        assert!(!result.text().contains("ghp_0000"));
+        assert!(!result.text().contains("intact"));
+        assert!(result.text().contains("output omitted"));
+        assert_eq!(result.data["output_omitted"], true);
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn reading_a_named_pipe_fails_without_waiting_for_a_writer() {
     use recode_core::ToolCall;
     use serde_json::json;
@@ -34,6 +133,670 @@ fn reading_a_named_pipe_fails_without_waiting_for_a_writer() {
 }
 
 #[test]
+fn find_files_respects_globs_ignore_rules_limits_and_read_policy() {
+    use recode_core::ToolCall;
+    use recode_tools::ExecutionOptions;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    for subdir in ["src", "tests", "ignored", "private"] {
+        std::fs::create_dir(root.join(subdir)).unwrap();
+    }
+    std::fs::write(root.join(".gitignore"), "ignored/\nsrc/hidden.rs\n").unwrap();
+    std::fs::write(root.join("src/main.rs"), "").unwrap();
+    std::fs::write(root.join("src/lib.rs"), "").unwrap();
+    std::fs::write(root.join("src/hidden.rs"), "").unwrap();
+    std::fs::write(root.join("tests/check.rs"), "").unwrap();
+    std::fs::write(root.join("ignored/generated.rs"), "").unwrap();
+    std::fs::write(root.join("private/secret.rs"), "").unwrap();
+    let fake_token = format!("ghp_{}", "a".repeat(36));
+    std::fs::write(root.join("src").join(format!("{fake_token}.rs")), "").unwrap();
+    let options = ExecutionOptions {
+        read_allowed: Some(Arc::new(|path| {
+            !path.components().any(|c| c.as_os_str() == "private")
+        })),
+        ..ExecutionOptions::default()
+    };
+    let call = |input| ToolCall {
+        id: "find".into(),
+        name: "find_files".into(),
+        input,
+    };
+    let result = recode_tools::prepare(&call(json!({"glob":"**/*.rs"})), &root)
+        .unwrap()
+        .run_with(&root, &options);
+    let text = result.text();
+    assert!(!result.is_error, "{text}");
+    assert!(text.contains("src/main.rs"));
+    assert!(text.contains("src/lib.rs"));
+    assert!(text.contains("tests/check.rs"));
+    assert!(!text.contains("generated.rs"));
+    assert!(!text.contains("hidden.rs"));
+    assert!(!text.contains("secret.rs"));
+    assert!(!text.contains(&fake_token));
+
+    let result = recode_tools::prepare(&call(json!({"path":"src","glob":"*.rs","limit":1})), &root)
+        .unwrap()
+        .run_with(&root, &options);
+    let text = result.text();
+    assert!(!result.is_error, "{text}");
+    assert!(text.contains("src/"));
+    assert!(!text.contains("tests/"));
+    assert!(text.contains("incomplete"));
+
+    let invalid = recode_tools::prepare(&call(json!({"glob":"["})), &root)
+        .unwrap()
+        .run_with(&root, &options);
+    assert!(invalid.is_error);
+    assert!(recode_tools::prepare(&call(json!({"path":"../escape","glob":"*"})), &root).is_err());
+    assert!(recode_tools::prepare(&call(json!({"glob":"*","limit":0})), &root).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn find_files_does_not_follow_symlinks_and_escapes_control_characters() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    let outside = dir.path().join("outside");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("outside.rs"), "").unwrap();
+    std::fs::write(root.join("odd\nname.rs"), "").unwrap();
+    symlink(&outside, root.join("link")).unwrap();
+    let call = ToolCall {
+        id: "find".into(),
+        name: "find_files".into(),
+        input: json!({"glob":"*.rs"}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(result.text().contains("odd\\nname.rs"));
+    assert!(!result.text().contains("outside.rs"));
+}
+
+#[test]
+fn find_files_reports_when_the_depth_limit_makes_results_incomplete() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut deep = root.clone();
+    for _ in 0..33 {
+        deep.push("d");
+        std::fs::create_dir(&deep).unwrap();
+    }
+    std::fs::write(deep.join("deep.rs"), "").unwrap();
+    let call = ToolCall {
+        id: "find".into(),
+        name: "find_files".into(),
+        input: json!({"glob":"*.rs"}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(!result.text().contains("deep.rs"));
+    assert!(result.text().contains("results may be incomplete"));
+}
+
+#[test]
+fn read_file_supports_bounded_line_ranges_and_reports_continuation() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let contents = (1..=250)
+        .map(|line| format!("line {line}\n"))
+        .collect::<String>();
+    std::fs::write(root.join("long.txt"), contents).unwrap();
+    let call = |input| ToolCall {
+        id: "read".into(),
+        name: "read_file".into(),
+        input,
+    };
+
+    let first = recode_tools::prepare(&call(json!({"path":"long.txt"})), &root)
+        .unwrap()
+        .run(&root);
+    let first_text = first.text();
+    assert!(!first.is_error, "{first_text}");
+    assert!(first_text.contains("1: line 1\n"));
+    assert!(first_text.contains("200: line 200"));
+    assert!(!first_text.contains("201: line 201"));
+    assert!(first_text.contains("offset=201"));
+
+    let tail = recode_tools::prepare(
+        &call(json!({"path":"long.txt","offset":201,"limit":50})),
+        &root,
+    )
+    .unwrap()
+    .run(&root);
+    let tail_text = tail.text();
+    assert!(!tail.is_error, "{tail_text}");
+    assert!(tail_text.contains("201: line 201"));
+    assert!(tail_text.contains("250: line 250"));
+    assert!(!tail_text.contains("200: line 200"));
+    assert!(tail_text.contains("250 total"));
+
+    let outside = recode_tools::prepare(&call(json!({"path":"long.txt","offset":251})), &root)
+        .unwrap()
+        .run(&root);
+    assert!(!outside.is_error);
+    assert!(outside.text().contains("beyond"));
+    for input in [
+        json!({"path":"long.txt","offset":0}),
+        json!({"path":"long.txt","offset":-1}),
+        json!({"path":"long.txt","limit":0}),
+        json!({"path":"long.txt","limit":2001}),
+        json!({"path":"long.txt","limit":"2"}),
+    ] {
+        assert!(recode_tools::prepare(&call(input), &root).is_err());
+    }
+}
+
+#[test]
+fn read_large_file_and_refuse_an_edit_with_too_many_lines() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut original = "line\n".repeat(280_000);
+    let fake_token = format!("ghp_{}", "a".repeat(36));
+    original.push_str(&format!("later section {fake_token}\n"));
+    std::fs::write(root.join("large.txt"), &original).unwrap();
+    let read = ToolCall {
+        id: "read".into(),
+        name: "read_file".into(),
+        input: json!({"path":"large.txt", "offset":280_001, "limit":1}),
+    };
+    let result = recode_tools::prepare(&read, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(result.text().contains("280001: later section"));
+    assert!(!result.text().contains(&fake_token));
+    assert!(result.text().len() < 25 * 1024);
+
+    let edit = ToolCall {
+        id: "edit".into(),
+        name: "edit_file".into(),
+        input: json!({"path":"large.txt", "old_text":"later section", "new_text":"changed"}),
+    };
+    let result = recode_tools::prepare(&edit, &root).unwrap().run(&root);
+    assert!(result.is_error);
+    assert!(result.text().contains("line limit"));
+    assert_eq!(
+        std::fs::read_to_string(root.join("large.txt")).unwrap(),
+        original
+    );
+}
+
+#[test]
+fn edit_file_can_update_a_larger_file_with_a_bounded_diff() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let prefix = "ordinary filler content\n".repeat(20_000);
+    let original = format!("{prefix}fn old_name() {{}}\n");
+    assert!(original.len() > 256 * 1024);
+    std::fs::write(root.join("large.rs"), &original).unwrap();
+    let call = ToolCall {
+        id: "edit".into(),
+        name: "edit_file".into(),
+        input: json!({"path":"large.rs", "old_text":"fn old_name()", "new_text":"fn new_name()"}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(result.text().contains("-fn old_name()"));
+    assert!(result.text().contains("+fn new_name()"));
+    assert_eq!(
+        std::fs::read_to_string(root.join("large.rs")).unwrap(),
+        format!("{prefix}fn new_name() {{}}\n")
+    );
+}
+
+#[test]
+fn large_edits_refuse_excessive_exact_matches_without_writing() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let original = "x".repeat(300_000);
+    std::fs::write(root.join("large.txt"), &original).unwrap();
+    for replace_all in [false, true] {
+        let call = ToolCall {
+            id: "edit".into(),
+            name: "edit_file".into(),
+            input: json!({"path":"large.txt", "old_text":"x", "new_text":"y", "replace_all":replace_all}),
+        };
+        let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+        assert!(result.is_error);
+        assert!(result.text().contains("match limit"));
+        assert_eq!(
+            std::fs::read_to_string(root.join("large.txt")).unwrap(),
+            original
+        );
+    }
+}
+
+#[test]
+fn large_replace_all_applies_each_match_in_order() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let prefix = "unchanged filler text\n".repeat(15_000);
+    let original = format!("{prefix}{}", "TARGET\n".repeat(1500));
+    std::fs::write(root.join("large.txt"), &original).unwrap();
+    let call = ToolCall {
+        id: "edit".into(),
+        name: "edit_file".into(),
+        input: json!({"path":"large.txt", "old_text":"TARGET", "new_text":"changed", "replace_all":true}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert_eq!(
+        std::fs::read_to_string(root.join("large.txt")).unwrap(),
+        format!("{prefix}{}", "changed\n".repeat(1500))
+    );
+}
+
+#[test]
+fn edit_file_accepts_a_file_at_the_byte_limit() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let prefix = "x".repeat(8 * 1024 * 1024 - 4);
+    std::fs::write(root.join("large.txt"), format!("{prefix}OLD!")).unwrap();
+    let call = ToolCall {
+        id: "edit".into(),
+        name: "edit_file".into(),
+        input: json!({"path":"large.txt", "old_text":"OLD!", "new_text":"NEW!"}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(result.text().contains("diff truncated"));
+    assert!(result.text().len() < 20 * 1024);
+    assert_eq!(
+        std::fs::read_to_string(root.join("large.txt")).unwrap(),
+        format!("{prefix}NEW!")
+    );
+}
+
+#[test]
+fn an_edit_cannot_grow_a_file_past_the_edit_limit() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let original = format!("{}ONE\n", "x".repeat(8 * 1024 * 1024 - 4));
+    std::fs::write(root.join("large.txt"), &original).unwrap();
+    let call = ToolCall {
+        id: "edit".into(),
+        name: "edit_file".into(),
+        input: json!({"path":"large.txt", "old_text":"ONE", "new_text":"LONGER"}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(result.is_error);
+    assert!(result.text().contains("8388608-byte limit"));
+    assert_eq!(
+        std::fs::read_to_string(root.join("large.txt")).unwrap(),
+        original
+    );
+}
+
+#[test]
+fn a_large_edit_cannot_create_a_file_with_too_many_lines() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let original = format!("{}TARGET\n", "x".repeat(300_000));
+    std::fs::write(root.join("large.txt"), &original).unwrap();
+    let call = ToolCall {
+        id: "edit".into(),
+        name: "edit_file".into(),
+        input: json!({"path":"large.txt", "old_text":"TARGET", "new_text":"\n".repeat(100_001)}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(result.is_error);
+    assert!(result.text().contains("line limit"));
+    assert_eq!(
+        std::fs::read_to_string(root.join("large.txt")).unwrap(),
+        original
+    );
+}
+
+#[test]
+fn read_file_refuses_files_beyond_the_read_limit() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::write(root.join("huge.txt"), "x".repeat(8 * 1024 * 1024 + 1)).unwrap();
+    let read = ToolCall {
+        id: "read".into(),
+        name: "read_file".into(),
+        input: json!({"path":"huge.txt"}),
+    };
+    let result = recode_tools::prepare(&read, &root).unwrap().run(&root);
+    assert!(result.is_error);
+    assert!(result.text().contains("8388608-byte limit"));
+}
+
+#[test]
+fn read_file_accepts_a_file_at_the_read_limit() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut contents = "x".repeat(8 * 1024 * 1024 - 4);
+    contents.push_str("tail");
+    std::fs::write(root.join("large.txt"), contents).unwrap();
+    let read = ToolCall {
+        id: "read".into(),
+        name: "read_file".into(),
+        input: json!({"path":"large.txt", "offset":1, "limit":1, "line_byte_offset":8 * 1024 * 1024 - 4}),
+    };
+    let result = recode_tools::prepare(&read, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(result.text().contains("1: tail"));
+}
+
+#[test]
+fn read_file_bounds_long_unicode_lines_and_large_pages() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let line = "🦀".repeat(1000);
+    std::fs::write(
+        root.join("long.txt"),
+        format!("{line}\n{}", "x".repeat(1800).repeat(30)),
+    )
+    .unwrap();
+    let call = ToolCall {
+        id: "read".into(),
+        name: "read_file".into(),
+        input: json!({"path":"long.txt","limit":2000}),
+    };
+    let output = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    let text = output.text();
+    assert!(!output.is_error, "{text}");
+    assert!(text.contains("line shortened"));
+    assert!(text.len() < 25 * 1024);
+    assert!(text.is_char_boundary(text.len()));
+
+    let many = (0..100)
+        .map(|_| format!("{}\n", "x".repeat(600)))
+        .collect::<String>();
+    std::fs::write(root.join("many.txt"), many).unwrap();
+    let call = ToolCall {
+        id: "read".into(),
+        name: "read_file".into(),
+        input: json!({"path":"many.txt","limit":2000}),
+    };
+    let output = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    let text = output.text();
+    assert!(!output.is_error, "{text}");
+    assert!(text.len() < 25 * 1024);
+    assert!(text.contains("Continue with offset="));
+}
+
+#[test]
+fn read_file_can_continue_a_long_line_without_splitting_unicode() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let line = format!("{}🦀{}tail", "x".repeat(1999), "y".repeat(2000));
+    std::fs::write(root.join("long.txt"), &line).unwrap();
+    let call = |input| ToolCall {
+        id: "read".into(),
+        name: "read_file".into(),
+        input,
+    };
+    let first = recode_tools::prepare(&call(json!({"path":"long.txt"})), &root)
+        .unwrap()
+        .run(&root);
+    assert!(!first.is_error, "{}", first.text());
+    assert!(first.text().contains("line_byte_offset=1999"));
+    assert!(!first.text().contains('🦀'));
+
+    let second = recode_tools::prepare(
+        &call(json!({"path":"long.txt", "offset":1, "limit":1, "line_byte_offset":1999})),
+        &root,
+    )
+    .unwrap()
+    .run(&root);
+    assert!(!second.is_error, "{}", second.text());
+    assert!(second.text().contains("1: 🦀"));
+    assert!(second.text().contains("line_byte_offset=3999"));
+
+    let last = recode_tools::prepare(
+        &call(json!({"path":"long.txt", "offset":1, "limit":1, "line_byte_offset":3999})),
+        &root,
+    )
+    .unwrap()
+    .run(&root);
+    assert!(!last.is_error, "{}", last.text());
+    assert!(last.text().contains("1: yyyytail"));
+    assert!(!last.text().contains("line shortened"));
+
+    for input in [
+        json!({"path":"long.txt", "line_byte_offset":1999}),
+        json!({"path":"long.txt", "offset":1, "line_byte_offset":1999}),
+        json!({"path":"long.txt", "offset":1, "limit":2, "line_byte_offset":1999}),
+        json!({"path":"long.txt", "offset":1, "limit":1, "line_byte_offset":-1}),
+    ] {
+        assert!(recode_tools::prepare(&call(input), &root).is_err());
+    }
+    for byte in [2000, line.len() + 1] {
+        let result = recode_tools::prepare(
+            &call(json!({"path":"long.txt", "offset":1, "limit":1, "line_byte_offset":byte})),
+            &root,
+        )
+        .unwrap()
+        .run(&root);
+        assert!(result.is_error);
+    }
+}
+
+#[test]
+fn continuing_a_line_cannot_expose_a_partial_recognized_secret() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let fake_token = format!("ghp_{}", "a".repeat(36));
+    std::fs::write(
+        root.join("note.txt"),
+        format!("{} {fake_token} tail", "x".repeat(1980)),
+    )
+    .unwrap();
+    let call = ToolCall {
+        id: "read".into(),
+        name: "read_file".into(),
+        input: json!({"path":"note.txt", "offset":1, "limit":1, "line_byte_offset":1983}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(!result.text().contains("ghp_aaaa"));
+    assert!(!result.text().contains(&fake_token));
+    assert!(result.text().contains("tail"));
+}
+
+#[test]
+fn reading_a_shortened_line_redacts_the_complete_secret_first() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let fake_token = format!("ghp_{}", "a".repeat(36));
+    let contents = format!("{} {fake_token}\n", "x".repeat(1980));
+    std::fs::write(root.join("note.txt"), contents).unwrap();
+    let call = ToolCall {
+        id: "read".into(),
+        name: "read_file".into(),
+        input: json!({"path":"note.txt"}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(!result.text().contains("ghp_aaaa"));
+}
+
+#[test]
+fn searching_a_shortened_line_redacts_the_complete_secret_first() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let fake_token = format!("ghp_{}", "a".repeat(36));
+    std::fs::write(
+        root.join("note.txt"),
+        format!("{} {fake_token}\n", "x".repeat(1980)),
+    )
+    .unwrap();
+    let call = ToolCall {
+        id: "search".into(),
+        name: "search_code".into(),
+        input: json!({"pattern":"xxx", "literal":true}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(result.text().contains("note.txt:1:"));
+    assert!(!result.text().contains("ghp_aaaa"));
+}
+
+#[test]
+fn searching_a_multiline_secret_does_not_expose_its_contents() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::write(
+        root.join("note.txt"),
+        "before\n-----BEGIN PRIVATE KEY-----\nfictional-key-material\n-----END PRIVATE KEY-----\nafter\n",
+    )
+    .unwrap();
+    let call = ToolCall {
+        id: "search".into(),
+        name: "search_code".into(),
+        input: json!({"pattern":"fictional-key-material", "literal":true}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(!result.text().contains("fictional-key-material"));
+    assert!(result.text().contains("redaction changed line numbers"));
+    assert!(result.text().contains("incomplete"));
+}
+
+#[test]
+fn search_reports_columns_only_when_redaction_preserves_the_line() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let fake_token = format!("ghp_{}", "a".repeat(36));
+    std::fs::write(
+        root.join("note.txt"),
+        format!("{fake_token} needle\nordinary needle\n"),
+    )
+    .unwrap();
+    let call = ToolCall {
+        id: "search".into(),
+        name: "search_code".into(),
+        input: json!({"pattern":"needle", "literal":true}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(!result.text().contains(&fake_token));
+    assert!(
+        result
+            .text()
+            .contains("note.txt:1: [column unavailable after redaction]")
+    );
+    assert!(result.text().contains("note.txt:2:10: ordinary needle"));
+
+    let secret_query = ToolCall {
+        id: "search-secret".into(),
+        name: "search_code".into(),
+        input: json!({"pattern":"ghp_aaaa", "literal":true}),
+    };
+    let secret_result = recode_tools::prepare(&secret_query, &root)
+        .unwrap()
+        .run(&root);
+    assert!(!secret_result.is_error, "{}", secret_result.text());
+    assert!(secret_result.text().contains("no matches"));
+}
+
+#[test]
+fn redacted_reads_keep_original_line_numbers() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let fake_token = format!("ghp_{}", "a".repeat(36));
+    std::fs::write(
+        root.join("note.txt"),
+        format!("before\n{fake_token}\nafter\n"),
+    )
+    .unwrap();
+    let call = ToolCall {
+        id: "read".into(),
+        name: "read_file".into(),
+        input: json!({"path":"note.txt", "offset":2, "limit":2}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(!result.text().contains(&fake_token));
+    assert!(result.text().contains("2: [REDACTED:"));
+    assert!(result.text().contains("3: after"));
+}
+
+#[test]
+fn reading_inside_a_multiline_private_key_is_refused() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let contents = "hello\n-----BEGIN PRIVATE KEY-----\nfictional-key-material\n-----END PRIVATE KEY-----\nafter\n";
+    std::fs::write(root.join("note.txt"), contents).unwrap();
+    let call = ToolCall {
+        id: "read".into(),
+        name: "read_file".into(),
+        input: json!({"path":"note.txt", "offset":3, "limit":1}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(result.is_error);
+    assert!(!result.text().contains("fictional-key-material"));
+}
+
+#[test]
 fn exact_edits_refuse_ambiguity_and_can_replace_every_match() {
     use recode_core::ToolCall;
     use serde_json::json;
@@ -54,6 +817,248 @@ fn exact_edits_refuse_ambiguity_and_can_replace_every_match() {
     let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
     assert!(!result.is_error, "{}", result.text());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "tea\ntea\n");
+
+    std::fs::write(&path, "aaaa").unwrap();
+    call.input = json!({"path":"text.txt","old_text":"aaa","new_text":"b"});
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(result.is_error);
+    assert!(result.text().contains("overlapping"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "aaaa");
+}
+
+#[test]
+fn edit_can_match_line_endings_and_indentation_without_changing_file_style() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let path = root.join("example.rs");
+    let original = "fn main() {\r\n    if ready {  \r\n        old();\r\n    }\r\n}\r\n";
+    std::fs::write(&path, original).unwrap();
+    let call = ToolCall {
+        id: "edit".into(),
+        name: "edit_file".into(),
+        input: json!({"path":"example.rs", "old_text":"if ready {\n    old();\n}\n", "new_text":"if ready {\n    new();\n}\n"}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "fn main() {\r\n    if ready {\r\n        new();\r\n    }\r\n}\r\n"
+    );
+    assert!(result.text().contains("indentation"));
+    assert!(result.text().contains("-        old();"));
+    assert!(result.text().contains("+        new();"));
+}
+
+#[test]
+fn edit_distinguishes_line_ending_and_trailing_whitespace_matches() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let path = root.join("example.txt");
+    for (original, expected, comparison) in [
+        ("first\r\nsecond\r\n", "new\r\nsecond\r\n", "line endings"),
+        (
+            "first  \nsecond\t\n",
+            "new\nsecond\n",
+            "trailing whitespace",
+        ),
+    ] {
+        std::fs::write(&path, original).unwrap();
+        let call = ToolCall {
+            id: "edit".into(),
+            name: "edit_file".into(),
+            input: json!({"path":"example.txt", "old_text":"first\nsecond\n", "new_text":"new\nsecond\n"}),
+        };
+        let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+        assert!(!result.is_error, "{}", result.text());
+        assert!(result.text().contains(comparison));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+    }
+}
+
+#[test]
+fn exact_edit_preserves_crlf_when_inserting_new_lines() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let path = root.join("example.txt");
+    std::fs::write(&path, "first\r\nold\r\nlast\r\n").unwrap();
+    let call = ToolCall {
+        id: "edit".into(),
+        name: "edit_file".into(),
+        input: json!({"path":"example.txt", "old_text":"old", "new_text":"new\nsecond"}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "first\r\nnew\r\nsecond\r\nlast\r\n"
+    );
+    assert!(result.text().contains("match: exact"));
+    assert!(result.text().contains("+second"));
+}
+
+#[test]
+fn edit_reports_a_truncated_diff_for_large_changes() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let path = root.join("large.txt");
+    let original = (0..400)
+        .map(|index| format!("old {index} {}\n", "x".repeat(70)))
+        .collect::<String>();
+    let updated = (0..400)
+        .map(|index| format!("new {index} {}\n", "y".repeat(70)))
+        .collect::<String>();
+    std::fs::write(&path, &original).unwrap();
+    let call = ToolCall {
+        id: "edit".into(),
+        name: "edit_file".into(),
+        input: json!({"path":"large.txt", "old_text":original, "new_text":updated}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(result.text().contains("diff truncated"));
+    assert!(result.text().len() < 17 * 1024);
+    assert!(std::fs::read_to_string(path).unwrap().starts_with("new 0"));
+}
+
+#[test]
+fn truncated_edit_diff_redacts_secrets_before_cutting_the_output() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let fake_token = format!("ghp_{}", "a".repeat(36));
+    let contents = format!("{} {fake_token}\nold\n", "x".repeat(16_320));
+    std::fs::write(root.join("note.txt"), contents).unwrap();
+    let call = ToolCall {
+        id: "edit".into(),
+        name: "edit_file".into(),
+        input: json!({"path":"note.txt", "old_text":"old", "new_text":"new"}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(!result.text().contains("ghp_aaaa"));
+}
+
+#[test]
+fn indented_replacement_that_exceeds_the_file_limit_is_refused() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let prefix = " ".repeat(16_384);
+    let original = format!("{prefix}old\n{prefix}next\n");
+    std::fs::write(root.join("note.txt"), &original).unwrap();
+    let call = ToolCall {
+        id: "edit".into(),
+        name: "edit_file".into(),
+        input: json!({"path":"note.txt", "old_text":"old\nnext\n", "new_text":"x\n".repeat(32)}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(result.is_error);
+    assert!(result.text().contains("exceeds"));
+    assert_eq!(
+        std::fs::read_to_string(root.join("note.txt")).unwrap(),
+        original
+    );
+}
+
+#[test]
+fn whitespace_edits_refuse_ambiguous_and_overlapping_matches() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let call = |old: &str, replace_all| ToolCall {
+        id: "edit".into(),
+        name: "edit_file".into(),
+        input: json!({"path":"example.txt", "old_text":old, "new_text":"changed\n", "replace_all":replace_all}),
+    };
+    let path = root.join("example.txt");
+    let original = "foo \nbar \nfoo  \nbar  \n";
+    std::fs::write(&path, original).unwrap();
+    let result = recode_tools::prepare(&call("foo\nbar\n", false), &root)
+        .unwrap()
+        .run(&root);
+    assert!(result.is_error);
+    assert!(result.text().contains("more than one"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+
+    let overlapping = "a\r\na\r\na\r\n";
+    std::fs::write(&path, overlapping).unwrap();
+    let result = recode_tools::prepare(&call("a\na\n", false), &root)
+        .unwrap()
+        .run(&root);
+    assert!(result.is_error);
+    assert!(result.text().contains("more than one"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), overlapping);
+
+    let result = recode_tools::prepare(&call("a\na\n", true), &root)
+        .unwrap()
+        .run(&root);
+    assert!(result.is_error);
+    assert!(result.text().contains("exact"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), overlapping);
+}
+
+#[test]
+fn multiline_edit_refuses_mixed_line_endings_instead_of_guessing() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let original = "first\r\nold\nlast\r\n";
+    std::fs::write(root.join("mixed.txt"), original).unwrap();
+    let call = ToolCall {
+        id: "edit".into(),
+        name: "edit_file".into(),
+        input: json!({"path":"mixed.txt", "old_text":"old", "new_text":"new\nmore"}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(result.is_error);
+    assert!(result.text().contains("mixed line endings"));
+    assert_eq!(
+        std::fs::read_to_string(root.join("mixed.txt")).unwrap(),
+        original
+    );
+}
+
+#[test]
+fn failed_edit_reports_nearby_lines_without_changing_the_file() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let original = "heading\nlet count = value + 1;\n";
+    std::fs::write(root.join("code.rs"), original).unwrap();
+    let call = ToolCall {
+        id: "edit".into(),
+        name: "edit_file".into(),
+        input: json!({"path":"code.rs", "old_text":"let count = value + 2;\n", "new_text":"replacement\n"}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(result.is_error);
+    assert!(result.text().contains("line 2"), "{}", result.text());
+    assert_eq!(
+        std::fs::read_to_string(root.join("code.rs")).unwrap(),
+        original
+    );
 }
 
 #[test]
@@ -111,6 +1116,7 @@ fn a_required_booth_without_a_launcher_refuses_to_run_the_command() {
         protected_paths: Vec::new(),
         read_allowed: None,
         vm: None,
+        cancel: None,
     };
     let result = recode_tools::prepare(&call, &root)
         .unwrap()

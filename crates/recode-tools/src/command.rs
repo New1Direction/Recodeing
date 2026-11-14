@@ -34,6 +34,8 @@ pub struct ExecutionOptions {
     /// Optional per-file read policy, applied before search opens a file.
     pub read_allowed: Option<Arc<ReadPolicy>>,
     pub vm: Option<Arc<crate::VmConfig>>,
+    /// An optional request to stop an in-flight command; effects already made are not undone.
+    pub cancel: Option<recode_core::CancellationToken>,
 }
 
 pub(crate) fn run_command(
@@ -47,7 +49,14 @@ pub(crate) fn run_command(
         let Some(config) = &options.vm else {
             return ToolOutput::error("the VM configuration is unavailable; command did not run");
         };
-        return crate::vm::run(config, root, cwd, command, timeout_ms);
+        return crate::vm::run(
+            config,
+            root,
+            cwd,
+            command,
+            timeout_ms,
+            options.cancel.as_ref(),
+        );
     }
     let shell = if Path::new("/bin/bash").is_file() {
         "/bin/bash"
@@ -82,14 +91,22 @@ pub(crate) fn run_command(
         }
         Booth::Vm => return ToolOutput::error("the VM command could not be prepared"),
     };
-    let options = ProcessOptions {
+    let process_options = ProcessOptions {
         argv,
         env: command_environment(std::env::vars_os()),
         cwd: cwd.to_path_buf(),
         timeout_ms,
     };
-    let result = match recode_ffi::run(&options) {
+    let run = match &options.cancel {
+        Some(cancel) => recode_ffi::run_cancellable(&process_options, &|| cancel.is_cancelled()),
+        None => recode_ffi::run(&process_options),
+    };
+    let result = match run {
         Ok(result) => result,
+        Err(NativeError::CancelledBeforeStart) => {
+            return ToolOutput::error("command was cancelled before it started")
+                .with_data(json!({"cancelled":true,"outcome_unknown":false}));
+        }
         Err(error @ NativeError::OutcomeUnknown { .. }) => {
             return ToolOutput::error(format!("command outcome is unknown: {error}"))
                 .with_data(json!({"outcome_unknown":true}));
@@ -98,6 +115,8 @@ pub(crate) fn run_command(
     };
     let status = if let Some(errno) = result.spawn_errno {
         format!("could not start command (OS error {errno})")
+    } else if result.cancelled {
+        "command was interrupted; its effects may be incomplete".into()
     } else if result.timed_out {
         format!("timed out after {timeout_ms} ms")
     } else if let Some(signal) = result.signal {
@@ -112,11 +131,25 @@ pub(crate) fn run_command(
         "unavailable" => "unconfined (booth unavailable; auto mode)\n",
         _ => "sandbox requested (command runs only if setup succeeds)\n",
     };
+    // Native capture retains a head and tail. If bytes were dropped or the process was
+    // interrupted, either stream can contain only part of a credential or private-key block.
+    // A redactor cannot reliably recognize that fragment, so do not return either stream.
+    let incomplete = result.stdout_dropped > 0
+        || result.stderr_dropped > 0
+        || result.timed_out
+        || result.cancelled
+        || result.signal.is_some()
+        || result.spawn_errno.is_some()
+        || result.exit_code.is_none();
     let text = format!(
         "{notice}{status}\n--- stdout ---\n{}\n--- stderr ---\n{}",
-        result.stdout, result.stderr
+        safe_captured_output(&result.stdout, incomplete),
+        safe_captured_output(&result.stderr, incomplete)
     );
-    let is_error = result.timed_out || result.spawn_errno.is_some() || result.exit_code != Some(0);
+    let is_error = result.cancelled
+        || result.timed_out
+        || result.spawn_errno.is_some()
+        || result.exit_code != Some(0);
     let output = if is_error {
         ToolOutput::error(text)
     } else {
@@ -124,8 +157,17 @@ pub(crate) fn run_command(
     };
     output.with_display(Display::Command { command: command.into(), exit_code: result.exit_code, background_pid: None, timed_out: result.timed_out })
         .with_data(json!({"booth":confinement,"exit_code":result.exit_code,"timed_out":result.timed_out,
-            "outcome_unknown":result.timed_out || result.signal.is_some() || result.exit_code.is_none(),
-            "stdout_dropped":result.stdout_dropped,"stderr_dropped":result.stderr_dropped}))
+            "cancelled":result.cancelled,
+            "outcome_unknown":result.cancelled || result.timed_out || result.signal.is_some() || result.exit_code.is_none(),
+            "stdout_dropped":result.stdout_dropped,"stderr_dropped":result.stderr_dropped,"output_omitted":incomplete}))
+}
+
+pub(crate) fn safe_captured_output(output: &str, incomplete: bool) -> &str {
+    if incomplete {
+        "[output omitted because capture was incomplete before secret redaction]"
+    } else {
+        output
+    }
 }
 
 fn command_environment(

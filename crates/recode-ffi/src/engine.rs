@@ -46,6 +46,15 @@ unsafe extern "C" {
         match_end: *mut usize,
     ) -> i32;
     fn rce_regex_free(regex: *mut c_void);
+    fn rce_glob_new(
+        pattern: *const c_char,
+        len: usize,
+        flags: u32,
+        out: *mut *mut c_void,
+        err: *mut EngineBuf,
+    ) -> i32;
+    fn rce_glob_test(glob: *const c_void, path: *const c_char, len: usize) -> i32;
+    fn rce_glob_free(glob: *mut c_void);
 }
 
 struct Buffer(EngineBuf);
@@ -65,6 +74,8 @@ pub enum EngineError {
     InvalidOutput,
     #[error("invalid search pattern: {0}")]
     Pattern(String),
+    #[error("invalid glob pattern: {0}")]
+    GlobPattern(String),
 }
 
 impl recode_core::Coded for EngineError {
@@ -73,7 +84,70 @@ impl recode_core::Coded for EngineError {
             Self::Native(_) => "engine_error",
             Self::InvalidOutput => "engine_invalid_output",
             Self::Pattern(_) => "invalid_pattern",
+            Self::GlobPattern(_) => "invalid_glob",
         }
+    }
+}
+
+/// An immutable compiled path glob, owned by the text engine.
+pub struct Glob(NonNull<c_void>);
+
+impl Glob {
+    /// Compile a case-sensitive glob using the syntax in `recode_engine.h`.
+    ///
+    /// # Limits
+    /// Brace expansion is limited to 256 alternatives. Matching is byte-oriented except that
+    /// `?` and character classes consume UTF-8 characters.
+    pub fn new(pattern: &str) -> Result<Self, EngineError> {
+        let mut raw = ptr::null_mut();
+        let mut err = Buffer(EngineBuf {
+            ptr: ptr::null_mut(),
+            len: 0,
+            cap: 0,
+        });
+        // SAFETY: the pattern is readable for its length and the output pointers are valid.
+        let status = unsafe {
+            rce_glob_new(
+                pattern.as_ptr().cast(),
+                pattern.len(),
+                0,
+                &mut raw,
+                &mut err.0,
+            )
+        };
+        if status != 0 {
+            let message = if !err.0.ptr.is_null() && err.0.len != 0 {
+                // SAFETY: the engine owns len initialized error bytes until Buffer drops them.
+                let bytes = unsafe { std::slice::from_raw_parts(err.0.ptr, err.0.len) };
+                String::from_utf8_lossy(bytes).into_owned()
+            } else {
+                format!("engine status {status}")
+            };
+            return Err(match status {
+                -1 | -5 => EngineError::GlobPattern(message),
+                status if status < 0 => EngineError::Native(status),
+                _ => EngineError::InvalidOutput,
+            });
+        }
+        Ok(Self(NonNull::new(raw).ok_or(EngineError::InvalidOutput)?))
+    }
+
+    /// Match one path, without recompiling the pattern.
+    pub fn matches(&self, path: &str) -> Result<bool, EngineError> {
+        // SAFETY: the handle is live and path remains readable for the duration of the call.
+        match unsafe { rce_glob_test(self.0.as_ptr(), path.as_ptr().cast(), path.len()) } {
+            0 => Ok(false),
+            1 => Ok(true),
+            status if status < 0 => Err(EngineError::Native(status)),
+            _ => Err(EngineError::InvalidOutput),
+        }
+    }
+}
+
+impl Drop for Glob {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from a successful compile and is released exactly once.
+        unsafe { rce_glob_free(self.0.as_ptr()) }
     }
 }
 
@@ -215,7 +289,7 @@ impl Drop for Regex {
     }
 }
 
-/// Byte offsets and one-based lines for an exact match.
+/// Byte offsets and one-based lines for a match.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
 pub struct Match {
     pub start: usize,
@@ -224,27 +298,81 @@ pub struct Match {
     pub line_end: usize,
 }
 
+/// The most permissive comparison, or the comparison that found a match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocateRung {
+    Exact,
+    LineEndings,
+    TrailingWhitespace,
+    Indentation,
+}
+
+impl LocateRung {
+    fn number(self) -> i32 {
+        match self {
+            Self::Exact => 0,
+            Self::LineEndings => 1,
+            Self::TrailingWhitespace => 2,
+            Self::Indentation => 3,
+        }
+    }
+}
+
+/// A nearby window suggested when no match was found.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct NearestMatch {
+    pub line_start: usize,
+    pub line_end: usize,
+    pub similarity: u32,
+}
+
+/// Matches from the first comparison that found any, plus its indentation adjustment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocateResult {
+    pub rung: LocateRung,
+    pub matches: Vec<Match>,
+    pub indent_delta: Option<String>,
+    pub nearest: Option<NearestMatch>,
+}
+
 #[derive(serde::Deserialize)]
 struct LocateOutput {
+    rung: i32,
     matches: Vec<Match>,
+    indent_delta: Option<String>,
+    nearest: Option<NearestMatch>,
 }
 
 /// Find non-overlapping exact byte matches using the C++ locator.
 pub fn locate_exact(hay: &[u8], needle: &[u8]) -> Result<Vec<Match>, EngineError> {
+    Ok(locate(hay, needle, LocateRung::Exact)?.matches)
+}
+
+/// Find matches, starting with exact bytes and trying comparisons through `max_rung`.
+///
+/// # Limits
+/// Matches from the engine do not overlap. A caller requiring a unique normalized match must
+/// check for overlapping alternatives separately. Indentation matching only accepts a common
+/// whitespace prefix added to each nonblank line, and reports that prefix for the first match.
+pub fn locate(
+    hay: &[u8],
+    needle: &[u8],
+    max_rung: LocateRung,
+) -> Result<LocateResult, EngineError> {
     let mut out = Buffer(EngineBuf {
         ptr: ptr::null_mut(),
         len: 0,
         cap: 0,
     });
-    // SAFETY: slices stay alive for the call, the output buffer is writable, and rung 0 asks
-    // for exact matches only. The engine owns the returned buffer until Buffer drops it.
+    // SAFETY: slices stay alive for the call, the output buffer is writable, and max_rung is
+    // one of the values in the engine header. Buffer owns the result until it is dropped.
     let status = unsafe {
         rce_locate(
             hay.as_ptr(),
             hay.len(),
             needle.as_ptr(),
             needle.len(),
-            0,
+            max_rung.number(),
             &mut out.0,
         )
     };
@@ -258,6 +386,32 @@ pub fn locate_exact(hay: &[u8], needle: &[u8]) -> Result<Vec<Match>, EngineError
     let bytes = unsafe { std::slice::from_raw_parts(out.0.ptr, out.0.len) };
     let parsed: LocateOutput =
         serde_json::from_slice(bytes).map_err(|_| EngineError::InvalidOutput)?;
+    let rung = match parsed.rung {
+        0 => LocateRung::Exact,
+        1 => LocateRung::LineEndings,
+        2 => LocateRung::TrailingWhitespace,
+        3 => LocateRung::Indentation,
+        _ => return Err(EngineError::InvalidOutput),
+    };
+    if parsed.rung > max_rung.number()
+        || parsed.indent_delta.as_ref().is_some_and(|delta| {
+            rung != LocateRung::Indentation
+                || parsed.matches.is_empty()
+                || delta.len() > hay.len()
+                || !delta.bytes().all(|byte| matches!(byte, b' ' | b'\t'))
+        })
+        || (rung == LocateRung::Indentation
+            && !parsed.matches.is_empty()
+            && parsed.indent_delta.is_none())
+        || parsed.nearest.as_ref().is_some_and(|nearest| {
+            !parsed.matches.is_empty()
+                || nearest.line_start == 0
+                || nearest.line_end < nearest.line_start
+                || nearest.similarity > 100
+        })
+    {
+        return Err(EngineError::InvalidOutput);
+    }
     let mut previous_end = 0;
     for found in &parsed.matches {
         if found.start < previous_end
@@ -270,5 +424,10 @@ pub fn locate_exact(hay: &[u8], needle: &[u8]) -> Result<Vec<Match>, EngineError
         }
         previous_end = found.end;
     }
-    Ok(parsed.matches)
+    Ok(LocateResult {
+        rung,
+        matches: parsed.matches,
+        indent_delta: parsed.indent_delta,
+        nearest: parsed.nearest,
+    })
 }

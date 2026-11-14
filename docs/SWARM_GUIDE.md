@@ -1,0 +1,100 @@
+# Follow a swarm task
+
+A swarm turns a task into a **reviewable proposal**. Two investigators work in parallel, a
+builder changes a separate copy, and a reviewer examines the result. The original project is not
+changed by the swarm run itself.
+
+![The original project creates a frozen base and a work copy. An optional check uses a third copy; applying is separate.](assets/copy-boundaries.svg)
+
+## 1. Give the team a task
+
+From the Recodeing checkout, build the binary and keep its absolute path in your shell. Then
+move to the project you want to work on:
+
+```sh
+cargo build -p recode
+RECODE_BIN="$PWD/target/debug/recode"
+cd /path/to/your/project
+"$RECODE_BIN" --provider openai --model YOUR_OPENAI_MODEL \
+  --swarm -x "Fix the login bug"
+```
+
+Set the provider key in your environment first. The prompt and relevant project information are
+sent to that provider. The model roles use file tools; they do not have a shell. The run reports
+the private workspace and each phase as it progresses.
+
+To follow the same flow without an account, use the [scripted demo](GETTING_STARTED.md#2-try-the-swarm-without-an-account).
+
+## 2. Follow the work
+
+| Stage | What happens | What to look for |
+| --- | --- | --- |
+| Investigation | Code and test scouts read the frozen copy in parallel. | Evidence, missing files, and uncertainty. |
+| Build | The builder edits the work copy using those reports. | The changed paths and proposed diff. |
+| Check, if requested | Your command runs in a separate copy with a required OS sandbox or a configured VM. | The exit and any failure or unknown outcome. |
+| Review | A read-only reviewer examines the proposal. | Concrete concerns, including untested behavior. |
+| Handoff | You inspect the retained files and decide what to do. | Conflicts, truncated or redacted diffs, and remaining risks. |
+
+Add `--swarm-check "YOUR_TEST_COMMAND"` only when you want a check. It is not run automatically.
+On Linux, native sandbox checks are refused when protected project or workspace paths are under
+`/tmp` or `/dev/shm`; choose a supported location outside them or configure the VM. The sandbox
+restricts writes and network, not reads. See the [check reference](REFERENCE.md#local-swarm).
+
+For one additional round, add `--swarm-review-repair`. The builder considers the first review and
+the reviewer looks again. A review is model output, not proof of correctness.
+
+## 3. Inspect the retained workspace
+
+The run prints a path such as `/path/to/swarm-workspace`. Use that actual path below:
+
+```sh
+"$RECODE_BIN" --swarm-inspect /path/to/swarm-workspace
+```
+
+The workspace may contain `base/` (the frozen snapshot), `work/` (the proposal), a check copy,
+a diff, `progress.jsonl`, and a content-free `summary.json` for a completed run. The inspector
+reads local records and reconstructs a bounded, redacted preview; it does not resume or replay
+work. The records are editable local files, not authenticated evidence.
+
+If you press Ctrl-C, the coordinator requests a stop and leaves the workspace. A phase that was
+in flight can have an unknown outcome. Inspect the workspace and saved conversations before
+continuing; no interrupted action is automatically retried.
+
+## 4. Decide whether to apply
+
+On Linux, from the **original project directory**, create a plan using the workspace path:
+
+```sh
+"$RECODE_BIN" --swarm-plan /path/to/swarm-workspace
+```
+
+Review the actual files as well as the displayed diff. A diff may be redacted or shortened.
+The plan checks affected project files against the starting snapshot. A failed requested check,
+an incomplete run, an existing application journal, or a conflict can prevent planning.
+
+If you choose to proceed, stop other processes that might change the project and use the exact
+plan ID printed by the preceding command:
+
+```sh
+"$RECODE_BIN" --swarm-apply /path/to/swarm-workspace --swarm-plan-id PLAN_ID
+```
+
+The ID binds the plan to its target and proposed changes. Application across multiple files is
+not atomic; if it is interrupted, inspect the application journal and affected files before
+acting again. You can instead inspect and apply the changes yourself. The [full handoff
+reference](REFERENCE.md#review-and-apply-a-swarm-proposal) covers file and platform restrictions.
+
+## Optional: local workers
+
+`--local-workers` lets the model roles request small batches of read-only file operations. There
+are two named workers, both on the same host, each using a filtered snapshot. A missing file in a
+worker snapshot does not prove it is absent from the project. Results include individual status;
+unknown outcomes are not automatically retried. See the [worker reference](REFERENCE.md#local-worker-batch).
+
+## Limits
+
+Snapshots omit ignored, protected, credential-like, binary, oversized, and symlinked content.
+They are not operating-system sandboxes, and concurrent filesystem changes can race the snapshot
+or handoff. Tests run only when requested; a prior check may not cover later edits. A reviewer can
+miss issues, and redaction cannot recognize every secret. [Safety and boundaries](SAFETY.md) and
+the [CLI reference](REFERENCE.md#limits) give the full context.

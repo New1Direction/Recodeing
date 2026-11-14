@@ -1,10 +1,10 @@
 # Remote execution: investigation and proposed direction
 
-Recodeing now has a small local read-only worker batch, described in the README. Both workers run
-on one host and use separate copies of the same sanitized snapshot. The batch has no durable
-journal or automatic resume. Swarm roles do not use the
-dispatcher automatically. The remaining remote execution described here is a design, not a shipped
-feature: Recodeing cannot attach remote machines or run model-written JavaScript cells today.
+Recodeing has a small local worker batch, described in the README. Both workers run on one host
+and use separate filtered snapshots. Normal conversations and swarm roles can opt in to a
+model-facing batch tool. The batch has no durable journal or automatic resume. The remaining
+remote execution described here is a design, not a shipped feature: Recodeing cannot attach remote
+machines or run model-written JavaScript cells today.
 
 ## What we found
 
@@ -46,6 +46,8 @@ must retain each call's outcome rather than treat the group as one transaction.
    that may have started is not automatically repeated or sent to a different worker. If an
    authenticated worker can prove the result of the original call from its journal, it can report
    that result; otherwise the person must reconcile it. Cancellation does not imply rollback.
+   The local dispatcher rejects reused IDs during its own lifetime, with a 4,096-ID cap. This is
+   only an in-memory guard; it is not a durable journal or protection across different dispatchers.
 5. **Treat outputs as untrusted and bounded.** Cap concurrency, input, output, elapsed time and
    retained data at both ends. Redact before storage or hashing. Preserve individual results for
    partial failures and do not let a single failure erase the status of other calls. Remote tests

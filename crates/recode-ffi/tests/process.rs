@@ -40,6 +40,45 @@ fn process_timeout_stops_the_command() {
 }
 
 #[test]
+fn cancelling_a_started_process_stops_its_group_without_repeating_it() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let opts = options(
+        dir.path(),
+        "printf started > started; sleep 10; printf finished > finished",
+    );
+    let cancel = Arc::new(AtomicBool::new(false));
+    let worker_cancel = cancel.clone();
+    let worker = std::thread::spawn(move || {
+        recode_ffi::run_cancellable(&opts, &|| worker_cancel.load(Ordering::SeqCst))
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !dir.path().join("started").exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(dir.path().join("started").exists());
+    cancel.store(true, Ordering::SeqCst);
+    let result = worker.join().unwrap().unwrap();
+    assert!(result.cancelled);
+    assert!(!dir.path().join("finished").exists());
+}
+
+#[test]
+fn cancellation_before_spawn_does_not_run_the_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let opts = options(dir.path(), "printf started > started");
+    let result = recode_ffi::run_cancellable(&opts, &|| true);
+    assert!(matches!(
+        result,
+        Err(recode_ffi::NativeError::CancelledBeforeStart)
+    ));
+    assert!(!dir.path().join("started").exists());
+}
+
+#[test]
 fn process_rejects_embedded_nuls_before_spawning() {
     let dir = tempfile::tempdir().unwrap();
     let mut opts = options(dir.path(), "ignored");

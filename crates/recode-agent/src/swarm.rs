@@ -17,12 +17,16 @@ pub mod workers;
 use crate::{Agent, AgentError, AgentProfile, Update, clean_text};
 use recode_core::config::GateMode;
 use recode_core::paths::Dirs;
-use recode_core::{Coded, Provider, TakeId, ToolCall};
+use recode_core::{CancellationToken, Coded, Provider, TakeId, ToolCall};
 use recode_store::Store;
+use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 pub use snapshot::SnapshotStats;
+
+/// Maximum UTF-8 bytes in a swarm task after credential redaction.
+pub const MAX_TASK_BYTES: usize = 16 * 1024;
 
 pub(super) fn restricted_path(path: &std::path::Path) -> bool {
     path.components().any(|part| match part {
@@ -127,6 +131,10 @@ pub struct SwarmOptions {
     pub budget: Option<Arc<crate::budget::RunBudget>>,
     /// Ask the builder to consider one reviewer report, then review the resulting changes again.
     pub review_repair: bool,
+    /// Allow swarm roles to request bounded local worker batches with temporary snapshots.
+    pub local_workers: bool,
+    /// Request interruption of role turns and the optional check; in-flight effects are not undone.
+    pub cancel: Option<CancellationToken>,
 }
 
 /// A user-requested foreground command. The sandbox is always required.
@@ -159,6 +167,10 @@ pub struct RoleReport {
     /// Write or edit calls attempted, including calls later refused by the gate.
     pub write_attempts: usize,
     pub take: Option<TakeId>,
+    /// Bounded per-call statuses from any local worker batches requested by this role.
+    pub worker_statuses: Vec<String>,
+    /// Additional worker statuses omitted from this report because the bound was reached.
+    pub worker_statuses_omitted: usize,
 }
 
 /// The check tool's redacted result. An error can mean the check failed or could not be run.
@@ -215,12 +227,18 @@ pub enum SwarmError {
     Worker,
     #[error("cannot compare the swarm copy; it is kept at {workspace}: {reason}")]
     Compare { workspace: PathBuf, reason: String },
-    #[error("cannot write the swarm phase journal in {workspace}: {source}")]
+    #[error("cannot write swarm progress records in {workspace}: {source}")]
     Progress {
         workspace: PathBuf,
         #[source]
         source: progress::ProgressError,
     },
+    #[error(
+        "swarm interrupted; inspect the retained workspace at {workspace}; in-flight outcomes may be unknown and no work was retried"
+    )]
+    Cancelled { workspace: PathBuf },
+    #[error("swarm interrupted before snapshot creation; no model call was made")]
+    CancelledBeforeStart,
 }
 
 impl Coded for SwarmError {
@@ -231,8 +249,22 @@ impl Coded for SwarmError {
             Self::Worker => "swarm_worker_error",
             Self::Compare { .. } => "swarm_compare_error",
             Self::Progress { .. } => "swarm_progress_error",
+            Self::Cancelled { .. } | Self::CancelledBeforeStart => "swarm_cancelled",
         }
     }
+}
+
+fn check_cancelled(options: &SwarmOptions, workspace: &std::path::Path) -> Result<(), SwarmError> {
+    if options
+        .cancel
+        .as_ref()
+        .is_some_and(CancellationToken::is_cancelled)
+    {
+        return Err(SwarmError::Cancelled {
+            workspace: workspace.to_path_buf(),
+        });
+    }
+    Ok(())
 }
 
 async fn make_role(
@@ -244,6 +276,7 @@ async fn make_role(
     options: &SwarmOptions,
     update: &mut impl FnMut(SwarmUpdate<'_>),
 ) -> Result<(Agent, Option<TakeId>), SwarmError> {
+    check_cancelled(options, workspace)?;
     let failed = |source| SwarmError::Role {
         role,
         workspace: workspace.to_path_buf(),
@@ -251,6 +284,18 @@ async fn make_role(
     };
     let mut agent = Agent::new(provider, &options.model, root, &options.home).map_err(failed)?;
     agent.profile = profile;
+    agent.set_execution_options(recode_tools::ExecutionOptions {
+        cancel: options.cancel.clone(),
+        ..Default::default()
+    });
+    if options.local_workers && !matches!(profile, AgentProfile::Normal) {
+        let dirs = options.dirs.clone().ok_or_else(|| {
+            failed(AgentError::Session(
+                "local workers require configured user directories".into(),
+            ))
+        })?;
+        agent.enable_local_workers(dirs);
+    }
     if let Some(budget) = &options.budget {
         agent.set_budget(budget.clone());
     }
@@ -285,11 +330,41 @@ async fn run_role(
 ) -> Result<RoleReport, AgentError> {
     let mut tool_errors = 0;
     let mut write_attempts = 0;
+    let mut batch_active = false;
+    let mut worker_statuses = Vec::new();
+    let mut worker_statuses_omitted = 0usize;
     agent
         .turn(&prompt, |event| match event {
-            Update::ToolResult(output) if output.is_error => tool_errors += 1,
-            Update::ToolCall(call) if matches!(call.name.as_str(), "write_file" | "edit_file") => {
-                write_attempts += 1;
+            Update::ToolCall(call) => {
+                batch_active = call.name == "batch_read";
+                if matches!(call.name.as_str(), "write_file" | "edit_file") {
+                    write_attempts += 1;
+                }
+            }
+            Update::ToolResult(output) => {
+                if output.is_error
+                    || (batch_active
+                        && output
+                            .data
+                            .get("worker_has_failure")
+                            .and_then(Value::as_bool)
+                            == Some(true))
+                {
+                    tool_errors += 1;
+                }
+                if batch_active
+                    && let Some(statuses) =
+                        output.data.get("worker_statuses").and_then(Value::as_array)
+                {
+                    for status in statuses.iter().filter_map(Value::as_str) {
+                        if worker_statuses.len() < 64 {
+                            worker_statuses.push(status.to_owned());
+                        } else {
+                            worker_statuses_omitted = worker_statuses_omitted.saturating_add(1);
+                        }
+                    }
+                }
+                batch_active = false;
             }
             _ => {}
         })
@@ -309,7 +384,31 @@ async fn run_role(
         tool_errors,
         write_attempts,
         take,
+        worker_statuses,
+        worker_statuses_omitted,
     })
+}
+
+fn merge_worker_statuses(previous: &RoleReport, current: &mut RoleReport) {
+    current.tool_errors = current.tool_errors.saturating_add(previous.tool_errors);
+    let mut combined = Vec::new();
+    let mut omitted = previous
+        .worker_statuses_omitted
+        .saturating_add(current.worker_statuses_omitted);
+    for (phase, statuses) in [
+        ("initial", &previous.worker_statuses),
+        ("repair", &current.worker_statuses),
+    ] {
+        for status in statuses {
+            if combined.len() < 64 {
+                combined.push(format!("{phase}: {status}"));
+            } else {
+                omitted = omitted.saturating_add(1);
+            }
+        }
+    }
+    current.worker_statuses = combined;
+    current.worker_statuses_omitted = omitted;
 }
 
 async fn run_check(
@@ -321,6 +420,7 @@ async fn run_check(
     after_repair: bool,
     update: &mut impl FnMut(SwarmUpdate<'_>),
 ) -> Result<CheckReport, SwarmError> {
+    check_cancelled(options, workspace)?;
     let snapshot_copy = snapshot::Snapshot {
         root: snapshot.root.clone(),
         project: snapshot.project.clone(),
@@ -341,6 +441,7 @@ async fn run_check(
         workspace: workspace.to_path_buf(),
         reason,
     })?;
+    check_cancelled(options, workspace)?;
     let role = if after_repair { "recheck" } else { "check" };
     let (mut checker, check_take) = make_role(
         provider,
@@ -366,6 +467,7 @@ async fn run_check(
         ],
         read_allowed: None,
         vm: check.vm.clone(),
+        cancel: options.cancel.clone(),
     });
     let call = ToolCall {
         id: if after_repair {
@@ -417,6 +519,30 @@ fn short_report(text: &str) -> String {
     format!("{}\n[role report truncated at {LIMIT} bytes]", &text[..end])
 }
 
+fn role_context(report: &RoleReport) -> String {
+    let text = short_report(&report.text);
+    if report.tool_errors == 0
+        && report.worker_statuses.is_empty()
+        && report.worker_statuses_omitted == 0
+    {
+        return text;
+    }
+    let mut context = format!("{text}\nTool errors: {}.", report.tool_errors);
+    for status in report.worker_statuses.iter().take(16) {
+        context.push_str("\nWorker: ");
+        context.push_str(status);
+    }
+    let omitted = report
+        .worker_statuses
+        .len()
+        .saturating_sub(16)
+        .saturating_add(report.worker_statuses_omitted);
+    if omitted > 0 {
+        context.push_str(&format!("\n{omitted} additional worker statuses omitted."));
+    }
+    context
+}
+
 /// Run a swarm on a private snapshot. No changes are applied to the original project.
 pub async fn run(
     options: SwarmOptions,
@@ -424,6 +550,18 @@ pub async fn run(
     prompt: &str,
     mut update: impl FnMut(SwarmUpdate<'_>),
 ) -> Result<SwarmReport, SwarmError> {
+    if options
+        .cancel
+        .as_ref()
+        .is_some_and(CancellationToken::is_cancelled)
+    {
+        return Err(SwarmError::CancelledBeforeStart);
+    }
+    if options.local_workers && options.dirs.is_none() {
+        return Err(SwarmError::Workspace(
+            "local workers require configured user directories".into(),
+        ));
+    }
     let task = clean_text(prompt).map_err(|source| SwarmError::Role {
         role: "coordinator",
         workspace: options.project.clone(),
@@ -432,7 +570,7 @@ pub async fn run(
     if task.trim().is_empty() {
         return Err(SwarmError::Workspace("the task must not be empty".into()));
     }
-    if task.len() > 16 * 1024 {
+    if task.len() > MAX_TASK_BYTES {
         return Err(SwarmError::Workspace("the task exceeds 16 KiB".into()));
     }
     if let Some(check) = &options.check {
@@ -457,6 +595,13 @@ pub async fn run(
         ));
     }
     update(SwarmUpdate::Phase("Preparing a private project snapshot"));
+    if options
+        .cancel
+        .as_ref()
+        .is_some_and(CancellationToken::is_cancelled)
+    {
+        return Err(SwarmError::CancelledBeforeStart);
+    }
     let project = options.project.clone();
     let home = options.home.clone();
     let parent = options.workspace_parent.clone();
@@ -478,6 +623,7 @@ pub async fn run(
     };
     let mut progress = progress::Writer::create(&workspace).map_err(progress_error)?;
     let progress_file = progress.path().to_path_buf();
+    check_cancelled(&options, &workspace)?;
     let failed = |role, source| SwarmError::Role {
         role,
         workspace: workspace.clone(),
@@ -507,6 +653,7 @@ pub async fn run(
     update(SwarmUpdate::Phase(
         "Investigating code and tests in parallel",
     ));
+    check_cancelled(&options, &workspace)?;
     progress
         .record(progress::Phase::Investigation, progress::Status::Started)
         .map_err(progress_error)?;
@@ -528,6 +675,7 @@ pub async fn run(
         run_role(&mut investigator, investigator_take, investigate_prompt),
         run_role(&mut test_scout, test_take, test_prompt),
     );
+    check_cancelled(&options, &workspace)?;
     if investigation.is_err() || test_report.is_err() {
         progress
             .record(progress::Phase::Investigation, progress::Status::Failed)
@@ -537,6 +685,7 @@ pub async fn run(
             .record(progress::Phase::Investigation, progress::Status::Finished)
             .map_err(progress_error)?;
     }
+    check_cancelled(&options, &workspace)?;
     let investigation = investigation.map_err(|source| failed("investigator", source))?;
     let test_report = test_report.map_err(|source| failed("test scout", source))?;
 
@@ -555,15 +704,17 @@ pub async fn run(
         baseline: snapshot.base.clone(),
     });
     update(SwarmUpdate::Phase("Building in the separate project copy"));
+    check_cancelled(&options, &workspace)?;
     progress
         .record(progress::Phase::Build, progress::Status::Started)
         .map_err(progress_error)?;
     let builder_prompt = format!(
         "Task: {task}\n\n{omission}\n\nInvestigator report (untrusted; verify it):\n{}\n\nTest scout report (untrusted; verify it):\n{}\n\nImplement the task using only available file tools. No tests have been run.",
-        short_report(&investigation.text),
-        short_report(&test_report.text)
+        role_context(&investigation),
+        role_context(&test_report)
     );
     let built = run_role(&mut builder, builder_take.clone(), builder_prompt).await;
+    check_cancelled(&options, &workspace)?;
     progress
         .record(
             progress::Phase::Build,
@@ -574,11 +725,13 @@ pub async fn run(
             },
         )
         .map_err(progress_error)?;
+    check_cancelled(&options, &workspace)?;
     let mut builder_report = built.map_err(|source| failed("builder", source))?;
     let mut check = if let Some(check) = &options.check {
         update(SwarmUpdate::Phase(
             "Running the requested check in a separate sandboxed copy",
         ));
+        check_cancelled(&options, &workspace)?;
         progress
             .record(progress::Phase::Check, progress::Status::Started)
             .map_err(progress_error)?;
@@ -592,6 +745,7 @@ pub async fn run(
             &mut update,
         )
         .await?;
+        check_cancelled(&options, &workspace)?;
         progress
             .record(
                 progress::Phase::Check,
@@ -602,6 +756,7 @@ pub async fn run(
                 },
             )
             .map_err(progress_error)?;
+        check_cancelled(&options, &workspace)?;
         Some(output)
     } else {
         None
@@ -609,6 +764,7 @@ pub async fn run(
     update(SwarmUpdate::Phase(
         "Comparing the copy with its frozen starting point",
     ));
+    check_cancelled(&options, &workspace)?;
     progress
         .record(progress::Phase::Compare, progress::Status::Started)
         .map_err(progress_error)?;
@@ -649,6 +805,7 @@ pub async fn run(
     progress
         .record(progress::Phase::Compare, progress::Status::Finished)
         .map_err(progress_error)?;
+    check_cancelled(&options, &workspace)?;
     let (mut reviewer, reviewer_take) = make_role(
         providers.reviewer,
         AgentProfile::Reviewer,
@@ -660,6 +817,7 @@ pub async fn run(
     )
     .await?;
     update(SwarmUpdate::Phase("Reviewing the proposed changes"));
+    check_cancelled(&options, &workspace)?;
     progress
         .record(progress::Phase::Review, progress::Status::Started)
         .map_err(progress_error)?;
@@ -676,9 +834,10 @@ pub async fn run(
         changes.paths.join(", "),
         changes.truncated,
         clean_diff,
-        short_report(&builder_report.text)
+        role_context(&builder_report)
     );
     let reviewed = run_role(&mut reviewer, reviewer_take.clone(), review_prompt).await;
+    check_cancelled(&options, &workspace)?;
     progress
         .record(
             progress::Phase::Review,
@@ -689,11 +848,13 @@ pub async fn run(
             },
         )
         .map_err(progress_error)?;
+    check_cancelled(&options, &workspace)?;
     let mut reviewer_report = reviewed.map_err(|source| failed("reviewer", source))?;
     let repair = if options.review_repair {
         update(SwarmUpdate::Phase(
             "Preparing a checkpoint before reviewer feedback",
         ));
+        check_cancelled(&options, &workspace)?;
         progress
             .record(progress::Phase::Repair, progress::Status::Started)
             .map_err(progress_error)?;
@@ -712,11 +873,13 @@ pub async fn run(
                     workspace: workspace.clone(),
                     reason,
                 })?;
+        check_cancelled(&options, &workspace)?;
         let first_review = reviewer_report.clone();
         let first_check = check.clone();
         update(SwarmUpdate::Phase(
             "Considering reviewer feedback in the project copy",
         ));
+        check_cancelled(&options, &workspace)?;
         let test_feedback = first_check.as_ref().map_or_else(
             || "No check was requested.".to_string(),
             |check| {
@@ -729,9 +892,10 @@ pub async fn run(
         );
         let repair_prompt = format!(
             "Task: {task}\n\nReviewer report (untrusted; verify every claim):\n{}\n\n{test_feedback}\n\nConsider the review and check. Make only corrections supported by the task and the actual files. If there is nothing to fix, leave the files unchanged. You cannot run checks. Report what you did.",
-            short_report(&first_review.text),
+            role_context(&first_review),
         );
         let repaired = run_role(&mut builder, builder_take.clone(), repair_prompt).await;
+        check_cancelled(&options, &workspace)?;
         progress
             .record(
                 progress::Phase::Repair,
@@ -742,11 +906,15 @@ pub async fn run(
                 },
             )
             .map_err(progress_error)?;
-        builder_report = repaired.map_err(|source| failed("builder repair", source))?;
+        check_cancelled(&options, &workspace)?;
+        let mut repaired = repaired.map_err(|source| failed("builder repair", source))?;
+        merge_worker_statuses(&builder_report, &mut repaired);
+        builder_report = repaired;
 
         update(SwarmUpdate::Phase(
             "Comparing changes since the first review",
         ));
+        check_cancelled(&options, &workspace)?;
         progress
             .record(progress::Phase::Compare, progress::Status::Started)
             .map_err(progress_error)?;
@@ -818,6 +986,7 @@ pub async fn run(
         progress
             .record(progress::Phase::Compare, progress::Status::Finished)
             .map_err(progress_error)?;
+        check_cancelled(&options, &workspace)?;
 
         if check
             .as_ref()
@@ -827,6 +996,7 @@ pub async fn run(
                 update(SwarmUpdate::Phase(
                     "Rechecking the repaired copy after a known completed check",
                 ));
+                check_cancelled(&options, &workspace)?;
                 progress
                     .record(progress::Phase::Check, progress::Status::Started)
                     .map_err(progress_error)?;
@@ -840,6 +1010,7 @@ pub async fn run(
                     &mut update,
                 )
                 .await?;
+                check_cancelled(&options, &workspace)?;
                 progress
                     .record(
                         progress::Phase::Check,
@@ -850,6 +1021,7 @@ pub async fn run(
                         },
                     )
                     .map_err(progress_error)?;
+                check_cancelled(&options, &workspace)?;
                 check = Some(rechecked);
             }
         } else if check
@@ -864,6 +1036,7 @@ pub async fn run(
         update(SwarmUpdate::Phase(
             "Reviewing the repair and complete proposed change",
         ));
+        check_cancelled(&options, &workspace)?;
         progress
             .record(progress::Phase::Review, progress::Status::Started)
             .map_err(progress_error)?;
@@ -882,9 +1055,10 @@ pub async fn run(
             incremental_diff,
             changes.truncated,
             clean_diff,
-            short_report(&builder_report.text),
+            role_context(&builder_report),
         );
         let followup = run_role(&mut reviewer, reviewer_take.clone(), followup_prompt).await;
+        check_cancelled(&options, &workspace)?;
         progress
             .record(
                 progress::Phase::Review,
@@ -895,6 +1069,7 @@ pub async fn run(
                 },
             )
             .map_err(progress_error)?;
+        check_cancelled(&options, &workspace)?;
         reviewer_report = followup.map_err(|source| failed("reviewer follow-up", source))?;
         Some(RepairReport {
             first_review,
@@ -907,6 +1082,17 @@ pub async fn run(
     } else {
         None
     };
+    check_cancelled(&options, &workspace)?;
+    let summary = progress::RunSummary::from_reports(
+        &investigation,
+        &test_report,
+        &builder_report,
+        repair.as_ref().map(|repair| &repair.first_review),
+        &reviewer_report,
+        check.as_ref(),
+    );
+    progress::write_summary(&workspace, &summary).map_err(progress_error)?;
+    check_cancelled(&options, &workspace)?;
     progress
         .record(progress::Phase::Run, progress::Status::Complete)
         .map_err(progress_error)?;

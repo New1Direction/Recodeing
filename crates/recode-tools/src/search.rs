@@ -1,4 +1,5 @@
 use crate::command::ExecutionOptions;
+use crate::redact_complete_output;
 use ignore::WalkBuilder;
 use ignore::overrides::OverrideBuilder;
 use recode_core::ToolOutput;
@@ -127,6 +128,8 @@ fn search_inner(
     let start = Instant::now();
     let mut seen = 0;
     let mut skipped = 0;
+    let mut unsafe_to_search = 0;
+    let mut changed_line_numbers = 0;
     let mut long_lines = 0;
     let mut depth_limited = false;
     let mut results = Vec::new();
@@ -185,18 +188,33 @@ fn search_inner(
             skipped += 1;
             continue;
         }
-        let text = match String::from_utf8(bytes) {
+        let original = match String::from_utf8(bytes) {
             Ok(text) => text,
             Err(_) => {
                 skipped += 1;
                 continue;
             }
         };
+        // Redact the entire file before matching or truncating. A snippet can start in the
+        // middle of a private key, or contain only part of a credential at a line boundary.
+        let text = match redact_complete_output(&original) {
+            Ok(text) => text,
+            Err(_) => {
+                unsafe_to_search += 1;
+                continue;
+            }
+        };
+        if text.bytes().filter(|byte| *byte == b'\n').count()
+            != original.bytes().filter(|byte| *byte == b'\n').count()
+        {
+            changed_line_numbers += 1;
+            continue;
+        }
         let relative = entry
             .path()
             .strip_prefix(root)
             .map_err(|_| "search found a path outside the project")?;
-        for (line_number, line) in text.lines().enumerate() {
+        for (line_number, (line, original_line)) in text.lines().zip(original.lines()).enumerate() {
             if start.elapsed() >= DEADLINE {
                 stopped = Some("the 20-second limit");
                 break 'files;
@@ -230,14 +248,16 @@ fn search_inner(
                 } else {
                     (line, "")
                 };
-                results.push(format!(
-                    "{}:{}:{}: {}{}",
-                    relative.display(),
-                    line_number + 1,
-                    offset + 1,
-                    shown,
-                    marker
-                ));
+                let location = if line == original_line {
+                    format!("{}:{}:{}", relative.display(), line_number + 1, offset + 1)
+                } else {
+                    format!(
+                        "{}:{}: [column unavailable after redaction]",
+                        relative.display(),
+                        line_number + 1
+                    )
+                };
+                results.push(format!("{location}: {shown}{marker}"));
             }
         }
     }
@@ -252,6 +272,16 @@ fn search_inner(
     if skipped > 0 {
         results.push(format!(
             "[{skipped} unreadable, binary, or non-UTF-8 file(s) skipped]"
+        ));
+    }
+    if unsafe_to_search > 0 {
+        results.push(format!(
+            "[{unsafe_to_search} file(s) skipped because redaction could not safely finish; results may be incomplete]"
+        ));
+    }
+    if changed_line_numbers > 0 {
+        results.push(format!(
+            "[{changed_line_numbers} file(s) skipped because redaction changed line numbers; results may be incomplete]"
         ));
     }
     if long_lines > 0 {

@@ -25,7 +25,7 @@ const MAX_JOURNAL: u64 = 1024 * 1024;
 const MAX_TOTAL_READ: usize = 128 * 1024 * 1024;
 const MAX_CHANGES: usize = 200;
 const MAX_DIFF: usize = 128 * 1024;
-const MAX_FILE_BYTES: u64 = 256 * 1024;
+const MAX_FILE_BYTES: u64 = snapshot::MAX_FILE_BYTES;
 
 #[derive(Debug, thiserror::Error)]
 pub enum HandoffError {
@@ -276,12 +276,12 @@ pub fn plan(
         }
         let old = before
             .get(&name)
-            .map(|path| snapshot::read_small(path))
+            .map(|path| snapshot::read_snapshot_file(path))
             .transpose()
             .map_err(invalid)?;
         let new = after
             .get(&name)
-            .map(|path| snapshot::read_small(path))
+            .map(|path| snapshot::read_snapshot_file(path))
             .transpose()
             .map_err(invalid)?;
         total = total
@@ -294,6 +294,11 @@ pub fn plan(
         if old == new {
             continue;
         }
+        snapshot::check_large_diff_lines(
+            old.as_deref().unwrap_or_default(),
+            new.as_deref().unwrap_or_default(),
+        )
+        .map_err(invalid)?;
         if changes.len() == MAX_CHANGES {
             return Err(invalid("more than 200 files changed"));
         }

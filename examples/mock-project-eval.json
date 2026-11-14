@@ -1,0 +1,42 @@
+{
+  "format": "recode-mock@v1",
+  "steps": [
+    {"tool_calls": [
+      {"name": "edit_file", "input": {"path": "src/config.py", "old_text": "MAX_RETRIES", "new_text": "RETRY_LIMIT"}},
+      {"name": "edit_file", "input": {"path": "docs/config.md", "old_text": "MAX_RETRIES", "new_text": "RETRY_LIMIT"}},
+      {"name": "edit_file", "input": {"path": "examples/config.txt", "old_text": "MAX_RETRIES", "new_text": "RETRY_LIMIT"}}
+    ]},
+    {"text": "Renamed the variable."},
+    {"text": "Investigated the fixture."},
+    {"text": "Investigated the fixture."},
+    {"tool_calls": [
+      {"name": "edit_file", "input": {"path": "src/config.py", "old_text": "MAX_RETRIES", "new_text": "RETRY_LIMIT"}},
+      {"name": "edit_file", "input": {"path": "docs/config.md", "old_text": "MAX_RETRIES", "new_text": "RETRY_LIMIT"}},
+      {"name": "edit_file", "input": {"path": "examples/config.txt", "old_text": "MAX_RETRIES", "new_text": "RETRY_LIMIT"}}
+    ]},
+    {"text": "Renamed the variable."},
+    {"text": "Reviewed the result."},
+
+    {"tool_calls": [
+      {"name": "edit_file", "input": {"path": "config/server.json", "old_text": "\"port\":8080", "new_text": "\"port\":8443"}},
+      {"name": "edit_file", "input": {"path": "docs/quickstart.md", "old_text": "8080", "new_text": "8443"}}
+    ]},
+    {"text": "Updated the port."},
+    {"text": "Investigated the fixture."},
+    {"text": "Investigated the fixture."},
+    {"tool_calls": [
+      {"name": "edit_file", "input": {"path": "config/server.json", "old_text": "\"port\":8080", "new_text": "\"port\":8443"}},
+      {"name": "edit_file", "input": {"path": "docs/quickstart.md", "old_text": "8080", "new_text": "8443"}}
+    ]},
+    {"text": "Updated the port."},
+    {"text": "Reviewed the result."},
+
+    {"tool_calls": [{"name": "write_file", "input": {"path": "summary.json", "content": "{\"count\":4,\"sum\":20}\n"}}]},
+    {"text": "Wrote the summary."},
+    {"text": "Investigated the fixture."},
+    {"text": "Investigated the fixture."},
+    {"tool_calls": [{"name": "write_file", "input": {"path": "summary.json", "content": "{\"count\":4,\"sum\":20}\n"}}]},
+    {"text": "Wrote the summary."},
+    {"text": "Reviewed the result."}
+  ]
+}

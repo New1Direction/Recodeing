@@ -1,4 +1,4 @@
-use recode_ffi::{Regex, locate_exact};
+use recode_ffi::{Glob, LocateRung, Regex, locate, locate_exact};
 
 #[test]
 fn exact_locator_reports_non_overlapping_byte_ranges_and_lines() {
@@ -16,6 +16,27 @@ fn exact_locator_reports_non_overlapping_byte_ranges_and_lines() {
 }
 
 #[test]
+fn locator_reports_whitespace_adjustments_and_nearest_lines() {
+    let result = locate(
+        b"fn main() {\r\n    old();\r\n    next();\r\n}\r\n",
+        b"old();\nnext();\n",
+        LocateRung::Indentation,
+    )
+    .unwrap();
+    assert_eq!(result.rung, LocateRung::Indentation);
+    assert_eq!(result.indent_delta.as_deref(), Some("    "));
+    assert_eq!(result.matches.len(), 1);
+    assert_eq!(
+        (result.matches[0].line_start, result.matches[0].line_end),
+        (2, 3)
+    );
+
+    let unmatched = locate(b"alpha\nbeta\n", b"betta\n", LocateRung::Indentation).unwrap();
+    assert!(unmatched.matches.is_empty());
+    assert_eq!(unmatched.nearest.unwrap().line_start, 2);
+}
+
+#[test]
 fn compiled_search_patterns_report_match_offsets_and_invalid_patterns() {
     let regex = Regex::new("foo[0-9]+", false, true, false).unwrap();
     assert_eq!(
@@ -24,6 +45,15 @@ fn compiled_search_patterns_report_match_offsets_and_invalid_patterns() {
     );
     assert_eq!(regex.find(b"no match", 0).unwrap(), None);
     assert!(Regex::new("(?=lookahead)", false, false, false).is_err());
+}
+
+#[test]
+fn compiled_globs_match_paths_and_reject_bad_patterns() {
+    let glob = Glob::new("**/*.{rs,c}").unwrap();
+    assert!(glob.matches("src/main.rs").unwrap());
+    assert!(glob.matches("main.c").unwrap());
+    assert!(!glob.matches("src/main.cpp").unwrap());
+    assert!(Glob::new("[").is_err());
 }
 #[test]
 fn unified_diff_reports_changes_and_empty_for_identical_files() {
@@ -46,5 +76,9 @@ fn engine_errors_expose_stable_codes() {
     assert_eq!(
         recode_ffi::EngineError::Pattern("bad".into()).code(),
         "invalid_pattern"
+    );
+    assert_eq!(
+        recode_ffi::EngineError::GlobPattern("bad".into()).code(),
+        "invalid_glob"
     );
 }

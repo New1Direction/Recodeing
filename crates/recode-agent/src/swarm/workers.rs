@@ -4,6 +4,7 @@
 //! network transport, remote authentication, arbitrary command execution or model-written code
 //! runtime. A batch is not a transaction. Timeouts after dispatch have unknown outcomes and are
 //! never retried; blocking filesystem operations may continue after their async waiter times out.
+//! Call IDs are single-use within one dispatcher only; this is not a durable or cross-process journal.
 
 use super::{restricted_path, snapshot};
 use async_trait::async_trait;
@@ -17,22 +18,25 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 
 pub const BATCH_FORMAT: &str = "recode-worker-batch@v1";
 pub const REPORT_FORMAT: &str = "recode-worker-report@v1";
+pub const BATCH_FORMAT_V2: &str = "recode-worker-batch@v2";
+pub const REPORT_FORMAT_V2: &str = "recode-worker-report@v2";
 const MAX_CALLS: usize = 16;
+const MAX_RETAINED_CALL_IDS: usize = 4096;
 const MAX_BATCH_BYTES: usize = 64 * 1024;
 const MAX_OUTPUT_BYTES: usize = 8 * 1024;
 const MAX_RAW_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_WORKERS: usize = 8;
 const MAX_PARALLEL: usize = 4;
-const MAX_SNAPSHOT_ENTRIES: usize = 4_000;
-const MAX_SNAPSHOT_FILES: usize = 2_000;
-const MAX_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
-const SNAPSHOT_DEADLINE: Duration = Duration::from_secs(20);
+const MAX_SNAPSHOT_ENTRIES: usize = snapshot::MAX_WORKER_ENTRIES;
+const MAX_SNAPSHOT_FILES: usize = snapshot::MAX_WORKER_FILES;
+const MAX_SNAPSHOT_BYTES: usize = snapshot::MAX_WORKER_TOTAL_BYTES as usize;
+const SNAPSHOT_DEADLINE: Duration = snapshot::WORKER_DEADLINE;
 const DEFAULT_TIMEOUT_MS: u64 = 20_000;
 const MAX_TIMEOUT_MS: u64 = 30_000;
 
@@ -68,6 +72,7 @@ pub enum Capability {
     ListFiles,
     ReadFile,
     SearchCode,
+    FindFiles,
 }
 
 /// Immutable identity and destination-side limits for one attached worker.
@@ -102,6 +107,12 @@ pub enum Operation {
     },
     ReadFile {
         path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line_byte_offset: Option<u32>,
     },
     SearchCode {
         #[serde(default = "current_dir")]
@@ -112,6 +123,13 @@ pub enum Operation {
         #[serde(default = "default_matches")]
         max_results: u32,
     },
+    FindFiles {
+        #[serde(default = "current_dir")]
+        path: String,
+        glob: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+    },
 }
 
 impl Operation {
@@ -120,14 +138,16 @@ impl Operation {
             Self::ListFiles { .. } => Capability::ListFiles,
             Self::ReadFile { .. } => Capability::ReadFile,
             Self::SearchCode { .. } => Capability::SearchCode,
+            Self::FindFiles { .. } => Capability::FindFiles,
         }
     }
 
     fn path(&self) -> &str {
         match self {
-            Self::ListFiles { path } | Self::ReadFile { path } | Self::SearchCode { path, .. } => {
-                path
-            }
+            Self::ListFiles { path }
+            | Self::ReadFile { path, .. }
+            | Self::SearchCode { path, .. }
+            | Self::FindFiles { path, .. } => path,
         }
     }
 
@@ -156,13 +176,53 @@ impl Operation {
         {
             return false;
         }
+        if let Self::ReadFile {
+            offset,
+            limit,
+            line_byte_offset,
+            ..
+        } = self
+            && (offset.is_some_and(|value| !(1..=262_145).contains(&value))
+                || limit.is_some_and(|value| !(1..=2_000).contains(&value))
+                || line_byte_offset.is_some_and(|value| value > 8 * 1024 * 1024)
+                || (line_byte_offset.is_some() && (offset.is_none() || *limit != Some(1))))
+        {
+            return false;
+        }
+        if let Self::FindFiles { glob, limit, .. } = self
+            && (glob.is_empty()
+                || glob.len() > 1024
+                || glob.chars().any(char::is_control)
+                || glob.starts_with('/')
+                || glob.split('/').any(|part| part == "..")
+                || limit.is_some_and(|value| !(1..=1000).contains(&value)))
+        {
+            return false;
+        }
         true
     }
 
     fn tool_call(&self, id: &str) -> ToolCall {
         let (name, input) = match self {
             Self::ListFiles { path } => ("list_files", json!({"path":path})),
-            Self::ReadFile { path } => ("read_file", json!({"path":path})),
+            Self::ReadFile {
+                path,
+                offset,
+                limit,
+                line_byte_offset,
+            } => {
+                let mut input = json!({"path":path});
+                if let Some(offset) = offset {
+                    input["offset"] = json!(offset);
+                }
+                if let Some(limit) = limit {
+                    input["limit"] = json!(limit);
+                }
+                if let Some(position) = line_byte_offset {
+                    input["line_byte_offset"] = json!(position);
+                }
+                ("read_file", input)
+            }
             Self::SearchCode {
                 path,
                 pattern,
@@ -172,6 +232,13 @@ impl Operation {
                 "search_code",
                 json!({"path":path,"pattern":pattern,"literal":literal,"max_results":max_results}),
             ),
+            Self::FindFiles { path, glob, limit } => {
+                let mut input = json!({"path":path,"glob":glob});
+                if let Some(limit) = limit {
+                    input["limit"] = json!(limit);
+                }
+                ("find_files", input)
+            }
         };
         ToolCall {
             id: id.into(),
@@ -273,6 +340,7 @@ struct Registered {
 pub struct Dispatcher {
     workers: BTreeMap<String, Registered>,
     permits: Arc<Semaphore>,
+    used_call_ids: Mutex<HashSet<String>>,
 }
 
 fn name_ok(name: &str) -> bool {
@@ -314,7 +382,7 @@ impl Dispatcher {
                 || !hex_ok(&info.snapshot_id, 64)
                 || !(1..=MAX_PARALLEL).contains(&info.max_parallel)
                 || info.capabilities.is_empty()
-                || info.capabilities.len() > 3
+                || info.capabilities.len() > 4
                 || info
                     .capabilities
                     .iter()
@@ -350,6 +418,7 @@ impl Dispatcher {
         Ok(Self {
             workers: registry,
             permits: Arc::new(Semaphore::new(max_parallel)),
+            used_call_ids: Mutex::new(HashSet::new()),
         })
     }
 
@@ -360,9 +429,28 @@ impl Dispatcher {
             .collect()
     }
 
-    /// Validate the whole batch before dispatch, then return all outcomes in the original order.
+    /// Validate and reserve the whole batch before dispatch, then return outcomes in input order.
+    /// IDs are single-use for this dispatcher's lifetime, including calls not dispatched. The
+    /// registry holds at most 4,096 IDs and does not survive a restart or coordinate other dispatchers.
     pub async fn dispatch(&self, calls: Vec<Call>) -> Result<Vec<CallResult>, WorkerError> {
         validate_calls(&calls)?;
+        {
+            let mut used = self
+                .used_call_ids
+                .lock()
+                .map_err(|_| WorkerError::Invalid("call ID registry is unavailable"))?;
+            if calls.iter().any(|call| used.contains(&call.id)) {
+                return Err(WorkerError::Invalid(
+                    "a call ID was already used by this dispatcher",
+                ));
+            }
+            if used.len() + calls.len() > MAX_RETAINED_CALL_IDS {
+                return Err(WorkerError::Invalid(
+                    "the dispatcher call ID limit was reached",
+                ));
+            }
+            used.extend(calls.iter().map(|call| call.id.clone()));
+        }
         let mut tasks = tokio::task::JoinSet::new();
         let mut task_indices = HashMap::new();
         let mut order = Vec::with_capacity(calls.len());
@@ -685,7 +773,7 @@ fn fingerprint(root: &Path, guard: &GuardedSet) -> Result<String, WorkerError> {
             if file_count > MAX_SNAPSHOT_FILES {
                 return Err(WorkerError::Snapshot("snapshot file limit exceeded".into()));
             }
-            let bytes = snapshot::read_small(entry.path()).map_err(WorkerError::Snapshot)?;
+            let bytes = snapshot::read_worker_file(entry.path()).map_err(WorkerError::Snapshot)?;
             bytes_total = bytes_total
                 .checked_add(bytes.len())
                 .ok_or_else(|| WorkerError::Snapshot("snapshot size overflow".into()))?;
@@ -760,7 +848,9 @@ impl LocalWorker {
             home: vec![home.to_path_buf()],
             roots: vec![root.clone()],
             config: dirs.map(|d| vec![d.config.clone()]).unwrap_or_default(),
-            data: dirs.map(|d| vec![d.data.clone()]).unwrap_or_default(),
+            data: dirs
+                .map(|d| vec![d.data.clone(), d.config.clone(), d.cache.clone()])
+                .unwrap_or_default(),
         };
         let guard = Arc::new(
             GuardedSet::new(&settings, &guard_dirs, true)
@@ -783,6 +873,7 @@ impl LocalWorker {
                 Capability::ListFiles,
                 Capability::ReadFile,
                 Capability::SearchCode,
+                Capability::FindFiles,
             ],
             max_parallel: 2,
             kind: "local_snapshot".into(),
@@ -808,6 +899,9 @@ impl Worker for LocalWorker {
             || target.snapshot_id.as_deref() != Some(self.info.snapshot_id.as_str())
         {
             return WorkerReply::NotDispatched("worker_identity_mismatch");
+        }
+        if !self.info.capabilities.contains(&operation.capability()) {
+            return WorkerReply::NotDispatched("capability_denied");
         }
         if !id_ok(id)
             || !operation.valid()
@@ -932,6 +1026,57 @@ impl BatchFile {
         }
         serde_json::from_slice(&bytes).map_err(|_| WorkerError::Invalid("batch JSON is invalid"))
     }
+
+    pub(crate) fn validate(&self, parallelism: usize) -> Result<bool, WorkerError> {
+        let version_two = match self.format.as_str() {
+            BATCH_FORMAT => false,
+            BATCH_FORMAT_V2 => true,
+            _ => return Err(WorkerError::Invalid("unsupported batch format")),
+        };
+        if !version_two
+            && self
+                .calls
+                .iter()
+                .any(|entry| matches!(&entry.operation, Operation::FindFiles { .. }))
+        {
+            return Err(WorkerError::Invalid("find_files requires worker batch v2"));
+        }
+        if !version_two
+            && self.calls.iter().any(|entry| {
+                matches!(
+                    &entry.operation,
+                    Operation::ReadFile {
+                        line_byte_offset: Some(_),
+                        ..
+                    }
+                )
+            })
+        {
+            return Err(WorkerError::Invalid(
+                "line_byte_offset requires worker batch v2",
+            ));
+        }
+        // Identities are populated after attachment; validate every other field before I/O.
+        let tentative: Vec<_> = self
+            .calls
+            .iter()
+            .map(|entry| Call {
+                id: entry.id.clone(),
+                target: Target {
+                    name: entry.worker.clone(),
+                    instance_id: None,
+                    snapshot_id: None,
+                },
+                operation: entry.operation.clone(),
+                timeout_ms: entry.timeout_ms,
+            })
+            .collect();
+        validate_calls(&tentative)?;
+        if !(1..=MAX_PARALLEL).contains(&parallelism) {
+            return Err(WorkerError::Invalid("parallelism must be between 1 and 4"));
+        }
+        Ok(version_two)
+    }
 }
 
 #[derive(Deserialize)]
@@ -960,28 +1105,7 @@ pub async fn run_local(
     file: BatchFile,
     parallelism: usize,
 ) -> Result<LocalReport, WorkerError> {
-    if file.format != BATCH_FORMAT {
-        return Err(WorkerError::Invalid("unsupported batch format"));
-    }
-    // Validate before touching project data. Identities are populated after attachment.
-    let tentative: Vec<_> = file
-        .calls
-        .iter()
-        .map(|entry| Call {
-            id: entry.id.clone(),
-            target: Target {
-                name: entry.worker.clone(),
-                instance_id: None,
-                snapshot_id: None,
-            },
-            operation: entry.operation.clone(),
-            timeout_ms: entry.timeout_ms,
-        })
-        .collect();
-    validate_calls(&tentative)?;
-    if !(1..=MAX_PARALLEL).contains(&parallelism) {
-        return Err(WorkerError::Invalid("parallelism must be between 1 and 4"));
-    }
+    let version_two = file.validate(parallelism)?;
     let temp = tempfile::Builder::new()
         .prefix("recode-worker-")
         .tempdir()?;
@@ -990,7 +1114,7 @@ pub async fn run_local(
     let home = home.to_path_buf();
     let dirs = dirs.cloned();
     let (snapshot, first, second) = tokio::task::spawn_blocking(move || {
-        let snapshot = snapshot::create(&project, &home, &parent, dirs.as_ref())
+        let snapshot = snapshot::create_workers(&project, &home, &parent, dirs.as_ref())
             .map_err(WorkerError::Snapshot)?;
         let first = LocalWorker::attach("local-a", &snapshot.base, &home, dirs.as_ref())?;
         let second = LocalWorker::attach("local-b", &snapshot.work, &home, dirs.as_ref())?;
@@ -1025,9 +1149,27 @@ pub async fn run_local(
         })
         .collect();
     let results = dispatcher.dispatch(calls).await?;
+    // Version 1 readers know only the original three capability names. Keep their report
+    // compatible even though the local worker internally advertises the v2 capability too.
+    let workers = if version_two {
+        inventory
+    } else {
+        inventory
+            .into_iter()
+            .map(|mut info| {
+                info.capabilities
+                    .retain(|cap| *cap != Capability::FindFiles);
+                info
+            })
+            .collect()
+    };
     let report = LocalReport {
-        format: REPORT_FORMAT,
-        workers: inventory,
+        format: if version_two {
+            REPORT_FORMAT_V2
+        } else {
+            REPORT_FORMAT
+        },
+        workers,
         snapshot: snapshot.stats,
         results,
     };
@@ -1058,6 +1200,9 @@ mod tests {
             target: Target::from(info),
             operation: Operation::ReadFile {
                 path: "file".into(),
+                offset: None,
+                limit: None,
+                line_byte_offset: None,
             },
             timeout_ms,
         }
@@ -1148,6 +1293,9 @@ mod tests {
                 target: missing,
                 operation: Operation::ReadFile {
                     path: "file".into(),
+                    offset: None,
+                    limit: None,
+                    line_byte_offset: None,
                 },
                 timeout_ms: 1000,
             },
@@ -1303,6 +1451,12 @@ mod tests {
             matches!(&second[0].outcome, Outcome::NotDispatched {code} if code == "queue_deadline")
         );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            dispatcher
+                .dispatch(vec![request("first", &info, 1000)])
+                .await,
+            Err(WorkerError::Invalid(_))
+        ));
         release.notify_one();
         let third = dispatcher
             .dispatch(vec![request("third", &info, 1000)])
@@ -1331,6 +1485,12 @@ mod tests {
         });
         started.notified().await;
         first.abort();
+        assert!(matches!(
+            dispatcher
+                .dispatch(vec![request("first", &info, 1000)])
+                .await,
+            Err(WorkerError::Invalid(_))
+        ));
         let second = dispatcher
             .dispatch(vec![request("second", &info, 60)])
             .await
@@ -1394,9 +1554,77 @@ mod tests {
         let mut traversal = request("bad", &info, 1000);
         traversal.operation = Operation::ReadFile {
             path: "../private".into(),
+            offset: None,
+            limit: None,
+            line_byte_offset: None,
         };
         assert!(matches!(
             dispatcher.dispatch(vec![traversal]).await,
+            Err(WorkerError::Invalid(_))
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let valid = dispatcher
+            .dispatch(vec![request("same", &info, 1000)])
+            .await
+            .unwrap();
+        assert!(valid[0].outcome.is_success());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn used_call_ids_cannot_be_issued_again_after_an_unknown_outcome() {
+        let info = fake_info("local-a", 'a', 'a', 1);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let dispatcher = Dispatcher::new(
+            vec![Arc::new(fake(info.clone(), calls.clone(), "unknown"))],
+            1,
+        )
+        .unwrap();
+        let first = dispatcher
+            .dispatch(vec![request("first", &info, 1000)])
+            .await
+            .unwrap();
+        assert!(matches!(first[0].outcome, Outcome::OutcomeUnknown { .. }));
+        let mixed = vec![request("new", &info, 1000), request("first", &info, 1000)];
+        assert!(matches!(
+            dispatcher.dispatch(mixed).await,
+            Err(WorkerError::Invalid(_))
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let fresh = dispatcher
+            .dispatch(vec![request("new", &info, 1000)])
+            .await
+            .unwrap();
+        assert!(matches!(fresh[0].outcome, Outcome::OutcomeUnknown { .. }));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn concurrent_batches_cannot_both_reserve_the_same_call_id() {
+        let info = fake_info("local-a", 'a', 'a', 2);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let dispatcher =
+            Dispatcher::new(vec![Arc::new(fake(info.clone(), calls.clone(), "ok"))], 2).unwrap();
+        let (first, second) = tokio::join!(
+            dispatcher.dispatch(vec![request("same", &info, 1000)]),
+            dispatcher.dispatch(vec![request("same", &info, 1000)])
+        );
+        assert_ne!(first.is_ok(), second.is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn full_call_id_registry_fails_before_dispatch() {
+        let info = fake_info("local-a", 'a', 'a', 1);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let dispatcher =
+            Dispatcher::new(vec![Arc::new(fake(info.clone(), calls.clone(), "ok"))], 1).unwrap();
+        {
+            let mut used = dispatcher.used_call_ids.lock().unwrap();
+            used.extend((0..MAX_RETAINED_CALL_IDS).map(|number| format!("id-{number}")));
+        }
+        assert!(matches!(
+            dispatcher.dispatch(vec![request("new", &info, 1000)]).await,
             Err(WorkerError::Invalid(_))
         ));
         assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -1482,6 +1710,127 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn find_files_requires_worker_capability_before_dispatch() {
+        let info = fake_info("local-a", 'a', 'a', 1);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let dispatcher =
+            Dispatcher::new(vec![Arc::new(fake(info.clone(), calls.clone(), "ok"))], 1).unwrap();
+        let mut find = request("find", &info, 1000);
+        find.operation = serde_json::from_value(json!({
+            "type":"find_files", "glob":"*.rs"
+        }))
+        .unwrap();
+        let results = dispatcher.dispatch(vec![find]).await.unwrap();
+        assert!(
+            matches!(&results[0].outcome, Outcome::NotDispatched {code} if code == "capability_denied")
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn local_worker_itself_refuses_unadvertised_capabilities() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("snapshot");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
+        let mut worker = LocalWorker::attach("local-a", &root, temp.path(), None).unwrap();
+        worker.info.capabilities = vec![Capability::ReadFile];
+        let target = Target::from(&worker.info());
+        let operation: Operation = serde_json::from_value(json!({
+            "type":"find_files", "glob":"*.rs"
+        }))
+        .unwrap();
+        assert!(matches!(
+            worker.call("find", &target, operation).await,
+            WorkerReply::NotDispatched("capability_denied")
+        ));
+    }
+
+    #[test]
+    fn find_files_rejects_unsafe_or_out_of_range_arguments() {
+        for input in [
+            json!({"type":"find_files", "glob":""}),
+            json!({"type":"find_files", "glob":"../*.rs"}),
+            json!({"type":"find_files", "glob":"/*.rs"}),
+            json!({"type":"find_files", "glob":"bad\nname"}),
+            json!({"type":"find_files", "glob":"x".repeat(1025)}),
+            json!({"type":"find_files", "glob":"*.rs", "path":"../outside"}),
+            json!({"type":"find_files", "glob":"*.rs", "limit":0}),
+            json!({"type":"find_files", "glob":"*.rs", "limit":1001}),
+        ] {
+            let operation: Operation = serde_json::from_value(input).unwrap();
+            assert!(!operation.valid());
+        }
+        assert!(serde_json::from_value::<Operation>(json!({"type":"find_files"})).is_err());
+        assert!(
+            serde_json::from_value::<Operation>(
+                json!({"type":"find_files", "glob":"*.rs", "extra":true})
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn long_line_continuation_requires_one_explicit_line() {
+        for input in [
+            json!({"type":"read_file", "path":"x", "line_byte_offset":100}),
+            json!({"type":"read_file", "path":"x", "offset":1, "line_byte_offset":100}),
+            json!({"type":"read_file", "path":"x", "offset":1, "limit":2, "line_byte_offset":100}),
+            json!({"type":"read_file", "path":"x", "offset":1, "limit":1, "line_byte_offset":8_388_609}),
+        ] {
+            let operation: Operation = serde_json::from_value(input).unwrap();
+            assert!(!operation.valid());
+        }
+    }
+
+    #[tokio::test]
+    async fn version_one_refuses_new_operations_before_snapshot_creation() {
+        let temp = tempfile::tempdir().unwrap();
+        let batch: BatchFile = serde_json::from_value(json!({
+            "format": BATCH_FORMAT,
+            "calls": [{"id":"find", "worker":"local-a", "operation":{
+                "type":"find_files", "glob":"*.rs"
+            }}]
+        }))
+        .unwrap();
+        let result = run_local(
+            &temp.path().join("missing-project"),
+            temp.path(),
+            None,
+            batch,
+            1,
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(WorkerError::Invalid("find_files requires worker batch v2"))
+        ));
+
+        let read: BatchFile = serde_json::from_value(json!({
+            "format": BATCH_FORMAT,
+            "calls": [{"id":"read", "worker":"local-a", "operation":{
+                "type":"read_file", "path":"long.txt", "offset":1, "limit":1,
+                "line_byte_offset":2000
+            }}]
+        }))
+        .unwrap();
+        let result = run_local(
+            &temp.path().join("missing-project"),
+            temp.path(),
+            None,
+            read,
+            1,
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(WorkerError::Invalid(
+                "line_byte_offset requires worker batch v2"
+            ))
+        ));
+    }
+
+    #[tokio::test]
     async fn a_worker_whose_identity_changes_is_not_dispatched() {
         struct Changing {
             info: std::sync::Mutex<WorkerInfo>,
@@ -1526,11 +1875,13 @@ mod tests {
         std::fs::create_dir(&project).unwrap();
         std::fs::write(project.join("notes.txt"), "hello snapshot\n").unwrap();
         std::fs::write(project.join(".env"), "API_TOKEN=abcdefghijklmnopqrstuvwx\n").unwrap();
+        std::fs::write(project.join("large.txt"), "x".repeat(300_000)).unwrap();
         let file: BatchFile = serde_json::from_value(json!({"format":BATCH_FORMAT,"calls":[
             {"id":"read","worker":"local-a","operation":{"type":"read_file","path":"notes.txt"}},
             {"id":"find","worker":"local-b","operation":{"type":"search_code","pattern":"hello","literal":true}},
             {"id":"secret","worker":"local-a","operation":{"type":"read_file","path":".env"}},
-            {"id":"absent","worker":"not-attached","operation":{"type":"list_files"}}
+            {"id":"absent","worker":"not-attached","operation":{"type":"list_files"}},
+            {"id":"large","worker":"local-b","operation":{"type":"read_file","path":"large.txt"}}
         ]})).unwrap();
         let report = run_local(&project, temp.path(), None, file, 2)
             .await
@@ -1539,6 +1890,7 @@ mod tests {
         assert_eq!(report.workers[0].snapshot_id, report.workers[1].snapshot_id);
         assert_ne!(report.workers[0].instance_id, report.workers[1].instance_id);
         assert!(report.snapshot.protected_or_secret >= 1);
+        assert!(report.snapshot.unsupported >= 1);
         assert!(
             matches!(&report.results[0].outcome, Outcome::Completed {output,..} if output.contains("hello snapshot"))
         );
@@ -1552,6 +1904,7 @@ mod tests {
         assert!(
             matches!(&report.results[3].outcome, Outcome::NotDispatched {code} if code == "worker_not_attached")
         );
+        assert!(!report.results[4].outcome.is_success());
         assert_eq!(
             std::fs::read_to_string(project.join("notes.txt")).unwrap(),
             "hello snapshot\n"

@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="An offline, interactive introduction to the Recodeing swarm workflow.">
+  <title>Recodeing — Interactive Field Guide</title>
+  <style>
+    :root { color-scheme: light; --ink:#111317; --paper:#f1eee5; --cream:#f8f6ef; --muted:#626861; --line:#c7cbc0; --acid:#c9f13c; --blue:#2045e8; --dark:#101114; }
+    * { box-sizing:border-box; }
+    html { scroll-behavior:smooth; }
+    body { margin:0; background:var(--paper); color:var(--ink); font-family:Arial, Helvetica, sans-serif; -webkit-font-smoothing:antialiased; }
+    a { color:inherit; text-underline-offset:.22em; }
+    button, input { font:inherit; }
+    button:focus-visible, input:focus-visible, a:focus-visible, summary:focus-visible { outline:3px solid #647fff; outline-offset:4px; }
+    .wrap { width:min(1440px, calc(100% - 96px)); margin-inline:auto; }
+    .top { background:var(--dark); color:var(--cream); }
+    .nav { min-height:84px; display:flex; align-items:center; justify-content:space-between; gap:24px; border-bottom:1px solid #424348; }
+    .brand { display:flex; align-items:center; gap:13px; font-weight:800; font-size:18px; letter-spacing:-.03em; text-decoration:none; }
+    .brand-mark { width:31px; height:31px; display:grid; place-items:center; border:1px solid var(--acid); border-radius:50%; color:var(--acid); }
+    .arrow { display:inline-block; width:9px; height:9px; border-top:2px solid currentColor; border-right:2px solid currentColor; transform:rotate(45deg); }
+    .navlinks { display:flex; align-items:center; gap:30px; font-size:13px; color:#c7c9c3; }
+    .navlinks a { text-decoration:none; }
+    .navlinks a:hover { color:var(--acid); }
+    .nav-tag { color:var(--acid); font:700 11px/1.3 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing:.12em; }
+    .hero { display:grid; grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr); align-items:center; gap:50px; padding:75px 0 83px; }
+    .kicker { margin:0 0 24px; font:700 12px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing:.15em; text-transform:uppercase; color:#b0b6ad; }
+    .kicker .accent { color:var(--acid); }
+    h1, h2, h3, p { margin-top:0; }
+    h1 { max-width:680px; margin-bottom:26px; font-size:clamp(56px,6.4vw,104px); line-height:.94; letter-spacing:-.075em; font-weight:800; }
+    h1 span { color:var(--acid); }
+    .hero-copy { max-width:510px; color:#c4c7c0; font-size:18px; line-height:1.65; }
+    .hero-action { display:inline-flex; align-items:center; gap:35px; margin-top:20px; padding:16px 19px; background:var(--acid); color:var(--dark); font-size:14px; font-weight:700; text-decoration:none; }
+    .hero-action:hover { background:#e2ff7b; }
+    .hero-visual { position:relative; margin:0; border:1px solid #44464b; overflow:hidden; }
+    .hero-visual img { display:block; width:100%; height:auto; }
+    .hero-visual figcaption { display:flex; justify-content:space-between; gap:16px; padding:14px 16px; color:#b6b9b1; font:11px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing:.08em; text-transform:uppercase; }
+    .hero-visual figcaption span:last-child { color:var(--acid); }
+    .hero-bottom { display:grid; grid-template-columns:repeat(3,1fr); border-top:1px solid #424348; }
+    .hero-bottom div { min-height:104px; padding:22px 24px 25px 0; }
+    .hero-bottom div + div { border-left:1px solid #424348; padding-left:26px; }
+    .hero-bottom strong { display:block; font-size:22px; letter-spacing:-.04em; }
+    .hero-bottom small { display:block; color:#9da39b; margin-top:7px; font:11px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing:.09em; text-transform:uppercase; }
+    main { overflow:hidden; }
+    .section { padding:104px 0; }
+    .section-head { display:grid; grid-template-columns:.42fr 1fr; gap:48px; margin-bottom:46px; }
+    .section-id { color:#5e665b; font:700 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing:.12em; text-transform:uppercase; }
+    .section-id::before { content:""; display:inline-block; width:32px; height:2px; margin:0 12px 4px 0; background:var(--blue); }
+    .section h2 { max-width:830px; margin-bottom:16px; font-size:clamp(42px,5.3vw,78px); line-height:.98; letter-spacing:-.065em; }
+    .section-intro { max-width:710px; color:#51574f; font-size:17px; line-height:1.65; }
+    .sim-note { display:inline-block; margin-top:2px; padding:7px 10px; border:1px solid #b7bdaf; color:#4e564d; font:11px/1.3 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing:.04em; }
+    .steps { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); border:1px solid var(--ink); }
+    .step { min-width:0; padding:19px 16px 17px; border:0; border-right:1px solid var(--ink); background:transparent; color:var(--ink); text-align:left; cursor:pointer; }
+    .step:last-child { border-right:0; }
+    .step:hover { background:#e4e8d9; }
+    .step[aria-selected="true"] { background:var(--ink); color:var(--cream); }
+    .step-num { display:block; margin-bottom:16px; font:11px/1.2 ui-monospace, SFMono-Regular, Consolas, monospace; color:#535c50; }
+    .step[aria-selected="true"] .step-num { color:var(--acid); }
+    .step-name { display:block; font-weight:700; font-size:15px; }
+    .experience { display:grid; grid-template-columns:1.15fr .85fr; border:1px solid var(--ink); border-top:0; }
+    .panel { min-height:330px; padding:42px; background:var(--cream); }
+    .panel-top { display:flex; justify-content:space-between; gap:20px; color:#687066; font:11px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing:.12em; text-transform:uppercase; }
+    .panel h3 { max-width:680px; margin:50px 0 18px; font-size:clamp(32px,3.6vw,55px); line-height:1.02; letter-spacing:-.055em; }
+    .panel p { max-width:660px; margin-bottom:0; color:#4b5249; font-size:17px; line-height:1.65; }
+    .options { display:flex; flex-direction:column; gap:0; padding:38px 40px; background:#e4e9d9; border-left:1px solid var(--ink); }
+    .option-title { margin:0 0 20px; font:700 11px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing:.12em; text-transform:uppercase; }
+    .option { display:grid; grid-template-columns:1fr auto; gap:20px; padding:19px 0; border-top:1px solid #b6c0ae; cursor:pointer; }
+    .option strong { display:block; font-size:16px; }
+    .option small { display:block; margin-top:6px; color:#5d685b; font-size:13px; line-height:1.45; }
+    .option input { appearance:none; position:relative; width:43px; height:25px; margin:1px 0 0; border:1px solid #5e675b; border-radius:99px; background:#cbd2c4; cursor:pointer; }
+    .option input::after { content:""; position:absolute; width:17px; height:17px; left:3px; top:3px; border-radius:50%; background:#535b51; }
+    .option input:checked { background:var(--blue); border-color:var(--blue); }
+    .option input:checked::after { left:21px; background:#fff; }
+    .option-output { margin-top:auto; padding:18px 0 0; color:#4b574b; font-size:13px; line-height:1.55; }
+    .option-output strong { color:var(--ink); }
+    .note { margin:18px 0 0; color:#60675e; font-size:13px; line-height:1.55; }
+    .dark-section { background:var(--dark); color:var(--cream); }
+    .dark-section .section-id { color:#a6aba2; }
+    .dark-section .section-id::before { background:var(--acid); }
+    .dark-section .section-intro { color:#b8bcb4; }
+    .diagram { margin:0; border:1px solid #45474b; }
+    .diagram img { display:block; width:100%; height:auto; }
+    .diagram figcaption { padding:17px 20px; border-top:1px solid #45474b; color:#aeb4aa; font-size:13px; line-height:1.5; }
+    .copy-key { display:none; }
+    .principles { display:grid; grid-template-columns:repeat(3,1fr); gap:1px; border:1px solid var(--ink); background:var(--ink); }
+    .principle { min-height:225px; padding:29px; background:var(--paper); }
+    .principle .n { display:block; margin-bottom:46px; color:#697065; font:11px/1.2 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing:.1em; }
+    .principle h3 { margin-bottom:10px; font-size:23px; letter-spacing:-.04em; }
+    .principle p { color:#555d52; font-size:14px; line-height:1.6; }
+    .docs-link { display:inline-flex; gap:40px; margin-top:30px; padding-bottom:8px; border-bottom:2px solid var(--blue); color:var(--ink); font-weight:700; font-size:14px; text-decoration:none; }
+    .docs-link:hover { color:var(--blue); }
+    .closing { padding:70px 0; background:var(--acid); }
+    .closing-inner { display:flex; justify-content:space-between; align-items:end; gap:30px; }
+    .closing h2 { max-width:800px; margin:0; font-size:clamp(42px,5vw,70px); line-height:1; letter-spacing:-.06em; }
+    .closing p { max-width:360px; margin:0; color:#35402c; font-size:15px; line-height:1.6; }
+    footer { padding:30px 0; background:var(--dark); color:#afb5ac; font:11px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing:.05em; }
+    footer .wrap { display:flex; justify-content:space-between; flex-wrap:wrap; gap:12px 24px; }
+    footer a { color:#e4e9dc; }
+    @media (max-width:1050px) { .wrap{width:min(100% - 56px, 1440px)} .hero{gap:30px} .hero-copy{font-size:16px} .section-head{grid-template-columns:.3fr 1fr;gap:28px} .panel,.options{padding:30px} }
+    @media (max-width:760px) { .wrap{width:calc(100% - 36px)} .nav{min-height:70px} .navlinks{gap:16px} .navlinks a:first-child{display:none} .nav-tag{display:none} .hero{grid-template-columns:1fr;padding:55px 0 45px;gap:38px} h1{font-size:clamp(54px,11vw,80px)} .hero-bottom div{min-height:95px;padding-right:10px} .hero-bottom div+div{padding-left:12px} .hero-bottom strong{font-size:18px} .hero-bottom small{font-size:9px} .section{padding:70px 0} .section-head{grid-template-columns:1fr;gap:12px;margin-bottom:28px} .section h2{font-size:clamp(40px,9vw,62px)} .steps{grid-template-columns:repeat(3,minmax(0,1fr))} .step{border-bottom:1px solid var(--ink)} .step:nth-child(3){border-right:0} .step:nth-child(n+4){border-bottom:0} .step-num{margin-bottom:10px} .experience{grid-template-columns:1fr} .panel{min-height:275px} .panel h3{margin-top:30px} .options{border-left:0;border-top:1px solid var(--ink)} .copy-key{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:#45474b;border:1px solid #45474b;border-top:0}.copy-key div{padding:18px;background:var(--dark)}.copy-key strong{display:block;font-size:15px;color:var(--cream)}.copy-key span{display:block;margin-top:6px;font-size:13px;line-height:1.5;color:#b8bcb4} .principles{grid-template-columns:1fr} .principle{min-height:0} .principle .n{margin-bottom:23px} .closing-inner{display:block} .closing p{margin-top:20px} }
+    @media (max-width:420px) { .navlinks a:nth-child(2) { display:none; } }
+    @media (prefers-reduced-motion:reduce) { html { scroll-behavior:auto; } }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <header class="wrap nav">
+      <a class="brand" href="#top"><span class="brand-mark" aria-hidden="true"><span class="arrow"></span></span> RECODEING</a>
+      <nav class="navlinks" aria-label="Field guide">
+        <a href="#workflow">The workflow</a><a href="#boundaries">Boundaries</a><a href="README.md">Documentation <span class="arrow" aria-hidden="true"></span></a>
+      </nav>
+      <span class="nav-tag">FIELD GUIDE / 0.1</span>
+    </header>
+    <section class="wrap hero" id="top" aria-labelledby="hero-heading">
+      <div>
+        <p class="kicker"><span class="accent">●</span> A LOCAL, INTERACTIVE FIELD GUIDE</p>
+        <h1 id="hero-heading">Make work<br><span>visible.</span></h1>
+        <p class="hero-copy">A small coding team in your terminal. Follow how Recodeing turns a task into a proposal you can inspect.</p>
+        <a class="hero-action" href="#workflow">Explore the workflow <span class="arrow" aria-hidden="true"></span></a>
+      </div>
+      <figure class="hero-visual">
+        <img src="assets/recodeing-hero.png" alt="Abstract parallel signals converge through layered geometric forms.">
+        <figcaption><span>One task / multiple perspectives</span><span>Visual metaphor, not a system diagram</span></figcaption>
+      </figure>
+    </section>
+    <div class="wrap hero-bottom" aria-label="Workflow at a glance">
+      <div><strong>02</strong><small>Read-only scouts</small></div>
+      <div><strong>01</strong><small>Builder's work copy</small></div>
+      <div><strong>You</strong><small>Review and decide</small></div>
+    </div>
+  </div>
+  <main>
+    <section class="section wrap" id="workflow" aria-labelledby="workflow-heading">
+      <div class="section-head">
+        <div class="section-id">01 / Walk the work</div>
+        <div>
+          <h2 id="workflow-heading">One task.<br>Several perspectives.</h2>
+          <p class="section-intro">Select a stage to see what happens. Switch the options to explore the two optional parts of the workflow.</p>
+          <p class="sim-note">SIMULATION ONLY — no agent, command, or model is started</p>
+        </div>
+      </div>
+      <div class="steps" role="tablist" aria-label="Swarm workflow stages">
+        <button class="step" type="button" role="tab" id="tab-0" aria-selected="true" aria-controls="stage-panel" data-step="0"><span class="step-num">01 /</span><span class="step-name">Task</span></button>
+        <button class="step" type="button" role="tab" id="tab-1" aria-selected="false" aria-controls="stage-panel" tabindex="-1" data-step="1"><span class="step-num">02 /</span><span class="step-name">Investigate</span></button>
+        <button class="step" type="button" role="tab" id="tab-2" aria-selected="false" aria-controls="stage-panel" tabindex="-1" data-step="2"><span class="step-num">03 /</span><span class="step-name">Build</span></button>
+        <button class="step" type="button" role="tab" id="tab-3" aria-selected="false" aria-controls="stage-panel" tabindex="-1" data-step="3"><span class="step-num">04 /</span><span class="step-name">Check</span></button>
+        <button class="step" type="button" role="tab" id="tab-4" aria-selected="false" aria-controls="stage-panel" tabindex="-1" data-step="4"><span class="step-num">05 /</span><span class="step-name">Review</span></button>
+        <button class="step" type="button" role="tab" id="tab-5" aria-selected="false" aria-controls="stage-panel" tabindex="-1" data-step="5"><span class="step-num">06 /</span><span class="step-name">Decide</span></button>
+      </div>
+      <div class="experience">
+        <article class="panel" role="tabpanel" id="stage-panel" aria-labelledby="tab-0" tabindex="0" aria-live="polite">
+          <div class="panel-top"><span id="stage-label">01 / YOUR REQUEST</span><span id="stage-count">01 — 06</span></div>
+          <h3 id="stage-title">Start with a clear task.</h3>
+          <p id="stage-description">Recodeing creates filtered project copies for the swarm. The task and relevant project information go to your chosen model provider.</p>
+        </article>
+        <aside class="options" aria-label="Optional workflow settings">
+          <p class="option-title">Adjust the simulation</p>
+          <label class="option"><span><strong>Request a check</strong><small>Choose whether a test command is included.</small></span><input id="check-option" type="checkbox"></label>
+          <label class="option"><span><strong>Enable local workers</strong><small>Allow roles to request batches of reads.</small></span><input id="worker-option" type="checkbox"></label>
+          <p class="option-output" id="option-summary" aria-live="polite"><strong>Current path:</strong> No check is requested. Local worker batches are off.</p>
+        </aside>
+      </div>
+      <noscript><p class="note">JavaScript is needed for the interactive stages. The <a href="OVERVIEW.md">plain-English overview</a> contains the complete workflow in text.</p></noscript>
+      <p class="note">The optional check is not automatic. Local workers run on the same machine; they are filtered, read-only snapshots, not remote machines.</p>
+    </section>
+    <section class="section dark-section" id="copies" aria-labelledby="copies-heading">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-id">02 / Where work happens</div>
+          <div><h2 id="copies-heading">A proposal, in its own space.</h2><p class="section-intro">The swarm starts from filtered copies. The work copy holds the proposal; a requested check uses another copy.</p></div>
+        </div>
+        <figure class="diagram">
+          <img src="assets/copy-boundaries.svg" alt="The original project makes a frozen investigation copy and a work copy. A requested check uses a further copy. Applying the proposal is a separate decision.">
+          <figcaption>Copies help make a proposal reviewable. They are not an operating-system sandbox, and filtered files may be missing. <a href="assets/copy-boundaries.svg">Open the diagram at full size</a>.</figcaption>
+        </figure>
+        <div class="copy-key" aria-label="Copy diagram key">
+          <div><strong>Your project</strong><span>The source stays in place.</span></div>
+          <div><strong>Frozen base</strong><span>Read by two investigators.</span></div>
+          <div><strong>Work copy</strong><span>Edited by the builder and reviewed.</span></div>
+          <div><strong>Check copy</strong><span>Used only when you request a check.</span></div>
+        </div>
+      </div>
+    </section>
+    <section class="section wrap" id="boundaries" aria-labelledby="boundaries-heading">
+      <div class="section-head">
+        <div class="section-id">03 / Before you run</div>
+        <div><h2 id="boundaries-heading">Know the boundaries.</h2><p class="section-intro">The workflow is designed to be inspectable. Good judgment still belongs to you.</p></div>
+      </div>
+      <div class="principles">
+        <article class="principle"><span class="n">01 / PERMISSIONS</span><h3>Choose your gate.</h3><p>Normal mode defaults to allowing edits and commands without asking. Interactive <code>--gate ask</code> requests approval for changing actions.</p></article>
+        <article class="principle"><span class="n">02 / DATA</span><h3>Know your provider.</h3><p>Coordination is local, but requests send the conversation and relevant project information to your selected model provider.</p></article>
+        <article class="principle"><span class="n">03 / VERIFICATION</span><h3>Inspect the result.</h3><p>A model review or passing check is not proof of correctness. A swarm proposal stays in its copy until you choose how to apply it.</p></article>
+      </div>
+      <a class="docs-link" href="SAFETY.md">Read safety and boundaries <span class="arrow" aria-hidden="true"></span></a>
+    </section>
+    <section class="closing" aria-labelledby="closing-heading">
+      <div class="wrap closing-inner"><h2 id="closing-heading">Ready to see it work?</h2><p>Start with the offline demo, then follow the guide from a task to a reviewable handoff. No AI account is needed for the scripted example.<br><a href="GETTING_STARTED.md">Open getting started <span class="arrow" aria-hidden="true"></span></a></p></div>
+    </section>
+  </main>
+  <footer><div class="wrap"><span>RECODEING / INTERACTIVE FIELD GUIDE</span><span><a href="../README.md">README</a> &nbsp; / &nbsp; <a href="SWARM_GUIDE.md">SWARM GUIDE</a> &nbsp; / &nbsp; <a href="SAFETY.md">SAFETY</a></span></div></footer>
+  <script>
+    (() => {
+      const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+      const panel = document.getElementById('stage-panel');
+      const label = document.getElementById('stage-label');
+      const count = document.getElementById('stage-count');
+      const title = document.getElementById('stage-title');
+      const description = document.getElementById('stage-description');
+      const check = document.getElementById('check-option');
+      const workers = document.getElementById('worker-option');
+      const summary = document.getElementById('option-summary');
+      let active = 0;
+      const stages = [
+        {label:'YOUR REQUEST', title:'Start with a clear task.', description:'Recodeing creates filtered project copies for the swarm. The task and relevant project information go to your chosen model provider.'},
+        {label:'PARALLEL INVESTIGATION', title:'Two scouts, two perspectives.', description:'A code investigator finds the relevant implementation while a test scout looks for existing tests and risks. Both are read-only and run in parallel.'},
+        {label:'THE PROPOSAL', title:'The builder works in a copy.', description:'The builder uses the investigators’ findings and edits the work copy with file tools. The swarm role has no shell.'},
+        {label:'OPTIONAL CHECK', title:'A check happens only if you ask.', description:'No check is requested in this simulation. You can explicitly supply a test command for a separate check copy.'},
+        {label:'THE REVIEW', title:'A second look at the change.', description:'A read-only reviewer examines the proposal and reports concerns. An optional repair round can follow; a model review is not proof of correctness.'},
+        {label:'YOUR DECISION', title:'Inspect. Decide. Apply.', description:'Review the report and actual files. On Linux, you can create a plan and separately apply it with the exact plan ID, or apply changes yourself.'}
+      ];
+      function render() {
+        const stage = stages[active];
+        label.textContent = `${String(active + 1).padStart(2, '0')} / ${stage.label}`;
+        count.textContent = `${String(active + 1).padStart(2, '0')} — 06`;
+        title.textContent = stage.title;
+        if (active === 3 && check.checked) {
+          description.textContent = 'A command you supply runs in a separate copy with a required OS sandbox or a configured VM. A check result can still be incomplete or stale.';
+        } else if (active === 1 && workers.checked) {
+          description.textContent = 'The two read-only scouts work in parallel. With local workers enabled, roles may also request bounded read batches from two filtered snapshots on this machine.';
+        } else {
+          description.textContent = stage.description;
+        }
+        panel.setAttribute('aria-labelledby', `tab-${active}`);
+        tabs.forEach((tab, index) => { tab.setAttribute('aria-selected', String(index === active)); tab.tabIndex = index === active ? 0 : -1; });
+        summary.textContent = `Current path: ${check.checked ? 'A user-requested check is included.' : 'No check is requested.'} ${workers.checked ? 'Roles may request read batches on two local snapshots.' : 'Local worker batches are off.'}`;
+      }
+      tabs.forEach((tab, index) => {
+        tab.addEventListener('click', () => { active = index; render(); });
+        tab.addEventListener('keydown', event => {
+          let next = null;
+          if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+          if (event.key === 'ArrowLeft') next = (index + tabs.length - 1) % tabs.length;
+          if (event.key === 'Home') next = 0;
+          if (event.key === 'End') next = tabs.length - 1;
+          if (next !== null) { event.preventDefault(); active = next; render(); tabs[next].focus(); }
+        });
+      });
+      check.addEventListener('change', render);
+      workers.addEventListener('change', render);
+      render();
+    })();
+  </script>
+</body>
+</html>

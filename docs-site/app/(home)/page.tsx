@@ -1,0 +1,83 @@
+import Link from 'next/link';
+
+const paths = [
+  { number: '01', title: 'Get your bearings', description: 'Meet the team and see how a task moves through the swarm.', href: '/docs/overview', label: 'Read the overview' },
+  { number: '02', title: 'Try it for yourself', description: 'Build the CLI and run a scripted demo without an AI account.', href: '/docs/getting-started', label: 'Get started' },
+  { number: '03', title: 'Know the boundaries', description: 'Understand what is copied, what is sent, and what you control.', href: '/docs/safety', label: 'Read the safety guide' },
+  { number: '04', title: 'Go deeper', description: 'Find the actual commands, options, contracts, and current limits.', href: '/docs/reference', label: 'Open the reference' },
+];
+
+function Arrow() {
+  return <span aria-hidden="true">↗</span>;
+}
+
+export default function HomePage() {
+  return (
+    <main className="landing">
+      <div className="landing-dark">
+        <header className="landing-nav landing-wrap">
+          <Link className="landing-brand" href="/" aria-label="Recodeing home"><span className="brand-icon" aria-hidden="true">↗</span> RECODEING</Link>
+          <nav aria-label="Main navigation" className="landing-navlinks">
+            <Link href="/docs">Documentation</Link>
+            <a href="/field-guide.html">Interactive guide</a>
+            <a href="https://github.com/New1Direction/Recodeing">GitHub <Arrow /></a>
+          </nav>
+        </header>
+
+        <section className="landing-hero landing-wrap" aria-labelledby="hero-title">
+          <div className="hero-content">
+            <p className="eyebrow"><span className="accent-dot">●</span> THE RECODEING FIELD GUIDE <span className="eyebrow-sep">/</span> 01</p>
+            <h1 id="hero-title">A coding team,<br /><em>made visible.</em></h1>
+            <p className="hero-description">Recodeing is an early terminal coding agent. Its swarm brings different perspectives to a task, then hands you a proposal to inspect.</p>
+            <div className="hero-actions">
+              <Link className="primary-action" href="/docs/getting-started">Start building <Arrow /></Link>
+              <a className="secondary-action" href="/field-guide.html">Explore the workflow <span aria-hidden="true">→</span></a>
+            </div>
+          </div>
+          <figure className="hero-art">
+            <img src="/assets/recodeing-hero.png" alt="Abstract parallel paths converge in layered geometric shapes." />
+            <figcaption><span>ONE TASK / MULTIPLE PERSPECTIVES</span><span>FIG. 01 — A VISUAL METAPHOR</span></figcaption>
+          </figure>
+        </section>
+
+        <div className="landing-wrap hero-facts" aria-label="The swarm at a glance">
+          <div><strong>02</strong><span>Read-only investigators</span></div>
+          <div><strong>01</strong><span>Builder&apos;s work copy</span></div>
+          <div><strong>You</strong><span>Review and decide</span></div>
+          <div className="fact-note">LOCAL WORKFLOW<br />EARLY BUILD ↗</div>
+        </div>
+      </div>
+
+      <section className="landing-paper" aria-labelledby="start-title">
+        <div className="landing-wrap section-space">
+          <div className="landing-section-heading">
+            <p className="section-id">01 / THE DOCUMENTATION</p>
+            <div><h2 id="start-title">Get to know<br />the system<span className="blue-dot">.</span></h2><p>Start with the big picture, try a demo, or go straight to the details. Pick the path that works for you.</p></div>
+          </div>
+          <div className="path-grid">
+            {paths.map((item) => <Link className="path-card" href={item.href} key={item.number}>
+              <span className="path-number">{item.number} /</span><span className="path-arrow" aria-hidden="true">↗</span>
+              <div><h3>{item.title}</h3><p>{item.description}</p><span className="path-link">{item.label} <span aria-hidden="true">→</span></span></div>
+            </Link>)}
+          </div>
+        </div>
+      </section>
+
+      <section className="landing-diagram" aria-labelledby="flow-title">
+        <div className="landing-wrap section-space">
+          <div className="landing-section-heading">
+            <p className="section-id">02 / FOLLOW THE FLOW</p>
+            <div><h2 id="flow-title">Many perspectives.<br /><em>One clear handoff.</em></h2><p>Two investigators start together. A builder works in a separate copy. A reviewer looks at the proposal, and you decide what to do next.</p></div>
+          </div>
+          <figure className="flow-art"><img src="/assets/swarm-flow.svg" alt="A task branches to two read-only investigators, then goes to a builder, an optional check, a reviewer, and your decision." /><figcaption>THE LOCAL SWARM / AN OPTIONAL CHECK RUNS ONLY WHEN REQUESTED</figcaption></figure>
+          <div className="diagram-foot"><span>The copies are filtered and are not an operating-system sandbox.</span><Link href="/docs/swarm-guide">Follow a swarm task <span aria-hidden="true">→</span></Link></div>
+        </div>
+      </section>
+
+      <section className="landing-blue" aria-labelledby="play-title">
+        <div className="landing-wrap play-inner"><div><p className="section-id">03 / THE INTERACTIVE GUIDE</p><h2 id="play-title">See the work<br />take shape<span>.</span></h2><p>Step through the workflow, switch optional features on and off, and explore the boundaries. This is a simulation, not a live agent session.</p><a className="play-action" href="/field-guide.html">Open the interactive guide <Arrow /></a></div><div className="play-graphic" aria-hidden="true"><span>R</span><i>↗</i><small>FIELD GUIDE<br />WORKFLOW STUDY / 01</small></div></div>
+      </section>
+      <footer className="landing-footer"><div className="landing-wrap"><span>RECODEING / DOCUMENTATION</span><div><Link href="/docs">DOCUMENTATION</Link><a href="https://github.com/New1Direction/Recodeing">GITHUB ↗</a></div><span>BUILT TO BE UNDERSTOOD.</span></div></footer>
+    </main>
+  );
+}

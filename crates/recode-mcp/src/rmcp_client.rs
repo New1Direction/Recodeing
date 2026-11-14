@@ -34,6 +34,8 @@
 //! - What a server was given from the environment is taken out of its stderr and of its error
 //!   messages ([`crate::expand::Secrets`]), not out of its tool results, and not out of what
 //!   the SDK itself may log at debug level.
+//! - After an observed process exit, diagnostics wait at most 500 ms for stderr to drain. A
+//!   descendant that keeps the pipe open can leave the quoted tail incomplete.
 //! - Over stdio one message from a server may be up to 16 MiB (the SDK's line limit, read from
 //!   its source). A longer line is dropped by the SDK and the request it answers times out. No
 //!   limit on the size of an HTTP answer was verified.
@@ -97,6 +99,9 @@ const INSTRUCTIONS_BYTES: usize = 8 * 1024;
 const IDENTITY_NAME_BYTES: usize = 200;
 /// How long to wait for a process's exit status once its connection has closed.
 const EXIT_WAIT: Duration = Duration::from_millis(500);
+/// Allow the stderr reader to drain after an observed exit, without waiting forever for a pipe
+/// inherited by another process.
+const STDERR_DRAIN_WAIT: Duration = Duration::from_millis(500);
 /// Header names the transport sets itself.
 const RESERVED_HEADERS: [&str; 5] = [
     "accept",
@@ -526,6 +531,7 @@ struct Process {
     stop: Mutex<Option<oneshot::Sender<()>>>,
     exit: watch::Receiver<Option<String>>,
     stderr: Arc<Tail>,
+    stderr_done: watch::Receiver<bool>,
 }
 
 impl Process {
@@ -536,6 +542,7 @@ impl Process {
         events: EventSink,
     ) -> Process {
         let tail = Arc::new(Tail::new(STDERR_TAIL_BYTES));
+        let (stderr_done_tx, stderr_done) = watch::channel(stderr.is_none());
         if let Some(mut stderr) = stderr {
             let tail = tail.clone();
             tokio::spawn(async move {
@@ -548,6 +555,7 @@ impl Process {
                         Ok(read) => tail.push(&buffer[..read]),
                     }
                 }
+                let _ = stderr_done_tx.send(true);
             });
         }
         let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
@@ -601,6 +609,7 @@ impl Process {
             stop: Mutex::new(Some(stop_tx)),
             exit: exit_rx,
             stderr: tail,
+            stderr_done,
         }
     }
 
@@ -625,10 +634,17 @@ impl Process {
     /// How the process ended, if it ends within `wait`.
     async fn exit_within(&self, wait: Duration) -> Option<String> {
         let mut exit = self.exit.clone();
-        match tokio::time::timeout(wait, exit.wait_for(|state| state.is_some())).await {
+        let result = match tokio::time::timeout(wait, exit.wait_for(|state| state.is_some())).await
+        {
             Ok(Ok(state)) => state.clone(),
             _ => None,
+        };
+        if result.is_some() {
+            let mut done = self.stderr_done.clone();
+            let _ =
+                tokio::time::timeout(STDERR_DRAIN_WAIT, done.wait_for(|finished| *finished)).await;
         }
+        result
     }
 }
 
@@ -1132,5 +1148,57 @@ impl McpClient for RmcpClient {
         };
         *lock(&self.closed) = Some(report.clone());
         report
+    }
+}
+
+#[cfg(test)]
+mod stderr_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn observed_exit_waits_for_the_stderr_reader_to_finish() {
+        let (_exit_tx, exit) = watch::channel(Some("exited".to_string()));
+        let (done_tx, stderr_done) = watch::channel(false);
+        let stderr = Arc::new(Tail::new(STDERR_TAIL_BYTES));
+        let process = Process {
+            stop: Mutex::new(None),
+            exit,
+            stderr: stderr.clone(),
+            stderr_done,
+        };
+        let writer = tokio::spawn(async move {
+            tokio::task::yield_now().await;
+            stderr.push(b"refusing to start");
+            let _ = done_tx.send(true);
+        });
+
+        assert_eq!(
+            process
+                .exit_within(Duration::from_millis(50))
+                .await
+                .as_deref(),
+            Some("exited")
+        );
+        assert!(process.stderr.text().contains("refusing to start"));
+        writer.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn stderr_drain_is_bounded_when_a_pipe_stays_open() {
+        let (_exit_tx, exit) = watch::channel(Some("exited".to_string()));
+        let (_done_tx, stderr_done) = watch::channel(false);
+        let process = Process {
+            stop: Mutex::new(None),
+            exit,
+            stderr: Arc::new(Tail::new(STDERR_TAIL_BYTES)),
+            stderr_done,
+        };
+        let exit = tokio::time::timeout(
+            Duration::from_secs(3),
+            process.exit_within(Duration::from_millis(50)),
+        )
+        .await
+        .expect("stderr drain must be bounded");
+        assert_eq!(exit.as_deref(), Some("exited"));
     }
 }

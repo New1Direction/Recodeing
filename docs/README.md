@@ -1,0 +1,53 @@
+# Recodeing documentation
+
+**Start with the idea, try it safely, then go as deep as you need.** Recodeing is an early
+terminal coding assistant. Its swarm coordinates a small team on separate local copies and leaves
+the decision to apply a proposal with you.
+
+![The original project produces a frozen investigation copy and a builder's work copy; an optional check uses a further copy.](assets/copy-boundaries.svg)
+
+## Choose your path
+
+| I want to… | Start here |
+| --- | --- |
+| Understand the project in plain English | [Overview](OVERVIEW.md) |
+| Build it and run an offline demo | [Getting started](GETTING_STARTED.md) |
+| Follow a task through the swarm | [Swarm guide](SWARM_GUIDE.md) |
+| Understand permissions and where data goes | [Safety and boundaries](SAFETY.md) |
+| Get quick answers | [Frequently asked questions](FAQ.md) |
+| Look up flags, commands, and limits | [CLI reference](REFERENCE.md) |
+| Explore the workflow visually | [Interactive field guide](explorer.html) |
+| Understand the code and contracts | [Architecture](ARCHITECTURE.md), [tools](TOOLS.md), and [names and status](NAMES.md) |
+| Change or verify the project | [Contributing](CONTRIBUTING.md) |
+| Investigate the remote-worker idea | [Remote execution note](REMOTE_EXECUTION.md) |
+
+The interactive guide is a **local simulation**, not a live view of your agent. Open
+`docs/explorer.html` in a browser after cloning or downloading the repository. GitHub's file view
+shows the HTML source; the guide needs no account, server, or network connection.
+
+If your browser blocks local files, serve the guide on your own computer from the repository root:
+
+```sh
+python3 -m http.server 8000 --bind 127.0.0.1 --directory docs
+```
+
+Then visit `http://127.0.0.1:8000/explorer.html` and stop the server with Ctrl-C when finished.
+This uses only your local loopback connection; the page does not contact a model or provider.
+
+## The short version
+
+1. A task starts two read-only investigators: one studies code, one studies tests and risks.
+2. A builder uses their reports to edit a separate work copy.
+3. An optional check runs only when you request it; a reviewer examines the proposal.
+4. You inspect the result and choose whether to apply it. The Linux plan/apply flow is explicit.
+
+The workers available through `--local-workers` are two filtered snapshots on the **same
+machine**. Remote machines and model-written cross-machine code execution are future directions.
+The model provider still receives the conversation and relevant project information.
+
+## Limits
+
+The project is not a finished product, and the copies are not an operating-system sandbox. Normal
+mode defaults to allowing file changes and commands without asking. A model review, redaction rule,
+or passing check is not a guarantee. Read [safety and boundaries](SAFETY.md) before working with
+sensitive data or valuable projects. See the [CLI reference](REFERENCE.md) for the exact limits.

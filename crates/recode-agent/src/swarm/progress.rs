@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 const FORMAT: &str = "recode-swarm-progress@v1";
 const MAX_BYTES: u64 = 64 * 1024;
+const SUMMARY_FORMAT: &str = "recode-swarm-summary@v1";
+const MAX_SUMMARY_BYTES: u64 = 8 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -46,11 +48,96 @@ pub struct Summary {
     pub incomplete_tail: bool,
 }
 
+/// Counts observed for a completed role. A tool error may cover an entire worker batch.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoleSummary {
+    pub tool_errors: usize,
+    pub worker_statuses_observed: usize,
+    pub worker_statuses_omitted: usize,
+}
+
+impl From<&super::RoleReport> for RoleSummary {
+    fn from(report: &super::RoleReport) -> Self {
+        Self {
+            tool_errors: report.tool_errors,
+            worker_statuses_observed: report
+                .worker_statuses
+                .len()
+                .saturating_add(report.worker_statuses_omitted),
+            worker_statuses_omitted: report.worker_statuses_omitted,
+        }
+    }
+}
+
+/// The latest explicitly requested check, without its command or output.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckSummary {
+    pub is_error: bool,
+    pub completed: bool,
+    pub stale: bool,
+}
+
+impl From<&super::CheckReport> for CheckSummary {
+    fn from(report: &super::CheckReport) -> Self {
+        Self {
+            is_error: report.is_error,
+            completed: report.completed,
+            stale: report.stale,
+        }
+    }
+}
+
+/// Content-free observations from a completed run, not an authenticated record or a replay log.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunSummary {
+    format: String,
+    pub investigator: RoleSummary,
+    pub test_scout: RoleSummary,
+    pub builder: RoleSummary,
+    #[serde(deserialize_with = "required_option")]
+    pub first_review: Option<RoleSummary>,
+    pub reviewer: RoleSummary,
+    #[serde(deserialize_with = "required_option")]
+    pub check: Option<CheckSummary>,
+}
+
+fn required_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer)
+}
+
+impl RunSummary {
+    pub(super) fn from_reports(
+        investigator: &super::RoleReport,
+        test_scout: &super::RoleReport,
+        builder: &super::RoleReport,
+        first_review: Option<&super::RoleReport>,
+        reviewer: &super::RoleReport,
+        check: Option<&super::CheckReport>,
+    ) -> Self {
+        Self {
+            format: SUMMARY_FORMAT.into(),
+            investigator: investigator.into(),
+            test_scout: test_scout.into(),
+            builder: builder.into(),
+            first_review: first_review.map(Into::into),
+            reviewer: reviewer.into(),
+            check: check.map(Into::into),
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ProgressError {
-    #[error("cannot read or write the phase journal: {0}")]
+    #[error("cannot read or write swarm progress data: {0}")]
     Io(#[from] std::io::Error),
-    #[error("the phase journal is malformed, unsupported, or too large")]
+    #[error("the swarm progress data is malformed, unsupported, or too large")]
     Invalid,
     #[error("cannot preview the workspace: {0}")]
     Preview(String),
@@ -123,6 +210,64 @@ impl Writer {
     }
 }
 
+/// Store only bounded counts and check flags, even when conversations are not saved.
+pub(super) fn write_summary(workspace: &Path, summary: &RunSummary) -> Result<(), ProgressError> {
+    let encoded = serde_json::to_vec(summary).map_err(|_| ProgressError::Invalid)?;
+    if encoded.len() as u64 > MAX_SUMMARY_BYTES {
+        return Err(ProgressError::Invalid);
+    }
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(workspace.join("summary.json"))?;
+    file.write_all(&encoded)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+/// Read an optional, unauthenticated summary without checking the journal.
+/// Callers must inspect the journal before treating it as a completed run; older or interrupted
+/// runs may have no summary, or may have one written before the completion record.
+pub fn read_summary(workspace: &Path) -> Result<Option<RunSummary>, ProgressError> {
+    let path = workspace.join("summary.json");
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    if !metadata.file_type().is_file() || metadata.len() > MAX_SUMMARY_BYTES {
+        return Err(ProgressError::Invalid);
+    }
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(MAX_SUMMARY_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_SUMMARY_BYTES {
+        return Err(ProgressError::Invalid);
+    }
+    let summary: RunSummary = serde_json::from_slice(&bytes).map_err(|_| ProgressError::Invalid)?;
+    let roles = [
+        Some(&summary.investigator),
+        Some(&summary.test_scout),
+        Some(&summary.builder),
+        summary.first_review.as_ref(),
+        Some(&summary.reviewer),
+    ];
+    if summary.format != SUMMARY_FORMAT
+        || roles
+            .into_iter()
+            .flatten()
+            .any(|role| role.worker_statuses_omitted > role.worker_statuses_observed)
+    {
+        return Err(ProgressError::Invalid);
+    }
+    Ok(Some(summary))
+}
+
 /// Inspect a workspace's journal without starting agents or replaying any effects.
 pub fn inspect(workspace: &Path) -> Result<Summary, ProgressError> {
     let path = workspace.join("progress.jsonl");
@@ -174,6 +319,89 @@ pub fn inspect(workspace: &Path) -> Result<Summary, ProgressError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn role_summary() -> RoleSummary {
+        RoleSummary {
+            tool_errors: 1,
+            worker_statuses_observed: 3,
+            worker_statuses_omitted: 1,
+        }
+    }
+
+    #[test]
+    fn summary_is_optional_bounded_and_rejects_unrecognized_content() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(read_summary(temp.path()).unwrap().is_none());
+        let summary = RunSummary {
+            format: SUMMARY_FORMAT.into(),
+            investigator: role_summary(),
+            test_scout: role_summary(),
+            builder: role_summary(),
+            first_review: None,
+            reviewer: role_summary(),
+            check: Some(CheckSummary {
+                is_error: false,
+                completed: true,
+                stale: false,
+            }),
+        };
+        write_summary(temp.path(), &summary).unwrap();
+        assert_eq!(
+            read_summary(temp.path())
+                .unwrap()
+                .unwrap()
+                .builder
+                .tool_errors,
+            1
+        );
+        assert!(write_summary(temp.path(), &summary).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(temp.path().join("summary.json"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o077,
+                0
+            );
+        }
+        let path = temp.path().join("summary.json");
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        for field in ["first_review", "check"] {
+            let mut missing = value.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            fs::write(&path, serde_json::to_vec(&missing).unwrap()).unwrap();
+            assert!(matches!(
+                read_summary(temp.path()),
+                Err(ProgressError::Invalid)
+            ));
+        }
+        value["extra"] = serde_json::json!("untrusted text");
+        fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        assert!(matches!(
+            read_summary(temp.path()),
+            Err(ProgressError::Invalid)
+        ));
+        fs::write(&path, vec![b'x'; MAX_SUMMARY_BYTES as usize + 1]).unwrap();
+        assert!(matches!(
+            read_summary(temp.path()),
+            Err(ProgressError::Invalid)
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn summary_never_reads_a_symlink() {
+        let temp = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink("elsewhere", temp.path().join("summary.json")).unwrap();
+        assert!(matches!(
+            read_summary(temp.path()),
+            Err(ProgressError::Invalid)
+        ));
+    }
 
     #[test]
     fn interrupted_phase_is_unknown_and_a_torn_tail_is_not_accepted_as_complete() {

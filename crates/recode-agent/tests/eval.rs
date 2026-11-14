@@ -10,8 +10,36 @@ fn options() -> EvalOptions {
         max_requests: 42,
         output_per_request: 1024,
         max_requested_output: Some(42_000),
+        project_suite: false,
         code_vm: None,
     }
+}
+
+#[tokio::test]
+async fn repeated_comparisons_alternate_the_order_of_the_two_arms() {
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        (0..30).map(|_| MockStep::text("No change.")).collect(),
+    ));
+    let mut settings = options();
+    settings.attempts = 2;
+    settings.max_requests = 84;
+    settings.max_requested_output = Some(84_000);
+    let mut order = Vec::new();
+    let report = eval::run(provider, settings, |case, arm, attempt| {
+        order.push((case.to_owned(), arm.to_owned(), attempt));
+    })
+    .await
+    .unwrap();
+    assert_eq!(report.attempts.len(), 12);
+    assert_eq!(order[0].1, "single");
+    assert_eq!(order[1].1, "swarm");
+    assert_eq!(order[2].1, "swarm");
+    assert_eq!(order[3].1, "single");
+    assert_eq!(
+        (order[0].2, order[1].2, order[2].2, order[3].2),
+        (1, 1, 2, 2)
+    );
 }
 
 #[tokio::test]
@@ -60,6 +88,33 @@ async fn compares_both_arms_on_identical_fixtures_with_equal_limits() {
             .iter()
             .all(|request| request.max_output_tokens <= 1024)
     );
+}
+
+#[tokio::test]
+async fn project_suite_scores_multifile_work_for_both_arms() {
+    let script =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mock-project-eval.json");
+    let provider = Arc::new(MockProvider::from_file("mock", &script).unwrap());
+    let mut settings = options();
+    settings.project_suite = true;
+    let report = eval::run(provider.clone(), settings, |_, _, _| {})
+        .await
+        .unwrap();
+    assert_eq!(report.format, "recode-project-eval@v1");
+    assert_eq!(report.attempts.len(), 6);
+    assert_eq!(report.limits_per_attempt.max_requests, 7);
+    assert!(
+        report
+            .attempts
+            .iter()
+            .all(|row| row.outcome == EvalOutcome::Passed)
+    );
+    let cases: std::collections::HashSet<_> = report.attempts.iter().map(|row| row.case).collect();
+    assert_eq!(cases.len(), 3);
+    assert!(cases.contains("project-config-rename"));
+    assert!(cases.contains("project-port-update"));
+    assert!(cases.contains("project-data-summary"));
+    assert_eq!(provider.requests().len(), 21);
 }
 
 #[tokio::test]
@@ -116,10 +171,17 @@ async fn missing_vm_compiler_stops_before_any_model_request() {
     )
     .unwrap();
     let provider = Arc::new(MockProvider::with_steps("mock", vec![]));
-    let mut settings = options();
-    settings.code_vm = Some(Arc::new(
-        recode_tools::VmConfig::from_file(&config).unwrap(),
+    let vm = Arc::new(recode_tools::VmConfig::from_file(&config).unwrap());
+    let mut incompatible = options();
+    incompatible.project_suite = true;
+    incompatible.code_vm = Some(vm.clone());
+    assert!(matches!(
+        eval::run(provider.clone(), incompatible, |_, _, _| {}).await,
+        Err(eval::EvalError::InvalidSuite)
     ));
+    assert!(provider.requests().is_empty());
+    let mut settings = options();
+    settings.code_vm = Some(vm);
     assert!(matches!(
         eval::run(provider.clone(), settings, |_, _, _| {}).await,
         Err(eval::EvalError::Infrastructure)

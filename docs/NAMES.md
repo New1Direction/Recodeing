@@ -25,12 +25,13 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Amp | Recodeing | In plain words | Status |
 | --- | --- | --- | --- |
 | Thread (`T-<uuid>`) | **Take** (`tk_<ulid>`) | A locally saved conversation; completed turns can be resumed, interrupted ones cannot yet. | partial |
-| Thread feed, Activity | **Reel** | The CLI lists recent takes; query and search UI are not yet wired. | partial |
-| Thread search DSL | **Reel search** | `label:`, `repo:`, `after:` filters plus full-text search. | planned |
+| Thread feed, Activity | **Reel** | The CLI lists recent takes and searches saved takes; richer browsing is not yet wired. | partial |
+| Thread search DSL | **Reel search** | `--search-takes` searches indexed text and supports filters such as `label:`, `repo:` and `after:`; results omit snippets. | partial |
+| Thread title | **Take title** | `--rename-take ID --title TEXT` names a saved conversation; lists show its title. | partial |
 | Labels, pin | **Tags**, **pin** | Organize takes. | planned |
 | Archive | **Shelve** | Hide a take from the reel without deleting it. | planned |
 | Snooze | **Hold** | Hide a take until it needs you. | planned |
-| `@file` mention | `@file` | Attach a file to your message. | planned |
+| `@file` mention | `@file` | `--context-file` includes a file with a new conversation's first prompt or a swarm task; inline mentions are not wired. | partial |
 | `@@thread` mention | `@@take` | Point the agent at another take. | planned |
 | Read Thread | **Playback** | The agent reads another take and pulls out what matters. | planned |
 | Find Thread | **Find takes** | The agent searches the reel. | planned |
@@ -38,7 +39,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Handoff | **Splice** | Start a fresh take that begins with a summary of this one. | planned |
 | Fork (removed from Amp) | **Alt take** | Branch a take from any message. | planned |
 | Thread import (Claude Code, Codex, ...) | **Remaster** | Import a conversation recorded by another agent. | planned |
-| Thread export (`.md`, JSON) | **Export** | Write a take out as Markdown or JSON. | planned |
+| Thread export (`.md`, JSON) | **Export** | The CLI exports a redacted text-only Markdown reading aid; JSON and restorable exports are not wired. | partial |
 | Share, visibility levels | **Share** | Who can see a take: `private`, `studio`, `link`. | planned |
 | Multiplayer threads | **Jam** | More than one person in the same take. | not planned |
 | Artifacts | **Pressings** | Documents a take produces and publishes. | planned |
@@ -53,9 +54,9 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Claude Code mode | none | Runs another vendor's agent inside the product. | not planned |
 | Steer | **Punch-in** | A message sent mid-turn lands after the current step. | planned |
 | Queue | **Line-up** | A message that waits until the turn ends. | planned |
-| Interrupt (`Esc Esc`) | **Cut** | Stop the turn now. | planned |
+| Interrupt (`Esc Esc`) | **Cut** | Ctrl-C requests cancellation during normal turns and swarm runs; evaluation, standalone batches and resuming an interrupted turn are not yet wired. | partial |
 | Command palette (`Ctrl+O`) | **Board** | One searchable list of every command. | planned |
-| Status line, cost, context | **Meter** | Shared model-call and requested-output limits with observed token counts; dollar cost and context remain unknown. | partial |
+| Status line, cost, context | **Meter** | Shared model-call limits and observed token counts; warns near a known context limit, while missing counts and dollar cost remain unknown. | partial |
 | Saved prompts, custom commands | **Presets** | Reusable prompts stored as Markdown files. | planned |
 | Execute mode (`-x`) | **One-shot** (`recode -x`) | Run one prompt with no UI and print the answer; approval questions are unavailable. | partial |
 | Stream JSON | **Line out** (`recode-line@v1`) | One JSON object per line, in and out, for scripts. | planned |
@@ -67,9 +68,9 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Amp | Recodeing | In plain words | Status |
 | --- | --- | --- | --- |
 | Task (subagent) | **Overdub** | A helper with its own context that does one job and reports back. | planned |
-| (no Amp equivalent) | **Swarm** (`recode --swarm`) | Investigators, a builder and a reviewer work on a separate copy, with optional repair, a phase journal and reviewed handoff; see README for limits. | partial |
-| (no Amp equivalent) | **Evaluation** (`recode --eval`) | Compare one builder and the swarm on small, versioned file-editing fixtures. | partial |
-| (no Amp equivalent) | **Worker batch** (`recode --worker-batch`) | Run bounded read-only calls against two named local snapshot workers; remote workers are not wired. | partial |
+| — | **Swarm** (`recode --swarm`) | Investigators, a builder and a reviewer work on a separate copy, with optional repair, a phase journal and reviewed handoff; see README for limits. | partial |
+| — | **Evaluation** (`recode --eval`) | Compare one builder and the swarm on small fixtures, or create and grade project fixtures for manual comparisons with other agents. | partial |
+| — | **Worker batch** (`recode --worker-batch`, `--local-workers`) | Run bounded local snapshot reads explicitly or let an agent or swarm role request them; remote workers are not wired. | partial |
 | Async Task | **Background overdub** | The same, without waiting for it. | planned |
 | Custom agents, agent modes | **Players** | Named agent definitions: a model, instructions and a tool list. | planned |
 | Oracle | **Second Ear** | A stronger model asked for a second opinion, a plan or a review. | planned |
@@ -92,13 +93,14 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | `shell_command` | `execute_command` | Run a foreground shell command with a bounded timeout; background jobs are not yet wired. | partial |
 | `shell_command_status` | `command_status` | Wait for a background command and read its new output. | planned |
 | `shell_command_kill` | `stop_command` | Stop a background command and its children. | planned |
-| `Read` | `read_file` | Read a UTF-8 project file, with line numbers; 256 KiB limit and no symlinks. | partial |
+| `Read` | `read_file` | Read numbered pages and continue long lines in a UTF-8 project file; 8 MiB file limit, bounded output and no symlinks. | partial |
 | `create_file` | `write_file` | Create or replace a project file; 256 KiB limit and no symlinks. | partial |
-| `edit_file` | `edit_file` | Replace exact text with ambiguity checks; looser matching and diff output are not yet wired. | partial |
+| `edit_file` | `edit_file` | Replace uniquely matched text in files up to 8 MiB, with whitespace-aware matching and a bounded diff; large files have line and match limits. | partial |
 | `apply_patch` | `patch_files` | Apply a multi-file patch. | planned |
 | (via `rg` in the shell) | `search_code` | Search with the native regex engine and ignore-aware walking; see README for limits. | partial |
-| (via `rg --files`) | `find_files` | Find files by glob or fuzzy name. | planned |
+| (via `rg --files`) | `find_files` | Find project files by glob with ignore rules and bounded output; fuzzy queries are not yet available. | partial |
 | (via `ls`) | `list_files` | List one project directory; at most 1,000 entries. | partial |
+| — | `batch_read` | When enabled, batch local snapshot reads with per-call results; temporary copies are a gated effect. | partial |
 | `web_search` | `search_web` | Search the web. | planned |
 | `read_web_page` | `fetch_page` | Fetch a page as Markdown. | planned |
 | `view_media` | `inspect_media` | Scope. | planned |

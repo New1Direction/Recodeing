@@ -215,6 +215,15 @@ rce_status rce_fuzzy_files(const rce_walk_opts *walk, const char *query, size_t 
  * depth; a glob with "/" matches the whole relative path. */
 int32_t rce_glob_match(const char *glob, size_t glob_len, const char *path, size_t path_len, uint32_t flags);
 
+/* Compile once and test many paths. The immutable handle may be used from multiple threads.
+ * The syntax and match rules are identical to rce_glob_match. On failure, *out is NULL and
+ * err (if non-NULL) receives a message; release it with rce_buf_free. A NULL path with zero
+ * length is the empty path. rce_glob_test returns 1, 0, or a negative status; free accepts NULL. */
+typedef struct rce_glob rce_glob;
+rce_status rce_glob_new(const char *glob, size_t glob_len, uint32_t flags, rce_glob **out, rce_buf *err);
+int32_t rce_glob_test(const rce_glob *glob, const char *path, size_t path_len);
+void rce_glob_free(rce_glob *glob);
+
 /* ============================================================================================
  * diff
  * ========================================================================================== */
