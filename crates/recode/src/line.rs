@@ -1,4 +1,4 @@
-//! Bounded one-shot output for an unsaved conversation.
+//! Bounded one-shot output for saved or unsaved conversations.
 
 use super::InterruptState;
 use anyhow::{Context, Result, bail};
@@ -23,6 +23,11 @@ struct Emitter {
     sender: mpsc::Sender<String>,
     cancel: CancellationToken,
     failed: bool,
+}
+
+pub(super) struct SavedTake {
+    pub record: recode_store::Take,
+    pub resumed: bool,
 }
 
 impl Emitter {
@@ -64,6 +69,7 @@ pub(super) async fn run(
     prompt: &str,
     interrupts: &InterruptState,
     cwd: &Path,
+    saved: Option<SavedTake>,
 ) -> Result<()> {
     let cancel = CancellationToken::new();
     *interrupts
@@ -90,7 +96,7 @@ pub(super) async fn run(
     let encoder = Encoder::new(
         EncoderOptions::default(),
         SessionInfo {
-            cwd: Some(safe_cwd),
+            cwd: Some(safe_cwd.clone()),
             tools: agent.offered_tool_names(),
             ..SessionInfo::default()
         },
@@ -105,7 +111,21 @@ pub(super) async fn run(
     let started = Instant::now();
     {
         let mut emitter = emitter.borrow_mut();
-        let lines = emitter.encoder.start_without_take();
+        let lines = if let Some(saved) = saved {
+            emitter.encoder.encode(&AgentEvent::TakeOpened {
+                take: saved.record.id,
+                gain: saved.record.gain,
+                model: recode_tape::redact::redact_string(&saved.record.model.to_string()).0,
+                cwd: safe_cwd,
+                title: saved
+                    .record
+                    .title
+                    .map(|title| recode_tape::redact::redact_string(&title).0),
+                resumed: saved.resumed,
+            })
+        } else {
+            emitter.encoder.start_without_take()
+        };
         emitter.send(lines);
         emitter.event(AgentEvent::TurnStarted { run: run.clone() });
     }

@@ -35,8 +35,8 @@ struct Args {
     /// Run one prompt and exit. Without this, read prompts from stdin.
     #[arg(short = 'x', long)]
     prompt: Option<String>,
-    /// Emit recode-line@v1 JSON lines for one unsaved prompt.
-    #[arg(long, requires_all = ["prompt", "no_save"], conflicts_with = "swarm")]
+    /// Emit recode-line@v1 JSON lines for one prompt.
+    #[arg(long, requires = "prompt", conflicts_with = "swarm")]
     stream_json: bool,
     /// Model ID. Can also be set with RECODE_MODEL.
     #[arg(long, env = "RECODE_MODEL")]
@@ -1072,10 +1072,18 @@ async fn run_cli() -> Result<()> {
         vm: None,
         cancel: None,
     });
+    let mut line_take = None;
     if !args.no_save {
         let path = Dirs::from_env()?.db_file();
-        let store = tokio::task::spawn_blocking(move || Store::open(path)).await??;
-        let take = agent.attach_store(Arc::new(store), args.resume).await?;
+        let store = Arc::new(tokio::task::spawn_blocking(move || Store::open(path)).await??);
+        let resumed = args.resume.is_some();
+        let take = agent.attach_store(store.clone(), args.resume).await?;
+        if args.stream_json {
+            let lookup = take.clone();
+            let record =
+                tokio::task::spawn_blocking(move || store.resolve_take(lookup.as_str())).await??;
+            line_take = Some(line::SavedTake { record, resumed });
+        }
         eprintln!("[saved conversation: {take}]");
     }
     match Dirs::from_env() {
@@ -1095,7 +1103,7 @@ async fn run_cli() -> Result<()> {
     if let Some(prompt) = args.prompt {
         let prompt = add_context(&prompt, context.take())?;
         let result = if args.stream_json {
-            line::run(&mut agent, &prompt, &interrupts, &cwd).await
+            line::run(&mut agent, &prompt, &interrupts, &cwd, line_take).await
         } else {
             run(&mut agent, &prompt, can_ask, &interrupts).await
         };

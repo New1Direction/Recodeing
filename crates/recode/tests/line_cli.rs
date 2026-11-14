@@ -357,16 +357,152 @@ fn interruption_returns_a_cancelled_result() {
 }
 
 #[test]
-fn stream_mode_requires_one_unsaved_prompt() {
+fn stream_mode_requires_one_prompt() {
     let temp = tempfile::tempdir().unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_recode"))
         .current_dir(temp.path())
         .env_clear()
-        .args(["--stream-json", "-x", "Hi"])
+        .arg("--stream-json")
         .output()
         .unwrap();
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn saved_stream_can_resume_with_its_real_session_metadata() {
+    use recode_store::Store;
+
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[{"text":"First."}]}).to_string(),
+    )
+    .unwrap();
+    let command = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_recode"))
+            .current_dir(&project)
+            .env_clear()
+            .env("HOME", temp.path())
+            .env("RECODE_HOME", temp.path().join("recode-home"))
+            .env("PATH", "/usr/bin:/bin")
+            .args(["--stream-json", "--mock"])
+            .arg(&script)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let first = command(&["-x", "First prompt"]);
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let first_lines = lines(&first);
+    let init = &first_lines[0];
+    let id = init["session_id"].as_str().unwrap().to_string();
+    assert_eq!(init["resumed"], false);
+    let store = Store::open(temp.path().join("recode-home/data/recode.db")).unwrap();
+    let take = store.resolve_take(&id).unwrap();
+    assert_eq!(init["gain"], take.gain.as_str());
+    assert_eq!(init["model"], take.model.to_string());
+    drop(store);
+
+    let rename = Command::new(env!("CARGO_BIN_EXE_recode"))
+        .current_dir(&project)
+        .env_clear()
+        .env("HOME", temp.path())
+        .env("RECODE_HOME", temp.path().join("recode-home"))
+        .args(["--rename-take", &id, "--title", "Review ticket"])
+        .output()
+        .unwrap();
+    assert!(rename.status.success());
+    let fake_key = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456789");
+    let store = Store::open(temp.path().join("recode-home/data/recode.db")).unwrap();
+    store
+        .set_title(&take.id, &format!("Review ticket {fake_key} \u{202e}"))
+        .unwrap();
+    drop(store);
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[{"text":"Second."}]}).to_string(),
+    )
+    .unwrap();
+    let resumed = command(&["--resume", &id, "-x", "Second prompt"]);
+    assert!(
+        resumed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&resumed.stderr)
+    );
+    let resumed_lines = lines(&resumed);
+    assert_eq!(resumed_lines[0]["session_id"], id);
+    assert_eq!(resumed_lines[0]["resumed"], true);
+    let title = resumed_lines[0]["title"].as_str().unwrap();
+    assert!(title.starts_with("Review ticket [REDACTED:"));
+    assert!(title.contains('\u{202e}'));
+    let raw_output = String::from_utf8_lossy(&resumed.stdout);
+    assert!(!raw_output.contains(&fake_key));
+    assert!(!raw_output.contains('\u{202e}'));
+    assert_eq!(resumed_lines.last().unwrap()["result"], "Second.");
+    let store = Store::open(temp.path().join("recode-home/data/recode.db")).unwrap();
+    let take = store.resolve_take(&id).unwrap();
+    let messages = store.messages(&take.id).unwrap();
+    let prompts: Vec<_> = messages
+        .iter()
+        .filter(|entry| {
+            entry.message.meta.kind == recode_core::MessageKind::Normal
+                && entry.message.role == recode_core::Role::User
+        })
+        .map(|entry| entry.message.text())
+        .collect();
+    assert_eq!(prompts, ["First prompt", "Second prompt"]);
+}
+
+#[test]
+fn an_uncertain_saved_turn_is_not_resumed_or_retried() {
+    use recode_store::Store;
+
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"error":{"code":"outcome_unknown"}}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let command = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_recode"))
+            .current_dir(temp.path())
+            .env_clear()
+            .env("HOME", temp.path())
+            .env("RECODE_HOME", temp.path().join("recode-home"))
+            .args(["--stream-json", "--mock"])
+            .arg(&script)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let first = command(&["-x", "Inspect"]);
+    assert!(!first.status.success());
+    let first_lines = lines(&first);
+    let id = first_lines[0]["session_id"].as_str().unwrap().to_owned();
+    assert_eq!(first_lines.last().unwrap()["error_code"], "outcome_unknown");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[{"text":"Must not run."}]}).to_string(),
+    )
+    .unwrap();
+    let resumed = command(&["--resume", &id, "-x", "Continue"]);
+    assert!(!resumed.status.success());
+    assert!(resumed.stdout.is_empty());
+    let store = Store::open(temp.path().join("recode-home/data/recode.db")).unwrap();
+    let take = store.resolve_take(&id).unwrap();
+    assert_eq!(store.runs(&take.id).unwrap().len(), 1);
 }
 
 #[test]

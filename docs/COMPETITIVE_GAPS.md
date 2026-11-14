@@ -11,7 +11,7 @@ The links below describe the products as reviewed on 14 November 2026. Their fea
 | Area | Published reference | Recodeing today |
 | --- | --- | --- |
 | Delegated work | [Amp's tools and subagents](https://ampcode.com/docs/tools) describe focused agents with separate context. | An ordinary conversation can opt into one or a parallel batch of read-only helpers with separate contexts and a shared request budget. Editable and background helpers are not wired. |
-| Scripted use | [Amp execute mode](https://ampcode.com/docs/cli/execute-mode) documents one-shot use and streaming integrations. | Unsaved one-shot runs can emit completed-message `recode-line@v1` JSON; live token deltas, streamed input and saved sessions are not wired. Local swarm inspection and reviewed handoffs also have JSON output. |
+| Scripted use | [Amp execute mode](https://ampcode.com/docs/cli/execute-mode) documents one-shot use and streaming integrations. | One-shot runs, including saved and resumed takes, can emit completed-message `recode-line@v1` JSON; live token deltas and streamed input are not wired. Local swarm inspection and reviewed handoffs also have JSON output. |
 | Long-running work | [Amp's introduction](https://ampcode.com/docs) and [Reason Agent](https://github.com/reason-machines/reason-agent) describe managed sessions and remote access. | ImOrb has durable goals and workspaces on a configured host. The bridge does not dispatch its goal steps to ImOrb's optional remote runner. |
 | Evidence for changes | [Reason Agent](https://github.com/reason-machines/reason-agent) describes pull requests with supporting evidence. | Local swarms provide a bounded diff, optional check, reviewer report, and a plan with a content-bound ID. A host-check input can be compared with the proposal; the record is unauthenticated and does not prove test coverage. |
 | Agent-to-agent communication | [Reason Network](https://github.com/reason-machines/reason-network) describes peer-to-peer communication for agents. | The local worker batch uses filtered copies on one machine. It is not a peer network and does not provide end-to-end encrypted agent messaging. |
@@ -20,7 +20,7 @@ The links below describe the products as reviewed on 14 November 2026. Their fea
 
 The Rust agent now offers an optional observer for accepted user messages, model request attempts,
 and completed, checked assistant messages and tool results with their call IDs and elapsed times.
-The CLI uses these observations for its unsaved one-shot JSON output.
+The CLI uses these observations for its one-shot JSON output.
 **Limits:** Responses are buffered before observation; there are no live token deltas or complete
 turn lifecycle events. Observers may receive model thinking and tool data and must handle them
 carefully. The existing redaction policy detects common credential patterns, not every secret.
@@ -34,8 +34,8 @@ of its quality or security.
 1. **Reliable review and handoff.** Keep proposal IDs bound to the files being applied; make the
    results understandable to people and scripts. Next, strengthen check provenance and independent
    verification, report unknown outcomes honestly, and test interrupted and changed-workspace cases.
-2. **Scriptable agent runs.** Extend the one-shot `recode-line@v1` output to saved sessions,
-   streamed input and live token deltas; test cancellation and compatibility with an independent
+2. **Scriptable agent runs.** Extend the one-shot `recode-line@v1` output to streamed input and
+   live token deltas; test cancellation and compatibility with an independent
    client. A JSON plan alone is not a streaming agent API.
 3. **General-purpose delegation.** Build on the opt-in read-only helper batch with safely bounded
    editable and background helpers, explicit permissions, shared budgets, cancellation, and
