@@ -1305,6 +1305,17 @@ async fn approving_before_start_only_records_the_approval() {
 // ---------------------------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reloading_an_idle_server_records_an_intentional_shutdown() {
+    let sandbox = Sandbox::new();
+    let hub = hub_with_fake(&sandbox, "modern").await;
+    hub.reload("fake").await.unwrap();
+    assert_ready(&hub, "fake");
+    let exit = hub.server_status("fake").unwrap().last_exit.unwrap();
+    assert!(exit.starts_with("exited after stdin was closed"), "{exit}");
+    hub.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_list_changed_notification_makes_the_hub_list_again() {
     for era in ERAS {
         let sandbox = Sandbox::new();

@@ -1,0 +1,1218 @@
+//! Review and explicitly apply a finished swarm proposal to a project.
+//!
+//! A plan binds the target, workspace and exact proposed bytes to an ID. All affected target
+//! files are checked before an apply starts. Each replacement is written via a temporary file
+//! and recorded in an append-only journal. An interrupted attempt is never retried automatically.
+//! This is not a filesystem transaction: concurrent writers can race path checks, and a crash or
+//! I/O failure can leave some files applied. The journal and local workspace are trusted inputs.
+
+use super::{progress, restricted_path, snapshot};
+use recode_core::Coded;
+use recode_core::config::GateSettings;
+use recode_core::paths::Dirs;
+use recode_gate::{GuardDirs, GuardedSet};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeSet, HashSet};
+use std::fs::{self, File, OpenOptions, Permissions};
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
+
+const PLAN_FORMAT: &str = "recode-swarm-plan@v1";
+const JOURNAL_FORMAT: &str = "recode-swarm-apply@v1";
+const JOURNAL_NAME: &str = "apply.jsonl";
+const MAX_JOURNAL: u64 = 1024 * 1024;
+const MAX_TOTAL_READ: usize = 128 * 1024 * 1024;
+const MAX_CHANGES: usize = 200;
+const MAX_DIFF: usize = 128 * 1024;
+const MAX_FILE_BYTES: u64 = 256 * 1024;
+
+#[derive(Debug, thiserror::Error)]
+pub enum HandoffError {
+    #[error("the workspace is not a completed swarm run; inspect it before applying")]
+    Incomplete,
+    #[error("the most recent requested check failed; inspect the run before applying")]
+    CheckFailed,
+    #[error("cannot prepare the handoff: {0}")]
+    Invalid(String),
+    #[error("project conflict at {path}: {reason}")]
+    Conflict { path: String, reason: &'static str },
+    #[error("the plan ID does not match this workspace and project; review a fresh plan")]
+    PlanChanged,
+    #[error(
+        "an application attempt is already recorded; inspect the workspace before doing anything else"
+    )]
+    AlreadyAttempted,
+    #[error(
+        "application stopped while processing {path}; inspect the application journal and project: {reason}"
+    )]
+    Interrupted { path: String, reason: String },
+    #[error("cannot read or write the application journal: {0}")]
+    Journal(#[from] std::io::Error),
+}
+
+impl Coded for HandoffError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Incomplete => "handoff_incomplete",
+            Self::CheckFailed => "handoff_check_failed",
+            Self::Invalid(_) => "handoff_invalid",
+            Self::Conflict { .. } => "handoff_conflict",
+            Self::PlanChanged => "handoff_plan_changed",
+            Self::AlreadyAttempted => "handoff_already_attempted",
+            Self::Interrupted { .. } => "handoff_interrupted",
+            Self::Journal(_) => "handoff_journal_io",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckState {
+    Passed,
+    NotRequested,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeKind {
+    Update,
+    Create,
+}
+
+/// Information to display to the person reviewing the plan.
+pub struct Change {
+    pub path: String,
+    pub kind: ChangeKind,
+    before: Option<Vec<u8>>,
+    after: Vec<u8>,
+    new_mode: u32,
+}
+
+/// An in-memory, reviewed plan. Proposed bytes are not copied into the journal.
+pub struct Plan {
+    id: String,
+    workspace: PathBuf,
+    project: PathBuf,
+    check: CheckState,
+    changes: Vec<Change>,
+    diff: String,
+    diff_truncated: bool,
+}
+
+impl Plan {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn workspace(&self) -> &Path {
+        &self.workspace
+    }
+    pub fn project(&self) -> &Path {
+        &self.project
+    }
+    pub fn check(&self) -> CheckState {
+        self.check
+    }
+    pub fn changes(&self) -> &[Change] {
+        &self.changes
+    }
+    pub fn diff(&self) -> &str {
+        &self.diff
+    }
+    pub fn diff_truncated(&self) -> bool {
+        self.diff_truncated
+    }
+}
+
+#[derive(Serialize)]
+struct Seal<'a> {
+    format: &'static str,
+    workspace: &'a str,
+    project: &'a str,
+    check: CheckState,
+    changes: Vec<SealChange<'a>>,
+}
+
+#[derive(Serialize)]
+struct SealChange<'a> {
+    path: &'a str,
+    before_sha256: Option<String>,
+    after_sha256: String,
+    new_mode: u32,
+}
+
+fn invalid(reason: impl Into<String>) -> HandoffError {
+    HandoffError::Invalid(reason.into())
+}
+
+fn clean_text_bytes(bytes: &[u8]) -> Result<(), HandoffError> {
+    if bytes.contains(&0) {
+        return Err(invalid("a proposed file is binary"));
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| invalid("a proposed file is not UTF-8"))?;
+    crate::require_clean(&Value::String(text.to_owned()))
+        .map_err(|_| invalid("a proposed file contains credential-like text"))
+}
+
+fn clean_path(path: &Path) -> Result<&str, HandoffError> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| invalid("a path is not UTF-8"))?;
+    if text.chars().any(char::is_control) {
+        return Err(invalid("a path contains control characters"));
+    }
+    crate::require_clean(&Value::String(text.to_owned()))
+        .map_err(|_| invalid("a path contains credential-like text"))?;
+    Ok(text)
+}
+
+fn guarded(project: &Path, home: &Path, dirs: Option<&Dirs>) -> Result<GuardedSet, HandoffError> {
+    let guard_dirs = GuardDirs {
+        home: vec![home.to_path_buf()],
+        roots: vec![project.to_path_buf()],
+        config: dirs
+            .map(|dirs| vec![dirs.config.clone()])
+            .unwrap_or_default(),
+        data: dirs.map(|dirs| vec![dirs.data.clone()]).unwrap_or_default(),
+    };
+    GuardedSet::new(&GateSettings::default(), &guard_dirs, true)
+        .map_err(|_| invalid("cannot build protected-file rules"))
+}
+
+fn check_progress(workspace: &Path) -> Result<CheckState, HandoffError> {
+    let summary = progress::inspect(workspace).map_err(|_| HandoffError::Incomplete)?;
+    if !summary.complete || summary.incomplete_tail || summary.active.is_some() {
+        return Err(HandoffError::Incomplete);
+    }
+    for phase in [progress::Phase::Build, progress::Phase::Review] {
+        if !summary
+            .records
+            .iter()
+            .any(|record| record.phase == phase && record.status == progress::Status::Finished)
+        {
+            return Err(HandoffError::Incomplete);
+        }
+    }
+    match summary.records.iter().rev().find(|record| {
+        record.phase == progress::Phase::Check
+            && matches!(
+                record.status,
+                progress::Status::Finished | progress::Status::Failed
+            )
+    }) {
+        Some(record) if record.status == progress::Status::Failed => Err(HandoffError::CheckFailed),
+        Some(_) => Ok(CheckState::Passed),
+        None => Ok(CheckState::NotRequested),
+    }
+}
+
+/// Compare the retained proposal with an explicitly selected project, without changing either.
+/// This checks only files the proposal changes; other project files may have changed.
+pub fn plan(
+    workspace: &Path,
+    project: &Path,
+    home: &Path,
+    dirs: Option<&Dirs>,
+) -> Result<Plan, HandoffError> {
+    if !cfg!(target_os = "linux") {
+        return Err(invalid("handoff currently requires Linux metadata checks"));
+    }
+    let workspace = workspace
+        .canonicalize()
+        .map_err(|_| invalid("cannot open the swarm workspace"))?;
+    let project = project
+        .canonicalize()
+        .map_err(|_| invalid("cannot open the target project"))?;
+    clean_path(&workspace)?;
+    clean_path(&project)?;
+    if !workspace.is_dir()
+        || !project.is_dir()
+        || workspace.starts_with(&project)
+        || project.starts_with(&workspace)
+    {
+        return Err(invalid(
+            "workspace and project must be separate directories",
+        ));
+    }
+    let check = check_progress(&workspace)?;
+    let guard = guarded(&project, home, dirs)?;
+    let base = workspace.join("base");
+    let work = workspace.join("work");
+    for root in [&base, &work] {
+        let meta = fs::symlink_metadata(root).map_err(|_| invalid("a retained copy is missing"))?;
+        if !meta.is_dir() || meta.file_type().is_symlink() {
+            return Err(invalid("a retained copy is not a directory"));
+        }
+    }
+    let before = snapshot::files(&base).map_err(invalid)?;
+    let after = snapshot::files(&work).map_err(invalid)?;
+    let names: BTreeSet<_> = before.keys().chain(after.keys()).cloned().collect();
+    let mut total = 0usize;
+    let mut changes = Vec::new();
+    let mut diff = String::new();
+    let mut diff_truncated = false;
+    for name in names {
+        if let (Some(before_path), Some(after_path)) = (before.get(&name), after.get(&name)) {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let old_meta = fs::symlink_metadata(before_path)
+                    .map_err(|_| invalid("cannot inspect a retained file"))?;
+                let new_meta = fs::symlink_metadata(after_path)
+                    .map_err(|_| invalid("cannot inspect a proposed file"))?;
+                if !old_meta.is_file()
+                    || !new_meta.is_file()
+                    || old_meta.file_type().is_symlink()
+                    || new_meta.file_type().is_symlink()
+                {
+                    return Err(invalid("a retained file is not regular"));
+                }
+                if old_meta.permissions().mode() & 0o7777 != new_meta.permissions().mode() & 0o7777
+                {
+                    return Err(invalid(
+                        "permission changes for existing files are unsupported",
+                    ));
+                }
+            }
+        }
+        let old = before
+            .get(&name)
+            .map(|path| snapshot::read_small(path))
+            .transpose()
+            .map_err(invalid)?;
+        let new = after
+            .get(&name)
+            .map(|path| snapshot::read_small(path))
+            .transpose()
+            .map_err(invalid)?;
+        total = total
+            .checked_add(old.as_ref().map_or(0, Vec::len))
+            .and_then(|n| n.checked_add(new.as_ref().map_or(0, Vec::len)))
+            .ok_or_else(|| invalid("retained copies exceed the read limit"))?;
+        if total > MAX_TOTAL_READ {
+            return Err(invalid("retained copies exceed the read limit"));
+        }
+        if old == new {
+            continue;
+        }
+        if changes.len() == MAX_CHANGES {
+            return Err(invalid("more than 200 files changed"));
+        }
+        let relative = Path::new(&name);
+        if snapshot::safe_relative(relative).as_deref() != Some(name.as_str())
+            || restricted_path(relative)
+        {
+            return Err(invalid("a proposed path is protected or unsupported"));
+        }
+        let target = project.join(relative);
+        let normal = recode_gate::paths::normalize(&target, &project);
+        if guard.check(&normal).is_some() {
+            return Err(invalid("a proposed path is protected"));
+        }
+        let new = new.ok_or_else(|| invalid("file deletions are not supported by handoff"))?;
+        if let Some(old) = &old {
+            clean_text_bytes(old)?;
+        }
+        clean_text_bytes(&new)?;
+        let path = after
+            .get(&name)
+            .ok_or_else(|| invalid("a proposed file is missing"))?;
+        let meta =
+            fs::symlink_metadata(path).map_err(|_| invalid("cannot inspect a proposed file"))?;
+        if !meta.is_file() || meta.file_type().is_symlink() {
+            return Err(invalid("a proposed file is not regular"));
+        }
+        #[cfg(unix)]
+        let new_mode = {
+            use std::os::unix::fs::PermissionsExt;
+            if meta.permissions().mode() & 0o7000 != 0 {
+                return Err(invalid("special permission bits are unsupported"));
+            }
+            meta.permissions().mode() & 0o777
+        };
+        #[cfg(not(unix))]
+        return Err(invalid("handoff requires Unix-style permissions"));
+        let old_label = if old.is_some() {
+            format!("a/{name}")
+        } else {
+            "/dev/null".to_string()
+        };
+        let new_label = format!("b/{name}");
+        let patch = recode_ffi::diff_unified(
+            old.as_deref().unwrap_or_default(),
+            &new,
+            &old_label,
+            &new_label,
+        )
+        .map_err(|_| invalid("cannot prepare the diff"))?;
+        let text = if patch.text.is_empty() {
+            format!("[{name}: empty file created]\n")
+        } else {
+            patch.text
+        };
+        if diff.len().saturating_add(text.len()) > MAX_DIFF {
+            diff_truncated = true;
+        } else if !diff_truncated {
+            diff.push_str(&text);
+        }
+        let kind = if old.is_some() {
+            ChangeKind::Update
+        } else {
+            ChangeKind::Create
+        };
+        let change = Change {
+            path: name,
+            kind,
+            before: old,
+            after: new,
+            new_mode,
+        };
+        check_target(&project, &change)?;
+        changes.push(change);
+    }
+    let seal = Seal {
+        format: PLAN_FORMAT,
+        workspace: clean_path(&workspace)?,
+        project: clean_path(&project)?,
+        check,
+        changes: changes
+            .iter()
+            .map(|change| SealChange {
+                path: &change.path,
+                before_sha256: change
+                    .before
+                    .as_ref()
+                    .map(|bytes| hex::encode(recode_ffi::sha256(bytes))),
+                after_sha256: hex::encode(recode_ffi::sha256(&change.after)),
+                new_mode: change.new_mode,
+            })
+            .collect(),
+    };
+    let encoded =
+        serde_json::to_vec(&seal).map_err(|_| invalid("cannot encode the handoff plan"))?;
+    crate::require_clean(&Value::String(diff.clone()))
+        .map_err(|_| invalid("the proposed diff contains credential-like text"))?;
+    let id = hex::encode(recode_ffi::sha256(&encoded));
+    Ok(Plan {
+        id,
+        workspace,
+        project,
+        check,
+        changes,
+        diff,
+        diff_truncated,
+    })
+}
+
+/// Check every existing component for links and compare the target with the retained baseline.
+/// These checks are not atomic with later writes; unrelated concurrent writers must be stopped.
+#[derive(Debug, PartialEq, Eq)]
+struct ExistingMetadata {
+    mode: u32,
+    uid: u32,
+    gid: u32,
+    device: u64,
+    inode: u64,
+}
+
+fn check_target(project: &Path, change: &Change) -> Result<Option<ExistingMetadata>, HandoffError> {
+    let relative = Path::new(&change.path);
+    let parts: Vec<_> = relative.components().collect();
+    let mut path = project.to_path_buf();
+    for (index, part) in parts.iter().enumerate() {
+        let Component::Normal(name) = part else {
+            return Err(invalid("invalid project path"));
+        };
+        path.push(name);
+        let last = index + 1 == parts.len();
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return if change.before.is_some() {
+                    Err(HandoffError::Conflict {
+                        path: change.path.clone(),
+                        reason: "the original file is missing",
+                    })
+                } else {
+                    Ok(None)
+                };
+            }
+            Err(_) => {
+                return Err(HandoffError::Conflict {
+                    path: change.path.clone(),
+                    reason: "cannot inspect the destination",
+                });
+            }
+        };
+        if metadata.file_type().is_symlink() {
+            return Err(HandoffError::Conflict {
+                path: change.path.clone(),
+                reason: "the destination contains a symlink",
+            });
+        }
+        if !last {
+            if !metadata.is_dir() {
+                return Err(HandoffError::Conflict {
+                    path: change.path.clone(),
+                    reason: "a parent is not a directory",
+                });
+            }
+            continue;
+        }
+        if !metadata.is_file() {
+            return Err(HandoffError::Conflict {
+                path: change.path.clone(),
+                reason: "the destination is not a regular file",
+            });
+        }
+        let Some(expected) = &change.before else {
+            return Err(HandoffError::Conflict {
+                path: change.path.clone(),
+                reason: "a new-file destination already exists",
+            });
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let mode = metadata.permissions().mode();
+            if mode & 0o7000 != 0 || mode & 0o222 == 0 {
+                return Err(HandoffError::Conflict {
+                    path: change.path.clone(),
+                    reason: "special or read-only permissions are unsupported",
+                });
+            }
+            if metadata.nlink() != 1 {
+                return Err(HandoffError::Conflict {
+                    path: change.path.clone(),
+                    reason: "hard-linked files are unsupported",
+                });
+            }
+        }
+        let file = File::open(&path).map_err(|_| HandoffError::Conflict {
+            path: change.path.clone(),
+            reason: "cannot read the original file",
+        })?;
+        let opened = file.metadata().map_err(|_| HandoffError::Conflict {
+            path: change.path.clone(),
+            reason: "cannot inspect the original file",
+        })?;
+        #[cfg(unix)]
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        #[cfg(unix)]
+        if !opened.is_file()
+            || opened.dev() != metadata.dev()
+            || opened.ino() != metadata.ino()
+            || opened.nlink() != 1
+            || opened.mode() != metadata.mode()
+            || opened.uid() != metadata.uid()
+            || opened.gid() != metadata.gid()
+        {
+            return Err(HandoffError::Conflict {
+                path: change.path.clone(),
+                reason: "the original file changed while being inspected",
+            });
+        }
+        match recode_ffi::file_has_visible_xattrs(&file) {
+            Ok(false) => {}
+            Ok(true) => {
+                return Err(HandoffError::Conflict {
+                    path: change.path.clone(),
+                    reason: "visible extended attributes or ACLs are unsupported",
+                });
+            }
+            Err(_) => {
+                return Err(HandoffError::Conflict {
+                    path: change.path.clone(),
+                    reason: "cannot verify extended attributes",
+                });
+            }
+        }
+        let mut current = Vec::new();
+        file.take(MAX_FILE_BYTES + 1)
+            .read_to_end(&mut current)
+            .map_err(|_| HandoffError::Conflict {
+                path: change.path.clone(),
+                reason: "cannot read the original file",
+            })?;
+        if current.len() as u64 > MAX_FILE_BYTES {
+            return Err(HandoffError::Conflict {
+                path: change.path.clone(),
+                reason: "the original file exceeds the size limit",
+            });
+        }
+        if &current != expected {
+            return Err(HandoffError::Conflict {
+                path: change.path.clone(),
+                reason: "the original file has changed since the snapshot",
+            });
+        }
+        #[cfg(unix)]
+        return Ok(Some(ExistingMetadata {
+            mode: metadata.permissions().mode() & 0o777,
+            uid: metadata.uid(),
+            gid: metadata.gid(),
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        }));
+        #[cfg(not(unix))]
+        return Err(invalid("handoff requires Unix-style metadata"));
+    }
+    Err(invalid("empty project path"))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    format: String,
+    event: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plan_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+}
+
+fn record(
+    file: &mut File,
+    event: &str,
+    plan_id: Option<&str>,
+    project: Option<&str>,
+    path: Option<&str>,
+) -> Result<(), HandoffError> {
+    let entry = Record {
+        format: JOURNAL_FORMAT.into(),
+        event: event.into(),
+        plan_id: plan_id.map(str::to_owned),
+        project: project.map(str::to_owned),
+        path: path.map(str::to_owned),
+    };
+    let mut bytes =
+        serde_json::to_vec(&entry).map_err(|_| invalid("cannot encode application journal"))?;
+    bytes.push(b'\n');
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+/// Explicitly apply an already reviewed plan. The ID must match a previously displayed plan.
+pub fn apply(plan: Plan, expected_id: &str) -> Result<usize, HandoffError> {
+    apply_inner(plan, expected_id, |_| Ok(()))
+}
+
+fn apply_inner(
+    plan: Plan,
+    expected_id: &str,
+    mut after_write: impl FnMut(usize) -> Result<(), String>,
+) -> Result<usize, HandoffError> {
+    if plan.id != expected_id {
+        return Err(HandoffError::PlanChanged);
+    }
+    if plan.changes.is_empty() {
+        return Err(invalid("there are no changes to apply"));
+    }
+    if fs::symlink_metadata(plan.workspace.join(JOURNAL_NAME)).is_ok() {
+        return Err(HandoffError::AlreadyAttempted);
+    }
+    // No project write begins until every target has been checked a second time.
+    for change in &plan.changes {
+        check_target(&plan.project, change)?;
+    }
+    let journal_path = plan.workspace.join(JOURNAL_NAME);
+    let mut journal = match OpenOptions::new()
+        .append(true)
+        .create_new(true)
+        .open(&journal_path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(HandoffError::AlreadyAttempted);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    record(
+        &mut journal,
+        "started",
+        Some(&plan.id),
+        Some(clean_path(&plan.project)?),
+        None,
+    )?;
+    File::open(&plan.workspace)?.sync_all()?;
+    for (index, change) in plan.changes.iter().enumerate() {
+        record(&mut journal, "file_started", None, None, Some(&change.path)).map_err(|error| {
+            HandoffError::Interrupted {
+                path: change.path.clone(),
+                reason: error.to_string(),
+            }
+        })?;
+        let result = apply_one(&plan.project, change).and_then(|()| after_write(index));
+        if let Err(reason) = result {
+            return Err(HandoffError::Interrupted {
+                path: change.path.clone(),
+                reason,
+            });
+        }
+        record(
+            &mut journal,
+            "file_finished",
+            None,
+            None,
+            Some(&change.path),
+        )
+        .map_err(|error| HandoffError::Interrupted {
+            path: change.path.clone(),
+            reason: error.to_string(),
+        })?;
+    }
+    record(&mut journal, "complete", None, None, None).map_err(|error| {
+        HandoffError::Interrupted {
+            path: "the final journal record".into(),
+            reason: error.to_string(),
+        }
+    })?;
+    Ok(plan.changes.len())
+}
+
+fn apply_one(project: &Path, change: &Change) -> Result<(), String> {
+    let target = project.join(&change.path);
+    let parent = target.parent().ok_or("invalid destination")?;
+    let original = check_target(project, change).map_err(|error| error.to_string())?;
+    fs::create_dir_all(parent).map_err(|_| "cannot create a parent directory")?;
+    // Check again after directory creation and immediately before preparing the replacement.
+    if check_target(project, change).map_err(|error| error.to_string())? != original {
+        return Err("the destination metadata changed".into());
+    }
+    let mut temp =
+        tempfile::NamedTempFile::new_in(parent).map_err(|_| "cannot create the temporary file")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let mode = original.as_ref().map(|p| p.mode).unwrap_or(change.new_mode);
+        if let Some(existing) = &original {
+            let metadata = temp
+                .as_file()
+                .metadata()
+                .map_err(|_| "cannot inspect temporary file ownership")?;
+            if metadata.uid() != existing.uid || metadata.gid() != existing.gid {
+                return Err("cannot preserve the original file ownership".into());
+            }
+            match recode_ffi::file_has_visible_xattrs(temp.as_file()) {
+                Ok(false) => {}
+                Ok(true) => {
+                    return Err("the temporary file inherited extended attributes or ACLs".into());
+                }
+                Err(_) => return Err("cannot verify temporary file attributes".into()),
+            }
+        }
+        temp.as_file()
+            .set_permissions(Permissions::from_mode(mode))
+            .map_err(|_| "cannot set file permissions")?;
+    }
+    temp.write_all(&change.after)
+        .map_err(|_| "cannot write the temporary file")?;
+    temp.as_file()
+        .sync_all()
+        .map_err(|_| "cannot sync the temporary file")?;
+    if check_target(project, change).map_err(|error| error.to_string())? != original {
+        return Err("the destination metadata changed".into());
+    }
+    if change.before.is_some() {
+        temp.persist(&target)
+            .map_err(|_| "cannot replace the original file")?;
+    } else {
+        temp.persist_noclobber(&target)
+            .map_err(|_| "cannot create the new file without replacing another file")?;
+    }
+    File::open(parent)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|_| "cannot sync the destination directory")?;
+    Ok(())
+}
+
+/// Read-only state of an application attempt. An unfinished or torn journal is never replayed.
+pub struct ApplyStatus {
+    pub plan_id: Option<String>,
+    pub project: Option<String>,
+    pub applied: Vec<String>,
+    pub active: Option<String>,
+    pub complete: bool,
+    pub incomplete_tail: bool,
+}
+
+pub fn inspect(workspace: &Path) -> Result<Option<ApplyStatus>, HandoffError> {
+    let path = workspace.join(JOURNAL_NAME);
+    let meta = match fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > MAX_JOURNAL {
+        return Err(invalid("application journal is not a bounded regular file"));
+    }
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(MAX_JOURNAL + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_JOURNAL {
+        return Err(invalid("application journal is too large"));
+    }
+    let incomplete_tail = !bytes.is_empty() && bytes.last() != Some(&b'\n');
+    if incomplete_tail {
+        bytes.truncate(
+            bytes
+                .iter()
+                .rposition(|byte| *byte == b'\n')
+                .map_or(0, |i| i + 1),
+        );
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| invalid("invalid application journal"))?;
+    let mut status: Option<ApplyStatus> = None;
+    let mut seen = HashSet::new();
+    for line in text.lines() {
+        let item: Record =
+            serde_json::from_str(line).map_err(|_| invalid("invalid application journal"))?;
+        if item.format != JOURNAL_FORMAT {
+            return Err(invalid("unsupported application journal"));
+        }
+        match (item.event.as_str(), &mut status) {
+            ("started", None) if item.path.is_none() => {
+                let id = item.plan_id.ok_or_else(|| invalid("missing plan ID"))?;
+                let project = item
+                    .project
+                    .ok_or_else(|| invalid("missing project path"))?;
+                if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(invalid("invalid plan ID"));
+                }
+                if !Path::new(&project).is_absolute() {
+                    return Err(invalid("invalid application project path"));
+                }
+                clean_path(Path::new(&project))?;
+                status = Some(ApplyStatus {
+                    plan_id: Some(id),
+                    project: Some(project),
+                    applied: Vec::new(),
+                    active: None,
+                    complete: false,
+                    incomplete_tail,
+                });
+            }
+            ("file_started", Some(state))
+                if !state.complete
+                    && state.active.is_none()
+                    && item.plan_id.is_none()
+                    && item.project.is_none() =>
+            {
+                let path = item
+                    .path
+                    .ok_or_else(|| invalid("missing application path"))?;
+                if snapshot::safe_relative(Path::new(&path)).as_deref() != Some(path.as_str())
+                    || restricted_path(Path::new(&path))
+                    || !seen.insert(path.clone())
+                {
+                    return Err(invalid("invalid application path"));
+                }
+                state.active = Some(path);
+            }
+            ("file_finished", Some(state))
+                if !state.complete
+                    && item.plan_id.is_none()
+                    && item.project.is_none()
+                    && item.path == state.active
+                    && state.active.is_some() =>
+            {
+                if let Some(path) = state.active.take() {
+                    state.applied.push(path);
+                }
+            }
+            ("complete", Some(state))
+                if !state.complete
+                    && state.active.is_none()
+                    && item.plan_id.is_none()
+                    && item.project.is_none()
+                    && item.path.is_none() =>
+            {
+                state.complete = true;
+            }
+            _ => return Err(invalid("invalid application journal sequence")),
+        }
+    }
+    Ok(Some(status.unwrap_or(ApplyStatus {
+        plan_id: None,
+        project: None,
+        applied: Vec::new(),
+        active: None,
+        complete: false,
+        incomplete_tail,
+    })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    struct Fixture {
+        temp: tempfile::TempDir,
+        workspace: PathBuf,
+        project: PathBuf,
+    }
+
+    impl Fixture {
+        fn new(check: Option<bool>) -> Self {
+            let temp = tempfile::tempdir().unwrap();
+            let workspace = temp.path().join("swarm");
+            let project = temp.path().join("project");
+            fs::create_dir(&workspace).unwrap();
+            fs::create_dir(&project).unwrap();
+            fs::create_dir(workspace.join("base")).unwrap();
+            fs::create_dir(workspace.join("work")).unwrap();
+            let mut writer = progress::Writer::create(&workspace).unwrap();
+            writer
+                .record(progress::Phase::Build, progress::Status::Started)
+                .unwrap();
+            writer
+                .record(progress::Phase::Build, progress::Status::Finished)
+                .unwrap();
+            if let Some(passed) = check {
+                writer
+                    .record(progress::Phase::Check, progress::Status::Started)
+                    .unwrap();
+                writer
+                    .record(
+                        progress::Phase::Check,
+                        if passed {
+                            progress::Status::Finished
+                        } else {
+                            progress::Status::Failed
+                        },
+                    )
+                    .unwrap();
+            }
+            writer
+                .record(progress::Phase::Review, progress::Status::Started)
+                .unwrap();
+            writer
+                .record(progress::Phase::Review, progress::Status::Finished)
+                .unwrap();
+            writer
+                .record(progress::Phase::Run, progress::Status::Complete)
+                .unwrap();
+            Self {
+                temp,
+                workspace,
+                project,
+            }
+        }
+        fn put(&self, directory: &str, name: &str, text: &str) {
+            let root = match directory {
+                "project" => self.project.clone(),
+                other => self.workspace.join(other),
+            };
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        fn plan(&self) -> Result<Plan, HandoffError> {
+            plan(&self.workspace, &self.project, self.temp.path(), None)
+        }
+    }
+
+    #[test]
+    fn review_then_apply_updates_existing_and_creates_new_files() {
+        let f = Fixture::new(Some(true));
+        f.put("base", "file.c", "old\n");
+        f.put("work", "file.c", "new\n");
+        f.put("project", "file.c", "old\n");
+        fs::set_permissions(f.project.join("file.c"), Permissions::from_mode(0o640)).unwrap();
+        f.put("work", "new/empty.txt", "");
+        f.put("work", "new/code.c", "int x;\n");
+        f.put("project", "unrelated", "keep\n");
+        let plan = f.plan().unwrap();
+        assert_eq!(plan.check(), CheckState::Passed);
+        assert_eq!(plan.changes().len(), 3);
+        assert!(plan.diff().contains("-old\n+new"));
+        assert!(plan.diff().contains("empty file created"));
+        let id = plan.id().to_owned();
+        assert_eq!(apply(plan, &id).unwrap(), 3);
+        assert_eq!(
+            fs::read_to_string(f.project.join("file.c")).unwrap(),
+            "new\n"
+        );
+        assert_eq!(
+            fs::read_to_string(f.project.join("new/code.c")).unwrap(),
+            "int x;\n"
+        );
+        assert!(f.project.join("new/empty.txt").exists());
+        assert_eq!(
+            fs::read_to_string(f.project.join("unrelated")).unwrap(),
+            "keep\n"
+        );
+        assert_eq!(
+            fs::metadata(f.project.join("file.c"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o640
+        );
+        let state = inspect(&f.workspace).unwrap().unwrap();
+        assert!(state.complete && state.active.is_none() && !state.incomplete_tail);
+        assert_eq!(state.plan_id.as_deref(), Some(id.as_str()));
+        assert_eq!(state.applied, vec!["file.c", "new/code.c", "new/empty.txt"]);
+    }
+
+    #[test]
+    fn all_targets_are_rechecked_before_the_first_write() {
+        let f = Fixture::new(None);
+        for name in ["a", "z"] {
+            f.put("base", name, "old\n");
+            f.put("work", name, "new\n");
+            f.put("project", name, "old\n");
+        }
+        let plan = f.plan().unwrap();
+        let id = plan.id().to_owned();
+        f.put("project", "z", "someone else's edit\n");
+        assert!(matches!(
+            apply(plan, &id),
+            Err(HandoffError::Conflict { .. })
+        ));
+        assert_eq!(fs::read_to_string(f.project.join("a")).unwrap(), "old\n");
+        assert_eq!(
+            fs::read_to_string(f.project.join("z")).unwrap(),
+            "someone else's edit\n"
+        );
+        assert!(inspect(&f.workspace).unwrap().is_none());
+    }
+
+    #[test]
+    fn changed_proposal_requires_a_new_review_id() {
+        let f = Fixture::new(None);
+        f.put("base", "file", "old");
+        f.put("work", "file", "first");
+        f.put("project", "file", "old");
+        let previous = f.plan().unwrap().id().to_owned();
+        f.put("work", "file", "second");
+        let current = f.plan().unwrap();
+        assert_ne!(previous, current.id());
+        assert!(matches!(
+            apply(current, &previous),
+            Err(HandoffError::PlanChanged)
+        ));
+        assert_eq!(fs::read_to_string(f.project.join("file")).unwrap(), "old");
+        assert!(inspect(&f.workspace).unwrap().is_none());
+    }
+
+    #[test]
+    fn interrupted_write_is_recorded_and_cannot_be_replayed() {
+        let f = Fixture::new(None);
+        for name in ["a", "b"] {
+            f.put("base", name, "old");
+            f.put("work", name, "new");
+            f.put("project", name, "old");
+        }
+        let first = f.plan().unwrap();
+        let second = f.plan().unwrap();
+        let id = first.id().to_owned();
+        assert!(matches!(
+            apply_inner(first, &id, |_| Err("simulated interruption".into())),
+            Err(HandoffError::Interrupted { .. })
+        ));
+        let state = inspect(&f.workspace).unwrap().unwrap();
+        assert_eq!(state.active.as_deref(), Some("a"));
+        assert!(!state.complete);
+        assert!(state.applied.is_empty());
+        assert_eq!(fs::read_to_string(f.project.join("a")).unwrap(), "new");
+        assert_eq!(fs::read_to_string(f.project.join("b")).unwrap(), "old");
+        assert!(matches!(
+            apply(second, &id),
+            Err(HandoffError::AlreadyAttempted)
+        ));
+    }
+
+    #[test]
+    fn competing_application_attempts_cannot_both_start() {
+        use std::sync::{Arc, Barrier};
+        let f = Fixture::new(None);
+        f.put("base", "file", "old");
+        f.put("work", "file", "new");
+        f.put("project", "file", "old");
+        let plans = [f.plan().unwrap(), f.plan().unwrap()];
+        let barrier = Arc::new(Barrier::new(2));
+        let workers: Vec<_> = plans
+            .into_iter()
+            .map(|plan| {
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    let id = plan.id().to_owned();
+                    barrier.wait();
+                    apply(plan, &id)
+                })
+            })
+            .collect();
+        let results: Vec<_> = workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect();
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(fs::read_to_string(f.project.join("file")).unwrap(), "new");
+        assert!(inspect(&f.workspace).unwrap().unwrap().complete);
+    }
+
+    #[test]
+    fn a_torn_start_record_is_unknown_and_blocks_another_attempt() {
+        let f = Fixture::new(None);
+        f.put("base", "file", "old");
+        f.put("work", "file", "new");
+        f.put("project", "file", "old");
+        let plan = f.plan().unwrap();
+        let id = plan.id().to_owned();
+        fs::write(
+            f.workspace.join(JOURNAL_NAME),
+            b"{\"format\":\"recode-swarm-apply",
+        )
+        .unwrap();
+        let state = inspect(&f.workspace).unwrap().unwrap();
+        assert!(state.incomplete_tail && !state.complete);
+        assert!(state.plan_id.is_none() && state.project.is_none());
+        assert!(matches!(
+            apply(plan, &id),
+            Err(HandoffError::AlreadyAttempted)
+        ));
+        assert_eq!(fs::read_to_string(f.project.join("file")).unwrap(), "old");
+    }
+
+    #[test]
+    fn partial_multi_file_application_reports_completed_and_unknown_files() {
+        let f = Fixture::new(None);
+        for name in ["a", "b", "c"] {
+            f.put("base", name, "old");
+            f.put("work", name, "new");
+            f.put("project", name, "old");
+        }
+        let plan = f.plan().unwrap();
+        let id = plan.id().to_owned();
+        let result = apply_inner(plan, &id, |index| {
+            if index == 1 {
+                Err("simulated interruption".into())
+            } else {
+                Ok(())
+            }
+        });
+        assert!(matches!(result, Err(HandoffError::Interrupted { .. })));
+        let state = inspect(&f.workspace).unwrap().unwrap();
+        assert_eq!(state.applied, vec!["a"]);
+        assert_eq!(state.active.as_deref(), Some("b"));
+        assert!(!state.complete);
+        assert_eq!(fs::read_to_string(f.project.join("a")).unwrap(), "new");
+        assert_eq!(fs::read_to_string(f.project.join("b")).unwrap(), "new");
+        assert_eq!(fs::read_to_string(f.project.join("c")).unwrap(), "old");
+    }
+
+    #[test]
+    fn incomplete_runs_and_new_file_collisions_are_refused() {
+        let f = Fixture::new(None);
+        f.put("work", "new", "proposed");
+        let plan = f.plan().unwrap();
+        let id = plan.id().to_owned();
+        f.put("project", "new", "existing");
+        assert!(matches!(
+            apply(plan, &id),
+            Err(HandoffError::Conflict { .. })
+        ));
+        assert_eq!(
+            fs::read_to_string(f.project.join("new")).unwrap(),
+            "existing"
+        );
+        assert!(inspect(&f.workspace).unwrap().is_none());
+
+        fs::write(f.workspace.join("progress.jsonl"),
+            "{\"format\":\"recode-swarm-progress@v1\",\"phase\":\"build\",\"status\":\"started\"}\n").unwrap();
+        assert!(matches!(f.plan(), Err(HandoffError::Incomplete)));
+    }
+
+    #[test]
+    fn failed_checks_symlinks_and_protected_files_are_refused() {
+        let failed = Fixture::new(Some(false));
+        assert!(matches!(failed.plan(), Err(HandoffError::CheckFailed)));
+        let f = Fixture::new(None);
+        f.put("base", "file", "old");
+        f.put("work", "file", "new");
+        f.put("project", "other", "old");
+        std::os::unix::fs::symlink("other", f.project.join("file")).unwrap();
+        assert!(matches!(f.plan(), Err(HandoffError::Conflict { .. })));
+        fs::remove_file(f.project.join("file")).unwrap();
+        f.put("project", "file", "old");
+        f.put("work", ".env", "not a secret");
+        assert!(matches!(f.plan(), Err(HandoffError::Invalid(_))));
+    }
+
+    #[test]
+    fn hard_linked_targets_are_refused_without_changing_either_name() {
+        let f = Fixture::new(None);
+        f.put("base", "file", "old");
+        f.put("work", "file", "new");
+        f.put("project", "file", "old");
+        fs::hard_link(f.project.join("file"), f.project.join("alias")).unwrap();
+        assert!(matches!(
+            f.plan(),
+            Err(HandoffError::Conflict {
+                reason: "hard-linked files are unsupported",
+                ..
+            })
+        ));
+        assert_eq!(fs::read_to_string(f.project.join("file")).unwrap(), "old");
+        assert_eq!(fs::read_to_string(f.project.join("alias")).unwrap(), "old");
+    }
+
+    #[test]
+    fn mode_only_changes_are_refused_instead_of_being_silently_lost() {
+        let f = Fixture::new(None);
+        f.put("base", "file", "same");
+        f.put("work", "file", "same");
+        f.put("project", "file", "same");
+        fs::set_permissions(f.workspace.join("base/file"), Permissions::from_mode(0o644)).unwrap();
+        fs::set_permissions(f.workspace.join("work/file"), Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(f.plan(), Err(HandoffError::Invalid(_))));
+        assert_eq!(fs::read_to_string(f.project.join("file")).unwrap(), "same");
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn targets_with_visible_extended_attributes_are_refused() {
+        let f = Fixture::new(None);
+        f.put("base", "file", "old");
+        f.put("work", "file", "new");
+        f.put("project", "file", "old");
+        let outcome = std::process::Command::new("/usr/bin/python3")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("PYTHONNOUSERSITE", "1")
+            .arg("-c")
+            .arg("import os, sys; os.setxattr(sys.argv[1], 'user.recode_test', b'value')")
+            .arg(f.project.join("file"))
+            .output();
+        if !outcome.as_ref().is_ok_and(|output| output.status.success()) {
+            eprintln!("skipped: Python or user extended attributes are unavailable");
+            return;
+        }
+        assert!(matches!(
+            f.plan(),
+            Err(HandoffError::Conflict {
+                reason: "visible extended attributes or ACLs are unsupported",
+                ..
+            })
+        ));
+        assert_eq!(fs::read_to_string(f.project.join("file")).unwrap(), "old");
+    }
+
+    #[test]
+    fn secret_like_proposed_text_and_file_deletions_are_refused() {
+        let f = Fixture::new(None);
+        f.put("base", "file", "old");
+        f.put("work", "file", "API_TOKEN=abcdefghijklmnopqrstuvwx\n");
+        f.put("project", "file", "old");
+        assert!(matches!(f.plan(), Err(HandoffError::Invalid(_))));
+        fs::remove_file(f.workspace.join("work/file")).unwrap();
+        assert!(matches!(f.plan(), Err(HandoffError::Invalid(_))));
+        assert!(inspect(&f.workspace).unwrap().is_none());
+    }
+}

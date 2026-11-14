@@ -80,6 +80,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
 | `recode-pedal@v1` | `spec/recode-pedal-v1.md` | Pedals: JSON-RPC over a child process's stdin and stdout |
 | `recode-rack@v1` | `spec/recode-rack-v1.md` | Rack tools: an executable that describes itself and runs |
+| `recode-worker-batch@v1`, `recode-worker-report@v1`, `recode-worker-snapshot@v1` | `crates/recode-agent/src/swarm/workers.rs` | Bounded local read-only dispatch, results and snapshot identities; no network transport |
 | Native ABI v1 | `native/include/recode_native.h` | Rust to C |
 | Engine ABI v1 | `engine/include/recode_engine.h` | Rust to C++ |
 

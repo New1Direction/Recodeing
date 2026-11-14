@@ -19,6 +19,8 @@ pub enum Booth {
     Auto,
     /// Refuse the command if confinement is unavailable.
     Required,
+    /// Run inside the explicitly configured disposable software-emulated VM.
+    Vm,
 }
 
 /// Command execution settings fixed for a conversation.
@@ -27,8 +29,11 @@ pub struct ExecutionOptions {
     pub booth: Booth,
     /// The recode executable, which re-executes itself as the jail launcher.
     pub launcher: Option<PathBuf>,
+    /// Paths that must remain read-only when the jail is active.
+    pub protected_paths: Vec<PathBuf>,
     /// Optional per-file read policy, applied before search opens a file.
     pub read_allowed: Option<Arc<ReadPolicy>>,
+    pub vm: Option<Arc<crate::VmConfig>>,
 }
 
 pub(crate) fn run_command(
@@ -38,6 +43,12 @@ pub(crate) fn run_command(
     timeout_ms: u64,
     options: &ExecutionOptions,
 ) -> ToolOutput {
+    if options.booth == Booth::Vm {
+        let Some(config) = &options.vm else {
+            return ToolOutput::error("the VM configuration is unavailable; command did not run");
+        };
+        return crate::vm::run(config, root, cwd, command, timeout_ms);
+    }
     let shell = if Path::new("/bin/bash").is_file() {
         "/bin/bash"
     } else {
@@ -54,7 +65,7 @@ pub(crate) fn run_command(
             let Some(exe) = options.launcher.as_ref() else {
                 return ToolOutput::error("the jail launcher is unavailable; command did not run");
             };
-            match recode_ffi::wrap_jail(exe, root, &argv) {
+            match recode_ffi::wrap_jail_with_protected(exe, root, &options.protected_paths, &argv) {
                 Ok(wrapped) => {
                     argv = wrapped;
                     "requested"
@@ -69,6 +80,7 @@ pub(crate) fn run_command(
                 }
             }
         }
+        Booth::Vm => return ToolOutput::error("the VM command could not be prepared"),
     };
     let options = ProcessOptions {
         argv,
@@ -111,7 +123,9 @@ pub(crate) fn run_command(
         ToolOutput::ok(text)
     };
     output.with_display(Display::Command { command: command.into(), exit_code: result.exit_code, background_pid: None, timed_out: result.timed_out })
-        .with_data(json!({"booth":confinement,"exit_code":result.exit_code,"stdout_dropped":result.stdout_dropped,"stderr_dropped":result.stderr_dropped}))
+        .with_data(json!({"booth":confinement,"exit_code":result.exit_code,"timed_out":result.timed_out,
+            "outcome_unknown":result.timed_out || result.signal.is_some() || result.exit_code.is_none(),
+            "stdout_dropped":result.stdout_dropped,"stderr_dropped":result.stderr_dropped}))
 }
 
 fn command_environment(

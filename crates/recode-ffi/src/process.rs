@@ -1,4 +1,6 @@
 use std::ffi::{CStr, CString, OsStr, OsString, c_char, c_int, c_void};
+use std::fs::File;
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
@@ -67,8 +69,19 @@ struct JailOpts {
     protected_paths: *const *const c_char,
 }
 
+#[repr(C)]
+struct NativeJailCaps {
+    fs_confine: i32,
+    net_deny: i32,
+    net_loopback: i32,
+    reserved: i32,
+    mechanism: [c_char; 64],
+    detail: [c_char; 192],
+}
+
 unsafe extern "C" {
     fn rcn_last_errno() -> i32;
+    fn rcn_file_has_xattrs(fd: i32, out: *mut i32) -> i32;
     fn rcn_proc_spawn(opts: *const SpawnOpts, out: *mut *mut c_void) -> i32;
     fn rcn_proc_pump(
         proc: *mut c_void,
@@ -87,6 +100,7 @@ unsafe extern "C" {
         argv: *const *const c_char,
         out: *mut *mut *mut c_char,
     ) -> i32;
+    fn rcn_jail_probe(out: *mut NativeJailCaps) -> i32;
     fn rcn_argv_free(argv: *mut *mut c_char);
     fn rcn_jail_main(argc: c_int, argv: *mut *mut c_char) -> c_int;
     fn rcn_sha256(data: *const u8, len: usize, out: *mut u8);
@@ -105,6 +119,16 @@ pub enum NativeError {
     },
     #[error("the process may have started; its outcome is unknown ({source})")]
     OutcomeUnknown { source: Box<NativeError> },
+}
+
+impl recode_core::Coded for NativeError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Invalid(_) => "native_invalid_argument",
+            Self::Native { .. } => "native_error",
+            Self::OutcomeUnknown { .. } => "outcome_unknown",
+        }
+    }
 }
 
 fn unknown(error: NativeError) -> NativeError {
@@ -189,6 +213,57 @@ pub struct ProcessResult {
     pub stderr: String,
     pub stdout_dropped: u64,
     pub stderr_dropped: u64,
+}
+
+/// Host capabilities reported by the native sandbox probe, before validating any particular path.
+#[derive(Debug)]
+pub struct JailCapabilities {
+    pub fs_confine: bool,
+    pub net_deny: bool,
+    pub net_loopback: bool,
+    pub mechanism: String,
+    pub detail: String,
+}
+
+/// Probe the current host. A positive capability does not guarantee that a specific jail can start.
+pub fn probe_jail() -> Result<JailCapabilities, NativeError> {
+    let mut caps = NativeJailCaps {
+        fs_confine: 0,
+        net_deny: 0,
+        net_loopback: 0,
+        reserved: 0,
+        mechanism: [0; 64],
+        detail: [0; 192],
+    };
+    // SAFETY: caps has the C header's layout and is a valid writable out-parameter.
+    checked(unsafe { rcn_jail_probe(&mut caps) }, "jail probe")?;
+    let text = |value: &[c_char]| {
+        let bytes: Vec<u8> = value
+            .iter()
+            .take_while(|ch| **ch != 0)
+            .map(|ch| *ch as u8)
+            .collect();
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    Ok(JailCapabilities {
+        fs_confine: caps.fs_confine == 1,
+        net_deny: caps.net_deny == 1,
+        net_loopback: caps.net_loopback == 1,
+        mechanism: text(&caps.mechanism),
+        detail: text(&caps.detail),
+    })
+}
+
+/// Check the extended-attribute names visible on an open regular file.
+/// Restricted names may be hidden by the filesystem. Unsupported hosts return an error.
+pub fn file_has_visible_xattrs(file: &File) -> Result<bool, NativeError> {
+    let mut has_attributes = 0i32;
+    // SAFETY: the borrowed file keeps its descriptor open, and the output pointer is valid.
+    checked(
+        unsafe { rcn_file_has_xattrs(file.as_raw_fd(), &mut has_attributes) },
+        "file attribute query",
+    )?;
+    Ok(has_attributes != 0)
 }
 
 /// SHA-256 from the native library, for redacted journal records.
@@ -307,12 +382,28 @@ fn retained(proc: &Process, stream: i32) -> Result<String, NativeError> {
 
 /// Prepare a workspace-write, network-denied jail. An unsupported jail is an error.
 pub fn wrap_jail(exe: &Path, root: &Path, argv: &[OsString]) -> Result<Vec<OsString>, NativeError> {
+    wrap_jail_with_protected(exe, root, &[], argv)
+}
+
+/// Prepare a jail that also keeps the supplied paths read-only. Unsupported combinations are
+/// refused by the native layer; in particular, some Linux temporary paths cannot be protected.
+pub fn wrap_jail_with_protected(
+    exe: &Path,
+    root: &Path,
+    protected: &[PathBuf],
+    argv: &[OsString],
+) -> Result<Vec<OsString>, NativeError> {
     if argv.is_empty() {
         return Err(NativeError::Invalid("arguments"));
     }
     let exe = c_string(exe.as_os_str(), "launcher")?;
     let root = c_string(root.as_os_str(), "project root")?;
     let roots = [root.as_ptr(), ptr::null()];
+    let protected_strings = protected
+        .iter()
+        .map(|path| c_string(path.as_os_str(), "protected path"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let protected_ptrs = pointers(&protected_strings);
     let args = c_strings(argv, "argument")?;
     let args_ptrs = pointers(&args);
     let opts = JailOpts {
@@ -320,7 +411,11 @@ pub fn wrap_jail(exe: &Path, root: &Path, argv: &[OsString]) -> Result<Vec<OsStr
         mode: 2,
         network: 0,
         writable_roots: roots.as_ptr(),
-        protected_paths: ptr::null(),
+        protected_paths: if protected_strings.is_empty() {
+            ptr::null()
+        } else {
+            protected_ptrs.as_ptr()
+        },
     };
     let mut raw = ptr::null_mut();
     // SAFETY: all pointers refer to live NUL-terminated inputs and raw is a writable out-pointer.

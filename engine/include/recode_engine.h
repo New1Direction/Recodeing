@@ -6,7 +6,7 @@
  *
  *   regex   a linear-time regex engine (Pike VM with a literal prefilter). No backtracking, so a
  *           pattern written by a model cannot hang a search.
- *   search  parallel code search over a directory tree that honours .gitignore and .ignore.
+ *   search  experimental serial line search over a directory tree.
  *   files   list files by glob, newest first; rank file paths against a fuzzy query.
  *   glob    one glob against one path.
  *   diff    line diff, unified diff output, unified patch application, and the edit locator
@@ -24,8 +24,8 @@
  *     with rce_buf_free. JSON is UTF-8; bytes that are not valid UTF-8 (in a path or a line of a
  *     file) are replaced with U+FFFD and the enclosing record carries "lossy": true.
  *   - All functions are thread-safe. A compiled rce_regex may be used from many threads at once.
- *   - Results are deterministic: the same inputs on the same tree give the same bytes, regardless
- *     of how many threads ran.
+ *   - Results are deterministic for the same tree and inputs, except search elapsed time and
+ *     time-limited partial results.
  */
 #ifndef RECODE_ENGINE_H
 #define RECODE_ENGINE_H
@@ -120,23 +120,19 @@ typedef struct rce_walk_opts {
   const char *root;          /* directory to walk, or a single file. Required. */
   const char *const *globs;  /* NULL-terminated include globs relative to root; a leading "!" excludes.
                                 NULL or empty = everything. Later entries win. */
-  int32_t no_ignore;         /* 1 = do not read .gitignore, .ignore or .git/info/exclude */
+  int32_t no_ignore;         /* must be 1: ignore files are not implemented */
   int32_t skip_hidden;       /* 1 = skip names starting with "." (default 0: dotfiles are searched) */
-  int32_t follow_symlinks;   /* 1 = follow, with cycle detection (default 0) */
-  uint32_t max_depth;        /* 0 = unlimited */
+  int32_t follow_symlinks;   /* must be 0; symlinks are skipped */
+  uint32_t max_depth;        /* 0 = up to 64 levels */
   uint64_t max_file_bytes;   /* files larger than this are skipped by content search; 0 = 8 MiB */
-  uint32_t threads;          /* 0 = one per core, clamped to [2, 16] */
+  uint32_t threads;          /* reserved; this implementation is serial */
 } rce_walk_opts;
 
-/* Ignore rules, applied unless no_ignore is set:
- *   - the .git directory itself is always skipped;
- *   - .gitignore and .ignore files in every directory from the repository root down to each file
- *     (.ignore wins over .gitignore in the same directory; deeper files win over shallower);
- *   - <repo>/.git/info/exclude;
- *   - gitignore syntax in full: comments, escapes, "!" negation, leading and inner "/" anchoring,
- *     trailing "/" for directories only, "*", "?", "[...]", and "**" in its three positions;
- *   - an ignored directory is pruned, so nothing inside it can be re-included.
- * The repository root is the nearest ancestor of root that contains ".git" (a directory or file). */
+/* Experimental limits: no_ignore must be 1 and follow_symlinks must be 0, or the call returns
+ * RCE_E_INVAL. Ignore-file parsing is not implemented. The .git directory is always skipped.
+ * The walker is serial and rejects trees over 100,000 entries, or deeper than 64 levels when
+ * max_depth is 0. It returns an error for unreadable entries rather than reporting a complete
+ * result. Path checks can race concurrent filesystem changes; this is not a security boundary. */
 
 /* ============================================================================================
  * search
@@ -156,7 +152,12 @@ typedef struct rce_search_opts {
   uint32_t deadline_ms;      /* wall-clock limit for the whole search; 0 = 20000 */
 } rce_search_opts;
 
-/* Search file contents under walk->root. Files containing a NUL byte in their first 8 KiB are
+/* Search file contents under walk->root. Patterns that can match a newline return RCE_E_INVAL;
+ * this implementation searches individual lines. max_file_bytes is limited to 64 MiB, and a file
+ * with more than 500,000 lines returns RCE_E_LIMIT.
+ * Deadlines and cancellation are checked between operations, not during an individual file
+ * read or regex match. Output is limited to 16 MiB. In files_only mode, match caps do not limit
+ * the file counts. Files containing a NUL byte in their first 8 KiB are
  * binary and skipped. A UTF-8 byte-order mark is not part of the first line.
  * Results are sorted by path (byte order), then by line. out receives JSON:
  *   {"matches":[{"path":"src/a.rs","line":12,"col":5,"text":"...","submatches":[[4,9]],

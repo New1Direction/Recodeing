@@ -2,7 +2,7 @@
  * recode_native.h - the C native layer of Recodeing.
  *
  * C11, POSIX. Builds on macOS and Linux with no dependencies beyond libc.
- * Three modules:
+ * Modules:
  *
  *   proc   run a child process: pipes or a pty, a process group of its own, wall-clock timeout,
  *          TERM-then-KILL of the whole group, output caps that keep the head and the tail.
@@ -11,6 +11,7 @@
  *          launcher process, never between fork and exec of a threaded parent.
  *   tape   korg-ledger@v1: canonical JSON, SHA-256, HMAC-SHA256, chain and DAG verification.
  *          A from-scratch implementation that must reproduce the frozen conformance vectors.
+ *   files  inspect filesystem metadata needed to avoid unsafe replacements.
  *
  * ABI rules
  *   - Every function returns rcn_status unless documented otherwise. 0 is success, negative is failure.
@@ -65,6 +66,12 @@ typedef struct rcn_buf {
 
 /* Release a buffer and zero the struct. Safe on a zeroed struct. */
 void rcn_buf_free(rcn_buf *buf);
+
+/* For an open regular file, report whether any extended-attribute names are visible to the
+ * calling process. Does not change the file offset or take ownership of fd. Returns RCN_E_SYS on
+ * inspection failure and RCN_E_UNSUPPORTED on platforms without this implementation. Attributes
+ * hidden by filesystem permissions may not be reported. Thread-safe. */
+rcn_status rcn_file_has_xattrs(int32_t fd, int32_t *out);
 
 /* ============================================================================================
  * proc

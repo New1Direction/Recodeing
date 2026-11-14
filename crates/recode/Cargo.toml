@@ -22,6 +22,7 @@ recode-ffi.workspace = true
 recode-tools.workspace = true
 recode-store.workspace = true
 anyhow.workspace = true
+serde_json.workspace = true
 clap.workspace = true
 tokio.workspace = true
 

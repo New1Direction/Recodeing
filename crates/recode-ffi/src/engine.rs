@@ -1,4 +1,4 @@
-use std::ffi::{c_char, c_void};
+use std::ffi::{CString, c_char, c_void};
 use std::ptr::{self, NonNull};
 
 #[repr(C)]
@@ -18,6 +18,18 @@ unsafe extern "C" {
         out: *mut EngineBuf,
     ) -> i32;
     fn rce_buf_free(buf: *mut EngineBuf);
+    fn rce_diff_unified(
+        a: *const u8,
+        a_len: usize,
+        b: *const u8,
+        b_len: usize,
+        label_a: *const c_char,
+        label_b: *const c_char,
+        context: u32,
+        out: *mut EngineBuf,
+        added: *mut u32,
+        removed: *mut u32,
+    ) -> i32;
     fn rce_regex_new(
         pattern: *const c_char,
         len: usize,
@@ -47,12 +59,85 @@ impl Drop for Buffer {
 /// A failure from the text engine or its returned JSON.
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
-    #[error("text locator failed (status {0})")]
+    #[error("text engine failed (status {0})")]
     Native(i32),
-    #[error("text locator returned invalid output")]
+    #[error("text engine returned invalid output")]
     InvalidOutput,
     #[error("invalid search pattern: {0}")]
     Pattern(String),
+}
+
+impl recode_core::Coded for EngineError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Native(_) => "engine_error",
+            Self::InvalidOutput => "engine_invalid_output",
+            Self::Pattern(_) => "invalid_pattern",
+        }
+    }
+}
+
+/// A unified text diff and its observed line counts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnifiedDiff {
+    pub text: String,
+    pub added: u32,
+    pub removed: u32,
+}
+
+/// Produce a unified diff using the native text engine.
+///
+/// # Limits
+/// The engine accepts at most 64 MiB of input in total. Labels cannot contain NUL bytes, and
+/// this wrapper requires the resulting diff to be UTF-8.
+pub fn diff_unified(
+    before: &[u8],
+    after: &[u8],
+    old: &str,
+    new: &str,
+) -> Result<UnifiedDiff, EngineError> {
+    let old = CString::new(old).map_err(|_| EngineError::InvalidOutput)?;
+    let new = CString::new(new).map_err(|_| EngineError::InvalidOutput)?;
+    let mut out = Buffer(EngineBuf {
+        ptr: ptr::null_mut(),
+        len: 0,
+        cap: 0,
+    });
+    let mut added = 0;
+    let mut removed = 0;
+    // SAFETY: both slices and labels outlive the call, and the output pointers are writable.
+    let status = unsafe {
+        rce_diff_unified(
+            before.as_ptr(),
+            before.len(),
+            after.as_ptr(),
+            after.len(),
+            old.as_ptr(),
+            new.as_ptr(),
+            3,
+            &mut out.0,
+            &mut added,
+            &mut removed,
+        )
+    };
+    if status != 0 {
+        return Err(EngineError::Native(status));
+    }
+    let text = if out.0.len == 0 {
+        String::new()
+    } else {
+        if out.0.ptr.is_null() {
+            return Err(EngineError::InvalidOutput);
+        }
+        // SAFETY: a successful call returns len initialized bytes owned by out.
+        let bytes = unsafe { std::slice::from_raw_parts(out.0.ptr, out.0.len) };
+        String::from_utf8(bytes.to_vec()).map_err(|_| EngineError::InvalidOutput)?
+    };
+    Ok(UnifiedDiff {
+        text,
+        added,
+        removed,
+    })
 }
 
 /// A compiled linear-time regular expression, owned by the text engine.

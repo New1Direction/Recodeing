@@ -1,0 +1,128 @@
+use recode_agent::eval::{self, EvalOptions, EvalOutcome};
+use recode_llm::{MockError, MockProvider, MockStep};
+use std::path::Path;
+use std::sync::Arc;
+
+fn options() -> EvalOptions {
+    EvalOptions {
+        model: "offline".into(),
+        attempts: 1,
+        max_requests: 42,
+        output_per_request: 1024,
+        max_requested_output: Some(42_000),
+        code_vm: None,
+    }
+}
+
+#[tokio::test]
+async fn compares_both_arms_on_identical_fixtures_with_equal_limits() {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mock-eval.json");
+    let provider = Arc::new(MockProvider::from_file("mock", &script).unwrap());
+    let report = eval::run(provider.clone(), options(), |_, _, _| {})
+        .await
+        .unwrap();
+    assert_eq!(report.format, "recode-eval@v1");
+    assert_eq!(report.limits_per_attempt.max_requests, 7);
+    assert_eq!(report.limits_per_attempt.max_requested_output, Some(7000));
+    assert_eq!(report.attempts.len(), 6);
+    assert!(
+        report
+            .attempts
+            .iter()
+            .all(|result| result.outcome == EvalOutcome::Passed)
+    );
+    assert_eq!(
+        report
+            .attempts
+            .iter()
+            .filter(|result| result.arm == "single")
+            .count(),
+        3
+    );
+    assert_eq!(
+        report
+            .attempts
+            .iter()
+            .filter(|result| result.arm == "swarm")
+            .count(),
+        3
+    );
+    assert!(
+        report
+            .attempts
+            .iter()
+            .all(|result| result.usage.input_tokens.is_none())
+    );
+    assert_eq!(provider.requests().len(), 21);
+    assert!(
+        provider
+            .requests()
+            .iter()
+            .all(|request| request.max_output_tokens <= 1024)
+    );
+}
+
+#[tokio::test]
+async fn too_small_a_run_budget_is_rejected_before_the_first_request() {
+    let provider = Arc::new(MockProvider::with_steps("mock", vec![]));
+    let mut settings = options();
+    settings.max_requests = 23;
+    assert!(matches!(
+        eval::run(provider.clone(), settings, |_, _, _| {}).await,
+        Err(eval::EvalError::InvalidLimits)
+    ));
+    assert!(provider.requests().is_empty());
+}
+
+#[tokio::test]
+async fn unknown_provider_outcome_is_an_error_not_a_failed_fixture() {
+    let mut steps = vec![MockStep::fail(MockError::code("outcome_unknown"))];
+    steps.extend((0..15).map(|_| MockStep::text("No change.")));
+    let provider = Arc::new(MockProvider::with_steps("mock", steps));
+    let report = eval::run(provider, options(), |_, _, _| {}).await.unwrap();
+    let first = &report.attempts[0];
+    assert_eq!(first.outcome, EvalOutcome::Errored);
+    assert_eq!(first.detail.as_deref(), Some("outcome_unknown"));
+    assert_eq!(first.usage.failed_requests, 1);
+    assert!(first.usage.input_tokens.is_none());
+    assert!(
+        report
+            .attempts
+            .iter()
+            .any(|result| result.outcome == EvalOutcome::Failed)
+    );
+}
+
+#[tokio::test]
+async fn missing_vm_compiler_stops_before_any_model_request() {
+    use serde_json::json;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let qemu = temp.path().join("fake-qemu");
+    fs::write(&qemu, "#!/usr/bin/python3\nimport re,sys\nb=open(sys.argv[sys.argv.index('-initrd')+1],'rb').read()\nm=re.search(rb'RECODE_VM_RESULT_[0-9a-f]{32}',b).group().decode()\nprint(m+':1')\n").unwrap();
+    fs::set_permissions(&qemu, fs::Permissions::from_mode(0o755)).unwrap();
+    let dummy = temp.path().join("dummy");
+    fs::write(&dummy, b"test-only asset").unwrap();
+    let asset = |path: &Path| json!({"path":path, "sha256":hex::encode(recode_ffi::sha256(&fs::read(path).unwrap()))});
+    let config = temp.path().join("vm.json");
+    fs::write(
+        &config,
+        serde_json::to_vec(&json!({"format":"recode-vm@v1", "qemu":asset(&qemu),
+        "kernel":asset(&dummy), "busybox":asset(&dummy), "bios":asset(&dummy),
+        "linuxboot_dma":asset(&dummy), "kvmvapic":asset(&dummy)}))
+        .unwrap(),
+    )
+    .unwrap();
+    let provider = Arc::new(MockProvider::with_steps("mock", vec![]));
+    let mut settings = options();
+    settings.code_vm = Some(Arc::new(
+        recode_tools::VmConfig::from_file(&config).unwrap(),
+    ));
+    assert!(matches!(
+        eval::run(provider.clone(), settings, |_, _, _| {}).await,
+        Err(eval::EvalError::Infrastructure)
+    ));
+    assert!(provider.requests().is_empty());
+}

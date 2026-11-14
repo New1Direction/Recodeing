@@ -1,0 +1,11 @@
+{
+  "format": "recode-mock@v1",
+  "steps": [
+    {"text": "The demo uses hello.txt, and no tests were provided."},
+    {"text": "The demo uses hello.txt, and no tests were provided."},
+    {"tool_calls": [{"name": "edit_file", "input": {"path": "hello.txt", "old_text": "before", "new_text": "after"}}]},
+    {"text": "Changed hello.txt in the working copy."},
+    {"tool_calls": [{"name": "read_file", "input": {"path": "hello.txt"}}]},
+    {"text": "The proposed file contains the new text. No tests were run."}
+  ]
+}

@@ -11,6 +11,8 @@
 mod command;
 mod files;
 mod search;
+mod vm;
 
 pub use command::{Booth, ExecutionOptions, ReadPolicy};
 pub use files::{PreparedCall, prepare, specs};
+pub use vm::{VmConfig, VmError, run_vm_check};

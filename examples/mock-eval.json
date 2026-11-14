@@ -1,0 +1,28 @@
+{
+  "format": "recode-mock@v1",
+  "steps": [
+    {"tool_calls": [{"name": "write_file", "input": {"path": "settings.json", "content": "{\"api\":{\"host\":\"127.0.0.1\",\"port\":8443},\"debug\":false}\n"}}]},
+    {"text": "Updated the setting."},
+    {"text": "Investigated the fixture."},
+    {"text": "Investigated the fixture."},
+    {"tool_calls": [{"name": "write_file", "input": {"path": "settings.json", "content": "{\"api\":{\"host\":\"127.0.0.1\",\"port\":8443},\"debug\":false}\n"}}]},
+    {"text": "Updated the setting."},
+    {"text": "Reviewed the result."},
+
+    {"tool_calls": [{"name": "write_file", "input": {"path": "summary.json", "content": "{\"count\":3,\"sum\":15}\n"}}]},
+    {"text": "Wrote the summary."},
+    {"text": "Investigated the fixture."},
+    {"text": "Investigated the fixture."},
+    {"tool_calls": [{"name": "write_file", "input": {"path": "summary.json", "content": "{\"count\":3,\"sum\":15}\n"}}]},
+    {"text": "Wrote the summary."},
+    {"text": "Reviewed the result."},
+
+    {"tool_calls": [{"name": "edit_file", "input": {"path": "src/clamp.c", "old_text": "if (value > high) return low;", "new_text": "if (value > high) return high;"}}]},
+    {"text": "Fixed the return statement."},
+    {"text": "Investigated the fixture."},
+    {"text": "Investigated the fixture."},
+    {"tool_calls": [{"name": "edit_file", "input": {"path": "src/clamp.c", "old_text": "if (value > high) return low;", "new_text": "if (value > high) return high;"}}]},
+    {"text": "Fixed the return statement."},
+    {"text": "Reviewed the result."}
+  ]
+}

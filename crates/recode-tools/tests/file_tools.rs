@@ -108,7 +108,9 @@ fn a_required_booth_without_a_launcher_refuses_to_run_the_command() {
     let options = ExecutionOptions {
         booth: Booth::Required,
         launcher: None,
+        protected_paths: Vec::new(),
         read_allowed: None,
+        vm: None,
     };
     let result = recode_tools::prepare(&call, &root)
         .unwrap()

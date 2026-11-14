@@ -60,3 +60,39 @@ fn a_native_launch_failure_does_not_claim_the_command_definitely_never_started()
         other => panic!("unexpected launch outcome: {other:?}"),
     }
 }
+
+#[test]
+fn jail_wrapper_rejects_a_protected_path_with_an_embedded_nul() {
+    use recode_ffi::{NativeError, wrap_jail_with_protected};
+    use std::path::{Path, PathBuf};
+
+    let dir = tempfile::tempdir().unwrap();
+    let protected = PathBuf::from(OsString::from_vec(b"bad\0path".to_vec()));
+    let args = vec![
+        OsString::from("/bin/sh"),
+        OsString::from("-c"),
+        OsString::from("true"),
+    ];
+    let result = wrap_jail_with_protected(Path::new("/bin/sh"), dir.path(), &[protected], &args);
+    assert!(matches!(
+        result,
+        Err(NativeError::Invalid("protected path"))
+    ));
+}
+#[test]
+fn sandbox_probe_returns_host_capabilities() {
+    let caps = recode_ffi::probe_jail().unwrap();
+    assert!(!caps.mechanism.is_empty());
+    assert!(!caps.detail.is_empty());
+}
+
+#[test]
+fn native_errors_expose_stable_codes() {
+    use recode_core::Coded;
+    let error = recode_ffi::NativeError::Invalid("arguments");
+    assert_eq!(error.code(), "native_invalid_argument");
+    let unknown = recode_ffi::NativeError::OutcomeUnknown {
+        source: Box::new(error),
+    };
+    assert_eq!(unknown.code(), "outcome_unknown");
+}

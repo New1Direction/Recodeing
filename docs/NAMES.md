@@ -55,7 +55,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Queue | **Line-up** | A message that waits until the turn ends. | planned |
 | Interrupt (`Esc Esc`) | **Cut** | Stop the turn now. | planned |
 | Command palette (`Ctrl+O`) | **Board** | One searchable list of every command. | planned |
-| Status line, cost, context | **Meter** | Gain, cost so far, and how full the context is. | planned |
+| Status line, cost, context | **Meter** | Shared model-call and requested-output limits with observed token counts; dollar cost and context remain unknown. | partial |
 | Saved prompts, custom commands | **Presets** | Reusable prompts stored as Markdown files. | planned |
 | Execute mode (`-x`) | **One-shot** (`recode -x`) | Run one prompt with no UI and print the answer; approval questions are unavailable. | partial |
 | Stream JSON | **Line out** (`recode-line@v1`) | One JSON object per line, in and out, for scripts. | planned |
@@ -67,6 +67,9 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Amp | Recodeing | In plain words | Status |
 | --- | --- | --- | --- |
 | Task (subagent) | **Overdub** | A helper with its own context that does one job and reports back. | planned |
+| (no Amp equivalent) | **Swarm** (`recode --swarm`) | Investigators, a builder and a reviewer work on a separate copy, with optional repair, a phase journal and reviewed handoff; see README for limits. | partial |
+| (no Amp equivalent) | **Evaluation** (`recode --eval`) | Compare one builder and the swarm on small, versioned file-editing fixtures. | partial |
+| (no Amp equivalent) | **Worker batch** (`recode --worker-batch`) | Run bounded read-only calls against two named local snapshot workers; remote workers are not wired. | partial |
 | Async Task | **Background overdub** | The same, without waiting for it. | planned |
 | Custom agents, agent modes | **Players** | Named agent definitions: a model, instructions and a tool list. | planned |
 | Oracle | **Second Ear** | A stronger model asked for a second opinion, a plan or a review. | planned |

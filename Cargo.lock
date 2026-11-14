@@ -1609,6 +1609,7 @@ dependencies = [
  "recode-llm",
  "recode-store",
  "recode-tools",
+ "serde_json",
  "tempfile",
  "tokio",
 ]
@@ -1617,7 +1618,10 @@ dependencies = [
 name = "recode-agent"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "getrandom 0.4.3",
  "hex",
+ "ignore",
  "recode-core",
  "recode-ext",
  "recode-ffi",
@@ -1666,6 +1670,7 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "libc",
+ "recode-core",
  "serde",
  "serde_json",
  "tempfile",
@@ -1771,12 +1776,16 @@ dependencies = [
 name = "recode-tools"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.3",
+ "hex",
  "ignore",
  "recode-core",
  "recode-ext",
  "recode-ffi",
+ "serde",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

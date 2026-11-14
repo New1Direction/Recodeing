@@ -1,0 +1,116 @@
+{
+  "format": "recode-mock@v1",
+  "steps": [
+    {
+      "tool_calls": [
+        {
+          "name": "write_file",
+          "input": {
+            "path": "src/clamp.c",
+            "content": "int clamp(int value, int low, int high) {\n    if (value < low) return low;\n    if (value > high) return high;\n    return value;\n}\n"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Fixed."
+    },
+    {
+      "text": "Investigated."
+    },
+    {
+      "text": "Investigated."
+    },
+    {
+      "tool_calls": [
+        {
+          "name": "write_file",
+          "input": {
+            "path": "src/clamp.c",
+            "content": "int clamp(int value, int low, int high) {\n    if (value < low) return low;\n    if (value > high) return high;\n    return value;\n}\n"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Fixed."
+    },
+    {
+      "text": "Reviewed."
+    },
+    {
+      "tool_calls": [
+        {
+          "name": "write_file",
+          "input": {
+            "path": "src/find.c",
+            "content": "int first_index(const int *a, unsigned n, int value) {\n    for (unsigned i = 0; i < n; i++) if (a[i] == value) return (int)i;\n    return -1;\n}\n"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Fixed."
+    },
+    {
+      "text": "Investigated."
+    },
+    {
+      "text": "Investigated."
+    },
+    {
+      "tool_calls": [
+        {
+          "name": "write_file",
+          "input": {
+            "path": "src/find.c",
+            "content": "int first_index(const int *a, unsigned n, int value) {\n    for (unsigned i = 0; i < n; i++) if (a[i] == value) return (int)i;\n    return -1;\n}\n"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Fixed."
+    },
+    {
+      "text": "Reviewed."
+    },
+    {
+      "tool_calls": [
+        {
+          "name": "write_file",
+          "input": {
+            "path": "src/add.c",
+            "content": "int saturated_add(int a, int b) {\n    int hi = 2147483647, lo = (-2147483647 - 1);\n    if (b > 0 && a > hi - b) return hi;\n    if (b < 0 && a < lo - b) return lo;\n    return a + b;\n}\n"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Fixed."
+    },
+    {
+      "text": "Investigated."
+    },
+    {
+      "text": "Investigated."
+    },
+    {
+      "tool_calls": [
+        {
+          "name": "write_file",
+          "input": {
+            "path": "src/add.c",
+            "content": "int saturated_add(int a, int b) {\n    int hi = 2147483647, lo = (-2147483647 - 1);\n    if (b > 0 && a > hi - b) return hi;\n    if (b < 0 && a < lo - b) return lo;\n    return a + b;\n}\n"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Fixed."
+    },
+    {
+      "text": "Reviewed."
+    }
+  ]
+}

@@ -25,6 +25,7 @@ serde_json.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-
-[dev-dependencies]
+ignore.workspace = true
 tempfile.workspace = true
+async-trait.workspace = true
+getrandom.workspace = true

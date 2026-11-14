@@ -1,0 +1,578 @@
+//! A disposable x86-64 Linux test room backed by a trusted QEMU installation.
+//!
+//! The guest gets an in-memory archive of the selected project copy, no host mounts, no network
+//! device, and a scrubbed environment. Commands run as an unprivileged guest user. The host QEMU,
+//! kernel, BusyBox, firmware, and optional library directory are trusted inputs, not sandboxes
+//! themselves. QEMU or kernel bugs can break isolation. The guest RAM limit is not a host cgroup;
+//! the existing process runner enforces a wall-clock timeout. Model-written code is never run when
+//! asset verification, VM startup, or the guest result protocol fails.
+
+use ignore::WalkBuilder;
+use recode_core::{Coded, Display, ToolOutput};
+use recode_ffi::{NativeError, ProcessOptions};
+use serde::Deserialize;
+use serde_json::json;
+use std::collections::BTreeSet;
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const FORMAT: &str = "recode-vm@v1";
+const MAX_CONFIG_BYTES: u64 = 64 * 1024;
+const MAX_FILE_BYTES: u64 = 256 * 1024;
+const MAX_PROJECT_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_ENTRIES: usize = 10_000;
+const MAX_DEPTH: usize = 32;
+const PACK_DEADLINE: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Asset {
+    path: PathBuf,
+    sha256: String,
+}
+
+/// Additional explicitly trusted, pinned guest files (for example a small compiler).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GuestAsset {
+    path: PathBuf,
+    sha256: String,
+    guest_path: String,
+    executable: bool,
+}
+
+/// Explicitly pinned, trusted VM components. Files are checked again before each launch.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VmConfig {
+    format: String,
+    qemu: Asset,
+    kernel: Asset,
+    busybox: Asset,
+    bios: Asset,
+    linuxboot_dma: Asset,
+    kvmvapic: Asset,
+    /// Optional trusted host library directory for a locally extracted QEMU.
+    library_dir: Option<PathBuf>,
+    #[serde(default)]
+    guest_files: Vec<GuestAsset>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum VmError {
+    #[error("VM configuration or an asset cannot be read")]
+    Io,
+    #[error("invalid or unsupported VM configuration")]
+    Config,
+    #[error("a VM asset differs from its pinned SHA-256")]
+    Digest,
+    #[error("the VM project copy contains unsupported paths, files, or exceeds its limits")]
+    Project,
+    #[error("secure randomness is unavailable for the VM result protocol")]
+    Random,
+    #[error("the VM result was not received; the command outcome is unknown")]
+    OutcomeUnknown,
+}
+
+impl Coded for VmError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Io => "vm_io",
+            Self::Config => "vm_config",
+            Self::Digest => "vm_digest",
+            Self::Project => "vm_project",
+            Self::Random => "vm_random",
+            Self::OutcomeUnknown => "outcome_unknown",
+        }
+    }
+}
+
+impl VmConfig {
+    /// Load a bounded configuration and verify every explicitly pinned asset.
+    pub fn from_file(path: &Path) -> Result<Self, VmError> {
+        let bytes = read_bounded(path, MAX_CONFIG_BYTES)?;
+        let config: Self = serde_json::from_slice(&bytes).map_err(|_| VmError::Config)?;
+        if config.format != FORMAT {
+            return Err(VmError::Config);
+        }
+        config.verify()?;
+        Ok(config)
+    }
+
+    fn verify(&self) -> Result<(), VmError> {
+        read_asset(&self.qemu, 128 * 1024 * 1024)?;
+        read_asset(&self.kernel, 64 * 1024 * 1024)?;
+        read_asset(&self.busybox, 16 * 1024 * 1024)?;
+        read_asset(&self.bios, 4 * 1024 * 1024)?;
+        read_asset(&self.linuxboot_dma, 2 * 1024 * 1024)?;
+        read_asset(&self.kvmvapic, 2 * 1024 * 1024)?;
+        if self
+            .library_dir
+            .as_ref()
+            .is_some_and(|path| !path.is_absolute() || !path.is_dir())
+        {
+            return Err(VmError::Config);
+        }
+        self.read_guest_files()?;
+        Ok(())
+    }
+
+    fn read_guest_files(&self) -> Result<Vec<(String, bool, Vec<u8>)>, VmError> {
+        if self.guest_files.len() > 256 {
+            return Err(VmError::Config);
+        }
+        let mut names = BTreeSet::new();
+        let mut total = 0usize;
+        let mut result = Vec::new();
+        for file in &self.guest_files {
+            let path = Path::new(&file.guest_path);
+            let parts: Vec<_> = path.components().collect();
+            if parts.len() < 2
+                || !matches!(parts[0], Component::Normal(name) if matches!(name.to_str(), Some("usr" | "lib" | "lib64" | "opt")))
+                || parts
+                    .iter()
+                    .any(|part| !matches!(part, Component::Normal(_)))
+                || file.guest_path.len() > 1024
+                || file.guest_path.chars().any(char::is_control)
+                || !names.insert(file.guest_path.clone())
+            {
+                return Err(VmError::Config);
+            }
+            let bytes = read_asset(
+                &Asset {
+                    path: file.path.clone(),
+                    sha256: file.sha256.clone(),
+                },
+                16 * 1024 * 1024,
+            )?;
+            total = total.checked_add(bytes.len()).ok_or(VmError::Config)?;
+            if total > 64 * 1024 * 1024 {
+                return Err(VmError::Config);
+            }
+            result.push((file.guest_path.clone(), file.executable, bytes));
+        }
+        if names.iter().any(|name| {
+            let mut parent = Path::new(name).parent();
+            while let Some(path) = parent {
+                if names.contains(path.to_str().unwrap_or("")) {
+                    return true;
+                }
+                parent = path.parent();
+            }
+            false
+        }) {
+            return Err(VmError::Config);
+        }
+        Ok(result)
+    }
+}
+
+fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, VmError> {
+    if !path.is_absolute() {
+        return Err(VmError::Config);
+    }
+    let file = File::open(path).map_err(|_| VmError::Io)?;
+    let metadata = file.metadata().map_err(|_| VmError::Io)?;
+    if !metadata.is_file() || metadata.len() > limit {
+        return Err(VmError::Io);
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| VmError::Io)?;
+    if bytes.len() as u64 > limit {
+        return Err(VmError::Io);
+    }
+    Ok(bytes)
+}
+
+fn read_asset(asset: &Asset, limit: u64) -> Result<Vec<u8>, VmError> {
+    if asset.sha256.len() != 64 || !asset.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(VmError::Config);
+    }
+    let bytes = read_bounded(&asset.path, limit)?;
+    if !hex::encode(recode_ffi::sha256(&bytes)).eq_ignore_ascii_case(&asset.sha256) {
+        return Err(VmError::Digest);
+    }
+    Ok(bytes)
+}
+
+/// Run one user-requested command without host mounts or a network device.
+pub fn run_vm_check(config: &VmConfig, root: &Path, command: &str, timeout_ms: u64) -> ToolOutput {
+    run(config, root, root, command, timeout_ms)
+}
+
+pub(crate) fn run(
+    config: &VmConfig,
+    root: &Path,
+    cwd: &Path,
+    command: &str,
+    timeout_ms: u64,
+) -> ToolOutput {
+    match execute(config, root, cwd, command, timeout_ms) {
+        Ok((code, stdout, dropped)) => {
+            let text = format!(
+                "disposable VM (no host mount or network device)\nexit code {code}\n--- output ---\n{stdout}"
+            );
+            let output = if code == 0 {
+                ToolOutput::ok(text)
+            } else {
+                ToolOutput::error(text)
+            };
+            output
+                .with_display(Display::Command {
+                    command: command.into(),
+                    exit_code: Some(code),
+                    background_pid: None,
+                    timed_out: false,
+                })
+                .with_data(json!({"booth":"vm","exit_code":code,"stdout_dropped":dropped}))
+        }
+        Err(error) => ToolOutput::error(format!("VM check did not complete: {error}")).with_data(
+            json!({"booth":"vm","outcome_unknown":matches!(error, VmError::OutcomeUnknown)}),
+        ),
+    }
+}
+
+fn execute(
+    config: &VmConfig,
+    root: &Path,
+    cwd: &Path,
+    command: &str,
+    timeout_ms: u64,
+) -> Result<(i32, String, u64), VmError> {
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    {
+        let _ = (config, root, cwd, command, timeout_ms);
+        return Err(VmError::Config);
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        if timeout_ms == 0
+            || command.is_empty()
+            || command.len() > 256 * 1024
+            || command.contains('\0')
+        {
+            return Err(VmError::Config);
+        }
+        let root = root.canonicalize().map_err(|_| VmError::Project)?;
+        if cwd.canonicalize().map_err(|_| VmError::Project)? != root {
+            return Err(VmError::Project);
+        }
+        config.verify()?;
+        let busybox = read_asset(&config.busybox, 16 * 1024 * 1024)?;
+        let guest_files = config.read_guest_files()?;
+        let boot = read_asset(&config.linuxboot_dma, 2 * 1024 * 1024)?;
+        let vapic = read_asset(&config.kvmvapic, 2 * 1024 * 1024)?;
+        let mut nonce = [0u8; 16];
+        getrandom::fill(&mut nonce).map_err(|_| VmError::Random)?;
+        let marker = format!("RECODE_VM_RESULT_{}", hex::encode(nonce));
+        let temporary = tempfile::Builder::new()
+            .prefix("recode-vm-")
+            .tempdir()
+            .map_err(|_| VmError::Io)?;
+        let firmware = temporary.path().join("firmware");
+        fs::create_dir(&firmware).map_err(|_| VmError::Io)?;
+        fs::write(firmware.join("linuxboot_dma.bin"), boot).map_err(|_| VmError::Io)?;
+        fs::write(firmware.join("kvmvapic.bin"), vapic).map_err(|_| VmError::Io)?;
+        let initrd = temporary.path().join("guest.cpio");
+        let archive = build_archive(&root, &busybox, command, &marker, &guest_files)?;
+        let mut file = File::create(&initrd).map_err(|_| VmError::Io)?;
+        file.write_all(&archive).map_err(|_| VmError::Io)?;
+        file.sync_all().map_err(|_| VmError::Io)?;
+        let mut argv = vec![config.qemu.path.as_os_str().to_os_string()];
+        for item in [
+            "-L",
+            firmware.to_str().ok_or(VmError::Config)?,
+            "-machine",
+            "pc,accel=tcg",
+            "-cpu",
+            "max",
+            "-m",
+            "256",
+            "-smp",
+            "1",
+            "-sandbox",
+            "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
+            "-no-user-config",
+            "-nodefaults",
+            "-display",
+            "none",
+            "-monitor",
+            "none",
+            "-serial",
+            "stdio",
+            "-nic",
+            "none",
+            "-no-reboot",
+            "-bios",
+        ] {
+            argv.push(OsString::from(item));
+        }
+        argv.push(config.bios.path.as_os_str().to_os_string());
+        argv.push("-kernel".into());
+        argv.push(config.kernel.path.as_os_str().to_os_string());
+        argv.push("-initrd".into());
+        argv.push(initrd.as_os_str().to_os_string());
+        argv.push("-append".into());
+        argv.push("console=ttyS0 quiet loglevel=1 panic=-1".into());
+        let mut env = vec![
+            ("PATH".into(), "/usr/bin:/bin".into()),
+            ("LANG".into(), "C".into()),
+        ];
+        if let Some(library_dir) = &config.library_dir {
+            env.push((
+                "LD_LIBRARY_PATH".into(),
+                library_dir.as_os_str().to_os_string(),
+            ));
+        }
+        let result = recode_ffi::run(&ProcessOptions {
+            argv,
+            env,
+            cwd: temporary.path().to_path_buf(),
+            timeout_ms,
+        })
+        .map_err(|error| match error {
+            NativeError::OutcomeUnknown { .. } => VmError::OutcomeUnknown,
+            _ => VmError::Io,
+        })?;
+        if result.timed_out || result.spawn_errno.is_some() || result.exit_code != Some(0) {
+            return Err(VmError::OutcomeUnknown);
+        }
+        let (code, output) =
+            parse_result(&result.stdout, &marker).ok_or(VmError::OutcomeUnknown)?;
+        Ok((code, output, result.stdout_dropped))
+    }
+}
+
+fn parse_result(output: &str, marker: &str) -> Option<(i32, String)> {
+    let needle = format!("{marker}:");
+    let position = output.rfind(&needle)?;
+    let code = output[position + needle.len()..]
+        .lines()
+        .next()?
+        .trim()
+        .parse::<i32>()
+        .ok()?;
+    if !(0..=255).contains(&code) {
+        return None;
+    }
+    Some((code, output[..position].trim_end().to_string()))
+}
+
+struct Cpio {
+    bytes: Vec<u8>,
+    inode: u32,
+}
+
+impl Cpio {
+    fn new() -> Self {
+        Self {
+            bytes: Vec::new(),
+            inode: 0,
+        }
+    }
+
+    fn add(&mut self, name: &str, mode: u32, uid: u32, data: &[u8]) -> Result<(), VmError> {
+        if name.is_empty() || name.contains('\0') || name.len() > 2048 {
+            return Err(VmError::Project);
+        }
+        self.inode = self.inode.checked_add(1).ok_or(VmError::Project)?;
+        let size = u32::try_from(data.len()).map_err(|_| VmError::Project)?;
+        let namesize = u32::try_from(name.len() + 1).map_err(|_| VmError::Project)?;
+        let fields = [
+            self.inode, mode, uid, uid, 1, 0, size, 0, 0, 0, 0, namesize, 0,
+        ];
+        self.bytes.extend_from_slice(b"070701");
+        for value in fields {
+            self.bytes
+                .extend_from_slice(format!("{value:08x}").as_bytes());
+        }
+        self.bytes.extend_from_slice(name.as_bytes());
+        self.bytes.push(0);
+        while !self.bytes.len().is_multiple_of(4) {
+            self.bytes.push(0);
+        }
+        self.bytes.extend_from_slice(data);
+        while !self.bytes.len().is_multiple_of(4) {
+            self.bytes.push(0);
+        }
+        Ok(())
+    }
+}
+
+fn build_archive(
+    root: &Path,
+    busybox: &[u8],
+    command: &str,
+    marker: &str,
+    guest_files: &[(String, bool, Vec<u8>)],
+) -> Result<Vec<u8>, VmError> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut archive = Cpio::new();
+    for name in ["bin", "dev", "proc", "sys", "tmp", "etc"] {
+        archive.add(name, 0o040755, 0, b"")?;
+    }
+    archive.add("work", 0o040755, 1000, b"")?;
+    archive.add("bin/busybox", 0o100755, 0, busybox)?;
+    archive.add("bin/sh", 0o120777, 0, b"busybox")?;
+    let mut directories = BTreeSet::new();
+    for (name, _, _) in guest_files {
+        let mut parent = Path::new(name).parent();
+        while let Some(path) = parent {
+            if path.as_os_str().is_empty() {
+                break;
+            }
+            directories.insert(path.to_str().ok_or(VmError::Config)?.to_owned());
+            parent = path.parent();
+        }
+    }
+    for directory in directories {
+        archive.add(&directory, 0o040755, 0, b"")?;
+    }
+    for (name, executable, bytes) in guest_files {
+        archive.add(
+            name,
+            if *executable { 0o100555 } else { 0o100444 },
+            0,
+            bytes,
+        )?;
+    }
+    archive.add(
+        "etc/passwd",
+        0o100644,
+        0,
+        b"root:x:0:0:root:/root:/bin/sh\nrecode:x:1000:1000:recode:/work:/bin/sh\n",
+    )?;
+    archive.add("etc/group", 0o100644, 0, b"root:x:0:\nrecode:x:1000:\n")?;
+    archive.add("check", 0o100444, 0, command.as_bytes())?;
+    let init = format!(
+        "#!/bin/sh\n/bin/busybox --install -s /bin\nmount -t devtmpfs devtmpfs /dev || poweroff -f\nmount -t proc proc /proc || poweroff -f\nchmod 600 /dev/ttyS0 /dev/console\nchmod 1777 /tmp\nsu -s /bin/sh recode -c 'cd /work; ulimit -f 2048; export PATH=/usr/bin:/bin; exec /bin/sh /check' > /tmp/recode-output 2>&1\nstatus=$?\ncat /tmp/recode-output\nprintf '\\n{marker}:%s\\n' \"$status\"\npoweroff -f\n"
+    );
+    archive.add("init", 0o100700, 0, init.as_bytes())?;
+    let started = Instant::now();
+    let mut entries = 0usize;
+    let mut total = 0u64;
+    let mut walk = WalkBuilder::new(root);
+    walk.standard_filters(false)
+        .follow_links(false)
+        .max_depth(Some(MAX_DEPTH + 1))
+        .sort_by_file_path(|a, b| a.cmp(b));
+    for entry in walk.build() {
+        if started.elapsed() >= PACK_DEADLINE {
+            return Err(VmError::Project);
+        }
+        let entry = entry.map_err(|_| VmError::Project)?;
+        if entry.depth() == 0 {
+            continue;
+        }
+        entries += 1;
+        if entries > MAX_ENTRIES || entry.depth() > MAX_DEPTH {
+            return Err(VmError::Project);
+        }
+        let relative = entry
+            .path()
+            .strip_prefix(root)
+            .map_err(|_| VmError::Project)?;
+        if relative
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
+        {
+            return Err(VmError::Project);
+        }
+        let name = relative.to_str().ok_or(VmError::Project)?;
+        if name.chars().any(char::is_control) || name.len() > 1024 {
+            return Err(VmError::Project);
+        }
+        let guest = format!("work/{name}");
+        let ty = entry.file_type().ok_or(VmError::Project)?;
+        if ty.is_dir() {
+            archive.add(&guest, 0o040755, 1000, b"")?;
+        } else if ty.is_file() {
+            let file = File::open(entry.path()).map_err(|_| VmError::Project)?;
+            let metadata = file.metadata().map_err(|_| VmError::Project)?;
+            if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
+                return Err(VmError::Project);
+            }
+            let mut bytes = Vec::new();
+            file.take(MAX_FILE_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| VmError::Project)?;
+            if bytes.len() as u64 > MAX_FILE_BYTES {
+                return Err(VmError::Project);
+            }
+            total = total
+                .checked_add(bytes.len() as u64)
+                .ok_or(VmError::Project)?;
+            if total > MAX_PROJECT_BYTES {
+                return Err(VmError::Project);
+            }
+            let executable = metadata.permissions().mode() & 0o111 != 0;
+            archive.add(
+                &guest,
+                if executable { 0o100755 } else { 0o100644 },
+                1000,
+                &bytes,
+            )?;
+        } else {
+            return Err(VmError::Project);
+        }
+    }
+    archive.add("TRAILER!!!", 0o100000, 0, b"")?;
+    Ok(archive.bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guest_result_requires_the_exact_random_marker() {
+        assert_eq!(
+            parse_result("hello\r\nMARK:7\r\n", "MARK"),
+            Some((7, "hello".into()))
+        );
+        assert!(parse_result("hello\nWRONG:0\n", "MARK").is_none());
+        assert!(parse_result("MARK:999\n", "MARK").is_none());
+    }
+
+    #[test]
+    fn archive_refuses_project_symlinks() {
+        let temp = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", temp.path().join("link")).unwrap();
+        assert!(matches!(
+            build_archive(temp.path(), b"busybox", "true", "MARK", &[]),
+            Err(VmError::Project)
+        ));
+    }
+
+    #[test]
+    fn configuration_rejects_tampering_and_guest_paths_that_replace_controls() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("asset");
+        fs::write(&path, b"trusted").unwrap();
+        let asset = json!({"path":path, "sha256":hex::encode(recode_ffi::sha256(b"trusted"))});
+        let mut config = json!({"format":"recode-vm@v1", "qemu":asset, "kernel":asset,
+            "busybox":asset, "bios":asset, "linuxboot_dma":asset, "kvmvapic":asset});
+        let config_path = temp.path().join("config.json");
+        fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+        assert!(VmConfig::from_file(&config_path).is_ok());
+        config["guest_files"] = json!([{ "path":path, "sha256":hex::encode(recode_ffi::sha256(b"trusted")),
+            "guest_path":"init", "executable":true }]);
+        fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+        assert!(matches!(
+            VmConfig::from_file(&config_path),
+            Err(VmError::Config)
+        ));
+        config.as_object_mut().unwrap().remove("guest_files");
+        fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+        fs::write(&path, b"modified").unwrap();
+        assert!(matches!(
+            VmConfig::from_file(&config_path),
+            Err(VmError::Digest)
+        ));
+    }
+}

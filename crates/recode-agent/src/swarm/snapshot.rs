@@ -1,0 +1,517 @@
+//! A bounded, private project copy and a native diff against its frozen starting point.
+
+use ignore::WalkBuilder;
+use recode_core::config::GateSettings;
+use recode_core::paths::Dirs;
+use recode_gate::{GuardDirs, GuardedSet};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+const MAX_FILE_BYTES: u64 = 256 * 1024;
+const MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_FILES: usize = 10_000;
+const MAX_SCAN_ENTRIES: usize = 100_000;
+const MAX_DEPTH: usize = 32;
+const MAX_CHANGED_FILES: usize = 200;
+const MAX_DIFF_BYTES: usize = 128 * 1024;
+const DEADLINE: Duration = Duration::from_secs(30);
+
+/// Counts are explicit because an incomplete snapshot can affect the agents' conclusions.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct SnapshotStats {
+    pub copied: usize,
+    pub excluded_entries: usize,
+    pub protected_or_secret: usize,
+    pub unsupported: usize,
+    pub depth_limited: bool,
+}
+
+pub(super) struct Snapshot {
+    pub root: PathBuf,
+    pub project: PathBuf,
+    pub base: PathBuf,
+    pub work: PathBuf,
+    pub stats: SnapshotStats,
+}
+
+pub(super) struct Changes {
+    pub paths: Vec<String>,
+    pub diff: String,
+    pub truncated: bool,
+}
+
+pub(super) fn safe_relative(path: &Path) -> Option<String> {
+    if path
+        .components()
+        .any(|part| !matches!(part, Component::Normal(_)))
+    {
+        return None;
+    }
+    let text = path.to_str()?;
+    if text.is_empty() || text.len() > 1024 || text.chars().any(char::is_control) {
+        return None;
+    }
+    crate::require_clean(&Value::String(text.to_string())).ok()?;
+    Some(text.replace(std::path::MAIN_SEPARATOR, "/"))
+}
+
+pub(super) fn excluded_directory(name: &std::ffi::OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return true;
+    };
+    let name = name.to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        ".git"
+            | ".recode"
+            | ".ssh"
+            | ".gnupg"
+            | ".aws"
+            | ".kube"
+            | ".azure"
+            | "node_modules"
+            | "target"
+            | ".venv"
+            | "__pycache__"
+    )
+}
+
+pub(super) fn sensitive_name(name: &std::ffi::OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return true;
+    };
+    let name = name.to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        ".env"
+            | ".envrc"
+            | ".npmrc"
+            | ".pypirc"
+            | ".netrc"
+            | ".htpasswd"
+            | ".dockercfg"
+            | ".git-credentials"
+            | "credentials.json"
+            | "secrets.json"
+            | "id_rsa"
+            | "id_dsa"
+            | "id_ecdsa"
+            | "id_ed25519"
+    ) || name.starts_with(".env.")
+        || [".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+}
+
+pub(super) fn read_small(path: &Path) -> Result<Vec<u8>, String> {
+    let file = File::open(path).map_err(|_| "could not open a project file".to_string())?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| "could not inspect a project file".to_string())?;
+    if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
+        return Err("project file is not a small regular file".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "could not read a project file".to_string())?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err("project file grew past the size limit".into());
+    }
+    Ok(bytes)
+}
+
+pub(super) fn create(
+    project: &Path,
+    home: &Path,
+    parent: &Path,
+    user_dirs: Option<&Dirs>,
+) -> Result<Snapshot, String> {
+    let project = project
+        .canonicalize()
+        .map_err(|_| "cannot open the project directory")?;
+    let parent = parent
+        .canonicalize()
+        .map_err(|_| "the swarm workspace parent does not exist")?;
+    let parent_text = parent
+        .to_str()
+        .ok_or("the swarm workspace parent is not UTF-8")?;
+    if parent_text.chars().any(char::is_control) {
+        return Err("the swarm workspace parent contains control characters".into());
+    }
+    if !project.is_dir() || !parent.is_dir() {
+        return Err("the project and swarm workspace parent must be directories".into());
+    }
+    if parent.starts_with(&project) {
+        return Err("the swarm workspace parent must be outside the project".into());
+    }
+    let temp = tempfile::Builder::new()
+        .prefix("recode-swarm-")
+        .tempdir_in(&parent)
+        .map_err(|_| "cannot create a private swarm workspace")?;
+    let base = temp.path().join("base");
+    let work = temp.path().join("work");
+    fs::create_dir(&base)
+        .and_then(|()| fs::create_dir(&work))
+        .map_err(|_| "cannot create the swarm copies")?;
+    let dirs = GuardDirs {
+        home: vec![home.to_path_buf()],
+        roots: vec![project.clone()],
+        config: user_dirs
+            .map(|dirs| vec![dirs.config.clone()])
+            .unwrap_or_default(),
+        data: user_dirs
+            .map(|dirs| vec![dirs.data.clone()])
+            .unwrap_or_default(),
+    };
+    // Case-insensitive checks are conservative even on a case-sensitive filesystem.
+    let guarded = GuardedSet::new(&GateSettings::default(), &dirs, true)
+        .map_err(|_| "cannot build the protected-file rules")?;
+    let excluded = Arc::new(AtomicUsize::new(0));
+    let excluded_for_walk = excluded.clone();
+    let mut walk = WalkBuilder::new(&project);
+    walk.hidden(false)
+        .follow_links(false)
+        .require_git(false)
+        .git_global(false)
+        .parents(false)
+        .max_depth(Some(MAX_DEPTH))
+        .sort_by_file_path(|left, right| left.cmp(right))
+        .filter_entry(move |entry| {
+            let allowed = entry.depth() == 0 || !excluded_directory(entry.file_name());
+            if !allowed {
+                excluded_for_walk.fetch_add(1, Ordering::Relaxed);
+            }
+            allowed
+        });
+    let started = Instant::now();
+    let mut stats = SnapshotStats::default();
+    let mut bytes_total = 0u64;
+    for item in walk.build() {
+        if started.elapsed() >= DEADLINE {
+            return Err("snapshot exceeded its 30-second limit".into());
+        }
+        let entry = match item {
+            Ok(entry) => entry,
+            Err(_) => {
+                stats.unsupported += 1;
+                continue;
+            }
+        };
+        if entry.depth() == 0 {
+            continue;
+        }
+        let kind = match entry.file_type() {
+            Some(kind) => kind,
+            None => {
+                stats.unsupported += 1;
+                continue;
+            }
+        };
+        if kind.is_dir() {
+            if entry.depth() == MAX_DEPTH {
+                stats.depth_limited = true;
+            }
+            continue;
+        }
+        if !kind.is_file() {
+            stats.unsupported += 1;
+            continue;
+        }
+        if sensitive_name(entry.file_name()) {
+            stats.protected_or_secret += 1;
+            continue;
+        }
+        let relative = entry
+            .path()
+            .strip_prefix(&project)
+            .map_err(|_| "snapshot path escaped the project")?;
+        if safe_relative(relative).is_none() {
+            stats.unsupported += 1;
+            continue;
+        }
+        let normal = recode_gate::paths::normalize(entry.path(), &project);
+        if guarded.check(&normal).is_some() {
+            stats.protected_or_secret += 1;
+            continue;
+        }
+        let bytes = match read_small(entry.path()) {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                stats.unsupported += 1;
+                continue;
+            }
+        };
+        let Ok(content) = std::str::from_utf8(&bytes) else {
+            stats.unsupported += 1;
+            continue;
+        };
+        if bytes.contains(&0) {
+            stats.unsupported += 1;
+            continue;
+        }
+        if crate::require_clean(&Value::String(content.to_string())).is_err() {
+            stats.protected_or_secret += 1;
+            continue;
+        }
+        if stats.copied >= MAX_FILES {
+            return Err("snapshot exceeded its 10000-file limit".into());
+        }
+        bytes_total = bytes_total
+            .checked_add(bytes.len() as u64)
+            .ok_or("snapshot size overflow")?;
+        if bytes_total > MAX_TOTAL_BYTES {
+            return Err("snapshot exceeded its 64 MiB limit".into());
+        }
+        let permissions = fs::metadata(entry.path())
+            .map_err(|_| "cannot inspect project file permissions")?
+            .permissions();
+        for destination in [&base, &work] {
+            let target = destination.join(relative);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|_| "cannot create a directory in the swarm copy")?;
+            }
+            fs::write(&target, &bytes).map_err(|_| "cannot write a file in the swarm copy")?;
+            fs::set_permissions(&target, permissions.clone())
+                .map_err(|_| "cannot preserve project file permissions")?;
+        }
+        stats.copied += 1;
+    }
+    stats.excluded_entries = excluded.load(Ordering::Relaxed);
+    let path = temp
+        .path()
+        .to_str()
+        .ok_or("swarm workspace path is not UTF-8")?;
+    crate::require_clean(&Value::String(path.into()))
+        .map_err(|_| "swarm workspace path resembles a credential")?;
+    let root = temp.keep();
+    Ok(Snapshot {
+        base: root.join("base"),
+        work: root.join("work"),
+        project,
+        root,
+        stats,
+    })
+}
+
+pub(super) fn files(root: &Path) -> Result<BTreeMap<String, PathBuf>, String> {
+    files_bounded(root, MAX_SCAN_ENTRIES)
+}
+
+fn files_bounded(root: &Path, max_entries: usize) -> Result<BTreeMap<String, PathBuf>, String> {
+    let mut result = BTreeMap::new();
+    let started = Instant::now();
+    let mut entries = 0usize;
+    let mut walk = WalkBuilder::new(root);
+    walk.standard_filters(false)
+        .follow_links(false)
+        .max_depth(Some(MAX_DEPTH + 1));
+    for entry in walk.build() {
+        if started.elapsed() >= DEADLINE {
+            return Err("enumerating the swarm copy exceeded its 30-second limit".into());
+        }
+        let entry = entry.map_err(|_| "cannot enumerate the swarm copy")?;
+        if entry.depth() == 0 {
+            continue;
+        }
+        entries += 1;
+        if entries > max_entries {
+            return Err("the swarm copy exceeds its entry limit".into());
+        }
+        let kind = entry.file_type().ok_or("cannot inspect the swarm copy")?;
+        if kind.is_dir() {
+            if entry.depth() > MAX_DEPTH {
+                return Err("the swarm copy exceeds its depth limit".into());
+            }
+            continue;
+        }
+        if !kind.is_file() {
+            return Err("the swarm copy contains a symlink or special file".into());
+        }
+        let relative = entry
+            .path()
+            .strip_prefix(root)
+            .map_err(|_| "a swarm path escaped its workspace")?;
+        let name = safe_relative(relative).ok_or("the swarm copy contains an unsupported path")?;
+        result.insert(name, entry.into_path());
+        if result.len() > MAX_FILES + MAX_CHANGED_FILES {
+            return Err("the swarm copy exceeds its file limit".into());
+        }
+    }
+    Ok(result)
+}
+
+pub(super) fn changes(snapshot: &Snapshot) -> Result<Changes, String> {
+    changes_between(&snapshot.base, &snapshot.work)
+}
+
+pub(super) fn changes_between(base: &Path, work: &Path) -> Result<Changes, String> {
+    for root in [base, work] {
+        let metadata = fs::symlink_metadata(root).map_err(|_| "cannot inspect a swarm copy")?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err("a swarm copy is not a directory".into());
+        }
+    }
+    let before = files(base)?;
+    let after = files(work)?;
+    let names: BTreeSet<_> = before.keys().chain(after.keys()).cloned().collect();
+    let mut result = Changes {
+        paths: Vec::new(),
+        diff: String::new(),
+        truncated: false,
+    };
+    for name in names {
+        let old = before
+            .get(&name)
+            .map(|path| read_small(path))
+            .transpose()?
+            .unwrap_or_default();
+        let new = after
+            .get(&name)
+            .map(|path| read_small(path))
+            .transpose()?
+            .unwrap_or_default();
+        if old == new && before.contains_key(&name) == after.contains_key(&name) {
+            continue;
+        }
+        if result.paths.len() == MAX_CHANGED_FILES {
+            return Err("the swarm changed more than 200 files".into());
+        }
+        result.paths.push(name.clone());
+        let old_label = if before.contains_key(&name) {
+            format!("a/{name}")
+        } else {
+            "/dev/null".into()
+        };
+        let new_label = if after.contains_key(&name) {
+            format!("b/{name}")
+        } else {
+            "/dev/null".into()
+        };
+        let diff = recode_ffi::diff_unified(&old, &new, &old_label, &new_label)
+            .map_err(|_| "the native diff engine could not compare a changed file")?;
+        let rendered = if diff.text.is_empty() {
+            format!("[{name}: empty file created or removed]\n")
+        } else {
+            diff.text
+        };
+        if result.diff.len().saturating_add(rendered.len()) > MAX_DIFF_BYTES {
+            result.truncated = true;
+        } else if !result.truncated {
+            result.diff.push_str(&rendered);
+        }
+    }
+    Ok(result)
+}
+
+pub(super) enum DiffStage {
+    Initial,
+    Final,
+    SinceReview,
+}
+
+pub(super) fn write_diff(
+    root: &Path,
+    diff: &str,
+    truncated: bool,
+    stage: DiffStage,
+) -> Result<Option<PathBuf>, String> {
+    if diff.is_empty() && !truncated {
+        return Ok(None);
+    }
+    let path = root.join(match stage {
+        DiffStage::Initial => "changes.diff",
+        DiffStage::Final => "changes-after-review.diff",
+        DiffStage::SinceReview => "changes-since-review.diff",
+    });
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|_| "cannot create the diff report")?;
+    let safe_diff: String = diff
+        .chars()
+        .map(|ch| {
+            if ch.is_control() && ch != '\n' && ch != '\t' {
+                '\u{fffd}'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    file.write_all(safe_diff.as_bytes())
+        .map_err(|_| "cannot write the diff report")?;
+    if safe_diff != diff {
+        file.write_all(b"\n[terminal control characters replaced in this report]\n")
+            .map_err(|_| "cannot write the diff report")?;
+    }
+    if truncated {
+        file.write_all(b"\n[diff truncated; inspect the workspace for all changes]\n")
+            .map_err(|_| "cannot write the diff report")?;
+    }
+    Ok(Some(path))
+}
+
+/// Run user-requested checks in a third copy so their byproducts do not change the proposed diff.
+pub(super) fn check_copy(snapshot: &Snapshot) -> Result<PathBuf, String> {
+    copy_work(snapshot, "check")
+}
+
+/// A fresh check copy for the repaired files; the original check copy remains available.
+pub(super) fn recheck_copy(snapshot: &Snapshot) -> Result<PathBuf, String> {
+    copy_work(snapshot, "check-after-repair")
+}
+
+/// Freeze the proposed files before an optional repair, so its incremental changes can be reviewed.
+pub(super) fn review_copy(snapshot: &Snapshot) -> Result<PathBuf, String> {
+    copy_work(snapshot, "review-before-repair")
+}
+
+fn copy_work(snapshot: &Snapshot, name: &str) -> Result<PathBuf, String> {
+    let destination = snapshot.root.join(name);
+    fs::create_dir(&destination).map_err(|_| "cannot create the check copy")?;
+    let source = files(&snapshot.work)?;
+    let mut total = 0u64;
+    for (name, path) in source {
+        let bytes = read_small(&path)?;
+        total = total
+            .checked_add(bytes.len() as u64)
+            .ok_or("check copy size overflow")?;
+        if total > MAX_TOTAL_BYTES {
+            return Err("the check copy exceeds its 64 MiB limit".into());
+        }
+        let target = destination.join(&name);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|_| "cannot create a directory in the check copy")?;
+        }
+        fs::write(&target, &bytes).map_err(|_| "cannot write a file in the check copy")?;
+        let permissions = fs::metadata(&path)
+            .map_err(|_| "cannot inspect check file permissions")?
+            .permissions();
+        fs::set_permissions(&target, permissions)
+            .map_err(|_| "cannot preserve check file permissions")?;
+    }
+    Ok(destination)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copy_enumeration_counts_directories_as_well_as_files() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir(temp.path().join("directory")).unwrap();
+        fs::write(temp.path().join("directory/file"), "text").unwrap();
+        assert!(files_bounded(temp.path(), 1).is_err());
+        assert_eq!(files_bounded(temp.path(), 2).unwrap().len(), 1);
+    }
+}

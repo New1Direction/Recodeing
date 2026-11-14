@@ -563,8 +563,10 @@ impl Process {
                 Abandoned,
             }
             let why = tokio::select! {
-                status = guard.child.wait() => Why::Exited(status),
+                // When close and exit arrive together, preserve the already-recorded intent.
+                biased;
                 asked = &mut stop_rx => if asked.is_ok() { Why::StopAsked } else { Why::Abandoned },
+                status = guard.child.wait() => Why::Exited(status),
             };
             let (description, unexpected) = match why {
                 Why::Exited(Ok(status)) => (format!("exited on its own ({status})"), true),
@@ -602,12 +604,17 @@ impl Process {
         }
     }
 
-    /// Ask the supervisor to stop the process (its stdin must already be closed) and wait for
-    /// the one-line account of how it ended.
-    async fn stop(&self) -> String {
+    /// Mark an intentional shutdown before closing stdin, so an immediate exit is not reported
+    /// as an unexpected failure. The staged stop allows a grace period before signalling.
+    fn request_stop(&self) {
         if let Some(stop) = lock(&self.stop).take() {
             let _ = stop.send(());
         }
+    }
+
+    /// Ask the supervisor to stop and wait for the one-line account of how it ended.
+    async fn stop(&self) -> String {
+        self.request_stop();
         let mut exit = self.exit.clone();
         match exit.wait_for(|state| state.is_some()).await {
             Ok(state) => state.clone().unwrap_or_default(),
@@ -1109,6 +1116,9 @@ impl McpClient for RmcpClient {
         }
         if let Some(listener) = lock(&self.listener).take() {
             listener.abort();
+        }
+        if let Some(process) = &self.process {
+            process.request_stop();
         }
         // Closing the service closes the transport: for a local server that is its stdin, for a
         // remote one the session, if the server gave one.

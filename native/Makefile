@@ -19,9 +19,10 @@ COMMON := src/common.c
 PROC := $(wildcard src/proc*.c)
 JAIL := $(wildcard src/jail*.c)
 TAPE := $(wildcard src/tape*.c) $(wildcard src/sha256*.c)
+FILES := $(wildcard src/files*.c)
 
-.PHONY: test test-proc test-jail test-tape clean
-test: test-proc test-jail test-tape
+.PHONY: test test-proc test-jail test-tape test-files clean
+test: test-proc test-jail test-tape test-files
 
 test-proc: $(BUILD)/test_proc
 	./$(BUILD)/test_proc
@@ -31,6 +32,9 @@ test-jail: $(BUILD)/test_jail
 
 test-tape: $(BUILD)/test_tape
 	./$(BUILD)/test_tape
+
+test-files: $(BUILD)/test_files
+	./$(BUILD)/test_files
 
 $(BUILD)/test_proc: tests/test_proc.c $(PROC) $(COMMON) include/recode_native.h
 	@mkdir -p $(BUILD)
@@ -45,6 +49,10 @@ $(BUILD)/test_jail: tests/test_jail.c $(JAIL) $(COMMON) include/recode_native.h
 $(BUILD)/test_tape: tests/test_tape.c $(TAPE) $(COMMON) include/recode_native.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_tape.c $(TAPE) $(COMMON) $(LDLIBS)
+
+$(BUILD)/test_files: tests/test_files.c $(FILES) $(COMMON) include/recode_native.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_files.c $(FILES) $(COMMON) $(LDLIBS)
 
 clean:
 	rm -rf $(BUILD)
