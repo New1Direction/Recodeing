@@ -1035,11 +1035,11 @@ async fn run_cli() -> Result<()> {
     if let Some(max_requests) = args.max_requests {
         agent.raise_turn_request_limit(max_requests);
     }
-    let budget = if args.max_requests.is_some()
+    let report_budget = args.max_requests.is_some()
         || args.output_per_request.is_some()
         || args.max_requested_output.is_some()
-        || args.max_reserved_micro_usd.is_some()
-    {
+        || args.max_reserved_micro_usd.is_some();
+    let budget = if report_budget || args.stream_json {
         let budget = Arc::new(RunBudget::with_cost_reservation(
             RunLimits {
                 max_requests: args.max_requests.unwrap_or(u32::MAX),
@@ -1113,12 +1113,13 @@ async fn run_cli() -> Result<()> {
                 &cwd,
                 line_take,
                 line_model.as_deref(),
+                budget.as_deref().context("JSON usage meter unavailable")?,
             )
             .await
         } else {
             run(&mut agent, &prompt, can_ask, &interrupts).await
         };
-        if let Some(budget) = &budget {
+        if report_budget && let Some(budget) = &budget {
             print_usage(&budget.usage()?);
         }
         result?;

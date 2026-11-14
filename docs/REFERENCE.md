@@ -72,17 +72,19 @@ The first line is `system`/`init` with the saved take ID and its initial metadat
 for a null session ID and an in-memory conversation. A null ID does not mean the run failed;
 clients should use the `result` line, including when interoperating with older readers that assumed
 otherwise. On resume, the stream contains only the new turn; previous messages remain in the
-model's context. Completed assistant messages and tool
-results follow in order; the final `result` reports success or failure. Tool result IDs match the
+model's context. Completed assistant messages and tool results follow in order; the final `result`
+reports success or failure. Tool result IDs match the
 assistant's tool calls. Direction controls are JSON-escaped so viewing the output cannot apply
 them to a terminal; their values are unchanged when parsed. Permission settings and optional
 request limits still apply.
 
 **Limits:** This version requires `-x`; it does not accept streamed input, support local swarms,
-or emit live token deltas. Responses are buffered and checked before they
-are written. The final result does not aggregate usage or cost, even if the provider reports them.
-A line over 1 MiB or a
-queue of 32 lines that cannot drain stops the turn; work already started may have taken effect.
+or emit live token deltas. Responses are buffered and checked before they are written. For a new
+take or unsaved run, final usage includes parent and helper requests; a token field is null if any
+admitted request did not report it or its outcome is unknown. On a resumed take, lifetime usage
+remains null because earlier helper usage is not fully recorded. Cost remains unknown; cost
+reservations are not actual charges. A line over 1 MiB or a queue of 32 lines that cannot drain
+stops the turn; work already started may have taken effect.
 A closed pipe stops the run; a reader that stops consuming output can leave it waiting on the
 writer. When output cannot be written, the stream may end without a `result` line. Errors before
 the stream is set up (including invalid arguments or provider configuration) may produce no JSON

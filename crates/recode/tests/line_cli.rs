@@ -210,6 +210,99 @@ fn stream_omits_model_thinking_and_does_not_guess_total_usage() {
 }
 
 #[test]
+fn stream_reports_only_complete_observed_usage_fields() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("visible.txt"), "evidence\n").unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(&script, json!({"format":"recode-mock@v1", "steps":[
+        {"tool_calls":[{"name":"read_file", "input":{"path":"visible.txt"}}], "usage":{"input":10, "output":2}},
+        {"text":"Finished.", "usage":{"output":3}}
+    ]}).to_string()).unwrap();
+    let output = execute(temp.path(), temp.path(), &script, "Inspect");
+    assert!(output.status.success());
+    let lines = lines(&output);
+    let usage = &lines.last().unwrap()["usage"];
+    assert!(usage["input_tokens"].is_null());
+    assert_eq!(usage["output_tokens"], 5);
+    assert!(usage["cache_read_input_tokens"].is_null());
+    assert!(lines.last().unwrap()["total_cost_micro_usd"].is_null());
+}
+
+#[test]
+fn explicitly_reported_zero_usage_is_not_treated_as_unknown() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"text":"Finished.", "usage":{"input":0,"output":0}}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let output = execute(temp.path(), temp.path(), &script, "Inspect");
+    assert!(output.status.success());
+    let lines = lines(&output);
+    assert_eq!(lines.last().unwrap()["usage"]["input_tokens"], 0);
+    assert_eq!(lines.last().unwrap()["usage"]["output_tokens"], 0);
+    assert!(lines.last().unwrap()["usage"]["cache_read_input_tokens"].is_null());
+}
+
+#[test]
+fn delegated_requests_are_included_in_fresh_run_usage() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("public.txt"), "example\n").unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mock-delegate.json");
+    let mut script: Value = serde_json::from_slice(&fs::read(fixture).unwrap()).unwrap();
+    for step in script["steps"].as_array_mut().unwrap() {
+        step["usage"] = json!({"input":10,"output":1});
+    }
+    let path = temp.path().join("script.json");
+    fs::write(&path, script.to_string()).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_recode"))
+        .current_dir(temp.path())
+        .env_clear()
+        .env("HOME", temp.path())
+        .env("RECODE_HOME", temp.path().join("recode-home"))
+        .args([
+            "--no-save",
+            "--stream-json",
+            "--delegate-readonly",
+            "--max-requests",
+            "8",
+            "--mock",
+        ])
+        .arg(path)
+        .args(["-x", "Inspect"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let lines = lines(&output);
+    let usage = &lines.last().unwrap()["usage"];
+    assert_eq!(usage["input_tokens"], 40);
+    assert_eq!(usage["output_tokens"], 4);
+    assert!(lines.last().unwrap()["total_cost_micro_usd"].is_null());
+}
+
+#[test]
+fn an_unknown_provider_outcome_makes_the_run_total_unknown() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("visible.txt"), "evidence\n").unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(&script, json!({"format":"recode-mock@v1", "steps":[
+        {"tool_calls":[{"name":"read_file", "input":{"path":"visible.txt"}}], "usage":{"input":10, "output":2}},
+        {"error":{"code":"outcome_unknown"}}
+    ]}).to_string()).unwrap();
+    let output = execute(temp.path(), temp.path(), &script, "Inspect");
+    assert!(!output.status.success());
+    assert!(lines(&output).last().unwrap()["usage"].is_null());
+}
+
+#[test]
 fn init_is_readable_before_a_slow_provider_finishes() {
     use std::io::{BufRead, BufReader};
     use std::process::Stdio;
@@ -386,7 +479,7 @@ fn saved_stream_can_resume_with_its_real_session_metadata() {
     let script = temp.path().join("script.json");
     fs::write(
         &script,
-        json!({"format":"recode-mock@v1", "steps":[{"text":"First."}]}).to_string(),
+        json!({"format":"recode-mock@v1", "steps":[{"text":"First.", "usage":{"input":12,"output":3}}]}).to_string(),
     )
     .unwrap();
     let command = |extra: &[&str]| {
@@ -409,6 +502,7 @@ fn saved_stream_can_resume_with_its_real_session_metadata() {
         String::from_utf8_lossy(&first.stderr)
     );
     let first_lines = lines(&first);
+    assert_eq!(first_lines.last().unwrap()["usage"]["input_tokens"], 12);
     let init = &first_lines[0];
     let id = init["session_id"].as_str().unwrap().to_string();
     assert_eq!(init["resumed"], false);
@@ -435,7 +529,7 @@ fn saved_stream_can_resume_with_its_real_session_metadata() {
     drop(store);
     fs::write(
         &script,
-        json!({"format":"recode-mock@v1", "steps":[{"text":"Second."}]}).to_string(),
+        json!({"format":"recode-mock@v1", "steps":[{"text":"Second.", "usage":{"input":20,"output":4}}]}).to_string(),
     )
     .unwrap();
     let resumed = command(&["--resume", &id, "-x", "Second prompt"]);
@@ -454,6 +548,7 @@ fn saved_stream_can_resume_with_its_real_session_metadata() {
     assert!(!raw_output.contains(&fake_key));
     assert!(!raw_output.contains('\u{202e}'));
     assert_eq!(resumed_lines.last().unwrap()["result"], "Second.");
+    assert!(resumed_lines.last().unwrap()["usage"].is_null());
     let store = Store::open(temp.path().join("recode-home/data/recode.db")).unwrap();
     let take = store.resolve_take(&id).unwrap();
     let messages = store.messages(&take.id).unwrap();

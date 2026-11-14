@@ -2,10 +2,11 @@
 
 use super::InterruptState;
 use anyhow::{Context, Result, bail};
+use recode_agent::budget::RunBudget;
 use recode_agent::{Agent, TurnObservation, Update};
 use recode_core::{
     AgentEvent, Answer, CancellationToken, Coded, Delivery, GateVerdict, NoticeLevel, RunId,
-    StopReason, ToolOutput,
+    StopReason, ToolOutput, Usage,
 };
 use recode_line::{Encoder, EncoderOptions, OutMessage, SessionInfo};
 use std::cell::RefCell;
@@ -71,7 +72,10 @@ pub(super) async fn run(
     cwd: &Path,
     saved: Option<SavedTake>,
     model: Option<&str>,
+    budget: &RunBudget,
 ) -> Result<()> {
+    // A resumed take can contain older untracked helper usage, so its lifetime total is unknown.
+    let complete_take_usage = saved.as_ref().is_none_or(|take| !take.resumed);
     let cancel = CancellationToken::new();
     *interrupts
         .active
@@ -224,20 +228,46 @@ pub(super) async fn run(
         .lock()
         .map_err(|_| anyhow::anyhow!("interrupt controller unavailable"))? = None;
     let interrupted = cancel.is_cancelled();
+    let usage = budget.usage();
     {
         let mut emitter = emitter.borrow_mut();
-        match (&result, interrupted) {
-            (Ok(()), false) => emitter.event(AgentEvent::TurnFinished {
+        if complete_take_usage && let Ok(usage) = &usage {
+            let total = Usage {
+                input: usage.input_tokens,
+                output: usage.output_tokens,
+                cache_read: usage.cache_read_tokens,
+                cache_write: usage.cache_write_tokens,
+                reasoning: usage.reasoning_tokens,
+            };
+            if total != Usage::default() {
+                emitter.event(AgentEvent::Meter {
+                    run: run.clone(),
+                    last: Usage::default(),
+                    total,
+                    cost_micro_usd: None,
+                    context_used: None,
+                    context_window: None,
+                });
+            }
+        }
+        match (&result, &usage, interrupted) {
+            (Ok(()), Ok(_), false) => emitter.event(AgentEvent::TurnFinished {
                 run: run.clone(),
                 stop: StopReason::EndTurn,
             }),
-            (Ok(()), true) => emitter.event(AgentEvent::Failed {
+            (Ok(()), Err(error), false) => emitter.event(AgentEvent::Failed {
+                run: Some(run),
+                code: error.code().into(),
+                message: error.to_string(),
+                retryable: false,
+            }),
+            (Ok(()), _, true) => emitter.event(AgentEvent::Failed {
                 run: Some(run),
                 code: "cancelled".into(),
                 message: "turn interrupted; review any changes before continuing".into(),
                 retryable: false,
             }),
-            (Err(error), _) => emitter.event(AgentEvent::Failed {
+            (Err(error), _, _) => emitter.event(AgentEvent::Failed {
                 run: Some(run),
                 code: if interrupted {
                     "cancelled"
@@ -279,6 +309,7 @@ pub(super) async fn run(
         let safe = recode_tape::redact::redact_string(&error.to_string()).0;
         bail!("{}", super::terminal_safe(&safe));
     }
+    usage?;
     Ok(())
 }
 
