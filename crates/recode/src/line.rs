@@ -1,6 +1,7 @@
 //! Bounded one-shot output for saved or unsaved conversations.
 
 use super::InterruptState;
+use super::live_input::InputLines;
 use anyhow::{Context, Result, bail};
 use recode_agent::budget::RunBudget;
 use recode_agent::{Agent, TurnObservation, Update};
@@ -10,16 +11,15 @@ use recode_core::{
 };
 use recode_line::{Encoder, EncoderOptions, OutMessage, SessionInfo};
 use std::cell::RefCell;
-use std::io::Read;
 use std::path::Path;
 use std::time::Instant;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
 // Bound both queued lines and individual lines. Rejection cancels rather than dropping output.
 const QUEUED_LINES: usize = 32;
 const MAX_LINE_BYTES: usize = 1024 * 1024;
-const MAX_INPUT_BYTES: u64 = 256 * 1024;
+const MAX_INPUT_BYTES: usize = 256 * 1024;
 const MAX_INPUT_PROMPTS: usize = 16;
 
 /// Describe built-in capabilities without reading a project or contacting a provider.
@@ -70,25 +70,18 @@ pub(super) fn print_capabilities() -> Result<()> {
 }
 
 /// Validate every queued prompt before opening a conversation or a model connection.
-pub(super) fn read_prompts() -> Result<Vec<(String, Delivery)>> {
-    let mut bytes = Vec::new();
-    std::io::stdin()
-        .lock()
-        .take(MAX_INPUT_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .context("could not read JSON input")?;
-    if bytes.len() as u64 > MAX_INPUT_BYTES {
-        bail!("JSON input exceeds 256 KiB");
-    }
-    let text =
-        std::str::from_utf8(&bytes).map_err(|_| anyhow::anyhow!("JSON input is not UTF-8"))?;
+pub(super) async fn read_prompts() -> Result<Vec<(String, Delivery)>> {
+    let mut lines = InputLines::new(BufReader::new(tokio::io::stdin()), MAX_INPUT_BYTES);
     let mut prompts = Vec::new();
-    for (index, line) in text.split('\n').enumerate() {
+    let mut number = 0u64;
+    while let Some(bytes) = lines.next().await? {
+        number = number.saturating_add(1);
+        let line =
+            std::str::from_utf8(&bytes).map_err(|_| anyhow::anyhow!("JSON input is not UTF-8"))?;
         let line = line.strip_suffix('\r').unwrap_or(line);
         if line.contains('\r') {
             bail!("invalid JSON input line ending");
         }
-        let number = u64::try_from(index.saturating_add(1)).unwrap_or(u64::MAX);
         let command =
             recode_line::decode_line(line, number, &recode_line::DecoderOptions::default())
                 .map_err(|_| anyhow::anyhow!("invalid JSON input message on line {number}"))?;

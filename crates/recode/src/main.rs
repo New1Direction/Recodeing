@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex};
 
 mod imorb;
 mod line;
+mod live_input;
 
 #[derive(Parser)]
 #[command(
@@ -223,9 +224,7 @@ async fn run_cli() -> Result<()> {
     let mut args = Args::parse();
     let mut queued_prompts = None;
     if args.stream_input {
-        let prompts = tokio::task::spawn_blocking(line::read_prompts)
-            .await
-            .context("JSON input reader stopped unexpectedly")??;
+        let prompts = line::read_prompts().await?;
         args.prompt = prompts.first().map(|(text, _)| text.clone());
         queued_prompts = Some(prompts);
     }

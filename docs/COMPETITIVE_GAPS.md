@@ -24,6 +24,9 @@ The CLI uses these observations for its one-shot JSON output.
 **Limits:** Responses are buffered before observation; there are no live token deltas or complete
 turn lifecycle events. Observers may receive model thinking and tool data and must handle them
 carefully. The existing redaction policy detects common credential patterns, not every secret.
+Queued JSON input uses a byte-bounded asynchronous line reader that keeps partial lines across
+cancelled reads. The underlying OS stdin read may still block in a worker thread. The CLI still
+waits for EOF before starting; live controls are not yet connected.
 
 The public Reason Agent repository documents the product and results; it is not the product's
 source code. A product's own description is evidence of its stated features, not independent proof
