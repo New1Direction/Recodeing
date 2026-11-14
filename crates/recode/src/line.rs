@@ -22,6 +22,53 @@ const MAX_LINE_BYTES: usize = 1024 * 1024;
 const MAX_INPUT_BYTES: u64 = 256 * 1024;
 const MAX_INPUT_PROMPTS: usize = 16;
 
+/// Describe built-in capabilities without reading a project or contacting a provider.
+pub(super) fn print_capabilities() -> Result<()> {
+    use std::io::Write;
+
+    let capabilities = serde_json::json!({
+        "format": "recode-cli-capabilities@v1",
+        "version": env!("CARGO_PKG_VERSION"),
+        "line_protocol": recode_line::PROTOCOL,
+        "json_input": {
+            "flag": "--stream-input",
+            "max_total_bytes": MAX_INPUT_BYTES,
+            "max_messages": MAX_INPUT_PROMPTS,
+            "text_only": true,
+            "max_text_blocks_per_message": 1,
+            "multiple_message_delivery": "line_up",
+            "requires_eof": true,
+            "interactive_controls": false,
+            "duplicate_keys": "rejected"
+        },
+        "json_output": {
+            "flag": "--stream-json",
+            "max_line_bytes": MAX_LINE_BYTES,
+            "max_queued_lines": QUEUED_LINES,
+            "saved_takes": true,
+            "resumed_takes": true,
+            "live_token_deltas": false,
+            "result_may_be_missing_on_output_failure": true,
+            "resumed_lifetime_usage": "unknown",
+            "actual_cost": "unknown"
+        },
+        "delegation": {
+            "flag": "--delegate-readonly",
+            "project_access": "filtered_read_only_snapshot",
+            "same_machine": true,
+            "os_sandbox": false,
+            "parallel_batches": true,
+            "editable": false,
+            "background": false
+        }
+    });
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer(&mut stdout, &capabilities)?;
+    writeln!(stdout)?;
+    stdout.flush()?;
+    Ok(())
+}
+
 /// Validate every queued prompt before opening a conversation or a model connection.
 pub(super) fn read_prompts() -> Result<Vec<(String, Delivery)>> {
     let mut bytes = Vec::new();

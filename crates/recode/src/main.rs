@@ -178,6 +178,8 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Print built-in integration capabilities as versioned JSON, without contacting a model.
+    Capabilities,
     /// Plan and control an explicitly configured ImOrb swarm.
     Imorb {
         #[command(subcommand)]
@@ -227,8 +229,11 @@ async fn run_cli() -> Result<()> {
         args.prompt = prompts.first().map(|(text, _)| text.clone());
         queued_prompts = Some(prompts);
     }
-    if let Some(Command::Imorb { action }) = args.command.take() {
-        return imorb::run(action);
+    if let Some(command) = args.command.take() {
+        return match command {
+            Command::Capabilities => line::print_capabilities(),
+            Command::Imorb { action } => imorb::run(action),
+        };
     }
     let reservation = cost_reservation(&args);
     if args.fixture_list {

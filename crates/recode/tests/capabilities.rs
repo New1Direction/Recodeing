@@ -1,0 +1,42 @@
+use serde_json::Value;
+use std::process::Command;
+
+#[test]
+fn capabilities_are_available_without_home_model_credentials_or_project_writes() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().join("state");
+    let output = Command::new(env!("CARGO_BIN_EXE_recode"))
+        .current_dir(temp.path())
+        .env_clear()
+        .env("RECODE_HOME", &state)
+        .env("RECODE_MODEL", "configured-but-unused")
+        .arg("capabilities")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
+    assert!(output.stderr.is_empty());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["format"], "recode-cli-capabilities@v1");
+    assert_eq!(report["line_protocol"], "recode-line@v1");
+    assert_eq!(report["json_input"]["flag"], "--stream-input");
+    assert_eq!(report["json_input"]["max_total_bytes"], 256 * 1024);
+    assert_eq!(report["json_input"]["max_messages"], 16);
+    assert_eq!(report["json_input"]["requires_eof"], true);
+    assert_eq!(report["json_output"]["max_line_bytes"], 1024 * 1024);
+    assert_eq!(report["json_output"]["max_queued_lines"], 32);
+    assert_eq!(report["json_output"]["live_token_deltas"], false);
+    assert_eq!(report["delegation"]["parallel_batches"], true);
+    assert_eq!(
+        report["delegation"]["project_access"],
+        "filtered_read_only_snapshot"
+    );
+    assert_eq!(report["delegation"]["os_sandbox"], false);
+    assert_eq!(report["delegation"]["editable"], false);
+    assert!(!state.exists());
+    assert_eq!(temp.path().read_dir().unwrap().count(), 0);
+}

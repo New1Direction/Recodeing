@@ -60,6 +60,23 @@ shortens long fields; it may still reveal other private information in project p
 
 ## JSON output for scripts
 
+`recode capabilities` prints a `recode-cli-capabilities@v1` JSON object describing the built-in
+JSON input and output limits and read-only delegation support. It does not contact a provider or
+open a project. Clients should ignore fields they do not recognize.
+
+**Discovery limits:** This reports what the binary implements, not whether a model account,
+permission, sandbox or provider is available. Use `recode --doctor` for local setup checks; it
+does not contact a provider either.
+
+The discovery object's fields are:
+
+| Field | Meaning |
+| --- | --- |
+| `format`, `version`, `line_protocol` | Format identifier, binary version and line protocol identifier. |
+| `json_input` | The flag, total-byte and message limits, text-only restriction, delivery rule, EOF requirement and support for controls. Duplicate keys are rejected. |
+| `json_output` | The flag, line and queue limits, saved-take support, live-delta support, and whether a result may be missing after an output failure. Lifetime usage on resume and actual cost are unknown. |
+| `delegation` | The opt-in flag, project access, whether batches run in parallel on the same machine, and whether OS sandboxing, editable helpers or background helpers are implemented. |
+
 A one-shot run can write [`recode-line@v1`](../spec/recode-line-v1.md) JSON lines to stdout,
 with diagnostics on stderr:
 
