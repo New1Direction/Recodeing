@@ -66,9 +66,10 @@ Leave out `-x` and its prompt for an interactive session; enter `/quit` to leave
 [getting started](docs/GETTING_STARTED.md) for providers and permission settings.
 For scripts, a one-shot run can emit [JSON lines](docs/REFERENCE.md#json-output-for-scripts).
 Use [`recode mcp list` and `recode mcp inspect`](docs/REFERENCE.md#inspect-mcp-configuration)
-to review configured MCP servers and manage project approvals without connecting. The CLI cannot
-start or use MCP servers yet. Rust library callers can explicitly attach a running hub; see the
-[MCP integration limits](docs/REFERENCE.md#using-mcp-from-rust).
+to review configured MCP servers and manage project approvals without connecting. To use a
+personal server configured in your user settings, run `recode --mcp-server NAME --gate workspace`.
+The CLI starts only the servers you name and does not load project MCP settings. See the
+[setup and limits](docs/REFERENCE.md#use-a-personal-mcp-server).
 
 ## Offline demo
 

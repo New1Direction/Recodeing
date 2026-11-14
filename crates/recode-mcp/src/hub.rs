@@ -1267,14 +1267,18 @@ impl Hub {
     }
 
     /// Capture tools only when every configured server is ready or disabled and its tool list
-    /// is current. The readiness check and snapshot are taken under the same lock. A server may
-    /// still change after this returns; the resulting handles check again before dispatch.
+    /// is current, with no reported tool-list warnings. The readiness check and snapshot are
+    /// taken under the same lock. A server may still change after this returns; the resulting
+    /// handles check again before dispatch.
     pub fn ready_tools(&self) -> Result<Vec<McpTool>, McpError> {
         let state = lock(&self.inner.state);
         if let Some((name, _)) = state.slots.iter().find(|(_, slot)| {
             !matches!(slot.state, ServerState::Ready | ServerState::Disabled)
                 || (slot.state == ServerState::Ready
-                    && (slot.tools_uncertain || slot.relisting || slot.relist_again))
+                    && (slot.tools_uncertain
+                        || slot.relisting
+                        || slot.relist_again
+                        || !slot.warnings.is_empty()))
         }) {
             return Err(McpError::NotReady {
                 server: name.clone(),
@@ -2115,6 +2119,10 @@ mod tests {
         let status = hub.server_status("srv").unwrap();
         assert_eq!(status.state, ServerState::Ready);
         assert_eq!(status.warnings.len(), 4, "{:?}", status.warnings);
+        assert!(
+            hub.ready_tools().is_err(),
+            "warnings must not be silently omitted"
+        );
         for skipped in [
             "boolean_schema",
             "string_schema",

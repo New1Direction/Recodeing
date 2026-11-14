@@ -3,7 +3,7 @@
 //! # Limits
 //! Saved takes use the store's append-only history and run journal. The tape writer, automatic
 //! context compaction, settings loading and general-purpose editable subagents are not wired
-//! in yet. Callers can explicitly attach an MCP hub; the CLI does not start or attach one.
+//! in yet. Callers can explicitly attach an MCP hub; the CLI starts explicitly selected personal servers.
 //! An opt-in read-only helper and a fixed local swarm are available. Initial guidance is optional; mentioned
 //! files and guidance below the project root are not loaded automatically.
 //! Commands run in the foreground. The redaction policy recognizes common credential formats but

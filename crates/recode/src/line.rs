@@ -28,7 +28,7 @@ pub(super) fn print_capabilities() -> Result<()> {
     use std::io::Write;
 
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v3",
+        "format": "recode-cli-capabilities@v4",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -93,7 +93,16 @@ pub(super) fn print_capabilities() -> Result<()> {
             "inspection_preflight_only": true,
             "real_server_environment_checked": false,
             "servers_started": false,
-            "agent_integration": false
+            "agent_integration": true,
+            "personal_server_flag": "--mcp-server",
+            "max_selected_servers": super::mcp::MAX_SELECTED_SERVERS,
+            "project_servers_supported": false,
+            "deferred_tools_supported": false,
+            "server_questions_supported": false,
+            "oauth_login_command_supported": false,
+            "swarm_tools_supported": false,
+            "booth_required_compatible": false,
+            "server_processes_sandboxed": false
         }
     });
     let mut stdout = std::io::stdout().lock();

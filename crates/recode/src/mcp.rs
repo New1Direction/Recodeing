@@ -3,13 +3,13 @@
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use recode_core::Coded;
-use recode_core::config::McpServer;
+use recode_core::config::{McpServer, McpSettings};
 use recode_core::paths::{Dirs, find_project_root};
 use recode_ext::settings::{self, LoadedSettings, SettingsSource};
 use recode_mcp::{Approvals, Hub, HubOptions, Origin, ServerState, ServerStatus};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
@@ -17,6 +17,7 @@ use std::sync::Arc;
 pub(super) const MAX_SERVERS: usize = 256;
 pub(super) const MAX_NAME_BYTES: usize = 256;
 pub(super) const MAX_INSPECTION_BYTES: usize = 256 * 1024;
+pub(super) const MAX_SELECTED_SERVERS: usize = 8;
 
 #[derive(Subcommand)]
 pub(super) enum Action {
@@ -81,6 +82,90 @@ fn load(dirs: &Dirs, root: &Path) -> Result<LoadedSettings> {
         bail!("an MCP server name exceeds {MAX_NAME_BYTES} bytes");
     }
     Ok(loaded)
+}
+
+/// Build a hub from explicitly selected personal servers. Project settings are not read.
+pub(super) fn selected_user_hub(dirs: &Dirs, root: &Path, names: &[String]) -> Result<Hub> {
+    if names.is_empty() || names.len() > MAX_SELECTED_SERVERS {
+        bail!("select between 1 and {MAX_SELECTED_SERVERS} personal MCP servers");
+    }
+    if names.iter().any(|name| {
+        name.is_empty()
+            || name.len() > MAX_NAME_BYTES
+            || name.chars().any(char::is_control)
+            || !recode_tape::redact::scan(&json!(name)).is_empty()
+    }) {
+        bail!("an MCP server name is invalid or contains credential-like text");
+    }
+    let unique: BTreeSet<_> = names.iter().collect();
+    if unique.len() != names.len() {
+        bail!("a personal MCP server was selected more than once");
+    }
+    let loaded = settings::load(dirs, None, None).map_err(|error| {
+        anyhow::anyhow!("could not load personal MCP settings ({})", error.code())
+    })?;
+    if !loaded.warnings.is_empty() {
+        bail!("personal MCP settings have warnings; inspect and fix them before starting servers");
+    }
+    let timeout = loaded.settings.mcp.startup_timeout_secs;
+    if timeout.is_some_and(|value| !(1..=120).contains(&value)) {
+        bail!("personal MCP startup timeout must be between 1 and 120 seconds");
+    }
+    let mut selected = BTreeMap::new();
+    for name in names {
+        let server =
+            loaded.settings.mcp.servers.get(name).ok_or_else(|| {
+                anyhow::anyhow!("a selected personal MCP server is not configured")
+            })?;
+        if server.disabled || server.deferred {
+            bail!("a selected personal MCP server is disabled or deferred");
+        }
+        recode_mcp::fingerprint(name, server).map_err(|error| {
+            anyhow::anyhow!(
+                "a selected personal MCP server cannot be reviewed ({})",
+                error.code()
+            )
+        })?;
+        selected.insert(name.clone(), server.clone());
+    }
+    let hub = Hub::new(HubOptions::new(
+        McpSettings {
+            servers: selected,
+            startup_timeout_secs: timeout,
+        },
+        dirs,
+        root,
+    ));
+    if hub
+        .status()
+        .iter()
+        .any(|status| status.state != ServerState::Stopped)
+    {
+        bail!(
+            "a selected personal MCP server failed preflight ({}); check its configuration and environment",
+            failure_codes(&hub)
+        );
+    }
+    Ok(hub)
+}
+
+pub(super) fn failure_codes(hub: &Hub) -> String {
+    let mut codes = BTreeSet::new();
+    for status in hub.status() {
+        if let Some(error) = status.error {
+            codes.insert(error.code());
+        }
+        if !status.warnings.is_empty() {
+            codes.insert("mcp_tool_list_warning");
+        }
+        if !matches!(status.state, ServerState::Ready | ServerState::Stopped) {
+            codes.insert(status.state.as_str());
+        }
+    }
+    if codes.is_empty() {
+        codes.insert("mcp_not_ready");
+    }
+    codes.into_iter().collect::<Vec<_>>().join(", ")
 }
 
 fn hub(loaded: &LoadedSettings, dirs: &Dirs, root: &Path) -> Hub {

@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v3");
+    assert_eq!(report["format"], "recode-cli-capabilities@v4");
     assert_eq!(report["line_protocol"], "recode-line@v1");
     assert_eq!(report["json_input"]["flag"], "--stream-input");
     assert_eq!(report["json_input"]["max_total_bytes"], 256 * 1024);
@@ -62,7 +62,16 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(report["mcp"]["max_inspection_bytes"], 256 * 1024);
     assert_eq!(report["mcp"]["servers_started"], false);
     assert_eq!(report["mcp"]["real_server_environment_checked"], false);
-    assert_eq!(report["mcp"]["agent_integration"], false);
+    assert_eq!(report["mcp"]["agent_integration"], true);
+    assert_eq!(report["mcp"]["personal_server_flag"], "--mcp-server");
+    assert_eq!(report["mcp"]["max_selected_servers"], 8);
+    assert_eq!(report["mcp"]["project_servers_supported"], false);
+    assert_eq!(report["mcp"]["deferred_tools_supported"], false);
+    assert_eq!(report["mcp"]["server_questions_supported"], false);
+    assert_eq!(report["mcp"]["oauth_login_command_supported"], false);
+    assert_eq!(report["mcp"]["swarm_tools_supported"], false);
+    assert_eq!(report["mcp"]["booth_required_compatible"], false);
+    assert_eq!(report["mcp"]["server_processes_sandboxed"], false);
     assert!(!state.exists());
     assert_eq!(temp.path().read_dir().unwrap().count(), 0);
 }

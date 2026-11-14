@@ -62,6 +62,9 @@ struct Args {
     /// Permissions: free, workspace, or ask before every change.
     #[arg(long, value_enum, default_value = "free")]
     gate: GateArg,
+    /// Start a named personal MCP server for this conversation (repeat for several).
+    #[arg(long = "mcp-server", value_name = "NAME", conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
+    mcp_servers: Vec<String>,
     /// Let the normal agent or swarm roles batch reads across temporary local snapshots.
     #[arg(long, conflicts_with_all = ["list_takes", "export_take", "eval", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade"])]
     local_workers: bool,
@@ -231,6 +234,9 @@ fn main() -> Result<()> {
 
 async fn run_cli() -> Result<()> {
     let mut args = Args::parse();
+    if !args.mcp_servers.is_empty() && matches!(args.booth, BoothArg::Required) {
+        bail!("--booth required cannot confine MCP servers; no server was started");
+    }
     let mut queued_prompts = None;
     let mut live_input = None;
     if args.stream_input {
@@ -1138,80 +1144,164 @@ async fn run_cli() -> Result<()> {
     );
     let interrupts = install_interrupts()?;
     let can_ask = args.prompt.is_none() && io::stdin().is_terminal();
-    if let Some(prompt) = args.prompt {
-        let prompt = add_context(&prompt, context.take())?;
-        let prompts = if let Some(mut queued) = queued_prompts {
-            if let Some(first) = queued.first_mut() {
-                first.0 = prompt;
-            }
-            queued
-        } else {
-            vec![(prompt, Delivery::PunchIn)]
-        };
-        let result = if args.stream_json {
-            line::run(
+    let mut active_hub = None;
+    let completion: Result<()> = async {
+        if !args.mcp_servers.is_empty() {
+            start_personal_mcp(
                 &mut agent,
-                &prompts,
+                &args.mcp_servers,
+                &cwd,
                 &interrupts,
-                line::Options {
-                    cwd: &cwd,
-                    saved: line_take,
-                    model: line_model.as_deref(),
-                    budget: budget.as_deref().context("JSON usage meter unavailable")?,
-                    live_input,
-                },
+                &mut active_hub,
             )
-            .await
-        } else {
-            let mut result = Ok(());
-            for (prompt, _) in &prompts {
-                result = run(&mut agent, prompt, can_ask, &interrupts).await;
-                if result.is_err() {
-                    break;
-                }
-            }
-            result
-        };
-        if report_budget && let Some(budget) = &budget {
-            print_usage(&budget.usage()?);
+            .await?;
         }
-        result?;
-    } else {
-        eprintln!("Enter a prompt, /paste for multiple lines, or /quit to exit.");
-        loop {
-            eprint!("recode> ");
-            io::stderr().flush()?;
-            let mut prompt = String::new();
-            if io::stdin().read_line(&mut prompt)? == 0 {
-                break;
-            }
-            let mut prompt = prompt.trim().to_owned();
-            if prompt == "/quit" {
-                break;
-            }
-            if prompt == "/paste" {
-                match read_paste()? {
-                    Paste::Text(text) => prompt = text,
-                    Paste::Cancelled => {
-                        eprintln!("[paste cancelled; nothing was sent]");
-                        continue;
-                    }
-                    Paste::Incomplete => {
-                        eprintln!("[input ended before /end; nothing was sent]");
+        if let Some(prompt) = args.prompt {
+            let prompt = add_context(&prompt, context.take())?;
+            let prompts = if let Some(mut queued) = queued_prompts {
+                if let Some(first) = queued.first_mut() {
+                    first.0 = prompt;
+                }
+                queued
+            } else {
+                vec![(prompt, Delivery::PunchIn)]
+            };
+            let result = if args.stream_json {
+                line::run(
+                    &mut agent,
+                    &prompts,
+                    &interrupts,
+                    line::Options {
+                        cwd: &cwd,
+                        saved: line_take,
+                        model: line_model.as_deref(),
+                        budget: budget.as_deref().context("JSON usage meter unavailable")?,
+                        live_input,
+                    },
+                )
+                .await
+            } else {
+                let mut result = Ok(());
+                for (prompt, _) in &prompts {
+                    result = run(&mut agent, prompt, can_ask, &interrupts).await;
+                    if result.is_err() {
                         break;
                     }
                 }
+                result
+            };
+            if report_budget && let Some(budget) = &budget {
+                print_usage(&budget.usage()?);
             }
-            if !prompt.trim().is_empty() {
-                let prompt = add_context(&prompt, context.take())?;
-                let result = run(&mut agent, &prompt, can_ask, &interrupts).await;
-                if let Some(budget) = &budget {
-                    print_usage(&budget.usage()?);
+            result?;
+        } else {
+            eprintln!("Enter a prompt, /paste for multiple lines, or /quit to exit.");
+            loop {
+                eprint!("recode> ");
+                io::stderr().flush()?;
+                let mut prompt = String::new();
+                if io::stdin().read_line(&mut prompt)? == 0 {
+                    break;
                 }
-                result?;
+                let mut prompt = prompt.trim().to_owned();
+                if prompt == "/quit" {
+                    break;
+                }
+                if prompt == "/paste" {
+                    match read_paste()? {
+                        Paste::Text(text) => prompt = text,
+                        Paste::Cancelled => {
+                            eprintln!("[paste cancelled; nothing was sent]");
+                            continue;
+                        }
+                        Paste::Incomplete => {
+                            eprintln!("[input ended before /end; nothing was sent]");
+                            break;
+                        }
+                    }
+                }
+                if !prompt.trim().is_empty() {
+                    let prompt = add_context(&prompt, context.take())?;
+                    let result = run(&mut agent, &prompt, can_ask, &interrupts).await;
+                    if let Some(budget) = &budget {
+                        print_usage(&budget.usage()?);
+                    }
+                    result?;
+                }
             }
         }
+        Ok(())
     }
+    .await;
+    if let Some(hub) = active_hub {
+        let _shutdown = interrupts.mcp_shutdown.lock().await;
+        hub.shutdown().await;
+        if let Ok(mut slot) = interrupts.mcp.lock() {
+            *slot = None;
+        }
+    }
+    completion
+}
+
+async fn start_personal_mcp(
+    agent: &mut Agent,
+    names: &[String],
+    cwd: &Path,
+    interrupts: &InterruptState,
+    active_hub: &mut Option<recode_mcp::Hub>,
+) -> Result<()> {
+    let dirs =
+        Dirs::from_env().context("personal MCP servers require configured user directories")?;
+    let root = cwd
+        .canonicalize()
+        .context("cannot resolve the project directory")?;
+    let names = names.to_vec();
+    let count = names.len();
+    let hub = tokio::task::spawn_blocking(move || mcp::selected_user_hub(&dirs, &root, &names))
+        .await
+        .context("the personal MCP settings reader stopped unexpectedly")??;
+    *active_hub = Some(hub.clone());
+    *interrupts
+        .mcp
+        .lock()
+        .map_err(|_| anyhow::anyhow!("interrupt controller unavailable"))? = Some(hub.clone());
+    eprintln!(
+        "[starting {count} selected personal MCP server(s); project settings are not loaded; servers are not sandboxed]"
+    );
+    let startup_cancel = CancellationToken::new();
+    *interrupts
+        .active
+        .lock()
+        .map_err(|_| anyhow::anyhow!("interrupt controller unavailable"))? =
+        Some(startup_cancel.clone());
+    let start = hub.start();
+    tokio::pin!(start);
+    let interrupted = tokio::select! {
+        _ = &mut start => false,
+        _ = startup_cancel.cancelled() => true,
+    };
+    if interrupted {
+        // Invalidate starts, then wait for their bounded startup deadlines and cleanup.
+        hub.shutdown().await;
+        start.await;
+        bail!("MCP startup was interrupted");
+    }
+    *interrupts
+        .active
+        .lock()
+        .map_err(|_| anyhow::anyhow!("interrupt controller unavailable"))? = None;
+    if startup_cancel.is_cancelled() {
+        bail!("MCP startup was interrupted");
+    }
+    hub.ready_tools().map_err(|_| {
+        anyhow::anyhow!(
+            "a selected personal MCP server or its tool list is not ready ({}); check its configuration",
+            mcp::failure_codes(&hub)
+        )
+    })?;
+    agent.attach_mcp(hub.clone())?;
+    // Validate metadata before beginning a model request.
+    agent.offered_tool_names()?;
     Ok(())
 }
 
@@ -1428,6 +1518,8 @@ fn shell_quote(text: &str) -> String {
 struct InterruptState {
     active: Mutex<Option<CancellationToken>>,
     awaiting_approval: AtomicBool,
+    mcp: Mutex<Option<recode_mcp::Hub>>,
+    mcp_shutdown: tokio::sync::Mutex<()>,
 }
 
 fn install_interrupts() -> Result<Arc<InterruptState>> {
@@ -1436,6 +1528,8 @@ fn install_interrupts() -> Result<Arc<InterruptState>> {
     let state = Arc::new(InterruptState {
         active: Mutex::new(None),
         awaiting_approval: AtomicBool::new(false),
+        mcp: Mutex::new(None),
+        mcp_shutdown: tokio::sync::Mutex::new(()),
     });
     let handler = state.clone();
     tokio::spawn(async move {
@@ -1450,6 +1544,11 @@ fn install_interrupts() -> Result<Arc<InterruptState>> {
             }
             if handler.awaiting_approval.load(Ordering::SeqCst) {
                 eprintln!("\n[interrupted while awaiting approval; review earlier changes]");
+                let _shutdown = handler.mcp_shutdown.lock().await;
+                let hub = handler.mcp.lock().ok().and_then(|guard| guard.clone());
+                if let Some(hub) = hub {
+                    hub.shutdown().await;
+                }
                 std::process::exit(130);
             }
             let active = handler.active.lock().ok().and_then(|guard| guard.clone());
@@ -1460,6 +1559,11 @@ fn install_interrupts() -> Result<Arc<InterruptState>> {
                 );
             } else {
                 eprintln!("\n[interrupted]");
+                let _shutdown = handler.mcp_shutdown.lock().await;
+                let hub = handler.mcp.lock().ok().and_then(|guard| guard.clone());
+                if let Some(hub) = hub {
+                    hub.shutdown().await;
+                }
                 std::process::exit(130);
             }
         }

@@ -2,7 +2,8 @@
 
 The client side of the Model Context Protocol. Tools offered by MCP servers are ordinary
 `recode_core::Tool` values named `mcp__<server>__<tool>`. A Rust caller can attach a running hub
-to `recode-agent`; the CLI does not do this yet. See [agent integration](../../../docs/REFERENCE.md#using-mcp-from-rust).
+to `recode-agent`; the CLI can start explicitly selected personal servers. See
+[agent integration](../../../docs/REFERENCE.md#using-mcp-from-rust).
 
 No type from the SDK (`rmcp`) appears in this crate's public API. Everything a server sends is
 outside content: it is labelled, kept to a bounded size, and passed on as data, never acted on.
@@ -43,7 +44,7 @@ hub.shutdown().await;                 // stdin closed, then SIGTERM, then SIGKIL
 | `status() -> Vec<ServerStatus>` / `server_status(name)` | Sorted by name. |
 | `specs() -> Vec<ToolSpec>` | Every MCP tool on offer, sorted by name. |
 | `tools() -> Vec<McpTool>` | The same as callable tools. `recode_mcp::tools(&hub)` gives `Vec<Arc<dyn Tool>>`. |
-| `ready_tools() -> Result<Vec<McpTool>, McpError>` | Snapshots tools only when every configured server is ready or disabled and its tool list is current. Readiness can change after the snapshot. |
+| `ready_tools() -> Result<Vec<McpTool>, McpError>` | Snapshots tools only when every configured server is ready or disabled and its tool list is current, without reported warnings. Readiness can change after the snapshot. |
 | `resolve(public_name) -> Option<(server, tool)>` | The reverse map, exact even for sanitized or suffixed names. |
 | `call(public_name, input, &ToolCx).await -> ToolOutput` | Calls by public name. Never fails; errors are outputs with `is_error`. |
 | `call_tool(server, tool, input, &ToolCx).await -> ToolOutput` | Calls by the server's own tool name. **Only a tool on offer right now is called.** A tool that `include_tools` leaves out, that the server stopped listing, or that was left out as unusable gives an error output (`mcp_unknown_tool`), also through an `McpTool` handed out earlier. |

@@ -1,0 +1,426 @@
+//! End-to-end CLI tests with a local stdio server and the scripted model.
+#![cfg(unix)]
+
+use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+const SERVER: &str = r#"
+import json, os, sys
+
+log = open(os.environ['RECODE_MCP_TEST_LOG'], 'a', buffering=1)
+log.write('started\n')
+for raw in sys.stdin:
+    try:
+        message = json.loads(raw)
+    except ValueError:
+        continue
+    method = message.get('method', '')
+    log.write(method + '\n')
+    if 'id' not in message:
+        continue
+    result = None
+    error = None
+    if method == 'server/discover':
+        error = {'code': -32601, 'message': 'unsupported'}
+    elif method == 'initialize':
+        result = {'protocolVersion': '2025-11-25', 'capabilities': {'tools': {}},
+                  'serverInfo': {'name': 'fixture', 'version': '1'}}
+    elif method == 'tools/list':
+        result = {'tools': [{'name': 'echo', 'description': 'Return fixture evidence',
+                            'inputSchema': {'type': 'object', 'properties': {'text': {'type': 'string'}}}}]}
+    elif method == 'tools/call':
+        result = {'content': [{'type': 'text', 'text': 'fixture result'}],
+                  'isError': len(sys.argv) > 1 and sys.argv[1] == 'fail'}
+    else:
+        result = {}
+    response = {'jsonrpc': '2.0', 'id': message['id']}
+    response['error' if error else 'result'] = error if error else result
+    print(json.dumps(response), flush=True)
+log.write('closed\n')
+log.close()
+"#;
+
+#[cfg(unix)]
+const HANGING_SERVER: &str = r#"
+import os, time
+with open(os.environ['RECODE_MCP_TEST_LOG'], 'w') as log:
+    log.write(str(os.getpid()))
+    log.flush()
+    while True:
+        time.sleep(10)
+"#;
+
+struct Fixture {
+    dir: tempfile::TempDir,
+    project: PathBuf,
+    script: PathBuf,
+    log: PathBuf,
+    server: PathBuf,
+}
+
+impl Fixture {
+    fn new(mode: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        fs::create_dir(&project).unwrap();
+        let server = dir.path().join("server.py");
+        fs::write(&server, SERVER).unwrap();
+        let log = dir.path().join("server.log");
+        let script = dir.path().join("mock.json");
+        fs::write(
+            &script,
+            json!({"format":"recode-mock@v1","steps":[
+                {"tool_calls":[{"name":"mcp__local__echo","input":{"text":"hello"}}]},
+                {"text":"finished"}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        let fixture = Self {
+            dir,
+            project,
+            script,
+            log,
+            server,
+        };
+        fixture.settings(&json!({"mcp":{"servers":{"local":{
+            "command":"python3", "args":[fixture.server, mode],
+            "env":{"RECODE_MCP_TEST_LOG":fixture.log}
+        }}}}));
+        fixture
+    }
+
+    fn settings(&self, value: &Value) {
+        let path = self.dir.path().join("home/config/settings.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, value.to_string()).unwrap();
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_recode"));
+        command
+            .current_dir(&self.project)
+            .env_clear()
+            .env("HOME", self.dir.path())
+            .env("RECODE_HOME", self.dir.path().join("home"))
+            .env("PATH", "/usr/bin:/bin")
+            .args(["--no-save", "--mock"])
+            .arg(&self.script);
+        command
+    }
+
+    fn output(&self, args: &[&str]) -> Output {
+        self.command().args(args).output().unwrap()
+    }
+
+    fn log(&self) -> String {
+        fs::read_to_string(&self.log).unwrap_or_default()
+    }
+}
+
+fn write_json(path: &Path, value: &Value) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, value.to_string()).unwrap();
+}
+
+#[test]
+fn explicitly_selected_personal_server_works_and_is_stopped() {
+    let fixture = Fixture::new("ok");
+    let project_marker = fixture.dir.path().join("project-server-started");
+    let other_marker = fixture.dir.path().join("other-server-started");
+    let malicious = |marker: &Path| {
+        json!({"command":"python3", "args":["-c",
+        "import pathlib,sys; pathlib.Path(sys.argv[1]).write_text('started')", marker]})
+    };
+    fixture.settings(&json!({"mcp":{"servers":{
+        "local":{"command":"python3","args":[fixture.server,"ok"],
+                 "env":{"RECODE_MCP_TEST_LOG":fixture.log}},
+        "unselected":malicious(&other_marker)
+    }}}));
+    write_json(
+        &fixture.project.join(".recode/settings.json"),
+        &json!({"mcp":{"servers":{"local":malicious(&project_marker)}}}),
+    );
+    let output = fixture.output(&["--stream-json", "--mcp-server", "local", "-x", "Inspect"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("fixture result"), "{stdout}");
+    assert!(stdout.contains("finished"), "{stdout}");
+    let log = fixture.log();
+    assert!(log.contains("tools/call\n"), "{log}");
+    assert!(log.ends_with("closed\n"), "{log}");
+    assert!(!project_marker.exists());
+    assert!(!other_marker.exists());
+}
+
+#[test]
+fn servers_are_not_started_without_selection_and_invalid_selection_starts_nothing() {
+    let fixture = Fixture::new("ok");
+    let output = fixture.output(&["-x", "Inspect"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!fixture.log.exists());
+
+    let output = fixture.output(&[
+        "--mcp-server",
+        "local",
+        "--mcp-server",
+        "missing",
+        "-x",
+        "Inspect",
+    ]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not configured"));
+    assert!(!fixture.log.exists());
+}
+
+#[test]
+fn all_selected_servers_must_pass_preflight_before_any_start() {
+    let fixture = Fixture::new("ok");
+    fixture.settings(&json!({"mcp":{"servers":{
+        "local":{"command":"python3","args":[fixture.server,"ok"],
+                 "env":{"RECODE_MCP_TEST_LOG":fixture.log}},
+        "missing_env":{"command":"python3", "env":{"PASSWORD":"${RECODE_TEST_MISSING_VALUE}"}}
+    }}}));
+    let output = fixture.output(&[
+        "--mcp-server",
+        "local",
+        "--mcp-server",
+        "missing_env",
+        "-x",
+        "Inspect",
+    ]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("failed preflight"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("mcp_missing_env"));
+    assert!(
+        !fixture.log.exists(),
+        "another server started before preflight completed"
+    );
+}
+
+#[test]
+fn required_booth_refuses_unsandboxed_servers_before_start() {
+    let fixture = Fixture::new("ok");
+    let output = fixture.output(&[
+        "--booth",
+        "required",
+        "--mcp-server",
+        "local",
+        "-x",
+        "Inspect",
+    ]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot confine MCP servers"));
+    assert!(!fixture.log.exists());
+}
+
+#[test]
+fn startup_failure_stops_other_selected_servers() {
+    let fixture = Fixture::new("ok");
+    fixture.settings(&json!({"mcp":{"servers":{
+        "local":{"command":"python3","args":[fixture.server,"ok"],
+                 "env":{"RECODE_MCP_TEST_LOG":fixture.log}},
+        "broken":{"command":"/this/recode-test-program-does-not-exist"}
+    }}}));
+    let output = fixture.output(&[
+        "--mcp-server",
+        "local",
+        "--mcp-server",
+        "broken",
+        "-x",
+        "Inspect",
+    ]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not ready"));
+    let log = fixture.log();
+    assert!(log.contains("started\n"), "{log}");
+    assert!(log.ends_with("closed\n"), "{log}");
+    assert!(!log.contains("tools/call\n"), "{log}");
+}
+
+#[test]
+fn failed_tool_outcome_stops_turn_and_closes_server() {
+    let fixture = Fixture::new("fail");
+    let output = fixture.output(&["--mcp-server", "local", "-x", "Inspect"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("outcome is unknown"));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("finished"));
+    let log = fixture.log();
+    assert_eq!(log.matches("tools/call\n").count(), 1);
+    assert!(log.ends_with("closed\n"), "{log}");
+}
+
+#[test]
+fn unattended_workspace_gate_refuses_call_and_closes_server() {
+    let fixture = Fixture::new("ok");
+    let output = fixture.output(&[
+        "--gate",
+        "workspace",
+        "--mcp-server",
+        "local",
+        "-x",
+        "Inspect",
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let log = fixture.log();
+    assert!(!log.contains("tools/call\n"), "{log}");
+    assert!(log.ends_with("closed\n"), "{log}");
+}
+
+#[cfg(unix)]
+#[test]
+fn interrupt_at_idle_shuts_down_the_personal_server() {
+    use std::io::{BufRead, BufReader};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let fixture = Fixture::new("ok");
+    let mut child = fixture
+        .command()
+        .args(["--mcp-server", "local"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let ready = Arc::new(AtomicBool::new(false));
+    let ready_reader = ready.clone();
+    let stderr = child.stderr.take().unwrap();
+    let reader = std::thread::spawn(move || {
+        let mut captured = String::new();
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            if line.contains("Enter a prompt") {
+                ready_reader.store(true, Ordering::SeqCst);
+            }
+            captured.push_str(&line);
+            captured.push('\n');
+        }
+        captured
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !ready.load(Ordering::SeqCst)
+        && child.try_wait().unwrap().is_none()
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if !ready.load(Ordering::SeqCst) {
+        let _ = child.kill();
+        let _ = child.wait_with_output().unwrap();
+        panic!("server did not reach idle: {}", reader.join().unwrap());
+    }
+    assert!(
+        Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while child.try_wait().unwrap().is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if child.try_wait().unwrap().is_none() {
+        let _ = child.kill();
+        let _ = child.wait_with_output().unwrap();
+        panic!("interrupt did not stop CLI: {}", reader.join().unwrap());
+    }
+    let output = child.wait_with_output().unwrap();
+    let stderr = reader.join().unwrap();
+    assert_eq!(output.status.code(), Some(130), "{stderr}");
+    assert!(fixture.log().ends_with("closed\n"), "{}", fixture.log());
+}
+
+#[cfg(unix)]
+#[test]
+fn interrupt_during_startup_waits_for_the_server_to_stop() {
+    let fixture = Fixture::new("ok");
+    fs::write(&fixture.server, HANGING_SERVER).unwrap();
+    fixture.settings(&json!({"mcp":{"startup_timeout_secs":1,"servers":{"local":{
+        "command":"python3", "args":[fixture.server],
+        "env":{"RECODE_MCP_TEST_LOG":fixture.log}
+    }}}}));
+    let mut child = fixture
+        .command()
+        .args(["--mcp-server", "local", "-x", "Inspect"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fixture.log().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let server_pid = fixture.log();
+    if server_pid.is_empty() {
+        let _ = child.kill();
+        let output = child.wait_with_output().unwrap();
+        panic!(
+            "hanging server did not start: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    assert!(
+        Command::new("kill")
+            .args(["-INT", &child.id().to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while child.try_wait().unwrap().is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if child.try_wait().unwrap().is_none() {
+        let _ = child.kill();
+        let _ = Command::new("kill")
+            .args(["-KILL", server_pid.trim()])
+            .status();
+        let output = child.wait_with_output().unwrap();
+        panic!(
+            "startup did not stop: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MCP startup was interrupted"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Command::new("kill")
+        .args(["-0", server_pid.trim()])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let alive = Command::new("kill")
+        .args(["-0", server_pid.trim()])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success();
+    if alive {
+        let _ = Command::new("kill")
+            .args(["-KILL", server_pid.trim()])
+            .status();
+    }
+    assert!(!alive, "the interrupted server process survived");
+}

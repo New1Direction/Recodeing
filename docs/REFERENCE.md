@@ -60,7 +60,7 @@ shortens long fields; it may still reveal other private information in project p
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v3` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v4` JSON object describing the built-in
 JSON input and output limits and read-only delegation support. It does not contact a provider or
 open a project. Older builds can report version `v1` or `v2`; clients should inspect the format
 and ignore fields they do not recognize.
@@ -258,7 +258,8 @@ marked `project` if any part of its merged definition came from the project.
 definition passed this offline preflight and, for project servers, has a matching stored approval;
 it does not mean the server was contacted or is ready. `error_code` gives a reason when known.
 `fingerprint_available` means the configured definition could be fingerprinted, not that the
-server is safe. The `servers_started` and `agent_integration` fields are always false.
+server is safe. The `servers_started` and `agent_integration` fields are always false for this
+offline inspection command; a separate conversation can use explicitly selected personal servers.
 
 Each `servers` entry includes `name`, `name_redacted`, `origin` (`user` or `project`), `transport` (`stdio`,
 `http`, or null), `deferred`, `preflight`, `error_code`, and `fingerprint_available`. The top
@@ -307,9 +308,48 @@ change after review. The local approvals file does not coordinate concurrent wri
 lose one another's updates. A write is refused if the existing approval data contains recognized
 credential-like text. The approval file must be a regular file, not a symlink, and at most 4 MiB.
 If approval or revocation output fails after the write, inspect the recorded
-state before trying again. There is not yet a CLI command to start a server, and the
-CLI agent cannot use MCP tools. The library is available to developers with its own
+state before trying again. The CLI agent does not start project-configured servers. The library
+is available to developers with its own
 [limits](../crates/recode-mcp/src/INTERFACE.md#limits).
+
+## Use a personal MCP server
+
+Put your personal server definition in `~/.config/recode/settings.json` (or
+`RECODE_HOME/config/settings.json` when that override is set). For example, replace the command
+below with the path and arguments of a server you trust:
+
+```json
+{"mcp":{"servers":{"my_server":{"command":"/absolute/path/to/server","args":[]}}}}
+```
+
+Start an interactive conversation with `recode --mcp-server my_server --gate workspace`. Repeat
+`--mcp-server NAME` to select more personal servers, up to eight. Only selected servers start.
+Their tools are offered to the normal agent and cross its permission gate. The default `free`
+mode allows external tool calls without a question; `workspace` and `ask` require approval for
+each external call unless a rule or remembered approval allows it. In one-shot and JSON modes
+where nobody can answer, calls requiring approval are refused.
+
+The CLI reads **only user settings** for this option. It does not load or start project MCP
+settings, even if a project uses the same server name. The offline `recode mcp inspect` command
+merges user and project definitions, so its report may differ from the personal server started
+by this option; review the user settings file for the actual personal definition.
+
+**Limits:** A selected server starts before the model request and may run code or make network
+requests. Server processes are not confined by the command booth and can access resources
+available to the user. `--booth required` cannot be combined with `--mcp-server`, because it
+cannot confine the server. Environment references are expanded when starting the selected server;
+recognizable literal credentials in its definition are refused. The detector cannot recognize
+every secret. Disabled or deferred selections, missing names, duplicate names, settings
+warnings, and startup timeouts outside 1–120 seconds are refused before any server starts. If a
+selected server fails or the hub reports a tool-list warning, the turn stops rather than silently
+dropping the reported tool. The MCP SDK can drop some malformed entries before the hub sees them.
+MCP tool catalogs are limited to 64 tools and 1 MiB in the agent. Server questions and progress
+are not available. The CLI has no MCP OAuth login command, and project servers and swarm-role
+MCP tools are not wired. On normal exit, errors, and handled interrupts, the CLI requests server
+shutdown and waits for cleanup. Interrupting startup can wait for its configured deadline;
+a forced kill, power loss, a process that does not exit, or descendants escaping the server's
+process group can leave work running. A server may change behavior without notice, and a dispatched call can have an unknown
+outcome; the agent stops without retrying it.
 
 ## Using MCP from Rust
 
@@ -338,7 +378,7 @@ hub.shutdown().await;
 Marking project-origin servers correctly is the caller's responsibility. `Agent::offered_tool_names`
 returns a `Result`, because the current catalog can fail validation.
 
-**Limits:** The CLI does not attach a hub. Only the normal agent profile can use MCP tools;
+**Limits:** The CLI attaches only explicitly selected personal servers. Only the normal agent profile can use MCP tools;
 helpers and swarm roles cannot. A turn refuses deferred MCP tools, more than 64 tools, or a
 catalog over 1 MiB. A server's initial listing is allocated before these agent limits apply.
 Recognized credentials in tool metadata are refused; text results are redacted before observation
@@ -350,8 +390,8 @@ unless approval is unavailable or other configured policy allows them. A failed 
 dispatched call can have an unknown outcome and stops the turn without retry. A tool-list change
 can race with dispatch, and a server can change behavior without notice. Callers must inspect
 server status themselves. Unless a configured server is ready or explicitly disabled, the turn
-stops before the model request; an uncertain tool list also stops it. A server may still change
-state after that check.
+stops before the model request; an uncertain tool list or reported list warning also stops it.
+A server may still change state after that check.
 
 ## Offline demo
 
