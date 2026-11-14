@@ -191,7 +191,11 @@ async fn specs_carry_source_effect_description_and_the_deferred_flag() {
             server: "plain".into()
         }
     );
-    assert_eq!(echo.effect, Effect::ReadOnly, "readOnlyHint");
+    assert_eq!(
+        echo.effect,
+        Effect::NonIdempotentEffect,
+        "untrusted readOnlyHint"
+    );
     assert!(!echo.deferred);
     assert!(
         echo.description.starts_with("Echo the text back."),
@@ -208,8 +212,8 @@ async fn specs_carry_source_effect_description_and_the_deferred_flag() {
     );
     assert_eq!(
         spec("mcp__plain__idem").effect,
-        Effect::IdempotentEffect,
-        "idempotentHint"
+        Effect::NonIdempotentEffect,
+        "untrusted idempotentHint"
     );
     assert!(
         spec("mcp__plain__idem")

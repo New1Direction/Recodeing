@@ -66,17 +66,10 @@ pub fn provenance_sentence(server: &str) -> String {
     )
 }
 
-/// The effect a tool is assumed to have, from the server's hints.
-///
-/// A read-only hint gives [`Effect::ReadOnly`]; otherwise an idempotent hint gives
-/// [`Effect::IdempotentEffect`]; everything else, including a tool with no hints at all, is
-/// [`Effect::NonIdempotentEffect`], the cautious choice.
-pub fn effect_of(tool: &ToolInfo) -> Effect {
-    match &tool.annotations {
-        Some(hints) if hints.read_only_hint == Some(true) => Effect::ReadOnly,
-        Some(hints) if hints.idempotent_hint == Some(true) => Effect::IdempotentEffect,
-        _ => Effect::NonIdempotentEffect,
-    }
+/// MCP annotations are claims made by the server, not proof of replay safety or permission.
+/// Treat every external tool as potentially non-idempotent until independently verified.
+pub fn effect_of(_tool: &ToolInfo) -> Effect {
+    Effect::NonIdempotentEffect
 }
 
 /// Check a tool's input schema and repair the one thing that is safe to repair.
@@ -470,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn annotations_decide_the_effect() {
+    fn untrusted_annotations_do_not_establish_the_effect() {
         let mut info = tool(json!({"type": "object"}));
         assert_eq!(effect_of(&info), Effect::NonIdempotentEffect, "no hints");
         info.annotations = Some(ToolHints::default());
@@ -479,13 +472,13 @@ mod tests {
             idempotent_hint: Some(true),
             ..ToolHints::default()
         });
-        assert_eq!(effect_of(&info), Effect::IdempotentEffect);
+        assert_eq!(effect_of(&info), Effect::NonIdempotentEffect);
         info.annotations = Some(ToolHints {
             read_only_hint: Some(true),
             idempotent_hint: Some(true),
             ..ToolHints::default()
         });
-        assert_eq!(effect_of(&info), Effect::ReadOnly, "read-only wins");
+        assert_eq!(effect_of(&info), Effect::NonIdempotentEffect);
         info.annotations = Some(ToolHints {
             read_only_hint: Some(false),
             destructive_hint: Some(false),

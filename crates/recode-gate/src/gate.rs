@@ -879,10 +879,10 @@ impl Gate {
         lines.push(
             match mode {
                 GateMode::Ask => {
-                    "Gate mode: ask. Every tool that changes something is asked about first."
+                    "Gate mode: ask. Tools that change something and all outside tools are asked about first."
                 }
                 GateMode::Workspace => {
-                    "Gate mode: workspace. The agent works freely inside the project roots. It asks before writing outside them, before destructive or outward-facing commands, and before outside tools that change things without saying what."
+                    "Gate mode: workspace. The agent works freely inside the project roots. It asks before writing outside them, before destructive or outward-facing commands, and before outside tools whose effects cannot be verified."
                 }
                 GateMode::Free => {
                     "Gate mode: free. The agent acts without asking. Guarded files and catastrophic commands are still blocked."
@@ -1630,16 +1630,22 @@ impl Inner {
         }
 
         // Stage 4: mode.
-        let changes_things = input.effect != Effect::ReadOnly;
-        let says_nothing = input.facts.writes.is_empty() && input.facts.command.is_none();
+        // Outside tools can claim to be read-only or report harmless paths, but those claims do
+        // not establish what they will do. Only builtin tools can attest their own effect.
+        let changes_things = input.effect != Effect::ReadOnly || input.outside_source.is_some();
         let ask = match mode {
+            GateMode::Ask if changes_things && input.outside_source.is_some() => {
+                input.outside_source.as_ref().map(|source| {
+                    format!("`{tool}` comes from {source}; its effects cannot be verified")
+                })
+            }
             GateMode::Ask if changes_things => Some(format!(
                 "ask mode asks about every tool that changes something, and `{tool}` does"
             )),
-            GateMode::Workspace if changes_things && says_nothing => {
+            GateMode::Workspace if input.outside_source.is_some() => {
                 input.outside_source.as_ref().map(|source| {
                     format!(
-                        "`{tool}` comes from {source} and changes things without saying what, so it cannot be shown to stay inside the project"
+                        "`{tool}` comes from {source}; its effects cannot be verified to stay inside the project"
                     )
                 })
             }

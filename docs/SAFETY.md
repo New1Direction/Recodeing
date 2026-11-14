@@ -24,6 +24,12 @@ changes requiring approval are refused. It does not stop all reads or stop the p
 project context. `--gate workspace` and the default `--gate free` have different rules; see the
 [reference](REFERENCE.md#try-it).
 
+The gate treats external tools as having unverified effects, regardless of their own read-only
+claims. By default, `ask` and `workspace` modes ask before those calls; configured rules or
+remembered approvals can allow them. `free` allows them; `bypass` skips the core checks but still
+runs hooks. MCP tools are not yet connected to the main agent. This gate is not a sandbox for an
+external server.
+
 `--booth required` requires the native sandbox for a normal shell command and refuses the command
 if it cannot be applied. The sandbox restricts writes and network, not reads, and temporary
 locations remain writable. `--booth auto` can run a command without confinement when the sandbox

@@ -5,7 +5,7 @@
 //! - **Allow this exact command for the rest of the take.** The same tool, the same command text
 //!   and the same working directory will not be asked about again, whatever the reason was.
 //! - **Allow this tool for the rest of the take.** The tool is no longer asked about just for
-//!   being a tool that changes things (`ask` mode, or an outside tool in `workspace` mode). It is
+//!   being a tool that changes things (`ask` mode) or an outside tool (`ask` or `workspace`). It is
 //!   still asked about when the command guard, the workspace guard or a rule has a specific
 //!   concern.
 //!

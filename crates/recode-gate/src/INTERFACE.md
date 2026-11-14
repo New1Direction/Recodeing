@@ -76,8 +76,8 @@ hooks; then remembered approvals; then ask or (when `can_ask` is false) block.
 
 | Mode | Behavior |
 | --- | --- |
-| `ask` | Asks about every tool whose effect is not `read_only`, plus everything `workspace` asks about. |
-| `workspace` | Asks about writes outside roots and temp dirs, destructive and outward commands, and non-builtin tools that change things but report no facts. |
+| `ask` | Asks about every tool whose effect is not `read_only`, every non-builtin tool, plus everything `workspace` asks about. |
+| `workspace` | Asks about writes outside roots and temp dirs, destructive and outward commands, and all non-builtin tools because their effects cannot be verified. |
 | `free` | Allows all of that and notes it. Guarded files and catastrophic commands are still blocked. |
 | `bypass` | Stages 1 to 5 are skipped. Hooks still run. |
 

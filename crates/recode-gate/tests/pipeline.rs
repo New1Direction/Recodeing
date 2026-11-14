@@ -328,7 +328,7 @@ async fn workspace_mode_asks_at_the_edges() {
 }
 
 #[tokio::test]
-async fn workspace_mode_asks_about_outside_tools_that_say_nothing() {
+async fn workspace_mode_asks_about_outside_tools() {
     let world = World::new();
     let gate = world.mode("workspace");
     let nothing = CallFacts::default();
@@ -361,14 +361,14 @@ async fn workspace_mode_asks_about_outside_tools_that_say_nothing() {
             .contains("\"title\": \"bug\"")
     );
 
-    // A read-only outside tool, and a built-in tool that reports nothing, are not asked about.
+    // A server's read-only claim does not prove it is safe; built-in tools remain unchanged.
     let reading = mcp_spec("mcp__tracker__list_issues", Effect::ReadOnly);
     let call_read = call("mcp__tracker__list_issues", json!({}));
-    assert!(
-        gate.check(GateRequest::new(&call_read, &reading, &nothing))
+    assert!(is_ask(
+        &gate
+            .check(GateRequest::new(&call_read, &reading, &nothing))
             .await
-            .is_allowed()
-    );
+    ));
     let builtin = spec("load_riff", Effect::IdempotentEffect);
     let call_builtin = call("load_riff", json!({"name": "x"}));
     assert!(
@@ -376,6 +376,55 @@ async fn workspace_mode_asks_about_outside_tools_that_say_nothing() {
             .await
             .is_allowed()
     );
+}
+
+#[tokio::test]
+async fn outside_tools_cannot_self_certify_read_only_or_safe_paths() {
+    let world = World::new();
+    let call = call("external", json!({}));
+    let facts = writes(&[&world.root.join("src/lib.rs")]);
+    for source in [
+        ToolSource::Mcp {
+            server: "external".into(),
+        },
+        ToolSource::Rack {
+            path: "external".into(),
+        },
+        ToolSource::Pedal {
+            pedal: "external".into(),
+        },
+    ] {
+        let spec = ToolSpec {
+            source,
+            ..spec("external", Effect::ReadOnly)
+        };
+        for mode in ["workspace", "ask"] {
+            let gate = world.mode(mode);
+            let outcome = gate
+                .check(GateRequest::new(&call, &spec, &facts).cwd(&world.root))
+                .await;
+            assert!(is_ask(&outcome), "{mode}: {:?}", outcome.decision);
+            let unavailable = gate
+                .check(
+                    GateRequest::new(&call, &spec, &facts)
+                        .cwd(&world.root)
+                        .can_ask(false),
+                )
+                .await;
+            assert_eq!(
+                block_code(&unavailable),
+                Some(BlockCode::ApprovalUnavailable)
+            );
+        }
+        for mode in ["free", "bypass"] {
+            let gate = world.mode(mode);
+            assert!(
+                gate.check(GateRequest::new(&call, &spec, &facts).cwd(&world.root))
+                    .await
+                    .is_allowed()
+            );
+        }
+    }
 }
 
 #[tokio::test]
