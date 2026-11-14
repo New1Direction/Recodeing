@@ -55,7 +55,7 @@ use recode_core::paths::Dirs;
 use recode_core::{Answer, CancellationToken, Coded, Question, ToolCx, ToolOutput, ToolSpec};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -376,6 +376,11 @@ pub struct Hub {
 }
 
 impl Hub {
+    /// The project whose approvals and working directory this hub uses.
+    pub fn project_root(&self) -> &Path {
+        &self.inner.options.project_root
+    }
+
     /// Build a hub. Nothing is started and nothing is read from disk except the approvals file.
     /// Every server gets its first state: `disabled`, `awaiting-approval`, `failed` (bad
     /// settings) or `stopped`.
@@ -1258,7 +1263,29 @@ impl Hub {
 
     /// Every MCP tool on offer as a callable [`McpTool`], sorted by name.
     pub fn tools(&self) -> Vec<McpTool> {
-        lock(&self.inner.state)
+        self.tools_in(&lock(&self.inner.state))
+    }
+
+    /// Capture tools only when every configured server is ready or disabled and its tool list
+    /// is current. The readiness check and snapshot are taken under the same lock. A server may
+    /// still change after this returns; the resulting handles check again before dispatch.
+    pub fn ready_tools(&self) -> Result<Vec<McpTool>, McpError> {
+        let state = lock(&self.inner.state);
+        if let Some((name, _)) = state.slots.iter().find(|(_, slot)| {
+            !matches!(slot.state, ServerState::Ready | ServerState::Disabled)
+                || (slot.state == ServerState::Ready
+                    && (slot.tools_uncertain || slot.relisting || slot.relist_again))
+        }) {
+            return Err(McpError::NotReady {
+                server: name.clone(),
+                state: "server or tool list is not ready".into(),
+            });
+        }
+        Ok(self.tools_in(&state))
+    }
+
+    fn tools_in(&self, state: &State) -> Vec<McpTool> {
+        state
             .catalog
             .entries
             .iter()
@@ -2123,6 +2150,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_disabled_server_does_not_block_a_ready_tool_snapshot() {
+        let scripted = Scripted::with(&[("srv", vec![tool("t", object())])]);
+        let dir = tempfile::tempdir().unwrap();
+        let mut options = options(&scripted, &dir);
+        options.settings.servers.insert(
+            "disabled".into(),
+            McpServer {
+                command: Some("scripted".into()),
+                disabled: true,
+                ..McpServer::default()
+            },
+        );
+        let hub = Hub::new(options);
+        hub.start().await;
+        assert_eq!(
+            hub.server_status("disabled").unwrap().state,
+            ServerState::Disabled
+        );
+        let ready = hub.ready_tools().unwrap();
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].server(), "srv");
+    }
+
+    #[tokio::test]
     async fn names_that_collide_across_servers_are_told_apart() {
         // ("a", "b__c") and ("a__b", "c") both read `mcp__a__b__c`.
         let scripted = Scripted::with(&[
@@ -2356,6 +2407,7 @@ mod tests {
         client.list_delay_ms.store(80, Ordering::SeqCst);
         sink(ClientEvent::ToolsChanged);
         assert!(until(|| lock(&hub.inner.state).slots["srv"].relisting).await);
+        assert!(hub.ready_tools().is_err());
         assert_eq!(
             hub.checked_client_now("srv", Some(&old))
                 .err()
@@ -2383,6 +2435,7 @@ mod tests {
                 .code(),
             "mcp_not_ready"
         );
+        assert!(hub.ready_tools().is_err());
         assert_eq!(
             hub.offered("srv", "t").err().unwrap().code(),
             "mcp_not_ready"
@@ -2396,6 +2449,7 @@ mod tests {
             hub.checked_client_now("srv", Some(&revision(&hub, "t")))
                 .is_ok()
         );
+        assert!(hub.ready_tools().is_ok());
         assert!(hub.offered("srv", "t").is_ok());
         assert_eq!(
             hub.checked_client_now("srv", Some(&old))

@@ -27,8 +27,8 @@ project context. `--gate workspace` and the default `--gate free` have different
 The gate treats external tools as having unverified effects, regardless of their own read-only
 claims. By default, `ask` and `workspace` modes ask before those calls; configured rules or
 remembered approvals can allow them. `free` allows them; `bypass` skips the core checks but still
-runs hooks. MCP tools are not yet connected to the main agent. This gate is not a sandbox for an
-external server.
+runs hooks. The CLI does not connect MCP tools. A Rust caller may attach a running hub, whose
+server processes are not confined by the gate or the command booth.
 The MCP library marks server-reported failures and errors after possible dispatch as having unknown
 side effects; callers should stop and review before retrying.
 

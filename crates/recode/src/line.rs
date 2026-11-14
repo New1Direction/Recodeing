@@ -462,7 +462,7 @@ pub(super) async fn run(
         EncoderOptions::default(),
         SessionInfo {
             cwd: Some(safe_cwd.clone()),
-            tools: agent.offered_tool_names(),
+            tools: agent.offered_tool_names()?,
             ..SessionInfo::default()
         },
     );

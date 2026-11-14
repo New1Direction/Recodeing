@@ -308,8 +308,50 @@ lose one another's updates. A write is refused if the existing approval data con
 credential-like text. The approval file must be a regular file, not a symlink, and at most 4 MiB.
 If approval or revocation output fails after the write, inspect the recorded
 state before trying again. There is not yet a CLI command to start a server, and the
-main agent cannot use MCP tools. The library is available to developers with its own
+CLI agent cannot use MCP tools. The library is available to developers with its own
 [limits](../crates/recode-mcp/src/INTERFACE.md#limits).
+
+## Using MCP from Rust
+
+An embedding application can construct and start a `recode_mcp::Hub` and call
+`Agent::attach_mcp(hub.clone())`. The hub must use the agent's exact canonical project path, so
+project approval keys match. The application owns the hub, its server settings and origin labels,
+project trust and approvals, startup errors,
+and shutdown; attaching a hub does not start or stop servers. A turn snapshots the ready tools and
+their definitions. Calls pass the agent's gate, use those exact handles, and are journaled when a
+store is attached. External effects are treated as unknown, regardless of server annotations.
+
+Given an agent, trusted merged settings, directories, and the names of project-origin servers:
+
+```rust
+let root = project_root.canonicalize()?;
+let options = recode_mcp::HubOptions::new(settings.mcp.clone(), &dirs, root)
+    .with_project_servers(project_server_names);
+let hub = recode_mcp::Hub::new(options);
+hub.start().await;
+// Check hub.status() and report any server errors before using the agent.
+agent.attach_mcp(hub.clone())?;
+// Run turns, then stop the servers when they are no longer needed.
+hub.shutdown().await;
+```
+
+Marking project-origin servers correctly is the caller's responsibility. `Agent::offered_tool_names`
+returns a `Result`, because the current catalog can fail validation.
+
+**Limits:** The CLI does not attach a hub. Only the normal agent profile can use MCP tools;
+helpers and swarm roles cannot. A turn refuses deferred MCP tools, more than 64 tools, or a
+catalog over 1 MiB. A server's initial listing is allocated before these agent limits apply.
+Recognized credentials in tool metadata are refused; text results are redacted before observation
+or storage, but the detector cannot find every secret and does not inspect image contents. Server
+questions are declined, progress is not forwarded, and other host operations are unavailable.
+Tools run sequentially. Server processes run outside the command booth and may access resources
+the gate cannot inspect. The default `free` gate allows external calls; `ask` and `workspace` ask
+unless approval is unavailable or other configured policy allows them. A failed or interrupted
+dispatched call can have an unknown outcome and stops the turn without retry. A tool-list change
+can race with dispatch, and a server can change behavior without notice. Callers must inspect
+server status themselves. Unless a configured server is ready or explicitly disabled, the turn
+stops before the model request; an uncertain tool list also stops it. A server may still change
+state after that check.
 
 ## Offline demo
 

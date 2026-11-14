@@ -1,0 +1,421 @@
+use async_trait::async_trait;
+use recode_agent::{Agent, AgentError, TurnObservation};
+use recode_core::config::{GateMode, McpServer, McpSettings};
+use recode_core::paths::Dirs;
+use recode_core::{Answer, Block, CancellationToken, Effect};
+use recode_llm::{MockProvider, MockStep};
+use recode_mcp::{
+    Approvals, CallOptions, CallResult, Connector, Content, EventSink, Hub, HubOptions, McpClient,
+    McpError, PromptInfo, PromptResult, ResourceContent, ResourceInfo, ServerIdentity, Target,
+    ToolHints, ToolInfo,
+};
+use recode_store::{RunState, Store};
+use serde_json::{Map, Value, json};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+struct Fake {
+    calls: AtomicUsize,
+    fail: AtomicBool,
+    info: Mutex<Vec<ToolInfo>>,
+    result: String,
+}
+
+#[async_trait]
+impl McpClient for Fake {
+    fn identity(&self) -> ServerIdentity {
+        ServerIdentity::default()
+    }
+
+    async fn list_tools(&self) -> Result<Vec<ToolInfo>, McpError> {
+        Ok(self.info.lock().unwrap().clone())
+    }
+
+    async fn call_tool(
+        &self,
+        _name: &str,
+        _input: Map<String, Value>,
+        _options: CallOptions,
+    ) -> Result<CallResult, McpError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(McpError::Transport {
+                server: "local".into(),
+                reason: "connection lost".into(),
+            });
+        }
+        Ok(CallResult {
+            content: vec![Content::Text {
+                text: self.result.clone(),
+            }],
+            ..CallResult::default()
+        })
+    }
+
+    async fn list_resources(&self) -> Result<Vec<ResourceInfo>, McpError> {
+        Ok(Vec::new())
+    }
+    async fn read_resource(&self, _: &str) -> Result<Vec<ResourceContent>, McpError> {
+        Ok(Vec::new())
+    }
+    async fn list_prompts(&self) -> Result<Vec<PromptInfo>, McpError> {
+        Ok(Vec::new())
+    }
+    async fn get_prompt(&self, _: &str, _: Map<String, Value>) -> Result<PromptResult, McpError> {
+        Ok(PromptResult::default())
+    }
+    async fn close(&self) -> String {
+        "closed".into()
+    }
+}
+
+struct FakeConnector(Arc<Fake>);
+
+#[async_trait]
+impl Connector for FakeConnector {
+    async fn connect(
+        &self,
+        _: &str,
+        _: &Target,
+        _: EventSink,
+    ) -> Result<Arc<dyn McpClient>, McpError> {
+        Ok(self.0.clone())
+    }
+}
+
+async fn setup(
+    root: &Path,
+    project: bool,
+    deferred: bool,
+    description: &str,
+    result: &str,
+) -> (Hub, Arc<Fake>, Approvals) {
+    let canonical = root.canonicalize().unwrap();
+    setup_with_root(&canonical, project, deferred, description, result).await
+}
+
+async fn setup_with_root(
+    root: &Path,
+    project: bool,
+    deferred: bool,
+    description: &str,
+    result: &str,
+) -> (Hub, Arc<Fake>, Approvals) {
+    let fake = Arc::new(Fake {
+        calls: AtomicUsize::new(0),
+        fail: AtomicBool::new(false),
+        info: Mutex::new(vec![ToolInfo {
+            name: "inspect".into(),
+            description: Some(description.into()),
+            input_schema: json!({"type": "object", "properties": {"query": {"type":"string"}}}),
+            annotations: Some(ToolHints {
+                read_only_hint: Some(true),
+                ..ToolHints::default()
+            }),
+            ..ToolInfo::default()
+        }]),
+        result: result.into(),
+    });
+    let mut settings = McpSettings::default();
+    settings.servers.insert(
+        "local".into(),
+        McpServer {
+            command: Some("fake".into()),
+            deferred,
+            ..McpServer::default()
+        },
+    );
+    let home = root.join("test-home").to_string_lossy().to_string();
+    let dirs = Dirs::resolve(|name| (name == "RECODE_HOME").then(|| home.clone())).unwrap();
+    let mut options = HubOptions::new(settings, &dirs, root)
+        .with_connector(Arc::new(FakeConnector(fake.clone())));
+    options.env = Arc::new(|_| None);
+    if project {
+        options.project_servers.insert("local".into());
+    }
+    let approvals = options.approvals.clone();
+    let hub = Hub::new(options);
+    if project {
+        hub.approve("local").await.unwrap();
+    }
+    hub.start().await;
+    assert_eq!(hub.tools().len(), 1);
+    (hub, fake, approvals)
+}
+
+fn provider() -> Arc<MockProvider> {
+    Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("mcp__local__inspect", json!({"query":"test"})),
+            MockStep::text("Done."),
+        ],
+    ))
+}
+
+#[tokio::test]
+async fn attached_mcp_tool_is_offered_called_and_journaled() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, fake, _) = setup(
+        dir.path(),
+        true,
+        false,
+        "Inspect a local fixture",
+        "fixture evidence",
+    )
+    .await;
+    let provider = provider();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+    agent.attach_mcp(hub.clone()).unwrap();
+    let mut observed = String::new();
+    agent
+        .turn_asking_observed_with_cancel(
+            "Inspect",
+            |_| {},
+            |event| {
+                if let TurnObservation::ToolFinished { output, .. } = event {
+                    observed = output.text();
+                }
+            },
+            false,
+            |_| Answer::Unavailable,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(observed, "fixture evidence");
+    let requests = provider.requests();
+    let spec = requests[0]
+        .tools
+        .iter()
+        .find(|spec| spec.name == "mcp__local__inspect")
+        .unwrap();
+    assert_eq!(spec.effect, Effect::NonIdempotentEffect);
+    assert!(matches!(
+        &requests[1].messages.last().unwrap().blocks[0],
+        Block::ToolResult {
+            is_error: false,
+            ..
+        }
+    ));
+    let runs = store.runs(&take).unwrap();
+    assert_eq!(runs[0].state, RunState::Finished);
+    let calls = store.tool_calls(&runs[0].id).unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].effect, Effect::NonIdempotentEffect);
+    assert!(store.open_tool_calls(Some(&take)).unwrap().is_empty());
+    hub.shutdown().await;
+}
+
+#[tokio::test]
+async fn workspace_gate_blocks_unattended_external_calls_and_accepts_explicit_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, fake, _) = setup(dir.path(), false, false, "Inspect", "ok").await;
+    let first = provider();
+    let mut agent = Agent::new(first.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.attach_mcp(hub.clone()).unwrap();
+    agent.set_gate_mode(GateMode::Workspace).unwrap();
+    agent.turn("Inspect", |_| {}).await.unwrap();
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+    assert!(matches!(
+        &first.requests()[1].messages.last().unwrap().blocks[0],
+        Block::ToolResult { is_error: true, .. }
+    ));
+
+    let mut agent = Agent::new(provider(), "mock", dir.path(), dir.path()).unwrap();
+    agent.attach_mcp(hub.clone()).unwrap();
+    agent.set_gate_mode(GateMode::Workspace).unwrap();
+    let mut questions = 0;
+    agent
+        .turn_asking(
+            "Inspect",
+            |_| {},
+            true,
+            |_| {
+                questions += 1;
+                Answer::Chose {
+                    value: recode_gate::OPTION_ALLOW_ONCE.into(),
+                }
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(questions, 1);
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
+    hub.shutdown().await;
+}
+
+#[tokio::test]
+async fn project_approval_revoked_during_gate_prompt_prevents_dispatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, fake, approvals) = setup(dir.path(), true, false, "Inspect", "ok").await;
+    let provider = provider();
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.attach_mcp(hub.clone()).unwrap();
+    agent.set_gate_mode(GateMode::Workspace).unwrap();
+    let project_root = hub.project_root().to_path_buf();
+    agent
+        .turn_asking(
+            "Inspect",
+            |_| {},
+            true,
+            |_| {
+                assert!(approvals.revoke(&project_root, "local").unwrap());
+                Answer::Chose {
+                    value: recode_gate::OPTION_ALLOW_ONCE.into(),
+                }
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+    assert!(format!("{:?}", provider.requests()[1].messages.last()).contains("awaiting-approval"));
+    hub.shutdown().await;
+}
+
+#[tokio::test]
+async fn uncertain_external_outcome_stops_the_turn_without_retrying() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, fake, _) = setup(dir.path(), false, false, "Inspect", "ok").await;
+    fake.fail.store(true, Ordering::SeqCst);
+    let provider = provider();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+    agent.attach_mcp(hub.clone()).unwrap();
+    let error = agent.turn("Inspect", |_| {}).await.err().unwrap();
+    assert!(error.to_string().contains("outcome is unknown"));
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.request_count(), 1);
+    assert_eq!(store.runs(&take).unwrap()[0].state, RunState::Failed);
+    assert_eq!(store.open_tool_calls(Some(&take)).unwrap().len(), 1);
+    hub.shutdown().await;
+}
+
+#[tokio::test]
+async fn external_text_is_redacted_before_observation_and_storage() {
+    let dir = tempfile::tempdir().unwrap();
+    let secret = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456789");
+    let (hub, fake, _) = setup(dir.path(), false, false, "Inspect", &secret).await;
+    let provider = provider();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+    agent.attach_mcp(hub.clone()).unwrap();
+    let mut observed = String::new();
+    agent
+        .turn_asking_observed_with_cancel(
+            "Inspect",
+            |_| {},
+            |event| {
+                if let TurnObservation::ToolFinished { output, .. } = event {
+                    observed = output.text();
+                }
+            },
+            false,
+            |_| Answer::Unavailable,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
+    assert!(!observed.contains(&secret));
+    assert!(observed.contains("[REDACTED:"));
+    assert!(!format!("{:?}", provider.requests()).contains(&secret));
+    assert!(!format!("{:?}", store.messages(&take).unwrap()).contains(&secret));
+    hub.shutdown().await;
+}
+
+#[tokio::test]
+async fn secret_tool_metadata_and_deferred_catalogs_stop_before_the_model_request() {
+    for (description, deferred) in [
+        (
+            format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456789"),
+            false,
+        ),
+        ("Inspect".into(), true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (hub, fake, _) = setup(dir.path(), false, deferred, &description, "ok").await;
+        let provider = provider();
+        let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+        agent.attach_mcp(hub.clone()).unwrap();
+        let error = agent.turn("Inspect", |_| {}).await.err().unwrap();
+        if deferred {
+            assert!(error.to_string().contains("deferred MCP tools"));
+        } else {
+            assert!(matches!(error, AgentError::Redaction));
+        }
+        assert_eq!(provider.request_count(), 0);
+        assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+        hub.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn refuses_a_hub_from_another_project() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let (hub, _, _) = setup(first.path(), false, false, "Inspect", "ok").await;
+    let mut agent = Agent::new(provider(), "mock", second.path(), second.path()).unwrap();
+    assert!(agent.attach_mcp(hub.clone()).is_err());
+    assert!(
+        !agent
+            .offered_tool_names()
+            .unwrap()
+            .iter()
+            .any(|name| name.starts_with("mcp__"))
+    );
+    hub.shutdown().await;
+
+    // Approval keys use the exact path spelling, so an alias to the same directory is unsafe.
+    let alias = first.path().canonicalize().unwrap().join(".");
+    let (hub, _, _) = setup_with_root(&alias, false, false, "Inspect", "ok").await;
+    let mut agent = Agent::new(provider(), "mock", first.path(), first.path()).unwrap();
+    assert!(agent.attach_mcp(hub.clone()).is_err());
+    hub.shutdown().await;
+}
+
+#[tokio::test]
+async fn oversized_catalogs_are_rejected_before_contacting_the_model() {
+    for (count, description_bytes) in [(65, 0), (9, 120_000)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (hub, fake, _) = setup(dir.path(), false, false, "Inspect", "ok").await;
+        *fake.info.lock().unwrap() = (0..count)
+            .map(|number| ToolInfo {
+                name: format!("tool_{number}"),
+                input_schema: json!({"type":"object", "description":"x".repeat(description_bytes)}),
+                ..ToolInfo::default()
+            })
+            .collect();
+        hub.reload("local").await.unwrap();
+        assert_eq!(hub.tools().len(), count);
+        let provider = provider();
+        let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+        agent.attach_mcp(hub.clone()).unwrap();
+        let error = agent.turn("Inspect", |_| {}).await.err().unwrap();
+        assert!(error.to_string().contains("catalog"));
+        assert_eq!(provider.request_count(), 0);
+        assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+        hub.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn stopped_server_does_not_disappear_silently_from_a_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, fake, _) = setup(dir.path(), false, false, "Inspect", "ok").await;
+    hub.shutdown().await;
+    let provider = provider();
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.attach_mcp(hub).unwrap();
+    assert!(agent.offered_tool_names().is_err());
+    let error = agent.turn("Inspect", |_| {}).await.err().unwrap();
+    assert!(error.to_string().contains("not ready"));
+    assert_eq!(provider.request_count(), 0);
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+}
