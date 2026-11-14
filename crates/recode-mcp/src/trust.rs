@@ -64,6 +64,16 @@ impl ProjectTrust {
         self.approvals.approve(project, TRUST_ENTRY, &id)
     }
 
+    /// Record trust only if the current directory still matches the person's reviewed ID.
+    /// If the directory changes before the file is written, the stored old ID will not match it.
+    pub fn grant_reviewed(&self, project: &Path, expected: &str) -> Result<(), McpError> {
+        let id = Self::review_id(project)?;
+        if expected != id {
+            return Err(invalid("project trust review ID no longer matches"));
+        }
+        self.approvals.approve(project, TRUST_ENTRY, &id)
+    }
+
     /// Remove trust, including for a project directory that has since disappeared.
     pub fn revoke(&self, project: &Path) -> Result<bool, McpError> {
         safe_path(project)?;
@@ -141,13 +151,17 @@ mod tests {
         assert!(store.is_trusted(&project).unwrap());
         assert!(!store.is_trusted(&other).unwrap());
         assert!(ProjectTrust::review_id(&project.join(".")).is_err());
+        let reviewed = ProjectTrust::review_id(&project).unwrap();
         std::fs::rename(&project, dir.path().join("old-project")).unwrap();
         std::fs::create_dir(&project).unwrap();
         assert!(
             !store.is_trusted(&project).unwrap(),
             "a replacement inherited trust"
         );
-        store.grant(&project).unwrap();
+        assert!(store.grant_reviewed(&project, &reviewed).is_err());
+        assert!(!store.is_trusted(&project).unwrap());
+        let current = ProjectTrust::review_id(&project).unwrap();
+        store.grant_reviewed(&project, &current).unwrap();
         assert!(store.is_trusted(&project).unwrap());
         std::fs::remove_dir(&project).unwrap();
         assert!(store.is_trusted(&project).is_err());

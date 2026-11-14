@@ -60,7 +60,7 @@ shortens long fields; it may still reveal other private information in project p
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v5` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v6` JSON object describing the built-in
 JSON input and output limits and read-only delegation support. It does not contact a provider or
 open a project. Older builds can report earlier versions; clients should inspect the format
 and ignore fields they do not recognize.
@@ -256,7 +256,8 @@ marked `project` if any part of its merged definition came from the project.
 
 `preflight` is `disabled`, `stopped`, `awaiting-approval`, or `failed`. `stopped` means the
 definition passed this offline preflight and, for project servers, has a matching stored approval;
-it does not mean the server was contacted or is ready. `error_code` gives a reason when known.
+it does not mean the server was contacted, project trust was checked, or the server is ready.
+`error_code` gives a reason when known.
 `fingerprint_available` means the configured definition could be fingerprinted, not that the
 server is safe. The `servers_started` and `agent_integration` fields are always false for this
 offline inspection command; a separate conversation can use explicitly selected personal servers.
@@ -288,6 +289,38 @@ server no longer configured. It reports whether an approval was removed. It does
 already running in another process. The library checks project approval before later tool, resource
 and prompt requests, but an already-dispatched request can still finish and background tool-list
 refreshes can continue until the server is stopped.
+
+### Trust project MCP settings
+
+Project MCP trust is a separate decision from approval of each server. Inspect its scope and
+current state without loading project settings or starting servers:
+
+```sh
+recode mcp project-trust inspect
+```
+
+To record that MCP-only trust, use the inspection's `review_id`:
+
+```sh
+recode mcp project-trust grant --review-id REVIEW_ID_FROM_INSPECTION
+```
+
+The ID binds the canonical project root and its observed directory device and inode. A changed
+directory invalidates the review and requires a new inspection. Trust does not approve any MCP
+server, enable hooks, pedals, rack tools, or trust other project settings. Each project server
+still needs its own definition-bound approval. Recording trust and approval does not start it;
+the CLI cannot yet start project-configured servers.
+
+`recode mcp project-trust revoke` removes the MCP-only trust record. A running library hub using
+that store checks trust again before offering or calling project tools, but revocation does not
+stop an existing process or undo work already sent. Checks can race with directory replacement,
+server startup, or dispatch. Filesystems can reuse directory identities; the ID does not bind
+directory contents. Project MCP trust currently supports Unix only.
+
+The trust file is `~/.local/share/recode/mcp-project-trust.json` (or under `RECODE_HOME/data`).
+It has the same file size, symlink and uncoordinated-writer limits as MCP approvals and is not
+authenticated against other code running as the same user. If command output fails after a write,
+inspect the recorded state before trying again.
 
 **MCP limits:** The commands accept at most 256 servers and server names up to 256
 UTF-8 bytes. It stops if settings cannot be read or have warnings, rather than silently omitting

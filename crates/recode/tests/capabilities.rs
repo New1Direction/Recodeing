@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v5");
+    assert_eq!(report["format"], "recode-cli-capabilities@v6");
     assert_eq!(report["line_protocol"], "recode-line@v1");
     assert_eq!(report["json_input"]["flag"], "--stream-input");
     assert_eq!(report["json_input"]["max_total_bytes"], 256 * 1024);
@@ -68,6 +68,20 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(report["mcp"]["personal_inspection_flag"], "--personal");
     assert_eq!(report["mcp"]["personal_review_id_flag"], "--mcp-review-id");
     assert_eq!(report["mcp"]["personal_review_ids_required"], false);
+    assert_eq!(
+        report["mcp"]["project_trust_inspection_command"],
+        "recode mcp project-trust inspect"
+    );
+    assert_eq!(
+        report["mcp"]["project_trust_grant_command"],
+        "recode mcp project-trust grant"
+    );
+    assert_eq!(
+        report["mcp"]["project_trust_revocation_command"],
+        "recode mcp project-trust revoke"
+    );
+    assert_eq!(report["mcp"]["project_trust_scope"], "project_mcp_settings");
+    assert_eq!(report["mcp"]["project_trust_unix_only"], true);
     assert_eq!(report["mcp"]["max_selected_servers"], 8);
     assert_eq!(report["mcp"]["project_servers_supported"], false);
     assert_eq!(report["mcp"]["deferred_tools_supported"], false);

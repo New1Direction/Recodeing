@@ -27,8 +27,44 @@ const MAX_INPUT_PROMPTS: usize = 16;
 pub(super) fn print_capabilities() -> Result<()> {
     use std::io::Write;
 
+    let mcp = serde_json::json!({
+        "inventory_command": "recode mcp list",
+        "inspection_command": "recode mcp inspect",
+        "approval_command": "recode mcp approve",
+        "revocation_command": "recode mcp revoke",
+        "approval_requires_review_id": true,
+        "approval_writes_local_file": true,
+        "revocation_writes_local_file": true,
+        "revocation_stops_running_servers": false,
+        "max_servers": super::mcp::MAX_SERVERS,
+        "max_name_bytes": super::mcp::MAX_NAME_BYTES,
+        "max_inspection_bytes": super::mcp::MAX_INSPECTION_BYTES,
+        "inventory_preflight_only": true,
+        "inspection_preflight_only": true,
+        "real_server_environment_checked": false,
+        "servers_started": false,
+        "agent_integration": true,
+        "personal_server_flag": "--mcp-server",
+        "personal_list_flag": "--personal",
+        "personal_inspection_flag": "--personal",
+        "personal_review_id_flag": "--mcp-review-id",
+        "personal_review_ids_required": false,
+        "project_trust_inspection_command": "recode mcp project-trust inspect",
+        "project_trust_grant_command": "recode mcp project-trust grant",
+        "project_trust_revocation_command": "recode mcp project-trust revoke",
+        "project_trust_scope": "project_mcp_settings",
+        "project_trust_unix_only": true,
+        "max_selected_servers": super::mcp::MAX_SELECTED_SERVERS,
+        "project_servers_supported": false,
+        "deferred_tools_supported": false,
+        "server_questions_supported": false,
+        "oauth_login_command_supported": false,
+        "swarm_tools_supported": false,
+        "booth_required_compatible": false,
+        "server_processes_sandboxed": false
+    });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v5",
+        "format": "recode-cli-capabilities@v6",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -77,37 +113,7 @@ pub(super) fn print_capabilities() -> Result<()> {
             "editable": false,
             "background": false
         },
-        "mcp": {
-            "inventory_command": "recode mcp list",
-            "inspection_command": "recode mcp inspect",
-            "approval_command": "recode mcp approve",
-            "revocation_command": "recode mcp revoke",
-            "approval_requires_review_id": true,
-            "approval_writes_local_file": true,
-            "revocation_writes_local_file": true,
-            "revocation_stops_running_servers": false,
-            "max_servers": super::mcp::MAX_SERVERS,
-            "max_name_bytes": super::mcp::MAX_NAME_BYTES,
-            "max_inspection_bytes": super::mcp::MAX_INSPECTION_BYTES,
-            "inventory_preflight_only": true,
-            "inspection_preflight_only": true,
-            "real_server_environment_checked": false,
-            "servers_started": false,
-            "agent_integration": true,
-            "personal_server_flag": "--mcp-server",
-            "personal_list_flag": "--personal",
-            "personal_inspection_flag": "--personal",
-            "personal_review_id_flag": "--mcp-review-id",
-            "personal_review_ids_required": false,
-            "max_selected_servers": super::mcp::MAX_SELECTED_SERVERS,
-            "project_servers_supported": false,
-            "deferred_tools_supported": false,
-            "server_questions_supported": false,
-            "oauth_login_command_supported": false,
-            "swarm_tools_supported": false,
-            "booth_required_compatible": false,
-            "server_processes_sandboxed": false
-        }
+        "mcp": mcp
     });
     let mut stdout = std::io::stdout().lock();
     serde_json::to_writer(&mut stdout, &capabilities)?;

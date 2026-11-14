@@ -362,6 +362,171 @@ fn personal_inspection_uses_only_user_settings_and_does_not_start_a_server() {
     assert!(!marker.exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn project_mcp_trust_is_reviewed_scoped_and_revocable_without_loading_settings() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let project = home.join("project");
+    fs::create_dir_all(project.join(".recode")).unwrap();
+    fs::write(
+        project.join(".recode/settings.json"),
+        "invalid private fixture",
+    )
+    .unwrap();
+    let inspection = mcp(home, &project, &[], &["project-trust", "inspect"]);
+    assert!(
+        inspection.status.success(),
+        "{}",
+        String::from_utf8_lossy(&inspection.stderr)
+    );
+    let report: Value = serde_json::from_slice(&inspection.stdout).unwrap();
+    assert_eq!(report["format"], "recode-mcp-project-trust-inspection@v1");
+    assert_eq!(
+        report["project_root"],
+        project.canonicalize().unwrap().to_str().unwrap()
+    );
+    assert_eq!(report["scope"], "project_mcp_settings");
+    assert_eq!(report["status"], "untrusted");
+    assert_eq!(report["project_settings_loaded"], false);
+    assert_eq!(report["server_approval_required"], true);
+    assert_eq!(report["other_project_settings_trusted"], false);
+    assert_eq!(report["servers_started"], false);
+    let review_id = report["review_id"].as_str().unwrap();
+    let trust_file = home.join("state/data/mcp-project-trust.json");
+    assert!(!trust_file.exists());
+
+    let wrong = mcp(
+        home,
+        &project,
+        &[],
+        &["project-trust", "grant", "--review-id", "wrong"],
+    );
+    assert!(!wrong.status.success());
+    assert!(!trust_file.exists());
+    let grant = mcp(
+        home,
+        &project,
+        &[],
+        &["project-trust", "grant", "--review-id", review_id],
+    );
+    assert!(
+        grant.status.success(),
+        "{}",
+        String::from_utf8_lossy(&grant.stderr)
+    );
+    let granted: Value = serde_json::from_slice(&grant.stdout).unwrap();
+    assert_eq!(granted["format"], "recode-mcp-project-trust-result@v1");
+    assert_eq!(granted["status"], "trusted");
+    assert_eq!(granted["servers_started"], false);
+    assert_eq!(
+        fs::metadata(&trust_file).unwrap().permissions().mode() & 0o077,
+        0
+    );
+    assert!(!home.join("state/data/mcp-approvals.json").exists());
+
+    let again = mcp(
+        home,
+        &project,
+        &[],
+        &["project-trust", "grant", "--review-id", review_id],
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&again.stdout).unwrap()["status"],
+        "already_trusted"
+    );
+    let trusted = mcp(home, &project, &[], &["project-trust", "inspect"]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&trusted.stdout).unwrap()["status"],
+        "trusted"
+    );
+    let revoked = mcp(home, &project, &[], &["project-trust", "revoke"]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&revoked.stdout).unwrap()["status"],
+        "revoked"
+    );
+    let missing = mcp(home, &project, &[], &["project-trust", "revoke"]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&missing.stdout).unwrap()["status"],
+        "not_found"
+    );
+    let final_check = mcp(home, &project, &[], &["project-trust", "inspect"]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&final_check.stdout).unwrap()["status"],
+        "untrusted"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn project_mcp_trust_review_does_not_authorize_a_replaced_or_different_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let project = home.join("project");
+    let other = home.join("other");
+    fs::create_dir_all(project.join(".recode")).unwrap();
+    fs::create_dir_all(other.join(".recode")).unwrap();
+    let inspection = mcp(home, &project, &[], &["project-trust", "inspect"]);
+    let review_id = serde_json::from_slice::<Value>(&inspection.stdout).unwrap()["review_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let other_grant = mcp(
+        home,
+        &other,
+        &[],
+        &["project-trust", "grant", "--review-id", &review_id],
+    );
+    assert!(!other_grant.status.success());
+    assert!(!home.join("state/data/mcp-project-trust.json").exists());
+
+    fs::rename(&project, home.join("old-project")).unwrap();
+    fs::create_dir_all(project.join(".recode")).unwrap();
+    let stale = mcp(
+        home,
+        &project,
+        &[],
+        &["project-trust", "grant", "--review-id", &review_id],
+    );
+    assert!(!stale.status.success());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("review ID no longer matches"));
+    assert!(!home.join("state/data/mcp-project-trust.json").exists());
+    let fresh = mcp(home, &project, &[], &["project-trust", "inspect"]);
+    let fresh_id = serde_json::from_slice::<Value>(&fresh.stdout).unwrap()["review_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(fresh_id, review_id);
+    let grant = mcp(
+        home,
+        &project,
+        &[],
+        &["project-trust", "grant", "--review-id", &fresh_id],
+    );
+    assert!(grant.status.success());
+}
+
+#[cfg(unix)]
+#[test]
+fn project_mcp_trust_refuses_a_symlinked_record() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let project = home.join("project");
+    fs::create_dir_all(&project).unwrap();
+    let trust_file = home.join("state/data/mcp-project-trust.json");
+    fs::create_dir_all(trust_file.parent().unwrap()).unwrap();
+    let target = home.join("private-target");
+    fs::write(&target, "private fixture").unwrap();
+    symlink(&target, &trust_file).unwrap();
+    let output = mcp(home, &project, &[], &["project-trust", "inspect"]);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("private fixture"));
+    assert_eq!(fs::read_to_string(target).unwrap(), "private fixture");
+}
+
 #[test]
 fn approval_requires_the_current_review_and_never_starts_the_server() {
     let temp = tempfile::tempdir().unwrap();

@@ -65,7 +65,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Saved prompts, custom commands | **Presets** | Reusable prompts stored as Markdown files. | planned |
 | Execute mode (`-x`) | **One-shot** (`recode -x`) | Run one prompt with no UI and print the answer; approval questions are unavailable. | partial |
 | Stream JSON | **Line out** (`recode-line@v1`) | One JSON object per line for scripts. | Partial: queued and live text input with cut and unsend, and JSON output; live deltas planned |
-| Capability discovery | **Capabilities** (`recode-cli-capabilities@v5`) | Describe built-in integration modes without a model call. | available |
+| Capability discovery | **Capabilities** (`recode-cli-capabilities@v6`) | Describe built-in integration modes without a model call. | available |
 | SDK (TypeScript, Python) | **librecode** | A C header and a Rust crate that drive `recode` over line out. | planned |
 | IDE connect | **Tether** | The editor tells the agent which file and selection you are on. | not planned |
 
@@ -136,7 +136,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | Plugin events | **Taps** | `take.start`, `turn.start`, `tool.call`, `tool.result`, `turn.end`. | planned |
 | Toolboxes (legacy) | **Rack** | Drop an executable in a folder and it becomes a tool. | planned |
 | MCP | MCP | Select personal servers with `--mcp-server NAME`; the CLI does not load project servers. Rust callers can attach a hub. | partial |
-| Workspace MCP approval | `recode mcp approve`, `recode mcp revoke` | Record or remove project-server approval without starting a server. Rust callers can separately enforce project MCP trust; the CLI agent does not connect project servers yet. | partial |
+| Workspace MCP approval | `recode mcp approve`, `recode mcp revoke` | Record or remove project-server approval without starting a server. Separate `recode mcp project-trust` commands manage MCP-only project trust; the CLI agent does not connect project servers yet. | partial |
 | Checks, `amp review` | **Soundcheck** | Review rules in Markdown, run against a diff. | planned |
 | Permissions (rule engine) | **Gate** | File and command tools use the gate; CLI modes support interactive approvals, but settings and hooks are not wired in. | partial |
 | Secret redaction | **Bleep** | Recognized credential shapes are redacted before sending or storage; the policy cannot recognize every secret. | partial |

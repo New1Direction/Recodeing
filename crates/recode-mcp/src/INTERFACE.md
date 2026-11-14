@@ -281,8 +281,8 @@ what environment a process gets and what it redacts.
   directory's device and inode, not its contents; a filesystem can reuse identities and checks can
   race with path replacement. The file is not authenticated against code running as the same user.
   This trust check is Unix-only. Omitting the store
-  delegates project-trust enforcement to the caller. No CLI trust command or project server startup
-  is wired yet.
+  delegates project-trust enforcement to the caller. The CLI can review and record MCP-only project
+  trust but does not yet start project servers.
 - Project trust and approval are also rechecked before a ready-tool snapshot, so a removed
   decision is not silently sent to a model as an available tool. The agent performs the snapshot
   in a blocking worker; cancellation stops the turn but a hung filesystem read may linger. A

@@ -6,7 +6,7 @@ use recode_core::Coded;
 use recode_core::config::{McpServer, McpSettings};
 use recode_core::paths::{Dirs, find_project_root};
 use recode_ext::settings::{self, LoadedSettings, SettingsSource};
-use recode_mcp::{Approvals, Hub, HubOptions, Origin, ServerState, ServerStatus};
+use recode_mcp::{Approvals, Hub, HubOptions, Origin, ProjectTrust, ServerState, ServerStatus};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,25 +43,44 @@ pub(super) enum Action {
     },
     /// Remove a project-server approval without contacting a server.
     Revoke { name: String },
+    /// Review or change trust for project MCP settings without starting servers.
+    ProjectTrust {
+        #[command(subcommand)]
+        action: ProjectTrustAction,
+    },
+}
+
+#[derive(Subcommand)]
+pub(super) enum ProjectTrustAction {
+    /// Show the project MCP trust scope and current state.
+    Inspect,
+    /// Record project MCP trust using the current inspection's review ID.
+    Grant {
+        #[arg(long)]
+        review_id: String,
+    },
+    /// Remove project MCP trust without stopping running servers.
+    Revoke,
 }
 
 pub(super) async fn run(action: Action) -> Result<()> {
     let dirs = Dirs::from_env().context("could not locate Recode settings")?;
     let cwd = std::env::current_dir().context("could not locate the project")?;
-    let root = if matches!(
-        &action,
-        Action::Inspect { personal: true, .. } | Action::List { personal: true }
-    ) {
-        cwd.canonicalize()
-            .context("cannot resolve the project directory")?
-    } else {
-        find_project_root(&cwd, Path::exists)
+    let root = match &action {
+        Action::Inspect { personal: true, .. } | Action::List { personal: true } => cwd
+            .canonicalize()
+            .context("cannot resolve the project directory")?,
+        Action::ProjectTrust { .. } => find_project_root(&cwd, Path::exists)
+            .canonicalize()
+            .context("cannot resolve the project directory")?,
+        _ => find_project_root(&cwd, Path::exists),
     };
     let report = tokio::task::spawn_blocking(move || match action {
         Action::List { personal } => inventory(&dirs, &root, personal),
         Action::Inspect { name, personal } => inspect(&dirs, &root, &name, personal),
         Action::Approve { name, review_id } => approve(&dirs, &root, &name, &review_id),
         Action::Revoke { name } => revoke(&dirs, &root, &name),
+        Action::ProjectTrust { action } => project_trust(&dirs, &root, action),
     })
     .await
     .context("MCP inspection task failed")??;
@@ -70,6 +89,78 @@ pub(super) async fn run(action: Action) -> Result<()> {
         .context("could not write MCP report")?;
     stdout.flush().context("could not write MCP report")?;
     Ok(())
+}
+
+fn project_trust(dirs: &Dirs, root: &Path, action: ProjectTrustAction) -> Result<String> {
+    let id = ProjectTrust::review_id(root)
+        .map_err(|error| anyhow::anyhow!("cannot review project MCP trust ({})", error.code()))?;
+    let root_text = root.to_str().context("project path is not valid UTF-8")?;
+    let trust = ProjectTrust::new(dirs.mcp_project_trust_file());
+    let check = || {
+        trust
+            .is_trusted(root)
+            .map_err(|error| anyhow::anyhow!("cannot check project MCP trust ({})", error.code()))
+    };
+    let (format, status) = match action {
+        ProjectTrustAction::Inspect => (
+            "recode-mcp-project-trust-inspection@v1",
+            if check()? { "trusted" } else { "untrusted" },
+        ),
+        ProjectTrustAction::Grant { review_id } => {
+            if review_id != id {
+                bail!("project MCP trust review ID no longer matches; inspect it again");
+            }
+            let already = check()?;
+            if !already {
+                trust.grant_reviewed(root, &review_id).map_err(|error| {
+                    anyhow::anyhow!("cannot record project MCP trust ({})", error.code())
+                })?;
+                if !check()? {
+                    bail!(
+                        "project MCP trust was not found after writing; inspect it before trying again"
+                    );
+                }
+            }
+            (
+                "recode-mcp-project-trust-result@v1",
+                if already {
+                    "already_trusted"
+                } else {
+                    "trusted"
+                },
+            )
+        }
+        ProjectTrustAction::Revoke => {
+            let removed = trust.revoke(root).map_err(|error| {
+                anyhow::anyhow!("cannot remove project MCP trust ({})", error.code())
+            })?;
+            if removed && check()? {
+                bail!("project MCP trust still exists; inspect it before trying again");
+            }
+            (
+                "recode-mcp-project-trust-result@v1",
+                if removed { "revoked" } else { "not_found" },
+            )
+        }
+    };
+    let current_id = ProjectTrust::review_id(root)
+        .map_err(|error| anyhow::anyhow!("cannot verify project MCP trust ({})", error.code()))?;
+    if current_id != id {
+        bail!("project directory changed during the trust operation; inspect the recorded state");
+    }
+    Ok(serde_json::to_string_pretty(&json!({
+        "format": format,
+        "project_root": root_text,
+        "scope": "project_mcp_settings",
+        "review_id": id,
+        "status": status,
+        "project_settings_loaded": false,
+        "server_approval_required": true,
+        "other_project_settings_trusted": false,
+        "running_servers_stopped": false,
+        "servers_started": false,
+        "agent_integration": false,
+    }))?)
 }
 
 fn load(dirs: &Dirs, root: &Path) -> Result<LoadedSettings> {
