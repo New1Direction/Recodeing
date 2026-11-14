@@ -1807,6 +1807,7 @@ name = "recode-agent"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "futures-util",
  "getrandom 0.4.3",
  "hex",
  "ignore",

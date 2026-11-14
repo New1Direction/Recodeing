@@ -90,6 +90,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `recode-swarm-plan@v2` | `crates/recode-agent/src/swarm/handoff.rs` | Input to the reviewed plan ID, including the check-comparison result; older plan IDs require a fresh review |
 | `recode-swarm-handoff@v1` | `crates/recode-agent/src/swarm/handoff.rs` | JSON view of a reviewed local plan, file hashes, check status, and bounded diff; not authenticated |
 | `recode-swarm-inspection@v1` | `crates/recode/src/main.rs` | JSON view of local phase and application journals, summary availability, and a redacted preview; not authenticated |
+| `recode-helper-batch@v1` | `crates/recode-agent/src/delegate.rs` | Ordered reports from a bounded batch of read-only helpers sharing a filtered local snapshot |
 | Native ABI v1 | `native/include/recode_native.h` | Rust to C |
 | Engine ABI v1 | `engine/include/recode_engine.h` | Rust to C++ |
 

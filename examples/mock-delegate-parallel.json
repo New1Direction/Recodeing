@@ -1,0 +1,51 @@
+{
+  "format": "recode-mock@v1",
+  "rules": [
+    {
+      "user_contains": "Find public.txt",
+      "times": 1,
+      "reply": {
+        "tool_calls": [
+          { "name": "read_file", "input": { "path": "public.txt" } }
+        ]
+      }
+    },
+    {
+      "user_contains": "Find tests.txt",
+      "times": 1,
+      "reply": {
+        "tool_calls": [
+          { "name": "read_file", "input": { "path": "tests.txt" } }
+        ]
+      }
+    },
+    {
+      "tool_result_contains": "example code contents",
+      "times": 1,
+      "reply": { "text": "The filtered copy contains public.txt." }
+    },
+    {
+      "tool_result_contains": "example tests contents",
+      "times": 1,
+      "reply": { "text": "The filtered copy contains tests.txt." }
+    }
+  ],
+  "steps": [
+    {
+      "tool_calls": [
+        {
+          "name": "delegate_investigations",
+          "input": {
+            "tasks": [
+              { "id": "code", "kind": "code", "task": "Find public.txt" },
+              { "id": "tests", "kind": "tests", "task": "Find tests.txt" }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Done. The scripted helpers inspected two files in a filtered copy."
+    }
+  ]
+}

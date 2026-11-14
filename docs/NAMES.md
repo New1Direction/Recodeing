@@ -72,7 +72,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 
 | Amp | Recodeing | In plain words | Status |
 | --- | --- | --- | --- |
-| Task (subagent) | **Overdub** | An opt-in, read-only helper investigates code, tests, or a review in a separate context and filtered local copy. Editable and background helpers are not wired. | partial |
+| Task (subagent) | **Overdub** | Opt-in read-only helpers investigate code, tests, or a review in separate contexts; a bounded batch can run in parallel. Editable and background helpers are not wired. | partial |
 | — | **Swarm** (`recode --swarm`) | Investigators, a builder and a reviewer work on a separate copy, with optional repair, a phase journal and reviewed handoff; see README for limits. | partial |
 | — | **Evaluation** (`recode --eval`) | Compare one builder and the swarm on small fixtures, or create and grade project fixtures for manual comparisons with other agents. | partial |
 | — | **Worker batch** (`recode --worker-batch`, `--local-workers`) | Run bounded local snapshot reads explicitly or let an agent or swarm role request them; remote workers are not wired. | partial |
@@ -111,7 +111,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | `view_media` | `inspect_media` | Scope. | planned |
 | `painter` | `make_image` | Sleeve. | planned |
 | `skill` | `load_riff` | Load a riff into the conversation. | planned |
-| `Task` | `delegate_investigation` | When enabled, start one bounded, read-only local helper with the same model and shared request budget. | partial |
+| `Task` | `delegate_investigation`, `delegate_investigations` | When enabled, start one or a parallel batch of bounded, read-only local helpers with the same model and shared request budget. | partial |
 | `read_thread` | `playback_take` | Playback. | planned |
 | `find_thread` | `find_takes` | Find takes. | planned |
 | `create_thread` | `start_take` | Crosstalk. | planned |

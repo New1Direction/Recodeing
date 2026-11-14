@@ -30,12 +30,23 @@ It cannot run shell commands, edit files, or start another helper. Its bounded r
 tool-error count return to the parent as untrusted evidence.
 
 The call is a `non_idempotent_effect`: it creates temporary copies and sends model requests. The
-gate sees the project in `reads` and the temporary directory in `writes`. At most three helpers
-start per user turn, sequentially; each can make up to eight model requests, all counted against
+gate sees the project in `reads` and the temporary directory in `writes`. At most three helper
+attempts are admitted per user turn; each can make up to eight model requests, all counted against
 the shared run budget. Failed snapshot preparation still uses an attempt; gate-denied calls do
 not. A failed or interrupted started helper stops the parent turn and is not retried.
 The filtered copies normally disappear after use, but may remain after interruption. See the
 [reference](REFERENCE.md#read-only-delegated-investigations) for cost and snapshot limits.
+
+### `delegate_investigations`
+
+With the same opt-in, pass one to three `tasks`, each with a unique ASCII `id`, `kind`, and `task`.
+All inputs and the remaining per-turn helper allowance are checked before any copy or model call.
+One permission decision covers the batch. Each helper has a separate context and reads the same
+filtered local copy; its model requests run concurrently and share the parent's budget. Successful
+results are returned in input order as `recode-helper-batch@v1` JSON, with per-helper truncation and
+tool-error counts. Reports are untrusted data. If a helper fails or is interrupted, the parent waits
+for the other admitted helpers to settle, reports their statuses, and stops without retrying; it
+does not return partial reports to the model. The provider may still charge for any admitted call.
 
 ## Local worker batch
 

@@ -498,6 +498,7 @@ impl Agent {
         }
         if self.delegate_dirs.is_some() && matches!(self.profile, AgentProfile::Normal) {
             tools.push(delegate::spec());
+            tools.push(delegate::batch_spec());
         }
         let max_requests = self.profile.request_limit(self.normal_turn_request_limit);
         let mut warned_about_context = false;
@@ -818,6 +819,11 @@ impl Agent {
         }
         if call.name == "delegate_investigation" {
             return self.call_delegate(call, spec, can_ask, ask, cancel).await;
+        }
+        if call.name == "delegate_investigations" {
+            return self
+                .call_delegate_batch(call, spec, can_ask, ask, cancel)
+                .await;
         }
         let prepared = match recode_tools::prepare(call, &self.root) {
             Ok(prepared) => prepared,

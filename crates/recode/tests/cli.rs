@@ -2080,6 +2080,50 @@ fn readonly_delegation_requires_a_limit_and_runs_with_a_mock() {
 }
 
 #[test]
+fn parallel_readonly_delegation_runs_the_shipped_offline_demo() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("public.txt"), "example code contents\n").unwrap();
+    fs::write(project.join("tests.txt"), "example tests contents\n").unwrap();
+    let script =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mock-delegate-parallel.json");
+    let output = run(
+        temp.path(),
+        &project,
+        &[
+            "--no-save",
+            "--delegate-readonly",
+            "--max-requests",
+            "8",
+            "--mock",
+            script.to_str().unwrap(),
+            "-x",
+            "Investigate the demo",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("scripted helpers inspected two files")
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("parallel helper code finished; tool errors: 0"));
+    assert!(stderr.contains("parallel helper tests finished; tool errors: 0"));
+    assert_eq!(
+        fs::read_to_string(project.join("public.txt")).unwrap(),
+        "example code contents\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("tests.txt")).unwrap(),
+        "example tests contents\n"
+    );
+}
+
+#[test]
 fn swarm_can_show_local_worker_statuses_for_each_role() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
