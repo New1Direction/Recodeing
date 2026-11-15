@@ -2688,6 +2688,117 @@ fn swarm_json_handoff_requires_a_plan() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("--swarm-apply"));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn strict_swarm_apply_rechecks_synthetic_check_evidence_end_to_end() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let workspace = temp.path().join("swarm");
+    fs::create_dir(&project).unwrap();
+    for directory in ["base", "work", "check-reference"] {
+        fs::create_dir_all(workspace.join(directory)).unwrap();
+    }
+    fs::write(project.join("file.txt"), "before\n").unwrap();
+    fs::write(workspace.join("base/file.txt"), "before\n").unwrap();
+    fs::write(workspace.join("work/file.txt"), "checked\n").unwrap();
+    fs::write(workspace.join("check-reference/file.txt"), "checked\n").unwrap();
+    // These records are synthetic; no check is run or authenticated by this test.
+    let mut journal = String::new();
+    for phase in ["build", "check", "review"] {
+        for status in ["started", "finished"] {
+            journal.push_str(
+                &serde_json::json!({
+                    "format": "recode-swarm-progress@v1", "phase": phase, "status": status
+                })
+                .to_string(),
+            );
+            journal.push('\n');
+        }
+    }
+    journal.push_str(
+        &serde_json::json!({
+            "format": "recode-swarm-progress@v1", "phase": "run", "status": "complete"
+        })
+        .to_string(),
+    );
+    journal.push('\n');
+    fs::write(workspace.join("progress.jsonl"), journal).unwrap();
+    let role = serde_json::json!({
+        "tool_errors": 0, "worker_statuses_observed": 0, "worker_statuses_omitted": 0
+    });
+    let summary = serde_json::json!({
+        "format": "recode-swarm-summary@v2", "investigator": role,
+        "test_scout": role, "builder": role, "first_review": null, "reviewer": role,
+        "check": {"is_error": false, "completed": true, "stale": false,
+                  "snapshot_stage": "initial"}
+    });
+    fs::write(workspace.join("summary.json"), summary.to_string()).unwrap();
+    let workspace_arg = workspace.to_str().unwrap();
+    let preview = run(
+        temp.path(),
+        &project,
+        &["--swarm-plan", workspace_arg, "--swarm-plan-json"],
+    );
+    assert!(
+        preview.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    let plan: serde_json::Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(plan["check"]["status"], "passed");
+    assert_eq!(plan["check"]["matches_current_proposal"], true);
+    let id = plan["plan_id"].as_str().unwrap();
+    let apply_args = [
+        "--swarm-apply",
+        workspace_arg,
+        "--swarm-plan-id",
+        id,
+        "--swarm-require-check-match",
+    ];
+
+    fs::write(
+        workspace.join("check-reference/file.txt"),
+        "changed evidence\n",
+    )
+    .unwrap();
+    let stale = run(temp.path(), &project, &apply_args);
+    assert!(!stale.status.success());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("plan ID does not match"));
+    assert_eq!(
+        fs::read_to_string(project.join("file.txt")).unwrap(),
+        "before\n"
+    );
+    assert!(!workspace.join("apply.jsonl").exists());
+
+    fs::write(workspace.join("check-reference/file.txt"), "checked\n").unwrap();
+    let applied = run(temp.path(), &project, &apply_args);
+    assert!(
+        applied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("file.txt")).unwrap(),
+        "checked\n"
+    );
+    let inspect = run(
+        temp.path(),
+        &project,
+        &["--swarm-inspect", workspace_arg, "--swarm-inspect-json"],
+    );
+    assert!(
+        inspect.status.success(),
+        "{}",
+        String::from_utf8_lossy(&inspect.stderr)
+    );
+    let inspect: serde_json::Value = serde_json::from_slice(&inspect.stdout).unwrap();
+    assert_eq!(inspect["application"]["complete"], true);
+    assert_eq!(
+        inspect["application"]["applied"],
+        serde_json::json!(["file.txt"])
+    );
+}
+
 #[test]
 fn swarm_plan_and_apply_require_the_reviewed_contents_and_an_unchanged_project() {
     let temp = tempfile::tempdir().unwrap();
