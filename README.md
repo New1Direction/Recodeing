@@ -94,7 +94,8 @@ For small, repeatable checks, [compare two agents' fixture results](docs/REFEREN
 with an offline report of the supplied run conditions and separately graded work.
 An opt-in [editable helper](docs/REFERENCE.md#editable-helper-proposals) can propose a diff in a
 temporary copy for review; the interactive console can page through its latest bounded report.
-The helper does not apply the proposal itself.
+With a separate opt-in, [parallel editable helpers](docs/REFERENCE.md#parallel-editable-helper-proposals)
+can produce independent proposals from the same starting snapshot. They do not apply those proposals.
 Use [`recode mcp list` and `recode mcp inspect`](docs/REFERENCE.md#inspect-mcp-configuration)
 to review configured MCP servers and manage project approvals without connecting. To use a
 personal server, list them with `recode mcp list --personal`, review one with

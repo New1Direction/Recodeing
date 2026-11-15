@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v31` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v32` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -417,7 +417,9 @@ Add `--delegate-edit --max-requests 5` to allow the agent to request an editable
 console uses `--gate ask`; review the permission details and use the displayed answer number to
 approve or deny the helper. Its result is an untrusted, bounded diff preview. The helper does not
 apply its edits to the source, though the parent agent can make later changes under its own gate.
-See [Editable helper proposals](#editable-helper-proposals) for the copy and report limits.
+Add `--delegate-edit-parallel` as well to allow a batch of two or three helpers; use a request
+limit large enough for the helpers and parent. See [Editable helper proposals](#editable-helper-proposals)
+and [Parallel editable helper proposals](#parallel-editable-helper-proposals) for the limits.
 
 | Input | What it does |
 | --- | --- |
@@ -427,6 +429,7 @@ See [Editable helper proposals](#editable-helper-proposals) for the copy and rep
 | `/answer N`, `/answer TEXT`, `/dismiss` | Answer the displayed question or decline it. Text answers work only when a choice offers them; permission questions require a displayed number. |
 | `/proposal` | Show the latest editable helper proposal's counts, model requests, reported usage, and snapshot omissions. |
 | `/proposal paths`, `/proposal diff [PAGE]`, `/proposal summary [PAGE]` | Review its returned paths, diff, or summary. Pages start at 1. |
+| `/proposal list`, `/proposal select N` | List the latest parallel batch and select one proposal for review. |
 | `/proposal clear` | Remove the latest proposal from console memory. |
 | `/cut` | Request cancellation of the current turn. |
 | `/finish` | Discard queued messages and finish the current turn before exiting. Answers and cut remain available. |
@@ -440,11 +443,11 @@ the active turn and queued messages may finish, but an unanswered question becom
 The selected binary must support steering and `shutdown_after_turn` for `/steer` and `/finish`;
 check `recode capabilities` if either is rejected. `/quit` remains available when idle.
 
-The proposal commands read only the last completed editable-helper result held by this console;
-they do not send a message to the agent or apply a change. A later proposal replaces it, a failed
-helper clears it, and it is lost when the console exits. The displayed pages cover the bounded
-result received by the console, not content the helper omitted or redacted. Review against the
-current source: the report is untrusted and the source may have changed since the copy was made.
+The proposal commands read only the last completed editable-helper result or batch held by this
+console; they do not send a message to the agent or apply a change. A later result replaces it, a
+failed helper clears it, and it is lost when the console exits. The displayed pages cover the
+bounded result received by the console, not content the helper omitted or redacted. Review against
+the current source: the report is untrusted and the source may have changed since the copy was made.
 
 **Console limits:** This is an example, not a full terminal UI, SDK, sandbox or remote service. It
 starts `--no-save --gate ask`, inherits the user's environment and the child's stderr, and does not
@@ -1228,6 +1231,45 @@ tokens, and reasoning may already be included in output. Providers report these 
 establish cost or billing; `cost_micro_usd` is always `null`. Counts are available only when a
 proposal returns. The console also accepts older v1 and v2 reports and shows unavailable counts as
 unknown.
+
+### Parallel editable helper proposals
+
+Add `--delegate-edit-parallel` alongside `--delegate-edit` and `--max-requests` to let the normal
+agent ask two or three editable helpers to work concurrently. Each receives a separate writable
+copy of one filtered starting snapshot. The helpers do not see one another's edits. Their proposals
+are returned separately in request order as `recode-edit-batch@v1`, each containing a
+`recode-edit-proposal@v3` report. No proposal is merged or applied automatically; inspect the source
+and any overlapping edits before acting. In interactive `--gate ask` mode, one permission decision
+covers the whole batch. A one-shot run cannot answer permission questions.
+
+Try a scripted pair that proposes conflicting edits to the same file:
+
+```sh
+RECODE_CHECKOUT="$PWD"
+RECODE_PARALLEL_DEMO="$(mktemp -d)"
+printf 'before\n' > "$RECODE_PARALLEL_DEMO/hello.txt"
+cd "$RECODE_PARALLEL_DEMO"
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --delegate-edit --delegate-edit-parallel \
+  --max-requests 6 --mock "$RECODE_CHECKOUT/examples/mock-delegate-edit-parallel.json" \
+  -x "Propose alternatives"
+cat hello.txt
+```
+
+The terminal shows separate `alpha` and `beta` previews, and `cat` still prints `before`.
+`--stream-json` returns the full bounded batch as tool-result JSON text. In the interactive console,
+use `/proposal list` and `/proposal select N` to review each returned proposal.
+
+**Parallel editable-helper limits:** The batch consumes two or three of the shared three helper
+attempts for that user turn, including attempts used by read-only helpers. Every helper uses the
+same model and shared request budget; a small budget can admit some helpers and refuse others.
+If any helper fails or is interrupted, all admitted helpers settle, no proposals are returned, and
+none are retried. Calls already made can incur charges. Each helper has the same proposal and copy
+limits described above. If the serialized batch exceeds 256 KiB after helpers complete, the turn
+stops without returning proposals or retrying. The baseline plus up to three work copies can use roughly four times the
+64 MiB source snapshot limit before edits; cloning adds filesystem work beyond the initial snapshot
+deadline. The snapshot is filtered and is not an atomic view of a changing project, a sandbox, or
+proof that the source is still unchanged. Reports and diffs are untrusted and may be incomplete;
+their temporary copies can remain after a crash or failed cleanup.
 
 ## Local swarm
 

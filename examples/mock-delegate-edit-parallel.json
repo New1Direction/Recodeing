@@ -1,0 +1,51 @@
+{
+  "format": "recode-mock@v1",
+  "rules": [
+    {
+      "user_contains": "Draft alpha",
+      "times": 1,
+      "reply": {
+        "delay_ms": 100,
+        "tool_calls": [
+          { "name": "write_file", "input": { "path": "hello.txt", "content": "alpha\n" } }
+        ]
+      }
+    },
+    {
+      "user_contains": "Draft beta",
+      "times": 1,
+      "reply": {
+        "delay_ms": 100,
+        "tool_calls": [
+          { "name": "write_file", "input": { "path": "hello.txt", "content": "beta\n" } }
+        ]
+      }
+    },
+    {
+      "tool_result_contains": "wrote 6 bytes",
+      "times": 1,
+      "reply": { "text": "Alpha was drafted in a copy." }
+    },
+    {
+      "tool_result_contains": "wrote 5 bytes",
+      "times": 1,
+      "reply": { "text": "Beta was drafted in a copy." }
+    }
+  ],
+  "steps": [
+    {
+      "tool_calls": [
+        {
+          "name": "delegate_edits",
+          "input": {
+            "tasks": [
+              { "id": "alpha", "task": "Draft alpha in hello.txt." },
+              { "id": "beta", "task": "Draft beta in hello.txt." }
+            ]
+          }
+        }
+      ]
+    },
+    { "text": "The two separate proposals require review; neither was applied." }
+  ]
+}

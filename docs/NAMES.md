@@ -66,7 +66,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Saved prompts, custom commands | **Presets** | Reusable prompts stored as Markdown files. | planned |
 | Execute mode (`-x`) | **One-shot** (`recode -x`) | Run one prompt with no UI and print the answer; approval questions are unavailable. | partial |
 | Stream JSON | **Line out** (`recode-line@v1`) | One JSON object per line for scripts. | Partial: live text input supports steering, cut, unsend and shutdown after a turn; live deltas planned |
-| Capability discovery | **Capabilities** (`recode-cli-capabilities@v31`) | Describe built-in integration modes without a model call. | available |
+| Capability discovery | **Capabilities** (`recode-cli-capabilities@v32`) | Describe built-in integration modes without a model call. | available |
 | SDK (TypeScript, Python) | **librecode** | A C header and a Rust crate that drive `recode` over line out. | planned |
 | IDE connect | **Tether** | The editor tells the agent which file and selection you are on. | not planned |
 
@@ -74,7 +74,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 
 | Amp | Recodeing | In plain words | Status |
 | --- | --- | --- | --- |
-| Task (subagent) | **Overdub** | Opt-in read-only helpers investigate in parallel; an editable helper can return a bounded proposal from a temporary copy. Background helpers are not wired. | partial |
+| Task (subagent) | **Overdub** | Opt-in read-only helpers investigate in parallel; editable helpers can return separate bounded proposals from temporary copies. Background helpers are not wired. | partial |
 | — | **Swarm** (`recode --swarm`) | Investigators, a builder and a reviewer work on a separate copy, with optional repair, a phase journal and reviewed handoff; see README for limits. | partial |
 | — | **Evaluation** (`recode --eval`, `recode evaluate compare`) | Compare one builder and the swarm, or regrade manually prepared project fixtures from two agents with self-reported run conditions. | partial |
 | — | **Worker batch** (`recode --worker-batch`, `--local-workers`) | Run bounded local snapshot reads explicitly or let an agent or swarm role request them; remote workers are not wired. | partial |
@@ -113,7 +113,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | `view_media` | `inspect_media` | Scope. | planned |
 | `painter` | `make_image` | Sleeve. | planned |
 | `skill` | `list_riffs`, `load_riff` | List and load project skill snapshots selected by path or opt-in discovery. | partial |
-| `Task` | `delegate_investigation`, `delegate_investigations`, `delegate_edit` | When enabled, ask bounded local helpers for read-only reports or an editable-copy proposal using the same model and shared request budget. | partial |
+| `Task` | `delegate_investigation`, `delegate_investigations`, `delegate_edit`, `delegate_edits` | When enabled, ask bounded local helpers for read-only reports or separate editable-copy proposals using the same model and shared request budget. | partial |
 | `read_thread` | `playback_take` | Read bounded text pages from a visible same-project take after separate opt-in. | partial |
 | `find_thread` | `find_takes` | Search visible saved takes in the current project after explicit opt-in. | partial |
 | `create_thread` | `start_take` | Crosstalk. | planned |

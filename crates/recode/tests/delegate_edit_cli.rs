@@ -108,3 +108,95 @@ fn editable_helper_proposal_is_available_as_a_structured_tool_result() {
         "before\n"
     );
 }
+
+#[test]
+fn parallel_editable_helpers_return_distinct_proposals_without_changing_source() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("hello.txt"), "before\n").unwrap();
+    let missing_opt_in = run(
+        temp.path(),
+        &project,
+        &["--delegate-edit-parallel", "--max-requests", "6"],
+    );
+    assert!(!missing_opt_in.status.success());
+    let script = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/mock-delegate-edit-parallel.json");
+    let args = [
+        "--no-save",
+        "--delegate-edit",
+        "--delegate-edit-parallel",
+        "--max-requests",
+        "6",
+        "--mock",
+        script.to_str().unwrap(),
+        "-x",
+        "Propose alternatives",
+    ];
+    let output = run(temp.path(), &project, &args);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("parallel editable helpers enabled"));
+    assert!(stderr.contains("editable helper alpha"));
+    assert!(stderr.contains("editable helper beta"));
+    assert!(stderr.contains("-before") && stderr.contains("+alpha") && stderr.contains("+beta"));
+    assert_eq!(
+        fs::read_to_string(project.join("hello.txt")).unwrap(),
+        "before\n"
+    );
+
+    let json_args = [
+        "--no-save",
+        "--stream-json",
+        "--delegate-edit",
+        "--delegate-edit-parallel",
+        "--max-requests",
+        "6",
+        "--mock",
+        script.to_str().unwrap(),
+        "-x",
+        "Propose alternatives",
+    ];
+    let output = run(temp.path(), &project, &json_args);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let lines: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let result = lines
+        .iter()
+        .find(|line| line["type"] == "user" && line["tool"]["name"] == "delegate_edits")
+        .unwrap();
+    let batch: Value =
+        serde_json::from_str(result["message"]["content"][0]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(batch["format"], "recode-edit-batch@v1");
+    assert_eq!(batch["same_starting_snapshot"], true);
+    assert_eq!(batch["results"][0]["id"], "alpha");
+    assert_eq!(batch["results"][1]["id"], "beta");
+    assert!(
+        batch["results"][0]["proposal"]["diff"]
+            .as_str()
+            .unwrap()
+            .contains("+alpha")
+    );
+    assert!(
+        batch["results"][1]["proposal"]["diff"]
+            .as_str()
+            .unwrap()
+            .contains("+beta")
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("hello.txt")).unwrap(),
+        "before\n"
+    );
+}

@@ -39,6 +39,7 @@ pub struct SnapshotStats {
     pub depth_limited: bool,
 }
 
+#[derive(Clone)]
 pub(super) struct Snapshot {
     pub root: PathBuf,
     pub project: PathBuf,
@@ -664,6 +665,15 @@ pub(super) fn same_regular_files(_left: &Path, _right: &Path) -> Result<bool, St
 /// Freeze the proposed files before an optional repair, so its incremental changes can be reviewed.
 pub(super) fn review_copy(snapshot: &Snapshot) -> Result<PathBuf, String> {
     copy_work(snapshot, "review-before-repair")
+}
+
+/// Make a separate editable work copy before any helper starts, sharing the frozen baseline.
+pub(super) fn editable_sibling(snapshot: &Snapshot, index: usize) -> Result<Snapshot, String> {
+    let work = copy_work(snapshot, &format!("edit-work-{index}"))?;
+    Ok(Snapshot {
+        work,
+        ..snapshot.clone()
+    })
 }
 
 fn copy_work(snapshot: &Snapshot, name: &str) -> Result<PathBuf, String> {

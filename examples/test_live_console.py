@@ -112,6 +112,16 @@ def proposal_event(proposal, *, is_error=False):
                                      "content":json.dumps(proposal)}]}}
 
 
+def batch_event(items, *, is_error=False, **overrides):
+    batch = {"format":"recode-edit-batch@v1", "reports_untrusted":True,
+             "helper_applied_to_source":False, "same_starting_snapshot":True,
+             "results":[{"id":identifier, "proposal":proposal} for identifier, proposal in items]}
+    batch.update(overrides)
+    return {"type":"user", "session_id":None, "tool":{"name":"delegate_edits"},
+            "message":{"content":[{"type":"tool_result", "is_error":is_error,
+                                     "content":json.dumps(batch)}]}}
+
+
 class ConsoleUnitTests(unittest.TestCase):
     def setUp(self):
         self.output = io.StringIO()
@@ -364,13 +374,59 @@ class ConsoleUnitTests(unittest.TestCase):
         self.assertIn("fresh input 10, output 0, cache read unknown, cache write 2, reasoning 3", self.output.getvalue())
         self.assertIn("actual cost unknown", self.output.getvalue())
 
+    def test_parallel_proposals_can_be_selected_without_sending_agent_input(self):
+        writer = CapturingWriter()
+        console = Console(writer)
+        init(console)
+        alpha = editable_proposal(diff="-before\n+alpha")
+        beta = editable_proposal(diff="-before\n+beta")
+        console.handle_event(batch_event([("alpha", alpha), ("beta", beta)]))
+        self.assertIn("+alpha", self.output.getvalue())
+        self.output.seek(0)
+        self.output.truncate()
+        console.handle_input("/proposal list")
+        console.handle_input("/proposal select 2")
+        console.handle_input("/proposal")
+        console.handle_input("/proposal select 0")
+        output = self.output.getvalue()
+        self.assertIn("1. alpha (selected)", output)
+        self.assertIn("2. beta", output)
+        self.assertIn("Selected proposal 2: beta", output)
+        self.assertIn("+beta", output)
+        self.assertIn("Selected proposal 2/2: beta", output)
+        self.assertIn("Choose a proposal from 1 to 2", output)
+        self.assertEqual(writer.messages, [])
+        console.handle_input("/proposal clear")
+        self.assertIsNone(console.proposal)
+        self.assertIsNone(console.parallel_proposals)
+
+    def test_invalid_or_failed_batch_clears_the_prior_proposal(self):
+        console = Console(CapturingWriter())
+        init(console)
+        valid = [("alpha", editable_proposal()), ("beta", editable_proposal())]
+        for bad in (
+            batch_event([("same", editable_proposal()), ("same", editable_proposal())]),
+            batch_event(valid, same_starting_snapshot=False),
+            batch_event([("alpha", editable_proposal()), ("beta", editable_proposal(authenticated=True))]),
+            batch_event(valid, extra="x" * (256 * 1024)),
+        ):
+            console.handle_event(proposal_event(editable_proposal()))
+            with self.assertRaises(ClientError):
+                console.handle_event(bad)
+            self.assertIsNone(console.proposal)
+            self.assertIsNone(console.parallel_proposals)
+        console.handle_event(batch_event(valid))
+        console.handle_event(batch_event([], is_error=True))
+        self.assertIsNone(console.proposal)
+        self.assertIsNone(console.parallel_proposals)
+
     @unittest.skipUnless(os.name == "posix", "the example needs Unix file descriptors")
     def test_selector_failure_happens_before_starting_the_child(self):
         import selectors
         selector_name = "PollSelector" if hasattr(selectors, "PollSelector") else "SelectSelector"
         args = SimpleNamespace(recode="recode", provider="anthropic", mock="fake.json",
                                model=None, project=".", prompt="Start", delegate_edit=False,
-                               max_requests=None)
+                               delegate_edit_parallel=False, max_requests=None)
         with mock.patch(f"live_console.selectors.{selector_name}", side_effect=OSError("failure")):
             with mock.patch("live_console.subprocess.Popen") as popen:
                 with self.assertRaises(OSError):
@@ -695,6 +751,42 @@ class ConsoleProcessTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("editable helpers require a positive request limit", result.stderr)
         self.assertFalse(self.args.exists())
+
+    def test_parallel_helper_requires_editable_opt_in_before_starting_child(self):
+        env = dict(os.environ, HOME=str(self.root), RECODE_HOME=str(self.root / "home"),
+                   RECODE_FAKE_ARGS=str(self.args))
+        result = subprocess.run(
+            [sys.executable, "-B", str(CLIENT), "--recode", str(self.fake), "--mock",
+             str(self.root / "mock.json"), "--delegate-edit-parallel", "--max-requests", "6", "Start"],
+            input="", text=True, capture_output=True, timeout=8, env=env,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("parallel helpers also require --delegate-edit", result.stderr)
+        self.assertFalse(self.args.exists())
+
+    def test_real_cli_reviews_parallel_proposals_when_binary_is_available(self):
+        target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+        if not target.is_absolute():
+            target = ROOT / target
+        binary = target / "debug" / "recode"
+        if not binary.is_file():
+            self.skipTest("build the recode binary to test the real CLI")
+        (self.root / "hello.txt").write_text("before\n")
+        child, lines = self.start_console(
+            agent=binary, mock=ROOT / "examples" / "mock-delegate-edit-parallel.json",
+            options=("--delegate-edit", "--delegate-edit-parallel", "--max-requests", "6"),
+        )
+        self.until(lines, "Use /answer N;")
+        self.send(child, "/answer 1\n")
+        self.until(lines, "+alpha")
+        self.until(lines, "[Idle;")
+        self.send(child, "/proposal list\n")
+        self.until(lines, "2. beta")
+        self.send(child, "/proposal select 2\n")
+        self.until(lines, "+beta")
+        self.send(child, "/finish\n")
+        self.assertEqual(child.wait(timeout=8), 0, child.stderr.read())
+        self.assertEqual((self.root / "hello.txt").read_text(), "before\n")
 
 
 if __name__ == "__main__":

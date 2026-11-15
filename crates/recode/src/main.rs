@@ -91,6 +91,9 @@ struct Args {
     /// Allow a helper to propose edits in a temporary copy; the proposal is not applied.
     #[arg(long, requires = "max_requests", conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade"])]
     delegate_edit: bool,
+    /// Also allow two or three editable helpers to propose independent changes in parallel.
+    #[arg(long, requires = "delegate_edit")]
+    delegate_edit_parallel: bool,
     /// Allow the agent to search saved conversation text in this project.
     #[arg(long, conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
     allow_history_search: bool,
@@ -1232,6 +1235,10 @@ async fn run_cli() -> Result<()> {
         eprintln!(
             "[editable helper enabled; proposes changes in a temporary copy, with no automatic application]"
         );
+        if args.delegate_edit_parallel {
+            agent.enable_parallel_edit_delegation()?;
+            eprintln!("[parallel editable helpers enabled; proposals remain separate]");
+        }
     }
     agent.set_gate_mode(gate_mode)?;
     let booth = match args.booth {
@@ -1880,6 +1887,9 @@ async fn run(
                     if active_tool.as_deref() == Some("delegate_edit") && !output.is_error {
                         print_edit_proposal(&output.text());
                     }
+                    if active_tool.as_deref() == Some("delegate_edits") && !output.is_error {
+                        print_edit_batch(&output.text());
+                    }
                     if output.data.get("booth").and_then(|value| value.as_str())
                         == Some("unavailable")
                     {
@@ -2281,6 +2291,40 @@ fn print_edit_proposal(text: &str) {
         == Some(true)
     {
         eprintln!("[credential-like text was redacted from the diff]");
+    }
+}
+
+fn print_edit_batch(text: &str) {
+    let Ok(batch) = serde_json::from_str::<serde_json::Value>(text) else {
+        eprintln!("[editable helper batch could not be displayed]");
+        return;
+    };
+    let results = batch.get("results").and_then(serde_json::Value::as_array);
+    if batch.get("format").and_then(serde_json::Value::as_str)
+        != Some(recode_agent::EDIT_BATCH_FORMAT)
+        || !results.is_some_and(|results| {
+            (2..=recode_agent::EDIT_BATCH_MAX_HELPERS).contains(&results.len())
+        })
+    {
+        eprintln!("[editable helper batch has an unsupported format]");
+        return;
+    }
+    if let Some(results) = results {
+        eprintln!("[parallel editable proposals are separate; review conflicts before acting]");
+        for result in results {
+            let id = result
+                .get("id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("unknown");
+            eprintln!("[editable helper {}]", terminal_safe(id));
+            if let Some(proposal) = result.get("proposal")
+                && let Ok(text) = serde_json::to_string(proposal)
+            {
+                print_edit_proposal(&text);
+            } else {
+                eprintln!("[editable helper proposal could not be displayed]");
+            }
+        }
     }
 }
 

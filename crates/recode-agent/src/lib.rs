@@ -147,6 +147,12 @@ pub const EDIT_PROPOSAL_MAX_DIFF_BYTES: usize = delegate::MAX_EDIT_DIFF_BYTES;
 pub const EDIT_PROPOSAL_MAX_PATHS: usize = delegate::MAX_EDIT_PATHS;
 /// Maximum task bytes supplied to an editable helper.
 pub const EDIT_PROPOSAL_MAX_TASK_BYTES: usize = delegate::EDIT_TASK_BYTES;
+/// Format of a bounded batch of independent editable helper proposals.
+pub const EDIT_BATCH_FORMAT: &str = delegate::EDIT_BATCH_FORMAT;
+/// Maximum helpers in one editable proposal batch.
+pub const EDIT_BATCH_MAX_HELPERS: usize = delegate::MAX_EDIT_BATCH_HELPERS;
+/// Maximum serialized UTF-8 bytes in an editable proposal batch.
+pub const EDIT_BATCH_MAX_JSON_BYTES: usize = delegate::MAX_EDIT_BATCH_JSON_BYTES;
 
 /// Inspect explicitly named project-relative skills without starting an agent or a program.
 /// The ID binds the canonical project path and redacted snapshots, not raw bytes or authenticity.
@@ -256,6 +262,7 @@ pub struct Agent {
     worker_dirs: Option<Dirs>,
     delegate_dirs: Option<Dirs>,
     edit_delegate_dirs: Option<Dirs>,
+    parallel_edit_delegation: bool,
     delegate_calls: AtomicUsize,
     mcp: Option<recode_mcp::Hub>,
     skills: skills::Skills,
@@ -392,6 +399,7 @@ impl Agent {
             worker_dirs: None,
             delegate_dirs: None,
             edit_delegate_dirs: None,
+            parallel_edit_delegation: false,
             delegate_calls: AtomicUsize::new(0),
             mcp: None,
             skills: skills::Skills::default(),
@@ -413,6 +421,18 @@ impl Agent {
     /// A shared request budget is required. No helper change is applied to the source project.
     pub fn enable_edit_delegation(&mut self, dirs: Dirs) {
         self.edit_delegate_dirs = Some(dirs);
+    }
+
+    /// Also allow batches of two or three isolated editable helper proposals.
+    /// Editable delegation must already be enabled; a shared request budget is required to run.
+    pub fn enable_parallel_edit_delegation(&mut self) -> Result<(), AgentError> {
+        if self.edit_delegate_dirs.is_none() {
+            return Err(AgentError::Session(
+                "parallel editable helpers require editable delegation".into(),
+            ));
+        }
+        self.parallel_edit_delegation = true;
+        Ok(())
     }
 
     /// Select up to eight project-relative SKILL.md files before starting a new conversation.
@@ -929,6 +949,9 @@ impl Agent {
         }
         if self.edit_delegate_dirs.is_some() && matches!(self.profile, AgentProfile::Normal) {
             tools.push(delegate::edit_spec());
+            if self.parallel_edit_delegation {
+                tools.push(delegate::edit_batch_spec());
+            }
         }
         if matches!(self.profile, AgentProfile::Normal) {
             tools.push(ask_choice::spec());
@@ -1616,6 +1639,11 @@ impl Agent {
         if call.name == "delegate_edit" {
             return self
                 .call_delegate_edit(call, spec, (can_ask, approvals), ask, cancel)
+                .await;
+        }
+        if call.name == "delegate_edits" {
+            return self
+                .call_delegate_edit_batch(call, spec, (can_ask, approvals), ask, cancel)
                 .await;
         }
         let prepared = match recode_tools::prepare(call, &self.root) {

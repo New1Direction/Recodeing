@@ -159,7 +159,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         .context("invalid compaction capability object")?
         .insert("paged_draft".into(), paged_draft);
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v31",
+        "format": "recode-cli-capabilities@v32",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -348,6 +348,14 @@ pub(super) fn print_capabilities() -> Result<()> {
             "per_helper_request_counts": true,
             "per_helper_reported_token_totals": true,
             "per_helper_actual_cost_known": false,
+            "parallel_flag": "--delegate-edit-parallel",
+            "parallel_tool": "delegate_edits",
+            "parallel_format": recode_agent::EDIT_BATCH_FORMAT,
+            "parallel_min_helpers": 2,
+            "parallel_max_helpers": recode_agent::EDIT_BATCH_MAX_HELPERS,
+            "parallel_max_json_bytes": recode_agent::EDIT_BATCH_MAX_JSON_BYTES,
+            "parallel_shared_baseline": true,
+            "parallel_automatic_merge": false,
             "copy_is_os_sandbox": false,
             "can_run_shell": false,
             "automatically_applies_changes": false,

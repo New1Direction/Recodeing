@@ -30,6 +30,7 @@ MAX_PROPOSAL_PREVIEW_BYTES = 8 * 1024
 MAX_PROPOSAL_DIFF_BYTES = 32 * 1024
 MAX_PROPOSAL_SUMMARY_BYTES = 16 * 1024
 MAX_PROPOSAL_PATHS = 64
+MAX_PROPOSAL_BATCH_BYTES = 256 * 1024
 USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens")
 
 
@@ -196,6 +197,52 @@ def display_pages(text):
     return pages or [""]
 
 
+def parse_edit_batch(event):
+    message = event.get("message")
+    blocks = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(blocks, list) or len(blocks) != 1 or not isinstance(blocks[0], dict):
+        raise ClientError("The session returned an invalid editable helper batch.")
+    block = blocks[0]
+    if block.get("type") != "tool_result" or not isinstance(block.get("is_error"), bool):
+        raise ClientError("The session returned an invalid editable helper batch.")
+    if block["is_error"]:
+        return None
+    content = block.get("content")
+    if not bounded_string(content, MAX_PROPOSAL_BATCH_BYTES):
+        raise ClientError("The editable helper batch is invalid or too large.")
+    try:
+        batch = json.loads(content, object_pairs_hook=unique_object, parse_constant=invalid_number)
+    except (ValueError, RecursionError, InvalidStream) as exc:
+        raise ClientError("The editable helper batch is invalid JSON.") from exc
+    if (
+        not isinstance(batch, dict) or batch.get("format") != "recode-edit-batch@v1"
+        or batch.get("reports_untrusted") is not True
+        or batch.get("helper_applied_to_source") is not False
+        or batch.get("same_starting_snapshot") is not True
+        or not isinstance(batch.get("results"), list) or not 2 <= len(batch["results"]) <= 3
+    ):
+        raise ClientError("The editable helper batch has an unsupported format.")
+    items = []
+    seen = set()
+    for item in batch["results"]:
+        if not isinstance(item, dict):
+            raise ClientError("The editable helper batch has an invalid proposal.")
+        identifier = item.get("id")
+        proposal = item.get("proposal")
+        if (
+            not isinstance(identifier, str) or not identifier.isascii()
+            or not 1 <= len(identifier) <= 64
+            or not all(char.isalnum() or char in "_-" for char in identifier)
+            or identifier in seen or not isinstance(proposal, dict)
+        ):
+            raise ClientError("The editable helper batch has an invalid proposal.")
+        seen.add(identifier)
+        wrapped = {"message":{"content":[{"type":"tool_result", "is_error":False,
+                                            "content":json.dumps(proposal)}]}}
+        items.append((identifier, parse_edit_proposal(wrapped)))
+    return items
+
+
 def show_help():
     print("Type a message to queue it. Commands: /steer TEXT, /queue TEXT, /unsend N,", flush=True)
     print("/answer N, /answer TEXT (when offered), /dismiss, /cut, /finish, /quit, /help.", flush=True)
@@ -228,6 +275,8 @@ class Console:
         self.input_closed = False
         self.events = 0
         self.proposal = None
+        self.parallel_proposals = None
+        self.selected_proposal = None
 
     def handle_input(self, line):
         text = line.strip()
@@ -275,11 +324,35 @@ class Console:
         parts = argument.split()
         if parts == ["help"]:
             print("[Use /proposal, /proposal paths, /proposal diff [PAGE],", flush=True)
-            print(" /proposal summary [PAGE], or /proposal clear.]", flush=True)
+            print(" /proposal summary [PAGE], /proposal list, /proposal select N, or /proposal clear.]", flush=True)
             return
         if parts == ["clear"]:
             self.proposal = None
+            self.parallel_proposals = None
+            self.selected_proposal = None
             print("[Last proposal cleared from console memory.]", flush=True)
+            return
+        if parts == ["list"]:
+            if self.parallel_proposals is None:
+                print("[No parallel editable proposal batch is available.]", flush=True)
+            else:
+                print("[Separate proposals from the latest batch:]", flush=True)
+                for index, (identifier, _) in enumerate(self.parallel_proposals, 1):
+                    selected = " (selected)" if index == self.selected_proposal else ""
+                    print(f"  {index}. {safe_display(identifier)}{selected}", flush=True)
+            return
+        if parts and parts[0] == "select":
+            if self.parallel_proposals is None:
+                print("[No parallel editable proposal batch is available.]", flush=True)
+                return
+            if (len(parts) != 2 or not parts[1].isascii() or not parts[1].isdigit()
+                or len(parts[1]) > 9 or not 1 <= int(parts[1]) <= len(self.parallel_proposals)):
+                print(f"[Choose a proposal from 1 to {len(self.parallel_proposals)}.]", flush=True)
+                return
+            self.selected_proposal = int(parts[1])
+            identifier, self.proposal = self.parallel_proposals[self.selected_proposal - 1]
+            print(f"[Selected proposal {self.selected_proposal}: {safe_display(identifier)}.]", flush=True)
+            self.review_proposal("diff 1")
             return
         proposal = self.proposal
         if proposal is None:
@@ -287,6 +360,9 @@ class Console:
             return
         if not parts:
             snapshot = proposal["snapshot"]
+            if self.parallel_proposals is not None:
+                identifier = self.parallel_proposals[self.selected_proposal - 1][0]
+                print(f"[Selected proposal {self.selected_proposal}/{len(self.parallel_proposals)}: {safe_display(identifier)}.]", flush=True)
             requests = proposal["model_requests"]
             completed = "unknown" if requests is None else str(requests["completed"])
             print(f"[Last proposal: {proposal['changed_path_count']} changed file(s); "
@@ -458,6 +534,8 @@ class Console:
             tool = event["tool"]
             if tool.get("name") == "delegate_edit":
                 self.proposal = None
+                self.parallel_proposals = None
+                self.selected_proposal = None
                 self.proposal = parse_edit_proposal(event)
                 if self.proposal is None:
                     print("[Editable helper failed; no proposal was returned.]", flush=True)
@@ -466,6 +544,17 @@ class Console:
                           f"tool errors: {self.proposal['tool_errors']}. Source was not changed by the helper.]", flush=True)
                     self.review_proposal("diff 1")
                     print("[Use /proposal to review the last bounded report.]", flush=True)
+            elif tool.get("name") == "delegate_edits":
+                self.proposal = None
+                self.parallel_proposals = None
+                self.selected_proposal = None
+                self.parallel_proposals = parse_edit_batch(event)
+                if self.parallel_proposals is None:
+                    print("[Parallel editable helpers failed; no proposals were returned.]", flush=True)
+                else:
+                    print(f"[Parallel editable helpers returned {len(self.parallel_proposals)} separate proposals; review conflicts.]", flush=True)
+                    print("[Use /proposal list or /proposal select N to review them.]", flush=True)
+                    self.review_proposal("select 1")
             elif isinstance(tool.get("name"), str):
                 print(f"[Tool finished: {safe_display(tool['name'])}]", flush=True)
         elif kind == "result":
@@ -515,6 +604,8 @@ def run_console(args):
         command += ["--model", args.model]
     if args.delegate_edit:
         command.append("--delegate-edit")
+    if args.delegate_edit_parallel:
+        command.append("--delegate-edit-parallel")
     if args.max_requests is not None:
         command += ["--max-requests", str(args.max_requests)]
     selector_type = getattr(selectors, "PollSelector", selectors.SelectSelector)
@@ -620,6 +711,7 @@ def main():
         help="Provider for a real model",
     )
     parser.add_argument("--delegate-edit", action="store_true", help="Allow editable-copy proposals")
+    parser.add_argument("--delegate-edit-parallel", action="store_true", help="Allow parallel editable-copy proposals")
     parser.add_argument("--max-requests", type=int, help="Maximum model requests for this session")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--model", help="Configured model ID for the selected provider")
@@ -630,9 +722,10 @@ def main():
         or (args.mock is not None and not args.mock)
         or (args.model is not None and not args.model)
         or (args.delegate_edit and args.max_requests is None)
+        or (args.delegate_edit_parallel and not args.delegate_edit)
         or (args.max_requests is not None and not 1 <= args.max_requests <= 2**32 - 1)
     ):
-        parser.error("use a valid prompt and model or mock; editable helpers require a positive request limit")
+        parser.error("use a valid prompt and model or mock; editable helpers require a positive request limit; parallel helpers also require --delegate-edit")
     try:
         run_console(args)
         return 0

@@ -497,6 +497,21 @@ impl EditableCopy {
         let changes = snapshot::changes(&self.0)?;
         Ok((changes.paths, changes.diff, changes.truncated))
     }
+
+    /// Clone the unmodified work copy before dispatch; later edits stay separate.
+    pub(crate) fn into_parallel(self, count: usize) -> Result<Vec<Self>, String> {
+        if !(2..=3).contains(&count) {
+            return Err("an editable batch needs two or three copies".into());
+        }
+        let mut extra = Vec::with_capacity(count - 1);
+        for index in 1..count {
+            extra.push(Self(snapshot::editable_sibling(&self.0, index)?));
+        }
+        let mut copies = Vec::with_capacity(count);
+        copies.push(self);
+        copies.extend(extra);
+        Ok(copies)
+    }
 }
 
 /// Create a bounded filtered base and work copy for an opt-in editable helper.
