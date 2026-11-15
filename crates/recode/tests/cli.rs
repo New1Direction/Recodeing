@@ -1450,6 +1450,62 @@ fn swarm_command_creates_a_reviewable_copy_without_changing_the_project() {
 }
 
 #[test]
+fn swarm_workspace_paths_do_not_expose_secrets_or_terminal_direction_controls() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("hello.txt"), "before\n").unwrap();
+    let parent = temp.path().join("workspace-\u{202e}name");
+    fs::create_dir(&parent).unwrap();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mock-swarm.json");
+    let output = run(
+        temp.path(),
+        &project,
+        &[
+            "--no-save",
+            "--swarm",
+            "--swarm-dir",
+            parent.to_str().unwrap(),
+            "--mock",
+            script.to_str().unwrap(),
+            "-x",
+            "Update hello.txt",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for bytes in [&output.stdout, &output.stderr] {
+        let text = String::from_utf8_lossy(bytes);
+        assert!(!text.contains('\u{202e}'));
+    }
+    assert!(String::from_utf8_lossy(&output.stderr).contains("altered for safe display"));
+
+    let fake_secret = format!("ghp_{}", "a".repeat(36));
+    let secret_parent = temp.path().join(format!("workspace-{fake_secret}"));
+    fs::create_dir(&secret_parent).unwrap();
+    let denied = run(
+        temp.path(),
+        &project,
+        &[
+            "--no-save",
+            "--swarm",
+            "--swarm-dir",
+            secret_parent.to_str().unwrap(),
+            "--mock",
+            script.to_str().unwrap(),
+            "-x",
+            "Update hello.txt",
+        ],
+    );
+    assert!(!denied.status.success());
+    assert!(!String::from_utf8_lossy(&denied.stdout).contains(&fake_secret));
+    assert!(!String::from_utf8_lossy(&denied.stderr).contains(&fake_secret));
+}
+
+#[test]
 fn swarm_one_shot_ask_mode_refuses_unapproved_edits() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
@@ -2269,6 +2325,118 @@ fn inspecting_interrupted_swarm_does_not_require_a_provider() {
     );
     assert!(!invalid.status.success());
     assert!(invalid.stdout.is_empty());
+}
+
+#[test]
+fn swarm_inspection_displays_paths_safely_and_json_retains_the_exact_names() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let fake_secret = format!("ghp_{}", "a".repeat(36));
+    let workspace = temp.path().join(format!("unsafe\nfolder-{fake_secret}"));
+    fs::create_dir(&project).unwrap();
+    for directory in ["base", "work"] {
+        fs::create_dir_all(workspace.join(directory)).unwrap();
+    }
+    let name = "report\u{202e}name.txt";
+    fs::write(workspace.join("base").join(name), "old\n").unwrap();
+    fs::write(workspace.join("work").join(name), "new\n").unwrap();
+    let mut progress = String::new();
+    for phase in ["build", "review"] {
+        for status in ["started", "finished"] {
+            progress.push_str(
+                &serde_json::json!({"format":"recode-swarm-progress@v1",
+                "phase":phase,"status":status})
+                .to_string(),
+            );
+            progress.push('\n');
+        }
+    }
+    progress.push_str(
+        &serde_json::json!({"format":"recode-swarm-progress@v1",
+        "phase":"run","status":"complete"})
+        .to_string(),
+    );
+    progress.push('\n');
+    fs::write(workspace.join("progress.jsonl"), progress).unwrap();
+    let mut application = String::new();
+    for entry in [
+        serde_json::json!({"format":"recode-swarm-apply@v1","event":"started",
+            "plan_id":"a".repeat(64),"project":project.to_str().unwrap()}),
+        serde_json::json!({"format":"recode-swarm-apply@v1","event":"file_started","path":name}),
+        serde_json::json!({"format":"recode-swarm-apply@v1","event":"file_finished","path":name}),
+        serde_json::json!({"format":"recode-swarm-apply@v1","event":"complete"}),
+    ] {
+        application.push_str(&entry.to_string());
+        application.push('\n');
+    }
+    fs::write(workspace.join("apply.jsonl"), application).unwrap();
+    let workspace_arg = workspace.to_str().unwrap();
+    let output = run(temp.path(), &project, &["--swarm-inspect", workspace_arg]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(!text.contains('\u{202e}'));
+    assert!(!text.contains(&fake_secret));
+    assert!(!text.contains("unsafe\nfolder"));
+    assert!(text.contains("Recorded completed files: report�name.txt"));
+    assert!(text.contains("Changed files: report�name.txt"));
+    assert!(text.contains("altered for safe display"));
+
+    let json = run(
+        temp.path(),
+        &project,
+        &["--swarm-inspect", workspace_arg, "--swarm-inspect-json"],
+    );
+    assert!(json.status.success());
+    assert!(!String::from_utf8_lossy(&json.stdout).contains('\u{202e}'));
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(report["application"]["applied"][0], name);
+    assert_eq!(report["preview"]["paths"][0], name);
+}
+
+#[test]
+fn swarm_plan_errors_cannot_reorder_terminal_text_with_a_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let workspace = temp.path().join("swarm");
+    fs::create_dir(&project).unwrap();
+    for directory in ["base", "work"] {
+        fs::create_dir_all(workspace.join(directory)).unwrap();
+    }
+    let name = "target\u{202e}name.txt";
+    fs::write(project.join(name), "changed elsewhere").unwrap();
+    fs::write(workspace.join("base").join(name), "old").unwrap();
+    fs::write(workspace.join("work").join(name), "new").unwrap();
+    let mut journal = String::new();
+    for phase in ["build", "review"] {
+        for status in ["started", "finished"] {
+            journal.push_str(
+                &serde_json::json!({"format":"recode-swarm-progress@v1",
+                "phase":phase,"status":status})
+                .to_string(),
+            );
+            journal.push('\n');
+        }
+    }
+    journal.push_str(
+        &serde_json::json!({"format":"recode-swarm-progress@v1",
+        "phase":"run","status":"complete"})
+        .to_string(),
+    );
+    journal.push('\n');
+    fs::write(workspace.join("progress.jsonl"), journal).unwrap();
+    let output = run(
+        temp.path(),
+        &project,
+        &["--swarm-plan", workspace.to_str().unwrap()],
+    );
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!stderr.contains('\u{202e}'));
+    assert!(stderr.contains("target�name.txt"));
 }
 
 #[test]

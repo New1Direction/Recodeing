@@ -347,7 +347,9 @@ fn main() -> Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(run_cli())
+    runtime
+        .block_on(run_cli())
+        .map_err(|error| anyhow::anyhow!("{}", terminal_safe_field(&format!("{error:#}"))))
 }
 
 async fn run_cli() -> Result<()> {
@@ -584,10 +586,13 @@ async fn run_cli() -> Result<()> {
             );
             return Ok(());
         }
-        println!(
-            "Phase journal: {}",
-            terminal_safe(&workspace.join("progress.jsonl").to_string_lossy())
-        );
+        let journal_path = workspace.join("progress.jsonl");
+        let journal_text = journal_path.to_string_lossy();
+        let displayed_journal = terminal_safe_field(&journal_text);
+        println!("Phase journal: {displayed_journal}");
+        if displayed_journal != journal_text {
+            println!("Journal path altered for safe display; use the original workspace path.");
+        }
         for record in &summary.records {
             println!("{:?}: {:?}", record.phase, record.status);
         }
@@ -636,31 +641,44 @@ async fn run_cli() -> Result<()> {
         }
         match swarm::handoff::inspect(workspace)? {
             Some(state) => {
-                println!(
-                    "Application target: {}",
-                    state
-                        .project
-                        .as_deref()
-                        .map(terminal_safe)
-                        .unwrap_or_else(|| "unknown".into())
-                );
+                let target = state.project.as_deref().unwrap_or("unknown");
+                let displayed_target = terminal_safe_field(target);
+                println!("Application target: {}", displayed_target);
+                if displayed_target != target {
+                    println!(
+                        "Application target altered for safe display; use JSON inspection for the recorded path."
+                    );
+                }
                 println!(
                     "Application plan: {}",
                     state.plan_id.as_deref().unwrap_or("unknown")
                 );
+                let applied = state.applied.join(", ");
+                let displayed_applied = terminal_safe_field(&applied);
                 println!(
                     "Recorded completed files: {}",
-                    if state.applied.is_empty() {
-                        "none".into()
+                    if applied.is_empty() {
+                        "none"
                     } else {
-                        state.applied.join(", ")
+                        &displayed_applied
                     }
                 );
+                if displayed_applied != applied {
+                    println!(
+                        "File paths altered for safe display; use JSON inspection for exact names."
+                    );
+                }
                 if let Some(path) = state.active {
+                    let displayed_path = terminal_safe_field(&path);
                     println!(
                         "The outcome for {} is unknown; inspect that file before doing anything else.",
-                        terminal_safe(&path)
+                        displayed_path
                     );
+                    if displayed_path != path {
+                        println!(
+                            "File path altered for safe display; use JSON inspection for the exact name."
+                        );
+                    }
                 }
                 if state.complete && !state.incomplete_tail {
                     println!("The application journal records completion.");
@@ -677,14 +695,21 @@ async fn run_cli() -> Result<()> {
                 println!(
                     "Current retained changes (copies may still be changing; this is not a checkpoint):"
                 );
+                let paths = preview.paths.join(", ");
+                let displayed_paths = terminal_safe_field(&paths);
                 println!(
                     "Changed files: {}",
-                    if preview.paths.is_empty() {
-                        "none".into()
+                    if paths.is_empty() {
+                        "none"
                     } else {
-                        preview.paths.join(", ")
+                        &displayed_paths
                     }
                 );
+                if displayed_paths != paths {
+                    println!(
+                        "File paths altered for safe display; use JSON inspection for exact names."
+                    );
+                }
                 if !preview.diff.is_empty() {
                     println!("{}", terminal_safe(&preview.diff));
                 }
@@ -1119,7 +1144,14 @@ async fn run_cli() -> Result<()> {
         };
         let report = swarm::run(options, SwarmProviders::single(provider), &prompt, |event| match event {
             SwarmUpdate::Phase(text) => eprintln!("[{text}]") ,
-            SwarmUpdate::Workspace { path, stats } => eprintln!("[private workspace: {} | copied: {}, excluded entries: {}, protected or credential-like: {}, unsupported: {}, depth limited: {}]", path.display(), stats.copied, stats.excluded_entries, stats.protected_or_secret, stats.unsupported, stats.depth_limited),
+            SwarmUpdate::Workspace { path, stats } => {
+                let raw = path.to_string_lossy();
+                let displayed = terminal_safe_field(&raw);
+                eprintln!("[private workspace: {} | copied: {}, excluded entries: {}, protected or credential-like: {}, unsupported: {}, depth limited: {}]", displayed, stats.copied, stats.excluded_entries, stats.protected_or_secret, stats.unsupported, stats.depth_limited);
+                if displayed != raw {
+                    eprintln!("[workspace path altered for safe display; inspect its parent for the exact name]");
+                }
+            },
             SwarmUpdate::Take { role, id } => eprintln!("[saved {role} conversation: {id}]") ,
             SwarmUpdate::Warning(text) => eprintln!("[warning: {}]", terminal_safe(text)) ,
         }).await;
@@ -1134,23 +1166,37 @@ async fn run_cli() -> Result<()> {
                 "[the interrupt arrived as the swarm finished; inspect the report and workspace]"
             );
         }
-        println!("Workspace: {}", report.workspace.display());
-        println!("Phase journal: {}", report.progress_file.display());
+        println!(
+            "Workspace: {}",
+            terminal_safe_field(&report.workspace.to_string_lossy())
+        );
+        println!(
+            "Phase journal: {}",
+            terminal_safe_field(&report.progress_file.to_string_lossy())
+        );
         println!(
             "Proposed project: {}",
-            report.workspace.join("work").display()
+            terminal_safe_field(&report.workspace.join("work").to_string_lossy())
         );
         if let Some(path) = &report.diff_file {
-            println!("Diff report: {}", path.display());
+            println!(
+                "Diff report: {}",
+                terminal_safe_field(&path.to_string_lossy())
+            );
         }
+        let changed = report.changed_paths.join(", ");
+        let displayed_changed = terminal_safe_field(&changed);
         println!(
             "Changed files: {}",
-            if report.changed_paths.is_empty() {
-                "none".into()
+            if changed.is_empty() {
+                "none"
             } else {
-                report.changed_paths.join(", ")
+                &displayed_changed
             }
         );
+        if displayed_changed != changed {
+            println!("File paths altered for safe display; use JSON inspection for exact names.");
+        }
         println!(
             "\nInvestigator ({} tool errors):\n{}",
             report.investigator.tool_errors,
@@ -1183,16 +1229,26 @@ async fn run_cli() -> Result<()> {
                 terminal_safe(&repair.first_review.text)
             );
             print_role_worker_status("first review", &repair.first_review);
+            let repaired = repair.changed_paths.join(", ");
+            let displayed_repaired = terminal_safe_field(&repaired);
             println!(
                 "\nChanges after that review: {}",
-                if repair.changed_paths.is_empty() {
-                    "none".into()
+                if repaired.is_empty() {
+                    "none"
                 } else {
-                    repair.changed_paths.join(", ")
+                    &displayed_repaired
                 }
             );
+            if displayed_repaired != repaired {
+                println!(
+                    "File paths altered for safe display; use JSON inspection for exact names."
+                );
+            }
             if let Some(path) = &repair.incremental_diff_file {
-                println!("Diff since first review: {}", path.display());
+                println!(
+                    "Diff since first review: {}",
+                    terminal_safe_field(&path.to_string_lossy())
+                );
             }
             if !repair.incremental_diff.is_empty() {
                 println!(
@@ -2137,6 +2193,18 @@ fn terminal_safe(text: &str) -> String {
                 ch
             }
         })
+        .collect()
+}
+
+/// Keep single-line paths and errors from exposing recognized credentials or altering the display.
+fn terminal_safe_field(text: &str) -> String {
+    let (redacted, _) = recode_tape::redact::redact_string(text);
+    if recode_tape::redact::redact_string(&redacted).0 != redacted {
+        return "[text withheld]".into();
+    }
+    terminal_safe(&redacted)
+        .chars()
+        .map(|ch| if ch.is_control() { '\u{fffd}' } else { ch })
         .collect()
 }
 

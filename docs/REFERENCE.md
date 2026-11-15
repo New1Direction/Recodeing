@@ -1440,6 +1440,10 @@ format change will use a new version name.
 The JSON is a local, unauthenticated observation, not a checkpoint or a replay instruction. Its
 paths and diff can contain private information; redaction cannot identify every secret. Treat
 decoded content as untrusted, and inspect the workspace before acting on an unknown outcome.
+Human-readable swarm runs and inspections replace terminal controls and text-direction characters in
+paths and redact recognized credentials; they warn when a displayed path was altered. JSON inspection escapes
+these display controls while retaining the recorded file names for a JSON parser. The JSON can still
+contain private paths, so review it before sharing.
 
 ### Review and apply a swarm proposal
 
