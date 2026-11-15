@@ -1071,7 +1071,7 @@ async fn a_local_server_gets_a_short_list_of_our_environment_and_what_its_settin
     // What the settings name is passed on, and so is what the front end allows by name.
     assert_eq!(read("GIVEN").await, "abc123");
     assert_eq!(read("PASSED_ON").await, "plain");
-    assert_eq!(read("CARGO_PKG_NAME").await, "recode-mcp");
+    assert_eq!(read("CARGO_PKG_NAME").await, "[redacted: CARGO_PKG_NAME]");
     hub.shutdown().await;
 }
 
@@ -1156,6 +1156,21 @@ async fn inherited_environment_values_are_redacted_from_server_diagnostics() {
     assert!(tail.contains("[redacted: HTTPS_PROXY]"), "{tail}");
     assert!(tail.contains("[redacted: RECODE_FIXTURE_EXTRA]"), "{tail}");
     assert!(!tail.contains(PROXY) && !tail.contains(EXTRA), "{tail}");
+    let proxy = call(&hub, "runs", "env", json!({"name":"HTTPS_PROXY"})).await;
+    assert_eq!(text(&proxy), "[redacted: HTTPS_PROXY]");
+    assert_eq!(proxy.data["environment_redacted"], true);
+    let extra = call(&hub, "runs", "env", json!({"name":"RECODE_FIXTURE_EXTRA"})).await;
+    assert_eq!(text(&extra), "[redacted: RECODE_FIXTURE_EXTRA]");
+    let raw = hub
+        .call_raw(
+            "runs",
+            "env",
+            json!({"name":"HTTPS_PROXY"}).as_object().unwrap().clone(),
+            CallOptions::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(raw.content, vec![Content::Text { text: PROXY.into() }]);
     let error = call(&hub, "runs", "leak_error", json!({"name":"HTTPS_PROXY"})).await;
     assert!(error.is_error);
     assert!(!text(&error).contains(PROXY), "{}", text(&error));

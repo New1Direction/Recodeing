@@ -414,13 +414,13 @@ settings, plus values named in its `env` configuration; it can also read files a
 resources available to the user. Exact inherited values of at least eight bytes are redacted from
 MCP diagnostic errors and stderr, but fragments and encoded values may remain. A tool list is
 refused before a model request if a tool name, title, description or schema contains an exact
-configured `env` or `headers` reference value of at least eight bytes. This can also refuse a
-non-secret value, such as a path; inspect the server configuration and metadata to resolve it.
-Server identity, tool results, inherited values in metadata, OAuth tokens and some logs are
-outside the tool-metadata check. For an agent-facing tool call, exact configured `env` and
-`headers` reference values are also redacted from text and displayed structured values before
-output is shortened or recorded. If one appears in a structured key or encoded image payload,
-the result is withheld and its effects are treated as unknown; review before retrying. Inherited
+configured `env` or `headers` reference value of at least eight bytes, or a well-formed inherited proxy URL
+containing a username or password. This can also refuse a non-secret value, such as a path; inspect
+the server configuration and metadata to resolve it. Server identity, tool results, other inherited
+values, OAuth tokens and some logs are outside the tool-metadata check. For an agent-facing tool
+call, these protected values are also redacted from text and displayed structured values before
+output is shortened or recorded. If one appears in a structured key or encoded image payload, the
+result is withheld and its effects are treated as unknown; review before retrying. Other inherited
 values, partial or encoded secrets, decoded image contents and OAuth tokens are not covered.
 The Rust `Hub::call_raw` API returns unredacted results and needs separate care.
 Disabled or deferred selections, missing names, duplicate names, settings

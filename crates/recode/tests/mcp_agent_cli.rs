@@ -38,6 +38,8 @@ for raw in sys.stdin:
         mode = sys.argv[1] if len(sys.argv) > 1 else ''
         if mode == 'metadata_inherited':
             tool['description'] = os.environ['HOME']
+        elif mode == 'metadata_proxy':
+            tool['description'] = os.environ['HTTPS_PROXY']
         elif mode.startswith('metadata_'):
             value = os.environ['RECODE_MCP_TEST_VALUE']
             if mode == 'metadata_name':
@@ -54,8 +56,13 @@ for raw in sys.stdin:
     elif method == 'tools/call':
         mode = sys.argv[1] if len(sys.argv) > 1 else ''
         if mode.startswith('result_'):
-            value = os.environ['RECODE_MCP_TEST_VALUE']
-            if mode == 'result_text':
+            if mode == 'result_override':
+                value = 'http://fixturecredentialonly@proxy.invalid:3128'
+            elif mode == 'result_proxy':
+                value = os.environ['HTTPS_PROXY']
+            else:
+                value = os.environ['RECODE_MCP_TEST_VALUE']
+            if mode in ('result_text', 'result_proxy', 'result_override'):
                 result = {'content': [{'type': 'text', 'text': 'before ' + value + ' after'}]}
             elif mode == 'result_structured':
                 result = {'content': [], 'structuredContent': {'nested': [{'value': value}]}}
@@ -453,6 +460,65 @@ fn ordinary_inherited_home_path_does_not_block_a_tool_catalog() {
     let log = fixture.log();
     assert!(log.contains("tools/call\n"), "{log}");
     assert!(log.ends_with("closed\n"), "{log}");
+}
+
+#[test]
+fn credentialed_inherited_proxy_is_protected_in_mcp_metadata_and_results() {
+    const PROXY: &str = "http://fixturecredentialonly@proxy.invalid:3128";
+    assert!(recode_tape::redact::scan(&json!(PROXY)).is_empty());
+    for mode in ["metadata_proxy", "result_proxy"] {
+        let fixture = Fixture::new(mode);
+        let output = fixture
+            .command()
+            .env("HTTPS_PROXY", PROXY)
+            .args(["--stream-json", "--mcp-server", "local", "-x", "Inspect"])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !stdout.contains(PROXY) && !stderr.contains(PROXY),
+            "{mode} exposed the proxy"
+        );
+        let log = fixture.log();
+        if mode == "metadata_proxy" {
+            assert!(!output.status.success());
+            assert!(stdout.is_empty(), "model session began: {stdout}");
+            assert!(stderr.contains("mcp_sensitive_metadata"), "{stderr}");
+            assert!(!log.contains("tools/call\n"), "{log}");
+        } else {
+            assert!(output.status.success(), "{stderr}");
+            assert!(stdout.contains("[redacted: HTTPS_PROXY]"), "{stdout}");
+            assert!(stdout.contains("finished"), "{stdout}");
+            assert_eq!(log.matches("tools/call\n").count(), 1, "{log}");
+        }
+        assert!(log.ends_with("closed\n"), "{log}");
+    }
+}
+
+#[test]
+fn overridden_proxy_does_not_protect_a_value_the_server_did_not_inherit() {
+    const ORIGINAL: &str = "http://fixturecredentialonly@proxy.invalid:3128";
+    let fixture = Fixture::new("result_override");
+    fixture.settings(&json!({"mcp":{"servers":{"local":{
+        "command":"python3", "args":[fixture.server,"result_override"],
+        "env":{"RECODE_MCP_TEST_LOG":fixture.log,"HTTPS_PROXY":"http://public.proxy.invalid:3128"}
+    }}}}));
+    let output = fixture
+        .command()
+        .env("HTTPS_PROXY", ORIGINAL)
+        .args(["--stream-json", "--mcp-server", "local", "-x", "Inspect"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains(ORIGINAL));
+    assert!(!stdout.contains("[redacted: HTTPS_PROXY]"));
+    assert!(fixture.log().ends_with("closed\n"));
 }
 
 #[test]

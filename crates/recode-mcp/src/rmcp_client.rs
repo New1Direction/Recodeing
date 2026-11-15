@@ -123,8 +123,8 @@ pub struct RmcpConnector {
     /// Where OAuth tokens are kept, one `0600` file per server. `None` turns stored logins off.
     pub tokens_dir: Option<PathBuf>,
     /// Names of environment variables a local server inherits from this process on top of the
-    /// built-in short list ([`crate::config::inherits`]). Exact names, no patterns. The product
-    /// puts `booth.env_allow` here, so one setting governs commands and local servers alike.
+    /// built-in short list ([`crate::config::inherits`]). Exact names, no patterns. An embedding
+    /// application chooses these separately from any command-booth configuration.
     pub env_allow: Vec<String>,
 }
 
@@ -194,11 +194,13 @@ impl RmcpConnector {
         // keys, cloud logins) that an MCP server was never meant to see.
         command.env_clear();
         let mut secrets = target.secrets.clone();
+        let mut protected_values = target.secrets.clone();
         for (name, value) in std::env::vars_os() {
-            let passed_on = name.to_str().is_some_and(|name| {
-                crate::config::inherits(name)
-                    || self.env_allow.iter().any(|allowed| allowed == name)
-            });
+            let explicitly_allowed = name
+                .to_str()
+                .is_some_and(|name| self.env_allow.iter().any(|allowed| allowed == name));
+            let passed_on =
+                name.to_str().is_some_and(crate::config::inherits) || explicitly_allowed;
             if passed_on {
                 // Inherited values can also contain credentials, notably proxy URLs. Record
                 // only values the server receives; configured env entries override these.
@@ -213,7 +215,11 @@ impl RmcpConnector {
                     } else {
                         "INHERITED_ENV"
                     };
-                    secrets.note(safe_name, &value.to_string_lossy());
+                    let value = value.to_string_lossy();
+                    secrets.note(safe_name, &value);
+                    if explicitly_allowed || credentialed_proxy(name, &value) {
+                        protected_values.note(safe_name, &value);
+                    }
                 }
                 command.env(name, value);
             }
@@ -277,7 +283,7 @@ impl RmcpConnector {
             askers,
             events,
             secrets,
-            target.secrets.clone(),
+            protected_values,
         ))
     }
 
@@ -358,6 +364,15 @@ impl RmcpConnector {
             target.secrets.clone(),
         ))
     }
+}
+
+/// Proxy URLs may contain credentials that the inherited environment passes to the server.
+fn credentialed_proxy(name: &str, value: &str) -> bool {
+    matches!(
+        name,
+        "HTTP_PROXY" | "HTTPS_PROXY" | "ALL_PROXY" | "http_proxy" | "https_proxy" | "all_proxy"
+    ) && url::Url::parse(value)
+        .is_ok_and(|url| !url.username().is_empty() || url.password().is_some())
 }
 
 /// The end of a local server's stderr on one line, with what the server was given from the
@@ -702,8 +717,8 @@ struct RmcpClient {
     /// What the server was given from the environment. Taken out of its stderr and of its error
     /// messages before they leave this file.
     secrets: Secrets,
-    /// Values explicitly expanded into settings; tool metadata containing one is not offered.
-    metadata_secrets: Secrets,
+    /// Protected configured or passed-through values; tool metadata containing one is not offered.
+    protected_values: Secrets,
 }
 
 impl RmcpClient {
@@ -714,7 +729,7 @@ impl RmcpClient {
         askers: Arc<AskerStack>,
         events: EventSink,
         secrets: Secrets,
-        metadata_secrets: Secrets,
+        protected_values: Secrets,
     ) -> Arc<dyn McpClient> {
         let peer = service.peer().clone();
         let info = peer.peer_info();
@@ -779,7 +794,7 @@ impl RmcpClient {
             listener: Mutex::new(listener),
             closed: Mutex::new(None),
             secrets,
-            metadata_secrets,
+            protected_values,
         });
         // Never serve an expired answer because a fresh request failed: a caller must see the
         // failure. Fresh answers within the server's own `ttlMs` are still reused.
@@ -801,19 +816,19 @@ impl RmcpClient {
     }
 
     fn checked_tool_metadata(&self, tool: ToolInfo) -> Result<ToolInfo, McpError> {
-        if self.metadata_secrets.is_empty() {
+        if self.protected_values.is_empty() {
             return Ok(tool);
         }
-        let sensitive = self.metadata_secrets.contains_in(&tool.name)
+        let sensitive = self.protected_values.contains_in(&tool.name)
             || tool
                 .title
                 .as_deref()
-                .is_some_and(|text| self.metadata_secrets.contains_in(text))
+                .is_some_and(|text| self.protected_values.contains_in(text))
             || tool
                 .description
                 .as_deref()
-                .is_some_and(|text| self.metadata_secrets.contains_in(text))
-            || self.metadata_secrets.contains_in_json(&tool.input_schema);
+                .is_some_and(|text| self.protected_values.contains_in(text))
+            || self.protected_values.contains_in_json(&tool.input_schema);
         if sensitive {
             return Err(McpError::SensitiveToolMetadata {
                 server: self.server.clone(),
@@ -1091,10 +1106,10 @@ impl McpClient for RmcpClient {
     }
 
     fn redact_tool_result_for_agent(&self, result: &mut CallResult) -> Result<bool, McpError> {
-        if self.metadata_secrets.is_empty() {
+        if self.protected_values.is_empty() {
             return Ok(false);
         }
-        let secrets = &self.metadata_secrets;
+        let secrets = &self.protected_values;
         let withheld = || McpError::SensitiveToolResult {
             server: self.server.clone(),
         };
@@ -1262,6 +1277,27 @@ impl McpClient for RmcpClient {
 #[cfg(test)]
 mod stderr_tests {
     use super::*;
+
+    #[test]
+    fn proxy_credentials_are_protected_without_classifying_plain_proxy_hosts() {
+        assert!(credentialed_proxy(
+            "HTTPS_PROXY",
+            "http://user@proxy.invalid:3128"
+        ));
+        assert!(credentialed_proxy(
+            "http_proxy",
+            "http://user:pass@proxy.invalid:3128"
+        ));
+        assert!(!credentialed_proxy(
+            "HTTP_PROXY",
+            "http://proxy.invalid:3128"
+        ));
+        assert!(!credentialed_proxy(
+            "NO_PROXY",
+            "http://user@proxy.invalid:3128"
+        ));
+        assert!(!credentialed_proxy("HTTP_PROXY", "not a URL"));
+    }
 
     #[tokio::test]
     async fn observed_exit_waits_for_the_stderr_reader_to_finish() {
