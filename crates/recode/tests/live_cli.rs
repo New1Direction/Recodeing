@@ -16,6 +16,15 @@ fn start_mode(
     script: &Path,
     saved: bool,
 ) -> (Child, Receiver<String>, JoinHandle<()>) {
+    start_extra(home, script, saved, &[])
+}
+
+fn start_extra(
+    home: &Path,
+    script: &Path,
+    saved: bool,
+    extra: &[&str],
+) -> (Child, Receiver<String>, JoinHandle<()>) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_recode"));
     command
         .current_dir(home)
@@ -25,6 +34,7 @@ fn start_mode(
         .env("PATH", "/usr/bin:/bin")
         .args(["--live-input", "--stream-json", "--mock"])
         .arg(script)
+        .args(extra)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -42,6 +52,366 @@ fn start_mode(
         }
     });
     (child, receiver, reader)
+}
+
+#[test]
+fn live_choice_rejects_wrong_answers_and_continues_after_a_valid_reply() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"tool_calls":[{"name":"ask_choice", "input":{
+                "question":"Which database?", "options":["SQLite", "Postgres"], "allow_other":false
+            }}]},
+            {"text":"Chosen."}, {"text":"Queued completed."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Choose\"}}\n",
+    );
+    first(&receiver);
+    let mut events = until(&mut child, &receiver, "ask");
+    let ask = events.last().unwrap();
+    assert_eq!(ask["question"]["kind"], "choice");
+    assert_eq!(ask["question"]["options"], json!(["SQLite", "Postgres"]));
+    let id = ask["id"].as_str().unwrap().to_string();
+    let invalid_secret = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456789");
+    send(
+        &mut child,
+        &format!(
+            "{}\n",
+            json!({"type":"answer", "id":"wrong", "value":"SQLite"})
+        ),
+    );
+    events.extend(until(&mut child, &receiver, "input_error"));
+    send(
+        &mut child,
+        &format!(
+            "{}\n",
+            json!({"type":"answer", "id":id, "value":invalid_secret})
+        ),
+    );
+    events.extend(until(&mut child, &receiver, "input_error"));
+    send(
+        &mut child,
+        &format!(
+            "{}\n",
+            json!({"type":"answer", "id":id, "value":"x".repeat(2049)})
+        ),
+    );
+    events.extend(until(&mut child, &receiver, "input_error"));
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Queued\"}}\n",
+    );
+    events.extend(until_pending(&mut child, &receiver, 1));
+    send(
+        &mut child,
+        &format!("{}\n", json!({"type":"answer", "id":id, "value":"SQLite"})),
+    );
+    events.extend(until(&mut child, &receiver, "ask_closed"));
+    events.extend(until(&mut child, &receiver, "idle"));
+    send(&mut child, "{\"type\":\"shutdown\"}\n");
+    let (status, rest) = finish(child, receiver, reader);
+    events.extend(rest);
+    assert!(status.success());
+    assert!(
+        events
+            .iter()
+            .any(|event| event["tool"]["name"] == "ask_choice"
+                && event.to_string().contains("SQLite"))
+    );
+    assert_eq!(events.last().unwrap()["result"], "Queued completed.");
+    assert_eq!(events.last().unwrap()["num_turns"], 3);
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains(&invalid_secret)
+    );
+}
+
+#[test]
+fn live_choice_eof_closes_the_question_and_stops_without_guessing() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(&script, json!({"format":"recode-mock@v1", "steps":[
+        {"tool_calls":[{"name":"ask_choice", "input":{"question":"Choose", "options":["A", "B"]}}]},
+        {"text":"Must not run."}
+    ]}).to_string()).unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Choose\"}}\n",
+    );
+    first(&receiver);
+    let ask = until(&mut child, &receiver, "ask").pop().unwrap();
+    drop(child.stdin.take());
+    let mut events = until(&mut child, &receiver, "ask_closed");
+    let (status, rest) = finish(child, receiver, reader);
+    events.extend(rest);
+    assert!(!status.success());
+    assert!(
+        events
+            .iter()
+            .any(|event| event["subtype"] == "ask_closed" && event["id"] == ask["id"])
+    );
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains("Must not run.")
+    );
+}
+
+#[test]
+fn live_cut_closes_a_waiting_choice() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(&script, json!({"format":"recode-mock@v1", "steps":[
+        {"tool_calls":[{"name":"ask_choice", "input":{"question":"Choose", "options":["A", "B"]}}]},
+        {"text":"Must not run."}
+    ]}).to_string()).unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Choose\"}}\n",
+    );
+    first(&receiver);
+    let ask = until(&mut child, &receiver, "ask").pop().unwrap();
+    send(&mut child, "{\"type\":\"cut\"}\n");
+    let (status, events) = finish(child, receiver, reader);
+    assert!(!status.success());
+    assert!(
+        events
+            .iter()
+            .any(|event| event["subtype"] == "ask_closed" && event["id"] == ask["id"])
+    );
+    assert_eq!(events.last().unwrap()["subtype"], "error_cancelled");
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains("Must not run.")
+    );
+}
+
+#[test]
+fn live_choice_does_not_enable_permission_approval() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"tool_calls":[{"name":"write_file", "input":{"path":"blocked.txt", "content":"no"}}]},
+            {"text":"Done."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) =
+        start_extra(temp.path(), &script, false, &["--gate", "ask"]);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Write\"}}\n",
+    );
+    first(&receiver);
+    let mut events = until(&mut child, &receiver, "idle");
+    send(&mut child, "{\"type\":\"shutdown\"}\n");
+    let (status, rest) = finish(child, receiver, reader);
+    events.extend(rest);
+    assert!(status.success());
+    assert!(!temp.path().join("blocked.txt").exists());
+    assert!(
+        events
+            .iter()
+            .any(|event| event["subtype"] == "gate" && event["verdict"] == "blocked")
+    );
+    assert!(!events.iter().any(|event| event["subtype"] == "ask"));
+}
+
+#[test]
+fn stale_choice_ids_cannot_answer_a_later_question() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(&script, json!({"format":"recode-mock@v1", "steps":[
+        {"tool_calls":[{"name":"ask_choice", "input":{"question":"First?", "options":["A", "B"], "allow_other":false}}]},
+        {"tool_calls":[{"name":"ask_choice", "input":{"question":"Second?", "options":["C", "D"], "allow_other":false}}]},
+        {"text":"Done."}
+    ]}).to_string()).unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Choose\"}}\n",
+    );
+    first(&receiver);
+    let first_ask = until(&mut child, &receiver, "ask").pop().unwrap();
+    let first_id = first_ask["id"].as_str().unwrap();
+    send(
+        &mut child,
+        &format!("{}\n", json!({"type":"answer", "id":first_id, "value":"A"})),
+    );
+    until(&mut child, &receiver, "ask_closed");
+    let second_ask = until(&mut child, &receiver, "ask").pop().unwrap();
+    let second_id = second_ask["id"].as_str().unwrap();
+    assert_ne!(first_id, second_id);
+    send(
+        &mut child,
+        &format!("{}\n", json!({"type":"answer", "id":first_id, "value":"C"})),
+    );
+    until(&mut child, &receiver, "input_error");
+    send(
+        &mut child,
+        &format!(
+            "{}\n",
+            json!({"type":"answer", "id":second_id, "value":"C"})
+        ),
+    );
+    until(&mut child, &receiver, "ask_closed");
+    until(&mut child, &receiver, "idle");
+    send(&mut child, "{\"type\":\"shutdown\"}\n");
+    let (status, events) = finish(child, receiver, reader);
+    assert!(status.success());
+    assert_eq!(events.last().unwrap()["result"], "Done.");
+}
+
+#[test]
+fn live_choice_answers_redact_recognized_credentials() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(&script, json!({"format":"recode-mock@v1", "steps":[
+        {"tool_calls":[{"name":"ask_choice", "input":{"question":"Choose", "options":["A", "B"]}}]},
+        {"text":"Done."}
+    ]}).to_string()).unwrap();
+    let secret = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456789");
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Choose\"}}\n",
+    );
+    first(&receiver);
+    let mut events = until(&mut child, &receiver, "ask");
+    let id = events.last().unwrap()["id"].as_str().unwrap().to_string();
+    send(
+        &mut child,
+        &format!("{}\n", json!({"type":"answer", "id":id, "value":secret})),
+    );
+    events.extend(until(&mut child, &receiver, "ask_closed"));
+    events.extend(until(&mut child, &receiver, "idle"));
+    send(&mut child, "{\"type\":\"shutdown\"}\n");
+    let (status, rest) = finish(child, receiver, reader);
+    events.extend(rest);
+    assert!(status.success());
+    let output = serde_json::to_string(&events).unwrap();
+    assert!(!output.contains(&secret));
+    assert!(output.contains("[REDACTED:"));
+}
+
+#[test]
+fn live_eof_before_a_choice_does_not_hang_or_guess() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(&script, json!({"format":"recode-mock@v1", "steps":[
+        {"delay_ms":100, "tool_calls":[{"name":"ask_choice", "input":{"question":"Choose", "options":["A", "B"]}}]},
+        {"text":"Must not run."}
+    ]}).to_string()).unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Choose\"}}\n",
+    );
+    drop(child.stdin.take());
+    first(&receiver);
+    let (status, events) = finish(child, receiver, reader);
+    assert!(!status.success());
+    assert!(!events.iter().any(|event| event["subtype"] == "ask"));
+    assert!(
+        events
+            .iter()
+            .any(|event| event["tool"]["data"]["answer_required"] == true)
+    );
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains("Must not run.")
+    );
+}
+
+#[test]
+fn dismissing_a_live_choice_closes_it_and_stops_the_turn() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(&script, json!({"format":"recode-mock@v1", "steps":[
+        {"tool_calls":[{"name":"ask_choice", "input":{"question":"Choose", "options":["A", "B"]}}]},
+        {"text":"Must not run."}
+    ]}).to_string()).unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Choose\"}}\n",
+    );
+    first(&receiver);
+    let ask = until(&mut child, &receiver, "ask").pop().unwrap();
+    let id = ask["id"].as_str().unwrap();
+    send(
+        &mut child,
+        &format!("{}\n", json!({"type":"answer", "id":id, "dismissed":true})),
+    );
+    let mut events = until(&mut child, &receiver, "ask_closed");
+    let (status, rest) = finish(child, receiver, reader);
+    events.extend(rest);
+    assert!(!status.success());
+    assert!(
+        events
+            .iter()
+            .any(|event| event["subtype"] == "ask_closed" && event["id"] == ask["id"])
+    );
+    assert_eq!(events.last().unwrap()["subtype"], "error_during_execution");
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains("Must not run.")
+    );
+}
+
+#[test]
+fn exceeding_the_live_input_limit_closes_a_waiting_choice() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(&script, json!({"format":"recode-mock@v1", "steps":[
+        {"tool_calls":[{"name":"ask_choice", "input":{"question":"Choose", "options":["A", "B"]}}]},
+        {"text":"Must not run."}
+    ]}).to_string()).unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Choose\"}}\n",
+    );
+    first(&receiver);
+    let ask = until(&mut child, &receiver, "ask").pop().unwrap();
+    if let Err(error) = child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(&vec![b'x'; 256 * 1024])
+    {
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+    }
+    let (status, events) = finish(child, receiver, reader);
+    assert!(!status.success());
+    assert!(events.iter().any(|event| event["subtype"] == "input_error"));
+    assert!(
+        events
+            .iter()
+            .any(|event| event["subtype"] == "ask_closed" && event["id"] == ask["id"])
+    );
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains("Must not run.")
+    );
 }
 
 fn send(child: &mut Child, text: &str) {

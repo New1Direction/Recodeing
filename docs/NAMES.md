@@ -65,7 +65,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Saved prompts, custom commands | **Presets** | Reusable prompts stored as Markdown files. | planned |
 | Execute mode (`-x`) | **One-shot** (`recode -x`) | Run one prompt with no UI and print the answer; approval questions are unavailable. | partial |
 | Stream JSON | **Line out** (`recode-line@v1`) | One JSON object per line for scripts. | Partial: queued and live text input with cut and unsend, and JSON output; live deltas planned |
-| Capability discovery | **Capabilities** (`recode-cli-capabilities@v9`) | Describe built-in integration modes without a model call. | available |
+| Capability discovery | **Capabilities** (`recode-cli-capabilities@v10`) | Describe built-in integration modes without a model call. | available |
 | SDK (TypeScript, Python) | **librecode** | A C header and a Rust crate that drive `recode` over line out. | planned |
 | IDE connect | **Tether** | The editor tells the agent which file and selection you are on. | not planned |
 
@@ -120,7 +120,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | `get_thread_status` | `take_status` | Crosstalk. | planned |
 | `wait_for_threads` | `wait_for_takes` | Crosstalk. | planned |
 | `list_agent_modes` | `list_players` | List gain settings and players. | planned |
-| `ask_user_choice` | `ask_choice` | Ask the person to choose or provide another answer; unanswered turns stop. Terminal sessions only. | partial |
+| `ask_user_choice` | `ask_choice` | Ask for a choice in a terminal or live JSON; unavailable answers stop the turn. | partial |
 | `artifact` | `pressing` | Read, write and publish a pressing. | planned |
 | `tool_search` | `find_tools` | Look up tools that are not loaded yet (large MCP catalogs). | planned |
 | `code_exec` (code mode) | none | Runs model-written JavaScript against MCP tools. Needs a JavaScript runtime. | not planned |

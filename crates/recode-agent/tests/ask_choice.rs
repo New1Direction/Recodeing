@@ -4,6 +4,7 @@ use recode_llm::{MockProvider, MockStep};
 use recode_store::{RunState, Store, ToolOutcome};
 use serde_json::json;
 use std::sync::Arc;
+use tokio::sync::mpsc;
 
 fn provider() -> Arc<MockProvider> {
     Arc::new(MockProvider::with_steps(
@@ -64,6 +65,108 @@ async fn unattended_question_stops_before_another_model_request() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("answer"));
+    assert_eq!(provider.request_count(), 1);
+}
+
+#[tokio::test]
+async fn asynchronous_choice_channel_allows_a_reply_without_blocking_the_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = provider();
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    let (sender, mut receiver) = mpsc::channel(1);
+    let cancel = recode_core::CancellationToken::new();
+    let turn = agent.turn_observed_with_choices("Help choose", |_| {}, |_| {}, sender, cancel);
+    let answer = async {
+        let request = receiver.recv().await.unwrap();
+        assert_eq!(request.question.kind, QuestionKind::Choice);
+        assert_eq!(request.question.options, ["SQLite", "Postgres"]);
+        request
+            .answer(Answer::Chose {
+                value: "Postgres".into(),
+            })
+            .unwrap();
+    };
+    let (result, ()) = tokio::join!(turn, answer);
+    result.unwrap();
+    assert_eq!(provider.request_count(), 2);
+    assert!(format!("{:?}", provider.requests()[1].messages).contains("Postgres"));
+}
+
+#[tokio::test]
+async fn asynchronous_choice_redacts_credentials_before_model_use_and_storage() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = provider();
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+    let secret = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456789");
+    let (sender, mut receiver) = mpsc::channel(1);
+    let turn = agent.turn_observed_with_choices(
+        "Help choose",
+        |_| {},
+        |_| {},
+        sender,
+        recode_core::CancellationToken::new(),
+    );
+    let answer = async {
+        receiver
+            .recv()
+            .await
+            .unwrap()
+            .answer(Answer::Chose {
+                value: secret.clone(),
+            })
+            .unwrap();
+    };
+    let (result, ()) = tokio::join!(turn, answer);
+    result.unwrap();
+    let requests = format!("{:?}", provider.requests());
+    let stored = format!("{:?}", store.messages(&take).unwrap());
+    assert!(!requests.contains(&secret));
+    assert!(!stored.contains(&secret));
+    assert!(requests.contains("[REDACTED:"));
+    assert!(stored.contains("[REDACTED:"));
+}
+
+#[tokio::test]
+async fn a_closed_choice_channel_stops_without_guessing() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = provider();
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    let (sender, receiver) = mpsc::channel(1);
+    drop(receiver);
+    let result = agent
+        .turn_observed_with_choices(
+            "Help choose",
+            |_| {},
+            |_| {},
+            sender,
+            recode_core::CancellationToken::new(),
+        )
+        .await;
+    assert!(result.is_err());
+    assert_eq!(provider.request_count(), 1);
+}
+
+#[tokio::test]
+async fn cancellation_unblocks_a_waiting_choice() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = provider();
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    let (sender, mut receiver) = mpsc::channel(1);
+    let cancel = recode_core::CancellationToken::new();
+    let trigger = cancel.clone();
+    let turn = agent.turn_observed_with_choices("Help choose", |_| {}, |_| {}, sender, cancel);
+    let interrupt = async {
+        let _request = receiver.recv().await.unwrap();
+        trigger.cancel();
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        tokio::join!(turn, interrupt)
+    })
+    .await
+    .expect("waiting for a choice must be cancellable");
+    assert!(result.is_err());
     assert_eq!(provider.request_count(), 1);
 }
 

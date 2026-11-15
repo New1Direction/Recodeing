@@ -44,11 +44,12 @@ cargo run -p recode -- --no-save --mock examples/mock-ask-choice.json
 # At the recode prompt, type any request; then choose a database.
 ```
 
-**Question limits:** Only the normal agent in an interactive terminal can receive an answer;
-one-shot, piped input, swarm roles and JSON input cannot answer these questions. If there is no
-answer, the turn stops and a failed saved turn cannot be resumed automatically. The selected text
-is returned to the model and may be kept in the conversation. Recognized credential patterns are
-redacted before the answer is sent or stored, but redaction does not catch every secret; terminal
+**Question limits:** The normal agent accepts answers in an interactive terminal or a live JSON
+session. One-shot, non-interactive terminal input, queued JSON input and swarm roles cannot answer
+these questions. If an answer is unavailable, the turn stops and a failed saved turn cannot be
+resumed automatically. The selected text is returned to the model and may be kept in the
+conversation. Recognized credential patterns are redacted before the answer is sent or stored,
+but redaction does not catch every secret; terminal
 input may also be echoed. The mock script demonstrates the interface, not model judgment.
 
 Run `recode --doctor` before starting to check whether the selected provider's key is present, the
@@ -118,7 +119,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v9` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v10` JSON object describing the built-in
 JSON input and output limits, questions, skills, and read-only delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -136,7 +137,7 @@ The discovery object's fields are:
 | `json_output` | The flag, line and queue limits, saved-take support, live-delta support, and whether a result may be missing after an output failure. Lifetime usage on resume and actual cost are unknown. |
 | `live_json_input` | The live-input flag, byte and queue limits, EOF behavior and supported controls. |
 | `delegation` | The opt-in flag, project access, whether batches run in parallel on the same machine, and whether OS sandboxing, editable helpers or background helpers are implemented. |
-| `questions` | The choice tool, option limits, terminal availability, and whether unattended and live JSON input can answer. |
+| `questions` | The choice tool, option limits, terminal availability, and what happens when an answer is unavailable. |
 | `skills` | The explicit selection flag, file and total size limits, and discovery, resume and program-start behavior. |
 | `mcp` | Offline inventory and inspection, local approval and revocation, their limits, and whether they start servers or integrate tools into the agent. |
 
@@ -204,12 +205,21 @@ remove the first queued message; the index is zero-based when the command is pro
 
 When a turn finishes, the next queued message runs. A `system`/`idle` line means the queue is
 empty and the session is waiting for more input. Send `{"type":"shutdown"}` while idle to finish;
-closing stdin instead lets the active turn and queued messages finish before the final `result`.
+closing stdin lets the active turn and queued messages finish if no later choice needs an answer.
 While a turn is active, `{"type":"cut"}` requests cancellation and discards queued messages.
+
+When the agent needs a choice, it emits a `system`/`ask` line with `question.kind` set to
+`choice` and an opaque `id`. Reply with `{"type":"answer","id":"<id from ask>","value":"SQLite"}`,
+using an offered option exactly (after trimming whitespace) or another single-line answer when
+`allow_other` is true. To
+dismiss it, send `dismissed: true` instead of `value`. An invalid value or stale ID produces an
+`input_error` and leaves the question open. A matching answer, cut or input EOF closes it with
+`system`/`ask_closed`; dismissal or EOF stops the turn without guessing. Question IDs match
+replies but are not authentication tokens.
 
 **Live-input limits:** The entire session accepts at most 256 KiB of input, including controls
 and line endings. `punch_in` during an active turn, `shutdown` during an active turn, `bounce`,
-`answer`, images and multiple text blocks are rejected with `input_error`; commands are evaluated
+images and multiple text blocks are rejected with `input_error`; commands are evaluated
 when processed. A turn can still succeed after a rejected line, so clients must inspect those
 errors. Unlike the batch mode, live input is validated as it arrives; earlier turns may already
 have changed files when a later line is rejected. Exceeding the byte limit or an input read error
@@ -217,7 +227,9 @@ reports an error and cancels the session. A cut can race with completion and doe
 file changes or prove that a provider did no work. A started saved turn that was cut cannot be
 resumed automatically. With `--gate ask`, actions requiring approval are refused because live input
 cannot answer permission questions. There are no live token deltas. The stdin reader may remain
-blocked in a detached thread until the process exits.
+blocked in a detached thread until the process exits. An open choice has no timeout and can wait
+until an answer, cut, input EOF or interruption. Common credential patterns in answers are
+redacted before model use or storage; other private information may remain.
 
 For a small independent consumer, pipe the stream to the included Python 3 example. In Bash,
 enable `pipefail` so the pipeline also reports a producer failure:

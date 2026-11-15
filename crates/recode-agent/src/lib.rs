@@ -10,6 +10,7 @@
 //! cannot detect every secret. File tools and the gate are not a substitute for an OS sandbox.
 
 mod ask_choice;
+pub use ask_choice::valid_choice_answer;
 mod batch_read;
 pub mod budget;
 mod delegate;
@@ -41,6 +42,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
+use tokio::sync::{mpsc, oneshot};
 
 const MAX_REQUESTS_PER_TURN: usize = 20;
 const MAX_SWARM_REQUESTS_PER_ROLE: usize = 8;
@@ -133,6 +135,19 @@ pub enum TurnObservation<'a> {
     },
 }
 
+/// A model choice awaiting a front-end reply. This channel never asks for permission decisions.
+pub struct ChoiceRequest {
+    pub question: Question,
+    reply: oneshot::Sender<Answer>,
+}
+
+impl ChoiceRequest {
+    /// Answer once. An error means the turn no longer accepts the answer.
+    pub fn answer(self, answer: Answer) -> Result<(), Answer> {
+        self.reply.send(answer)
+    }
+}
+
 /// A conversation with one provider and a fixed project root.
 pub struct Agent {
     provider: Arc<dyn Provider>,
@@ -165,6 +180,7 @@ struct ToolAccess<'a> {
     run: Option<&'a RunId>,
     can_ask: bool,
     cancel: Option<&'a CancellationToken>,
+    choices: Option<&'a mpsc::Sender<ChoiceRequest>>,
 }
 
 #[derive(Clone)]
@@ -503,11 +519,52 @@ impl Agent {
         &mut self,
         prompt: &str,
         on_update: impl FnMut(Update<'_>),
-        mut on_observation: impl FnMut(TurnObservation<'_>),
+        on_observation: impl FnMut(TurnObservation<'_>),
         can_ask: bool,
-        mut ask: impl FnMut(&Question) -> Answer,
+        ask: impl FnMut(&Question) -> Answer,
         cancel: CancellationToken,
     ) -> Result<(), AgentError> {
+        self.turn_observed_inner(
+            prompt,
+            (on_update, on_observation),
+            (can_ask, ask, None),
+            cancel,
+        )
+        .await
+    }
+
+    /// Run an interruptible turn with an asynchronous channel for model choices. Permission
+    /// decisions remain unavailable; closing the channel or cancelling never supplies a guess.
+    pub async fn turn_observed_with_choices(
+        &mut self,
+        prompt: &str,
+        on_update: impl FnMut(Update<'_>),
+        on_observation: impl FnMut(TurnObservation<'_>),
+        choices: mpsc::Sender<ChoiceRequest>,
+        cancel: CancellationToken,
+    ) -> Result<(), AgentError> {
+        self.turn_observed_inner(
+            prompt,
+            (on_update, on_observation),
+            (false, |_: &Question| Answer::Unavailable, Some(choices)),
+            cancel,
+        )
+        .await
+    }
+
+    async fn turn_observed_inner(
+        &mut self,
+        prompt: &str,
+        callbacks: (impl FnMut(Update<'_>), impl FnMut(TurnObservation<'_>)),
+        interaction: (
+            bool,
+            impl FnMut(&Question) -> Answer,
+            Option<mpsc::Sender<ChoiceRequest>>,
+        ),
+        cancel: CancellationToken,
+    ) -> Result<(), AgentError> {
+        let (on_update, mut on_observation) = callbacks;
+        let (can_ask, mut ask, choices) = interaction;
         if cancel.is_cancelled() {
             return Err(AgentError::Stop(
                 "the turn was cancelled before it started".into(),
@@ -546,7 +603,7 @@ impl Agent {
             .run_turn(
                 prompt,
                 run.as_ref(),
-                (on_update, &mut on_observation),
+                (on_update, &mut on_observation, choices.as_ref()),
                 can_ask,
                 &mut ask,
                 &cancel,
@@ -658,12 +715,16 @@ impl Agent {
         &mut self,
         prompt: &str,
         run: Option<&RunId>,
-        callbacks: (impl FnMut(Update<'_>), &mut impl FnMut(TurnObservation<'_>)),
+        callbacks: (
+            impl FnMut(Update<'_>),
+            &mut impl FnMut(TurnObservation<'_>),
+            Option<&mpsc::Sender<ChoiceRequest>>,
+        ),
         can_ask: bool,
         ask: &mut impl FnMut(&Question) -> Answer,
         cancel: &CancellationToken,
     ) -> Result<(), AgentError> {
-        let (mut on_update, on_observation) = callbacks;
+        let (mut on_update, on_observation, choices) = callbacks;
         let cleaned = clean_text(prompt)?;
         if cleaned != prompt {
             on_update(Update::Notice(
@@ -835,6 +896,7 @@ impl Agent {
                                     run: Some(&runtime_run),
                                     can_ask,
                                     cancel: Some(cancel),
+                                    choices,
                                 },
                                 ask,
                             )
@@ -963,6 +1025,7 @@ impl Agent {
                         run: None,
                         can_ask: false,
                         cancel: None,
+                        choices: None,
                     },
                     &mut |_| Answer::Unavailable,
                 )
@@ -1027,6 +1090,7 @@ impl Agent {
             run,
             can_ask,
             cancel,
+            choices,
         } = access;
         if !self.profile.allows(&call.name) {
             return Ok(ToolOutput::error(
@@ -1109,7 +1173,7 @@ impl Agent {
             return self.call_batch_read(call, spec, can_ask, ask, cancel).await;
         }
         if call.name == "ask_choice" {
-            return ask_choice::call(call, can_ask, ask);
+            return ask_choice::call(call, can_ask, ask, choices, cancel).await;
         }
         if call.name == "list_riffs" {
             return Ok(

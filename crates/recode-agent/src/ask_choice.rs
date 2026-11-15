@@ -1,10 +1,13 @@
 //! A bounded interactive question from the agent to the person running it.
 
-use crate::{AgentError, clean_text};
-use recode_core::{Answer, Effect, Question, QuestionKind, ToolCall, ToolOutput, ToolSpec};
+use crate::{AgentError, ChoiceRequest, clean_text};
+use recode_core::{
+    Answer, CancellationToken, Effect, Question, QuestionKind, ToolCall, ToolOutput, ToolSpec,
+};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashSet;
+use tokio::sync::{mpsc, oneshot};
 
 const MAX_QUESTION_BYTES: usize = 400;
 const MAX_OPTION_BYTES: usize = 80;
@@ -46,6 +49,40 @@ fn safe_single_line(text: &str, limit: usize) -> bool {
         })
 }
 
+/// Whether a choice reply is valid after trimming. This does not redact the value.
+pub fn valid_choice_answer(question: &Question, value: &str) -> bool {
+    let answer = value.trim();
+    question.kind == QuestionKind::Choice
+        && safe_single_line(answer, MAX_ANSWER_BYTES)
+        && (question.allow_other || question.options.iter().any(|option| option == answer))
+}
+
+async fn ask_channel(
+    sender: &mpsc::Sender<ChoiceRequest>,
+    question: &Question,
+    cancel: Option<&CancellationToken>,
+) -> Answer {
+    let cancel = cancel.cloned().unwrap_or_default();
+    let (reply, response) = oneshot::channel();
+    let request = ChoiceRequest {
+        question: question.clone(),
+        reply,
+    };
+    let sent = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Answer::Unavailable,
+        result = sender.send(request) => result.is_ok(),
+    };
+    if !sent {
+        return Answer::Unavailable;
+    }
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Answer::Unavailable,
+        answer = response => answer.unwrap_or(Answer::Unavailable),
+    }
+}
+
 fn needs_answer(question: &Question) -> ToolOutput {
     let mut text = format!("An answer is needed before continuing: {}", question.title);
     for (index, option) in question.options.iter().enumerate() {
@@ -54,10 +91,12 @@ fn needs_answer(question: &Question) -> ToolOutput {
     ToolOutput::error(text).with_data(json!({"answer_required":true}))
 }
 
-pub(crate) fn call(
+pub(crate) async fn call(
     call: &ToolCall,
     can_ask: bool,
     ask: &mut impl FnMut(&Question) -> Answer,
+    choices: Option<&mpsc::Sender<ChoiceRequest>>,
+    cancel: Option<&CancellationToken>,
 ) -> Result<ToolOutput, AgentError> {
     let Ok(mut input) = serde_json::from_value::<Input>(call.input.clone()) else {
         return Ok(ToolOutput::error(
@@ -88,16 +127,17 @@ pub(crate) fn call(
         options: input.options,
         allow_other: input.allow_other,
     };
-    if !can_ask {
-        return Ok(needs_answer(&question));
-    }
-    match ask(&question) {
+    let answer = if let Some(choices) = choices {
+        ask_channel(choices, &question, cancel).await
+    } else if can_ask {
+        ask(&question)
+    } else {
+        Answer::Unavailable
+    };
+    match answer {
         Answer::Chose { value } => {
             let answer = value.trim();
-            if !safe_single_line(answer, MAX_ANSWER_BYTES)
-                || (!question.allow_other
-                    && !question.options.iter().any(|option| option == answer))
-            {
+            if !valid_choice_answer(&question, answer) {
                 return Ok(needs_answer(&question));
             }
             let clean = clean_text(answer)?;

@@ -370,8 +370,13 @@ A helper agent began or ended. Both lines belong to the agent that started the o
 ### `ask` and `ask_closed`
 
 `ask`: the agent is waiting for an answer. Reply with an [`answer`](#answer) input line that
-carries the same `id`. `ask_closed`: the question no longer needs an answer, because it was
-answered or the turn was cut.
+carries the same `id`. `ask_closed`: the question no longer needs an answer because it was
+answered, became unavailable, or the turn was cut.
+
+The current CLI emits at most one open `choice` in `--live-input` mode. It rejects a stale ID or
+invalid value with `input_error` while keeping the question open. Input EOF, cut or interruption
+closes the question; EOF and dismissal stop the turn rather than inventing an answer. The CLI does
+not offer permission questions over live input. IDs are correlation values, not authentication.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
