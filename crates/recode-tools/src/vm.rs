@@ -73,6 +73,8 @@ pub enum VmError {
     Digest,
     #[error("the VM project copy contains unsupported paths, files, or exceeds its limits")]
     Project,
+    #[error("the VM input contains credential-like text; the check was not started")]
+    SensitiveInput,
     #[error("secure randomness is unavailable for the VM result protocol")]
     Random,
     #[error("the VM result was not received; the command outcome is unknown")]
@@ -87,6 +89,7 @@ impl Coded for VmError {
             Self::Config => "vm_config",
             Self::Digest => "vm_digest",
             Self::Project => "vm_project",
+            Self::SensitiveInput => "vm_sensitive_input",
             Self::Random => "vm_random",
             Self::OutcomeUnknown => "outcome_unknown",
         }
@@ -471,6 +474,11 @@ fn open_project_directory(root: &File, relative: &Path) -> Result<File, VmError>
     Ok(current)
 }
 
+fn credential_like(bytes: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(bytes);
+    !recode_tape::redact::scan(&serde_json::Value::String(text.into_owned())).is_empty()
+}
+
 fn build_archive(
     root: &Path,
     busybox: &[u8],
@@ -491,6 +499,9 @@ fn build_archive_with_hooks(
     mut after_metadata: impl FnMut(&Path),
 ) -> Result<Vec<u8>, VmError> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    if credential_like(command.as_bytes()) {
+        return Err(VmError::SensitiveInput);
+    }
     let root_directory = recode_ffi::open_directory(root).map_err(|_| VmError::Project)?;
     let root_metadata = root_directory.metadata().map_err(|_| VmError::Project)?;
     if !same_project_directory(root, &root_metadata) {
@@ -572,6 +583,9 @@ fn build_archive_with_hooks(
         if name.chars().any(char::is_control) || name.len() > 1024 {
             return Err(VmError::Project);
         }
+        if credential_like(name.as_bytes()) {
+            return Err(VmError::SensitiveInput);
+        }
         let guest = format!("work/{name}");
         let ty = entry.file_type().ok_or(VmError::Project)?;
         if ty.is_dir() {
@@ -605,6 +619,9 @@ fn build_archive_with_hooks(
                 || !same_project_file(&metadata, &current)
             {
                 return Err(VmError::Project);
+            }
+            if credential_like(&bytes) {
+                return Err(VmError::SensitiveInput);
             }
             total = total
                 .checked_add(bytes.len() as u64)
@@ -838,6 +855,82 @@ mod tests {
         .unwrap();
         assert_eq!(mode, 0o100755);
         assert!(archive.windows(bytes.len()).any(|window| window == bytes));
+    }
+
+    #[test]
+    fn archive_refuses_credential_like_project_text_and_binary() {
+        let fake_secret = format!("ghp_{}", "a".repeat(36));
+        for binary in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let mut bytes = if binary { vec![0, 255] } else { Vec::new() };
+            bytes.extend_from_slice(fake_secret.as_bytes());
+            fs::write(temp.path().join("file"), bytes).unwrap();
+            assert!(matches!(
+                build_archive(temp.path(), b"busybox", "true", "MARK", &[]),
+                Err(VmError::SensitiveInput)
+            ));
+        }
+    }
+
+    #[test]
+    fn archive_refuses_credential_like_path_and_command() {
+        let fake_secret = format!("ghp_{}", "a".repeat(36));
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join(format!("file-{fake_secret}")), "safe").unwrap();
+        assert!(matches!(
+            build_archive(temp.path(), b"busybox", "true", "MARK", &[]),
+            Err(VmError::SensitiveInput)
+        ));
+        fs::remove_file(temp.path().join(format!("file-{fake_secret}"))).unwrap();
+        assert!(matches!(
+            build_archive(
+                temp.path(),
+                b"busybox",
+                &format!("echo {fake_secret}"),
+                "MARK",
+                &[]
+            ),
+            Err(VmError::SensitiveInput)
+        ));
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn credential_like_project_content_stops_before_qemu_starts() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        fs::create_dir(&project).unwrap();
+        let fake_secret = format!("ghp_{}", "a".repeat(36));
+        fs::write(project.join("file"), &fake_secret).unwrap();
+        let sentinel = temp.path().join("qemu-started");
+        let quoted = format!("'{}'", sentinel.to_string_lossy().replace('\'', "'\\''"));
+        let qemu = temp.path().join("fake-qemu");
+        fs::write(
+            &qemu,
+            format!("#!/bin/sh\nprintf invoked > {quoted}\nexit 0\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&qemu, fs::Permissions::from_mode(0o755)).unwrap();
+        let dummy = temp.path().join("asset");
+        fs::write(&dummy, "test-only asset").unwrap();
+        let asset = |path: &Path| {
+            json!({"path":path,
+            "sha256":hex::encode(recode_ffi::sha256(&fs::read(path).unwrap()))})
+        };
+        let config = json!({"format":"recode-vm@v1", "qemu":asset(&qemu),
+            "kernel":asset(&dummy), "busybox":asset(&dummy), "bios":asset(&dummy),
+            "linuxboot_dma":asset(&dummy), "kvmvapic":asset(&dummy)});
+        let config_path = temp.path().join("vm.json");
+        fs::write(&config_path, config.to_string()).unwrap();
+        let config = VmConfig::from_file(&config_path).unwrap();
+        let result = run_vm_check(&config, &project, "true", 1000);
+        assert!(result.is_error);
+        assert_eq!(result.data["outcome_unknown"], false);
+        assert!(result.text().contains("credential-like"));
+        assert!(!result.text().contains(&fake_secret));
+        assert!(!sentinel.exists());
     }
 
     #[test]

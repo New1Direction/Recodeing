@@ -976,6 +976,10 @@ fn copy_work(snapshot: &Snapshot, name: &str) -> Result<PathBuf, String> {
         if total > MAX_TOTAL_BYTES {
             return Err("the check copy exceeds its 64 MiB limit".into());
         }
+        let text = String::from_utf8_lossy(&bytes);
+        if crate::require_clean(&Value::String(text.into_owned())).is_err() {
+            return Err("the retained copy contains credential-like text".into());
+        }
         let target = destination.join(name);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)
@@ -1002,6 +1006,21 @@ mod tests {
         let file = open_file_beneath(&root, Path::new("file")).unwrap();
         fs::hard_link(&path, temp.path().join("alias")).unwrap();
         assert!(read_open_with_metadata(file, 100).is_err());
+    }
+
+    #[test]
+    fn check_copy_refuses_credentials_assembled_in_the_work_copy() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        fs::create_dir(&project).unwrap();
+        fs::write(project.join("file"), "safe").unwrap();
+        let snapshot = create(&project, temp.path(), temp.path(), None).unwrap();
+        let fake_secret = format!("ghp_{}", "a".repeat(36));
+        fs::write(snapshot.work.join("file"), &fake_secret).unwrap();
+        let error = check_copy(&snapshot).unwrap_err();
+        assert!(error.contains("credential-like"));
+        assert!(!error.contains(&fake_secret));
+        assert!(!snapshot.root.join("check/file").exists());
     }
 
     #[cfg(unix)]

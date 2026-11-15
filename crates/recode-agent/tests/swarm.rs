@@ -234,6 +234,62 @@ async fn cancellation_at_the_check_boundary_does_not_start_the_check_or_reviewer
 }
 
 #[tokio::test]
+async fn assembled_credentials_stop_before_a_requested_check() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("file"), "safe").unwrap();
+    let role = || mock(vec![MockStep::text("Done.")]);
+    let builder = mock(vec![
+        MockStep::tool(
+            "write_file",
+            json!({"path":"file","content":format!("Y{}", "a".repeat(36))}),
+        ),
+        MockStep::tool(
+            "edit_file",
+            json!({"path":"file","old_text":"Y","new_text":"ghp_"}),
+        ),
+        MockStep::text("Done."),
+    ]);
+    let reviewer = mock(vec![]);
+    let mut settings = options(temp.path(), &project, None);
+    settings.check = Some(SwarmCheck {
+        command: "true".into(),
+        launcher: None,
+        timeout_ms: 10_000,
+        vm: None,
+    });
+    let result = swarm::run(
+        settings,
+        SwarmProviders {
+            investigator: role(),
+            test_scout: role(),
+            builder,
+            reviewer: reviewer.clone(),
+        },
+        "Update file",
+        |_| {},
+    )
+    .await;
+    let fake_secret = format!("ghp_{}", "a".repeat(36));
+    let workspace = match result {
+        Err(SwarmError::Compare { workspace, reason }) => {
+            assert!(reason.contains("credential-like"));
+            assert!(!reason.contains(&fake_secret));
+            workspace
+        }
+        _ => panic!("the unsafe check copy was not refused"),
+    };
+    assert_eq!(fs::read_to_string(project.join("file")).unwrap(), "safe");
+    assert_eq!(
+        fs::read_to_string(workspace.join("work/file")).unwrap(),
+        fake_secret
+    );
+    assert!(!workspace.join("check/file").exists());
+    assert!(reviewer.requests().is_empty());
+}
+
+#[tokio::test]
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 async fn cancelling_a_running_mock_vm_check_leaves_its_outcome_unknown() {
     use std::os::unix::fs::PermissionsExt;
