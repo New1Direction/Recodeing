@@ -1,0 +1,7 @@
+{
+  "format": "recode-worker-batch@v3",
+  "calls": [
+    {"id": "main", "worker": "local-a", "operation": {"type": "find_files", "glob": "*.rs", "query": "main", "limit": 5}},
+    {"id": "tests", "worker": "local-b", "operation": {"type": "find_files", "glob": "*.rs", "query": "test", "limit": 5}}
+  ]
+}

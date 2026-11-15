@@ -3546,7 +3546,7 @@ fn local_worker_batch_returns_all_results_without_a_model_or_fallback() {
             .as_array()
             .unwrap()
             .iter()
-            .all(|capability| capability != "find_files")
+            .all(|capability| capability != "find_files" && capability != "find_files_fuzzy")
     );
     assert_eq!(
         report["workers"][0]["snapshot_id"],
@@ -3606,6 +3606,12 @@ fn local_worker_batch_finds_files_by_name_in_the_selected_snapshot() {
                 .unwrap()
                 .contains(&serde_json::json!("find_files"))
         );
+        assert!(
+            !worker["capabilities"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!("find_files_fuzzy"))
+        );
     }
     let all = report["results"][0]["output"].as_str().unwrap();
     assert!(all.contains("src/main.rs"));
@@ -3616,6 +3622,54 @@ fn local_worker_batch_finds_files_by_name_in_the_selected_snapshot() {
     assert!(scoped.contains("src/"));
     assert!(!scoped.contains("tests/"));
     assert!(scoped.contains("incomplete"));
+}
+
+#[test]
+fn local_worker_batch_ranks_files_on_both_workers() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("a_mxxxxxxxxaxxxxxxxixxxxxxxn.rs"), "").unwrap();
+    fs::write(project.join("zmain.rs"), "").unwrap();
+    let batch = temp.path().join("batch.json");
+    fs::write(
+        &batch,
+        r#"{"format":"recode-worker-batch@v3","calls":[
+            {"id":"first","worker":"local-a","operation":{"type":"find_files","glob":"*.rs","query":"main","limit":1}},
+            {"id":"second","worker":"local-b","operation":{"type":"find_files","glob":"*.rs","query":"main","limit":1}}
+        ]}"#,
+    )
+    .unwrap();
+    let output = run(
+        temp.path(),
+        &project,
+        &["--worker-batch", batch.to_str().unwrap()],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["format"], "recode-worker-report@v3");
+    for worker in report["workers"].as_array().unwrap() {
+        assert!(
+            worker["capabilities"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!("find_files_fuzzy"))
+        );
+    }
+    assert_eq!(
+        report["workers"][0]["snapshot_id"],
+        report["workers"][1]["snapshot_id"]
+    );
+    for result in report["results"].as_array().unwrap() {
+        assert_eq!(result["status"], "completed");
+        let text = result["output"].as_str().unwrap();
+        assert_eq!(text.lines().next(), Some("\"zmain.rs\""));
+        assert!(text.contains("incomplete"));
+    }
 }
 
 #[test]

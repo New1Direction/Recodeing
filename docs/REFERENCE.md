@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v46` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v47` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -1130,7 +1130,7 @@ Directory sorting, a complex match, a blocked filesystem call, or the non-cancel
 can exceed the deadline. The root is opened without following its final symlink; on Unix its identity
 is checked before and after the walk, but the walk is path-based and non-atomic. Root replacement
 and restoration, intermediate replacements and mount changes can still race. Local worker batches
-support glob-only `find_files` in the version 2 batch format described below.
+support fuzzy `find_files` with the version 3 batch format described below.
 
 ## Read-only delegated investigations
 
@@ -1671,19 +1671,33 @@ turn without another model request or automatic retry; that interrupted take can
 automatically. Snapshots may be incomplete or stale by
 the time results are read, and copying them adds overhead; batching is not guaranteed to be faster.
 
-The input format is `recode-worker-batch@v2`; each call names `local-a` or `local-b`, has a unique
-ID, and requests one of the read-only operations below. Paths are relative to the snapshot. An
-optional `timeout_ms` on each call is 1–30,000 milliseconds; it defaults to 20,000. Version 1
-batches still work with their original operations and return version 1 reports; `find_files`, the
-capability advertising it and `line_byte_offset` require version 2. Older Recodeing versions will
-refuse version 2.
+The current input format is `recode-worker-batch@v3`; each call names `local-a` or `local-b`, has a
+unique ID, and requests one of the read-only operations below. Paths are relative to the snapshot.
+An optional `timeout_ms` on each call is 1–30,000 milliseconds; it defaults to 20,000. Version 1 and
+2 batches retain their original operations and report formats; `find_files` and `line_byte_offset`
+require at least version 2. A fuzzy `query` requires version 3 and the worker's separately advertised
+`find_files_fuzzy` capability. Version 2 does not accept that field. Older Recodeing versions will
+refuse version 3. The model-facing `batch_read` uses a version 3 report when a query is requested
+and a version 2 report otherwise. `recode capabilities` lists the supported worker formats and
+the fuzzy capability without creating a snapshot or contacting a provider.
+
+To see two local workers rank filenames without contacting a model:
+
+```sh
+RECODE_CHECKOUT="$PWD"
+RECODE_DEMO="$(mktemp -d)"
+printf 'fn main() {}\n' > "$RECODE_DEMO/main.rs"
+printf 'test\n' > "$RECODE_DEMO/main_test.rs"
+cd "$RECODE_DEMO"
+"$RECODE_CHECKOUT/target/debug/recode" --worker-batch "$RECODE_CHECKOUT/examples/worker-batch-fuzzy.json"
+```
 
 | Operation | Fields inside `operation` |
 | --- | --- |
 | `list_files` | Optional `path`, default `.`. |
 | `read_file` | Required `path`; optional one-based `offset` and `limit` for a line range. Version 2 supports `line_byte_offset` with explicit `offset` and `limit: 1` to continue a long line. Worker snapshots omit files over 256 KiB. |
 | `search_code` | Required `pattern`; optional `path` (default `.`), `literal` (default false), and `max_results` (default 20, maximum 100). |
-| `find_files` | Required `glob`; optional `path` (default `.`) and `limit` (default 100, maximum 1,000). |
+| `find_files` | Required `glob`; optional `path` (default `.`) and `limit` (default 100, maximum 1,000). Version 3 also accepts a fuzzy `query` of up to 128 UTF-8 bytes. |
 
 The report names the worker instance and snapshot for each target. Both copies must have the same
 fingerprint when attached. A missing worker, mismatched identity, protected path or changed
@@ -1711,7 +1725,9 @@ the smaller snapshots; the ordinary agent's read limits are larger.
 **Limits:** This is local plumbing, not cross-machine execution. Model roles use this dispatcher
 only when `--local-workers` is enabled, and it cannot run tests, shell commands, network calls or
 model-written code. Each worker snapshot is limited to 2,000 files, 4,000 entries, 8 MiB of file
-contents and 32 levels. Copying and fingerprinting each check a 20-second deadline between
+contents and 32 levels. Fuzzy ranking uses the bounded file-finding limits above on the filtered
+snapshot; ranking is not cancellable, so it can continue after a worker timeout. Copying and
+fingerprinting each check a 20-second deadline between
 filesystem operations; a single operation or directory sort can take longer.
 The digest describes the filtered copy, not files omitted from it. Path checks, fingerprints and
 redaction are not an OS sandbox and can race filesystem changes; secret scanning is incomplete.

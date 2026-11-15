@@ -19,6 +19,61 @@ fn directories(home: &Path, data: &Path) -> Dirs {
 }
 
 #[tokio::test]
+async fn agent_can_rank_files_on_both_local_workers() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let home = temp.path().join("home");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&home).unwrap();
+    fs::write(root.join("a_mxxxxxxxxaxxxxxxxixxxxxxxn.rs"), "").unwrap();
+    fs::write(root.join("zmain.rs"), "").unwrap();
+    let input = json!({"calls":[
+        {"id":"first", "worker":"local-a", "operation":{"type":"find_files", "glob":"*.rs", "query":"main", "limit":1}},
+        {"id":"second", "worker":"local-b", "operation":{"type":"find_files", "glob":"*.rs", "query":"main", "limit":1}}
+    ]});
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("batch_read", input),
+            MockStep::text("Finished."),
+        ],
+    ));
+    let mut agent = Agent::new(provider, "mock", &root, &home).unwrap();
+    agent.enable_local_workers(directories(&home, &temp.path().join("data")));
+    let mut outputs = Vec::new();
+    agent
+        .turn("Find main", |event| {
+            if let Update::ToolResult(output) = event {
+                outputs.push((output.is_error, output.text()));
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(outputs.len(), 1);
+    assert!(!outputs[0].0, "{}", outputs[0].1);
+    let report: Value = serde_json::from_str(&outputs[0].1).unwrap();
+    assert_eq!(report["format"], "recode-worker-report@v3");
+    for worker in report["workers"].as_array().unwrap() {
+        assert!(
+            worker["capabilities"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("find_files_fuzzy"))
+        );
+    }
+    for result in report["results"].as_array().unwrap() {
+        assert_eq!(result["status"], "completed");
+        let output = result["output"].as_str().unwrap();
+        assert_eq!(output.lines().next(), Some("\"zmain.rs\""));
+        assert!(output.contains("incomplete"));
+    }
+    assert_eq!(
+        report["workers"][0]["snapshot_id"],
+        report["workers"][1]["snapshot_id"]
+    );
+}
+
+#[tokio::test]
 async fn enabled_agent_batches_local_reads_and_reports_each_outcome() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("project");

@@ -245,7 +245,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         "unix_only": true
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v46",
+        "format": "recode-cli-capabilities@v47",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "swarm_handoff": {
@@ -344,6 +344,28 @@ pub(super) fn print_capabilities() -> Result<()> {
             "parallel_batches": true,
             "editable": false,
             "background": false
+        },
+        "local_workers": {
+            "cli_flag": "--worker-batch",
+            "agent_flag": "--local-workers",
+            "agent_tool": "batch_read",
+            "agent_opt_in_required": true,
+            "batch_formats": [
+                recode_agent::swarm::workers::BATCH_FORMAT,
+                recode_agent::swarm::workers::BATCH_FORMAT_V2,
+                recode_agent::swarm::workers::BATCH_FORMAT_V3
+            ],
+            "report_formats": [
+                recode_agent::swarm::workers::REPORT_FORMAT,
+                recode_agent::swarm::workers::REPORT_FORMAT_V2,
+                recode_agent::swarm::workers::REPORT_FORMAT_V3
+            ],
+            "fuzzy_query_batch_format": recode_agent::swarm::workers::BATCH_FORMAT_V3,
+            "fuzzy_query_capability": "find_files_fuzzy",
+            "worker_kind": "local_snapshot",
+            "snapshots_filtered": true,
+            "network_transport": false,
+            "runs_commands": false
         },
         "questions": {
             "tool": "ask_choice",

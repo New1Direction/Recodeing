@@ -13,7 +13,7 @@ use recode_core::config::GateSettings;
 use recode_core::paths::Dirs;
 use recode_core::{Coded, ToolCall};
 use recode_gate::{Decision, Gate, GateEnv, GateRequest, GuardDirs, GuardedSet};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{File, Metadata, Permissions};
@@ -27,6 +27,8 @@ pub const BATCH_FORMAT: &str = "recode-worker-batch@v1";
 pub const REPORT_FORMAT: &str = "recode-worker-report@v1";
 pub const BATCH_FORMAT_V2: &str = "recode-worker-batch@v2";
 pub const REPORT_FORMAT_V2: &str = "recode-worker-report@v2";
+pub const BATCH_FORMAT_V3: &str = "recode-worker-batch@v3";
+pub const REPORT_FORMAT_V3: &str = "recode-worker-report@v3";
 const MAX_CALLS: usize = 16;
 const MAX_RETAINED_CALL_IDS: usize = 4096;
 const MAX_BATCH_BYTES: usize = 64 * 1024;
@@ -74,6 +76,7 @@ pub enum Capability {
     ReadFile,
     SearchCode,
     FindFiles,
+    FindFilesFuzzy,
 }
 
 /// Immutable identity and destination-side limits for one attached worker.
@@ -96,6 +99,11 @@ fn default_timeout() -> u64 {
 }
 fn default_matches() -> u32 {
     20
+}
+
+// An omitted query is valid, but an explicit null must not disappear in older batch formats.
+fn non_null_query<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
 }
 
 /// The complete allowlist of operations in this first worker implementation.
@@ -130,6 +138,12 @@ pub enum Operation {
         glob: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
+        #[serde(
+            default,
+            deserialize_with = "non_null_query",
+            skip_serializing_if = "Option::is_none"
+        )]
+        query: Option<String>,
     },
 }
 
@@ -139,7 +153,8 @@ impl Operation {
             Self::ListFiles { .. } => Capability::ListFiles,
             Self::ReadFile { .. } => Capability::ReadFile,
             Self::SearchCode { .. } => Capability::SearchCode,
-            Self::FindFiles { .. } => Capability::FindFiles,
+            Self::FindFiles { query: Some(_), .. } => Capability::FindFilesFuzzy,
+            Self::FindFiles { query: None, .. } => Capability::FindFiles,
         }
     }
 
@@ -150,6 +165,10 @@ impl Operation {
             | Self::SearchCode { path, .. }
             | Self::FindFiles { path, .. } => path,
         }
+    }
+
+    pub(crate) fn uses_fuzzy_find(&self) -> bool {
+        matches!(self, Self::FindFiles { query: Some(_), .. })
     }
 
     fn valid(&self) -> bool {
@@ -190,13 +209,20 @@ impl Operation {
         {
             return false;
         }
-        if let Self::FindFiles { glob, limit, .. } = self
+        if let Self::FindFiles {
+            glob, limit, query, ..
+        } = self
             && (glob.is_empty()
                 || glob.len() > 1024
                 || glob.chars().any(char::is_control)
                 || glob.starts_with('/')
                 || glob.split('/').any(|part| part == "..")
-                || limit.is_some_and(|value| !(1..=1000).contains(&value)))
+                || limit.is_some_and(|value| !(1..=1000).contains(&value))
+                || query.as_ref().is_some_and(|value| {
+                    value.trim().is_empty()
+                        || value.len() > recode_ffi::FUZZY_MAX_QUERY_BYTES
+                        || value.chars().any(char::is_control)
+                }))
         {
             return false;
         }
@@ -233,10 +259,18 @@ impl Operation {
                 "search_code",
                 json!({"path":path,"pattern":pattern,"literal":literal,"max_results":max_results}),
             ),
-            Self::FindFiles { path, glob, limit } => {
+            Self::FindFiles {
+                path,
+                glob,
+                limit,
+                query,
+            } => {
                 let mut input = json!({"path":path,"glob":glob});
                 if let Some(limit) = limit {
                     input["limit"] = json!(limit);
+                }
+                if let Some(query) = query {
+                    input["query"] = json!(query);
                 }
                 ("find_files", input)
             }
@@ -383,7 +417,7 @@ impl Dispatcher {
                 || !hex_ok(&info.snapshot_id, 64)
                 || !(1..=MAX_PARALLEL).contains(&info.max_parallel)
                 || info.capabilities.is_empty()
-                || info.capabilities.len() > 4
+                || info.capabilities.len() > 5
                 || info
                     .capabilities
                     .iter()
@@ -947,6 +981,7 @@ impl LocalWorker {
                 Capability::ReadFile,
                 Capability::SearchCode,
                 Capability::FindFiles,
+                Capability::FindFilesFuzzy,
             ],
             max_parallel: 2,
             kind: "local_snapshot".into(),
@@ -1071,6 +1106,13 @@ impl Worker for LocalWorker {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BatchVersion {
+    V1,
+    V2,
+    V3,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BatchFile {
@@ -1100,13 +1142,14 @@ impl BatchFile {
         serde_json::from_slice(&bytes).map_err(|_| WorkerError::Invalid("batch JSON is invalid"))
     }
 
-    pub(crate) fn validate(&self, parallelism: usize) -> Result<bool, WorkerError> {
-        let version_two = match self.format.as_str() {
-            BATCH_FORMAT => false,
-            BATCH_FORMAT_V2 => true,
+    pub(crate) fn validate(&self, parallelism: usize) -> Result<BatchVersion, WorkerError> {
+        let version = match self.format.as_str() {
+            BATCH_FORMAT => BatchVersion::V1,
+            BATCH_FORMAT_V2 => BatchVersion::V2,
+            BATCH_FORMAT_V3 => BatchVersion::V3,
             _ => return Err(WorkerError::Invalid("unsupported batch format")),
         };
-        if !version_two
+        if version == BatchVersion::V1
             && self
                 .calls
                 .iter()
@@ -1114,7 +1157,7 @@ impl BatchFile {
         {
             return Err(WorkerError::Invalid("find_files requires worker batch v2"));
         }
-        if !version_two
+        if version == BatchVersion::V1
             && self.calls.iter().any(|entry| {
                 matches!(
                     &entry.operation,
@@ -1127,6 +1170,16 @@ impl BatchFile {
         {
             return Err(WorkerError::Invalid(
                 "line_byte_offset requires worker batch v2",
+            ));
+        }
+        if version != BatchVersion::V3
+            && self
+                .calls
+                .iter()
+                .any(|entry| entry.operation.uses_fuzzy_find())
+        {
+            return Err(WorkerError::Invalid(
+                "fuzzy file queries require worker batch v3",
             ));
         }
         // Identities are populated after attachment; validate every other field before I/O.
@@ -1148,7 +1201,7 @@ impl BatchFile {
         if !(1..=MAX_PARALLEL).contains(&parallelism) {
             return Err(WorkerError::Invalid("parallelism must be between 1 and 4"));
         }
-        Ok(version_two)
+        Ok(version)
     }
 }
 
@@ -1178,7 +1231,7 @@ pub async fn run_local(
     file: BatchFile,
     parallelism: usize,
 ) -> Result<LocalReport, WorkerError> {
-    let version_two = file.validate(parallelism)?;
+    let version = file.validate(parallelism)?;
     let temp = tempfile::Builder::new()
         .prefix("recode-worker-")
         .tempdir()?;
@@ -1222,25 +1275,23 @@ pub async fn run_local(
         })
         .collect();
     let results = dispatcher.dispatch(calls).await?;
-    // Version 1 readers know only the original three capability names. Keep their report
-    // compatible even though the local worker internally advertises the v2 capability too.
-    let workers = if version_two {
-        inventory
-    } else {
-        inventory
-            .into_iter()
-            .map(|mut info| {
-                info.capabilities
-                    .retain(|cap| *cap != Capability::FindFiles);
-                info
-            })
-            .collect()
-    };
+    // Older readers do not know newer capability names, even though the attached workers do.
+    let workers = inventory
+        .into_iter()
+        .map(|mut info| {
+            info.capabilities.retain(|cap| match cap {
+                Capability::FindFiles => version != BatchVersion::V1,
+                Capability::FindFilesFuzzy => version == BatchVersion::V3,
+                _ => true,
+            });
+            info
+        })
+        .collect();
     let report = LocalReport {
-        format: if version_two {
-            REPORT_FORMAT_V2
-        } else {
-            REPORT_FORMAT
+        format: match version {
+            BatchVersion::V1 => REPORT_FORMAT,
+            BatchVersion::V2 => REPORT_FORMAT_V2,
+            BatchVersion::V3 => REPORT_FORMAT_V3,
         },
         workers,
         snapshot: snapshot.stats,
@@ -1876,6 +1927,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ranked_find_requires_its_own_worker_capability() {
+        let mut info = fake_info("local-a", 'a', 'a', 1);
+        info.capabilities = vec![Capability::FindFiles];
+        let calls = Arc::new(AtomicUsize::new(0));
+        let dispatcher =
+            Dispatcher::new(vec![Arc::new(fake(info.clone(), calls.clone(), "ok"))], 1).unwrap();
+        let mut ranked = request("ranked", &info, 1000);
+        ranked.operation = serde_json::from_value(json!({
+            "type":"find_files", "glob":"*.rs", "query":"main"
+        }))
+        .unwrap();
+        let results = dispatcher.dispatch(vec![ranked]).await.unwrap();
+        assert!(matches!(
+            &results[0].outcome,
+            Outcome::NotDispatched { code } if code == "capability_denied"
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
     async fn local_worker_itself_refuses_unadvertised_capabilities() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("snapshot");
@@ -1892,6 +1963,15 @@ mod tests {
             worker.call("find", &target, operation).await,
             WorkerReply::NotDispatched("capability_denied")
         ));
+        worker.info.capabilities = vec![Capability::FindFiles];
+        let ranked: Operation = serde_json::from_value(json!({
+            "type":"find_files", "glob":"*.rs", "query":"main"
+        }))
+        .unwrap();
+        assert!(matches!(
+            worker.call("ranked", &target, ranked).await,
+            WorkerReply::NotDispatched("capability_denied")
+        ));
     }
 
     #[test]
@@ -1905,6 +1985,10 @@ mod tests {
             json!({"type":"find_files", "glob":"*.rs", "path":"../outside"}),
             json!({"type":"find_files", "glob":"*.rs", "limit":0}),
             json!({"type":"find_files", "glob":"*.rs", "limit":1001}),
+            json!({"type":"find_files", "glob":"*.rs", "query":""}),
+            json!({"type":"find_files", "glob":"*.rs", "query":"   "}),
+            json!({"type":"find_files", "glob":"*.rs", "query":"bad\nquery"}),
+            json!({"type":"find_files", "glob":"*.rs", "query":"é".repeat(65)}),
         ] {
             let operation: Operation = serde_json::from_value(input).unwrap();
             assert!(!operation.valid());
@@ -1912,10 +1996,69 @@ mod tests {
         assert!(serde_json::from_value::<Operation>(json!({"type":"find_files"})).is_err());
         assert!(
             serde_json::from_value::<Operation>(
+                json!({"type":"find_files", "glob":"*.rs", "query":null})
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<Operation>(
                 json!({"type":"find_files", "glob":"*.rs", "extra":true})
             )
             .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn version_two_refuses_ranked_find_before_snapshot_creation() {
+        let temp = tempfile::tempdir().unwrap();
+        let batch: BatchFile = serde_json::from_value(json!({
+            "format": BATCH_FORMAT_V2,
+            "calls": [{"id":"find", "worker":"local-a", "operation":{
+                "type":"find_files", "glob":"*.rs", "query":"main"
+            }}]
+        }))
+        .unwrap();
+        let result = run_local(
+            &temp.path().join("missing-project"),
+            temp.path(),
+            None,
+            batch,
+            1,
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(WorkerError::Invalid(
+                "fuzzy file queries require worker batch v3"
+            ))
+        ));
+    }
+
+    #[tokio::test]
+    async fn ranked_find_rejects_credential_like_queries_before_snapshot_creation() {
+        let temp = tempfile::tempdir().unwrap();
+        let fake_token = format!("ghp_{}", "a".repeat(36));
+        let batch: BatchFile = serde_json::from_value(json!({
+            "format": BATCH_FORMAT_V3,
+            "calls": [{"id":"find", "worker":"local-a", "operation":{
+                "type":"find_files", "glob":"*.rs", "query":fake_token
+            }}]
+        }))
+        .unwrap();
+        let result = run_local(
+            &temp.path().join("missing-project"),
+            temp.path(),
+            None,
+            batch,
+            1,
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(WorkerError::Invalid(
+                "batch is too large or contains credential-like text"
+            ))
+        ));
     }
 
     #[test]

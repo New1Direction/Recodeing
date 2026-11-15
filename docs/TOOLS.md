@@ -57,7 +57,9 @@ Available to a normal agent or swarm roles started with `--local-workers`. Its `
 entries with `id`, `worker`, `operation`, and optional `timeout_ms`. Workers are `local-a` and
 `local-b`; operations are `list_files`, `read_file`, `search_code`, and `find_files`. The input
 uses the operation fields listed in the [worker batch documentation](REFERENCE.md#local-worker-batch).
-All paths are relative to the filtered snapshot. IDs must be unique within the batch.
+`find_files` can take an optional fuzzy `query`; that produces a version 3 report, while batches
+without it use version 2. All paths are relative to the filtered snapshot. IDs must be unique within
+the batch.
 
 The tool creates two private temporary copies of the current role's project copy and reads them in
 parallel. A swarm role's source copy was already filtered, so more files may be omitted. It returns one bounded

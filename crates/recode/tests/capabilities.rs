@@ -21,7 +21,39 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v46");
+    assert_eq!(report["format"], "recode-cli-capabilities@v47");
+    assert_eq!(report["local_workers"]["cli_flag"], "--worker-batch");
+    assert_eq!(report["local_workers"]["agent_flag"], "--local-workers");
+    assert_eq!(report["local_workers"]["agent_tool"], "batch_read");
+    assert_eq!(report["local_workers"]["agent_opt_in_required"], true);
+    assert_eq!(
+        report["local_workers"]["batch_formats"],
+        serde_json::json!([
+            "recode-worker-batch@v1",
+            "recode-worker-batch@v2",
+            "recode-worker-batch@v3"
+        ])
+    );
+    assert_eq!(
+        report["local_workers"]["report_formats"],
+        serde_json::json!([
+            "recode-worker-report@v1",
+            "recode-worker-report@v2",
+            "recode-worker-report@v3"
+        ])
+    );
+    assert_eq!(
+        report["local_workers"]["fuzzy_query_batch_format"],
+        "recode-worker-batch@v3"
+    );
+    assert_eq!(
+        report["local_workers"]["fuzzy_query_capability"],
+        "find_files_fuzzy"
+    );
+    assert_eq!(report["local_workers"]["worker_kind"], "local_snapshot");
+    assert_eq!(report["local_workers"]["snapshots_filtered"], true);
+    assert_eq!(report["local_workers"]["network_transport"], false);
+    assert_eq!(report["local_workers"]["runs_commands"], false);
     assert_eq!(
         report["swarm_handoff"]["require_context_match_flag"],
         "--swarm-require-context-match"
