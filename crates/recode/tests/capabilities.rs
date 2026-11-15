@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v21");
+    assert_eq!(report["format"], "recode-cli-capabilities@v22");
     assert_eq!(report["line_protocol"], "recode-line@v1");
     assert_eq!(report["json_input"]["flag"], "--stream-input");
     assert_eq!(report["json_input"]["max_total_bytes"], 256 * 1024);
@@ -209,6 +209,10 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
         "recode compact draft"
     );
     assert_eq!(
+        report["manual_compaction"]["source_command"],
+        "recode compact source"
+    );
+    assert_eq!(
         report["manual_compaction"]["review_format"],
         "recode-compaction-review@v1"
     );
@@ -219,6 +223,30 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(
         report["manual_compaction"]["draft_format"],
         "recode-compaction-draft@v1"
+    );
+    assert_eq!(
+        report["manual_compaction"]["source_format"],
+        "recode-compaction-source@v1"
+    );
+    assert_eq!(
+        report["manual_compaction"]["source_review_id_flag"],
+        "--source-review-id"
+    );
+    assert_eq!(
+        report["manual_compaction"]["source_review_id_required"],
+        false
+    );
+    assert_eq!(
+        report["manual_compaction"]["source_review_calls_model"],
+        false
+    );
+    assert_eq!(
+        report["manual_compaction"]["max_source_review_bytes"],
+        2 * 1024 * 1024
+    );
+    assert_eq!(
+        report["manual_compaction"]["max_source_report_bytes"],
+        4 * 1024 * 1024
     );
     assert_eq!(report["manual_compaction"]["review_id_required"], true);
     assert_eq!(

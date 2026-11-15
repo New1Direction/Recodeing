@@ -220,7 +220,7 @@ struct Args {
 enum Command {
     /// Print built-in integration capabilities as versioned JSON, without contacting a model.
     Capabilities,
-    /// Review or apply a person's summary to an idle saved conversation.
+    /// Inspect, draft or apply a summary for an idle saved conversation.
     Compact {
         #[command(subcommand)]
         action: compaction::Action,

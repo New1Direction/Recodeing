@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v21` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v22` JSON object describing the built-in
 JSON input and output limits, questions, skills, and read-only delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -217,7 +217,7 @@ The discovery object's fields are:
 | `questions` | The choice tool, option limits, terminal availability, and what happens when an answer is unavailable. |
 | `skills` | The explicit selection flag, file and total size limits, and discovery, resume and program-start behavior. |
 | `conversation_handoff`, `history_search`, `history_read` | The scoped handoff and opt-in history tools, their limits and availability. |
-| `manual_compaction` | Review, apply and model-draft commands, limits, and whether history is preserved or authenticated. |
+| `manual_compaction` | Offline source review, summary review, apply and model-draft commands, their limits, and whether history is preserved or authenticated. |
 | `mcp` | Offline inventory and inspection, local approval and revocation, their limits, and whether they start servers or integrate tools into the agent. |
 
 A one-shot run can write [`recode-line@v1`](../spec/recode-line-v1.md) JSON lines to stdout,
@@ -466,16 +466,25 @@ apply, the operation may already have committed; inspect the conversation before
 
 #### Draft a summary with a model
 
-To ask a chosen model to prepare a draft, explicitly run the draft command and review its JSON
-report. It does not apply the draft or change the conversation:
+You can first inspect the redacted application-level input offline, then bind the draft request to
+that source report. Review the draft separately before applying it:
 
 ```sh
-recode compact draft TAKE_ID --provider openai --model YOUR_OPENAI_MODEL > draft.json
+recode compact source TAKE_ID > source.json
+# Read source.json and copy its source_review_id.
+recode compact draft TAKE_ID --provider openai --model YOUR_OPENAI_MODEL --source-review-id SOURCE_REVIEW_ID > draft.json
 # Read draft.json and compare the proposed summary with the original evidence.
 python3 -c 'import json, sys; sys.stdout.write(json.load(sys.stdin)["review"]["summary"])' < draft.json > summary.md
 # Copy review.review_id from draft.json after review.
 recode compact apply TAKE_ID --summary-file summary.md --review-id REVIEW_ID
 ```
+
+The source report shows the system instruction and the redacted conversation prompt, including
+tool inputs and text results, without calling a model. `--source-review-id` is optional; when
+supplied, a mismatch stops the draft before provider setup. The draft report always contains the
+source ID and says whether it was supplied, which does not prove a person reviewed it. Source and
+draft review IDs serve different purposes: the source ID binds what is sent, and the draft's
+`review.review_id` binds the summary that can be applied.
 
 The summary file must contain exactly the draft's `review.summary` for that ID to match. If you
 edit it, review it again with `compact inspect` and use the new ID. If the conversation changes
@@ -500,6 +509,14 @@ request is not recorded in the take's run journal. A failed or interrupted reque
 charges, and the command does not automatically retry an unknown outcome. Its review ID and
 same-project check have the authentication limits described above. Real providers and model quality
 have not been verified by the local mock tests.
+
+**Source review limits:** The source ID binds the redacted application-level system instruction,
+prompt, project path, take ID, revision and omission flags. It does not bind the chosen provider
+or model, provider-side transformations, raw credential values, or filesystem identity, and it
+is not authentication. Different recognized credentials that redact identically can produce the
+same ID. Source review opens the database normally and may migrate it; it never calls a model.
+The review is capped at 2 MiB before display and 4 MiB for the displayed JSON. `source.json` can
+contain private project data even after redaction; review and handle it accordingly.
 
 After reviewing the transcript, you can write your own brief summary and start a fresh normal
 conversation with it:

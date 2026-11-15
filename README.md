@@ -80,7 +80,8 @@ You can also allow the agent to search bounded previews of saved work in this pr
 [history search limits](docs/REFERENCE.md#agent-history-search). Add `--allow-history-read` to
 let it read bounded pages of visible conversations it finds.
 For a long saved conversation, you can review and apply your own summary or ask a model to draft
-one while keeping the original history; see [manual compaction](docs/REFERENCE.md#manually-compact-a-saved-conversation).
+one while keeping the original history. Preview what a draft would send with
+`recode compact source TAKE_ID`; see [manual compaction](docs/REFERENCE.md#manually-compact-a-saved-conversation).
 For scripts, a one-shot run can emit [JSON lines](docs/REFERENCE.md#json-output-for-scripts).
 The [Python live-session example](docs/REFERENCE.md#python-live-session-example) shows how a
 client can display questions and request single-call approval without hand-writing JSON.

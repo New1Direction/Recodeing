@@ -113,6 +113,13 @@ fn reviewed_model_draft_applies_only_after_explicit_review() {
     let result = report(&output);
     assert_eq!(result["format"], "recode-compaction-draft@v1");
     assert_eq!(result["model_output_redacted"], true);
+    assert_eq!(result["source_review_id_supplied"], false);
+    assert!(
+        result["source_review_id"]
+            .as_str()
+            .unwrap()
+            .starts_with("cs1_")
+    );
     assert_eq!(result["actual_cost"], "unknown");
     assert!(!String::from_utf8_lossy(&output.stdout).contains(secret));
     assert_eq!(store.messages(&id).unwrap(), before);
@@ -148,6 +155,111 @@ fn reviewed_model_draft_applies_only_after_explicit_review() {
             .text()
             .contains("Earlier work is complete.")
     );
+}
+
+#[test]
+fn offline_source_review_binds_the_draft_to_the_reviewed_redacted_input() {
+    let (home, project, take) = setup();
+    let store = Store::open(home.path().join("recode-home/data/recode.db")).unwrap();
+    let id = store.resolve_take(&take).unwrap().id;
+    let secret = "sk-abcdefghijklmnopqrstuvwxyz0123456789";
+    store
+        .append_message(
+            &id,
+            &Message::user(format!("Review retry behavior. {secret}")),
+        )
+        .unwrap();
+    let before = store.messages(&id).unwrap();
+
+    let source = command(home.path(), &project, &["compact", "source", &take])
+        .output()
+        .unwrap();
+    let review = report(&source);
+    assert_eq!(review["format"], "recode-compaction-source@v1");
+    assert_eq!(review["source_redacted"], true);
+    assert!(
+        review["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("Review retry behavior.")
+    );
+    assert!(!String::from_utf8_lossy(&source.stdout).contains(secret));
+    assert!(source.stderr.is_empty());
+    assert_eq!(store.messages(&id).unwrap(), before);
+    assert!(store.bounces(&id).unwrap().is_empty());
+
+    let mock = script(home.path(), json!({"text":"Reviewed draft."}));
+    let source_id = review["source_review_id"].as_str().unwrap();
+    let valid = command(
+        home.path(),
+        &project,
+        &[
+            "compact",
+            "draft",
+            &take,
+            "--model",
+            "fixture",
+            "--mock",
+            mock.to_str().unwrap(),
+            "--source-review-id",
+            source_id,
+        ],
+    )
+    .output()
+    .unwrap();
+    let drafted = report(&valid);
+    assert_eq!(drafted["review"]["summary"], "Reviewed draft.");
+    assert_eq!(drafted["source_review_id"], source_id);
+    assert_eq!(drafted["source_review_id_supplied"], true);
+
+    store
+        .append_message(&id, &Message::user("Later work."))
+        .unwrap();
+    let missing = home.path().join("must-not-be-opened.json");
+    let stale = command(
+        home.path(),
+        &project,
+        &[
+            "compact",
+            "draft",
+            &take,
+            "--model",
+            "fixture",
+            "--mock",
+            missing.to_str().unwrap(),
+            "--source-review-id",
+            source_id,
+        ],
+    )
+    .output()
+    .unwrap();
+    assert!(!stale.status.success());
+    assert!(stale.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("no longer matches"));
+    assert!(!String::from_utf8_lossy(&stale.stderr).contains("draft request"));
+    assert!(!String::from_utf8_lossy(&stale.stderr).contains("mock script"));
+    assert!(store.bounces(&id).unwrap().is_empty());
+
+    let malformed = command(
+        home.path(),
+        &project,
+        &[
+            "compact",
+            "draft",
+            &take,
+            "--model",
+            "fixture",
+            "--mock",
+            missing.to_str().unwrap(),
+            "--source-review-id",
+            "cs1_invalid",
+        ],
+    )
+    .output()
+    .unwrap();
+    assert!(!malformed.status.success());
+    assert!(String::from_utf8_lossy(&malformed.stderr).contains("source review ID is invalid"));
+    assert!(!String::from_utf8_lossy(&malformed.stderr).contains("mock script"));
 }
 
 #[test]

@@ -19,6 +19,8 @@ const REVIEW_ID_PREFIX: &str = "cr1_";
 
 #[derive(Subcommand)]
 pub(super) enum Action {
+    /// Preview the redacted text that a draft would send to a model, without contacting one.
+    Source { take: String },
     /// Ask one explicitly selected model to prepare a reviewable draft, without applying it.
     Draft {
         take: String,
@@ -31,6 +33,9 @@ pub(super) enum Action {
         /// Use a local mock script instead of contacting a provider.
         #[arg(long, value_name = "FILE")]
         mock: Option<PathBuf>,
+        /// Require the redacted model input to match a previously reviewed source ID.
+        #[arg(long, value_name = "ID")]
+        source_review_id: Option<String>,
     },
     /// Review a redacted summary and the current conversation revision without changing it.
     Inspect {
@@ -52,15 +57,19 @@ pub(super) enum Action {
 }
 
 pub(super) async fn run(action: Action) -> Result<()> {
-    if let Action::Draft {
-        take,
-        model,
-        provider,
-        mock,
-    } = action
-    {
-        return super::compact_draft::run(take, model, provider, mock).await;
-    }
+    let action = match action {
+        Action::Source { take } => return super::compact_draft::source(take).await,
+        Action::Draft {
+            take,
+            model,
+            provider,
+            mock,
+            source_review_id,
+        } => {
+            return super::compact_draft::run(take, model, provider, mock, source_review_id).await;
+        }
+        other => other,
+    };
     let root = std::env::current_dir().context("cannot locate the project directory")?;
     let path = recode_core::paths::Dirs::from_env()?.db_file();
     let result = tokio::task::spawn_blocking(move || run_blocking(root, path, action))
@@ -210,7 +219,7 @@ pub(super) fn make_review(
 
 fn run_blocking(root: PathBuf, path: PathBuf, action: Action) -> Result<Value> {
     let (take_id, summary_file, expected_id) = match action {
-        Action::Draft { .. } => bail!("invalid compaction operation"),
+        Action::Source { .. } | Action::Draft { .. } => bail!("invalid compaction operation"),
         Action::Inspect { take, summary_file } => (take, summary_file, None),
         Action::Apply {
             take,
