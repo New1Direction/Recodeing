@@ -466,8 +466,8 @@ impl Dispatcher {
                 .spawn(async move { (index, dispatch_one(call, entry, permits, deadline).await) });
             task_indices.insert(handle.id(), index);
         }
-        // Dropping this JoinSet aborts queued dispatch tasks. Any worker already invoked runs in
-        // its own task and keeps its permits until it finishes, so cancellation never replays it.
+        // Dropping this JoinSet aborts queued dispatch tasks. A spawned task checks cancellation
+        // before invoking its worker; an invoked worker keeps its permits until it finishes.
         let mut outcomes: Vec<Option<Outcome>> =
             std::iter::repeat_with(|| None).take(order.len()).collect();
         while let Some(result) = tasks.join_next_with_id().await {
@@ -596,6 +596,8 @@ async fn dispatch_one(
     // A timed-out blocking call can keep running. Keep both permits in the detached task until
     // the worker actually returns, so a timeout cannot silently defeat the concurrency limits.
     let worker = entry.worker.clone();
+    // Dropping the sender signals cancellation to a task that has not started the worker yet.
+    let (keep_running, mut cancellation) = tokio::sync::oneshot::channel::<()>();
     let mut task = tokio::spawn(async move {
         let _global_permit = global_permit;
         let _worker_permit = worker_permit;
@@ -603,9 +605,15 @@ async fn dispatch_one(
         if tokio::time::Instant::now() >= deadline {
             return WorkerReply::NotDispatched("queue_deadline");
         }
+        if matches!(
+            cancellation.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        ) {
+            return WorkerReply::NotDispatched("cancelled_before_dispatch");
+        }
         worker.call(&call.id, &call.target, call.operation).await
     });
-    match tokio::time::timeout_at(deadline, &mut task).await {
+    let outcome = match tokio::time::timeout_at(deadline, &mut task).await {
         Ok(Ok(reply)) => sanitize_reply(reply),
         Ok(Err(_)) => Outcome::OutcomeUnknown {
             code: "worker_task_stopped".into(),
@@ -613,7 +621,9 @@ async fn dispatch_one(
         Err(_) => Outcome::OutcomeUnknown {
             code: "deadline_after_dispatch".into(),
         },
-    }
+    };
+    drop(keep_running);
+    outcome
 }
 
 fn safe_code(code: &str) -> String {
@@ -1577,6 +1587,31 @@ mod tests {
             outcome,
             Outcome::NotDispatched { .. } | Outcome::OutcomeUnknown { .. }
         ));
+    }
+
+    #[tokio::test]
+    async fn dropping_a_dispatch_before_the_spawned_task_runs_does_not_start_the_worker() {
+        use std::future::Future;
+        use std::task::Context;
+
+        let info = fake_info("local-a", 'a', 'a', 1);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let dispatcher =
+            Dispatcher::new(vec![Arc::new(fake(info.clone(), calls.clone(), "ok"))], 1).unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        let mut dispatch = Box::pin(dispatch_one(
+            request("cancelled", &info, 30_000),
+            dispatcher.workers.get("local-a").cloned(),
+            dispatcher.permits.clone(),
+            deadline,
+        ));
+        let mut context = Context::from_waker(futures_util::task::noop_waker_ref());
+        assert!(dispatch.as_mut().poll(&mut context).is_pending());
+        drop(dispatch);
+        // The spawned task holds this permit until it has observed the cancellation or finished.
+        let permit = dispatcher.permits.acquire().await.unwrap();
+        drop(permit);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

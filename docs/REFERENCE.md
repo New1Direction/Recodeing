@@ -1660,8 +1660,9 @@ wait expires before the worker task can report whether it started, the outcome r
 These checks are not a hard real-time guarantee; scheduling can pause between a check and work.
 An observed timeout after dispatch is reported as an unknown outcome and is not retried. A blocked
 runtime can delay the timeout and return a result after the deadline. A timed-out call keeps its
-worker slot until it actually finishes. Cancelling a batch abandons calls still queued; calls already
-dispatched may continue. Results are redacted before they are returned, then cut at 8 KiB
+worker slot until it actually finishes. Cancelling a batch abandons calls still waiting for slots.
+A spawned task checks cancellation before invoking the worker, but the check can race dispatch;
+calls already starting may continue. Results are redacted before they are returned, then cut at 8 KiB
 per call; a raw result above 2 MiB is refused. Snapshot omission counts are included in the report.
 Each dispatcher reserves call IDs for its lifetime, including after cancellation or a
 not-dispatched result. A reused ID rejects its entire batch before any of that batch is dispatched.
