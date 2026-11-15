@@ -1022,8 +1022,11 @@ This check runs before filtering, shortening or naming, and includes tools exclu
 the previous list stays unavailable for calls until a clean refresh succeeds. Pattern matching can
 flag non-secret text, cannot recognize every secret, and does not inspect encoded values. Tool
 results, other inherited values, OAuth tokens and some logs are outside the tool-metadata check.
-The agent's separate metadata scan can also reject schemas that merely define fields with names
-such as `api_key`, even when the schema contains no credential value.
+The agent accepts simple string declarations for fields named `api_key`, `password`, or other
+sensitive-looking names. These declarations may contain `title`, `description`, `writeOnly`,
+`readOnly`, `deprecated`, and nonnegative `minLength` or `maxLength`; they are scanned before use.
+Declarations with defaults, examples, or other annotations remain subject to the ordinary scan
+and may be refused. Actual tool arguments are still checked separately for sensitive values.
 When an unusable schema is reported, a scalar type value is redacted before the warning is
 shortened; arrays and objects are described by kind without printing their contents.
 For an agent-facing tool call, these protected values are also redacted from text and displayed structured values before

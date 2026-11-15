@@ -155,6 +155,9 @@ Removing a personal server from your settings prevents it being selected in a fu
   credential pattern, even if the tool is excluded by `include_tools`. After a refused refresh,
   server status reports the error and calls stay blocked until a clean list is received. This
   check can flag non-secrets and cannot find every secret.
+- Simple string field declarations named `api_key` or `password` can be offered to the model.
+  Definitions with defaults, examples, or other annotations may still be refused. Actual tool
+  arguments remain subject to the credential checks described in the reference.
 - The CLI has no MCP OAuth login command. Review IDs do not verify server binaries, files, or
   environment values. Inspection is offline and cannot prove that a server will connect or is safe.
 

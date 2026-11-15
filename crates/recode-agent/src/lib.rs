@@ -1070,7 +1070,7 @@ impl Agent {
                 None => 8192,
             };
             request.tools = tools.specs.clone();
-            let request_hash = checked_hash(&request)?;
+            let request_hash = checked_request_hash(&request)?;
             let call_id = if let (Some(session), Some(run)) = (&self.session, run) {
                 let start = ModelCallStart {
                     channel: Channel::Main,
@@ -1838,14 +1838,70 @@ fn clean_text(text: &str) -> Result<String, AgentError> {
 
 fn checked_hash(value: &impl Serialize) -> Result<String, AgentError> {
     let value = serde_json::to_value(value)?;
-    require_clean(&value)?;
-    let encoded = serde_json::to_vec(&value)?;
+    hash_after_scan(&value, &value)
+}
+
+fn checked_request_hash(request: &ModelRequest) -> Result<String, AgentError> {
+    if !request
+        .tools
+        .iter()
+        .any(|tool| matches!(&tool.source, recode_core::ToolSource::Mcp { .. }))
+    {
+        return checked_hash(request);
+    }
+    let value = serde_json::to_value(request)?;
+    let mut scan_value = value.clone();
+    mcp::prepare_request_scan(&mut scan_value);
+    hash_after_scan(&value, &scan_value)
+}
+
+fn hash_after_scan(value: &Value, scan_value: &Value) -> Result<String, AgentError> {
+    require_clean(scan_value)?;
+    let encoded = serde_json::to_vec(value)?;
     Ok(hex::encode(recode_ffi::sha256(&encoded)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_hash_covers_the_exact_schema_without_weakening_other_scans() {
+        let mut request = ModelRequest::simple("mock", Channel::Main, "system", Vec::new());
+        let mut tool = ToolSpec::builtin(
+            "mcp__local__inspect",
+            "Inspect",
+            serde_json::json!({"type":"object", "properties": {
+                "api_key":{"type":"string", "description":"Reference one"}
+            }}),
+            recode_core::Effect::NonIdempotentEffect,
+        );
+        tool.source = recode_core::ToolSource::Mcp {
+            server: "local".into(),
+        };
+        request.tools.push(tool);
+        let first = checked_request_hash(&request).unwrap();
+        request.tools[0].input_schema["properties"]["api_key"]["description"] =
+            serde_json::json!("Reference two");
+        let second = checked_request_hash(&request).unwrap();
+        assert_ne!(first, second, "the actual schema must be hashed");
+
+        request.tools[0].source = recode_core::ToolSource::Builtin;
+        assert!(matches!(
+            checked_request_hash(&request),
+            Err(AgentError::Redaction)
+        ));
+        request.tools[0].source = recode_core::ToolSource::Mcp {
+            server: "local".into(),
+        };
+        request
+            .system
+            .push(SystemPart::stable(format!("sk-{}", "j".repeat(32))));
+        assert!(matches!(
+            checked_request_hash(&request),
+            Err(AgentError::Redaction)
+        ));
+    }
 
     #[test]
     fn context_warning_uses_only_observed_nonoverflowing_lower_bounds() {

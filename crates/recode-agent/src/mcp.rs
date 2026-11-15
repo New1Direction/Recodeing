@@ -15,6 +15,97 @@ use std::sync::Arc;
 const MAX_TOOLS: usize = 64;
 const MAX_SPECS_BYTES: usize = 1024 * 1024;
 
+/// A small schema declaration is not a credential value. Keep this deliberately narrow: fields
+/// such as `default`, `const`, `enum`, and `examples` can contain actual values and must not be
+/// exempted from the ordinary metadata scan.
+fn simple_sensitive_field(value: &Value) -> bool {
+    let Some(fields) = value.as_object() else {
+        return false;
+    };
+    fields.get("type").and_then(Value::as_str) == Some("string")
+        && fields.iter().all(|(key, value)| match key.as_str() {
+            "type" => value.as_str() == Some("string"),
+            "title" | "description" => value.is_string(),
+            "writeOnly" | "readOnly" | "deprecated" => value.is_boolean(),
+            "minLength" | "maxLength" => value.as_u64().is_some(),
+            _ => false,
+        })
+        && require_clean(value).is_ok()
+}
+
+/// Mask only safe property declarations in a copy used for redaction checks. Walk schema-bearing
+/// keywords, not arbitrary objects: an example or default can itself look like a schema.
+fn prepare_schema_scan(schema: &mut Value) {
+    let mut pending = vec![schema];
+    while let Some(node) = pending.pop() {
+        let Some(fields) = node.as_object_mut() else {
+            continue;
+        };
+        for (keyword, value) in fields {
+            match keyword.as_str() {
+                "properties" => {
+                    if let Some(properties) = value.as_object_mut() {
+                        for (name, declaration) in properties {
+                            if recode_tape::redact::is_sensitive_key(name)
+                                && simple_sensitive_field(declaration)
+                            {
+                                *declaration = Value::Null;
+                            } else {
+                                pending.push(declaration);
+                            }
+                        }
+                    }
+                }
+                "$defs" | "definitions" | "dependentSchemas" | "patternProperties"
+                | "dependencies" => {
+                    if let Some(schemas) = value.as_object_mut() {
+                        pending.extend(schemas.values_mut());
+                    }
+                }
+                "allOf" | "anyOf" | "oneOf" | "prefixItems" => {
+                    if let Some(schemas) = value.as_array_mut() {
+                        pending.extend(schemas);
+                    }
+                }
+                "items" => match value {
+                    Value::Array(schemas) => pending.extend(schemas),
+                    _ => pending.push(value),
+                },
+                "additionalProperties"
+                | "additionalItems"
+                | "contains"
+                | "propertyNames"
+                | "not"
+                | "if"
+                | "then"
+                | "else"
+                | "unevaluatedProperties"
+                | "unevaluatedItems"
+                | "contentSchema" => pending.push(value),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Apply the same narrow schema rule when checking a whole model request before it is hashed.
+/// Only schemas belonging to MCP tools are changed in this scan copy.
+pub(super) fn prepare_request_scan(request: &mut Value) {
+    let Some(tools) = request.get_mut("tools").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for tool in tools {
+        let is_mcp = tool
+            .get("source")
+            .and_then(|source| source.get("kind"))
+            .and_then(Value::as_str)
+            == Some("mcp");
+        if is_mcp && let Some(schema) = tool.get_mut("input_schema") {
+            prepare_schema_scan(schema);
+        }
+    }
+}
+
 /// The exact handles and definitions offered for a turn. Never resolve a name again at dispatch.
 pub(super) struct Snapshot {
     pub specs: Vec<ToolSpec>,
@@ -50,7 +141,11 @@ impl Snapshot {
                     ));
                 }
                 let value = serde_json::to_value(&spec)?;
-                require_clean(&value)?;
+                let mut scan_value = value.clone();
+                if let Some(schema) = scan_value.get_mut("input_schema") {
+                    prepare_schema_scan(schema);
+                }
+                require_clean(&scan_value)?;
                 size = size.saturating_add(serde_json::to_vec(&value)?.len());
                 if size > MAX_SPECS_BYTES {
                     return Err(AgentError::Session(

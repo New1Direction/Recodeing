@@ -374,6 +374,123 @@ async fn external_text_is_redacted_before_observation_and_storage() {
 }
 
 #[tokio::test]
+async fn simple_sensitive_field_declarations_can_be_offered_without_changing_the_schema() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, fake, _) = setup(dir.path(), false, false, "Inspect", "ok").await;
+    let schema = json!({"type":"object", "properties": {
+        "api_key":{"type":"string", "description":"Credential reference", "writeOnly":true},
+        "nested":{"type":"object", "properties":{"access_token":{"type":"string"}}}
+    }, "allOf":[{"properties":{"password":{"type":"string"}}}]});
+    fake.info.lock().unwrap()[0].input_schema = schema.clone();
+    hub.reload("local").await.unwrap();
+
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::text("Done.")],
+    ));
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+    agent.attach_mcp(hub.clone()).unwrap();
+    agent.turn("Inspect", |_| {}).await.unwrap();
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1);
+    let spec = requests[0]
+        .tools
+        .iter()
+        .find(|spec| spec.name == "mcp__local__inspect")
+        .unwrap();
+    assert_eq!(spec.input_schema, schema);
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(store.model_calls(&take).unwrap().len(), 1);
+    hub.shutdown().await;
+}
+
+#[tokio::test]
+async fn sensitive_field_declarations_with_example_values_are_not_offered() {
+    for key in ["default", "const", "enum", "examples"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (hub, fake, _) = setup(dir.path(), false, false, "Inspect", "ok").await;
+        let mut field = Map::new();
+        field.insert("type".into(), json!("string"));
+        let value = if matches!(key, "enum" | "examples") {
+            json!(["fixture-private-value"])
+        } else {
+            json!("fixture-private-value")
+        };
+        field.insert(key.into(), value);
+        fake.info.lock().unwrap()[0].input_schema =
+            json!({"type":"object", "properties":{"api_key":field}});
+        hub.reload("local").await.unwrap();
+
+        let provider = Arc::new(MockProvider::with_steps(
+            "mock",
+            vec![MockStep::text("Done.")],
+        ));
+        let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+        agent.attach_mcp(hub.clone()).unwrap();
+        assert!(matches!(
+            agent.turn("Inspect", |_| {}).await,
+            Err(AgentError::Redaction)
+        ));
+        assert_eq!(provider.request_count(), 0);
+        assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+        hub.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn schema_shaped_data_in_a_default_is_not_treated_as_a_declaration() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, fake, _) = setup(dir.path(), false, false, "Inspect", "ok").await;
+    fake.info.lock().unwrap()[0].input_schema = json!({"type":"object", "properties": {
+        "data":{"type":"object", "default":{"properties": {
+            "api_key":{"type":"string", "description":"fixture-private-value"}
+        }}}
+    }});
+    hub.reload("local").await.unwrap();
+
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::text("Done.")],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.attach_mcp(hub.clone()).unwrap();
+    assert!(matches!(
+        agent.turn("Inspect", |_| {}).await,
+        Err(AgentError::Redaction)
+    ));
+    assert_eq!(provider.request_count(), 0);
+    hub.shutdown().await;
+}
+
+#[tokio::test]
+async fn allowing_a_sensitive_field_declaration_does_not_allow_its_value_in_a_tool_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, fake, _) = setup(dir.path(), false, false, "Inspect", "ok").await;
+    fake.info.lock().unwrap()[0].input_schema =
+        json!({"type":"object", "properties":{"api_key":{"type":"string"}}});
+    hub.reload("local").await.unwrap();
+
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::tool(
+            "mcp__local__inspect",
+            json!({"api_key":"fixture-private-value"}),
+        )],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.attach_mcp(hub.clone()).unwrap();
+    assert!(matches!(
+        agent.turn("Inspect", |_| {}).await,
+        Err(AgentError::Redaction)
+    ));
+    assert_eq!(provider.request_count(), 1);
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+    hub.shutdown().await;
+}
+
+#[tokio::test]
 async fn credential_like_remote_tool_name_is_never_offered_to_the_model() {
     let dir = tempfile::tempdir().unwrap();
     let (hub, fake, _) = setup(dir.path(), false, false, "Inspect", "ok").await;
