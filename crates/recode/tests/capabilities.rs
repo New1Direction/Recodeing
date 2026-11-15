@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v40");
+    assert_eq!(report["format"], "recode-cli-capabilities@v41");
     assert_eq!(
         report["swarm_handoff"]["require_context_match_flag"],
         "--swarm-require-context-match"
@@ -238,15 +238,15 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     );
     assert_eq!(
         report["fixture_comparison"]["input_format"],
-        "recode-fixture-comparison-input@v1"
+        "recode-fixture-comparison-input@v2"
     );
     assert_eq!(
         report["fixture_comparison"]["report_format"],
-        "recode-fixture-comparison@v1"
+        "recode-fixture-comparison@v2"
     );
     assert_eq!(
         report["fixture_comparison"]["fixture_suite"],
-        "recode-project-eval@v1"
+        "recode-project-eval@v2"
     );
     assert_eq!(
         report["fixture_comparison"]["max_manifest_bytes"],
@@ -260,6 +260,14 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(report["fixture_comparison"]["runs_agents"], false);
     assert_eq!(
         report["fixture_comparison"]["regrades_completed_fixtures"],
+        true
+    );
+    assert_eq!(
+        report["fixture_comparison"]["rejects_overlapping_resolved_fixture_paths"],
+        true
+    );
+    assert_eq!(
+        report["fixture_comparison"]["observed_hardlinked_project_files_unscored"],
         true
     );
     assert_eq!(

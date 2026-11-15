@@ -197,7 +197,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         "swarm_roles_supported": false
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v40",
+        "format": "recode-cli-capabilities@v41",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "swarm_handoff": {
@@ -402,6 +402,8 @@ pub(super) fn print_capabilities() -> Result<()> {
             "calls_model": false,
             "runs_agents": false,
             "regrades_completed_fixtures": true,
+            "rejects_overlapping_resolved_fixture_paths": true,
+            "observed_hardlinked_project_files_unscored": true,
             "authenticates_run_conditions": false,
             "unix_only": true
         },

@@ -22,8 +22,8 @@ fn command(root: &Path, manifest: &str) -> Output {
 
 fn manifest(repetitions: u32) -> Value {
     json!({
-        "format":"recode-fixture-comparison-input@v1",
-        "suite":"recode-project-eval@v1",
+        "format":"recode-fixture-comparison-input@v2",
+        "suite":"recode-project-eval@v2",
         "cases":[CASE], "repetitions":repetitions,
         "arms":[
             {"id":"first","agent":"Recodeing","version":"local build","model":"model-a","budget":"10 calls"},
@@ -79,7 +79,7 @@ fn comparison_regrades_each_pair_and_keeps_unknowns_separate() {
     let output = command(root, "comparison.json");
     assert!(!output.status.success());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-fixture-comparison@v1");
+    assert_eq!(report["format"], "recode-fixture-comparison@v2");
     assert_eq!(report["grader_version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(
         report["summary"],
@@ -205,6 +205,19 @@ fn invalid_or_reused_inputs_are_rejected_before_a_report() {
     assert!(!command(root, "comparison.json").status.success());
 
     input["suite"] = json!("recode-project-eval@v1");
+    save(root, &input);
+    let old_suite = command(root, "comparison.json");
+    assert!(!old_suite.status.success());
+    assert!(old_suite.stdout.is_empty());
+
+    input["suite"] = json!("recode-project-eval@v2");
+    input["format"] = json!("recode-fixture-comparison-input@v1");
+    save(root, &input);
+    let old_format = command(root, "comparison.json");
+    assert!(!old_format.status.success());
+    assert!(old_format.stdout.is_empty());
+
+    input["format"] = json!("recode-fixture-comparison-input@v2");
     let secret = "sk-abcdefghijklmnopqrstuvwxyz0123456789";
     input["arms"][0]["agent"] = json!(secret);
     save(root, &input);
@@ -212,6 +225,57 @@ fn invalid_or_reused_inputs_are_rejected_before_a_report() {
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     assert!(!String::from_utf8_lossy(&output.stderr).contains(secret));
+}
+
+#[test]
+fn nested_fixture_directories_are_rejected_before_a_report() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let parent = create(root, "parent", true);
+    fs::create_dir(Path::new(&parent).join(".git")).unwrap();
+    let nested = create(root, "parent/.git/nested", true);
+    for (first, second) in [(&parent, &nested), (&nested, &parent)] {
+        let mut input = manifest(1);
+        input["runs"] = json!([
+            {"case":CASE,"attempt":1,"arm":"first","state":"completed","fixture_dir":first},
+            {"case":CASE,"attempt":1,"arm":"second","state":"completed","fixture_dir":second}
+        ]);
+        save(root, &input);
+        let output = command(root, "comparison.json");
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("overlapping"));
+    }
+}
+
+#[test]
+fn hardlinked_fixture_files_make_comparison_unscored() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let first = create(root, "first", true);
+    let second = create(root, "second", true);
+    let first_file = Path::new(&first).join("src/config.py");
+    let second_file = Path::new(&second).join("src/config.py");
+    fs::remove_file(&second_file).unwrap();
+    fs::hard_link(&first_file, &second_file).unwrap();
+    let mut input = manifest(1);
+    input["runs"] = json!([
+        {"case":CASE,"attempt":1,"arm":"first","state":"completed","fixture_dir":first},
+        {"case":CASE,"attempt":1,"arm":"second","state":"completed","fixture_dir":second}
+    ]);
+    save(root, &input);
+    let output = command(root, "comparison.json");
+    assert!(!output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["summary"]["unscored"], 1);
+    assert_eq!(
+        report["pairs"][0]["results"][0]["reason"],
+        "fixture_unavailable"
+    );
+    assert_eq!(
+        report["pairs"][0]["results"][1]["reason"],
+        "fixture_unavailable"
+    );
 }
 
 #[test]

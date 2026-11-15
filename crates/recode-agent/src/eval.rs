@@ -27,7 +27,7 @@ use std::time::Instant;
 
 pub const FORMAT: &str = "recode-eval@v1";
 /// Version of the multi-file fixtures and their comparison report.
-pub const PROJECT_FORMAT: &str = "recode-project-eval@v1";
+pub const PROJECT_FORMAT: &str = "recode-project-eval@v2";
 /// Version of the behavioral C fixtures; v2 expands the tested input cases.
 pub const CODE_FORMAT: &str = "recode-code-eval@v2";
 const CASES: [Case; 3] = [Case::Settings, Case::Summary, Case::Clamp];
@@ -51,6 +51,13 @@ enum Case {
 }
 
 impl Case {
+    fn is_project(self) -> bool {
+        matches!(
+            self,
+            Self::ProjectRename | Self::ProjectPort | Self::ProjectSummary
+        )
+    }
+
     fn id(self) -> &'static str {
         match self {
             Self::Settings => "settings-port",
@@ -439,9 +446,10 @@ pub fn create_project_fixture(id: &str, root: &Path) -> Result<(), FixtureError>
     create_fixture(project_case(id)?, root).map_err(FixtureError::Create)
 }
 
-/// Grade project content with the same checks as `recode-project-eval@v1`. A root `.git`
-/// directory is ignored to support external agents that require Git. Path checks do not protect
-/// against concurrent changes by another process.
+/// Grade project content with the same checks as `recode-project-eval@v2`. A root `.git`
+/// directory is ignored to support external agents that require Git. Observed non-singly linked
+/// files make the grade unavailable, as do hosts that cannot check link counts. Path checks do not
+/// protect against concurrent changes by another process.
 pub fn grade_project_fixture(id: &str, root: &Path) -> Result<bool, FixtureError> {
     let case = project_case(id)?;
     let metadata = fs::symlink_metadata(root).map_err(FixtureError::Read)?;
@@ -699,8 +707,18 @@ pub async fn run(
 fn grade_code(case: Case, root: &Path, vm: &recode_tools::VmConfig) -> Result<bool, String> {
     let mut files = BTreeMap::new();
     let mut entries = 0;
-    if !collect(root, root, 0, &mut entries, &mut files, false)
-        .map_err(|_| "fixture_read".to_string())?
+    if !collect(
+        root,
+        root,
+        0,
+        &mut entries,
+        &mut files,
+        CollectOptions {
+            ignore_root_git: false,
+            require_singly_linked: false,
+        },
+    )
+    .map_err(|_| "fixture_read".to_string())?
     {
         return Ok(false);
     }
@@ -934,7 +952,17 @@ fn grade(case: Case, root: &Path) -> std::io::Result<bool> {
 fn grade_with_git(case: Case, root: &Path, ignore_root_git: bool) -> std::io::Result<bool> {
     let mut files = BTreeMap::new();
     let mut entries = 0;
-    if !collect(root, root, 0, &mut entries, &mut files, ignore_root_git)? {
+    if !collect(
+        root,
+        root,
+        0,
+        &mut entries,
+        &mut files,
+        CollectOptions {
+            ignore_root_git,
+            require_singly_linked: case.is_project(),
+        },
+    )? {
         return Ok(false);
     }
     let expected = case.expected();
@@ -963,13 +991,30 @@ fn grade_with_git(case: Case, root: &Path, ignore_root_git: bool) -> std::io::Re
     Ok(true)
 }
 
+#[derive(Clone, Copy)]
+struct CollectOptions {
+    ignore_root_git: bool,
+    require_singly_linked: bool,
+}
+
+#[cfg(unix)]
+fn singly_linked(metadata: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    metadata.nlink() == 1
+}
+
+#[cfg(not(unix))]
+fn singly_linked(_metadata: &fs::Metadata) -> bool {
+    false
+}
+
 fn collect(
     root: &Path,
     dir: &Path,
     depth: usize,
     entries: &mut usize,
     files: &mut BTreeMap<String, Vec<u8>>,
-    ignore_root_git: bool,
+    options: CollectOptions,
 ) -> std::io::Result<bool> {
     if depth > MAX_DEPTH {
         return Ok(false);
@@ -985,15 +1030,22 @@ fn collect(
         if ty.is_symlink() {
             return Ok(false);
         }
-        if ignore_root_git && depth == 0 && ty.is_dir() && entry.file_name() == ".git" {
+        if options.ignore_root_git && depth == 0 && ty.is_dir() && entry.file_name() == ".git" {
             continue;
         }
         if ty.is_dir() {
-            if !collect(root, &path, depth + 1, entries, files, ignore_root_git)? {
+            if !collect(root, &path, depth + 1, entries, files, options)? {
                 return Ok(false);
             }
         } else if ty.is_file() {
-            if files.len() >= MAX_FILES || entry.metadata()?.len() > MAX_BYTES {
+            let metadata = entry.metadata()?;
+            if options.require_singly_linked && !singly_linked(&metadata) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "a project fixture file is not singly linked",
+                ));
+            }
+            if files.len() >= MAX_FILES || metadata.len() > MAX_BYTES {
                 return Ok(false);
             }
             let Ok(relative) = path.strip_prefix(root) else {
@@ -1126,6 +1178,28 @@ mod tests {
             fs::write(root.join(unrelated), "unrelated change").unwrap();
             assert!(!grade(case, &root).unwrap());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn project_grading_does_not_score_hardlinked_fixture_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("fixture");
+        create_fixture(Case::ProjectRename, &root).unwrap();
+        for (name, expected) in Case::ProjectRename.expected() {
+            let Expected::Text(text) = expected else {
+                panic!("expected a text fixture");
+            };
+            fs::write(root.join(name), text).unwrap();
+        }
+        assert!(grade_project_fixture(Case::ProjectRename.id(), &root).unwrap());
+        let external = temp.path().join("shared");
+        fs::write(&external, "LOG_LABEL = \"MAX_RETRIES_LOG\"\n").unwrap();
+        let file = root.join("src/log.py");
+        fs::remove_file(&file).unwrap();
+        fs::hard_link(&external, &file).unwrap();
+        assert!(grade_project_fixture(Case::ProjectRename.id(), &root).is_err());
+        assert!(grade(Case::ProjectRename, &root).is_err());
     }
 
     #[cfg(unix)]

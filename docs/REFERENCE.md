@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v40` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v41` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -1769,7 +1769,9 @@ JSON report is `recode-eval@v1`.
 For a small multi-file comparison, use `--eval-project`. It checks a configuration rename across
 code and documentation, a matching port change in configuration and documentation, and a summary
 across two data files. It also checks that unrelated files are unchanged. The report format is
-`recode-project-eval@v1`. For an offline demonstration of its plumbing:
+`recode-project-eval@v2`. Version 2 treats an observed hard-linked fixture file as unavailable,
+so it cannot produce a passing or failing grade from shared file data. For an offline demonstration
+of its plumbing:
 
 ```sh
 ./target/debug/recode --eval --eval-project --mock examples/mock-project-eval.json --model offline
@@ -1802,7 +1804,9 @@ print the fixture-suite version; use the same version and case for both sides of
 
 **Fixture limits:** These are small, public, fixed tasks and do not establish general performance.
 Grading allows at most 32 entries, eight directory levels and 256 KiB per file. It does not inspect
-the ignored root `.git` directory; elsewhere it rejects symlinks. A `.git` symlink or file at the
+the ignored root `.git` directory; elsewhere it rejects symlinks. On Unix, an observed file with
+a link count other than one makes the grade unavailable; hosts unable to check link counts cannot score
+these project fixtures. A `.git` symlink or file at the
 root is rejected. Grading does not protect against concurrent filesystem changes. Creation can also race with another
 process changing the directory. Stop the agent before grading. A
 failed creation can leave a partially populated directory for you to inspect or remove. Run other
@@ -1827,8 +1831,8 @@ the illustrative descriptions and measurements with your own; use `null` for any
 
 ```json
 {
-  "format": "recode-fixture-comparison-input@v1",
-  "suite": "recode-project-eval@v1",
+  "format": "recode-fixture-comparison-input@v2",
+  "suite": "recode-project-eval@v2",
   "cases": ["project-config-rename"],
   "repetitions": 1,
   "arms": [
@@ -1846,6 +1850,10 @@ the illustrative descriptions and measurements with your own; use `null` for any
 recode evaluate compare comparison.json > comparison-report.json
 ```
 
+The input and report use `recode-fixture-comparison-input@v2` and
+`recode-fixture-comparison@v2`. Older v1 manifests need their format and suite updated before
+regrading, and may need separate fixture copies. Keep older reports to preserve their original results.
+
 The report contains one result for each arm, case and attempt, plus counts of both passing, only
 the first passing, only the second passing, neither passing, and unscored pairs. A `completed` run
 is scored from its fixture directory with the existing project fixture grader. `errored`,
@@ -1856,19 +1864,21 @@ It includes the grader's package version and fixture-suite version; record its e
 separately because a package version can cover multiple builds.
 
 Choose one to three distinct project cases and one to five repetitions; each completed run needs a
-distinct directory. Attempts are numbered from one for each case. The two arm IDs must be distinct.
+distinct directory whose resolved path does not contain or sit inside another completed run's
+resolved path. Attempts are numbered from one for each case. The two arm IDs must be distinct.
 Arm descriptions may include `version`, `provider`, `model`, `guidance`, `tools`, `sandbox`, and
 `budget`; they apply to all attempts for that arm. Omit a field or set it to `null` when unknown.
 Run metrics are optional non-negative integers; costs are in millionths of a US dollar. Missing
 values remain `null`. A run that is not
 `completed` must omit its fixture directory. Duplicate or unplanned runs, unknown cases, a different
-suite version, and reused completed directories are rejected.
+suite version, reused completed directories, and overlapping resolved fixture paths are rejected.
 
 **Comparison limits:** Conditions and measurements are self-reported, not verified. Different
 models, permissions, prompts, budgets, ordering, timing or environments can make results
 incomparable. These public fixed fixtures are small and can be overfit; their grades are not an
-independent benchmark or a measure of general coding ability. No process isolation or randomization
-is provided, and the grader does not protect against a concurrent process changing files. The
+independent benchmark or a measure of general coding ability. The path and link checks do not prove
+separate storage: mounts, hidden files and later changes can still couple runs. No process isolation
+or randomization is provided, and the grader does not protect against a concurrent process changing files. The
 manifest is limited to 128 KiB and must be a singly linked regular file beneath the working
 directory without symlinks; fixture paths can be absolute or relative to that directory. Arm
 metadata fields are limited to 256 bytes, arm IDs to 48 bytes, and fixture paths to 4,096 bytes.

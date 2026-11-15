@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-pub(super) const INPUT_FORMAT: &str = "recode-fixture-comparison-input@v1";
-pub(super) const REPORT_FORMAT: &str = "recode-fixture-comparison@v1";
+pub(super) const INPUT_FORMAT: &str = "recode-fixture-comparison-input@v2";
+pub(super) const REPORT_FORMAT: &str = "recode-fixture-comparison@v2";
 pub(super) const MAX_MANIFEST_BYTES: usize = 128 * 1024;
 pub(super) const MAX_REPORT_BYTES: usize = 256 * 1024;
 const MAX_REPETITIONS: u32 = 5;
@@ -175,12 +175,18 @@ fn validate(manifest: &Manifest) -> Result<()> {
                 {
                     bail!("a fixture directory path is empty, unsafe, or too long");
                 }
-                // Only use canonical paths to detect two references to one workspace. The grader
-                // still receives the original path and rejects a symlink at its root.
-                if let Ok(root) = path.canonicalize()
-                    && !roots.insert(root)
-                {
-                    bail!("each completed comparison run needs a distinct fixture directory");
+                // Use canonical paths to detect reused or nested workspaces. The grader still
+                // receives the original path and rejects a symlink at its root.
+                if let Ok(root) = path.canonicalize() {
+                    if roots
+                        .iter()
+                        .any(|other: &PathBuf| root.starts_with(other) || other.starts_with(&root))
+                    {
+                        bail!(
+                            "each completed comparison run needs a distinct fixture directory with no overlapping paths"
+                        );
+                    }
+                    roots.insert(root);
                 }
             }
             (RunState::Completed, None) => bail!("a completed run needs a fixture directory"),
