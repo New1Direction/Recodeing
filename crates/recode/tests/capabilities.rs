@@ -21,7 +21,34 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v36");
+    assert_eq!(report["format"], "recode-cli-capabilities@v37");
+    assert_eq!(
+        report["swarm_handoff"]["compare_context_flag"],
+        "--swarm-compare-context"
+    );
+    assert_eq!(
+        report["swarm_handoff"]["context_json_flag"],
+        "--swarm-context-json"
+    );
+    assert_eq!(
+        report["swarm_handoff"]["context_format"],
+        "recode-swarm-context@v1"
+    );
+    assert_eq!(report["swarm_handoff"]["context_max_files"], 2000);
+    assert_eq!(
+        report["swarm_handoff"]["context_max_bytes"],
+        16 * 1024 * 1024
+    );
+    assert_eq!(report["swarm_handoff"]["context_deadline_seconds"], 5);
+    assert_eq!(
+        report["swarm_handoff"]["context_deadline_checked_between_files"],
+        true
+    );
+    assert_eq!(report["swarm_handoff"]["context_authentication"], false);
+    assert_eq!(
+        report["swarm_handoff"]["context_includes_files_omitted_from_snapshot"],
+        false
+    );
     assert_eq!(report["swarm_handoff"]["plan_flag"], "--swarm-plan");
     assert_eq!(
         report["swarm_handoff"]["handoff_format"],

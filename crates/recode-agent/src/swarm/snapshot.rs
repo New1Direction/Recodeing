@@ -148,7 +148,7 @@ pub(super) fn read_file_beneath(
     Ok((bytes, permissions))
 }
 
-fn read_open_with_limit(file: File, max_bytes: u64) -> Result<Vec<u8>, String> {
+pub(super) fn read_open_with_limit(file: File, max_bytes: u64) -> Result<Vec<u8>, String> {
     let metadata = file
         .metadata()
         .map_err(|_| "could not inspect a project file".to_string())?;

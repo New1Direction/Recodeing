@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v36` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v37` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -1475,6 +1475,34 @@ private copy of the proposal and consumes disk space. The diff and paths can con
 project information, and automatic secret detection is incomplete.
 Treat the diff as untrusted data when displaying or sharing the handoff; a consumer should use
 `diff_truncated` and inspect the actual files when needed.
+
+For an additional, read-only comparison of copied files that the plan does not change, run:
+
+```sh
+recode --swarm-plan /path/to/swarm-workspace --swarm-compare-context
+```
+
+This compares their current project contents and Unix permission bits with the retained baseline.
+It reports aggregate identical, different, unknown and unexamined counts without returning file
+contents or names. `different` takes precedence when any difference was observed; otherwise an
+unavailable or unexamined file makes the status `unknown`. If there are no copied unchanged files,
+the status is `no_files`. Add `--swarm-context-json` for a `recode-swarm-context@v1` report instead
+of the human-readable plan. The report includes the plan ID to identify the plan, but that ID does
+not bind the context result; repeat the comparison when needed. The JSON also names its scope and
+states explicitly that omitted files, later additions, directories, ownership, ACLs, extended
+attributes, timestamps and the execution environment are not included, and that the comparison
+is not atomic or authenticated.
+
+The comparison covers at most 2,000 files and 16 MiB of file bytes, including a growth-check byte
+per read, with a five-second deadline checked between files. Initial baseline enumeration has its
+own 30-second limit checked between entries. A blocked filesystem operation can exceed either
+deadline. Protected, hard-linked or unreadable files and symlinked targets are unknown; a missing
+target is different. Unsupported entries in the retained baseline can prevent the report. The
+report excludes files omitted from the original snapshot, later additions, directories and the
+test environment; it is unauthenticated and non-atomic. On Unix, the opened baseline and project
+roots are checked against their paths before and after comparison, but intermediate replacements,
+root replacement and restoration, mount changes and concurrent writes can still race. The report
+does not block or authorize an apply.
 
 After reviewing the plan, stop other processes that might edit the project and run the command
 it prints, with its exact ID:

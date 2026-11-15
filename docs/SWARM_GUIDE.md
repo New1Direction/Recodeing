@@ -76,6 +76,11 @@ Review the actual files as well as the displayed diff. A diff may be redacted or
 The plan checks affected project files against the starting snapshot. A failed requested check,
 an incomplete run, an existing application journal, or a conflict can prevent planning.
 
+To also compare unchanged files that the swarm copied from the project, add
+`--swarm-compare-context`. The report shows counts only; it does not cover files omitted from the
+copy or later additions, and it does not stop an apply. Use `--swarm-context-json` with that flag
+for a separate machine-readable report.
+
 If you choose to proceed, stop other processes that might change the project and use the exact
 plan ID printed by the preceding command:
 

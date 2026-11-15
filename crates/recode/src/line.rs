@@ -197,7 +197,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         "swarm_roles_supported": false
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v36",
+        "format": "recode-cli-capabilities@v37",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "swarm_handoff": {
@@ -211,7 +211,16 @@ pub(super) fn print_capabilities() -> Result<()> {
             "comparison_refreshed_before_apply": true,
             "unknown_check_match_refused": true,
             "check_evidence_authenticated": false,
-            "comparison_atomic": false
+            "comparison_atomic": false,
+            "compare_context_flag": "--swarm-compare-context",
+            "context_json_flag": "--swarm-context-json",
+            "context_format": recode_agent::swarm::handoff::CONTEXT_FORMAT,
+            "context_max_files": recode_agent::swarm::handoff::CONTEXT_MAX_FILES,
+            "context_max_bytes": recode_agent::swarm::handoff::CONTEXT_MAX_BYTES,
+            "context_deadline_seconds": recode_agent::swarm::handoff::CONTEXT_MAX_SECONDS,
+            "context_deadline_checked_between_files": true,
+            "context_authentication": false,
+            "context_includes_files_omitted_from_snapshot": false
         },
         "json_input": {
             "flag": "--stream-input",

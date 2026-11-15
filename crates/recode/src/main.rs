@@ -208,6 +208,12 @@ struct Args {
     /// Print the reviewed plan as a versioned JSON handoff (contains project paths and diff).
     #[arg(long, requires = "swarm_plan")]
     swarm_plan_json: bool,
+    /// Compare copied, unchanged baseline files with the current project during plan review.
+    #[arg(long, requires = "swarm_plan", conflicts_with = "swarm_plan_json")]
+    swarm_compare_context: bool,
+    /// Print the copied-context comparison as JSON instead of the human-readable plan.
+    #[arg(long, requires = "swarm_compare_context")]
+    swarm_context_json: bool,
     /// Apply a previously reviewed plan to the current project; requires its exact plan ID.
     #[arg(long, value_name = "DIR", requires = "swarm_plan_id", conflicts_with_all = ["prompt", "resume", "list_takes", "swarm", "eval", "swarm_inspect", "swarm_plan", "doctor"])]
     swarm_apply: Option<PathBuf>,
@@ -712,10 +718,29 @@ async fn run_cli() -> Result<()> {
                 terminal_safe(&workspace.join("apply.jsonl").to_string_lossy())
             );
             println!("Review and test the resulting project.");
-        } else if args.swarm_plan_json {
-            let json = serde_json::to_string_pretty(&plan.handoff())?;
-            println!("{}", json_terminal_safe(&json));
         } else {
+            let context = if args.swarm_compare_context {
+                Some(swarm::handoff::compare_copied_context(
+                    &plan,
+                    &home,
+                    dirs.as_ref(),
+                )?)
+            } else {
+                None
+            };
+            if args.swarm_context_json {
+                let report = context
+                    .as_ref()
+                    .context("context comparison is unavailable")?;
+                let json = serde_json::to_string_pretty(report)?;
+                println!("{}", json_terminal_safe(&json));
+                return Ok(());
+            }
+            if args.swarm_plan_json {
+                let json = serde_json::to_string_pretty(&plan.handoff())?;
+                println!("{}", json_terminal_safe(&json));
+                return Ok(());
+            }
             println!(
                 "Project: {}",
                 terminal_safe(&plan.project().to_string_lossy())
@@ -739,6 +764,29 @@ async fn run_cli() -> Result<()> {
                 swarm::handoff::CheckState::NotRequested => println!(
                     "No check was requested; the proposal has not been tested by the swarm."
                 ),
+            }
+            if let Some(context) = &context {
+                let status = match context.status {
+                    swarm::handoff::ContextStatus::Identical => "identical",
+                    swarm::handoff::ContextStatus::Different => "different",
+                    swarm::handoff::ContextStatus::Unknown => "unknown",
+                    swarm::handoff::ContextStatus::NoFiles => "no copied unchanged files",
+                };
+                println!(
+                    "Copied unchanged context: {status} ({} identical, {} different, {} unknown, {} unexamined).",
+                    context.identical, context.different, context.unknown, context.unexamined
+                );
+                if let Some(reason) = &context.stopped_at {
+                    let reason = match reason {
+                        swarm::handoff::ContextStop::FileLimit => "file limit",
+                        swarm::handoff::ContextStop::ByteLimit => "byte limit",
+                        swarm::handoff::ContextStop::TimeLimit => "time limit",
+                    };
+                    println!("Context comparison stopped at the {reason}.");
+                }
+                println!(
+                    "This compares copied unchanged files only; omitted files and the test environment are not covered. The report is unauthenticated."
+                );
             }
             println!("Changes: {}", plan.changes().len());
             for change in plan.changes() {

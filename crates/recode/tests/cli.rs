@@ -2686,6 +2686,11 @@ fn swarm_json_handoff_requires_a_plan() {
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr).contains("--swarm-apply"));
+    for flag in ["--swarm-compare-context", "--swarm-context-json"] {
+        let output = run(temp.path(), temp.path(), &[flag]);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -2702,6 +2707,14 @@ fn strict_swarm_apply_rechecks_synthetic_check_evidence_end_to_end() {
     fs::write(workspace.join("base/file.txt"), "before\n").unwrap();
     fs::write(workspace.join("work/file.txt"), "checked\n").unwrap();
     fs::write(workspace.join("check-reference/file.txt"), "checked\n").unwrap();
+    fs::write(project.join("context.txt"), "shared context\n").unwrap();
+    for directory in ["base", "work", "check-reference"] {
+        fs::write(
+            workspace.join(directory).join("context.txt"),
+            "shared context\n",
+        )
+        .unwrap();
+    }
     // These records are synthetic; no check is run or authenticated by this test.
     let mut journal = String::new();
     for phase in ["build", "check", "review"] {
@@ -2748,6 +2761,78 @@ fn strict_swarm_apply_rechecks_synthetic_check_evidence_end_to_end() {
     assert_eq!(plan["check"]["status"], "passed");
     assert_eq!(plan["check"]["matches_current_proposal"], true);
     let id = plan["plan_id"].as_str().unwrap();
+    let context_args = [
+        "--swarm-plan",
+        workspace_arg,
+        "--swarm-compare-context",
+        "--swarm-context-json",
+    ];
+    let incompatible = run(
+        temp.path(),
+        &project,
+        &[
+            "--swarm-plan",
+            workspace_arg,
+            "--swarm-plan-json",
+            "--swarm-compare-context",
+        ],
+    );
+    assert!(!incompatible.status.success());
+    assert!(incompatible.stdout.is_empty());
+    let context = run(temp.path(), &project, &context_args);
+    assert!(
+        context.status.success(),
+        "{}",
+        String::from_utf8_lossy(&context.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&context.stdout).contains("shared context"));
+    let context: serde_json::Value = serde_json::from_slice(&context.stdout).unwrap();
+    assert_eq!(context["format"], "recode-swarm-context@v1");
+    assert_eq!(context["plan_id"], id);
+    assert_eq!(context["scope"], "copied_unchanged_regular_files");
+    assert_eq!(
+        context["compared_attributes"],
+        "contents_and_unix_mode_bits"
+    );
+    assert_eq!(context["plan_id_binds_context"], false);
+    assert_eq!(context["includes_omitted_files"], false);
+    assert_eq!(context["includes_project_additions"], false);
+    assert_eq!(context["includes_directories"], false);
+    assert_eq!(context["includes_execution_environment"], false);
+    assert_eq!(context["includes_ownership"], false);
+    assert_eq!(context["includes_acls_or_extended_attributes"], false);
+    assert_eq!(context["includes_timestamps"], false);
+    assert_eq!(context["atomic"], false);
+    assert_eq!(context["status"], "identical");
+    assert_eq!(context["copied_unchanged_files"], 1);
+    assert_eq!(context["examined"], 1);
+    assert_eq!(context["authenticated"], false);
+    let human = run(
+        temp.path(),
+        &project,
+        &["--swarm-plan", workspace_arg, "--swarm-compare-context"],
+    );
+    assert!(
+        human.status.success(),
+        "{}",
+        String::from_utf8_lossy(&human.stderr)
+    );
+    let human = String::from_utf8(human.stdout).unwrap();
+    assert!(human.contains("Copied unchanged context: identical"));
+    assert!(!human.contains("shared context"));
+
+    fs::write(project.join("context.txt"), "changed context\n").unwrap();
+    let drift = run(temp.path(), &project, &context_args);
+    assert!(
+        drift.status.success(),
+        "{}",
+        String::from_utf8_lossy(&drift.stderr)
+    );
+    let drift: serde_json::Value = serde_json::from_slice(&drift.stdout).unwrap();
+    assert_eq!(drift["plan_id"], id);
+    assert_eq!(drift["status"], "different");
+    assert_eq!(drift["different"], 1);
+    fs::write(project.join("context.txt"), "shared context\n").unwrap();
     let apply_args = [
         "--swarm-apply",
         workspace_arg,

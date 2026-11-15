@@ -83,7 +83,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v36` | `crates/recode/src/line.rs` | Built-in JSON, steering, shutdown, questions, skills, history, reviewed compaction, fixture comparison, delegation, handoff safeguards and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v37` | `crates/recode/src/line.rs` | Built-in JSON, steering, shutdown, questions, skills, history, reviewed compaction, fixture comparison, delegation, handoff safeguards and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-take-context@v1` | `crates/recode/src/context_take.rs` | Redacted, bounded text snapshot of an explicitly named prior take; not an authenticated or complete transcript |
 | `recode-take-search@v1` | `crates/recode-agent/src/history.rs` | Project-path-scoped search results with bounded redacted index previews; not authenticated or complete |
 | `recode-take-playback@v1` | `crates/recode-agent/src/history.rs` | Separately enabled, bounded pages of visible same-project conversation text; not authenticated or complete |
@@ -114,6 +114,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `recode-swarm-progress@v1`, `recode-swarm-summary@v1` and `@v2` | `crates/recode-agent/src/swarm/progress.rs` | Local phase journal and content-free counts/check flags; v2 identifies an optional retained host-check input; neither is authenticated |
 | `recode-swarm-plan@v2` | `crates/recode-agent/src/swarm/handoff.rs` | Input to the reviewed plan ID, including the check-comparison result; older plan IDs require a fresh review |
 | `recode-swarm-handoff@v1` | `crates/recode-agent/src/swarm/handoff.rs` | JSON view of a reviewed local plan, file hashes, check status, and bounded diff; not authenticated |
+| `recode-swarm-context@v1` | `crates/recode-agent/src/swarm/handoff.rs` | Optional bounded comparison of unchanged copied files with the target project; aggregate, unauthenticated and non-atomic |
 | `recode-swarm-inspection@v1` | `crates/recode/src/main.rs` | JSON view of local phase and application journals, summary availability, and a redacted preview; not authenticated |
 | `recode-helper-batch@v1` | `crates/recode-agent/src/delegate.rs` | Ordered reports from a bounded batch of read-only helpers sharing a filtered local snapshot |
 | `recode-edit-proposal@v4` | `crates/recode-agent/src/delegate.rs` | Bounded untrusted helper diff, usage and limited source comparison; no automatic source application or authentication |

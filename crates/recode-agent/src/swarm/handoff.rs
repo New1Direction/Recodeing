@@ -17,6 +17,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 const PLAN_FORMAT: &str = "recode-swarm-plan@v2";
 /// The versioned, machine-readable view of a reviewed plan.
@@ -28,6 +29,11 @@ const MAX_TOTAL_READ: usize = 128 * 1024 * 1024;
 const MAX_CHANGES: usize = 200;
 const MAX_DIFF: usize = 128 * 1024;
 const MAX_FILE_BYTES: u64 = snapshot::MAX_FILE_BYTES;
+/// Format of the optional, local copied-context comparison.
+pub const CONTEXT_FORMAT: &str = "recode-swarm-context@v1";
+pub const CONTEXT_MAX_FILES: usize = 2_000;
+pub const CONTEXT_MAX_BYTES: u64 = 16 * 1024 * 1024;
+pub const CONTEXT_MAX_SECONDS: u64 = 5;
 
 #[derive(Debug, thiserror::Error)]
 pub enum HandoffError {
@@ -142,6 +148,288 @@ pub struct HandoffChange<'a> {
     pub before_sha256: Option<String>,
     pub after_sha256: String,
     pub new_mode: u32,
+}
+
+/// An aggregate, unauthenticated comparison of unchanged files included in the starting copy.
+/// The plan ID identifies the plan; it does not bind or authenticate this comparison.
+#[derive(Serialize)]
+pub struct ContextReport<'a> {
+    pub format: &'static str,
+    pub plan_id: &'a str,
+    pub scope: &'static str,
+    pub compared_attributes: &'static str,
+    pub plan_id_binds_context: bool,
+    pub includes_omitted_files: bool,
+    pub includes_project_additions: bool,
+    pub includes_directories: bool,
+    pub includes_execution_environment: bool,
+    pub includes_ownership: bool,
+    pub includes_acls_or_extended_attributes: bool,
+    pub includes_timestamps: bool,
+    pub atomic: bool,
+    pub status: ContextStatus,
+    pub copied_unchanged_files: usize,
+    pub examined: usize,
+    pub identical: usize,
+    pub different: usize,
+    pub unknown: usize,
+    pub unexamined: usize,
+    pub stopped_at: Option<ContextStop>,
+    pub authenticated: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextStatus {
+    Identical,
+    Different,
+    Unknown,
+    NoFiles,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextStop {
+    FileLimit,
+    ByteLimit,
+    TimeLimit,
+}
+
+/// Compare only copied baseline files that this plan does not change. No contents are returned.
+/// Files omitted from the snapshot, additions, directory state and the execution environment are not
+/// covered. Results are unauthenticated and may race filesystem changes.
+pub fn compare_copied_context<'a>(
+    plan: &'a Plan,
+    home: &Path,
+    dirs: Option<&Dirs>,
+) -> Result<ContextReport<'a>, HandoffError> {
+    compare_copied_context_with_limits(
+        plan,
+        home,
+        dirs,
+        CONTEXT_MAX_FILES,
+        CONTEXT_MAX_BYTES,
+        Duration::from_secs(CONTEXT_MAX_SECONDS),
+        || {},
+    )
+}
+
+fn compare_copied_context_with_limits<'a>(
+    plan: &'a Plan,
+    home: &Path,
+    dirs: Option<&Dirs>,
+    max_files: usize,
+    max_bytes: u64,
+    deadline: Duration,
+    after_inventory: impl FnOnce(),
+) -> Result<ContextReport<'a>, HandoffError> {
+    let base_path = plan.workspace.join("base");
+    let baseline = recode_ffi::open_directory(&base_path)
+        .map_err(|_| invalid("cannot open the retained baseline"))?;
+    let project = recode_ffi::open_directory(&plan.project)
+        .map_err(|_| invalid("cannot open the target project"))?;
+    let baseline_identity = baseline
+        .metadata()
+        .map_err(|_| invalid("cannot inspect the retained baseline"))?;
+    let project_identity = project
+        .metadata()
+        .map_err(|_| invalid("cannot inspect the target project"))?;
+    if !context_root_matches(&base_path, &baseline_identity)
+        || !context_root_matches(&plan.project, &project_identity)
+    {
+        return Err(invalid("a context directory changed during comparison"));
+    }
+    let guard = guarded(&plan.project, home, dirs)?;
+    let names = snapshot::files(&base_path).map_err(invalid)?;
+    after_inventory();
+    let changed: HashSet<_> = plan
+        .changes
+        .iter()
+        .map(|change| change.path.as_str())
+        .collect();
+    let candidates: Vec<_> = names
+        .keys()
+        .filter(|name| !changed.contains(name.as_str()))
+        .collect();
+    let total = candidates.len();
+    let mut report = ContextReport {
+        format: CONTEXT_FORMAT,
+        plan_id: plan.id(),
+        scope: "copied_unchanged_regular_files",
+        compared_attributes: "contents_and_unix_mode_bits",
+        plan_id_binds_context: false,
+        includes_omitted_files: false,
+        includes_project_additions: false,
+        includes_directories: false,
+        includes_execution_environment: false,
+        includes_ownership: false,
+        includes_acls_or_extended_attributes: false,
+        includes_timestamps: false,
+        atomic: false,
+        status: ContextStatus::NoFiles,
+        copied_unchanged_files: total,
+        examined: 0,
+        identical: 0,
+        different: 0,
+        unknown: 0,
+        unexamined: total,
+        stopped_at: None,
+        authenticated: false,
+    };
+    let start = Instant::now();
+    let mut remaining = max_bytes;
+    for name in candidates {
+        if report.examined == max_files {
+            report.stopped_at = Some(ContextStop::FileLimit);
+            break;
+        }
+        if start.elapsed() >= deadline {
+            report.stopped_at = Some(ContextStop::TimeLimit);
+            break;
+        }
+        let relative = Path::new(name);
+        let target = plan.project.join(relative);
+        let normal = recode_gate::paths::normalize(&target, &plan.project);
+        let result = if restricted_path(relative) || guard.check(&normal).is_some() {
+            ContextFile::Unknown
+        } else {
+            compare_context_file(&baseline, &project, relative, &mut remaining)
+        };
+        match result {
+            ContextFile::Identical => report.identical += 1,
+            ContextFile::Different => report.different += 1,
+            ContextFile::Unknown => report.unknown += 1,
+            ContextFile::ByteLimit => {
+                report.stopped_at = Some(ContextStop::ByteLimit);
+                break;
+            }
+        }
+        report.examined += 1;
+    }
+    report.unexamined = total - report.examined;
+    report.status = if total == 0 {
+        ContextStatus::NoFiles
+    } else if report.different > 0 {
+        ContextStatus::Different
+    } else if report.unknown > 0 || report.unexamined > 0 {
+        ContextStatus::Unknown
+    } else {
+        ContextStatus::Identical
+    };
+    if !context_root_matches(&base_path, &baseline_identity)
+        || !context_root_matches(&plan.project, &project_identity)
+    {
+        return Err(invalid("a context directory changed during comparison"));
+    }
+    Ok(report)
+}
+
+#[cfg(unix)]
+fn context_root_matches(path: &Path, opened: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    fs::symlink_metadata(path).is_ok_and(|current| {
+        current.is_dir()
+            && current.dev() == opened.dev()
+            && current.ino() == opened.ino()
+            && current.mode() == opened.mode()
+    })
+}
+
+#[cfg(not(unix))]
+fn context_root_matches(path: &Path, _opened: &fs::Metadata) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|current| current.is_dir())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ContextFile {
+    Identical,
+    Different,
+    Unknown,
+    ByteLimit,
+}
+
+#[cfg(unix)]
+fn compare_context_file(
+    baseline: &File,
+    project: &File,
+    relative: &Path,
+    remaining: &mut u64,
+) -> ContextFile {
+    compare_context_file_inner(baseline, project, relative, remaining, || {})
+}
+
+#[cfg(unix)]
+fn compare_context_file_inner(
+    baseline: &File,
+    project: &File,
+    relative: &Path,
+    remaining: &mut u64,
+    after_metadata: impl FnOnce(),
+) -> ContextFile {
+    use std::os::unix::fs::PermissionsExt;
+
+    let Ok(before) = recode_ffi::open_regular_beneath(baseline, relative) else {
+        return ContextFile::Unknown;
+    };
+    let current = match recode_ffi::open_regular_beneath(project, relative) {
+        Ok(file) => file,
+        Err(recode_ffi::NativeError::Native { os_error, .. })
+            if os_error != 0
+                && std::io::Error::from_raw_os_error(os_error).kind()
+                    == std::io::ErrorKind::NotFound =>
+        {
+            return ContextFile::Different;
+        }
+        Err(_) => return ContextFile::Unknown,
+    };
+    let (Ok(before_meta), Ok(current_meta)) = (before.metadata(), current.metadata()) else {
+        return ContextFile::Unknown;
+    };
+    if before_meta.len() > MAX_FILE_BYTES {
+        return ContextFile::Unknown;
+    }
+    if before_meta.len() != current_meta.len()
+        || before_meta.permissions().mode() & 0o7777 != current_meta.permissions().mode() & 0o7777
+    {
+        return ContextFile::Different;
+    }
+    let Some(needed) = before_meta
+        .len()
+        .checked_add(1)
+        .and_then(|n| n.checked_mul(2))
+    else {
+        return ContextFile::Unknown;
+    };
+    if needed > *remaining {
+        return ContextFile::ByteLimit;
+    }
+    *remaining -= needed;
+    after_metadata();
+    let (Ok(before), Ok(current)) = (
+        snapshot::read_open_with_limit(before, before_meta.len()),
+        snapshot::read_open_with_limit(current, current_meta.len()),
+    ) else {
+        return ContextFile::Unknown;
+    };
+    if before.len() as u64 != before_meta.len() || current.len() as u64 != current_meta.len() {
+        return ContextFile::Unknown;
+    }
+    if before == current {
+        ContextFile::Identical
+    } else {
+        ContextFile::Different
+    }
+}
+
+#[cfg(not(unix))]
+fn compare_context_file(
+    _baseline: &File,
+    _project: &File,
+    _relative: &Path,
+    _remaining: &mut u64,
+) -> ContextFile {
+    ContextFile::Unknown
 }
 
 impl Plan {
@@ -1147,6 +1435,209 @@ mod tests {
         });
         fs::write(f.workspace.join("summary.json"), summary.to_string()).unwrap();
         f
+    }
+
+    #[test]
+    fn copied_context_reports_drift_and_unavailable_files_without_contents() {
+        let f = Fixture::new(None);
+        f.put("base", "file.c", "old\n");
+        f.put("work", "file.c", "new\n");
+        f.put("project", "file.c", "old\n");
+        let original_context = "x".repeat(40);
+        for directory in ["base", "work", "project"] {
+            f.put(directory, "context.txt", &original_context);
+        }
+        let plan = f.plan().unwrap();
+        let context = compare_copied_context(&plan, f.temp.path(), None).unwrap();
+        assert_eq!(context.status, ContextStatus::Identical);
+        assert_eq!(context.copied_unchanged_files, 1);
+        assert_eq!(
+            (
+                context.examined,
+                context.identical,
+                context.different,
+                context.unknown
+            ),
+            (1, 1, 0, 0)
+        );
+        assert_eq!(context.unexamined, 0);
+
+        let target = f.project.join("context.txt");
+        let original_mode = fs::metadata(&target).unwrap().permissions().mode();
+        fs::set_permissions(&target, Permissions::from_mode(original_mode ^ 0o100)).unwrap();
+        let context = compare_copied_context(&plan, f.temp.path(), None).unwrap();
+        assert_eq!(context.status, ContextStatus::Different);
+        fs::set_permissions(&target, Permissions::from_mode(original_mode)).unwrap();
+
+        let fake_secret = format!("ghp_{}", "a".repeat(36));
+        f.put("project", "context.txt", &fake_secret);
+        let context = compare_copied_context(&plan, f.temp.path(), None).unwrap();
+        assert_eq!(context.status, ContextStatus::Different);
+        assert_eq!(context.different, 1);
+        let rendered = serde_json::to_string(&context).unwrap();
+        assert!(!rendered.contains(&fake_secret));
+        assert!(!rendered.contains("context.txt"));
+        assert!(!rendered.contains(&original_context));
+
+        fs::remove_file(f.project.join("context.txt")).unwrap();
+        let context = compare_copied_context(&plan, f.temp.path(), None).unwrap();
+        assert_eq!(context.status, ContextStatus::Different);
+        let outside = f.temp.path().join("outside");
+        fs::write(&outside, &original_context).unwrap();
+        fs::hard_link(&outside, f.project.join("context.txt")).unwrap();
+        let context = compare_copied_context(&plan, f.temp.path(), None).unwrap();
+        assert_eq!(context.status, ContextStatus::Unknown);
+        assert_eq!(context.unknown, 1);
+    }
+
+    #[test]
+    fn copied_context_keeps_limits_and_empty_scope_explicit() {
+        let f = Fixture::new(None);
+        f.put("base", "file.c", "old\n");
+        f.put("work", "file.c", "new\n");
+        f.put("project", "file.c", "old\n");
+        let plan = f.plan().unwrap();
+        let context = compare_copied_context(&plan, f.temp.path(), None).unwrap();
+        assert_eq!(context.status, ContextStatus::NoFiles);
+        assert_eq!(context.copied_unchanged_files, 0);
+
+        for directory in ["base", "work", "project"] {
+            f.put(directory, "context.txt", "unchanged\n");
+        }
+        let plan = f.plan().unwrap();
+        let limited = compare_copied_context_with_limits(
+            &plan,
+            f.temp.path(),
+            None,
+            0,
+            1024,
+            Duration::from_secs(5),
+            || {},
+        )
+        .unwrap();
+        assert_eq!(limited.status, ContextStatus::Unknown);
+        assert_eq!(limited.stopped_at, Some(ContextStop::FileLimit));
+        assert_eq!((limited.examined, limited.unexamined), (0, 1));
+        let limited = compare_copied_context_with_limits(
+            &plan,
+            f.temp.path(),
+            None,
+            1,
+            1,
+            Duration::from_secs(5),
+            || {},
+        )
+        .unwrap();
+        assert_eq!(limited.status, ContextStatus::Unknown);
+        assert_eq!(limited.stopped_at, Some(ContextStop::ByteLimit));
+        assert_eq!((limited.examined, limited.unexamined), (0, 1));
+        let limited = compare_copied_context_with_limits(
+            &plan,
+            f.temp.path(),
+            None,
+            1,
+            1024,
+            Duration::ZERO,
+            || {},
+        )
+        .unwrap();
+        assert_eq!(limited.status, ContextStatus::Unknown);
+        assert_eq!(limited.stopped_at, Some(ContextStop::TimeLimit));
+
+        for directory in ["base", "work", "project"] {
+            f.put(directory, "z-context.txt", "also unchanged\n");
+        }
+        let plan = f.plan().unwrap();
+        f.put("project", "context.txt", "different size\n");
+        let limited = compare_copied_context_with_limits(
+            &plan,
+            f.temp.path(),
+            None,
+            1,
+            1024,
+            Duration::from_secs(5),
+            || {},
+        )
+        .unwrap();
+        assert_eq!(limited.status, ContextStatus::Different);
+        assert_eq!((limited.different, limited.unexamined), (1, 1));
+        assert_eq!(limited.stopped_at, Some(ContextStop::FileLimit));
+    }
+
+    #[test]
+    fn copied_context_does_not_read_protected_paths() {
+        let f = Fixture::new(None);
+        f.put("base", "file.c", "old\n");
+        f.put("work", "file.c", "new\n");
+        f.put("project", "file.c", "old\n");
+        for directory in ["base", "work", "project"] {
+            f.put(directory, ".env", "sensitive-test-data\n");
+        }
+        let plan = f.plan().unwrap();
+        let context = compare_copied_context(&plan, f.temp.path(), None).unwrap();
+        assert_eq!(context.status, ContextStatus::Unknown);
+        assert_eq!(context.unknown, 1);
+        let rendered = serde_json::to_string(&context).unwrap();
+        assert!(!rendered.contains(".env"));
+        assert!(!rendered.contains("sensitive-test-data"));
+    }
+
+    #[test]
+    fn copied_context_reports_unknown_if_both_files_shrink_during_reading() {
+        let temp = tempfile::tempdir().unwrap();
+        let baseline_path = temp.path().join("base");
+        let project_path = temp.path().join("project");
+        fs::create_dir(&baseline_path).unwrap();
+        fs::create_dir(&project_path).unwrap();
+        fs::write(baseline_path.join("file"), "contents").unwrap();
+        fs::write(project_path.join("file"), "contents").unwrap();
+        let baseline = recode_ffi::open_directory(&baseline_path).unwrap();
+        let project = recode_ffi::open_directory(&project_path).unwrap();
+        let mut remaining = 100;
+        let result = compare_context_file_inner(
+            &baseline,
+            &project,
+            Path::new("file"),
+            &mut remaining,
+            || {
+                fs::write(baseline_path.join("file"), "").unwrap();
+                fs::write(project_path.join("file"), "").unwrap();
+            },
+        );
+        assert_eq!(result, ContextFile::Unknown);
+    }
+
+    #[test]
+    fn copied_context_refuses_replaced_roots() {
+        for replace_project in [false, true] {
+            let f = Fixture::new(None);
+            f.put("base", "file.c", "old\n");
+            f.put("work", "file.c", "new\n");
+            f.put("project", "file.c", "old\n");
+            for directory in ["base", "work", "project"] {
+                f.put(directory, "context.txt", "same\n");
+            }
+            let plan = f.plan().unwrap();
+            let root = if replace_project {
+                f.project.clone()
+            } else {
+                f.workspace.join("base")
+            };
+            let moved = f.temp.path().join("moved-root");
+            let result = compare_copied_context_with_limits(
+                &plan,
+                f.temp.path(),
+                None,
+                10,
+                1024,
+                Duration::from_secs(5),
+                || {
+                    fs::rename(&root, &moved).unwrap();
+                    fs::create_dir(&root).unwrap();
+                },
+            );
+            assert!(result.is_err());
+        }
     }
 
     #[test]
