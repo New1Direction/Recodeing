@@ -411,12 +411,13 @@ because it cannot confine the server. Environment references are expanded when s
 recognizable literal credentials in its definition are refused. The detector cannot recognize
 every secret. A local server inherits a limited set of environment variables, including proxy
 settings, plus values named in its `env` configuration; it can also read files and access other
-resources available to the user. Exact inherited values of at least eight bytes are redacted from
-MCP diagnostic errors and stderr, but fragments and encoded values may remain. A tool list is
+resources available to the user. The connector redacts exact environment values of at least eight
+bytes passed to the server from its identity, diagnostic errors and stderr; fragments and encoded
+values may remain. A tool list is
 refused before a model request if a tool name, title, description or schema contains an exact
-configured `env` or `headers` reference value of at least eight bytes, or a well-formed inherited proxy URL
-containing a username or password. This can also refuse a non-secret value, such as a path; inspect
-the server configuration and metadata to resolve it. Server identity, tool results, other inherited
+configured `env` or `headers` reference value of at least eight bytes, or a well-formed inherited
+proxy URL containing a username or password. This can also refuse a non-secret value, such as a
+path; inspect the server configuration and metadata to resolve it. Tool results, other inherited
 values, OAuth tokens and some logs are outside the tool-metadata check. For an agent-facing tool
 call, these protected values are also redacted from text and displayed structured values before
 output is shortened or recorded. If one appears in a structured key or encoded image payload, the

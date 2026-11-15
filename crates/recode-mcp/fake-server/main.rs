@@ -6,6 +6,7 @@
 //! ```text
 //! recode-mcp-fake-server [--era modern|handshake] [--garbage] [--hang] [--ignore-eof]
 //!                        [--odd-tools] [--exit-at-start CODE] [--stderr-at-start TEXT]
+//!                        [--identity-from-env NAME] [--identity-prefix COUNT]
 //! ```
 //!
 //! | Flag | Behaviour |
@@ -17,6 +18,8 @@
 //! | `--odd-tools` | Also list tools with a schema that is not an object, no schema, or no name. |
 //! | `--exit-at-start CODE` | Exit with `CODE` at once, before reading anything. |
 //! | `--stderr-at-start TEXT` | Write `TEXT` to stderr first. |
+//! | `--identity-from-env NAME` | Use an environment value for the server identity. |
+//! | `--identity-prefix COUNT` | Prefix the identity with up to 10,000 `x` bytes. |
 
 mod protocol;
 
@@ -38,6 +41,8 @@ fn main() {
     let mut hang = false;
     let mut ignore_eof = false;
     let mut odd_tools = false;
+    let mut identity_env = None;
+    let mut identity_prefix = 0usize;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -51,6 +56,10 @@ fn main() {
             "--hang" => hang = true,
             "--ignore-eof" => ignore_eof = true,
             "--odd-tools" => odd_tools = true,
+            "--identity-from-env" => identity_env = args.next(),
+            "--identity-prefix" => {
+                identity_prefix = args.next().and_then(|n| n.parse().ok()).unwrap_or(0)
+            }
             "--exit-at-start" => {
                 let code = args.next().and_then(|code| code.parse().ok()).unwrap_or(1);
                 eprintln!("fake server: refusing to start (exit {code})");
@@ -65,7 +74,14 @@ fn main() {
     }
 
     let out = Arc::new(Mutex::new(std::io::stdout()));
-    let fake = Arc::new(Fake::new(era).with_odd_tools(odd_tools));
+    let identity = identity_env
+        .and_then(|name| std::env::var(name).ok())
+        .map(|value| format!("{}{}", "x".repeat(identity_prefix.min(10_000)), value));
+    let fake = Arc::new(
+        Fake::new(era)
+            .with_odd_tools(odd_tools)
+            .with_identity(identity),
+    );
     if garbage {
         write_line(&out, "Starting fake server v1.0 ...");
         write_line(&out, "{ this is not json");

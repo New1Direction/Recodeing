@@ -738,14 +738,20 @@ impl RmcpClient {
         if let Some(info) = info.as_deref() {
             identity.protocol_version = info.protocol_version.as_str().to_string();
             identity.handshake = info.protocol_version.has_initialize();
-            // The server's own words, kept to a length a status listing can show.
+            // Redact before clipping so a value at the limit cannot leak as a partial secret.
             identity.instructions = info
                 .instructions
                 .as_deref()
-                .map(|text| clip(text, INSTRUCTIONS_BYTES));
+                .map(|text| clip(&secrets.redact(text), INSTRUCTIONS_BYTES));
             if let Some(server_info) = &info.server_info {
-                identity.name = Some(clip(&server_info.name, IDENTITY_NAME_BYTES));
-                identity.version = Some(clip(&server_info.version, IDENTITY_NAME_BYTES));
+                identity.name = Some(clip(
+                    &secrets.redact(&server_info.name),
+                    IDENTITY_NAME_BYTES,
+                ));
+                identity.version = Some(clip(
+                    &secrets.redact(&server_info.version),
+                    IDENTITY_NAME_BYTES,
+                ));
             }
             announces_tool_changes = info
                 .capabilities

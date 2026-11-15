@@ -60,6 +60,8 @@ pub struct App {
     pub tool_description: Mutex<Option<String>>,
     /// Optional text substituted into a tool result.
     pub tool_result: Mutex<Option<String>>,
+    /// Optional text substituted into the server identity.
+    pub identity: Mutex<Option<String>>,
 }
 
 impl App {
@@ -96,6 +98,7 @@ impl HttpFake {
             token_requests: Mutex::new(Vec::new()),
             tool_description: Mutex::new(None),
             tool_result: Mutex::new(None),
+            identity: Mutex::new(None),
         });
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
@@ -265,6 +268,19 @@ async fn mcp_post(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) 
             .and_then(|value| value.pointer_mut("/result"))
     {
         result["content"] = json!([{"type":"text", "text":text}]);
+    }
+    if matches!(method.as_str(), "initialize" | "server/discover")
+        && let Some(identity) = app.identity.lock().unwrap().clone()
+        && let Some(result) = answer.as_mut().and_then(|value| value.get_mut("result"))
+    {
+        result["instructions"] = json!(identity);
+        let server = if method == "initialize" {
+            &mut result["serverInfo"]
+        } else {
+            &mut result["_meta"]["io.modelcontextprotocol/serverInfo"]
+        };
+        server["name"] = json!(identity);
+        server["version"] = json!(identity);
     }
     match (app.reply, answer) {
         (Reply::Json, Some(answer)) => {

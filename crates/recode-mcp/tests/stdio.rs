@@ -84,6 +84,48 @@ async fn a_handshake_server_is_detected_and_initialized() {
     hub.shutdown().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn server_identity_redacts_known_environment_values_before_truncation() {
+    const VALUE: &str = "Z4c_fixture_identity_private_value_2759";
+    for era in ERAS {
+        for prefix in ["0", "196"] {
+            let sandbox = Sandbox::new();
+            let mut def = fake(
+                era,
+                &[
+                    "--identity-from-env",
+                    "IDENTITY",
+                    "--identity-prefix",
+                    prefix,
+                ],
+            );
+            def.env.insert("IDENTITY".into(), "${SOURCE}".into());
+            let hub = Hub::new(sandbox.options(vec![("fake", def)], &[("SOURCE", VALUE)]));
+            hub.start().await;
+            assert_ready(&hub, "fake");
+            let status = hub.server_status("fake").unwrap();
+            let identity = status.identity.unwrap();
+            let shown = serde_json::to_string(&identity).unwrap();
+            assert!(!shown.contains(VALUE), "{era}/{prefix}: {shown}");
+            assert!(
+                !shown.contains("Z4c_"),
+                "partial value exposed for {era}/{prefix}: {shown}"
+            );
+            assert!(
+                identity
+                    .instructions
+                    .unwrap()
+                    .contains("[redacted: SOURCE]")
+            );
+            if prefix == "0" {
+                assert_eq!(identity.name.as_deref(), Some("[redacted: SOURCE]"));
+                assert_eq!(identity.version.as_deref(), Some("[redacted: SOURCE]"));
+            }
+            hub.shutdown().await;
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Tools: names, filters, specs
 // ---------------------------------------------------------------------------------------------
@@ -1121,7 +1163,7 @@ async fn inherited_environment_values_are_redacted_from_server_diagnostics() {
     let refuses = server(format!("{prints} exit 3"));
     let runs = server(format!("{prints} exec '{}' --era modern", fake_bin()));
     // Start the last fixture directly: /bin/sh drops environment names containing newlines.
-    let odd_server = fake("modern", &[]);
+    let odd_server = fake("modern", &["--identity-from-env", "HTTPS_PROXY"]);
     let mut options = sandbox.options(
         vec![("refuses", refuses), ("runs", runs), ("odd", odd_server)],
         &[],
@@ -1175,6 +1217,9 @@ async fn inherited_environment_values_are_redacted_from_server_diagnostics() {
     assert!(error.is_error);
     assert!(!text(&error).contains(PROXY), "{}", text(&error));
     assert_ready(&hub, "odd");
+    let identity = hub.server_status("odd").unwrap().identity.unwrap();
+    assert_eq!(identity.name.as_deref(), Some("[redacted: HTTPS_PROXY]"));
+    assert!(!serde_json::to_string(&identity).unwrap().contains(PROXY));
     let odd = call(&hub, "odd", "leak_error", json!({"name":ODD_NAME})).await;
     assert!(odd.is_error);
     let text = text(&odd);

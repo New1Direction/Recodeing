@@ -61,6 +61,7 @@ pub struct Fake {
     pub era: Era,
     /// Also list tools whose entries are not what the protocol asks for.
     odd_tools: bool,
+    identity_override: Option<String>,
     state: Mutex<State>,
 }
 
@@ -105,6 +106,7 @@ impl Fake {
         Self {
             era,
             odd_tools: false,
+            identity_override: None,
             state: Mutex::new(State::default()),
         }
     }
@@ -113,6 +115,11 @@ impl Fake {
     /// missing), one with no name, and one whose annotations are not an object.
     pub fn with_odd_tools(mut self, odd_tools: bool) -> Self {
         self.odd_tools = odd_tools;
+        self
+    }
+
+    pub fn with_identity(mut self, identity: Option<String>) -> Self {
+        self.identity_override = identity;
         self
     }
 
@@ -240,6 +247,7 @@ impl Fake {
 
     fn request(&self, method: &str, id: &Value, params: &Value) -> Vec<Action> {
         let send = |message: Value| vec![Action::Send(message)];
+        let identity = self.identity_override.as_deref();
         match (method, self.era) {
             ("server/discover", Era::Modern) => send(result(
                 id,
@@ -247,10 +255,10 @@ impl Fake {
                     "resultType": "complete",
                     "supportedVersions": [MODERN_VERSION],
                     "capabilities": {"tools": {"listChanged": true}, "resources": {}, "prompts": {}},
-                    "instructions": "Fake server instructions.",
+                    "instructions": identity.unwrap_or("Fake server instructions."),
                     "ttlMs": 0,
                     "cacheScope": "private",
-                    "_meta": {"io.modelcontextprotocol/serverInfo": {"name": "fake-modern", "version": "1.0.0"}}
+                    "_meta": {"io.modelcontextprotocol/serverInfo": {"name": identity.unwrap_or("fake-modern"), "version": identity.unwrap_or("1.0.0")}}
                 }),
             )),
             ("initialize", Era::Handshake) => send(result(
@@ -258,8 +266,8 @@ impl Fake {
                 json!({
                     "protocolVersion": HANDSHAKE_VERSION,
                     "capabilities": {"tools": {"listChanged": true}, "resources": {}, "prompts": {}},
-                    "serverInfo": {"name": "fake-handshake", "version": "1.0.0"},
-                    "instructions": "Fake server instructions."
+                    "serverInfo": {"name": identity.unwrap_or("fake-handshake"), "version": identity.unwrap_or("1.0.0")},
+                    "instructions": identity.unwrap_or("Fake server instructions.")
                 }),
             )),
             ("ping", _) => send(result(id, json!({}))),

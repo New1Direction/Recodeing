@@ -173,7 +173,8 @@ pub struct PromptResult {
     pub messages: Vec<PromptMessage>,
 }
 
-/// What a server said about itself when the connection was made.
+/// What a server said about itself when the connection was made. The standard connector redacts
+/// exact known environment values before shortening these fields; custom connectors may not.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerIdentity {
     /// The server's name for itself, when it gave one.

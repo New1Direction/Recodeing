@@ -251,6 +251,44 @@ async fn agent_results_redact_header_values_but_the_raw_api_remains_raw() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn server_identity_redacts_header_values_before_truncation() {
+    const VALUE: &str = "Z4c_fixture_header_private_value_2759";
+    for era in [Era::Modern, Era::Handshake] {
+        let server = HttpFake::start(
+            era,
+            Reply::Json,
+            Guard::Header {
+                name: "x-api-key".into(),
+                value: VALUE.into(),
+            },
+        )
+        .await;
+        *server.app.identity.lock().unwrap() = Some(format!("{}{}", "x".repeat(196), VALUE));
+        let sandbox = Sandbox::new();
+        let hub = started(
+            &sandbox,
+            remote(&server.url, &[("X-Api-Key", "${API_KEY}")]),
+            &[("API_KEY", VALUE)],
+        )
+        .await;
+        assert_ready(&hub, "remote");
+        let identity = hub.server_status("remote").unwrap().identity.unwrap();
+        let shown = serde_json::to_string(&identity).unwrap();
+        assert!(
+            !shown.contains(VALUE) && !shown.contains("Z4c_"),
+            "{era:?}: {shown}"
+        );
+        assert!(
+            identity
+                .instructions
+                .unwrap()
+                .contains("[redacted: API_KEY]")
+        );
+        hub.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_static_bearer_token_authenticates_and_a_wrong_one_is_a_plain_failure() {
     for era in [Era::Modern, Era::Handshake] {
         let server = HttpFake::start(

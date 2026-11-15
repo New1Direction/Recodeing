@@ -200,13 +200,14 @@ what its own `env` setting names. A server that needs a token from the person's 
 with `"env": {"GITHUB_TOKEN": "${GITHUB_TOKEN}"}`.
 
 `Target::secrets()` (`recode_mcp::Secrets`) remembers which values were read from the environment
-for a server. They are replaced by `[redacted: NAME]` in that server's `stderr_tail` and in every
-`McpError` that quotes the server. For local servers, the connector also redacts the exact values
+for a server. They are replaced by `[redacted: NAME]` in server identity, `stderr_tail` and every
+`McpError` that quotes the server. Redaction runs before status text is shortened. For local
+servers, the connector also redacts the exact values
 it passes through from the inherited allowlist and `env_allow`; these extra values are not part of
 `Target::secrets()`. `Debug` output of a target shows names only. The standard connector protects
 values expanded from an `env` or `headers` reference, values explicitly passed through via
-`env_allow`, and well-formed inherited proxy URLs that contain a username or password. It refuses a tool list
-if a tool name, title, description, or schema repeats one of these exact values. This stops the
+`env_allow`, and well-formed inherited proxy URLs that contain a username or password. It refuses
+a tool list if a tool name, title, description, or schema repeats one of these exact values. This stops the
 catalog before it is offered to an agent; it may also reject a non-secret value such as a path.
 Custom `Connector` implementations must provide their own protection.
 
@@ -281,10 +282,10 @@ what environment a process gets and what it redacts.
 - Redaction finds exact values of 8 bytes or more that were read from the environment. Inherited
   non-UTF-8 values are compared as lossy text. It does not find parts of a value, encoded forms,
   or values written directly in settings. The tool-metadata and agent-facing result checks cover
-  explicitly expanded values, `env_allow` values and well-formed credential-bearing proxy URLs, not other
-  inherited values or OAuth tokens; they have the same length and exact-match limits. The result
-  check does not inspect decoded image contents. Server identity, raw calls, resource and prompt APIs, SDK logging, and subscription
-  warnings are outside these protections.
+  explicitly expanded values, `env_allow` values and well-formed credential-bearing proxy URLs,
+  not other inherited values or OAuth tokens; they have the same length and exact-match limits.
+  The result check does not inspect decoded image contents. Raw calls, resource and prompt APIs,
+  SDK logging, and subscription warnings are outside these protections.
 - No limit on how many tools one server lists; mark large catalogs `deferred`.
 - A project approval is checked before each tool, resource and prompt request, including one
   removed by another process. Revocation does not stop a running server, and a request already
