@@ -430,6 +430,7 @@ and [Parallel editable helper proposals](#parallel-editable-helper-proposals) fo
 | `/proposal` | Show the latest editable helper proposal's counts, model requests, reported usage, and snapshot omissions. |
 | `/proposal paths`, `/proposal diff [PAGE]`, `/proposal summary [PAGE]` | Review its returned paths, diff, or summary. Pages start at 1. |
 | `/proposal list`, `/proposal select N` | List the latest parallel batch and select one proposal for review. |
+| `/proposal compare` | Compare the latest batch's reported changes, omissions, usage, and listed overlaps. |
 | `/proposal overlaps` | Show exact paths touched by more than one helper in the latest parallel batch. |
 | `/proposal clear` | Remove the latest proposal from console memory. |
 | `/cut` | Request cancellation of the current turn. |
@@ -1275,11 +1276,18 @@ cat hello.txt
 
 The terminal shows separate `alpha` and `beta` previews, and `cat` still prints `before`.
 `--stream-json` returns the full bounded batch as tool-result JSON text. In the interactive console,
-use `/proposal overlaps`, `/proposal list` and `/proposal select N` to review the batch.
+use `/proposal compare` for a compact view of each helper's change counts, tool errors, diff flags,
+reported requests and usage, and counts of listed overlaps by comparison result. It preserves
+unknown usage and reports how many overlapping paths were omitted. Counts for each helper cover
+only the listed paths, so omitted paths can make them incomplete. `/proposal overlaps` shows those
+paths; use `/proposal list` and `/proposal select N` to inspect individual reports.
 
 **Parallel editable-helper limits:** The batch consumes two or three of the shared three helper
 attempts for that user turn, including attempts used by read-only helpers. Every helper uses the
 same model and shared request budget; a small budget can admit some helpers and refuse others.
+The console comparison is a reading aid, not a merge check or a recommendation. Its reports and
+content comparisons are unauthenticated, the source may have changed, and the redaction flags do
+not guarantee all secrets were detected.
 If any helper fails or is interrupted, all admitted helpers settle, no proposals are returned, and
 none are retried. Calls already made can incur charges. Each helper has the same proposal and copy
 limits described above. If the serialized batch exceeds 256 KiB after helpers complete, the turn

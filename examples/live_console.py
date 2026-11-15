@@ -380,7 +380,7 @@ class Console:
         parts = argument.split()
         if parts == ["help"]:
             print("[Use /proposal, /proposal paths, /proposal diff [PAGE],", flush=True)
-            print(" /proposal summary [PAGE], /proposal list, /proposal overlaps,", flush=True)
+            print(" /proposal summary [PAGE], /proposal list, /proposal compare, /proposal overlaps,", flush=True)
             print(" /proposal select N, or /proposal clear.]", flush=True)
             return
         if parts == ["clear"]:
@@ -414,6 +414,9 @@ class Console:
                 for index, (identifier, _) in enumerate(self.parallel_proposals, 1):
                     selected = " (selected)" if index == self.selected_proposal else ""
                     print(f"  {index}. {safe_display(identifier)}{selected}", flush=True)
+            return
+        if parts == ["compare"]:
+            self.compare_proposals()
             return
         if parts and parts[0] == "select":
             if self.parallel_proposals is None:
@@ -481,6 +484,45 @@ class Console:
                 print(f"[Summary omitted {proposal['summary_omitted_bytes']} bytes.]", flush=True)
         else:
             print("[Use /proposal help for review commands.]", flush=True)
+
+    def compare_proposals(self):
+        if self.parallel_proposals is None:
+            print("[No parallel editable proposal batch is available.]", flush=True)
+            return
+        print("[Parallel proposal comparison; reports are untrusted:]", flush=True)
+        for index, (identifier, proposal) in enumerate(self.parallel_proposals, 1):
+            selected = " (selected)" if index == self.selected_proposal else ""
+            print(f"  {index}. {safe_display(identifier)}{selected}: "
+                  f"{proposal['changed_path_count']} changed path(s), "
+                  f"{proposal['paths_omitted']} omitted from the path list, "
+                  f"{proposal['write_attempts']} write attempt(s), "
+                  f"{proposal['tool_errors']} tool error(s).", flush=True)
+            truncated = "truncated" if proposal["diff_truncated"] else "not marked truncated"
+            redacted = "redacted" if proposal["diff_redacted"] else "not marked redacted"
+            print(f"    Diff: {truncated}, {redacted}; "
+                  f"summary omitted {proposal['summary_omitted_bytes']} byte(s).", flush=True)
+            requests = proposal["model_requests"]
+            completed = "unknown" if requests is None else requests["completed"]
+            usage = proposal["model_usage"]
+            def shown(field):
+                value = None if usage is None else usage[field]
+                return "unknown" if value is None else str(value)
+            print(f"    Completed requests: {completed}; fresh input tokens: {shown('input_tokens')}; "
+                  f"output tokens: {shown('output_tokens')}.", flush=True)
+            if self.parallel_overlaps is None:
+                print("    Overlaps: unknown (not reported by this batch).", flush=True)
+            else:
+                counts = {"identical": 0, "different": 0, "unknown": 0}
+                for _, helpers, comparison, _ in self.parallel_overlaps["paths"]:
+                    if identifier in helpers:
+                        counts[comparison] += 1
+                print(f"    Listed overlaps: identical {counts['identical']}, "
+                      f"different {counts['different']}, unknown {counts['unknown']}.", flush=True)
+        if self.parallel_overlaps is not None:
+            omitted = self.parallel_overlaps["paths_omitted"]
+            print(f"[Overlap counts cover listed exact paths only; {omitted} overlapping path(s) omitted.]", flush=True)
+        print("[Matching or separate paths do not prove edits can be merged safely. "
+              "No helper tests ran; source may have changed and actual cost is unknown.]", flush=True)
 
     def send_message(self, text, delivery):
         if self.finishing:
@@ -634,7 +676,7 @@ class Console:
                         print("[Exact-path overlaps were not reported; the result is unknown.]", flush=True)
                     else:
                         print(f"[Exact paths touched by multiple helpers: {self.parallel_overlaps['path_count']}; other paths may still interact.]", flush=True)
-                    print("[Use /proposal list, /proposal overlaps, or /proposal select N to review them.]", flush=True)
+                    print("[Use /proposal compare, /proposal overlaps, or /proposal select N to review them.]", flush=True)
                     self.review_proposal("select 1")
             elif isinstance(tool.get("name"), str):
                 print(f"[Tool finished: {safe_display(tool['name'])}]", flush=True)

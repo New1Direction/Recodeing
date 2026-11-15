@@ -416,6 +416,75 @@ class ConsoleUnitTests(unittest.TestCase):
         self.assertIsNone(console.proposal)
         self.assertIsNone(console.parallel_proposals)
 
+    def test_parallel_comparison_shows_reported_values_and_omissions(self):
+        writer = CapturingWriter()
+        console = Console(writer)
+        init(console)
+        alpha = editable_proposal(format="recode-edit-proposal@v1", changed_path_count=3,
+                                  changed_paths=["same", "different"], paths_omitted=1)
+        del alpha["model_requests"]
+        del alpha["model_usage"]
+        beta = editable_proposal(changed_path_count=2, changed_paths=["same", "unknown"],
+            model_usage={"input_tokens":10, "output_tokens":0, "cache_read_tokens":None,
+                         "cache_write_tokens":None, "reasoning_tokens":None, "cost_micro_usd":None})
+        gamma = editable_proposal(changed_path_count=2, changed_paths=["different", "unknown"],
+            tool_errors=2, diff_truncated=True, diff_omitted_bytes=None, diff_redacted=True,
+            summary_omitted_bytes=3)
+        overlaps = overlap_report(path_count=4, paths_omitted=1, paths=[
+            {"path":"same", "helpers":["alpha", "beta"], "content_comparison":"identical", "unknown_reason":None},
+            {"path":"different", "helpers":["alpha", "gamma"], "content_comparison":"different", "unknown_reason":None},
+            {"path":"unknown", "helpers":["beta", "gamma"], "content_comparison":"unknown", "unknown_reason":"byte_limit"},
+        ])
+        console.handle_event(batch_event([("alpha", alpha), ("beta", beta), ("gamma", gamma)], overlap=overlaps))
+        console.handle_input("/proposal select 3")
+        self.output.seek(0)
+        self.output.truncate()
+        console.handle_input("/proposal compare")
+        output = self.output.getvalue()
+        alpha_row, rest = output.split("  2. beta", 1)
+        beta_row, gamma_row = rest.split("  3. gamma", 1)
+        self.assertIn("3 changed path(s), 1 omitted from the path list", alpha_row)
+        self.assertIn("Completed requests: unknown; fresh input tokens: unknown; output tokens: unknown", alpha_row)
+        self.assertIn("Listed overlaps: identical 1, different 1, unknown 0", alpha_row)
+        self.assertIn("Completed requests: 1; fresh input tokens: 10; output tokens: 0", beta_row)
+        self.assertIn("Listed overlaps: identical 1, different 0, unknown 1", beta_row)
+        self.assertIn("(selected)", gamma_row)
+        self.assertIn("2 tool error(s)", gamma_row)
+        self.assertIn("Diff: truncated, redacted; summary omitted 3 byte(s)", gamma_row)
+        self.assertIn("Listed overlaps: identical 0, different 1, unknown 1", gamma_row)
+        self.assertIn("1 overlapping path(s) omitted", output)
+        self.assertIn("do not prove edits can be merged safely", output)
+        self.assertIn("No helper tests ran", output)
+        self.assertIn("actual cost is unknown", output)
+        self.assertEqual(writer.messages, [])
+
+    def test_parallel_comparison_handles_absent_and_older_batches(self):
+        console = Console(CapturingWriter())
+        init(console)
+        console.handle_input("/proposal compare")
+        self.assertIn("No parallel editable proposal batch", self.output.getvalue())
+        event = batch_event([("alpha", editable_proposal()), ("beta", editable_proposal())],
+                            format="recode-edit-batch@v1")
+        block = event["message"]["content"][0]
+        legacy = json.loads(block["content"])
+        del legacy["overlap"]
+        block["content"] = json.dumps(legacy)
+        console.handle_event(event)
+        self.output.seek(0)
+        self.output.truncate()
+        console.handle_input("/proposal compare")
+        output = self.output.getvalue()
+        self.assertEqual(output.count("Overlaps: unknown (not reported by this batch)"), 2)
+        self.assertNotIn("Listed overlaps:", output)
+        older = {"exact_paths_only":True, "path_count":1, "paths_omitted":0,
+                 "paths":[{"path":"hello.txt", "helpers":["alpha", "beta"]}]}
+        console.handle_event(batch_event([("alpha", editable_proposal()), ("beta", editable_proposal())],
+                                         format="recode-edit-batch@v2", overlap=older))
+        self.output.seek(0)
+        self.output.truncate()
+        console.handle_input("/proposal compare")
+        self.assertEqual(self.output.getvalue().count("Listed overlaps: identical 0, different 0, unknown 1"), 2)
+
     def test_invalid_or_failed_batch_clears_the_prior_proposal(self):
         console = Console(CapturingWriter())
         init(console)
@@ -840,6 +909,11 @@ class ConsoleProcessTests(unittest.TestCase):
         self.until(lines, "[Idle;")
         self.send(child, "/proposal list\n")
         self.until(lines, "2. beta")
+        self.send(child, "/proposal compare\n")
+        comparison = self.until(lines, "No helper tests ran")
+        self.assertIn("1. alpha (selected)", comparison)
+        self.assertIn("2. beta", comparison)
+        self.assertEqual(comparison.count("Listed overlaps: identical 0, different 1, unknown 0"), 2)
         self.send(child, "/proposal overlaps\n")
         self.until(lines, "hello.txt: alpha, beta (copy contents: different)")
         self.send(child, "/proposal select 2\n")
