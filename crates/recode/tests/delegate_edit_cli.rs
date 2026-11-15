@@ -45,6 +45,7 @@ fn editable_helper_demo_requires_a_budget_and_preserves_the_source() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("editable helper enabled"));
     assert!(stderr.contains("editable helper proposed 1 changed file"));
+    assert!(stderr.contains("completed model requests: 3"));
     assert!(stderr.contains("-before"));
     assert!(stderr.contains("+after"));
     assert!(String::from_utf8_lossy(&output.stdout).contains("did not apply"));
@@ -91,7 +92,11 @@ fn editable_helper_proposal_is_available_as_a_structured_tool_result() {
         .unwrap();
     let proposal: Value =
         serde_json::from_str(result["message"]["content"][0]["content"].as_str().unwrap()).unwrap();
-    assert_eq!(proposal["format"], "recode-edit-proposal@v1");
+    assert_eq!(proposal["format"], "recode-edit-proposal@v2");
+    assert_eq!(
+        proposal["model_requests"],
+        serde_json::json!({"started":3,"completed":3})
+    );
     assert_eq!(proposal["changed_paths"], serde_json::json!(["hello.txt"]));
     assert_eq!(proposal["helper_applied_to_source"], false);
     assert!(proposal["diff"].as_str().unwrap().contains("+after"));

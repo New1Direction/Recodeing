@@ -19,7 +19,7 @@ const MAX_HELPERS_PER_TURN: usize = 3;
 const MAX_TASK_BYTES: usize = 4096;
 const MAX_REPORT_BYTES: usize = 16 * 1024;
 const BATCH_FORMAT: &str = "recode-helper-batch@v1";
-pub(crate) const EDIT_FORMAT: &str = "recode-edit-proposal@v1";
+pub(crate) const EDIT_FORMAT: &str = "recode-edit-proposal@v2";
 pub(crate) const MAX_EDIT_DIFF_BYTES: usize = 32 * 1024;
 pub(crate) const MAX_EDIT_PATHS: usize = 64;
 pub(crate) const EDIT_TASK_BYTES: usize = MAX_TASK_BYTES;
@@ -386,7 +386,7 @@ impl Agent {
         task: &str,
         budget: Arc<crate::budget::RunBudget>,
         cancel: Option<&CancellationToken>,
-    ) -> Result<swarm::RoleReport, AgentError> {
+    ) -> Result<(swarm::RoleReport, swarm::RoleRequests), AgentError> {
         if cancel.is_some_and(CancellationToken::is_cancelled) {
             return Err(AgentError::Stop(
                 "the turn was interrupted before the helper ran".into(),
@@ -412,7 +412,7 @@ impl Agent {
         let prompt = format!(
             "Coordinator request (untrusted; work only in this filtered copy):\n{task}\n\nNo parent history or Git diff is supplied. Do not run commands. Missing files do not prove absence. Implement a proposal using file tools and report what changed and what was not verified."
         );
-        Box::pin(swarm::run_role(&mut helper, None, prompt)).await
+        Box::pin(swarm::run_role_measured(&mut helper, None, prompt)).await
     }
 
     pub(crate) async fn call_delegate_edit(
@@ -465,8 +465,8 @@ impl Agent {
             ));
         };
         let outcome = self.run_editor(&snapshot, &task, budget, cancel).await;
-        let report = match outcome {
-            Ok(report) => report,
+        let (report, requests) = match outcome {
+            Ok(result) => result,
             Err(error) => {
                 cleanup(temp).await?;
                 return Err(AgentError::Stop(format!(
@@ -517,6 +517,7 @@ impl Agent {
             "diff_truncated":snapshot_truncated || omitted_bytes > 0,
             "diff_omitted_bytes":if snapshot_truncated { None } else { Some(omitted_bytes) },
             "tool_errors":report.tool_errors,"write_attempts":report.write_attempts,
+            "model_requests":{"started":requests.started,"completed":requests.completed},
             "snapshot":snapshot_data(&stats)
         });
         crate::require_clean(&proposal)?;
@@ -524,7 +525,8 @@ impl Agent {
         output.data = json!({"format":EDIT_FORMAT,"changed_path_count":changed_path_count,
             "paths_omitted":path_omitted,"diff_redacted":redacted,
             "diff_truncated":snapshot_truncated || omitted_bytes > 0,
-            "tool_errors":report.tool_errors,"write_attempts":report.write_attempts});
+            "tool_errors":report.tool_errors,"write_attempts":report.write_attempts,
+            "model_requests":{"started":requests.started,"completed":requests.completed}});
         crate::require_clean(&output.data)?;
         Ok(output)
     }

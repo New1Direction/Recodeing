@@ -21,12 +21,12 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v29");
+    assert_eq!(report["format"], "recode-cli-capabilities@v30");
     assert_eq!(report["editable_delegation"]["flag"], "--delegate-edit");
     assert_eq!(report["editable_delegation"]["tool"], "delegate_edit");
     assert_eq!(
         report["editable_delegation"]["format"],
-        "recode-edit-proposal@v1"
+        "recode-edit-proposal@v2"
     );
     assert_eq!(report["editable_delegation"]["max_task_bytes"], 4096);
     assert_eq!(report["editable_delegation"]["max_diff_bytes"], 32 * 1024);
@@ -41,6 +41,10 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     );
     assert_eq!(
         report["editable_delegation"]["shared_model_and_budget"],
+        true
+    );
+    assert_eq!(
+        report["editable_delegation"]["per_helper_request_counts"],
         true
     );
     assert_eq!(report["editable_delegation"]["copy_is_os_sandbox"], false);

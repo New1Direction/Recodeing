@@ -14,10 +14,10 @@ pub mod progress;
 mod snapshot;
 pub mod workers;
 
-use crate::{Agent, AgentError, AgentProfile, Update, clean_text};
+use crate::{Agent, AgentError, AgentProfile, TurnObservation, Update, clean_text};
 use recode_core::config::GateMode;
 use recode_core::paths::Dirs;
-use recode_core::{CancellationToken, Coded, Provider, TakeId, ToolCall};
+use recode_core::{Answer, CancellationToken, Coded, Provider, TakeId, ToolCall};
 use recode_store::Store;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -330,46 +330,76 @@ pub(crate) async fn run_role(
     take: Option<TakeId>,
     prompt: String,
 ) -> Result<RoleReport, AgentError> {
+    run_role_measured(agent, take, prompt)
+        .await
+        .map(|(report, _)| report)
+}
+
+/// Observed for this role alone, even when its request budget is shared with other agents.
+#[derive(Default)]
+pub(crate) struct RoleRequests {
+    pub started: u32,
+    pub completed: u32,
+}
+
+pub(crate) async fn run_role_measured(
+    agent: &mut Agent,
+    take: Option<TakeId>,
+    prompt: String,
+) -> Result<(RoleReport, RoleRequests), AgentError> {
     let mut tool_errors = 0;
     let mut write_attempts = 0;
     let mut batch_active = false;
     let mut worker_statuses = Vec::new();
     let mut worker_statuses_omitted = 0usize;
+    let mut requests = RoleRequests::default();
+    let cancel = agent.execution.cancel.clone().unwrap_or_default();
     agent
-        .turn(&prompt, |event| match event {
-            Update::ToolCall(call) => {
-                batch_active = call.name == "batch_read";
-                if matches!(call.name.as_str(), "write_file" | "edit_file") {
-                    write_attempts += 1;
-                }
-            }
-            Update::ToolResult(output) => {
-                if output.is_error
-                    || (batch_active
-                        && output
-                            .data
-                            .get("worker_has_failure")
-                            .and_then(Value::as_bool)
-                            == Some(true))
-                {
-                    tool_errors += 1;
-                }
-                if batch_active
-                    && let Some(statuses) =
-                        output.data.get("worker_statuses").and_then(Value::as_array)
-                {
-                    for status in statuses.iter().filter_map(Value::as_str) {
-                        if worker_statuses.len() < 64 {
-                            worker_statuses.push(status.to_owned());
-                        } else {
-                            worker_statuses_omitted = worker_statuses_omitted.saturating_add(1);
-                        }
+        .turn_asking_observed_with_cancel(
+            &prompt,
+            |event| match event {
+                Update::ToolCall(call) => {
+                    batch_active = call.name == "batch_read";
+                    if matches!(call.name.as_str(), "write_file" | "edit_file") {
+                        write_attempts += 1;
                     }
                 }
-                batch_active = false;
-            }
-            _ => {}
-        })
+                Update::ToolResult(output) => {
+                    if output.is_error
+                        || (batch_active
+                            && output
+                                .data
+                                .get("worker_has_failure")
+                                .and_then(Value::as_bool)
+                                == Some(true))
+                    {
+                        tool_errors += 1;
+                    }
+                    if batch_active
+                        && let Some(statuses) =
+                            output.data.get("worker_statuses").and_then(Value::as_array)
+                    {
+                        for status in statuses.iter().filter_map(Value::as_str) {
+                            if worker_statuses.len() < 64 {
+                                worker_statuses.push(status.to_owned());
+                            } else {
+                                worker_statuses_omitted = worker_statuses_omitted.saturating_add(1);
+                            }
+                        }
+                    }
+                    batch_active = false;
+                }
+                _ => {}
+            },
+            |observation| match observation {
+                TurnObservation::RequestStarted { .. } => requests.started += 1,
+                TurnObservation::ModelCompleted { .. } => requests.completed += 1,
+                _ => {}
+            },
+            false,
+            |_| Answer::Unavailable,
+            cancel,
+        )
         .await?;
     let text = agent
         .messages
@@ -381,14 +411,17 @@ pub(crate) async fn run_role(
             "the role returned an empty final report".into(),
         ));
     }
-    Ok(RoleReport {
-        text,
-        tool_errors,
-        write_attempts,
-        take,
-        worker_statuses,
-        worker_statuses_omitted,
-    })
+    Ok((
+        RoleReport {
+            text,
+            tool_errors,
+            write_attempts,
+            take,
+            worker_statuses,
+            worker_statuses_omitted,
+        },
+        requests,
+    ))
 }
 
 /// Create a bounded filtered copy for an opt-in read-only helper.

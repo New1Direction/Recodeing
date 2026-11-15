@@ -2235,8 +2235,13 @@ fn print_edit_proposal(text: &str) {
         .get("tool_errors")
         .and_then(serde_json::Value::as_u64)
         .map_or_else(|| "unknown".into(), |value| value.to_string());
+    let requests = proposal
+        .get("model_requests")
+        .and_then(|value| value.get("completed"))
+        .and_then(serde_json::Value::as_u64)
+        .map_or_else(|| "unknown".into(), |value| value.to_string());
     eprintln!(
-        "[editable helper proposed {count} changed file(s); tool errors: {errors}; source was not changed by the helper]"
+        "[editable helper proposed {count} changed file(s); tool errors: {errors}; completed model requests: {requests}; source was not changed by the helper]"
     );
     if let Some(diff) = proposal.get("diff").and_then(serde_json::Value::as_str) {
         let safe = terminal_safe(diff);

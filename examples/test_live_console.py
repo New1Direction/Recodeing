@@ -90,12 +90,13 @@ def init(console):
 
 def editable_proposal(**overrides):
     result = {
-        "format":"recode-edit-proposal@v1", "report_untrusted":True,
+        "format":"recode-edit-proposal@v2", "report_untrusted":True,
         "changed_path_count":1, "changed_paths":["hello.txt"], "paths_omitted":0,
         "tool_errors":0, "write_attempts":1, "summary":"Updated the copy.",
         "summary_omitted_bytes":0, "diff":"-before\n+after", "diff_truncated":False,
         "diff_redacted":False, "diff_omitted_bytes":0, "helper_applied_to_source":False,
         "diff_is_applicable_patch":False, "tests_run":False, "authenticated":False,
+        "model_requests":{"started":1, "completed":1},
         "snapshot":{"files_copied":1, "omitted_by_policy":0, "unsupported":0,
                     "excluded_entries":0, "depth_limited":False},
     }
@@ -292,6 +293,7 @@ class ConsoleUnitTests(unittest.TestCase):
             console.handle_input(command)
         output = self.output.getvalue()
         self.assertIn("Source may have changed", output)
+        self.assertIn("1 completed helper model request", output)
         self.assertIn("hello.txt", output)
         self.assertIn("Additional paths omitted: 1", output)
         self.assertIn("😀tail", output)
@@ -322,11 +324,22 @@ class ConsoleUnitTests(unittest.TestCase):
             editable_proposal(changed_paths=["bad\npath"]),
             editable_proposal(changed_path_count=2, changed_paths=["same", "same"]),
             editable_proposal(authenticated=True),
+            editable_proposal(model_requests={"started":1, "completed":0}),
+            editable_proposal(model_requests={"started":True, "completed":1}),
         ):
             console.handle_event(proposal_event(editable_proposal()))
             with self.assertRaises(ClientError):
                 console.handle_event(proposal_event(invalid))
             self.assertIsNone(console.proposal)
+
+    def test_legacy_proposal_reports_unknown_helper_request_count(self):
+        console = Console(CapturingWriter())
+        init(console)
+        proposal = editable_proposal(format="recode-edit-proposal@v1")
+        del proposal["model_requests"]
+        console.handle_event(proposal_event(proposal))
+        console.handle_input("/proposal")
+        self.assertIn("unknown completed helper model request", self.output.getvalue())
 
     @unittest.skipUnless(os.name == "posix", "the example needs Unix file descriptors")
     def test_selector_failure_happens_before_starting_the_child(self):
@@ -638,6 +651,8 @@ class ConsoleProcessTests(unittest.TestCase):
         self.assertIn("Editable helper proposed 1 file", output)
         self.assertIn("-before", output)
         self.until(lines, "[Idle;")
+        self.send(child, "/proposal\n")
+        self.until(lines, "3 completed helper model request")
         self.send(child, "/proposal paths\n")
         self.assertIn("hello.txt", self.until(lines, "Additional paths omitted:"))
         self.send(child, "/proposal summary\n")

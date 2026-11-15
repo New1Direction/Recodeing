@@ -108,7 +108,9 @@ def parse_edit_proposal(event):
         proposal = json.loads(content, object_pairs_hook=unique_object, parse_constant=invalid_number)
     except (ValueError, RecursionError, InvalidStream) as exc:
         raise ClientError("The editable helper result is invalid JSON.") from exc
-    if not isinstance(proposal, dict) or proposal.get("format") != "recode-edit-proposal@v1":
+    if not isinstance(proposal, dict) or proposal.get("format") not in (
+        "recode-edit-proposal@v1", "recode-edit-proposal@v2"
+    ):
         raise ClientError("The editable helper result has an unsupported format.")
     count = proposal.get("changed_path_count")
     errors = proposal.get("tool_errors")
@@ -117,6 +119,7 @@ def parse_edit_proposal(event):
     omitted_paths = proposal.get("paths_omitted")
     omitted_diff = proposal.get("diff_omitted_bytes")
     snapshot = proposal.get("snapshot")
+    requests = proposal.get("model_requests")
     if (
         not nonnegative_integer(count) or count > 200
         or not nonnegative_integer(errors) or not nonnegative_integer(proposal.get("write_attempts"))
@@ -145,6 +148,12 @@ def parse_edit_proposal(event):
         or proposal.get("diff_is_applicable_patch") is not False
         or proposal.get("tests_run") is not False
         or proposal.get("authenticated") is not False
+        or (proposal["format"] == "recode-edit-proposal@v2" and (
+            not isinstance(requests, dict) or not nonnegative_integer(requests.get("started"))
+            or not 1 <= requests["started"] <= 8
+            or not nonnegative_integer(requests.get("completed"))
+            or requests["completed"] != requests["started"]
+        ))
     ):
         raise ClientError("The editable helper result is incomplete.")
     # Keep only the bounded fields used for display, not arbitrary extra child data.
@@ -153,6 +162,9 @@ def parse_edit_proposal(event):
         "tool_errors":errors, "write_attempts":proposal["write_attempts"], "diff":diff,
         "diff_truncated":proposal["diff_truncated"], "diff_redacted":proposal["diff_redacted"],
         "summary":proposal["summary"], "summary_omitted_bytes":proposal["summary_omitted_bytes"],
+        "model_requests":None if proposal["format"] == "recode-edit-proposal@v1" else {
+            "started":requests["started"], "completed":requests["completed"]
+        },
         "snapshot":{field:snapshot[field] for field in (
             "files_copied", "omitted_by_policy", "unsupported", "excluded_entries", "depth_limited"
         )},
@@ -264,8 +276,11 @@ class Console:
             return
         if not parts:
             snapshot = proposal["snapshot"]
+            requests = proposal["model_requests"]
+            completed = "unknown" if requests is None else str(requests["completed"])
             print(f"[Last proposal: {proposal['changed_path_count']} changed file(s); "
-                  f"{proposal['tool_errors']} tool error(s); {proposal['write_attempts']} write attempt(s).]", flush=True)
+                  f"{proposal['tool_errors']} tool error(s); {proposal['write_attempts']} write attempt(s); "
+                  f"{completed} completed helper model request(s).]", flush=True)
             print(f"[Snapshot: {snapshot['files_copied']} copied; {snapshot['omitted_by_policy']} "
                   f"protected or secret, {snapshot['unsupported']} unsupported, "
                   f"{snapshot['excluded_entries']} excluded; depth limited: {snapshot['depth_limited']}.]", flush=True)

@@ -78,7 +78,12 @@ async fn editable_helper_returns_a_diff_without_changing_the_original() {
     assert_eq!(outputs.len(), 1);
     assert!(!outputs[0].0, "{}", outputs[0].1);
     let result = proposal(&outputs[0].1);
-    assert_eq!(result["format"], "recode-edit-proposal@v1");
+    assert_eq!(result["format"], "recode-edit-proposal@v2");
+    assert_eq!(result["model_requests"], json!({"started":3,"completed":3}));
+    assert_eq!(
+        outputs[0].2["model_requests"],
+        json!({"started":3,"completed":3})
+    );
     assert_eq!(result["helper_applied_to_source"], false);
     assert_eq!(result["tests_run"], false);
     assert_eq!(result["authenticated"], false);
@@ -137,6 +142,52 @@ async fn editable_helper_returns_a_diff_without_changing_the_original() {
             .unwrap()
             .contains("-before")
     );
+}
+
+#[tokio::test]
+async fn helper_request_counts_exclude_another_agent_sharing_its_budget() {
+    let (_temp, root, home, dirs) = setup();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("delegate_edit", json!({"task":"Review in the copy"})),
+            MockStep::text("No changes needed.").after_ms(250),
+            MockStep::text("Done."),
+        ],
+    ));
+    let other_provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::text("Independent work completed.")],
+    ));
+    let shared = budget(8);
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.set_budget(shared.clone());
+    agent.enable_edit_delegation(dirs);
+    let mut other = Agent::new(other_provider, "mock", &root, &home).unwrap();
+    other.set_budget(shared.clone());
+    let mut outputs = Vec::new();
+    let first = agent.turn("Propose", |event| {
+        if let Update::ToolResult(output) = event {
+            outputs.push(proposal(&output.text()));
+        }
+    });
+    let second = async {
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while provider.request_count() < 2 {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        other.turn("Independent request", |_| {}).await.unwrap();
+    };
+    let (result, ()) = tokio::join!(first, second);
+    result.unwrap();
+    assert_eq!(
+        outputs[0]["model_requests"],
+        json!({"started":1,"completed":1})
+    );
+    assert_eq!(shared.usage().unwrap().admitted_requests, 4);
 }
 
 #[tokio::test]
@@ -398,7 +449,14 @@ async fn unknown_helper_outcome_stops_the_parent_without_retrying() {
     let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
     agent.set_budget(budget(6));
     agent.enable_edit_delegation(dirs);
-    let result = agent.turn("Propose", |_| {}).await;
+    let mut results = 0;
+    let result = agent
+        .turn("Propose", |event| {
+            if matches!(event, Update::ToolResult(_)) {
+                results += 1;
+            }
+        })
+        .await;
     assert!(
         result
             .unwrap_err()
@@ -406,6 +464,10 @@ async fn unknown_helper_outcome_stops_the_parent_without_retrying() {
             .contains("no work was retried")
     );
     assert_eq!(provider.request_count(), 2);
+    assert_eq!(
+        results, 0,
+        "unknown outcomes do not return a proposal count"
+    );
 }
 
 #[tokio::test]
