@@ -1176,7 +1176,8 @@ ancestor links, mount changes, renames, concurrent writes and special-file repla
 outside that check. Editable helpers, standalone swarms and local workers use the same initial reader.
 Diff generation, check-copy construction and retained handoff planning also open input files
 relative to directory handles. Handoff target reads and worker fingerprint reads use the same
-approach, but enumeration, target path checks, later writes and worker tools can still race.
+approach, as does the `read_file` tool. Enumeration, target path checks, later writes and other
+worker tools can still race.
 The final report is limited to 16 KiB; omitted report text is not retained. Tool failures are counted, and claims
 need verification. The task and relevant file contents can reach your chosen model provider and
 incur charges. Temporary copies are normally deleted but may remain after interruption or a crash.
@@ -1830,9 +1831,10 @@ No live model was tested in this environment.
   UTF-8 byte position in the redacted text; the file must stay unchanged between requests.
   Recognized credentials are redacted from the entire file before paging, so large reads cost more
   time and memory. Files with recognized multiline secrets are refused when redaction
-  would change line numbers. File tools stay within the current directory and refuse symlinks;
-  directory listings stop after 1,000 entries. Path checks are not an OS sandbox and can race with
-  other processes changing the filesystem.
+  would change line numbers. `read_file` opens files relative to the project directory without
+  following links; hard-linked files and paths beyond 32 components or 4,096 bytes are refused.
+  Directory listings stop after 1,000 entries. Other file-tool path checks, and concurrent changes
+  to an opened file or its mount, can still race; these checks are not an OS sandbox.
 - Search uses the native regex engine with ignore-aware walking. Recognized secrets are redacted
   from complete files before matching or shortening lines; files are skipped if redaction would
   change line numbers, and changed lines do not report a column. Redaction cannot recognize every

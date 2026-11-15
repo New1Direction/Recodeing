@@ -132,6 +132,86 @@ fn reading_a_named_pipe_fails_without_waiting_for_a_writer() {
     assert!(result.text().contains("not a regular file"));
 }
 
+#[cfg(unix)]
+#[test]
+fn reading_a_hardlink_to_an_external_file_is_refused() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    std::fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let outside = temp.path().join("outside.txt");
+    std::fs::write(&outside, "OUTSIDE_READ_SENTINEL\n").unwrap();
+    std::fs::hard_link(&outside, root.join("linked.txt")).unwrap();
+    let call = ToolCall {
+        id: "read".into(),
+        name: "read_file".into(),
+        input: json!({"path":"linked.txt"}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(result.is_error);
+    assert!(!result.text().contains("OUTSIDE_READ_SENTINEL"));
+    assert_eq!(
+        std::fs::read_to_string(outside).unwrap(),
+        "OUTSIDE_READ_SENTINEL\n"
+    );
+}
+
+#[test]
+fn read_file_accepts_a_dot_component_in_a_project_path() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    std::fs::write(root.join("file.txt"), "safe\n").unwrap();
+    let call = ToolCall {
+        id: "read".into(),
+        name: "read_file".into(),
+        input: json!({"path":"./file.txt"}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(result.text().contains("1: safe"));
+}
+
+#[test]
+fn read_file_reports_its_component_limit() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let mut directories = PathBuf::new();
+    for _ in 0..31 {
+        directories.push("d");
+        std::fs::create_dir(root.join(&directories)).unwrap();
+    }
+    let accepted = directories.join("file.txt");
+    std::fs::write(root.join(&accepted), "inside limit\n").unwrap();
+    directories.push("d");
+    std::fs::create_dir(root.join(&directories)).unwrap();
+    let too_deep = directories.join("file.txt");
+    std::fs::write(root.join(&too_deep), "beyond limit\n").unwrap();
+    let call = |path: &std::path::Path| ToolCall {
+        id: "read".into(),
+        name: "read_file".into(),
+        input: json!({"path":path.to_str().unwrap()}),
+    };
+    let allowed = recode_tools::prepare(&call(&accepted), &root)
+        .unwrap()
+        .run(&root);
+    assert!(!allowed.is_error, "{}", allowed.text());
+    let refused = recode_tools::prepare(&call(&too_deep), &root)
+        .unwrap()
+        .run(&root);
+    assert!(refused.is_error);
+    assert!(refused.text().contains("32 components"));
+}
+
 #[test]
 fn find_files_respects_globs_ignore_rules_limits_and_read_policy() {
     use recode_core::ToolCall;

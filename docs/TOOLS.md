@@ -150,8 +150,13 @@ Effect: `idempotent_effect`.
   boundary and include the next `line_byte_offset` for reading the rest of the same line.
 - `line_byte_offset` must be on a UTF-8 character boundary. It applies to the redacted line, not
   necessarily to the original file. Continuation assumes the file did not change between calls.
-- Files larger than 8 MiB, binary files, directories and symlinks are refused. Each read redacts
-  the complete file before returning the requested page, so large files cost more time and memory.
+- Files larger than 8 MiB, binary files, directories, symlinks and hard-linked files are refused.
+  Relative paths are limited to 32 components, 4,096 bytes total and 255 bytes per component.
+  Each read redacts the complete file before returning the requested page, so large files cost more
+  time and memory.
+- The file is opened relative to a project-directory handle without following links. Ancestor links
+  when opening the root, mount changes, renames, concurrent writes and replacement of special files
+  during opening remain possible. The read is not an OS sandbox or an atomic snapshot.
 - Recognized credentials are redacted from the entire file before selecting or shortening lines.
   A file is refused when redacting a recognized multiline secret would change its line numbers.
 
