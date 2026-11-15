@@ -119,7 +119,8 @@ rcn_status rcn_open_child_directory(int32_t parent_fd, const char *name, int32_t
   return RCN_OK;
 }
 
-rcn_status rcn_list_directory(int32_t dir_fd, uint32_t max_entries, size_t max_bytes, rcn_buf *out) {
+static rcn_status list_directory(int32_t dir_fd, uint32_t max_entries, size_t max_bytes,
+                                 rcn_buf *out, int32_t *truncated) {
   if (out == NULL) return RCN_E_INVAL;
   *out = (rcn_buf){0};
   if (dir_fd < 0 || max_entries == 0 || max_entries > 4096 ||
@@ -148,6 +149,10 @@ rcn_status rcn_list_directory(int32_t dir_fd, uint32_t max_entries, size_t max_b
     }
     if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
     size_t length = strnlen(entry->d_name, 256);
+    if (count == max_entries && truncated != NULL) {
+      *truncated = 1;
+      break;
+    }
     if (length == 0 || length > 255 || count == max_entries ||
         length + 2 > max_bytes || out->len > max_bytes - (length + 2)) {
       result = RCN_E_RANGE;
@@ -168,7 +173,21 @@ rcn_status rcn_list_directory(int32_t dir_fd, uint32_t max_entries, size_t max_b
     count++;
   }
   if (closedir(stream) != 0 && result == RCN_OK) { saved = errno; result = RCN_E_SYS; }
-  if (result != RCN_OK) rcn_buf_free(out);
+  if (result != RCN_OK) {
+    rcn_buf_free(out);
+    if (truncated != NULL) *truncated = 0;
+  }
   if (result == RCN_E_SYS) return rcn_fail_sys(saved);
   return result;
+}
+
+rcn_status rcn_list_directory(int32_t dir_fd, uint32_t max_entries, size_t max_bytes, rcn_buf *out) {
+  return list_directory(dir_fd, max_entries, max_bytes, out, NULL);
+}
+
+rcn_status rcn_list_directory_prefix(int32_t dir_fd, uint32_t max_entries, size_t max_bytes,
+                                     rcn_buf *out, int32_t *truncated) {
+  if (truncated == NULL) return RCN_E_INVAL;
+  *truncated = 0;
+  return list_directory(dir_fd, max_entries, max_bytes, out, truncated);
 }

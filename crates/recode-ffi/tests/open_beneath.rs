@@ -1,7 +1,8 @@
 #![cfg(unix)]
 
 use recode_ffi::{
-    DirectoryEntryKind, list_directory, open_child_directory, open_directory, open_regular_beneath,
+    DirectoryEntryKind, list_directory, list_directory_prefix, open_child_directory,
+    open_directory, open_regular_beneath,
 };
 use std::ffi::OsStr;
 use std::fs;
@@ -66,6 +67,13 @@ fn bounded_directory_listing_uses_handles_and_does_not_follow_links() {
         entries.len()
     );
     assert!(list_directory(&opened, 1, 4096).is_err());
+    let (prefix, truncated) = list_directory_prefix(&opened, 1, 4096).unwrap();
+    assert_eq!(prefix.len(), 1);
+    assert!(truncated);
+    let (all, truncated) = list_directory_prefix(&opened, 10, 4096).unwrap();
+    assert_eq!(all.len(), entries.len());
+    assert!(!truncated);
+    assert!(list_directory_prefix(&opened, 10, 1).is_err());
     assert!(open_child_directory(&opened, OsStr::new("skills")).is_ok());
     assert!(open_child_directory(&opened, OsStr::new("link")).is_err());
     assert!(open_child_directory(&opened, OsStr::new("../project")).is_err());

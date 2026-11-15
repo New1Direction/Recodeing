@@ -213,6 +213,22 @@ static void test_directory_handles_and_bounded_listing(void) {
   CHECK_EQ_INT(rcn_list_directory(dir, 4097, 4096, &entries), RCN_E_INVAL);
   CHECK_EQ_INT(rcn_list_directory(dir, 20, 1048577, &entries), RCN_E_INVAL);
   CHECK_EQ_INT(rcn_list_directory(dir, 20, 4096, NULL), RCN_E_INVAL);
+  int32_t truncated = -1;
+  CHECK_EQ_INT(rcn_list_directory_prefix(dir, 20, 4096, &entries, &truncated), RCN_OK);
+  CHECK_EQ_INT(truncated, 0);
+  CHECK(has_entry(&entries, 'd', "docs"));
+  rcn_buf_free(&entries);
+  CHECK_EQ_INT(rcn_list_directory_prefix(dir, 5, 4096, &entries, &truncated), RCN_OK);
+  CHECK_EQ_INT(truncated, 0); /* Exactly five entries is complete. */
+  rcn_buf_free(&entries);
+  CHECK_EQ_INT(rcn_list_directory_prefix(dir, 1, 4096, &entries, &truncated), RCN_OK);
+  CHECK_EQ_INT(truncated, 1);
+  CHECK(entries.len > 0);
+  rcn_buf_free(&entries);
+  CHECK_EQ_INT(rcn_list_directory_prefix(dir, 20, 1, &entries, &truncated), RCN_E_RANGE);
+  CHECK_EQ_INT(truncated, 0);
+  CHECK(entries.ptr == NULL && entries.len == 0);
+  CHECK_EQ_INT(rcn_list_directory_prefix(dir, 20, 4096, &entries, NULL), RCN_E_INVAL);
   CHECK_EQ_INT(unlinkat(dir, "fifo", 0), 0);
   CHECK_EQ_INT(unlinkat(dir, "link", 0), 0);
   CHECK_EQ_INT(unlinkat(dir, "hard", 0), 0);

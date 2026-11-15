@@ -91,6 +91,13 @@ unsafe extern "C" {
         max_bytes: usize,
         out: *mut NativeBuf,
     ) -> i32;
+    fn rcn_list_directory_prefix(
+        dir_fd: i32,
+        max_entries: u32,
+        max_bytes: usize,
+        out: *mut NativeBuf,
+        truncated: *mut i32,
+    ) -> i32;
     fn rcn_proc_spawn(opts: *const SpawnOpts, out: *mut *mut c_void) -> i32;
     fn rcn_proc_pump(
         proc: *mut c_void,
@@ -362,6 +369,47 @@ pub fn list_directory(
         unsafe { rcn_list_directory(directory.as_raw_fd(), max_entries, max_bytes, &mut buf.0) },
         "list directory",
     )?;
+    parse_directory_entries(&buf, max_entries, max_bytes)
+}
+
+/// List up to the entry limit; the boolean reports whether another entry was observed.
+/// Byte-limit errors return no partial listing. Ordering and entry types may change immediately.
+pub fn list_directory_prefix(
+    directory: &File,
+    max_entries: u32,
+    max_bytes: usize,
+) -> Result<(Vec<DirectoryEntry>, bool), NativeError> {
+    let mut buf = Buffer(NativeBuf {
+        ptr: ptr::null_mut(),
+        len: 0,
+        cap: 0,
+    });
+    let mut truncated = 0;
+    // SAFETY: directory remains open; both output pointers are writable and the buffer is freed.
+    checked(
+        unsafe {
+            rcn_list_directory_prefix(
+                directory.as_raw_fd(),
+                max_entries,
+                max_bytes,
+                &mut buf.0,
+                &mut truncated,
+            )
+        },
+        "list directory prefix",
+    )?;
+    let entries = parse_directory_entries(&buf, max_entries, max_bytes)?;
+    if !matches!(truncated, 0 | 1) || (truncated == 1 && entries.len() != max_entries as usize) {
+        return Err(NativeError::Invalid("native directory listing"));
+    }
+    Ok((entries, truncated == 1))
+}
+
+fn parse_directory_entries(
+    buf: &Buffer,
+    max_entries: u32,
+    max_bytes: usize,
+) -> Result<Vec<DirectoryEntry>, NativeError> {
     if buf.0.len == 0 {
         return Ok(Vec::new());
     }

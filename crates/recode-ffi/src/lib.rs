@@ -15,7 +15,7 @@ pub use engine::{
 #[cfg(unix)]
 pub use process::{
     DirectoryEntry, DirectoryEntryKind, JailCapabilities, NativeError, ProcessOptions,
-    ProcessResult, file_has_visible_xattrs, jail_main, list_directory, open_child_directory,
-    open_directory, open_regular_beneath, probe_jail, run, run_cancellable, sha256, wrap_jail,
-    wrap_jail_with_protected,
+    ProcessResult, file_has_visible_xattrs, jail_main, list_directory, list_directory_prefix,
+    open_child_directory, open_directory, open_regular_beneath, probe_jail, run, run_cancellable,
+    sha256, wrap_jail, wrap_jail_with_protected,
 };

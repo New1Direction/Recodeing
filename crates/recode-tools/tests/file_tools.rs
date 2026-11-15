@@ -134,6 +134,97 @@ fn reading_a_named_pipe_fails_without_waiting_for_a_writer() {
 
 #[cfg(unix)]
 #[test]
+fn listing_refuses_a_project_root_replaced_by_a_symlink() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let outside = temp.path().join("outside");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("OUTSIDE_LIST_SENTINEL"), "").unwrap();
+    let root = root.canonicalize().unwrap();
+    let call = ToolCall {
+        id: "list".into(),
+        name: "list_files".into(),
+        input: json!({}),
+    };
+    let prepared = recode_tools::prepare(&call, &root).unwrap();
+    std::fs::rename(&root, temp.path().join("moved-project")).unwrap();
+    symlink(&outside, &root).unwrap();
+    let result = prepared.run(&root);
+    assert!(result.is_error, "{}", result.text());
+    assert!(!result.text().contains("OUTSIDE_LIST_SENTINEL"));
+}
+
+#[cfg(unix)]
+#[test]
+fn listing_nested_directories_marks_links_and_truncates_large_results() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join("docs")).unwrap();
+    std::fs::create_dir(root.join("docs/sub")).unwrap();
+    std::fs::write(root.join("docs/sub/inside.txt"), "").unwrap();
+    symlink("inside.txt", root.join("docs/sub/link")).unwrap();
+    let call = |path: String| ToolCall {
+        id: "list".into(),
+        name: "list_files".into(),
+        input: json!({"path":path}),
+    };
+    let result = recode_tools::prepare(&call("./docs/sub".into()), &root)
+        .unwrap()
+        .run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(result.text().contains("inside.txt"));
+    assert!(result.text().contains("link (symlink)"));
+
+    std::fs::create_dir(root.join("many")).unwrap();
+    for index in 0..1001 {
+        std::fs::write(root.join("many").join(format!("entry-{index:04}")), "").unwrap();
+    }
+    let result = recode_tools::prepare(&call("many".into()), &root)
+        .unwrap()
+        .run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(
+        result
+            .text()
+            .contains("[listing stopped after 1000 entries]")
+    );
+    assert_eq!(result.text().lines().count(), 1001);
+
+    let mut deep = std::path::PathBuf::new();
+    for index in 0..33 {
+        deep.push("d");
+        std::fs::create_dir(root.join(&deep)).unwrap();
+        if index == 31 {
+            std::fs::write(root.join(&deep).join("inside.txt"), "").unwrap();
+            let result = recode_tools::prepare(&call(deep.to_string_lossy().into_owned()), &root)
+                .unwrap()
+                .run(&root);
+            assert!(!result.is_error, "{}", result.text());
+            assert!(result.text().contains("inside.txt"));
+        }
+    }
+    let result = recode_tools::prepare(&call(deep.to_string_lossy().into_owned()), &root)
+        .unwrap()
+        .run(&root);
+    assert!(result.is_error);
+    assert!(
+        result
+            .text()
+            .contains("directory path exceeds 32 components")
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn reading_a_hardlink_to_an_external_file_is_refused() {
     use recode_core::ToolCall;
     use serde_json::json;

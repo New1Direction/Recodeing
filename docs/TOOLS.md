@@ -232,9 +232,18 @@ Offered to model families that are trained on this format; other models get `wri
 
 ### `list_files`
 
-List a directory. Fields: `path` (string, default the working directory), `depth` (integer 1-5,
-default 1). Directories first, then files, each with its size. At most 1000 entries. Entries
-that ignore rules hide from search are still listed, marked `(ignored)`. Effect: `read_only`.
+List the immediate entries of a project directory. The optional `path` defaults to the project
+root. Names are sorted in the output; directories end in `/`, symlinks are marked `(symlink)`,
+and entries whose type could not be inspected are marked `(type unavailable)`. Ignore rules do not
+hide entries. Effect: `read_only`.
+
+**Limits:** At most 1,000 entries are returned. If more were observed, a notice marks the output as
+truncated; the retained entries are selected in filesystem order before they are sorted. A directory
+path is limited to 32 components, 4,096 bytes and 255 bytes per component from the project root.
+Directory handles are opened without following links beneath the root, and listing is limited to
+1 MiB of native entry data. Listing is not atomic: entry names and types may change, the root can
+have ancestor symlinks, and directory renames and mount changes are not prevented. Filesystem I/O
+can block. These checks are not an OS sandbox.
 
 ## Search
 

@@ -1834,9 +1834,11 @@ No live model was tested in this environment.
   time and memory. Files with recognized multiline secrets are refused when redaction
   would change line numbers. `read_file` and `edit_file` reads open files relative to the project
   directory without following links; hard-linked files and paths beyond 32 components or 4,096 bytes
-  are refused. Directory listings stop after 1,000 entries. The subsequent edit write, other
-  file-tool path checks, and concurrent changes to an opened file or its mount can still race; these
-  checks are not an OS sandbox.
+  are refused. `list_files` opens directory components without following links and returns at most
+  1,000 entries with a truncation notice. Its directory paths have the same 32-component,
+  4,096-byte and 255-byte-per-component limits, and entry types can change after observation. The
+  subsequent edit write, other file-tool path checks, and concurrent changes to an opened file or
+  its mount can still race; these checks are not an OS sandbox.
 - Search uses the native regex engine with ignore-aware walking. Recognized secrets are redacted
   from complete files before matching or shortening lines; files are skipped if redaction would
   change line numbers, and changed lines do not report a column. Redaction cannot recognize every
