@@ -40,7 +40,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | `@@thread` mention | `@@take` | `--context-take` carries a bounded text snapshot from a named saved take in the same project; inline mentions are not wired. | partial |
 | Read Thread | **Playback** | With separate opt-in, the agent reads bounded text pages from a visible take in the same project. | partial |
 | Find Thread | **Find takes** | An opted-in agent searches indexed text from visible takes in the current project and receives bounded previews. | partial |
-| Manual context compaction | **Reviewed bounce** | Review and apply a person's summary while preserving original messages and effective guidance. | partial |
+| Manual context compaction | **Reviewed bounce** | Review and apply a person's summary or an optional model draft while preserving original messages and effective guidance. | partial |
 | Automatic compaction at 90% | **Bounce** | When context is nearly full, the take is mixed down to a summary and carries on. | planned |
 | Handoff | **Splice** | Start a fresh take with a bounded snapshot from a named take; no summary is generated and the original provider history is not resumed. | partial |
 | Fork (removed from Amp) | **Alt take** | Branch a take from any message. | planned |
@@ -66,7 +66,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Saved prompts, custom commands | **Presets** | Reusable prompts stored as Markdown files. | planned |
 | Execute mode (`-x`) | **One-shot** (`recode -x`) | Run one prompt with no UI and print the answer; approval questions are unavailable. | partial |
 | Stream JSON | **Line out** (`recode-line@v1`) | One JSON object per line for scripts. | Partial: queued and live text input with cut and unsend, and JSON output; live deltas planned |
-| Capability discovery | **Capabilities** (`recode-cli-capabilities@v19`) | Describe built-in integration modes without a model call. | available |
+| Capability discovery | **Capabilities** (`recode-cli-capabilities@v20`) | Describe built-in integration modes without a model call. | available |
 | SDK (TypeScript, Python) | **librecode** | A C header and a Rust crate that drive `recode` over line out. | planned |
 | IDE connect | **Tether** | The editor tells the agent which file and selection you are on. | not planned |
 

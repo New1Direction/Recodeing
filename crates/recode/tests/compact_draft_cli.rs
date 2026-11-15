@@ -1,0 +1,265 @@
+#![cfg(unix)]
+
+use recode_core::Message;
+use recode_store::Store;
+use serde_json::{Value, json};
+use std::fs;
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+fn command(home: &Path, project: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_recode"));
+    command
+        .current_dir(project)
+        .env_clear()
+        .env("HOME", home)
+        .env("RECODE_HOME", home.join("recode-home"))
+        .env("PATH", "/usr/bin:/bin")
+        .args(args);
+    command
+}
+
+fn setup() -> (tempfile::TempDir, PathBuf, String) {
+    let home = tempfile::tempdir().unwrap();
+    let project = home.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let initial = home.path().join("initial.json");
+    fs::write(
+        &initial,
+        json!({"format":"recode-mock@v1", "steps":[{"text":"Earlier reply."}]}).to_string(),
+    )
+    .unwrap();
+    let output = command(
+        home.path(),
+        &project,
+        &[
+            "--model",
+            "fixture",
+            "--mock",
+            initial.to_str().unwrap(),
+            "-x",
+            "Earlier request",
+        ],
+    )
+    .output()
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let take = stderr
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("[saved conversation: ")?
+                .strip_suffix(']')
+        })
+        .unwrap()
+        .to_owned();
+    (home, project, take)
+}
+
+fn script(home: &Path, step: Value) -> PathBuf {
+    let path = home.join("draft.json");
+    fs::write(
+        &path,
+        json!({"format":"recode-mock@v1", "steps":[step]}).to_string(),
+    )
+    .unwrap();
+    path
+}
+
+fn draft(home: &Path, project: &Path, take: &str, script: &Path) -> Output {
+    command(
+        home,
+        project,
+        &[
+            "compact",
+            "draft",
+            take,
+            "--model",
+            "fixture",
+            "--mock",
+            script.to_str().unwrap(),
+        ],
+    )
+    .output()
+    .unwrap()
+}
+
+fn report(output: &Output) -> Value {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn reviewed_model_draft_applies_only_after_explicit_review() {
+    let (home, project, take) = setup();
+    let secret = "sk-abcdefghijklmnopqrstuvwxyz0123456789";
+    let mock = script(
+        home.path(),
+        json!({"text":format!("Earlier work is complete. {secret}")}),
+    );
+    let store = Store::open(home.path().join("recode-home/data/recode.db")).unwrap();
+    let id = store.resolve_take(&take).unwrap().id;
+    let before = store.messages(&id).unwrap();
+    let output = draft(home.path(), &project, &take, &mock);
+    let result = report(&output);
+    assert_eq!(result["format"], "recode-compaction-draft@v1");
+    assert_eq!(result["model_output_redacted"], true);
+    assert_eq!(result["actual_cost"], "unknown");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains(secret));
+    assert_eq!(store.messages(&id).unwrap(), before);
+    assert!(store.bounces(&id).unwrap().is_empty());
+
+    let summary = result["review"]["summary"].as_str().unwrap();
+    let review_id = result["review"]["review_id"].as_str().unwrap();
+    fs::write(project.join("summary.md"), summary).unwrap();
+    let applied = command(
+        home.path(),
+        &project,
+        &[
+            "compact",
+            "apply",
+            &take,
+            "--summary-file",
+            "summary.md",
+            "--review-id",
+            review_id,
+        ],
+    )
+    .output()
+    .unwrap();
+    report(&applied);
+    assert_eq!(
+        &store.messages(&id).unwrap()[..before.len()],
+        before.as_slice()
+    );
+    assert_eq!(store.bounces(&id).unwrap().len(), 1);
+    assert!(
+        store.context(&id).unwrap()[0]
+            .message
+            .text()
+            .contains("Earlier work is complete.")
+    );
+}
+
+#[test]
+fn conversation_changed_during_or_after_draft_cannot_be_compacted() {
+    let (home, project, take) = setup();
+    let mock = script(home.path(), json!({"text":"Stale draft.", "delay_ms":1000}));
+    let mut child = command(
+        home.path(),
+        &project,
+        &[
+            "compact",
+            "draft",
+            &take,
+            "--model",
+            "fixture",
+            "--mock",
+            mock.to_str().unwrap(),
+        ],
+    )
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .unwrap();
+    let mut stderr = BufReader::new(child.stderr.take().unwrap());
+    let mut notice = String::new();
+    stderr.read_line(&mut notice).unwrap();
+    assert!(notice.contains("draft request"));
+    let store = Store::open(home.path().join("recode-home/data/recode.db")).unwrap();
+    let id = store.resolve_take(&take).unwrap().id;
+    store
+        .append_message(&id, &Message::user("Concurrent work."))
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    let mut tail = String::new();
+    stderr.read_to_string(&mut tail).unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(tail.contains("changed"));
+    assert!(store.bounces(&id).unwrap().is_empty());
+
+    let mock = script(home.path(), json!({"text":"New draft."}));
+    let fresh = report(&draft(home.path(), &project, &take, &mock));
+    fs::write(
+        project.join("summary.md"),
+        fresh["review"]["summary"].as_str().unwrap(),
+    )
+    .unwrap();
+    store
+        .append_message(&id, &Message::user("More work."))
+        .unwrap();
+    let applied = command(
+        home.path(),
+        &project,
+        &[
+            "compact",
+            "apply",
+            &take,
+            "--summary-file",
+            "summary.md",
+            "--review-id",
+            fresh["review"]["review_id"].as_str().unwrap(),
+        ],
+    )
+    .output()
+    .unwrap();
+    assert!(!applied.status.success());
+    assert!(store.bounces(&id).unwrap().is_empty());
+}
+
+#[test]
+fn tool_requests_partial_answers_and_provider_errors_never_apply() {
+    let (home, project, take) = setup();
+    let secret = "sk-abcdefghijklmnopqrstuvwxyz0123456789";
+    let steps = [
+        json!({"tool_calls":[{"name":"write_file", "input":{"path":"must-not-exist", "content":"bad"}}]}),
+        json!({"text":"partial", "stop":{"reason":"max_tokens"}}),
+        json!({"error":{"code":"provider_error", "message":secret}}),
+        json!({"text":"x".repeat(64 * 1024 + 1)}),
+    ];
+    for step in steps {
+        let mock = script(home.path(), step);
+        let output = draft(home.path(), &project, &take, &mock);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&output.stderr).contains(secret));
+        assert!(!project.join("must-not-exist").exists());
+    }
+    let store = Store::open(home.path().join("recode-home/data/recode.db")).unwrap();
+    assert!(
+        store
+            .bounces(&store.resolve_take(&take).unwrap().id)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn oversized_source_is_refused_before_provider_setup() {
+    let (home, project, take) = setup();
+    let store = Store::open(home.path().join("recode-home/data/recode.db")).unwrap();
+    let id = store.resolve_take(&take).unwrap().id;
+    store
+        .append_message(&id, &Message::user("x".repeat(2 * 1024 * 1024)))
+        .unwrap();
+    let output = draft(
+        home.path(),
+        &project,
+        &take,
+        &home.path().join("missing-script.json"),
+    );
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("draft limits"));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("draft request"));
+    assert!(store.bounces(&id).unwrap().is_empty());
+}

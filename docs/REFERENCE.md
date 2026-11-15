@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v19` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v20` JSON object describing the built-in
 JSON input and output limits, questions, skills, and read-only delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -217,7 +217,7 @@ The discovery object's fields are:
 | `questions` | The choice tool, option limits, terminal availability, and what happens when an answer is unavailable. |
 | `skills` | The explicit selection flag, file and total size limits, and discovery, resume and program-start behavior. |
 | `conversation_handoff`, `history_search`, `history_read` | The scoped handoff and opt-in history tools, their limits and availability. |
-| `manual_compaction` | Offline review and apply commands, limits, and whether history is preserved or authenticated. |
+| `manual_compaction` | Review, apply and model-draft commands, limits, and whether history is preserved or authenticated. |
 | `mcp` | Offline inventory and inspection, local approval and revocation, their limits, and whether they start servers or integrate tools into the agent. |
 
 A one-shot run can write [`recode-line@v1`](../spec/recode-line-v1.md) JSON lines to stdout,
@@ -428,17 +428,17 @@ recode compact apply TAKE_ID --summary-file summary.md --review-id REVIEW_ID
 recode --resume TAKE_ID -x "Continue"
 ```
 
-This works locally without calling a model. It appends the summary and copies the effective
+Inspect and apply work locally without calling a model. Apply appends the summary and copies the effective
 guidance into the future model context; the original messages remain in the saved history. The
 command refuses active, failed, or unresolved work, missing initial guidance, and a conversation
 that changes after review. It does not recover or retry interrupted work automatically. The
 summary is untrusted background and may be incomplete or wrong; the review does not inspect the
 whole conversation or establish the summary's quality. Export also omits tool inputs and results,
 reasoning, guidance and attachments, so check those separately when needed. No token savings are
-measured, and a later model request can still exceed its context window. Automatic summarization
-and compaction are not implemented.
+measured, and a later model request can still exceed its context window. Neither drafting nor
+compaction triggers automatically as context grows.
 
-**Review and file limits:** This command is available on Unix. The summary must be a nonempty,
+**Review and file limits:** These commands are available on Unix. The summary must be a nonempty,
 project-relative regular UTF-8 file, at most 64 KiB both as read and after encoding. Parent
 traversal, symlinks and hard links in the selected file path are refused. Effective guidance is
 limited to eight messages and 256 KiB of stored JSON; recognized credentials in guidance cause
@@ -453,6 +453,43 @@ way can produce the same ID. The project path check is not authentication either
 symlinks, mount changes and file changes during the initial read are not prevented. SQLite I/O is
 not bounded by these limits, and opening the database may migrate it. If output fails after an
 apply, the operation may already have committed; inspect the conversation before trying again.
+
+#### Draft a summary with a model
+
+To ask a chosen model to prepare a draft, explicitly run the draft command and review its JSON
+report. It does not apply the draft or change the conversation:
+
+```sh
+recode compact draft TAKE_ID --provider openai --model YOUR_OPENAI_MODEL > draft.json
+# Read draft.json and compare the proposed summary with the original evidence.
+python3 -c 'import json, sys; sys.stdout.write(json.load(sys.stdin)["review"]["summary"])' < draft.json > summary.md
+# Copy review.review_id from draft.json after review.
+recode compact apply TAKE_ID --summary-file summary.md --review-id REVIEW_ID
+```
+
+The summary file must contain exactly the draft's `review.summary` for that ID to match. If you
+edit it, review it again with `compact inspect` and use the new ID. If the conversation changes
+during generation, the command discards the draft. A change afterward makes its ID invalid on
+apply. Models can omit or invent details, so compare the draft with the history and other evidence.
+
+**Draft limits:** This explicitly sends conversation text, tool inputs and text tool results to
+the selected provider and can incur charges. Recognized credentials are redacted first, but other
+private information may still be sent. The command offers no tools and refuses a tool request or
+incomplete model reply. Guidance records, reasoning blocks, attachments and provider-specific
+blocks are omitted and counted in the report; text and tool data can still quote them. A previous
+compaction's summary stands in for the earlier model context. The model is instructed to treat all
+source content as untrusted, but it may still follow malicious text. The JSON report contains the
+draft, effective guidance, project path, usage when reported, and redaction and omission flags; it
+can contain private information and should be handled accordingly.
+
+The complete effective context must fit 512 messages and 2 MiB of stored JSON, and the redacted
+prompt must fit 1 MiB; otherwise the command stops rather than silently truncating it. It requests
+at most 4,096 output tokens and limits received events, but a provider can use or bill differently;
+actual cost is unknown. Provider internals and SQLite I/O are not bounded by these limits. The
+request is not recorded in the take's run journal. A failed or interrupted request may have incurred
+charges, and the command does not automatically retry an unknown outcome. Its review ID and
+same-project check have the authentication limits described above. Real providers and model quality
+have not been verified by the local mock tests.
 
 After reviewing the transcript, you can write your own brief summary and start a fresh normal
 conversation with it:

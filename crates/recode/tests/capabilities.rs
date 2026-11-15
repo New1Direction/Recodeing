@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v19");
+    assert_eq!(report["format"], "recode-cli-capabilities@v20");
     assert_eq!(report["line_protocol"], "recode-line@v1");
     assert_eq!(report["json_input"]["flag"], "--stream-input");
     assert_eq!(report["json_input"]["max_total_bytes"], 256 * 1024);
@@ -198,12 +198,20 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
         "recode compact apply"
     );
     assert_eq!(
+        report["manual_compaction"]["draft_command"],
+        "recode compact draft"
+    );
+    assert_eq!(
         report["manual_compaction"]["review_format"],
         "recode-compaction-review@v1"
     );
     assert_eq!(
         report["manual_compaction"]["result_format"],
         "recode-compaction-result@v1"
+    );
+    assert_eq!(
+        report["manual_compaction"]["draft_format"],
+        "recode-compaction-draft@v1"
     );
     assert_eq!(report["manual_compaction"]["review_id_required"], true);
     assert_eq!(
@@ -218,7 +226,44 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     );
     assert_eq!(report["manual_compaction"]["max_review_bytes"], 512 * 1024);
     assert_eq!(report["manual_compaction"]["unix_only"], true);
-    assert_eq!(report["manual_compaction"]["model_called"], false);
+    assert_eq!(
+        report["manual_compaction"]["inspect_apply_model_called"],
+        false
+    );
+    assert_eq!(report["manual_compaction"]["draft_model_called"], true);
+    assert_eq!(report["manual_compaction"]["draft_modifies_history"], false);
+    assert_eq!(
+        report["manual_compaction"]["draft_max_source_messages"],
+        512
+    );
+    assert_eq!(
+        report["manual_compaction"]["draft_max_source_stored_bytes"],
+        2 * 1024 * 1024
+    );
+    assert_eq!(
+        report["manual_compaction"]["draft_max_prompt_bytes"],
+        1024 * 1024
+    );
+    assert_eq!(
+        report["manual_compaction"]["draft_max_requested_output_tokens"],
+        4096
+    );
+    assert_eq!(
+        report["manual_compaction"]["draft_includes_tool_text"],
+        true
+    );
+    assert_eq!(
+        report["manual_compaction"]["draft_includes_guidance_records"],
+        false
+    );
+    assert_eq!(
+        report["manual_compaction"]["draft_includes_reasoning_or_attachment_blocks"],
+        false
+    );
+    assert_eq!(
+        report["manual_compaction"]["draft_request_journaled"],
+        false
+    );
     assert_eq!(report["manual_compaction"]["automatic"], false);
     assert_eq!(
         report["manual_compaction"]["source_history_authenticated"],

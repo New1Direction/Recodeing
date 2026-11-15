@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+mod compact_draft;
 mod compaction;
 mod context_take;
 mod imorb;
@@ -259,6 +260,56 @@ enum GateArg {
 enum ProviderArg {
     Anthropic,
     Openai,
+}
+
+fn make_provider(provider: ProviderArg, mock: Option<&Path>) -> Result<Arc<dyn Provider>> {
+    if let Some(path) = mock {
+        return Ok(Arc::new(
+            MockProvider::from_file("mock", path).context("cannot load mock script")?,
+        ));
+    }
+    if matches!(provider, ProviderArg::Anthropic) {
+        let key = std::env::var("ANTHROPIC_API_KEY")
+            .ok()
+            .filter(|key| !key.trim().is_empty())
+            .or_else(|| {
+                std::env::var("ANTHROPIC_AUTH_TOKEN")
+                    .ok()
+                    .filter(|key| !key.trim().is_empty())
+            });
+        if key.is_none() {
+            bail!(
+                "set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN, or use --mock with a local script"
+            );
+        }
+        let spec = ConnectionSpec::new(
+            "anthropic",
+            ConnectionKind::Anthropic,
+            "https://api.anthropic.com",
+        )
+        .with_key("ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN", key.as_deref());
+        Ok(Arc::new(AnthropicProvider::new(
+            spec,
+            &HttpOptions::default(),
+        )?))
+    } else {
+        let key = std::env::var("OPENAI_API_KEY")
+            .ok()
+            .filter(|key| !key.trim().is_empty());
+        if key.is_none() {
+            bail!("set OPENAI_API_KEY to use the OpenAI provider");
+        }
+        let spec = ConnectionSpec::new(
+            "openai",
+            ConnectionKind::OpenaiResponses,
+            "https://api.openai.com",
+        )
+        .with_key("OPENAI_API_KEY", key.as_deref());
+        Ok(Arc::new(OpenAiResponsesProvider::new(
+            spec,
+            &HttpOptions::default(),
+        )?))
+    }
 }
 
 fn main() -> Result<()> {
@@ -710,44 +761,7 @@ async fn run_cli() -> Result<()> {
         }
         return Ok(());
     }
-    let provider: Arc<dyn Provider> = if let Some(path) = args.mock.as_ref() {
-        Arc::new(MockProvider::from_file("mock", path).context("cannot load mock script")?)
-    } else if matches!(args.provider, ProviderArg::Anthropic) {
-        let key = std::env::var("ANTHROPIC_API_KEY")
-            .ok()
-            .filter(|key| !key.trim().is_empty())
-            .or_else(|| {
-                std::env::var("ANTHROPIC_AUTH_TOKEN")
-                    .ok()
-                    .filter(|key| !key.trim().is_empty())
-            });
-        if key.is_none() {
-            bail!(
-                "set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN, or use --mock with a local script"
-            );
-        }
-        let spec = ConnectionSpec::new(
-            "anthropic",
-            ConnectionKind::Anthropic,
-            "https://api.anthropic.com",
-        )
-        .with_key("ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN", key.as_deref());
-        Arc::new(AnthropicProvider::new(spec, &HttpOptions::default())?)
-    } else {
-        let key = std::env::var("OPENAI_API_KEY")
-            .ok()
-            .filter(|key| !key.trim().is_empty());
-        if key.is_none() {
-            bail!("set OPENAI_API_KEY to use the OpenAI provider");
-        }
-        let spec = ConnectionSpec::new(
-            "openai",
-            ConnectionKind::OpenaiResponses,
-            "https://api.openai.com",
-        )
-        .with_key("OPENAI_API_KEY", key.as_deref());
-        Arc::new(OpenAiResponsesProvider::new(spec, &HttpOptions::default())?)
-    };
+    let provider = make_provider(args.provider, args.mock.as_deref())?;
     let cwd = std::env::current_dir().context("cannot find the current directory")?;
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)

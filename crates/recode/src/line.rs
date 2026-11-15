@@ -72,7 +72,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         "server_processes_sandboxed": false
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v19",
+        "format": "recode-cli-capabilities@v20",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -220,8 +220,10 @@ pub(super) fn print_capabilities() -> Result<()> {
         "manual_compaction": {
             "inspect_command": "recode compact inspect",
             "apply_command": "recode compact apply",
+            "draft_command": "recode compact draft",
             "review_format": super::compaction::REVIEW_FORMAT,
             "result_format": super::compaction::RESULT_FORMAT,
+            "draft_format": super::compact_draft::FORMAT,
             "review_id_required": true,
             "summary_project_relative": true,
             "max_summary_bytes": recode_store::MAX_COMPACTION_SUMMARY_BYTES,
@@ -229,7 +231,17 @@ pub(super) fn print_capabilities() -> Result<()> {
             "max_guidance_bytes": recode_store::MAX_COMPACTION_GUIDANCE_BYTES,
             "max_review_bytes": super::compaction::MAX_REVIEW_BYTES,
             "unix_only": true,
-            "model_called": false,
+            "inspect_apply_model_called": false,
+            "draft_model_called": true,
+            "draft_modifies_history": false,
+            "draft_max_source_messages": super::compact_draft::MAX_SOURCE_MESSAGES,
+            "draft_max_source_stored_bytes": super::compact_draft::MAX_SOURCE_STORED_BYTES,
+            "draft_max_prompt_bytes": super::compact_draft::MAX_PROMPT_BYTES,
+            "draft_max_requested_output_tokens": super::compact_draft::MAX_OUTPUT_TOKENS,
+            "draft_includes_tool_text": true,
+            "draft_includes_guidance_records": false,
+            "draft_includes_reasoning_or_attachment_blocks": false,
+            "draft_request_journaled": false,
             "automatic": false,
             "source_history_authenticated": false,
             "original_history_preserved": true

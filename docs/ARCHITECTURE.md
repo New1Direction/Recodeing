@@ -82,11 +82,12 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v19` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, history, manual compaction, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v20` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, history, reviewed compaction, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-take-context@v1` | `crates/recode/src/context_take.rs` | Redacted, bounded text snapshot of an explicitly named prior take; not an authenticated or complete transcript |
 | `recode-take-search@v1` | `crates/recode-agent/src/history.rs` | Project-path-scoped search results with bounded redacted index previews; not authenticated or complete |
 | `recode-take-playback@v1` | `crates/recode-agent/src/history.rs` | Separately enabled, bounded pages of visible same-project conversation text; not authenticated or complete |
 | `recode-compaction-review@v1`, `recode-compaction-result@v1` | `crates/recode/src/compaction.rs` | Offline review and checked application of a person's summary; neither authenticates the source or proves completeness |
+| `recode-compaction-draft@v1` | `crates/recode/src/compact_draft.rs` | A model-generated, redacted draft and review ID; no automatic application or assurance of quality |
 | `recode-skill-inventory@v1` | `crates/recode/src/skill_inventory.rs` | Bounded project-only candidate paths and incomplete-scan status; not an inspection or selection |
 | `recode-skill-review@v1` | `crates/recode-agent/src/skills.rs` | Redacted snapshots and an optional ID binding selected skills to a project path; not authentication |
 | `recode-mcp-fingerprint@v2` | `crates/recode-mcp/src/config.rs` | Project MCP approval identity; version 1 approvals require renewed approval |
@@ -171,7 +172,15 @@ counts remain unknown. The review ID binds the redacted review and project path,
 content, raw file bytes or filesystem identity. It is not an authentication mechanism. The store
 offers additive `compaction_snapshot` and `bounce_if_unchanged` APIs; callers must redact before
 hashing or storage and must not treat the revision as proof against external database changes.
-Automatic summarization, token measurement and recovery are not part of this operation.
+Automatic triggering, token measurement and recovery are not part of this operation.
+
+An explicitly requested model draft reads the entire effective context and its revision in a
+single bounded store snapshot. It filters and redacts text and tool evidence before one model
+request with no tools, then refuses an incomplete response or a changed revision. The output is
+a review report whose ID can be used with the checked apply command; generating a draft does not
+compact the take. Guidance, reasoning, attachment and provider-specific records are omitted from
+the model input, though visible text can quote them. The request is not in the take's run journal,
+and its cost can be unknown even on failure. It does not automatically trigger when context grows.
 
 ## Decisions that are settled
 

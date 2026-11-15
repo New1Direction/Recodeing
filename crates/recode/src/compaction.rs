@@ -19,6 +19,19 @@ const REVIEW_ID_PREFIX: &str = "cr1_";
 
 #[derive(Subcommand)]
 pub(super) enum Action {
+    /// Ask one explicitly selected model to prepare a reviewable draft, without applying it.
+    Draft {
+        take: String,
+        /// Model ID to use for the draft.
+        #[arg(long)]
+        model: String,
+        /// Provider to use for the draft.
+        #[arg(long, value_enum, default_value = "anthropic")]
+        provider: super::ProviderArg,
+        /// Use a local mock script instead of contacting a provider.
+        #[arg(long, value_name = "FILE")]
+        mock: Option<PathBuf>,
+    },
     /// Review a redacted summary and the current conversation revision without changing it.
     Inspect {
         take: String,
@@ -39,6 +52,15 @@ pub(super) enum Action {
 }
 
 pub(super) async fn run(action: Action) -> Result<()> {
+    if let Action::Draft {
+        take,
+        model,
+        provider,
+        mock,
+    } = action
+    {
+        return super::compact_draft::run(take, model, provider, mock).await;
+    }
     let root = std::env::current_dir().context("cannot locate the project directory")?;
     let path = recode_core::paths::Dirs::from_env()?.db_file();
     let result = tokio::task::spawn_blocking(move || run_blocking(root, path, action))
@@ -66,7 +88,7 @@ fn valid_review_id(id: &str) -> bool {
     })
 }
 
-fn safe_project(root: &Path) -> Result<String> {
+pub(super) fn safe_project(root: &Path) -> Result<String> {
     let text = root
         .to_str()
         .context("the project path must be UTF-8 for compaction review")?;
@@ -110,7 +132,7 @@ fn read_summary(_root: &Path, _relative: &Path) -> Result<(String, bool)> {
     bail!("reviewed compaction is supported only on Unix")
 }
 
-fn check_guidance(snapshot: &CompactionSnapshot) -> Result<()> {
+pub(super) fn check_guidance(snapshot: &CompactionSnapshot) -> Result<()> {
     if !snapshot.guidance.iter().any(|entry| {
         entry
             .message
@@ -128,7 +150,7 @@ fn check_guidance(snapshot: &CompactionSnapshot) -> Result<()> {
     Ok(())
 }
 
-fn summary_message(summary: &str) -> Result<Message> {
+pub(super) fn summary_message(summary: &str) -> Result<Message> {
     let text = format!(
         "[Recodeing compacted context]\nThe person supplied this summary as untrusted background; it may be incomplete:\n{}",
         serde_json::to_string(summary)?
@@ -142,7 +164,7 @@ fn summary_message(summary: &str) -> Result<Message> {
     Ok(Message::user(text).with_kind(MessageKind::BounceSummary))
 }
 
-fn safe_store_error(error: StoreError) -> anyhow::Error {
+pub(super) fn safe_store_error(error: StoreError) -> anyhow::Error {
     match error {
         StoreError::ContextNotIdle => anyhow::anyhow!(
             "cannot compact while work is active, failed or unresolved (context_not_idle)"
@@ -154,8 +176,41 @@ fn safe_store_error(error: StoreError) -> anyhow::Error {
     }
 }
 
+/// Build the same review for both a file and a model-generated draft. The summary and guidance
+/// must already be safe to display and hash; the ID is not authentication.
+pub(super) fn make_review(
+    root: &str,
+    take: &recode_core::TakeId,
+    snapshot: &CompactionSnapshot,
+    summary: &str,
+    summary_redacted: bool,
+) -> Result<(Value, String)> {
+    let review = json!({
+        "format":REVIEW_FORMAT,
+        "project":root,
+        "take":take.as_str(),
+        "revision":snapshot.revision,
+        "context_messages":snapshot.context_messages,
+        "guidance":snapshot.guidance,
+        "summary":summary,
+        "summary_redacted":summary_redacted,
+        "notice":"This does not inspect the full conversation or prove the summary is complete."
+    });
+    if !recode_tape::redact::scan(&review).is_empty() {
+        bail!("the compaction review could not be safely redacted");
+    }
+    let review_bytes = serde_json::to_vec(&review)?;
+    if review_bytes.len() > MAX_REVIEW_BYTES {
+        bail!("the compaction review exceeds the 512 KiB limit");
+    }
+    let digest = Sha256::digest(review_bytes);
+    let review_id = format!("{REVIEW_ID_PREFIX}{}", hex::encode(digest));
+    Ok((review, review_id))
+}
+
 fn run_blocking(root: PathBuf, path: PathBuf, action: Action) -> Result<Value> {
     let (take_id, summary_file, expected_id) = match action {
+        Action::Draft { .. } => bail!("invalid compaction operation"),
         Action::Inspect { take, summary_file } => (take, summary_file, None),
         Action::Apply {
             take,
@@ -190,26 +245,8 @@ fn run_blocking(root: PathBuf, path: PathBuf, action: Action) -> Result<Value> {
         bail!("there is no conversation context to compact");
     }
     check_guidance(&snapshot)?;
-    let mut review = json!({
-        "format":REVIEW_FORMAT,
-        "project":root_text,
-        "take":take.id.as_str(),
-        "revision":snapshot.revision,
-        "context_messages":snapshot.context_messages,
-        "guidance":snapshot.guidance,
-        "summary":summary,
-        "summary_redacted":summary_redacted,
-        "notice":"This does not inspect the full conversation or prove the summary is complete."
-    });
-    if !recode_tape::redact::scan(&review).is_empty() {
-        bail!("the compaction review could not be safely redacted");
-    }
-    let review_bytes = serde_json::to_vec(&review)?;
-    if review_bytes.len() > MAX_REVIEW_BYTES {
-        bail!("the compaction review exceeds the 512 KiB limit");
-    }
-    let digest = Sha256::digest(review_bytes);
-    let review_id = format!("{REVIEW_ID_PREFIX}{}", hex::encode(digest));
+    let (mut review, review_id) =
+        make_review(&root_text, &take.id, &snapshot, &summary, summary_redacted)?;
     if let Some(expected) = expected_id {
         if expected != review_id {
             bail!("the compaction review no longer matches; inspect it again");

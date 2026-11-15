@@ -94,7 +94,7 @@ mod takes;
 mod time;
 
 pub use compaction::{
-    CompactionSnapshot, ContextRevision, MAX_COMPACTION_GUIDANCE_BYTES,
+    CompactionSnapshot, CompactionSource, ContextRevision, MAX_COMPACTION_GUIDANCE_BYTES,
     MAX_COMPACTION_GUIDANCE_MESSAGES, MAX_COMPACTION_SUMMARY_BYTES,
 };
 pub use error::StoreError;

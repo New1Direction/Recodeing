@@ -46,6 +46,18 @@ pub struct CompactionSnapshot {
     pub guidance: Vec<StoredMessage>,
 }
 
+/// An idle context and its revision read together, before redaction or filtering.
+///
+/// Messages can include secrets, reasoning, attachments and provider-specific data. The caller
+/// must filter and redact them before displaying, hashing, or sending them anywhere.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompactionSource {
+    /// Revision and effective guidance observed with `messages` in one transaction.
+    pub snapshot: CompactionSnapshot,
+    /// The entire current model context, ordered as [`Store::context`] returns it.
+    pub messages: Vec<StoredMessage>,
+}
+
 fn snapshot_in(conn: &Connection, take: &TakeId) -> Result<CompactionSnapshot> {
     require_take_exists(conn, take)?;
     let revision: ContextRevision = conn.query_row(
@@ -219,6 +231,83 @@ impl Store {
     /// limits. Database work and SQLite memory are not bounded by the guidance limits.
     pub fn compaction_snapshot(&self, take: &TakeId) -> Result<CompactionSnapshot> {
         self.read(|conn| snapshot_in(conn, take))
+    }
+
+    /// Read an idle context and revision in one transaction, refusing to truncate it.
+    ///
+    /// The complete serialized message bodies are bounded before loading. Returned data is
+    /// unredacted and can contain tool traffic, reasoning, attachments and provider wire data.
+    /// The caller chooses practical nonzero limits, filters and redacts it. SQLite work and memory
+    /// are not bounded by these limits; the revision does not authenticate the database.
+    pub fn compaction_source(
+        &self,
+        take: &TakeId,
+        max_messages: u64,
+        max_bytes: u64,
+    ) -> Result<CompactionSource> {
+        if max_messages == 0 || max_bytes == 0 {
+            return Err(StoreError::BadBounce(
+                "source limits must be nonzero".into(),
+            ));
+        }
+        self.read(|conn| {
+            let snapshot = snapshot_in(conn, take)?;
+            if snapshot.context_messages > max_messages {
+                return Err(StoreError::BadBounce("context exceeds the source message limit".into()));
+            }
+            let latest: Option<(u64, u64)> = conn
+                .query_row(
+                    "SELECT from_seq, summary_seq FROM bounces WHERE take_id = ?1 ORDER BY n DESC LIMIT 1",
+                    [take.as_str()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let size: u64 = if let Some((from_seq, summary_seq)) = latest {
+                conn.query_row(
+                    "SELECT COALESCE(SUM(length(CAST(body AS BLOB))), 0) FROM messages \
+                     WHERE take_id = ?1 AND (seq = ?3 OR (seq >= ?2 AND seq NOT IN \
+                     (SELECT summary_seq FROM bounces WHERE take_id = ?1)))",
+                    params![take.as_str(), from_seq, summary_seq],
+                    |row| row.get(0),
+                )?
+            } else {
+                conn.query_row(
+                    "SELECT COALESCE(SUM(length(CAST(body AS BLOB))), 0) FROM messages WHERE take_id = ?1",
+                    [take.as_str()],
+                    |row| row.get(0),
+                )?
+            };
+            if size > max_bytes {
+                return Err(StoreError::BadBounce("context exceeds the source byte limit".into()));
+            }
+            let messages = if let Some((from_seq, summary_seq)) = latest {
+                let mut context = query_messages(
+                    conn,
+                    take.as_str(),
+                    "SELECT seq, body FROM messages WHERE take_id = ?1 AND seq = ?2",
+                    params![take.as_str(), summary_seq],
+                )?;
+                context.extend(query_messages(
+                    conn,
+                    take.as_str(),
+                    "SELECT seq, body FROM messages WHERE take_id = ?1 AND seq >= ?2 \
+                     AND seq NOT IN (SELECT summary_seq FROM bounces WHERE take_id = ?1) ORDER BY seq",
+                    params![take.as_str(), from_seq],
+                )?);
+                context
+            } else {
+                query_messages(
+                    conn,
+                    take.as_str(),
+                    "SELECT seq, body FROM messages WHERE take_id = ?1 ORDER BY seq",
+                    [take.as_str()],
+                )?
+            };
+            if u64::try_from(messages.len()).ok() != Some(snapshot.context_messages) {
+                return Err(StoreError::Corrupt("context count changed during inspection".into()));
+            }
+            Ok(CompactionSource { snapshot, messages })
+        })
     }
 
     /// Atomically append a summary and copies of effective guidance if the inspected revision

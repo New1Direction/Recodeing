@@ -227,6 +227,46 @@ fn checked_bounce_refuses_unsupported_or_oversized_guidance_and_summary() {
 }
 
 #[test]
+fn bounded_source_reads_the_entire_effective_context_with_its_revision() {
+    let store = memory();
+    let take = new_take(&store);
+    store
+        .append_message(&take.id, &user("old request"))
+        .unwrap();
+    store
+        .append_message(&take.id, &guidance("guidance"))
+        .unwrap();
+    let revision = store.compaction_snapshot(&take.id).unwrap().revision;
+    store
+        .bounce_if_unchanged(&take.id, &revision, &summary("reviewed summary"))
+        .unwrap();
+    store
+        .append_message(&take.id, &assistant("new reply"))
+        .unwrap();
+    let source = store.compaction_source(&take.id, 3, 1024 * 1024).unwrap();
+    assert_eq!(source.messages, store.context(&take.id).unwrap());
+    assert_eq!(
+        texts(&source.messages),
+        ["reviewed summary", "guidance", "new reply"]
+    );
+    assert_eq!(
+        source.snapshot,
+        store.compaction_snapshot(&take.id).unwrap()
+    );
+    let before = store.messages(&take.id).unwrap();
+    for (count, bytes) in [(2, 1024 * 1024), (3, 1), (0, 100), (3, 0)] {
+        assert_eq!(
+            store
+                .compaction_source(&take.id, count, bytes)
+                .unwrap_err()
+                .code(),
+            "bad_bounce"
+        );
+        assert_eq!(store.messages(&take.id).unwrap(), before);
+    }
+}
+
+#[test]
 fn compaction_snapshot_bounds_effective_guidance_without_writing() {
     let store = memory();
     let many = new_take(&store);
