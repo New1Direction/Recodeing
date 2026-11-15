@@ -79,7 +79,7 @@ fn comparison_regrades_each_pair_and_keeps_unknowns_separate() {
     let output = command(root, "comparison.json");
     assert!(!output.status.success());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-fixture-comparison@v2");
+    assert_eq!(report["format"], "recode-fixture-comparison@v3");
     assert_eq!(report["grader_version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(
         report["summary"],
@@ -98,10 +98,66 @@ fn comparison_regrades_each_pair_and_keeps_unknowns_separate() {
     );
     assert!(report["pairs"][0]["results"][0]["metrics"]["input_tokens"].is_null());
     assert!(report["pairs"][0]["results"][0]["metrics"]["cost_micro_usd"].is_null());
+    assert_eq!(
+        report["pairs"][0]["metric_differences"]["elapsed_ms"],
+        json!({"first_vs_second":"equal", "absolute_difference":"0"})
+    );
+    assert!(report["pairs"][0]["metric_differences"]["input_tokens"].is_null());
+    assert_eq!(
+        report["pairs"][0]["metric_differences"]["output_tokens"],
+        json!({"first_vs_second":"equal", "absolute_difference":"0"})
+    );
+    assert!(report["pairs"][4]["metric_differences"]["elapsed_ms"].is_null());
     assert!(report["arms"][1]["version"].is_null());
     assert!(!String::from_utf8_lossy(&output.stdout).contains("private-fixture"));
     assert!(!String::from_utf8_lossy(&output.stdout).contains("fixture_dir"));
     assert!(!root.join("unused-home").exists());
+}
+
+#[test]
+fn metric_differences_preserve_missing_values_and_large_counts() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut input = manifest(2);
+    input["runs"] = json!([
+        {"case":CASE,"attempt":1,"arm":"first","state":"completed",
+         "fixture_dir":create(root,"first-complete",true),
+         "metrics":{"elapsed_ms":100,"input_tokens":0,"output_tokens":u64::MAX,"cost_micro_usd":7}},
+        {"case":CASE,"attempt":1,"arm":"second","state":"completed",
+         "fixture_dir":create(root,"second-complete",false),
+         "metrics":{"elapsed_ms":60,"input_tokens":20,"output_tokens":0,"cost_micro_usd":null}},
+        {"case":CASE,"attempt":2,"arm":"first","state":"interrupted",
+         "metrics":{"elapsed_ms":1,"input_tokens":3}},
+        {"case":CASE,"attempt":2,"arm":"second","state":"completed",
+         "fixture_dir":create(root,"second-later",true),
+         "metrics":{"elapsed_ms":4,"input_tokens":5}}
+    ]);
+    save(root, &input);
+    let output = command(root, "comparison.json");
+    assert!(!output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let differences = &report["pairs"][0]["metric_differences"];
+    assert_eq!(
+        differences["elapsed_ms"],
+        json!({"first_vs_second":"higher", "absolute_difference":"40"})
+    );
+    assert_eq!(
+        differences["input_tokens"],
+        json!({"first_vs_second":"lower", "absolute_difference":"20"})
+    );
+    assert_eq!(
+        differences["output_tokens"],
+        json!({"first_vs_second":"higher", "absolute_difference":u64::MAX.to_string()})
+    );
+    assert!(differences["cost_micro_usd"].is_null());
+    for name in [
+        "elapsed_ms",
+        "input_tokens",
+        "output_tokens",
+        "cost_micro_usd",
+    ] {
+        assert!(report["pairs"][1]["metric_differences"][name].is_null());
+    }
 }
 
 #[test]

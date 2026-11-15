@@ -13,7 +13,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 pub(super) const INPUT_FORMAT: &str = "recode-fixture-comparison-input@v2";
-pub(super) const REPORT_FORMAT: &str = "recode-fixture-comparison@v2";
+pub(super) const REPORT_FORMAT: &str = "recode-fixture-comparison@v3";
 pub(super) const MAX_MANIFEST_BYTES: usize = 128 * 1024;
 pub(super) const MAX_REPORT_BYTES: usize = 256 * 1024;
 const MAX_REPETITIONS: u32 = 5;
@@ -243,6 +243,31 @@ fn score(run: Option<&Run>) -> (Outcome, &'static str, Metrics) {
     }
 }
 
+fn metric_difference(first: Option<u64>, second: Option<u64>, scored: bool) -> Option<Value> {
+    if !scored {
+        return None;
+    }
+    let (first, second) = (first?, second?);
+    let direction = match first.cmp(&second) {
+        std::cmp::Ordering::Less => "lower",
+        std::cmp::Ordering::Equal => "equal",
+        std::cmp::Ordering::Greater => "higher",
+    };
+    Some(json!({
+        "first_vs_second": direction,
+        "absolute_difference": first.abs_diff(second).to_string()
+    }))
+}
+
+fn metric_differences(first: &Metrics, second: &Metrics, scored: bool) -> Value {
+    json!({
+        "elapsed_ms": metric_difference(first.elapsed_ms, second.elapsed_ms, scored),
+        "input_tokens": metric_difference(first.input_tokens, second.input_tokens, scored),
+        "output_tokens": metric_difference(first.output_tokens, second.output_tokens, scored),
+        "cost_micro_usd": metric_difference(first.cost_micro_usd, second.cost_micro_usd, scored)
+    })
+}
+
 fn compare(manifest: Manifest) -> Result<(Value, bool)> {
     validate(&manifest)?;
     let runs: BTreeMap<_, _> = manifest
@@ -256,12 +281,14 @@ fn compare(manifest: Manifest) -> Result<(Value, bool)> {
         for attempt in 1..=manifest.repetitions {
             let mut outcomes = Vec::new();
             let mut rows = Vec::new();
+            let mut measurements = Vec::new();
             for arm in &manifest.arms {
                 let (outcome, reason, metrics) = score(
                     runs.get(&(case.as_str(), attempt, arm.id.as_str()))
                         .copied(),
                 );
                 outcomes.push(outcome);
+                measurements.push(metrics.clone());
                 rows.push(
                     json!({"arm":arm.id,"outcome":outcome,"reason":reason,"metrics":metrics}),
                 );
@@ -273,7 +300,11 @@ fn compare(manifest: Manifest) -> Result<(Value, bool)> {
                 (Outcome::Failed, Outcome::Failed) => neither += 1,
                 _ => unscored += 1,
             }
-            pairs.push(json!({"case":case,"attempt":attempt,"results":rows}));
+            let scored = outcomes.iter().all(|outcome| *outcome != Outcome::Unscored);
+            pairs.push(json!({
+                "case":case,"attempt":attempt,"results":rows,
+                "metric_differences":metric_differences(&measurements[0], &measurements[1], scored)
+            }));
         }
     }
     let report = json!({

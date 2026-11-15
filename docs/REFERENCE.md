@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v41` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v42` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -1855,9 +1855,10 @@ recode evaluate compare comparison.json > comparison-report.json
 ```
 
 The input and report use `recode-fixture-comparison-input@v2` and
-`recode-fixture-comparison@v2`. Manifests using an older project suite need their suite updated to
+`recode-fixture-comparison@v3`. Manifests using an older project suite need their suite updated to
 v3 before regrading; v1 comparison manifests also need their format updated and may need separate
-fixture copies. Keep older reports to preserve their original results.
+fixture copies. Report v3 adds per-pair metric differences; keep older reports to preserve their
+original results.
 
 The report contains one result for each arm, case and attempt, plus counts of both passing, only
 the first passing, only the second passing, neither passing, and unscored pairs. A `completed` run
@@ -1865,7 +1866,13 @@ is scored from its fixture directory with the existing project fixture grader. `
 `interrupted`, `not_run`, missing runs and unreadable fixtures are unscored. The command prints
 the report and exits unsuccessfully when a pair is unscored; a fully scored comparison exits
 successfully even if a fixture failed. The report does not include directory paths or file content.
-It includes the grader's package version and fixture-suite version; record its exact build or commit
+For each fully scored pair, `metric_differences` compares the first arm's self-reported time,
+input tokens, output tokens and cost against the second arm. Each available difference reports
+whether the first value is `lower`, `equal` or `higher`, and the unsigned absolute difference in
+the same units as a decimal string, preserving large values for JSON clients. A missing measurement
+or an unscored pair yields `null` for that difference; reported zero is still zero. These numbers
+do not identify a winner or verify the run conditions.
+The report includes the grader's package version and fixture-suite version; record its exact build or commit
 separately because a package version can cover multiple builds.
 
 Choose one to three distinct project cases and one to five repetitions; each completed run needs a

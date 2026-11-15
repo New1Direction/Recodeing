@@ -83,7 +83,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v41` | `crates/recode/src/line.rs` | Built-in JSON, steering, shutdown, questions, skills, history, reviewed compaction, fixture comparison, delegation, handoff safeguards and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v42` | `crates/recode/src/line.rs` | Built-in JSON, steering, shutdown, questions, skills, history, reviewed compaction, fixture comparison, delegation, handoff safeguards and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-take-context@v1` | `crates/recode/src/context_take.rs` | Redacted, bounded text snapshot of an explicitly named prior take; not an authenticated or complete transcript |
 | `recode-take-search@v1` | `crates/recode-agent/src/history.rs` | Project-path-scoped search results with bounded redacted index previews; not authenticated or complete |
 | `recode-take-playback@v1` | `crates/recode-agent/src/history.rs` | Separately enabled, bounded pages of visible same-project conversation text; not authenticated or complete |
@@ -109,7 +109,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `recode-pedal@v1` | `spec/recode-pedal-v1.md` | Pedals: JSON-RPC over a child process's stdin and stdout |
 | `recode-rack@v1` | `spec/recode-rack-v1.md` | Rack tools: an executable that describes itself and runs |
 | `recode-eval@v2`, `recode-project-eval@v3`, `recode-code-eval@v3` | `crates/recode-agent/src/eval.rs` | Results from the default, multi-file, and VM-backed C comparison suites; configuration numbers are compared exactly, and observed hard-linked project files and uncertain VM exits remain unscored |
-| `recode-fixture-comparison-input@v2`, `recode-fixture-comparison@v2` | `crates/recode/src/evaluation.rs` | Operator-described two-agent comparison that rejects overlapping resolved fixture paths, separates unscored pairs, and does not authenticate run conditions |
+| `recode-fixture-comparison-input@v2`, `recode-fixture-comparison@v3` | `crates/recode/src/evaluation.rs` | Operator-described two-agent comparison with per-pair self-reported metric differences; separates unscored pairs and does not authenticate run conditions |
 | `recode-worker-batch@v1` and `@v2`, `recode-worker-report@v1` and `@v2`, `recode-worker-snapshot@v1` | `crates/recode-agent/src/swarm/workers.rs` | Bounded local read-only dispatch, results and snapshot identities; v2 adds file discovery and long-line continuation; no network transport |
 | `recode-swarm-progress@v1`, `recode-swarm-summary@v1` and `@v2` | `crates/recode-agent/src/swarm/progress.rs` | Local phase journal and content-free counts/check flags; v2 identifies an optional retained host-check input; neither is authenticated |
 | `recode-swarm-plan@v4` | `crates/recode-agent/src/swarm/handoff.rs` | Input to the reviewed plan ID, including the check-comparison result, copied-context paths and modes, and bounded clean-content fingerprints; older plan IDs require a fresh review |
