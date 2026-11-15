@@ -169,10 +169,10 @@ Diff generation, retained-file comparison, check-copy construction and handoff p
 their retained input files relative to directory handles. The handoff reads existing target files
 the same way and checks their metadata against its earlier observation. Worker fingerprints use
 directory handles for file contents and directory modes; on Unix they check the root's identity
-before and after traversal. `read_file` and the reads performed by `edit_file` also open files
-relative to the project directory without following links. Enumeration, target path checks and
-writes, and other worker tools can still race filesystem changes; none of these operations is an
-OS sandbox.
+before and after traversal. `read_file`, `search_code` file reads and the reads performed by
+`edit_file` also open files relative to the project directory without following links. Search
+traversal, enumeration, target path checks, writes and other worker operations can still race
+filesystem changes; none of these operations is an OS sandbox.
 
 An explicit `--context-take` handoff checks the saved project's path and reads a recent message
 suffix in one database read transaction. Stored JSON byte lengths are checked before bodies are

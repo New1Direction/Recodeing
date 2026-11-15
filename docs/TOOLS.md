@@ -265,12 +265,19 @@ When a matching line changes during redaction, its column is marked unavailable.
 with a notice if redaction changes its line count or cannot finish safely, so line numbers remain
 accurate. The redaction policy does not recognize every secret.
 
-**Limits:** Search checks at most 100,000 files, 32 directory levels and 8 MiB per file, with a
-20-second deadline checked between entries and lines. One file read, redaction, match or directory
-sort can exceed the deadline. It searches only the first 16,384 bytes of each line and returns at
-most the first 2,000 bytes of a matched line. Binary, non-UTF-8, unreadable and overlarge files are
-skipped. Notices identify incomplete searches. Filesystem checks can race concurrent changes.
-Unsupported regex constructs return an error. Effect: `read_only`.
+**Limits:** Search checks at most 100,000 files, 32 directory levels from the selected search path
+and 8 MiB per file, with a 20-second deadline checked between entries and lines. One file read,
+redaction, match or directory sort can exceed the deadline. It searches only the first 16,384 bytes
+of each line and returns at most the first 2,000 bytes of a matched line. File contents are opened
+relative to a project-directory handle without following links. Encountered symlinks, hard-linked
+files, special entries, binary, non-UTF-8, unreadable and overlarge files allowed by policy are
+skipped with a notice that results may be incomplete. File paths are limited to 32 components,
+4,096 bytes in total and 255 bytes per component, counted from the project root even when searching
+a nested directory.
+
+The walk is not atomic. Ancestor links may be followed when opening the project root; mount changes,
+renames, concurrent writes and replacement of special files during opening remain possible. This is
+not an OS sandbox. Unsupported regex constructs return an error. Effect: `read_only`.
 
 ### `find_files`
 

@@ -4,7 +4,6 @@ use ignore::WalkBuilder;
 use ignore::overrides::OverrideBuilder;
 use recode_core::ToolOutput;
 use serde_json::{Map, Value};
-use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -106,6 +105,8 @@ fn search_inner(
         search.word,
     )
     .map_err(|error| error.to_string())?;
+    let project = recode_ffi::open_directory(root)
+        .map_err(|_| "cannot open the project directory without following links")?;
     let mut walk = WalkBuilder::new(path);
     walk.hidden(false)
         .follow_links(false)
@@ -146,10 +147,11 @@ fn search_inner(
                 continue;
             }
         };
-        if entry.depth() == 32 && entry.file_type().is_some_and(|kind| kind.is_dir()) {
-            depth_limited = true;
-        }
-        if !entry.file_type().is_some_and(|kind| kind.is_file()) {
+        let kind = entry.file_type();
+        if kind.as_ref().is_some_and(|kind| kind.is_dir()) {
+            if entry.depth() == 32 {
+                depth_limited = true;
+            }
             continue;
         }
         if options
@@ -159,13 +161,21 @@ fn search_inner(
         {
             continue;
         }
+        if !kind.is_some_and(|kind| kind.is_file()) {
+            skipped += 1;
+            continue;
+        }
         seen += 1;
         if seen > MAX_FILES {
             stopped = Some("the 100000-file limit");
             break;
         }
+        let relative = entry
+            .path()
+            .strip_prefix(root)
+            .map_err(|_| "search found a path outside the project")?;
         let mut bytes = Vec::new();
-        let file = match File::open(entry.path()) {
+        let file = match crate::files::open_relative_file(&project, relative) {
             Ok(file) => file,
             Err(_) => {
                 skipped += 1;
@@ -210,10 +220,6 @@ fn search_inner(
             changed_line_numbers += 1;
             continue;
         }
-        let relative = entry
-            .path()
-            .strip_prefix(root)
-            .map_err(|_| "search found a path outside the project")?;
         for (line_number, (line, original_line)) in text.lines().zip(original.lines()).enumerate() {
             if start.elapsed() >= DEADLINE {
                 stopped = Some("the 20-second limit");
@@ -271,7 +277,7 @@ fn search_inner(
     }
     if skipped > 0 {
         results.push(format!(
-            "[{skipped} unreadable, binary, or non-UTF-8 file(s) skipped]"
+            "[{skipped} unreadable, linked, unsupported, binary, oversized, or non-UTF-8 entries skipped; results may be incomplete]"
         ));
     }
     if unsafe_to_search > 0 {

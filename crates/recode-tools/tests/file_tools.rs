@@ -161,6 +161,123 @@ fn reading_a_hardlink_to_an_external_file_is_refused() {
 
 #[cfg(unix)]
 #[test]
+fn search_skips_external_links_and_reports_incomplete_results() {
+    use recode_core::ToolCall;
+    use recode_tools::ExecutionOptions;
+    use serde_json::json;
+    use std::os::unix::fs::symlink;
+    use std::sync::Arc;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    std::fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let outside = temp.path().join("outside.txt");
+    std::fs::write(&outside, "SEARCH_MARK OUTSIDE_SEARCH_SENTINEL\n").unwrap();
+    std::fs::hard_link(&outside, root.join("linked.txt")).unwrap();
+    symlink(&outside, root.join("symlink.txt")).unwrap();
+    std::fs::write(root.join("visible.txt"), "SEARCH_MARK visible\n").unwrap();
+    for path in [".", "linked.txt"] {
+        let call = ToolCall {
+            id: "search".into(),
+            name: "search_code".into(),
+            input: json!({"path":path, "pattern":"SEARCH_MARK", "literal":true}),
+        };
+        let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+        assert!(!result.is_error, "{}", result.text());
+        assert!(!result.text().contains("OUTSIDE_SEARCH_SENTINEL"));
+        let count = if path == "." { 2 } else { 1 };
+        assert!(result.text().contains(&format!(
+            "{count} unreadable, linked, unsupported, binary, oversized, or non-UTF-8 entries skipped"
+        )));
+        assert!(result.text().contains("results may be incomplete"));
+        if path == "." {
+            assert!(result.text().contains("visible.txt:1:"));
+        } else {
+            assert!(result.text().contains("no matches"));
+        }
+    }
+
+    let call = ToolCall {
+        id: "search".into(),
+        name: "search_code".into(),
+        input: json!({"pattern":"SEARCH_MARK", "literal":true}),
+    };
+    let options = ExecutionOptions {
+        read_allowed: Some(Arc::new(|path| {
+            !path.ends_with("linked.txt") && !path.ends_with("symlink.txt")
+        })),
+        ..ExecutionOptions::default()
+    };
+    let result = recode_tools::prepare(&call, &root)
+        .unwrap()
+        .run_with(&root, &options);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(result.text().contains("visible.txt:1:"));
+    assert!(
+        !result.text().contains("entries skipped"),
+        "{}",
+        result.text()
+    );
+}
+
+#[test]
+fn search_limits_file_paths_from_the_project_root_even_in_a_nested_scope() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let mut scope = std::path::PathBuf::new();
+    for _ in 0..31 {
+        scope.push("d");
+        std::fs::create_dir(root.join(&scope)).unwrap();
+    }
+    std::fs::write(
+        root.join(&scope).join("accepted.txt"),
+        "SEARCH_MARK accepted\n",
+    )
+    .unwrap();
+    std::fs::create_dir(root.join(&scope).join("d")).unwrap();
+    std::fs::write(
+        root.join(&scope).join("d/too-deep.txt"),
+        "SEARCH_MARK too deep\n",
+    )
+    .unwrap();
+    let call = ToolCall {
+        id: "search".into(),
+        name: "search_code".into(),
+        input: json!({"path":scope.to_str().unwrap(), "pattern":"SEARCH_MARK", "literal":true}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(result.text().contains("accepted.txt:1:"));
+    assert!(!result.text().contains("too-deep.txt"));
+    assert!(result.text().contains("1 unreadable, linked, unsupported"));
+    assert!(result.text().contains("results may be incomplete"));
+}
+
+#[test]
+fn search_accepts_a_dot_component_in_the_search_path() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(root.join("src/file.txt"), "SEARCH_MARK visible\n").unwrap();
+    let call = ToolCall {
+        id: "search".into(),
+        name: "search_code".into(),
+        input: json!({"path":"./src", "pattern":"SEARCH_MARK", "literal":true}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(result.text().contains("file.txt:1:"));
+}
+
+#[cfg(unix)]
+#[test]
 fn editing_a_hardlink_to_an_external_file_is_refused() {
     use recode_core::ToolCall;
     use serde_json::json;

@@ -1176,8 +1176,9 @@ ancestor links, mount changes, renames, concurrent writes and special-file repla
 outside that check. Editable helpers, standalone swarms and local workers use the same initial reader.
 Diff generation, check-copy construction and retained handoff planning also open input files
 relative to directory handles. Handoff target reads and worker fingerprint reads use the same
-approach, as do `read_file` and the reads performed by `edit_file`. Enumeration, target path checks,
-later writes and other worker tools can still race.
+approach, as do `read_file`, `search_code` file reads and the reads performed by `edit_file`.
+Search traversal, enumeration, target path checks, later writes and other worker operations can
+still race.
 The final report is limited to 16 KiB; omitted report text is not retained. Tool failures are counted, and claims
 need verification. The task and relevant file contents can reach your chosen model provider and
 incur charges. Temporary copies are normally deleted but may remain after interruption or a crash.
@@ -1840,9 +1841,14 @@ No live model was tested in this environment.
   from complete files before matching or shortening lines; files are skipped if redaction would
   change line numbers, and changed lines do not report a column. Redaction cannot recognize every
   secret. Search is bounded to 20 seconds checked between entries and lines, 100,000 files, 32
-  directory levels, 8 MiB per file and 16 KiB per searched line; matched lines are shown up to
-  2,000 bytes. Skipped or shortened work is reported. A file read, redaction, match or directory
-  sort can exceed the deadline. The experimental C++ tree API implements serial listing, fuzzy ranking, and
+  directory levels from the search path, 8 MiB per file and 16 KiB per searched line; matched lines
+  are shown up to 2,000 bytes. File reads use a project-directory handle without following links;
+  encountered symlinks, hard-linked files and unsupported paths allowed by policy are skipped with
+  a notice. File paths are limited to 32 components, 4,096 bytes and 255 bytes per component from
+  the project root.
+  The walk is not atomic, and ancestor links, mount changes, renames, concurrent writes and
+  special-file replacement during opening can still race. Skipped or shortened work is reported.
+  A file read, redaction, match or directory sort can exceed the deadline. The experimental C++ tree API implements serial listing, fuzzy ranking, and
   line search, but requires `no_ignore=1` and refuses symlink following; it does not yet support
   ignore files or multiline matches. The existing product search still uses the Rust walker.
 - Edits prefer exact matches and can also use a unique whole-line match with line-ending, trailing
