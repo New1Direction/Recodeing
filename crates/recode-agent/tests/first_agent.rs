@@ -471,7 +471,7 @@ async fn search_honors_ignore_rules_and_skips_protected_files() {
     agent.turn("Find needle", |_| {}).await.unwrap();
     let requests = provider.requests();
     let result = format!("{:?}", requests[1].messages.last().unwrap().blocks);
-    assert!(result.contains("source.rs:2"));
+    assert!(result.contains("source.rs\\\":2"));
     assert!(!result.contains("ignored.txt"));
     assert!(!result.contains("secret file"));
 }

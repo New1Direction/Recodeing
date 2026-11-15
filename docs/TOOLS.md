@@ -268,11 +268,12 @@ Search file contents with a regex. Uses the built-in engine; nothing needs to be
 | `max_results` | integer | Default 100, at most 500. |
 
 Honors `.gitignore` and `.ignore`. Results are sorted by path, then line, with one-based byte
-columns:
+columns. Paths and matched lines are JSON strings; decode the path before using it in another tool.
+Columns refer to the underlying line before JSON encoding:
 
 ```
-src/agent/loop.rs:41:8:     fn dispatch(&mut self, call: ToolCall) {
-tests/loop.rs:12:5:     agent.dispatch(call);
+"src/agent/loop.rs":41:8: "    fn dispatch(&mut self, call: ToolCall) {"
+"tests/loop.rs":12:5: "    agent.dispatch(call);"
 ```
 
 Recognized secrets are redacted from a complete file before matching or shortening its lines.
@@ -283,10 +284,11 @@ accurate. The redaction policy does not recognize every secret.
 **Limits:** Search checks at most 100,000 files, 32 directory levels from the selected search path
 and 8 MiB per file, with a 20-second deadline checked between entries and lines. One file read,
 redaction, match or directory sort can exceed the deadline. It searches only the first 16,384 bytes
-of each line and returns at most the first 2,000 bytes of a matched line. File contents are opened
+of each line and returns at most the first 2,000 bytes of a matched line. Output is limited to
+24 KiB; a notice marks the results incomplete if that limit is reached. File contents are opened
 relative to a project-directory handle without following links. Encountered symlinks, hard-linked
-files, special entries, binary, non-UTF-8, unreadable and overlarge files allowed by policy are
-skipped with a notice that results may be incomplete. File paths are limited to 32 components,
+files, special entries, binary, non-UTF-8, unreadable and overlarge files, and credential-like or
+non-UTF-8 paths allowed by policy are skipped with a notice that results may be incomplete. File paths are limited to 32 components,
 4,096 bytes in total and 255 bytes per component, counted from the project root even when searching
 a nested directory.
 

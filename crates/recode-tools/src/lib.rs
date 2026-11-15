@@ -20,6 +20,22 @@ pub use command::{Booth, ExecutionOptions, ReadPolicy};
 pub use files::{PreparedCall, prepare, specs};
 pub use vm::{VmConfig, VmError, run_vm_check};
 
+/// Encode untrusted display text as a JSON string without terminal or bidirectional controls.
+pub(crate) fn encode_display_text(text: &str) -> Result<String, String> {
+    let encoded = serde_json::to_string(text).map_err(|_| "cannot encode text for display")?;
+    let mut escaped = String::new();
+    for ch in encoded.chars() {
+        if ch.is_control()
+            || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        {
+            escaped.push_str(&format!("\\u{:04x}", ch as u32));
+        } else {
+            escaped.push(ch);
+        }
+    }
+    Ok(escaped)
+}
+
 pub(crate) fn redact_complete_output(text: &str) -> Result<String, String> {
     let (clean, _) = recode_tape::redact::redact_string(text);
     if !recode_tape::redact::scan(&serde_json::Value::String(clean.clone())).is_empty() {

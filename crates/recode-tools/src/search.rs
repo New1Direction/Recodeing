@@ -13,6 +13,7 @@ const MAX_FILES: usize = 100_000;
 const DEADLINE: Duration = Duration::from_secs(20);
 const MAX_LINE: usize = 2_000;
 const MAX_SCAN_LINE: usize = 16_384;
+const MAX_OUTPUT_BYTES: usize = 24 * 1024;
 
 /// Parameters for bounded project search.
 pub(crate) struct SearchOptions {
@@ -134,6 +135,7 @@ fn search_inner(
     let mut long_lines = 0;
     let mut depth_limited = false;
     let mut results = Vec::new();
+    let mut result_bytes = 0usize;
     let mut stopped = None;
     'files: for item in walk.build() {
         if start.elapsed() >= DEADLINE {
@@ -174,6 +176,15 @@ fn search_inner(
             .path()
             .strip_prefix(root)
             .map_err(|_| "search found a path outside the project")?;
+        let Some(relative_text) = relative.to_str() else {
+            skipped += 1;
+            continue;
+        };
+        if !recode_tape::redact::scan(&Value::String(relative_text.to_owned())).is_empty() {
+            skipped += 1;
+            continue;
+        }
+        let display_path = crate::encode_display_text(relative_text)?;
         let mut bytes = Vec::new();
         let file = match crate::files::open_relative_file(&project, relative) {
             Ok(file) => file,
@@ -255,15 +266,21 @@ fn search_inner(
                     (line, "")
                 };
                 let location = if line == original_line {
-                    format!("{}:{}:{}", relative.display(), line_number + 1, offset + 1)
+                    format!("{}:{}:{}", display_path, line_number + 1, offset + 1)
                 } else {
                     format!(
                         "{}:{}: [column unavailable after redaction]",
-                        relative.display(),
+                        display_path,
                         line_number + 1
                     )
                 };
-                results.push(format!("{location}: {shown}{marker}"));
+                let record = format!("{location}: {}{marker}", crate::encode_display_text(shown)?);
+                if result_bytes + record.len() + 1 > MAX_OUTPUT_BYTES - 1024 {
+                    stopped = Some("the 24 KiB output limit");
+                    break 'files;
+                }
+                result_bytes += record.len() + 1;
+                results.push(record);
             }
         }
     }
@@ -277,7 +294,7 @@ fn search_inner(
     }
     if skipped > 0 {
         results.push(format!(
-            "[{skipped} unreadable, linked, unsupported, binary, oversized, or non-UTF-8 entries skipped; results may be incomplete]"
+            "[{skipped} unreadable, linked, unsupported, binary, oversized, non-UTF-8, or credential-like entries skipped; results may be incomplete]"
         ));
     }
     if unsafe_to_search > 0 {

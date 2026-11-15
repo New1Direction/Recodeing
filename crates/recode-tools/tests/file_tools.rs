@@ -147,6 +147,7 @@ fn listing_escapes_and_filters_untrusted_names_and_protected_entries() {
         "normal",
         "spoof\nINJECT",
         "escape\u{1b}[31m",
+        "c1\u{009b}name",
         "bidi\u{202e}name",
         "quote\"backslash\\",
         "protected",
@@ -181,6 +182,8 @@ fn listing_escapes_and_filters_untrusted_names_and_protected_entries() {
     assert!(result.text().contains("spoof\\nINJECT"));
     assert!(!result.text().contains("spoof\nINJECT"));
     assert!(!result.text().contains('\u{1b}'));
+    assert!(!result.text().contains('\u{009b}'));
+    assert!(result.text().contains("c1\\u009bname"));
     assert!(!result.text().contains('\u{202e}'));
     assert!(result.text().contains("bidi\\u202ename"));
     let decoded: Vec<String> = result
@@ -358,6 +361,78 @@ fn reading_a_hardlink_to_an_external_file_is_refused() {
 
 #[cfg(unix)]
 #[test]
+fn search_escapes_untrusted_paths_and_lines_and_skips_sensitive_names() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+    use std::os::unix::ffi::OsStringExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    std::fs::write(
+        root.join("odd\nname"),
+        "SEARCH_MARK control \u{1b}[31m c1 \u{009b} del \u{007f} bidi \u{202e}text\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("normal"), "SEARCH_MARK safe\n").unwrap();
+    let fake_token = format!("ghp_{}", "a".repeat(36));
+    std::fs::write(root.join(&fake_token), "SEARCH_MARK sensitive-path\n").unwrap();
+    let non_utf8 = std::ffi::OsString::from_vec(vec![b'b', b'a', b'd', 0xff]);
+    std::fs::write(root.join(non_utf8), "SEARCH_MARK non-utf8-path\n").unwrap();
+    let call = ToolCall {
+        id: "search".into(),
+        name: "search_code".into(),
+        input: json!({"pattern":"SEARCH_MARK", "literal":true}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(result.text().contains("\"odd\\nname\":1:1:"));
+    assert!(result.text().contains("\\u001b"));
+    assert!(result.text().contains("\\u009b"));
+    assert!(result.text().contains("\\u007f"));
+    assert!(result.text().contains("\\u202e"));
+    assert!(!result.text().contains('\u{1b}'));
+    assert!(!result.text().contains('\u{009b}'));
+    assert!(!result.text().contains('\u{007f}'));
+    assert!(!result.text().contains('\u{202e}'));
+    assert!(!result.text().contains(&fake_token));
+    assert!(!result.text().contains("sensitive-path"));
+    assert!(!result.text().contains("non-utf8-path"));
+    assert!(result.text().contains("credential-like"));
+    assert!(result.text().contains("results may be incomplete"));
+}
+
+#[test]
+fn search_limits_output_without_splitting_matches() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    for index in 0..40 {
+        std::fs::write(
+            root.join(format!("file-{index:02}.txt")),
+            format!("SEARCH_MARK {}\n", "x".repeat(1900)),
+        )
+        .unwrap();
+    }
+    let call = ToolCall {
+        id: "search".into(),
+        name: "search_code".into(),
+        input: json!({"pattern":"SEARCH_MARK", "literal":true}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(result.text().len() <= 24 * 1024);
+    assert!(result.text().contains("24 KiB output limit"));
+    for line in result.text().lines().filter(|line| line.starts_with('"')) {
+        let (_, snippet) = line.split_once(":1:1: ").unwrap();
+        let decoded: String = serde_json::from_str(snippet).unwrap();
+        assert_eq!(decoded.len(), "SEARCH_MARK ".len() + 1900);
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn search_skips_external_links_and_reports_incomplete_results() {
     use recode_core::ToolCall;
     use recode_tools::ExecutionOptions;
@@ -385,11 +460,11 @@ fn search_skips_external_links_and_reports_incomplete_results() {
         assert!(!result.text().contains("OUTSIDE_SEARCH_SENTINEL"));
         let count = if path == "." { 2 } else { 1 };
         assert!(result.text().contains(&format!(
-            "{count} unreadable, linked, unsupported, binary, oversized, or non-UTF-8 entries skipped"
+            "{count} unreadable, linked, unsupported, binary, oversized, non-UTF-8, or credential-like entries skipped"
         )));
         assert!(result.text().contains("results may be incomplete"));
         if path == "." {
-            assert!(result.text().contains("visible.txt:1:"));
+            assert!(result.text().contains("visible.txt\":1:"));
         } else {
             assert!(result.text().contains("no matches"));
         }
@@ -410,7 +485,7 @@ fn search_skips_external_links_and_reports_incomplete_results() {
         .unwrap()
         .run_with(&root, &options);
     assert!(!result.is_error, "{}", result.text());
-    assert!(result.text().contains("visible.txt:1:"));
+    assert!(result.text().contains("visible.txt\":1:"));
     assert!(
         !result.text().contains("entries skipped"),
         "{}",
@@ -448,7 +523,7 @@ fn search_limits_file_paths_from_the_project_root_even_in_a_nested_scope() {
     };
     let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
     assert!(!result.is_error, "{}", result.text());
-    assert!(result.text().contains("accepted.txt:1:"));
+    assert!(result.text().contains("accepted.txt\":1:"));
     assert!(!result.text().contains("too-deep.txt"));
     assert!(result.text().contains("1 unreadable, linked, unsupported"));
     assert!(result.text().contains("results may be incomplete"));
@@ -470,7 +545,7 @@ fn search_accepts_a_dot_component_in_the_search_path() {
     };
     let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
     assert!(!result.is_error, "{}", result.text());
-    assert!(result.text().contains("file.txt:1:"));
+    assert!(result.text().contains("file.txt\":1:"));
 }
 
 #[cfg(unix)]
@@ -1131,7 +1206,7 @@ fn searching_a_shortened_line_redacts_the_complete_secret_first() {
     };
     let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
     assert!(!result.is_error, "{}", result.text());
-    assert!(result.text().contains("note.txt:1:"));
+    assert!(result.text().contains("note.txt\":1:"));
     assert!(!result.text().contains("ghp_aaaa"));
 }
 
@@ -1183,9 +1258,13 @@ fn search_reports_columns_only_when_redaction_preserves_the_line() {
     assert!(
         result
             .text()
-            .contains("note.txt:1: [column unavailable after redaction]")
+            .contains("note.txt\":1: [column unavailable after redaction]")
     );
-    assert!(result.text().contains("note.txt:2:10: ordinary needle"));
+    assert!(
+        result
+            .text()
+            .contains("note.txt\":2:10: \"ordinary needle\"")
+    );
 
     let secret_query = ToolCall {
         id: "search-secret".into(),

@@ -1846,9 +1846,11 @@ No live model was tested in this environment.
   change line numbers, and changed lines do not report a column. Redaction cannot recognize every
   secret. Search is bounded to 20 seconds checked between entries and lines, 100,000 files, 32
   directory levels from the search path, 8 MiB per file and 16 KiB per searched line; matched lines
-  are shown up to 2,000 bytes. File reads use a project-directory handle without following links;
-  encountered symlinks, hard-linked files and unsupported paths allowed by policy are skipped with
-  a notice. File paths are limited to 32 components, 4,096 bytes and 255 bytes per component from
+  are shown up to 2,000 bytes. Paths and snippets are returned as JSON strings, with 24 KiB of output
+  at most; byte columns refer to the underlying line before encoding. File reads use a
+  project-directory handle without following links; encountered symlinks, hard-linked files,
+  credential-like and unsupported paths allowed by policy are skipped with a notice. File paths are
+  limited to 32 components, 4,096 bytes and 255 bytes per component from
   the project root.
   The walk is not atomic, and ancestor links, mount changes, renames, concurrent writes and
   special-file replacement during opening can still race. Skipped or shortened work is reported.
