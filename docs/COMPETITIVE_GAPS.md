@@ -45,7 +45,8 @@ of its quality or security.
    results understandable to people and scripts. Next, strengthen check provenance and independent
    verification, report unknown outcomes honestly, and test interrupted and changed-workspace cases.
 2. **Scriptable agent runs.** Add more live controls and live token deltas to `recode-line@v1`.
-   Small Python examples consume a completed stream or drive one interactive session, but no
+   Small Python examples consume a completed stream, drive one session, or offer a basic live
+   console for steering and questions, but no
    third-party client compatibility has been established. A JSON plan alone is not a streaming
    agent API.
 3. **General-purpose delegation.** Build on the opt-in read-only helper batch with safely bounded

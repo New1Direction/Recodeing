@@ -398,6 +398,51 @@ or the stream fails, it attempts to cut the turn and may terminate the child; in
 before continuing. User-configured gate rules can allow calls without a question; the gate is not
 an OS sandbox.
 
+### Interactive live console example
+
+The separate Unix console lets you type new instructions while a session is running:
+
+```sh
+python3 examples/live_console.py --recode target/debug/recode \
+  --mock examples/mock-ask-choice.json "Help me choose a database"
+```
+
+When the mock asks its question, type `/answer 1` or `/answer 2`; use `/dismiss` to decline.
+For a real Anthropic model, replace `--mock ...` with `--model YOUR_ANTHROPIC_MODEL` and set
+your provider credentials. For OpenAI, use `--provider openai --model YOUR_OPENAI_MODEL` and
+set its credentials. Use `--project PATH` to choose a project.
+
+| Input | What it does |
+| --- | --- |
+| Text or `/queue TEXT` | Queue a new turn. |
+| `/steer TEXT` | Add an instruction after the active model reply and its tool results. |
+| `/unsend N` | Remove the queued message at zero-based index `N`, if it is still waiting. |
+| `/answer N`, `/answer TEXT`, `/dismiss` | Answer the displayed question or decline it. Text answers work only when a choice offers them; permission questions require a displayed number. |
+| `/cut` | Request cancellation of the current turn. |
+| `/finish` | Discard queued messages and finish the current turn before exiting. Answers and cut remain available. |
+| `/quit` | Use the older shutdown command while idle. |
+| `/help` | Show these controls. |
+
+Plain text is always a queued message, even when a question is open. Use `/answer` or `/dismiss`
+to respond to that question. The console shows when input is rejected; a rejected answer can be
+retried when the server identifies its line. Closing the console's stdin closes the child's input:
+the active turn and queued messages may finish, but an unanswered question becomes unavailable.
+The selected binary must support steering and `shutdown_after_turn` for `/steer` and `/finish`;
+check `recode capabilities` if either is rejected. `/quit` remains available when idle.
+
+**Console limits:** This is an example, not a full terminal UI, SDK, sandbox or remote service. It
+starts `--no-save --gate ask`, inherits the user's environment and the child's stderr, and does not
+authenticate its input. Review permission details before answering; user-configured rules may allow
+calls without asking. `/finish` does not cancel running work and can permit more model calls and
+tool effects. The console does not stream model token deltas or redraw a partially typed line when
+output arrives. It escapes control and direction characters other than line breaks and tabs, but
+displayed content may still be sensitive; avoid putting secrets in prompts or answers because
+redaction is incomplete. It accepts input lines up
+to 16 KiB, a total of 256 KiB sent to the child, output lines up to 1 MiB,
+and 10,000 output events. It needs Unix file descriptors, supports one open question and no nested
+agent streams, and has no model or question timeout. On interruption or malformed output, it tries
+to cut and may terminate the child; review any changes before continuing.
+
 For a small independent consumer, pipe the stream to the included Python 3 example. In Bash,
 enable `pipefail` so the pipeline also reports a producer failure:
 

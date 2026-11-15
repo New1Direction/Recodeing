@@ -1,0 +1,452 @@
+#!/usr/bin/env python3
+"""A small interactive console for Recode's local live JSON interface.
+
+The child inherits this process's environment and stderr. This is not a sandbox or a remote
+control service. The console uses Unix file descriptors and does not stream model token deltas.
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import selectors
+import subprocess
+import sys
+import unicodedata
+
+from consume_recode_json import MAX_LINE_BYTES, InvalidStream, invalid_number, unique_object
+from live_session import (
+    ClientError,
+    InputWriter,
+    MAX_EVENTS,
+    safe_answer,
+    safe_display,
+    show_assistant,
+)
+
+MAX_COMMAND_BYTES = 16 * 1024
+READ_BYTES = 8192
+
+
+def safe_text(text, limit=MAX_COMMAND_BYTES):
+    try:
+        size = len(text.encode("utf-8"))
+    except UnicodeEncodeError:
+        return False
+    return bool(text.strip()) and size <= limit and all(
+        unicodedata.category(char)[0] != "C" and char not in "\u2028\u2029" for char in text
+    )
+
+
+def parse_event(raw):
+    try:
+        text = raw.decode("utf-8")
+        if any(char in text for char in "\r\u0085\u2028\u2029"):
+            raise ValueError("raw line break in JSON line")
+        event = json.loads(text, object_pairs_hook=unique_object, parse_constant=invalid_number)
+    except (UnicodeDecodeError, ValueError, RecursionError, InvalidStream) as exc:
+        raise ClientError("The session returned invalid JSON.") from exc
+    if not isinstance(event, dict) or not isinstance(event.get("type"), str):
+        raise ClientError("The session returned an invalid message.")
+    return event
+
+
+def question_details(question):
+    if not isinstance(question, dict):
+        raise ClientError("The session returned an invalid question.")
+    kind = question.get("kind", "permission")
+    title = question.get("title")
+    detail = question.get("detail")
+    options = question.get("options")
+    allow_other = question.get("allow_other", False)
+    if (
+        kind not in ("permission", "choice")
+        or not isinstance(title, str)
+        or (detail is not None and not isinstance(detail, str))
+        or not isinstance(options, list)
+        or not 2 <= len(options) <= 5
+        or not all(isinstance(option, str) and safe_answer(option) for option in options)
+        or not isinstance(allow_other, bool)
+    ):
+        raise ClientError("The session returned an unsupported question.")
+    if kind == "permission" and (options != ["Allow once", "Deny"] or allow_other):
+        raise ClientError("The session returned an unsupported permission request.")
+    return kind, title, detail, options, allow_other
+
+
+def show_help():
+    print("Type a message to queue it. Commands: /steer TEXT, /queue TEXT, /unsend N,", flush=True)
+    print("/answer N, /answer TEXT (when offered), /dismiss, /cut, /finish, /quit, /help.", flush=True)
+
+
+class TrackedWriter(InputWriter):
+    def __init__(self, stream):
+        super().__init__(stream)
+        self.lines = 0
+
+    def send(self, item):
+        super().send(item)
+        self.lines += 1
+        return self.lines
+
+
+class Console:
+    def __init__(self, writer):
+        self.writer = writer
+        self.initialized = False
+        self.session = None
+        self.question = None
+        self.answer_sent = False
+        self.answer_line = None
+        self.finishing = False
+        self.finish_line = None
+        self.quitting = False
+        self.quit_line = None
+        self.input_closed = False
+        self.events = 0
+
+    def handle_input(self, line):
+        text = line.strip()
+        if not text:
+            return
+        command, _, argument = text.partition(" ")
+        argument = argument.strip()
+        if command == "/help" and not argument:
+            show_help()
+        elif command == "/cut" and not argument:
+            self.writer.send({"type": "cut"})
+        elif command == "/finish" and not argument:
+            if not self.finishing:
+                self.finish_line = self.writer.send({"type": "shutdown_after_turn"})
+                self.finishing = True
+                print("[Finish requested; queued messages may be discarded once accepted.]", flush=True)
+        elif command == "/quit" and not argument:
+            if not self.quitting:
+                self.quit_line = self.writer.send({"type": "shutdown"})
+                self.quitting = True
+        elif command == "/unsend":
+            if self.finishing:
+                print("[Shutdown requested; no queued messages can be removed.]", flush=True)
+            elif (
+                not argument.isascii() or not argument.isdigit()
+                or len(argument) > 10 or int(argument) > 2**32 - 1
+            ):
+                print("[Use /unsend with a zero-based queue index.]", flush=True)
+            else:
+                self.writer.send({"type": "unsend", "index": int(argument)})
+        elif command == "/dismiss" and not argument:
+            self.answer(None)
+        elif command == "/answer":
+            self.answer(argument)
+        elif command in ("/steer", "/queue"):
+            self.send_message(argument, "punch_in" if command == "/steer" else "line_up")
+        elif command.startswith("/"):
+            print("[Unknown command; use /help.]", flush=True)
+        else:
+            self.send_message(text, "line_up")
+
+    def send_message(self, text, delivery):
+        if self.finishing:
+            print("[Shutdown requested; new messages are not accepted.]", flush=True)
+        elif not safe_text(text):
+            print("[Use a short, nonempty line without control characters.]", flush=True)
+        else:
+            self.writer.send({"type": "user", "delivery": delivery, "message": {"content": text}})
+
+    def answer(self, value):
+        if self.question is None or self.answer_sent:
+            print("[There is no unanswered question.]", flush=True)
+            return
+        question_id, kind, options, allow_other = self.question
+        if value is None:
+            self.answer_line = self.writer.send({"type": "answer", "id": question_id, "dismissed": True})
+        else:
+            if value.isascii() and value.isdigit():
+                number = int(value) if len(value) <= 9 else 0
+                if not 1 <= number <= len(options):
+                    print("[Choose one of the displayed numbers.]", flush=True)
+                    return
+                value = options[number - 1]
+            elif kind != "choice" or not allow_other:
+                print("[Choose one of the displayed numbers.]", flush=True)
+                return
+            if not safe_answer(value):
+                print("[Use a short, nonempty answer without control characters.]", flush=True)
+                return
+            self.answer_line = self.writer.send({"type": "answer", "id": question_id, "value": value})
+        self.answer_sent = True
+
+    def handle_event(self, event):
+        self.events += 1
+        if self.events > MAX_EVENTS:
+            raise ClientError("The session exceeded the example's event limit.")
+        kind = event["type"]
+        subtype = event.get("subtype")
+        if not self.initialized:
+            session = event.get("session_id")
+            if (
+                kind != "system" or subtype != "init" or event.get("protocol") != "recode-line@v1"
+                or "session_id" not in event or (session is not None and not isinstance(session, str))
+            ):
+                raise ClientError("The session did not start with a supported init.")
+            self.initialized = True
+            self.session = session
+            print("[Session started.]", flush=True)
+            show_help()
+            return None
+        if "session_id" not in event or event["session_id"] != self.session:
+            raise ClientError("The session ID changed or was missing.")
+        if event.get("parent_tool_use_id") is not None:
+            raise ClientError("Nested agent streams are not supported by this example.")
+        if kind == "system" and subtype == "init":
+            raise ClientError("The session returned a second init.")
+        if kind == "system" and subtype == "ask":
+            question_id = event.get("id")
+            if self.question is not None or not isinstance(question_id, str) or not question_id:
+                raise ClientError("The session returned an invalid question ID.")
+            try:
+                if len(question_id.encode("utf-8")) > 256:
+                    raise ClientError("The session returned an invalid question ID.")
+            except UnicodeEncodeError as exc:
+                raise ClientError("The session returned an invalid question ID.") from exc
+            qkind, title, detail, options, allow_other = question_details(event.get("question"))
+            self.question = (question_id, qkind, options, allow_other)
+            self.answer_sent = False
+            print(f"\n[{safe_display(qkind)}] {safe_display(title)}", flush=True)
+            if detail:
+                print(safe_display(detail), flush=True)
+            for index, option in enumerate(options, 1):
+                print(f"  {index}. {safe_display(option)}", flush=True)
+            if qkind == "choice" and allow_other:
+                print("Use /answer N or /answer TEXT; /dismiss declines.", flush=True)
+            else:
+                print("Use /answer N; /dismiss declines.", flush=True)
+        elif kind == "system" and subtype == "ask_closed":
+            if self.question is None or event.get("id") != self.question[0]:
+                raise ClientError("The session closed an unknown question.")
+            self.question = None
+            self.answer_sent = False
+            self.answer_line = None
+            print("[Question closed.]", flush=True)
+        elif kind == "system" and subtype == "idle":
+            if self.question is not None:
+                raise ClientError("The session became idle while a question was open.")
+            print("[Idle; enter a message or /finish.]", flush=True)
+        elif kind == "system" and subtype == "notice":
+            text = event.get("text")
+            if not isinstance(text, str):
+                raise ClientError("The session returned an invalid notice.")
+            print(f"[{safe_display(text)}]", flush=True)
+        elif kind == "system" and subtype == "pending":
+            count = event.get("count")
+            if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+                raise ClientError("The session returned an invalid queue count.")
+            print(f"[Queued: {count}]", flush=True)
+        elif kind == "system" and subtype == "input_error":
+            code = event.get("error_code")
+            line = event.get("line")
+            if not isinstance(code, str) or (
+                line is not None and (isinstance(line, bool) or not isinstance(line, int) or line < 1)
+            ):
+                raise ClientError("The session returned an invalid input error.")
+            if line is None and (self.answer_sent or self.finishing or self.quitting):
+                raise ClientError("The session rejected an input without identifying it.")
+            if self.answer_sent and line == self.answer_line:
+                self.answer_sent = False
+                self.answer_line = None
+                print("[Answer rejected; try again or use /dismiss.]", flush=True)
+            if self.finishing and line == self.finish_line:
+                self.finishing = False
+                self.finish_line = None
+                print("[Finish request rejected.]", flush=True)
+            if self.quitting and line == self.quit_line:
+                self.quitting = False
+                self.quit_line = None
+                print("[Idle shutdown request rejected.]", flush=True)
+            print(f"[Input rejected: {safe_display(code)}]", flush=True)
+        elif kind == "assistant":
+            show_assistant(event)
+            sys.stdout.flush()
+        elif kind == "user" and isinstance(event.get("tool"), dict):
+            tool = event["tool"]
+            if isinstance(tool.get("name"), str):
+                print(f"[Tool finished: {safe_display(tool['name'])}]", flush=True)
+        elif kind == "result":
+            requests = event.get("num_turns")
+            if (
+                self.question is not None or not isinstance(event.get("is_error"), bool)
+                or not isinstance(subtype, str) or isinstance(requests, bool)
+                or not isinstance(requests, int) or requests < 0
+                or ((subtype == "success") == event["is_error"])
+            ):
+                raise ClientError("The session returned an invalid result.")
+            if not event["is_error"] and not (self.finishing or self.quitting or self.input_closed):
+                raise ClientError("The session finished without a shutdown request or input EOF.")
+            return not event["is_error"]
+        return None
+
+
+def process_lines(buffer, limit, callback):
+    while True:
+        end = buffer.find(b"\n")
+        if end < 0:
+            if len(buffer) > limit:
+                raise ClientError("A session or console input line is too long.")
+            return None
+        if end > limit:
+            raise ClientError("A session or console input line is too long.")
+        line = bytes(buffer[:end])
+        del buffer[: end + 1]
+        result = callback(line)
+        if result is not None:
+            return result
+
+
+def run_console(args):
+    if os.name != "posix":
+        raise ClientError("This example needs a Unix terminal.")
+    executable = args.recode
+    if os.sep in executable:
+        executable = str(Path(executable).expanduser().resolve())
+    command = [
+        executable, "--no-save", "--gate", "ask", "--live-input", "--stream-json",
+        "--provider", args.provider,
+    ]
+    if args.mock:
+        command += ["--mock", str(Path(args.mock).expanduser().resolve())]
+    else:
+        command += ["--model", args.model]
+    selector_type = getattr(selectors, "PollSelector", selectors.SelectSelector)
+    selector = selector_type()
+    try:
+        process = subprocess.Popen(command, cwd=args.project, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    except (OSError, ValueError) as exc:
+        selector.close()
+        raise ClientError("Could not start Recode in the selected project.") from exc
+    writer = TrackedWriter(process.stdin)
+    console = Console(writer)
+    result_seen = False
+    stdout_buffer = bytearray()
+    input_buffer = bytearray()
+    try:
+        writer.send({"type": "user", "message": {"content": args.prompt}})
+        selector.register(process.stdout, selectors.EVENT_READ, "agent")
+        selector.register(sys.stdin, selectors.EVENT_READ, "input")
+        while True:
+            for key, _ in selector.select():
+                chunk = os.read(key.fileobj.fileno(), READ_BYTES)
+                if key.data == "agent":
+                    if not chunk:
+                        raise ClientError("The session ended before its result.")
+                    stdout_buffer.extend(chunk)
+                    result = process_lines(
+                        stdout_buffer, MAX_LINE_BYTES,
+                        lambda line: console.handle_event(parse_event(line)),
+                    )
+                    if result is not None:
+                        if stdout_buffer:
+                            raise ClientError("The session wrote output after its result.")
+                        try:
+                            code = process.wait(timeout=3)
+                        except subprocess.TimeoutExpired as exc:
+                            raise ClientError("The session did not exit after its result.") from exc
+                        os.set_blocking(process.stdout.fileno(), False)
+                        try:
+                            extra = os.read(process.stdout.fileno(), READ_BYTES)
+                        except BlockingIOError:
+                            extra = b""
+                        if extra:
+                            raise ClientError("The session wrote output after its result.")
+                        result_seen = True
+                        if not result or code != 0:
+                            raise ClientError("The session did not finish successfully.")
+                        return
+                elif not chunk:
+                    selector.unregister(sys.stdin)
+                    if input_buffer:
+                        try:
+                            console.handle_input(input_buffer.decode("utf-8"))
+                        except UnicodeDecodeError as exc:
+                            raise ClientError("Console input must be UTF-8.") from exc
+                        input_buffer.clear()
+                    console.input_closed = True
+                    process.stdin.close()
+                else:
+                    input_buffer.extend(chunk)
+                    def handle_line(line):
+                        try:
+                            console.handle_input(line.decode("utf-8"))
+                        except UnicodeDecodeError as exc:
+                            raise ClientError("Console input must be UTF-8.") from exc
+                    process_lines(input_buffer, MAX_COMMAND_BYTES, handle_line)
+    finally:
+        selector.close()
+        if process.poll() is None:
+            if not result_seen and not process.stdin.closed:
+                try:
+                    writer.send({"type": "cut"})
+                except ClientError:
+                    pass
+            try:
+                if not process.stdin.closed:
+                    process.stdin.close()
+                process.wait(timeout=2)
+            except (OSError, subprocess.TimeoutExpired):
+                if process.poll() is None:
+                    try:
+                        process.terminate()
+                        process.wait(timeout=2)
+                    except ProcessLookupError:
+                        process.wait()
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+        if not process.stdin.closed:
+            try:
+                process.stdin.close()
+            except OSError:
+                pass
+        process.stdout.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("prompt", help="Initial request for the agent")
+    parser.add_argument("--recode", default="recode", help="Path to the recode executable")
+    parser.add_argument("--project", default=str(Path.cwd()), help="Project directory")
+    parser.add_argument(
+        "--provider", choices=("anthropic", "openai"), default="anthropic",
+        help="Provider for a real model",
+    )
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--model", help="Configured model ID for the selected provider")
+    source.add_argument("--mock", help="Path to an offline recode-mock@v1 script")
+    args = parser.parse_args()
+    if (
+        not safe_text(args.prompt)
+        or (args.mock is not None and not args.mock)
+        or (args.model is not None and not args.model)
+    ):
+        parser.error("the prompt and selected model or mock path must be valid and nonempty")
+    try:
+        run_console(args)
+        return 0
+    except KeyboardInterrupt:
+        print("Interrupted. Review any changes before continuing.", file=sys.stderr)
+        return 130
+    except ClientError as exc:
+        print(f"{safe_display(str(exc))} Review any changes before continuing.", file=sys.stderr)
+        return 1
+    except UnicodeError:
+        print("The session returned invalid text. Review any changes before continuing.", file=sys.stderr)
+        return 1
+    except (OSError, ValueError):
+        print(
+            "The session could not read or write its streams. Review any changes before continuing.",
+            file=sys.stderr,
+        )
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

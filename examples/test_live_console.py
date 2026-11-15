@@ -1,0 +1,530 @@
+import io
+import contextlib
+import json
+import os
+from pathlib import Path
+import queue
+import subprocess
+import sys
+import tempfile
+import threading
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+from live_console import ClientError, Console, parse_event, process_lines, run_console, safe_text
+from live_session import InputWriter
+
+ROOT = Path(__file__).resolve().parent.parent
+CLIENT = ROOT / "examples" / "live_console.py"
+FAKE_AGENT = r'''#!/usr/bin/env python3
+import json, os, sys
+trace = []
+with open(os.environ["RECODE_FAKE_ARGS"], "w", encoding="utf-8") as args:
+    json.dump(sys.argv[1:], args)
+def record(item):
+    trace.append(item)
+    with open(os.environ["RECODE_FAKE_TRACE"], "w", encoding="utf-8") as stream:
+        json.dump(trace, stream)
+def send(item):
+    item.setdefault("session_id", None)
+    print(json.dumps(item), flush=True)
+if os.environ.get("RECODE_FAKE_BAD") == "1":
+    print('{"type":"system","type":"PRIVATE_FIXTURE"}', flush=True)
+    sys.exit(0)
+send({"type":"system","subtype":"init","protocol":"recode-line@v1"})
+initial = json.loads(sys.stdin.readline())
+record(initial)
+send({"type":"system","subtype":"ask","id":"ask_1","question":{
+    "title":"Review action", "detail":"Review \u001b[31munsafe\u202e text",
+    "options":["Allow once","Deny"], "allow_other":False
+}})
+question = True
+finishing = False
+rejected = False
+for line in sys.stdin:
+    item = json.loads(line)
+    record(item)
+    if item["type"] == "answer":
+        if os.environ.get("RECODE_FAKE_REJECT_ONCE") == "1" and not rejected:
+            rejected = True
+            send({"type":"system","subtype":"input_error","line":len(trace),"error_code":"bad_field"})
+            continue
+        question = False
+        send({"type":"system","subtype":"ask_closed","id":"ask_1"})
+        if finishing:
+            break
+        send({"type":"system","subtype":"idle"})
+    elif item["type"] == "shutdown_after_turn":
+        finishing = True
+        send({"type":"system","subtype":"notice","text":"Shutdown requested."})
+        if not question:
+            break
+    elif item["type"] == "cut":
+        send({"type":"result","subtype":"error_cancelled","is_error":True,"num_turns":1})
+        sys.exit(1)
+send({"type":"assistant","message":{"content":[{"type":"text","text":"Done."}]}})
+send({"type":"result","subtype":"success","is_error":False,"num_turns":1})
+if os.environ.get("RECODE_FAKE_EXTRA") == "1":
+    send({"type":"system","subtype":"notice","text":"late event"})
+'''
+
+
+class CapturingWriter:
+    def __init__(self):
+        self.messages = []
+
+    def send(self, value):
+        self.messages.append(value)
+        return len(self.messages)
+
+
+def init(console):
+    console.handle_event({
+        "type": "system", "subtype": "init", "protocol": "recode-line@v1", "session_id": None,
+    })
+
+
+class ConsoleUnitTests(unittest.TestCase):
+    def setUp(self):
+        self.output = io.StringIO()
+        redirect = contextlib.redirect_stdout(self.output)
+        redirect.__enter__()
+        self.addCleanup(redirect.__exit__, None, None, None)
+
+    def test_commands_map_to_explicit_control_messages(self):
+        writer = CapturingWriter()
+        console = Console(writer)
+        console.handle_input("ordinary request")
+        console.handle_input("/steer focus on tests")
+        console.handle_input("/queue check docs")
+        console.handle_input("/unsend 1")
+        console.handle_input("/unsend -1")
+        console.handle_input("/unsend " + "9" * 5000)
+        console.handle_input("/finish")
+        console.handle_input("/finish")
+        console.handle_input("/queue not accepted")
+        console.handle_input("/cut")
+        self.assertEqual(writer.messages, [
+            {"type":"user", "delivery":"line_up", "message":{"content":"ordinary request"}},
+            {"type":"user", "delivery":"punch_in", "message":{"content":"focus on tests"}},
+            {"type":"user", "delivery":"line_up", "message":{"content":"check docs"}},
+            {"type":"unsend", "index":1},
+            {"type":"shutdown_after_turn"}, {"type":"cut"},
+        ])
+
+    def test_permission_requires_an_explicit_number_and_only_one_answer(self):
+        writer = CapturingWriter()
+        console = Console(writer)
+        init(console)
+        console.handle_event({"type":"system", "subtype":"ask", "session_id":None,
+            "id":"ask_1", "question":{"title":"Review", "options":["Allow once", "Deny"]}})
+        console.handle_input("/answer yes")
+        console.handle_input("/answer 3")
+        console.handle_input("/answer " + "9" * 5000)
+        self.assertEqual(writer.messages, [])
+        console.handle_input("/answer 1")
+        console.handle_input("/answer 1")
+        self.assertEqual(writer.messages, [{"type":"answer", "id":"ask_1", "value":"Allow once"}])
+        console.handle_event({"type":"system", "subtype":"ask_closed", "session_id":None, "id":"ask_1"})
+        console.handle_input("/answer 2")
+        self.assertEqual(len(writer.messages), 1)
+
+    def test_choice_other_and_dismissal(self):
+        writer = CapturingWriter()
+        console = Console(writer)
+        init(console)
+        console.handle_event({"type":"system", "subtype":"ask", "session_id":None, "id":"ask_1",
+            "question":{"kind":"choice", "title":"Pick", "options":["A", "B"], "allow_other":True}})
+        console.handle_input("/answer My choice")
+        self.assertEqual(writer.messages[-1], {"type":"answer", "id":"ask_1", "value":"My choice"})
+        console.handle_event({"type":"system", "subtype":"ask_closed", "session_id":None, "id":"ask_1"})
+        console.handle_event({"type":"system", "subtype":"ask", "session_id":None, "id":"ask_2",
+            "question":{"kind":"choice", "title":"Pick", "options":["A", "B"], "allow_other":False}})
+        console.handle_input("/finish")
+        console.handle_input("/dismiss")
+        self.assertEqual(writer.messages[-1], {"type":"answer", "id":"ask_2", "dismissed":True})
+
+    def test_rejected_answer_can_be_retried_only_when_its_line_is_identified(self):
+        writer = CapturingWriter()
+        console = Console(writer)
+        init(console)
+        console.handle_event({"type":"system", "subtype":"ask", "session_id":None, "id":"ask_1",
+            "question":{"title":"Review", "options":["Allow once", "Deny"]}})
+        console.handle_input("/answer 1")
+        console.handle_input("/queue later")
+        console.handle_event({"type":"system", "subtype":"input_error", "session_id":None,
+            "line":2, "error_code":"bad_field"})
+        console.handle_input("/answer 2")
+        self.assertEqual(len(writer.messages), 2)
+        console.handle_event({"type":"system", "subtype":"input_error", "session_id":None,
+            "line":1, "error_code":"bad_field"})
+        console.handle_input("/answer 2")
+        self.assertEqual(writer.messages[-1], {"type":"answer", "id":"ask_1", "value":"Deny"})
+        with self.assertRaises(ClientError):
+            console.handle_event({"type":"system", "subtype":"input_error", "session_id":None,
+                "line":None, "error_code":"bad_field"})
+
+    def test_rejected_finish_can_be_retried_or_shutdown_when_idle(self):
+        writer = CapturingWriter()
+        console = Console(writer)
+        init(console)
+        console.handle_input("/finish")
+        console.handle_event({"type":"system", "subtype":"input_error", "session_id":None,
+            "line":1, "error_code":"unknown_type"})
+        console.handle_input("/queue accepted again")
+        console.handle_input("/quit")
+        self.assertEqual(writer.messages[-2]["message"]["content"], "accepted again")
+        self.assertEqual(writer.messages[-1], {"type":"shutdown"})
+
+    def test_success_requires_a_shutdown_or_input_eof(self):
+        writer = CapturingWriter()
+        console = Console(writer)
+        init(console)
+        result = {"type":"result", "subtype":"success", "session_id":None,
+                  "is_error":False, "num_turns":1}
+        with self.assertRaises(ClientError):
+            console.handle_event(result)
+        console.handle_input("/quit")
+        console.handle_event({"type":"system", "subtype":"input_error", "session_id":None,
+            "line":1, "error_code":"bad_field"})
+        with self.assertRaises(ClientError):
+            console.handle_event(result)
+        console.handle_input("/quit")
+        self.assertTrue(console.handle_event(result))
+
+    def test_invalid_protocol_and_bad_lines_fail_without_echoing_input(self):
+        with self.assertRaises(ClientError):
+            parse_event(b'{"type":"system","type":"result"}')
+        with self.assertRaises(ClientError):
+            parse_event(b'not-json-private-fixture')
+        with self.assertRaises(ClientError):
+            parse_event('{"type":"system"}'.encode("utf-16le"))
+        with self.assertRaises(ClientError):
+            parse_event(b'{"type":"system"}\r')
+        with self.assertRaises(ClientError):
+            parse_event('{"type":"system","text":"\u2028"}'.encode("utf-8"))
+        console = Console(CapturingWriter())
+        with self.assertRaises(ClientError):
+            console.handle_event({"type":"system", "subtype":"init", "protocol":"wrong", "session_id":None})
+        init(console)
+        with self.assertRaises(ClientError):
+            console.handle_event({"type":"system", "subtype":"idle", "session_id":"changed"})
+        with self.assertRaises(ClientError):
+            console.handle_event({"type":"system", "subtype":"ask", "session_id":None, "id":"a",
+                "question":{"title":"review", "options":["Allow once", "Deny"], "allow_other":True}})
+
+    def test_bounded_lines_and_safe_text(self):
+        seen = []
+        partial = bytearray(b"hello")
+        self.assertIsNone(process_lines(partial, 8, lambda value: seen.append(value)))
+        partial.extend(b"!\nnext\n")
+        process_lines(partial, 8, lambda value: seen.append(value))
+        self.assertEqual(seen, [b"hello!", b"next"])
+        with self.assertRaises(ClientError):
+            process_lines(bytearray(b"x" * 9), 8, lambda _: None)
+        self.assertTrue(safe_text("use tests"))
+        self.assertFalse(safe_text("bad\u001b[31m"))
+        self.assertFalse(safe_text("bad\u202e"))
+        self.assertFalse(safe_text(""))
+        self.assertFalse(safe_text("x" * (16 * 1024 + 1)))
+
+    def test_output_limit_is_cumulative(self):
+        writer = InputWriter(io.BytesIO())
+        with self.assertRaises(ClientError):
+            writer.send({"type":"user", "message":{"content":"x" * (256 * 1024)}})
+        self.assertEqual(writer.sent, 0)
+
+    @unittest.skipUnless(os.name == "posix", "the example needs Unix file descriptors")
+    def test_selector_failure_happens_before_starting_the_child(self):
+        import selectors
+        selector_name = "PollSelector" if hasattr(selectors, "PollSelector") else "SelectSelector"
+        args = SimpleNamespace(recode="recode", provider="anthropic", mock="fake.json",
+                               model=None, project=".", prompt="Start")
+        with mock.patch(f"live_console.selectors.{selector_name}", side_effect=OSError("failure")):
+            with mock.patch("live_console.subprocess.Popen") as popen:
+                with self.assertRaises(OSError):
+                    run_console(args)
+                popen.assert_not_called()
+
+
+class ConsoleProcessTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.fake = self.root / "fake-agent"
+        self.fake.write_text(FAKE_AGENT, encoding="utf-8")
+        self.fake.chmod(0o700)
+        self.trace = self.root / "trace.json"
+        self.args = self.root / "args.json"
+
+    def start_console(self, *, agent=None, mock=None, bad=False, provider=None, reject_once=False,
+                      extra=False):
+        env = dict(os.environ, HOME=str(self.root), RECODE_HOME=str(self.root / "home"),
+                   RECODE_FAKE_TRACE=str(self.trace), RECODE_FAKE_ARGS=str(self.args),
+                   RECODE_FAKE_BAD="1" if bad else "0",
+                   RECODE_FAKE_REJECT_ONCE="1" if reject_once else "0",
+                   RECODE_FAKE_EXTRA="1" if extra else "0")
+        command = [sys.executable, "-B", str(CLIENT), "--recode", str(agent or self.fake),
+            "--mock", str(mock or self.root / "mock.json"), "--project", str(self.root), "Initial request"]
+        if provider is not None:
+            command.extend(["--provider", provider])
+        child = subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, bufsize=1, env=env,
+        )
+        lines = queue.Queue()
+        def read():
+            for line in child.stdout:
+                lines.put(line)
+            lines.put(None)
+        thread = threading.Thread(target=read, daemon=True)
+        thread.start()
+        def cleanup():
+            if child.poll() is None:
+                try:
+                    child.stdin.write("/cut\n")
+                    child.stdin.flush()
+                    child.stdin.close()
+                    child.wait(timeout=4)
+                except (OSError, subprocess.TimeoutExpired):
+                    child.kill()
+                    child.wait(timeout=4)
+            if not child.stdin.closed:
+                child.stdin.close()
+            child.stdout.close()
+            child.stderr.close()
+            thread.join(timeout=2)
+        self.addCleanup(cleanup)
+        return child, lines
+
+    def until(self, lines, text):
+        output = []
+        while True:
+            line = lines.get(timeout=8)
+            self.assertIsNotNone(line, f"console exited before {text}")
+            output.append(line)
+            if text in line:
+                return "".join(output)
+
+    def send(self, child, text):
+        child.stdin.write(text)
+        child.stdin.flush()
+
+    def test_interactive_controls_and_permission_are_sent_deliberately(self):
+        child, lines = self.start_console()
+        output = self.until(lines, "Use /answer N")
+        self.assertNotIn("\x1b", output)
+        self.assertNotIn("\u202e", output)
+        self.send(child, "/answer yes\n")
+        self.until(lines, "Choose one of the displayed numbers")
+        self.send(child, "/ans")
+        self.send(child, "wer 1\n")
+        self.until(lines, "[Idle;")
+        self.send(child, "/steer focus on tests\n/queue check docs\n/unsend 1\n/finish\n")
+        self.assertEqual(child.wait(timeout=8), 0, child.stderr.read())
+        messages = json.loads(self.trace.read_text())
+        self.assertEqual(messages[0]["message"]["content"], "Initial request")
+        self.assertEqual(messages[1], {"type":"answer", "id":"ask_1", "value":"Allow once"})
+        self.assertEqual(messages[2]["delivery"], "punch_in")
+        self.assertEqual(messages[3]["delivery"], "line_up")
+        self.assertEqual(messages[4], {"type":"unsend", "index":1})
+        self.assertEqual(messages[5], {"type":"shutdown_after_turn"})
+
+    def test_finish_does_not_choose_for_a_waiting_permission(self):
+        child, lines = self.start_console()
+        self.until(lines, "Use /answer N")
+        self.send(child, "/finish\n")
+        self.until(lines, "Shutdown requested")
+        self.assertEqual(len(json.loads(self.trace.read_text())), 2)
+        self.send(child, "/answer 2\n")
+        self.assertEqual(child.wait(timeout=8), 0, child.stderr.read())
+        self.assertEqual(
+            json.loads(self.trace.read_text())[-1],
+            {"type":"answer", "id":"ask_1", "value":"Deny"},
+        )
+
+    def test_invalid_child_stream_fails_without_echoing_its_contents(self):
+        child, _ = self.start_console(bad=True)
+        self.assertNotEqual(child.wait(timeout=8), 0)
+        error = child.stderr.read()
+        self.assertIn("invalid JSON", error)
+        self.assertNotIn("PRIVATE_FIXTURE", error)
+
+    def test_output_after_result_is_rejected(self):
+        child, lines = self.start_console(extra=True)
+        self.until(lines, "Use /answer N")
+        self.send(child, "/answer 2\n")
+        self.until(lines, "[Idle;")
+        self.send(child, "/finish\n")
+        self.assertNotEqual(child.wait(timeout=8), 0)
+        self.assertIn("output after its result", child.stderr.read())
+
+    def test_missing_executable_fails_without_echoing_its_path(self):
+        private_path = self.root / "private-nonexistent-agent"
+        env = dict(os.environ, HOME=str(self.root), RECODE_HOME=str(self.root / "home"))
+        result = subprocess.run(
+            [sys.executable, "-B", str(CLIENT), "--recode", str(private_path), "--mock",
+             str(self.root / "mock.json"), "--project", str(self.root), "Start"],
+            input="", text=True, capture_output=True, timeout=8, env=env,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Could not start Recode", result.stderr)
+        self.assertNotIn("private-nonexistent-agent", result.stderr)
+
+    def test_provider_selection_is_forwarded_to_the_child(self):
+        child, lines = self.start_console(provider="openai")
+        self.until(lines, "Use /answer N")
+        args = json.loads(self.args.read_text())
+        index = args.index("--provider")
+        self.assertEqual(args[index + 1], "openai")
+        self.send(child, "/answer 2\n")
+        self.until(lines, "[Idle;")
+        self.send(child, "/finish\n")
+        self.assertEqual(child.wait(timeout=8), 0, child.stderr.read())
+
+    def test_rejected_answer_can_be_corrected_in_the_live_session(self):
+        child, lines = self.start_console(reject_once=True)
+        self.until(lines, "Use /answer N")
+        self.send(child, "/answer 1\n")
+        self.until(lines, "Answer rejected; try again")
+        self.send(child, "/answer 2\n")
+        self.until(lines, "[Idle;")
+        self.send(child, "/finish\n")
+        self.assertEqual(child.wait(timeout=8), 0, child.stderr.read())
+        messages = json.loads(self.trace.read_text())
+        self.assertEqual(messages[1]["value"], "Allow once")
+        self.assertEqual(messages[2]["value"], "Deny")
+
+    def test_real_cli_mock_session_when_binary_is_available(self):
+        target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+        if not target.is_absolute():
+            target = ROOT / target
+        binary = target / "debug" / "recode"
+        if not binary.is_file():
+            self.skipTest("build the recode binary to test the real CLI")
+        child, lines = self.start_console(agent=binary, mock=ROOT / "examples" / "mock-ask-choice.json")
+        self.until(lines, "Use /answer N or /answer TEXT")
+        self.send(child, "/answer 2\n")
+        self.until(lines, "[Idle;")
+        self.send(child, "/finish\n")
+        self.assertEqual(child.wait(timeout=8), 0, child.stderr.read())
+
+    def test_real_cli_steers_during_an_active_turn_when_binary_is_available(self):
+        target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+        if not target.is_absolute():
+            target = ROOT / target
+        binary = target / "debug" / "recode"
+        if not binary.is_file():
+            self.skipTest("build the recode binary to test the real CLI")
+        script = self.root / "steer.json"
+        script.write_text(json.dumps({"format":"recode-mock@v1", "steps":[
+            {"text":"First.", "delay_ms":1200}, {"text":"Steered."}
+        ]}))
+        child, lines = self.start_console(agent=binary, mock=script)
+        self.until(lines, "[Session started.]")
+        self.send(child, "/steer focus on tests\n")
+        self.until(lines, "Steered.")
+        self.until(lines, "[Idle;")
+        self.send(child, "/finish\n")
+        self.assertEqual(child.wait(timeout=8), 0, child.stderr.read())
+
+    def test_real_cli_eof_does_not_guess_a_choice_when_binary_is_available(self):
+        target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+        if not target.is_absolute():
+            target = ROOT / target
+        binary = target / "debug" / "recode"
+        if not binary.is_file():
+            self.skipTest("build the recode binary to test the real CLI")
+        child, lines = self.start_console(agent=binary, mock=ROOT / "examples" / "mock-ask-choice.json")
+        self.until(lines, "Use /answer N or /answer TEXT")
+        child.stdin.close()
+        self.assertNotEqual(child.wait(timeout=8), 0)
+
+    def test_real_cli_finish_discards_queued_work_when_binary_is_available(self):
+        target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+        if not target.is_absolute():
+            target = ROOT / target
+        binary = target / "debug" / "recode"
+        if not binary.is_file():
+            self.skipTest("build the recode binary to test the real CLI")
+        script = self.root / "finish.json"
+        script.write_text(json.dumps({"format":"recode-mock@v1", "steps":[
+            {"text":"Active work completed.", "delay_ms":1200}, {"text":"Must not run."}
+        ]}))
+        child, lines = self.start_console(agent=binary, mock=script)
+        self.until(lines, "[Session started.]")
+        self.send(child, "/queue later\n/steer change direction\n")
+        self.until(lines, "[Queued: 2]")
+        self.send(child, "/finish\n")
+        self.until(lines, "2 queued messages were not run")
+        output = self.until(lines, "Active work completed.")
+        self.assertNotIn("Must not run.", output)
+        self.assertEqual(child.wait(timeout=8), 0, child.stderr.read())
+
+    def test_real_cli_eof_delivers_a_partial_steering_line_when_binary_is_available(self):
+        target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+        if not target.is_absolute():
+            target = ROOT / target
+        binary = target / "debug" / "recode"
+        if not binary.is_file():
+            self.skipTest("build the recode binary to test the real CLI")
+        script = self.root / "partial.json"
+        script.write_text(json.dumps({"format":"recode-mock@v1", "steps":[
+            {"text":"First.", "delay_ms":1200}, {"text":"Steered after EOF."}
+        ]}))
+        child, lines = self.start_console(agent=binary, mock=script)
+        self.until(lines, "[Session started.]")
+        self.send(child, "/steer finish the tests")
+        child.stdin.close()
+        self.until(lines, "Steered after EOF.")
+        self.assertEqual(child.wait(timeout=8), 0, child.stderr.read())
+
+    def test_real_cli_accepts_regular_file_stdin_when_binary_is_available(self):
+        target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+        if not target.is_absolute():
+            target = ROOT / target
+        binary = target / "debug" / "recode"
+        if not binary.is_file():
+            self.skipTest("build the recode binary to test the real CLI")
+        script = self.root / "file-input.json"
+        script.write_text(json.dumps({"format":"recode-mock@v1", "steps":[
+            {"text":"First.", "delay_ms":800}, {"text":"Steered from file."}
+        ]}))
+        commands = self.root / "commands.txt"
+        commands.write_text("/steer check this\n")
+        env = dict(os.environ, HOME=str(self.root), RECODE_HOME=str(self.root / "home"))
+        with commands.open("r", encoding="utf-8") as input_file:
+            result = subprocess.run(
+                [sys.executable, "-B", str(CLIENT), "--recode", str(binary), "--mock", str(script),
+                 "--project", str(self.root), "Start"], stdin=input_file, capture_output=True,
+                text=True, timeout=8, env=env,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Steered from file.", result.stdout)
+
+    def test_real_cli_explicitly_denies_permission_when_binary_is_available(self):
+        target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+        if not target.is_absolute():
+            target = ROOT / target
+        binary = target / "debug" / "recode"
+        if not binary.is_file():
+            self.skipTest("build the recode binary to test the real CLI")
+        script = self.root / "write.json"
+        script.write_text(json.dumps({"format":"recode-mock@v1", "steps":[
+            {"tool_calls":[{"name":"write_file", "input":{"path":"not-created.txt", "content":"no"}}]},
+            {"text":"Done."}
+        ]}))
+        child, lines = self.start_console(agent=binary, mock=script)
+        self.until(lines, "Use /answer N;")
+        self.assertFalse((self.root / "not-created.txt").exists())
+        self.send(child, "/finish\n")
+        self.until(lines, "Shutdown requested")
+        self.send(child, "/answer 2\n")
+        self.assertEqual(child.wait(timeout=8), 0, child.stderr.read())
+        self.assertFalse((self.root / "not-created.txt").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
