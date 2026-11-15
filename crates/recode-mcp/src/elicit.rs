@@ -184,6 +184,7 @@ pub async fn answer(server: &str, params: &Value, asker: Option<&dyn Asker>) -> 
             detail.push_str("\n\nOptional: leave empty to skip.");
         }
         let question = Question {
+            kind: recode_core::QuestionKind::Choice,
             title: format!("{server}: {label}"),
             detail: Some(detail),
             options,

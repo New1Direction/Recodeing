@@ -31,6 +31,26 @@ it. Blank lines are kept. An input stream that ends before `/end` is discarded w
 Paste mode accepts UTF-8 up to 256 KiB, including line endings; `/end` and `/cancel` are reserved
 as complete lines. Ordinary terminal pastes are not detected automatically, so enter `/paste` first.
 
+During an interactive terminal session the normal agent can ask a question with two to five
+choices when it needs your input. Select a number, type an offered choice exactly, or, when the prompt
+allows it, type another answer. A blank line cancels. Numbers always select an option; there are
+up to three attempts to give a valid answer. The prompt is labeled as an assistant question and
+does not grant permission for file edits or commands.
+
+Try the question flow offline with the included mock script:
+
+```sh
+cargo run -p recode -- --no-save --mock examples/mock-ask-choice.json
+# At the recode prompt, type any request; then choose a database.
+```
+
+**Question limits:** Only the normal agent in an interactive terminal can receive an answer;
+one-shot, piped input, swarm roles and JSON input cannot answer these questions. If there is no
+answer, the turn stops and a failed saved turn cannot be resumed automatically. The selected text
+is returned to the model and may be kept in the conversation. Recognized credential patterns are
+redacted before the answer is sent or stored, but redaction does not catch every secret; terminal
+input may also be echoed. The mock script demonstrates the interface, not model judgment.
+
 Run `recode --doctor` before starting to check whether the selected provider's key is present, the
 model is configured, and the command shell and Git appear to be available. For OpenAI use
 `recode --doctor --provider openai --model YOUR_OPENAI_MODEL`. It never prints key values or contacts
@@ -60,10 +80,10 @@ shortens long fields; it may still reveal other private information in project p
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v7` JSON object describing the built-in
-JSON input and output limits and read-only delegation support. It does not contact a provider or
-open a project. Older builds can report earlier versions; clients should inspect the format
-and ignore fields they do not recognize.
+`recode capabilities` prints a `recode-cli-capabilities@v8` JSON object describing the built-in
+JSON input and output limits, questions, and read-only delegation support. It does not contact a
+provider or open a project. Older builds can report earlier versions; clients should inspect the
+format and ignore fields they do not recognize.
 
 **Discovery limits:** This reports what the binary implements, not whether a model account,
 permission, sandbox or provider is available. Use `recode --doctor` for local setup checks; it
@@ -78,6 +98,7 @@ The discovery object's fields are:
 | `json_output` | The flag, line and queue limits, saved-take support, live-delta support, and whether a result may be missing after an output failure. Lifetime usage on resume and actual cost are unknown. |
 | `live_json_input` | The live-input flag, byte and queue limits, EOF behavior and supported controls. |
 | `delegation` | The opt-in flag, project access, whether batches run in parallel on the same machine, and whether OS sandboxing, editable helpers or background helpers are implemented. |
+| `questions` | The choice tool, option limits, terminal availability, and whether unattended and live JSON input can answer. |
 | `mcp` | Offline inventory and inspection, local approval and revocation, their limits, and whether they start servers or integrate tools into the agent. |
 
 A one-shot run can write [`recode-line@v1`](../spec/recode-line-v1.md) JSON lines to stdout,

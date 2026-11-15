@@ -34,7 +34,9 @@ pub use content::{Block, ImageSource, Message, MessageKind, MessageMeta, Origin,
 pub use error::{Coded, CoreError};
 pub use event::{AgentCommand, AgentEvent, Delivery, GateVerdict, NoticeLevel};
 pub use gain::{Channel, Effort, Gain, Tempo};
-pub use host::{Answer, Host, HostError, OverdubReport, OverdubRequest, Question, TakeOp};
+pub use host::{
+    Answer, Host, HostError, OverdubReport, OverdubRequest, Question, QuestionKind, TakeOp,
+};
 pub use ids::{MessageId, RunId, TakeId};
 pub use model::{
     Completion, EventStream, LlmError, ModelCaps, ModelRef, ModelRequest, Provider, ServerTool,

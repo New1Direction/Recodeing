@@ -9,6 +9,7 @@
 //! Commands run in the foreground. The redaction policy recognizes common credential formats but
 //! cannot detect every secret. File tools and the gate are not a substitute for an OS sandbox.
 
+mod ask_choice;
 mod batch_read;
 pub mod budget;
 mod delegate;
@@ -434,7 +435,7 @@ impl Agent {
             .await
     }
 
-    /// Run one message with a front end capable of answering permission questions.
+    /// Run one message with a front end capable of answering permission and choice questions.
     pub async fn turn_asking(
         &mut self,
         prompt: &str,
@@ -581,6 +582,9 @@ impl Agent {
         if self.delegate_dirs.is_some() && matches!(self.profile, AgentProfile::Normal) {
             tools.push(delegate::spec());
             tools.push(delegate::batch_spec());
+        }
+        if matches!(self.profile, AgentProfile::Normal) {
+            tools.push(ask_choice::spec());
         }
         tools
     }
@@ -829,6 +833,15 @@ impl Agent {
                                 .unwrap_or(u64::MAX),
                         });
                         on_update(Update::ToolResult(&output));
+                        if call.name == "ask_choice"
+                            && output.data.get("answer_required").and_then(Value::as_bool)
+                                == Some(true)
+                        {
+                            return Err(AgentError::Stop(
+                                "an answer is required; start a new interactive conversation and review earlier changes"
+                                    .into(),
+                            ));
+                        }
                         if let Some(error) = batch_read::interruption_for_unknown(&call, &output) {
                             return Err(error);
                         }
@@ -1052,6 +1065,9 @@ impl Agent {
         }
         if call.name == "batch_read" {
             return self.call_batch_read(call, spec, can_ask, ask, cancel).await;
+        }
+        if call.name == "ask_choice" {
+            return ask_choice::call(call, can_ask, ask);
         }
         if call.name == "delegate_investigation" {
             return self.call_delegate(call, spec, can_ask, ask, cancel).await;

@@ -82,7 +82,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v7` | `crates/recode/src/line.rs` | Built-in JSON, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v8` | `crates/recode/src/line.rs` | Built-in JSON, questions, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-mcp-fingerprint@v2` | `crates/recode-mcp/src/config.rs` | Project MCP approval identity; version 1 approvals require renewed approval |
 | `recode-mcp-inventory@v1` | `crates/recode/src/mcp.rs` | Offline view of configured MCP server preflight and stored approval state |
 | `recode-mcp-personal-inventory@v1` | `crates/recode/src/mcp.rs` | Offline list of personal MCP server preflight states |
@@ -105,6 +105,12 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `recode-helper-batch@v1` | `crates/recode-agent/src/delegate.rs` | Ordered reports from a bounded batch of read-only helpers sharing a filtered local snapshot |
 | Native ABI v1 | `native/include/recode_native.h` | Rust to C |
 | Engine ABI v1 | `engine/include/recode_engine.h` | Rust to C++ |
+
+The `recode-core` Rust `Question` contract includes a `kind` field to distinguish permission
+decisions from assistant choices. Older serialized questions omit `kind` and deserialize as
+`permission`; permission serialization still omits it, while choices serialize it as `choice`.
+Rust callers constructing `Question` literals must now supply `QuestionKind`. The CLI currently
+answers choices only in an interactive terminal, not through live JSON input.
 
 ## Decisions that are settled
 

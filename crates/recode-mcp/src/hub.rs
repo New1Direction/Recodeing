@@ -2082,6 +2082,7 @@ mod tests {
                 }
                 "ask" => {
                     let question = Question {
+                        kind: recode_core::QuestionKind::Choice,
                         title: "Continue?".into(),
                         detail: None,
                         options: vec![],

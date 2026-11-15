@@ -1785,6 +1785,7 @@ fn build_question(
     }
     options.push(OPTION_DENY.to_string());
     Question {
+        kind: recode_core::QuestionKind::Permission,
         title,
         detail: Some(detail),
         options,

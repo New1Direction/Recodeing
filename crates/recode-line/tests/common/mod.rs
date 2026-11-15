@@ -739,6 +739,7 @@ pub fn extensions() -> Scenario {
             AgentEvent::Asked {
                 id: "ask_1".into(),
                 question: Question {
+                    kind: recode_core::QuestionKind::Permission,
                     title: "Regenerate the lockfile?".into(),
                     detail: None,
                     options: vec!["Yes".into(), "No".into()],

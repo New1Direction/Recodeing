@@ -376,6 +376,7 @@ answered or the turn was cut.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `id` | string | |
+| `question.kind` | string, optional | `permission` or `choice`. If omitted, the question is a permission decision. |
 | `question.title` | string | `ask` only. |
 | `question.detail` | string, optional | `ask` only. Markdown shown under the title. |
 | `question.options` | array of string | `ask` only. Two to five choices. Empty means free text. |
@@ -384,6 +385,8 @@ answered or the turn was cut.
 ```json
 {"type":"system","subtype":"ask","id":"ask_1","question":{"title":"Regenerate the lockfile?","options":["Yes","No"],"allow_other":false},"parent_tool_use_id":null,"session_id":"tk_01k742sg00040g2081040g2081"}
 {"type":"system","subtype":"ask_closed","id":"ask_1","parent_tool_use_id":null,"session_id":"tk_01k742sg00040g2081040g2081"}
+{"type":"system","subtype":"ask","id":"ask_2","question":{"kind":"choice","title":"Which database?","options":["SQLite","Postgres"],"allow_other":true},"parent_tool_use_id":null,"session_id":"tk_01k742sg00040g2081040g2081"}
+{"type":"system","subtype":"ask_closed","id":"ask_2","parent_tool_use_id":null,"session_id":"tk_01k742sg00040g2081040g2081"}
 ```
 
 ### `title` and `pending`

@@ -14,9 +14,29 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
 
+/// Distinguishes a permission decision from a question about the person's preferences.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuestionKind {
+    /// A permission gate decision. Older serialized questions default to this kind.
+    #[default]
+    Permission,
+    /// A model or tool asking the person to choose or provide text.
+    Choice,
+}
+
+impl QuestionKind {
+    fn is_permission(&self) -> bool {
+        *self == Self::Permission
+    }
+}
+
 /// A question put to the person at the keyboard.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Question {
+    /// Omitted for permission questions for compatibility with older serialized data.
+    #[serde(default, skip_serializing_if = "QuestionKind::is_permission")]
+    pub kind: QuestionKind,
     pub title: String,
     /// Markdown shown under the title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -183,5 +203,24 @@ mod tests {
             .unwrap()["kind"],
             "chose"
         );
+    }
+
+    #[test]
+    fn question_kind_preserves_older_permission_questions() {
+        let value =
+            serde_json::json!({"title":"Allow?", "options":["Yes","No"], "allow_other":false});
+        let question: Question = serde_json::from_value(value).unwrap();
+        assert_eq!(question.kind, QuestionKind::Permission);
+        assert!(
+            serde_json::to_value(&question)
+                .unwrap()
+                .get("kind")
+                .is_none()
+        );
+        let choice = Question {
+            kind: QuestionKind::Choice,
+            ..question
+        };
+        assert_eq!(serde_json::to_value(choice).unwrap()["kind"], "choice");
     }
 }

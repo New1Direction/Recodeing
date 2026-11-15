@@ -31,6 +31,34 @@ fn lines(output: &Output) -> Vec<Value> {
         .collect()
 }
 
+#[test]
+fn unattended_choice_stops_the_json_turn_without_guessing() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"tool_calls":[{"name":"ask_choice", "input":{
+                "question":"Which database?", "options":["SQLite", "Postgres"]
+            }}]},
+            {"text":"Must not run."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let output = execute(temp.path(), temp.path(), &script, "Help choose");
+    assert!(!output.status.success());
+    let values = lines(&output);
+    let result = values
+        .iter()
+        .find(|value| value["tool"]["name"] == "ask_choice")
+        .unwrap();
+    assert_eq!(result["tool"]["data"]["answer_required"], true);
+    assert!(result.to_string().contains("Which database?"));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("Must not run."));
+    assert_eq!(values.last().unwrap()["is_error"], true);
+}
+
 fn execute_input(home: &Path, script: &Path, input: &[u8], extra: &[&str]) -> Output {
     use std::io::Write;
     use std::process::Stdio;

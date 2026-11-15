@@ -69,7 +69,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         "server_processes_sandboxed": false
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v7",
+        "format": "recode-cli-capabilities@v8",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -117,6 +117,14 @@ pub(super) fn print_capabilities() -> Result<()> {
             "parallel_batches": true,
             "editable": false,
             "background": false
+        },
+        "questions": {
+            "tool": "ask_choice",
+            "interactive_terminal": true,
+            "min_options": 2,
+            "max_options": 5,
+            "unattended_stops_turn": true,
+            "live_json_answer": false
         },
         "mcp": mcp
     });

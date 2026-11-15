@@ -92,7 +92,7 @@ async fn helper_has_separate_read_only_context_and_shares_the_request_budget() {
     );
     assert!(!requests[1].tools.iter().any(|tool| matches!(
         tool.name.as_str(),
-        "delegate_investigation" | "write_file" | "edit_file" | "execute_command"
+        "delegate_investigation" | "write_file" | "edit_file" | "execute_command" | "ask_choice"
     )));
     assert!(
         requests[1]

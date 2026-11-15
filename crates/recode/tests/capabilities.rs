@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v7");
+    assert_eq!(report["format"], "recode-cli-capabilities@v8");
     assert_eq!(report["line_protocol"], "recode-line@v1");
     assert_eq!(report["json_input"]["flag"], "--stream-input");
     assert_eq!(report["json_input"]["max_total_bytes"], 256 * 1024);
@@ -47,6 +47,12 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     );
     assert_eq!(report["delegation"]["os_sandbox"], false);
     assert_eq!(report["delegation"]["editable"], false);
+    assert_eq!(report["questions"]["tool"], "ask_choice");
+    assert_eq!(report["questions"]["interactive_terminal"], true);
+    assert_eq!(report["questions"]["min_options"], 2);
+    assert_eq!(report["questions"]["max_options"], 5);
+    assert_eq!(report["questions"]["unattended_stops_turn"], true);
+    assert_eq!(report["questions"]["live_json_answer"], false);
     assert_eq!(report["mcp"]["inventory_command"], "recode mcp list");
     assert_eq!(report["mcp"]["inspection_command"], "recode mcp inspect");
     assert_eq!(report["mcp"]["approval_command"], "recode mcp approve");

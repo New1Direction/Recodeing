@@ -1,0 +1,20 @@
+{
+  "format": "recode-mock@v1",
+  "steps": [
+    {
+      "tool_calls": [
+        {
+          "name": "ask_choice",
+          "input": {
+            "question": "Which database should we use?",
+            "options": ["SQLite", "Postgres"],
+            "allow_other": true
+          }
+        }
+      ]
+    },
+    {
+      "text": "Thanks — I have your answer."
+    }
+  ]
+}
