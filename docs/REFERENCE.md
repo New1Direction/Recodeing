@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v33` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v34` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -1238,18 +1238,27 @@ unknown.
 Add `--delegate-edit-parallel` alongside `--delegate-edit` and `--max-requests` to let the normal
 agent ask two or three editable helpers to work concurrently. Each receives a separate writable
 copy of one filtered starting snapshot. The helpers do not see one another's edits. Their proposals
-are returned separately in request order as `recode-edit-batch@v2`, each containing a
+are returned separately in request order as `recode-edit-batch@v3`, each containing a
 `recode-edit-proposal@v3` report. No proposal is merged or applied automatically; inspect the source
 and any overlapping edits before acting. In interactive `--gate ask` mode, one permission decision
 covers the whole batch. A one-shot run cannot answer permission questions.
 
 The batch's `overlap` field lists exact relative paths changed by multiple helpers, the associated
 helper IDs, and the total and omitted counts. It considers all changed paths even when an individual
-proposal's displayed path list is truncated; at most 64 overlapping paths are shown. A matching path
-does not prove a merge conflict, and different paths can still interact. Names are compared exactly,
-so aliases that differ by case or Unicode spelling may be missed. The comparison does not authenticate
-the source or detect file-mode changes. The console treats overlap information from older v1 batches
-as unknown. Terminal previews replace text-direction controls; JSON retains the original path values.
+proposal's displayed path list is truncated; at most 64 overlapping paths are shown. For each listed
+path, the batch reports whether final helper-copy contents were `identical`, `different`, or `unknown`.
+`Identical` means all participating copies match; `different` means at least one differs. Two absent
+files count as identical; a mix of absent and present files counts as different. The check
+compares bytes in memory without storing contents or hashes, though the separate proposal diff can
+contain redacted file text. It reserves at most 8 MiB of reads including one extra check byte per file;
+its five-second limit is checked between paths, not an OS I/O timeout. An unavailable file or a limit
+produces an unknown result with a reason.
+
+A matching path or different contents do not prove a merge conflict, and different paths can still
+interact. Names are compared exactly, so aliases that differ by case or Unicode spelling may be missed.
+The comparison is not authenticated or atomic and does not check file modes or the current source.
+The console treats overlap information from v1 batches and content comparisons from v2 batches as
+unknown. Terminal previews replace text-direction controls; JSON retains the original path values.
 
 Try a scripted pair that proposes conflicting edits to the same file:
 

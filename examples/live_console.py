@@ -215,7 +215,9 @@ def parse_edit_batch(event):
     except (ValueError, RecursionError, InvalidStream) as exc:
         raise ClientError("The editable helper batch is invalid JSON.") from exc
     if (
-        not isinstance(batch, dict) or batch.get("format") not in ("recode-edit-batch@v1", "recode-edit-batch@v2")
+        not isinstance(batch, dict) or batch.get("format") not in (
+            "recode-edit-batch@v1", "recode-edit-batch@v2", "recode-edit-batch@v3"
+        )
         or batch.get("reports_untrusted") is not True
         or batch.get("helper_applied_to_source") is not False
         or batch.get("same_starting_snapshot") is not True
@@ -255,6 +257,15 @@ def parse_edit_batch(event):
         or not isinstance(paths, list) or len(paths) > 64 or count != len(paths) + omitted
     ):
         raise ClientError("The editable helper batch has an invalid overlap report.")
+    if batch["format"] == "recode-edit-batch@v3" and (
+        overlap.get("content_comparison") != "final_copy_bytes"
+        or overlap.get("comparison_authenticated") is not False
+        or not nonnegative_integer(overlap.get("comparison_read_limit_bytes"))
+        or not nonnegative_integer(overlap.get("comparison_time_limit_seconds"))
+        or overlap.get("comparison_read_limit_bytes") != 8 * 1024 * 1024
+        or overlap.get("comparison_time_limit_seconds") != 5
+    ):
+        raise ClientError("The editable helper batch has an invalid content comparison.")
     checked = []
     seen_paths = set()
     for entry in paths:
@@ -271,7 +282,19 @@ def parse_edit_batch(event):
         ):
             raise ClientError("The editable helper batch has an invalid overlap report.")
         seen_paths.add(path)
-        checked.append((path, list(helpers)))
+        if batch["format"] == "recode-edit-batch@v3":
+            comparison = entry.get("content_comparison")
+            reason = entry.get("unknown_reason")
+            if (
+                comparison not in ("identical", "different", "unknown")
+                or "unknown_reason" not in entry
+                or (comparison == "unknown" and reason not in ("byte_limit", "time_limit", "unavailable"))
+                or (comparison != "unknown" and reason is not None)
+            ):
+                raise ClientError("The editable helper batch has an invalid content comparison.")
+        else:
+            comparison, reason = "unknown", "not_reported"
+        checked.append((path, list(helpers), comparison, reason))
     return items, {"path_count":count, "paths_omitted":omitted, "paths":checked}
 
 
@@ -375,8 +398,12 @@ class Console:
             else:
                 overlap = self.parallel_overlaps
                 print(f"[Exact paths touched by multiple helpers: {overlap['path_count']}; other paths may still interact.]", flush=True)
-                for path, helpers in overlap["paths"]:
-                    print(f"  {safe_display(path)}: {', '.join(safe_display(helper) for helper in helpers)}", flush=True)
+                for path, helpers, comparison, reason in overlap["paths"]:
+                    reason_text = {"byte_limit":"read limit reached", "time_limit":"time limit reached",
+                                   "unavailable":"file unavailable", "not_reported":"not reported by older batch"}.get(reason)
+                    detail = f"; {reason_text}" if reason_text else ""
+                    print(f"  {safe_display(path)}: {', '.join(safe_display(helper) for helper in helpers)} "
+                          f"(copy contents: {comparison}{detail})", flush=True)
                 print(f"[Additional overlapping paths omitted: {overlap['paths_omitted']}.]", flush=True)
             return
         if parts == ["list"]:

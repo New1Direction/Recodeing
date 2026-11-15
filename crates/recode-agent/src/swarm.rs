@@ -20,10 +20,15 @@ use recode_core::paths::Dirs;
 use recode_core::{Answer, CancellationToken, Coded, Provider, TakeId, ToolCall};
 use recode_store::Store;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub use snapshot::SnapshotStats;
+
+pub(crate) const EDIT_OVERLAP_COMPARE_BYTES: u64 = 8 * 1024 * 1024;
+pub(crate) const EDIT_OVERLAP_COMPARE_SECONDS: u64 = 5;
 
 /// Maximum UTF-8 bytes in a swarm task after credential redaction.
 pub const MAX_TASK_BYTES: usize = 16 * 1024;
@@ -511,6 +516,124 @@ impl EditableCopy {
         copies.push(self);
         copies.extend(extra);
         Ok(copies)
+    }
+}
+
+/// Inspect only the bounded displayed exact-path overlaps, after all helpers settle.
+pub(crate) fn compare_edit_overlaps(
+    copies: &[EditableCopy],
+    ids: &[String],
+    changes: &[(Vec<String>, String, bool)],
+    max_paths: usize,
+) -> Result<Value, String> {
+    compare_edit_overlaps_with_limits(
+        copies,
+        ids,
+        changes,
+        max_paths,
+        EDIT_OVERLAP_COMPARE_BYTES,
+        Duration::from_secs(EDIT_OVERLAP_COMPARE_SECONDS),
+    )
+}
+
+fn compare_edit_overlaps_with_limits(
+    copies: &[EditableCopy],
+    ids: &[String],
+    changes: &[(Vec<String>, String, bool)],
+    max_paths: usize,
+    max_bytes: u64,
+    max_time: Duration,
+) -> Result<Value, String> {
+    if copies.len() != ids.len() || changes.len() != ids.len() {
+        return Err("editable helper comparison inputs are incomplete".into());
+    }
+    let mut changed_by = BTreeMap::<String, Vec<usize>>::new();
+    for (index, (paths, _, _)) in changes.iter().enumerate() {
+        for path in paths {
+            changed_by.entry(path.clone()).or_default().push(index);
+        }
+    }
+    let matching: Vec<_> = changed_by
+        .into_iter()
+        .filter(|(_, indices)| indices.len() > 1)
+        .collect();
+    let count = matching.len();
+    let omitted = count.saturating_sub(max_paths);
+    let started = Instant::now();
+    let mut remaining = max_bytes;
+    let mut paths = Vec::with_capacity(count.min(max_paths));
+    for (path, indices) in matching.into_iter().take(max_paths) {
+        let helpers: Vec<_> = indices.iter().map(|index| ids[*index].clone()).collect();
+        let roots: Vec<_> = indices.iter().map(|index| copies[*index].work()).collect();
+        let (comparison, reason) = if started.elapsed() >= max_time {
+            (
+                snapshot::ContentComparison::Unknown,
+                Some(snapshot::ComparisonUnknown::TimeLimit),
+            )
+        } else {
+            snapshot::compare_helper_contents(&roots, &path, &mut remaining)
+        };
+        paths.push(serde_json::json!({"path":path,"helpers":helpers,
+            "content_comparison":comparison,"unknown_reason":reason}));
+    }
+    Ok(
+        serde_json::json!({"exact_paths_only":true,"path_count":count,
+        "paths_omitted":omitted,"paths":paths,
+        "content_comparison":"final_copy_bytes", "comparison_authenticated":false,
+        "comparison_read_limit_bytes":max_bytes,
+        "comparison_time_limit_seconds":max_time.as_secs()}),
+    )
+}
+
+#[cfg(all(test, unix))]
+mod overlap_tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn overlap_limits_and_unavailable_files_are_reported_as_unknown() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        fs::create_dir(&project).unwrap();
+        fs::write(project.join("file"), "before").unwrap();
+        let original =
+            EditableCopy(snapshot::create(&project, temp.path(), temp.path(), None).unwrap());
+        let copies = original.into_parallel(2).unwrap();
+        for copy in &copies {
+            fs::write(copy.work().join("file"), "abc").unwrap();
+        }
+        let changes: Vec<_> = copies.iter().map(|copy| copy.changes().unwrap()).collect();
+        let ids = vec!["first".into(), "second".into()];
+        let result = compare_edit_overlaps_with_limits(
+            &copies,
+            &ids,
+            &changes,
+            64,
+            7,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(result["paths"][0]["content_comparison"], "unknown");
+        assert_eq!(result["paths"][0]["unknown_reason"], "byte_limit");
+        let result =
+            compare_edit_overlaps_with_limits(&copies, &ids, &changes, 64, 100, Duration::ZERO)
+                .unwrap();
+        assert_eq!(result["paths"][0]["content_comparison"], "unknown");
+        assert_eq!(result["paths"][0]["unknown_reason"], "time_limit");
+        fs::remove_file(copies[1].work().join("file")).unwrap();
+        symlink("missing", copies[1].work().join("file")).unwrap();
+        let result = compare_edit_overlaps_with_limits(
+            &copies,
+            &ids,
+            &changes,
+            64,
+            100,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(result["paths"][0]["content_comparison"], "unknown");
+        assert_eq!(result["paths"][0]["unknown_reason"], "unavailable");
     }
 }
 

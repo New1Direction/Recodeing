@@ -146,6 +146,7 @@ fn parallel_editable_helpers_return_distinct_proposals_without_changing_source()
     assert!(stderr.contains("editable helper beta"));
     assert!(stderr.contains("exact paths touched by multiple helpers: 1"));
     assert!(stderr.contains("hello.txt: alpha, beta"));
+    assert!(stderr.contains("copy contents: different"));
     assert!(stderr.contains("-before") && stderr.contains("+alpha") && stderr.contains("+beta"));
     assert_eq!(
         fs::read_to_string(project.join("hello.txt")).unwrap(),
@@ -181,10 +182,14 @@ fn parallel_editable_helpers_return_distinct_proposals_without_changing_source()
         .unwrap();
     let batch: Value =
         serde_json::from_str(result["message"]["content"][0]["content"].as_str().unwrap()).unwrap();
-    assert_eq!(batch["format"], "recode-edit-batch@v2");
+    assert_eq!(batch["format"], "recode-edit-batch@v3");
     assert_eq!(batch["same_starting_snapshot"], true);
     assert_eq!(batch["overlap"]["path_count"], 1);
     assert_eq!(batch["overlap"]["paths"][0]["path"], "hello.txt");
+    assert_eq!(
+        batch["overlap"]["paths"][0]["content_comparison"],
+        "different"
+    );
     assert_eq!(batch["results"][0]["id"], "alpha");
     assert_eq!(batch["results"][1]["id"], "beta");
     assert!(

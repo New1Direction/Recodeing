@@ -143,6 +143,123 @@ fn read_with_limit(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// Result of a bounded local comparison of final helper file contents.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ContentComparison {
+    Identical,
+    Different,
+    Unknown,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ComparisonUnknown {
+    ByteLimit,
+    TimeLimit,
+    Unavailable,
+}
+
+/// An inspection of one already-validated relative path. Symlinks and special files are refused.
+fn comparison_file(root: &Path, relative: &str) -> Result<Option<(PathBuf, u64)>, ()> {
+    let root_meta = fs::symlink_metadata(root).map_err(|_| ())?;
+    if !root_meta.is_dir() || root_meta.file_type().is_symlink() {
+        return Err(());
+    }
+    let relative = Path::new(relative);
+    if safe_relative(relative).is_none() {
+        return Err(());
+    }
+    let components: Vec<_> = relative.components().collect();
+    let mut current = root.to_path_buf();
+    for (index, component) in components.iter().enumerate() {
+        let Component::Normal(name) = component else {
+            return Err(());
+        };
+        current.push(name);
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() => return Err(()),
+            Ok(metadata) if index + 1 == components.len() => {
+                if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
+                    return Err(());
+                }
+                return Ok(Some((current, metadata.len())));
+            }
+            Ok(metadata) if !metadata.is_dir() => return Err(()),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(()),
+        }
+    }
+    Err(())
+}
+
+/// Compare bytes directly without hashing or retaining contents. The allowance reserves one extra
+/// byte per file to detect growth during reading; a failed read makes the result unknown.
+pub(super) fn compare_helper_contents(
+    roots: &[&Path],
+    relative: &str,
+    remaining: &mut u64,
+) -> (ContentComparison, Option<ComparisonUnknown>) {
+    if roots.len() < 2 {
+        return (
+            ContentComparison::Unknown,
+            Some(ComparisonUnknown::Unavailable),
+        );
+    }
+    let inspected: Result<Vec<_>, _> = roots
+        .iter()
+        .map(|root| comparison_file(root, relative))
+        .collect();
+    let Ok(inspected) = inspected else {
+        return (
+            ContentComparison::Unknown,
+            Some(ComparisonUnknown::Unavailable),
+        );
+    };
+    let present = inspected.iter().filter(|item| item.is_some()).count();
+    if present == 0 {
+        return (ContentComparison::Identical, None);
+    }
+    if present != inspected.len() {
+        return (ContentComparison::Different, None);
+    }
+    let files: Vec<_> = inspected.into_iter().flatten().collect();
+    let needed = files
+        .iter()
+        .try_fold(0u64, |sum, (_, size)| sum.checked_add(size.checked_add(1)?));
+    let Some(needed) = needed else {
+        return (
+            ContentComparison::Unknown,
+            Some(ComparisonUnknown::ByteLimit),
+        );
+    };
+    if needed > *remaining {
+        return (
+            ContentComparison::Unknown,
+            Some(ComparisonUnknown::ByteLimit),
+        );
+    }
+    *remaining -= needed;
+    let mut first: Option<Vec<u8>> = None;
+    for (path, size) in files {
+        let Ok(bytes) = read_with_limit(&path, size) else {
+            return (
+                ContentComparison::Unknown,
+                Some(ComparisonUnknown::Unavailable),
+            );
+        };
+        if let Some(original) = &first {
+            if original != &bytes {
+                return (ContentComparison::Different, None);
+            }
+        } else {
+            first = Some(bytes);
+        }
+    }
+    (ContentComparison::Identical, None)
+}
+
 pub(super) fn create(
     project: &Path,
     home: &Path,
@@ -707,6 +824,79 @@ fn copy_work(snapshot: &Snapshot, name: &str) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn helper_content_comparison_distinguishes_bytes_presence_and_unknowns() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("first");
+        let second = temp.path().join("second");
+        fs::create_dir(&first).unwrap();
+        fs::create_dir(&second).unwrap();
+        fs::write(first.join("file"), "abc").unwrap();
+        fs::write(second.join("file"), "abc").unwrap();
+        let roots = [first.as_path(), second.as_path()];
+        let mut remaining = 20;
+        assert!(matches!(
+            compare_helper_contents(&roots, "file", &mut remaining),
+            (ContentComparison::Identical, None)
+        ));
+        assert_eq!(remaining, 12);
+        fs::write(second.join("file"), "def").unwrap();
+        assert!(matches!(
+            compare_helper_contents(&roots, "file", &mut remaining),
+            (ContentComparison::Different, None)
+        ));
+        assert_eq!(remaining, 4);
+        assert!(matches!(
+            compare_helper_contents(&roots, "file", &mut remaining),
+            (
+                ContentComparison::Unknown,
+                Some(ComparisonUnknown::ByteLimit)
+            )
+        ));
+        assert_eq!(remaining, 4);
+        assert!(matches!(
+            compare_helper_contents(&roots, "missing", &mut remaining),
+            (ContentComparison::Identical, None)
+        ));
+        fs::write(first.join("only-first"), "x").unwrap();
+        assert!(matches!(
+            compare_helper_contents(&roots, "only-first", &mut remaining),
+            (ContentComparison::Different, None)
+        ));
+        symlink("file", second.join("link")).unwrap();
+        assert!(matches!(
+            compare_helper_contents(&roots, "link", &mut remaining),
+            (
+                ContentComparison::Unknown,
+                Some(ComparisonUnknown::Unavailable)
+            )
+        ));
+        assert!(matches!(
+            compare_helper_contents(&roots, "../file", &mut remaining),
+            (
+                ContentComparison::Unknown,
+                Some(ComparisonUnknown::Unavailable)
+            )
+        ));
+        let third = temp.path().join("third");
+        fs::create_dir(&third).unwrap();
+        fs::write(second.join("file"), "abc").unwrap();
+        fs::write(third.join("file"), "xyz").unwrap();
+        let three = [first.as_path(), second.as_path(), third.as_path()];
+        let mut remaining = 100;
+        assert!(matches!(
+            compare_helper_contents(&three, "file", &mut remaining),
+            (ContentComparison::Different, None)
+        ));
+        fs::write(third.join("file"), "abc").unwrap();
+        assert!(matches!(
+            compare_helper_contents(&three, "file", &mut remaining),
+            (ContentComparison::Identical, None)
+        ));
+    }
 
     #[cfg(unix)]
     #[test]

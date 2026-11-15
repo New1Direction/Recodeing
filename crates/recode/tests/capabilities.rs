@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v33");
+    assert_eq!(report["format"], "recode-cli-capabilities@v34");
     assert_eq!(report["editable_delegation"]["flag"], "--delegate-edit");
     assert_eq!(report["editable_delegation"]["tool"], "delegate_edit");
     assert_eq!(
@@ -65,7 +65,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     );
     assert_eq!(
         report["editable_delegation"]["parallel_format"],
-        "recode-edit-batch@v2"
+        "recode-edit-batch@v3"
     );
     assert_eq!(report["editable_delegation"]["parallel_min_helpers"], 2);
     assert_eq!(report["editable_delegation"]["parallel_max_helpers"], 3);
@@ -88,6 +88,22 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(
         report["editable_delegation"]["parallel_max_overlap_paths"],
         64
+    );
+    assert_eq!(
+        report["editable_delegation"]["parallel_overlap_content_comparison"],
+        true
+    );
+    assert_eq!(
+        report["editable_delegation"]["parallel_overlap_compare_max_bytes"],
+        8 * 1024 * 1024
+    );
+    assert_eq!(
+        report["editable_delegation"]["parallel_overlap_compare_max_seconds"],
+        5
+    );
+    assert_eq!(
+        report["editable_delegation"]["parallel_overlap_comparison_authenticated"],
+        false
     );
     assert_eq!(report["editable_delegation"]["copy_is_os_sandbox"], false);
     assert_eq!(report["editable_delegation"]["can_run_shell"], false);

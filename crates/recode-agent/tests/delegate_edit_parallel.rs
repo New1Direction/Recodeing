@@ -113,7 +113,7 @@ async fn independent_helpers_overlap_and_return_separate_conflicting_proposals()
     assert_eq!(outputs.len(), 1);
     assert!(!outputs[0].0, "{}", outputs[0].1);
     let batch: Value = serde_json::from_str(&outputs[0].1).unwrap();
-    assert_eq!(batch["format"], "recode-edit-batch@v2");
+    assert_eq!(batch["format"], "recode-edit-batch@v3");
     assert_eq!(batch["reports_untrusted"], true);
     assert_eq!(batch["helper_applied_to_source"], false);
     assert_eq!(batch["same_starting_snapshot"], true);
@@ -122,7 +122,8 @@ async fn independent_helpers_overlap_and_return_separate_conflicting_proposals()
     assert_eq!(batch["overlap"]["paths_omitted"], 0);
     assert_eq!(
         batch["overlap"]["paths"],
-        json!([{"path":"hello.txt","helpers":["alpha","beta"]}])
+        json!([{"path":"hello.txt","helpers":["alpha","beta"],
+                "content_comparison":"different","unknown_reason":null}])
     );
     assert_eq!(outputs[0].2["overlap"], batch["overlap"]);
     assert_eq!(batch["results"][0]["id"], "alpha");
@@ -177,6 +178,104 @@ async fn independent_helpers_overlap_and_return_separate_conflicting_proposals()
     for copy in copies {
         assert!(!Path::new(&copy).exists());
     }
+}
+
+#[tokio::test]
+async fn overlapping_proposals_with_identical_bytes_are_identified() {
+    let (_temp, root, home, dirs) = setup();
+    fs::write(root.join("hello.txt"), "before\n").unwrap();
+    let script = MockScript::new()
+        .step(MockStep::tool(
+            "delegate_edits",
+            json!({"tasks":[task("a","same alpha"),task("b","same beta")]}),
+        ))
+        .step(MockStep::text("Done."))
+        .rule(
+            MockRule::when_user_says(
+                "same alpha",
+                MockStep::tool("write_file", json!({"path":"hello.txt","content":"same\n"})),
+            )
+            .times(1),
+        )
+        .rule(
+            MockRule::when_user_says(
+                "same beta",
+                MockStep::tool("write_file", json!({"path":"hello.txt","content":"same\n"})),
+            )
+            .times(1),
+        )
+        .rule(
+            MockRule::when_tool_result_has("wrote 5 bytes", MockStep::text("Done in copy."))
+                .times(2),
+        );
+    let provider = Arc::new(MockProvider::new("mock", script));
+    let mut agent = Agent::new(provider, "mock", &root, &home).unwrap();
+    agent.set_budget(budget(8));
+    parallel(&mut agent, dirs);
+    let mut output = None;
+    agent
+        .turn("Propose", |event| {
+            if let Update::ToolResult(result) = event {
+                output = Some(serde_json::from_str::<Value>(&result.text()).unwrap());
+            }
+        })
+        .await
+        .unwrap();
+    let batch = output.unwrap();
+    assert_eq!(
+        batch["overlap"]["paths"][0]["content_comparison"],
+        "identical"
+    );
+    assert!(batch["overlap"]["paths"][0]["unknown_reason"].is_null());
+    assert_eq!(batch["overlap"]["comparison_authenticated"], false);
+    assert_eq!(
+        fs::read_to_string(root.join("hello.txt")).unwrap(),
+        "before\n"
+    );
+}
+
+#[tokio::test]
+async fn content_comparison_does_not_confuse_different_redacted_secrets() {
+    let (_temp, root, home, dirs) = setup();
+    let first = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456789");
+    let second = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456788");
+    let script = MockScript::new()
+        .step(MockStep::tool("delegate_edits", json!({"tasks":[task("a","secret alpha"),task("b","secret beta")]})))
+        .step(MockStep::text("Done."))
+        .rule(MockRule::when_user_says("secret alpha", MockStep::tool("write_file", json!({"path":"sample.txt","content":"sk-abc"}))).times(1))
+        .rule(MockRule::when_user_says("secret beta", MockStep::tool("write_file", json!({"path":"sample.txt","content":"sk-abc"}))).times(1))
+        .rule(MockRule::when_tool_result_has("/work/sample.txt", MockStep::tool("edit_file", json!({
+            "path":"sample.txt","old_text":"abc","new_text":"abcdefghijklmnopqrstuvwxyz0123456789"
+        }))).times(1))
+        .rule(MockRule::when_tool_result_has("/edit-work-1/sample.txt", MockStep::tool("edit_file", json!({
+            "path":"sample.txt","old_text":"abc","new_text":"abcdefghijklmnopqrstuvwxyz0123456788"
+        }))).times(1))
+        .rule(MockRule::when_tool_result_has("replaced 1 occurrence", MockStep::text("Done in copy.")).times(2));
+    let provider = Arc::new(MockProvider::new("mock", script));
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.set_budget(budget(10));
+    parallel(&mut agent, dirs);
+    let mut output = None;
+    agent
+        .turn("Propose", |event| {
+            if let Update::ToolResult(result) = event {
+                output = Some(serde_json::from_str::<Value>(&result.text()).unwrap());
+            }
+        })
+        .await
+        .unwrap();
+    let batch = output.unwrap();
+    assert_eq!(
+        batch["overlap"]["paths"][0]["content_comparison"],
+        "different"
+    );
+    assert_eq!(batch["results"][0]["proposal"]["diff_redacted"], true);
+    assert_eq!(batch["results"][1]["proposal"]["diff_redacted"], true);
+    let result = batch.to_string();
+    assert!(!result.contains(&first) && !result.contains(&second));
+    let sent = serde_json::to_string(&provider.requests()).unwrap();
+    assert!(!sent.contains(&first) && !sent.contains(&second));
+    assert!(!root.join("sample.txt").exists());
 }
 
 #[tokio::test]

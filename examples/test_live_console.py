@@ -112,11 +112,20 @@ def proposal_event(proposal, *, is_error=False):
                                      "content":json.dumps(proposal)}]}}
 
 
+def overlap_report(**overrides):
+    result = {"exact_paths_only":True, "path_count":1, "paths_omitted":0,
+              "paths":[{"path":"hello.txt", "helpers":["alpha", "beta"],
+                        "content_comparison":"different", "unknown_reason":None}],
+              "content_comparison":"final_copy_bytes", "comparison_authenticated":False,
+              "comparison_read_limit_bytes":8 * 1024 * 1024, "comparison_time_limit_seconds":5}
+    result.update(overrides)
+    return result
+
+
 def batch_event(items, *, is_error=False, **overrides):
-    batch = {"format":"recode-edit-batch@v2", "reports_untrusted":True,
+    batch = {"format":"recode-edit-batch@v3", "reports_untrusted":True,
              "helper_applied_to_source":False, "same_starting_snapshot":True,
-             "overlap":{"exact_paths_only":True, "path_count":1, "paths_omitted":0,
-                        "paths":[{"path":"hello.txt", "helpers":["alpha", "beta"]}]},
+             "overlap":overlap_report(),
              "results":[{"id":identifier, "proposal":proposal} for identifier, proposal in items]}
     batch.update(overrides)
     return {"type":"user", "session_id":None, "tool":{"name":"delegate_edits"},
@@ -395,6 +404,7 @@ class ConsoleUnitTests(unittest.TestCase):
         self.assertIn("1. alpha (selected)", output)
         self.assertIn("2. beta", output)
         self.assertIn("hello.txt: alpha, beta", output)
+        self.assertIn("copy contents: different", output)
         self.assertIn("Exact paths touched by multiple helpers: 1", output)
         self.assertIn("other paths may still interact", output)
         self.assertIn("Selected proposal 2: beta", output)
@@ -414,10 +424,11 @@ class ConsoleUnitTests(unittest.TestCase):
             batch_event([("same", editable_proposal()), ("same", editable_proposal())]),
             batch_event(valid, same_starting_snapshot=False),
             batch_event([("alpha", editable_proposal()), ("beta", editable_proposal(authenticated=True))]),
-            batch_event(valid, overlap={"exact_paths_only":True,"path_count":1,"paths_omitted":0,
-                                        "paths":[{"path":"hello.txt","helpers":["alpha","unknown"]}]}),
-            batch_event(valid, overlap={"exact_paths_only":True,"path_count":2,"paths_omitted":0,
-                                        "paths":[{"path":"hello.txt","helpers":["alpha","beta"]}]}),
+            batch_event(valid, overlap=overlap_report(paths=[{"path":"hello.txt","helpers":["alpha","unknown"],
+                                      "content_comparison":"different","unknown_reason":None}])),
+            batch_event(valid, overlap=overlap_report(path_count=2)),
+            batch_event(valid, overlap=overlap_report(paths=[{"path":"hello.txt","helpers":["alpha","beta"],
+                                      "content_comparison":"identical","unknown_reason":"byte_limit"}])),
             batch_event(valid, extra="x" * (256 * 1024)),
         ):
             console.handle_event(proposal_event(editable_proposal()))
@@ -443,18 +454,29 @@ class ConsoleUnitTests(unittest.TestCase):
         console.handle_input("/proposal overlaps")
         self.assertIn("did not report exact-path overlaps; the result is unknown", self.output.getvalue())
 
+    def test_previous_overlap_report_marks_content_comparison_unknown(self):
+        console = Console(CapturingWriter())
+        init(console)
+        older = {"exact_paths_only":True, "path_count":1, "paths_omitted":0,
+                 "paths":[{"path":"hello.txt","helpers":["alpha","beta"]}]}
+        console.handle_event(batch_event([("alpha", editable_proposal()), ("beta", editable_proposal())],
+                                         format="recode-edit-batch@v2", overlap=older))
+        console.handle_input("/proposal overlaps")
+        self.assertIn("copy contents: unknown; not reported by older batch", self.output.getvalue())
+
     def test_overlap_path_direction_controls_are_escaped(self):
         console = Console(CapturingWriter())
         init(console)
         path = "looks-safe\u202etxt.rs"
         event = batch_event([("alpha", editable_proposal()), ("beta", editable_proposal())],
-            overlap={"exact_paths_only":True,"path_count":1,"paths_omitted":0,
-                     "paths":[{"path":path,"helpers":["alpha","beta"]}]})
+            overlap=overlap_report(paths=[{"path":path,"helpers":["alpha","beta"],
+                                           "content_comparison":"unknown","unknown_reason":"byte_limit"}]))
         console.handle_event(event)
         console.handle_input("/proposal overlaps")
         output = self.output.getvalue()
         self.assertNotIn("\u202e", output)
         self.assertIn("looks-safe\\u202etxt.rs", output)
+        self.assertIn("copy contents: unknown; read limit reached", output)
 
     @unittest.skipUnless(os.name == "posix", "the example needs Unix file descriptors")
     def test_selector_failure_happens_before_starting_the_child(self):
@@ -819,7 +841,7 @@ class ConsoleProcessTests(unittest.TestCase):
         self.send(child, "/proposal list\n")
         self.until(lines, "2. beta")
         self.send(child, "/proposal overlaps\n")
-        self.until(lines, "hello.txt: alpha, beta")
+        self.until(lines, "hello.txt: alpha, beta (copy contents: different)")
         self.send(child, "/proposal select 2\n")
         self.until(lines, "+beta")
         self.send(child, "/finish\n")

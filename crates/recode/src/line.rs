@@ -181,6 +181,10 @@ pub(super) fn print_capabilities() -> Result<()> {
         "parallel_automatic_merge": false,
         "parallel_exact_path_overlap": true,
         "parallel_max_overlap_paths": recode_agent::EDIT_BATCH_MAX_OVERLAPS,
+        "parallel_overlap_content_comparison": true,
+        "parallel_overlap_compare_max_bytes": recode_agent::EDIT_BATCH_COMPARE_MAX_BYTES,
+        "parallel_overlap_compare_max_seconds": recode_agent::EDIT_BATCH_COMPARE_MAX_SECONDS,
+        "parallel_overlap_comparison_authenticated": false,
         "copy_is_os_sandbox": false,
         "can_run_shell": false,
         "automatically_applies_changes": false,
@@ -189,7 +193,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         "swarm_roles_supported": false
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v33",
+        "format": "recode-cli-capabilities@v34",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {

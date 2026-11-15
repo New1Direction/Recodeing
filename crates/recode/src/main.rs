@@ -2343,7 +2343,18 @@ fn print_edit_batch(text: &str) {
                                 .join(", ")
                         })
                         .unwrap_or_else(|| "unknown".into());
-                    eprintln!("  {}: {helpers}", terminal_safe(path));
+                    let comparison = match entry
+                        .get("content_comparison")
+                        .and_then(serde_json::Value::as_str)
+                    {
+                        Some("identical") => "identical",
+                        Some("different") => "different",
+                        _ => "unknown",
+                    };
+                    eprintln!(
+                        "  {}: {helpers} (copy contents: {comparison})",
+                        terminal_safe(path)
+                    );
                     shown += 1;
                 }
             }
