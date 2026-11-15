@@ -3,7 +3,8 @@
 //! # Limits
 //! Walks do not follow symlinks, do not read file contents, and are bounded by entries, depth,
 //! output and a deadline checked between entries. A blocked filesystem operation, directory sort
-//! or complex match can exceed the deadline. Path checks can race concurrent filesystem changes.
+//! or complex match can exceed the deadline. Root identity is checked before and after traversal,
+//! but the path-based walk is not atomic and can race concurrent filesystem changes.
 
 use crate::command::ExecutionOptions;
 use ignore::WalkBuilder;
@@ -69,6 +70,14 @@ fn find_inner(
     root: &Path,
     options: &ExecutionOptions,
 ) -> Result<String, String> {
+    let directory = recode_ffi::open_directory(root)
+        .map_err(|_| "cannot open the project directory without following links")?;
+    let root_identity = directory
+        .metadata()
+        .map_err(|_| "cannot inspect the project directory")?;
+    if !root_still_matches(root, &root_identity) {
+        return Err("the project directory changed; file discovery was not run".into());
+    }
     if !path.is_dir() {
         return Err("find_files path must be an existing directory".into());
     }
@@ -144,7 +153,7 @@ fn find_inner(
         if !glob.matches(in_scope).map_err(|error| error.to_string())? {
             continue;
         }
-        let quoted = serde_json::to_string(relative).map_err(|_| "cannot encode a file path")?;
+        let quoted = crate::encode_display_text(relative)?;
         if results.len() == find.limit || result_bytes + quoted.len() + 1 > MAX_OUTPUT_BYTES - 256 {
             stopped = Some("the result or output limit");
             break;
@@ -170,5 +179,45 @@ fn find_inner(
             "[directories deeper than {MAX_DEPTH} levels were not searched; results may be incomplete]"
         ));
     }
+    if !root_still_matches(root, &root_identity) {
+        return Err(
+            "the project directory changed during file discovery; results were omitted".into(),
+        );
+    }
     Ok(results.join("\n"))
+}
+
+#[cfg(unix)]
+fn root_still_matches(root: &Path, opened: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    std::fs::symlink_metadata(root).is_ok_and(|current| {
+        current.is_dir()
+            && current.dev() == opened.dev()
+            && current.ino() == opened.ino()
+            && current.mode() == opened.mode()
+    })
+}
+
+#[cfg(not(unix))]
+fn root_still_matches(root: &Path, _opened: &std::fs::Metadata) -> bool {
+    std::fs::symlink_metadata(root).is_ok_and(|current| current.is_dir())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::root_still_matches;
+
+    #[test]
+    fn root_identity_rejects_a_different_directory_at_the_same_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        let directory = recode_ffi::open_directory(&root).unwrap();
+        let original = directory.metadata().unwrap();
+        assert!(root_still_matches(&root, &original));
+        std::fs::rename(&root, temp.path().join("moved-project")).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        assert!(!root_still_matches(&root, &original));
+    }
 }

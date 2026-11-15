@@ -718,6 +718,33 @@ fn find_files_respects_globs_ignore_rules_limits_and_read_policy() {
 
 #[cfg(unix)]
 #[test]
+fn find_files_refuses_a_project_root_replaced_by_a_symlink() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let outside = temp.path().join("outside");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("OUTSIDE_FIND_SENTINEL.rs"), "").unwrap();
+    let root = root.canonicalize().unwrap();
+    let call = ToolCall {
+        id: "find".into(),
+        name: "find_files".into(),
+        input: json!({"glob":"*.rs"}),
+    };
+    let prepared = recode_tools::prepare(&call, &root).unwrap();
+    std::fs::rename(&root, temp.path().join("moved-project")).unwrap();
+    symlink(&outside, &root).unwrap();
+    let result = prepared.run(&root);
+    assert!(result.is_error, "{}", result.text());
+    assert!(!result.text().contains("OUTSIDE_FIND_SENTINEL"));
+}
+
+#[cfg(unix)]
+#[test]
 fn find_files_does_not_follow_symlinks_and_escapes_control_characters() {
     use recode_core::ToolCall;
     use serde_json::json;
@@ -730,6 +757,7 @@ fn find_files_does_not_follow_symlinks_and_escapes_control_characters() {
     std::fs::create_dir(&outside).unwrap();
     std::fs::write(outside.join("outside.rs"), "").unwrap();
     std::fs::write(root.join("odd\nname.rs"), "").unwrap();
+    std::fs::write(root.join("c1\u{009b}bidi\u{202e}.rs"), "").unwrap();
     symlink(&outside, root.join("link")).unwrap();
     let call = ToolCall {
         id: "find".into(),
@@ -739,6 +767,9 @@ fn find_files_does_not_follow_symlinks_and_escapes_control_characters() {
     let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
     assert!(!result.is_error, "{}", result.text());
     assert!(result.text().contains("odd\\nname.rs"));
+    assert!(result.text().contains("c1\\u009bbidi\\u202e.rs"));
+    assert!(!result.text().contains('\u{009b}'));
+    assert!(!result.text().contains('\u{202e}'));
     assert!(!result.text().contains("outside.rs"));
 }
 

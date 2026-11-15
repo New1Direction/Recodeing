@@ -1110,10 +1110,13 @@ results (maximum 1,000). Globs are matched relative to the selected directory.
 
 **Limits:** This supports globs, not fuzzy queries. Results follow a deterministic path traversal,
 honor project `.gitignore` and `.ignore` files, and skip symlinks and protected paths; global Git
-ignore rules are not loaded. Searches stop at 100,000 entries, 32 levels, a 20-second deadline
+ignore rules are not loaded. Paths are JSON-quoted with control and bidirectional formatting
+characters escaped. Searches stop at 100,000 entries, 32 levels, a 20-second deadline
 checked between entries, or 24 KiB of output, and report incomplete results. Non-UTF-8, very
 long, and credential-like paths are skipped. Directory sorting, a complex match, or a blocked
-filesystem call can exceed the deadline, and path checks can race other processes. Local worker
+filesystem call can exceed the deadline. The root is opened without following its final symlink;
+on Unix its identity is checked before and after the walk, but the walk is path-based and non-atomic; root
+replacement and restoration, intermediate replacements and mount changes can still race. Local worker
 batches can also use `find_files` with the version 2 batch format described below.
 
 ## Read-only delegated investigations
