@@ -534,10 +534,8 @@ fn validate_calls(calls: &[Call]) -> Result<(), WorkerError> {
     if calls.is_empty() || calls.len() > MAX_CALLS {
         return Err(WorkerError::Invalid("a batch needs 1 to 16 calls"));
     }
-    let mut ids = HashSet::new();
     for call in calls {
         if !id_ok(&call.id)
-            || !ids.insert(&call.id)
             || !name_ok(&call.target.name)
             || !call.operation.valid()
             || !(1..=MAX_TIMEOUT_MS).contains(&call.timeout_ms)
@@ -567,6 +565,13 @@ fn validate_calls(calls: &[Call]) -> Result<(), WorkerError> {
     {
         return Err(WorkerError::Invalid(
             "batch is too large or contains credential-like text",
+        ));
+    }
+    // Calls are size-bounded and scanned before any IDs enter a hash set.
+    let mut ids = HashSet::new();
+    if calls.iter().any(|call| !ids.insert(&call.id)) {
+        return Err(WorkerError::Invalid(
+            "a call has invalid fields, limits or a duplicate ID",
         ));
     }
     Ok(())
@@ -1768,6 +1773,26 @@ mod tests {
             .unwrap();
         assert!(valid[0].outcome.is_success());
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn credential_like_duplicate_ids_are_rejected_before_id_indexing() {
+        let info = fake_info("local-a", 'a', 'a', 1);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let dispatcher =
+            Dispatcher::new(vec![Arc::new(fake(info.clone(), calls.clone(), "ok"))], 1).unwrap();
+        let fake_token = format!("ghp_{}", "a".repeat(36));
+        let batch = vec![
+            request(&fake_token, &info, 1000),
+            request(&fake_token, &info, 1000),
+        ];
+        assert!(matches!(
+            dispatcher.dispatch(batch).await,
+            Err(WorkerError::Invalid(
+                "batch is too large or contains credential-like text"
+            ))
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

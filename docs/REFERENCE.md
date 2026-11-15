@@ -1731,8 +1731,9 @@ calls already starting may continue. Results are redacted before they are return
 per call; a raw result above 2 MiB is refused. Snapshot omission counts are included in the report.
 Each dispatcher reserves call IDs for its lifetime, including after cancellation or a
 not-dispatched result. A reused ID rejects its entire batch before any of that batch is dispatched.
-The dispatcher retains at most 4,096 IDs. This memory is not shared or persisted, so it does not
-prevent a new dispatcher or a different ID from repeating a call.
+Before indexing IDs, the dispatcher checks the bounded batch for recognized credential-like text;
+that scan cannot detect every secret. The dispatcher retains at most 4,096 IDs. This memory is not
+shared or persisted, so it does not prevent a new dispatcher or a different ID from repeating a call.
 Worker `read_file` accepts line offsets up to 262,145 and line byte offsets up to 8 MiB, matching
 the smaller snapshots; the ordinary agent's read limits are larger.
 
