@@ -1,0 +1,25 @@
+{
+  "format": "recode-mock@v1",
+  "steps": [
+    {
+      "tool_calls": [
+        {
+          "name": "delegate_edit",
+          "input": { "task": "Propose changing hello.txt from before to after." }
+        }
+      ]
+    },
+    {
+      "tool_calls": [
+        { "name": "read_file", "input": { "path": "hello.txt" } }
+      ]
+    },
+    {
+      "tool_calls": [
+        { "name": "write_file", "input": { "path": "hello.txt", "content": "after\n" } }
+      ]
+    },
+    { "text": "Changed hello.txt in the copy; no tests were run." },
+    { "text": "The helper proposed a change for review. I did not apply it." }
+  ]
+}

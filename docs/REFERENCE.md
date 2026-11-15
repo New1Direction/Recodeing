@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v28` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v29` JSON object describing the built-in
 JSON input and output limits, questions, skills, and read-only delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -219,6 +219,7 @@ The discovery object's fields are:
 | `conversation_handoff`, `history_search`, `history_read` | The scoped handoff and opt-in history tools, their limits and availability. |
 | `manual_compaction` | Paged and full source review, offline draft planning, summary review, apply and model-draft commands, their limits, and whether history is preserved or authenticated. |
 | `fixture_comparison` | The offline two-agent fixture comparison command, its formats and limits, and what it verifies. |
+| `editable_delegation` | The opt-in editable helper, its proposal format and limits, and whether it applies changes. |
 | `mcp` | Offline inventory and inspection, local approval and revocation, their limits, and whether they start servers or integrate tools into the agent. |
 
 A one-shot run can write [`recode-line@v1`](../spec/recode-line-v1.md) JSON lines to stdout,
@@ -411,6 +412,12 @@ When the mock asks its question, type `/answer 1` or `/answer 2`; use `/dismiss`
 For a real Anthropic model, replace `--mock ...` with `--model YOUR_ANTHROPIC_MODEL` and set
 your provider credentials. For OpenAI, use `--provider openai --model YOUR_OPENAI_MODEL` and
 set its credentials. Use `--project PATH` to choose a project.
+
+Add `--delegate-edit --max-requests 5` to allow the agent to request an editable helper. The
+console uses `--gate ask`; review the permission details and use the displayed answer number to
+approve or deny the helper. Its result is an untrusted, bounded diff preview. The helper does not
+apply its edits to the source, though the parent agent can make later changes under its own gate.
+See [Editable helper proposals](#editable-helper-proposals) for the copy and report limits.
 
 | Input | What it does |
 | --- | --- |
@@ -1157,6 +1164,48 @@ fails or is interrupted, the parent turn stops after the other admitted helpers 
 retried and successful reports are not returned to the parent. The error reports each helper's
 completion, failure, or unknown outcome. A request budget can admit some helpers and refuse others;
 calls already made can still incur charges. A helper's own transcript is not saved as a separate take.
+
+### Editable helper proposals
+
+To allow the normal agent to ask one helper for a proposed edit, add `--delegate-edit` and an
+explicit shared model-call limit. The helper works in a filtered temporary copy and returns a
+`recode-edit-proposal@v1` report with changed paths, a bounded diff, tool-error counts and snapshot
+omissions. It does not apply the proposal to the original project. The normal agent still has its
+own tools and can propose or make subsequent changes under the permission mode you selected.
+
+Try the plumbing without an AI account:
+
+```sh
+RECODE_CHECKOUT="$PWD"
+RECODE_EDIT_DEMO="$(mktemp -d)"
+printf 'before\n' > "$RECODE_EDIT_DEMO/hello.txt"
+cd "$RECODE_EDIT_DEMO"
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --delegate-edit --max-requests 5 \
+  --mock "$RECODE_CHECKOUT/examples/mock-delegate-edit.json" -x "Propose a change"
+cat hello.txt
+```
+
+The scripted helper edits its copy; `cat` still prints `before`. Normal terminal output shows up
+to 8 KiB of the diff. With `--stream-json`, the tool result includes the complete bounded proposal
+as JSON text. Both the report and diff are untrusted; compare them with the current project and
+review changes before acting. Use an interactive session with `--gate ask` if you want the gate
+to ask about the helper and later changes. One-shot mode cannot answer gate questions.
+
+**Editable-helper limits:** The helper uses the same model and shared budget as the parent, up
+to eight model requests, and shares the three-attempt per-turn helper limit with read-only helpers.
+It has file tools, no shell or nested helpers, and receives no parent history, selected skills or
+Git diff. No tests run automatically. The temporary copy is not an OS sandbox. It omits ignored,
+protected, credential-like, binary, symlinked and files over 8 MiB; the snapshot is limited to
+10,000 files, 64 MiB total and 30 seconds. A missing file in the copy does not prove it is absent
+from the source, and a write cannot replace a source file omitted from the baseline. The report
+shows at most 64 paths, 32 KiB of diff and 16 KiB of summary; it marks omitted or redacted data.
+Comparison stops without a proposal if more than 200 files changed or if a changed file above
+256 KiB has more than 100,000 lines. File mode changes are not included in the diff.
+The diff is a reading aid, not an authenticated or directly applicable patch, and does not verify
+that the source remained unchanged. Model claims and reported tool errors are not proof of
+correctness. The copy is normally removed after use, but can remain after a crash or failed cleanup.
+The parent turn stops on an unknown helper outcome without retrying. Project data can reach the
+provider and requests can incur charges even if they fail. Redaction does not identify every secret.
 
 ## Local swarm
 

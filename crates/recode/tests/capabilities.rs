@@ -21,7 +21,43 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v28");
+    assert_eq!(report["format"], "recode-cli-capabilities@v29");
+    assert_eq!(report["editable_delegation"]["flag"], "--delegate-edit");
+    assert_eq!(report["editable_delegation"]["tool"], "delegate_edit");
+    assert_eq!(
+        report["editable_delegation"]["format"],
+        "recode-edit-proposal@v1"
+    );
+    assert_eq!(report["editable_delegation"]["max_task_bytes"], 4096);
+    assert_eq!(report["editable_delegation"]["max_diff_bytes"], 32 * 1024);
+    assert_eq!(report["editable_delegation"]["max_changed_paths"], 64);
+    assert_eq!(
+        report["editable_delegation"]["shared_helper_attempts_per_turn"],
+        3
+    );
+    assert_eq!(
+        report["editable_delegation"]["requires_flag"],
+        "--max-requests"
+    );
+    assert_eq!(
+        report["editable_delegation"]["shared_model_and_budget"],
+        true
+    );
+    assert_eq!(report["editable_delegation"]["copy_is_os_sandbox"], false);
+    assert_eq!(report["editable_delegation"]["can_run_shell"], false);
+    assert_eq!(
+        report["editable_delegation"]["automatically_applies_changes"],
+        false
+    );
+    assert_eq!(
+        report["editable_delegation"]["retains_workspace_on_success"],
+        false
+    );
+    assert_eq!(report["editable_delegation"]["source_authenticated"], false);
+    assert_eq!(
+        report["editable_delegation"]["swarm_roles_supported"],
+        false
+    );
     assert_eq!(
         report["fixture_comparison"]["command"],
         "recode evaluate compare"
@@ -126,6 +162,11 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     );
     assert_eq!(report["live_json_input"]["resume_started_cut_turn"], false);
     assert_eq!(report["delegation"]["parallel_batches"], true);
+    assert_eq!(report["delegation"]["scope"], "read_only_helpers");
+    assert_eq!(
+        report["delegation"]["editable_proposals"],
+        "editable_delegation"
+    );
     assert_eq!(
         report["delegation"]["project_access"],
         "filtered_read_only_snapshot"

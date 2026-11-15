@@ -88,6 +88,9 @@ struct Args {
     /// Allow up to three read-only helpers per turn, with an optional parallel batch.
     #[arg(long, requires = "max_requests", conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade"])]
     delegate_readonly: bool,
+    /// Allow a helper to propose edits in a temporary copy; the proposal is not applied.
+    #[arg(long, requires = "max_requests", conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade"])]
+    delegate_edit: bool,
     /// Allow the agent to search saved conversation text in this project.
     #[arg(long, conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
     allow_history_search: bool,
@@ -1222,6 +1225,14 @@ async fn run_cli() -> Result<()> {
             "[read-only helpers enabled; separate local copies share the model request limit]"
         );
     }
+    if args.delegate_edit {
+        agent.enable_edit_delegation(
+            Dirs::from_env().context("editable helpers require configured user directories")?,
+        );
+        eprintln!(
+            "[editable helper enabled; proposes changes in a temporary copy, with no automatic application]"
+        );
+    }
     agent.set_gate_mode(gate_mode)?;
     let booth = match args.booth {
         BoothArg::Off => Booth::Off,
@@ -1866,6 +1877,9 @@ async fn run(
                             );
                         }
                     }
+                    if active_tool.as_deref() == Some("delegate_edit") && !output.is_error {
+                        print_edit_proposal(&output.text());
+                    }
                     if output.data.get("booth").and_then(|value| value.as_str())
                         == Some("unavailable")
                     {
@@ -2199,6 +2213,57 @@ fn print_batch_status(text: &str) {
             terminal_safe(status),
             code
         );
+    }
+}
+
+fn print_edit_proposal(text: &str) {
+    let Ok(proposal) = serde_json::from_str::<serde_json::Value>(text) else {
+        eprintln!("[editable helper proposal could not be displayed]");
+        return;
+    };
+    if proposal.get("format").and_then(serde_json::Value::as_str)
+        != Some(recode_agent::EDIT_PROPOSAL_FORMAT)
+    {
+        eprintln!("[editable helper proposal has an unsupported format]");
+        return;
+    }
+    let count = proposal
+        .get("changed_path_count")
+        .and_then(serde_json::Value::as_u64)
+        .map_or_else(|| "unknown".into(), |value| value.to_string());
+    let errors = proposal
+        .get("tool_errors")
+        .and_then(serde_json::Value::as_u64)
+        .map_or_else(|| "unknown".into(), |value| value.to_string());
+    eprintln!(
+        "[editable helper proposed {count} changed file(s); tool errors: {errors}; source was not changed by the helper]"
+    );
+    if let Some(diff) = proposal.get("diff").and_then(serde_json::Value::as_str) {
+        let safe = terminal_safe(diff);
+        let mut end = safe.len().min(8 * 1024);
+        while !safe.is_char_boundary(end) {
+            end -= 1;
+        }
+        if end > 0 {
+            eprintln!("{}", &safe[..end]);
+        }
+        if end < safe.len()
+            || proposal
+                .get("diff_truncated")
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+        {
+            eprintln!(
+                "[diff preview is incomplete; --stream-json captures bounded tool results when enabled]"
+            );
+        }
+    }
+    if proposal
+        .get("diff_redacted")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+    {
+        eprintln!("[credential-like text was redacted from the diff]");
     }
 }
 

@@ -139,6 +139,15 @@ pub const HISTORY_READ_MAX_STORED_BYTES: u64 = history::MAX_READ_STORED_BYTES;
 /// Maximum UTF-8 bytes returned by a history read.
 pub const HISTORY_READ_MAX_OUTPUT_BYTES: usize = history::MAX_READ_OUTPUT_BYTES;
 
+/// Format of the opt-in editable helper's bounded, untrusted proposal.
+pub const EDIT_PROPOSAL_FORMAT: &str = delegate::EDIT_FORMAT;
+/// Maximum diff bytes returned by the editable helper.
+pub const EDIT_PROPOSAL_MAX_DIFF_BYTES: usize = delegate::MAX_EDIT_DIFF_BYTES;
+/// Maximum changed paths shown by the editable helper.
+pub const EDIT_PROPOSAL_MAX_PATHS: usize = delegate::MAX_EDIT_PATHS;
+/// Maximum task bytes supplied to an editable helper.
+pub const EDIT_PROPOSAL_MAX_TASK_BYTES: usize = delegate::EDIT_TASK_BYTES;
+
 /// Inspect explicitly named project-relative skills without starting an agent or a program.
 /// The ID binds the canonical project path and redacted snapshots, not raw bytes or authenticity.
 pub async fn inspect_skills(root: PathBuf, paths: Vec<PathBuf>) -> Result<Value, AgentError> {
@@ -246,6 +255,7 @@ pub struct Agent {
     budget: Option<Arc<budget::RunBudget>>,
     worker_dirs: Option<Dirs>,
     delegate_dirs: Option<Dirs>,
+    edit_delegate_dirs: Option<Dirs>,
     delegate_calls: AtomicUsize,
     mcp: Option<recode_mcp::Hub>,
     skills: skills::Skills,
@@ -381,6 +391,7 @@ impl Agent {
             budget: None,
             worker_dirs: None,
             delegate_dirs: None,
+            edit_delegate_dirs: None,
             delegate_calls: AtomicUsize::new(0),
             mcp: None,
             skills: skills::Skills::default(),
@@ -396,6 +407,12 @@ impl Agent {
     /// Enable bounded read-only helpers. A shared request budget is required when they run.
     pub fn enable_readonly_delegation(&mut self, dirs: Dirs) {
         self.delegate_dirs = Some(dirs);
+    }
+
+    /// Enable bounded editable helpers that return a diff from a temporary project copy.
+    /// A shared request budget is required. No helper change is applied to the source project.
+    pub fn enable_edit_delegation(&mut self, dirs: Dirs) {
+        self.edit_delegate_dirs = Some(dirs);
     }
 
     /// Select up to eight project-relative SKILL.md files before starting a new conversation.
@@ -909,6 +926,9 @@ impl Agent {
         if self.delegate_dirs.is_some() && matches!(self.profile, AgentProfile::Normal) {
             tools.push(delegate::spec());
             tools.push(delegate::batch_spec());
+        }
+        if self.edit_delegate_dirs.is_some() && matches!(self.profile, AgentProfile::Normal) {
+            tools.push(delegate::edit_spec());
         }
         if matches!(self.profile, AgentProfile::Normal) {
             tools.push(ask_choice::spec());
@@ -1591,6 +1611,11 @@ impl Agent {
         if call.name == "delegate_investigations" {
             return self
                 .call_delegate_batch(call, spec, (can_ask, approvals), ask, cancel)
+                .await;
+        }
+        if call.name == "delegate_edit" {
+            return self
+                .call_delegate_edit(call, spec, (can_ask, approvals), ask, cancel)
                 .await;
         }
         let prepared = match recode_tools::prepare(call, &self.root) {

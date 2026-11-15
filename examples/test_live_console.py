@@ -235,12 +235,34 @@ class ConsoleUnitTests(unittest.TestCase):
             writer.send({"type":"user", "message":{"content":"x" * (256 * 1024)}})
         self.assertEqual(writer.sent, 0)
 
+    def test_edit_proposal_is_displayed_as_untrusted_bounded_content(self):
+        console = Console(CapturingWriter())
+        init(console)
+        proposal = {
+            "format":"recode-edit-proposal@v1", "changed_path_count":1, "tool_errors":0,
+            "diff":"-before\n+after\u001b[31m", "diff_truncated":False, "diff_redacted":False,
+            "helper_applied_to_source":False, "diff_is_applicable_patch":False,
+        }
+        event = {"type":"user", "session_id":None, "tool":{"name":"delegate_edit"},
+                 "message":{"content":[{"type":"tool_result", "is_error":False,
+                                          "content":json.dumps(proposal)}]}}
+        console.handle_event(event)
+        output = self.output.getvalue()
+        self.assertIn("Editable helper proposed 1 file", output)
+        self.assertIn("+after", output)
+        self.assertNotIn("\u001b", output)
+        proposal["helper_applied_to_source"] = True
+        event["message"]["content"][0]["content"] = json.dumps(proposal)
+        with self.assertRaises(ClientError):
+            console.handle_event(event)
+
     @unittest.skipUnless(os.name == "posix", "the example needs Unix file descriptors")
     def test_selector_failure_happens_before_starting_the_child(self):
         import selectors
         selector_name = "PollSelector" if hasattr(selectors, "PollSelector") else "SelectSelector"
         args = SimpleNamespace(recode="recode", provider="anthropic", mock="fake.json",
-                               model=None, project=".", prompt="Start")
+                               model=None, project=".", prompt="Start", delegate_edit=False,
+                               max_requests=None)
         with mock.patch(f"live_console.selectors.{selector_name}", side_effect=OSError("failure")):
             with mock.patch("live_console.subprocess.Popen") as popen:
                 with self.assertRaises(OSError):
@@ -260,7 +282,7 @@ class ConsoleProcessTests(unittest.TestCase):
         self.args = self.root / "args.json"
 
     def start_console(self, *, agent=None, mock=None, bad=False, provider=None, reject_once=False,
-                      extra=False):
+                      extra=False, options=()):
         env = dict(os.environ, HOME=str(self.root), RECODE_HOME=str(self.root / "home"),
                    RECODE_FAKE_TRACE=str(self.trace), RECODE_FAKE_ARGS=str(self.args),
                    RECODE_FAKE_BAD="1" if bad else "0",
@@ -270,6 +292,7 @@ class ConsoleProcessTests(unittest.TestCase):
             "--mock", str(mock or self.root / "mock.json"), "--project", str(self.root), "Initial request"]
         if provider is not None:
             command.extend(["--provider", provider])
+        command.extend(options)
         child = subprocess.Popen(
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, bufsize=1, env=env,
@@ -524,6 +547,40 @@ class ConsoleProcessTests(unittest.TestCase):
         self.send(child, "/answer 2\n")
         self.assertEqual(child.wait(timeout=8), 0, child.stderr.read())
         self.assertFalse((self.root / "not-created.txt").exists())
+
+    def test_real_cli_displays_an_editable_helper_proposal_when_binary_is_available(self):
+        target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+        if not target.is_absolute():
+            target = ROOT / target
+        binary = target / "debug" / "recode"
+        if not binary.is_file():
+            self.skipTest("build the recode binary to test the real CLI")
+        (self.root / "hello.txt").write_text("before\n")
+        child, lines = self.start_console(
+            agent=binary, mock=ROOT / "examples" / "mock-delegate-edit.json",
+            options=("--delegate-edit", "--max-requests", "5"),
+        )
+        self.until(lines, "Use /answer N;")
+        self.send(child, "/answer 1\n")
+        output = self.until(lines, "+after")
+        self.assertIn("Editable helper proposed 1 file", output)
+        self.assertIn("-before", output)
+        self.until(lines, "[Idle;")
+        self.send(child, "/finish\n")
+        self.assertEqual(child.wait(timeout=8), 0, child.stderr.read())
+        self.assertEqual((self.root / "hello.txt").read_text(), "before\n")
+
+    def test_editable_helper_requires_a_request_limit_before_starting_child(self):
+        env = dict(os.environ, HOME=str(self.root), RECODE_HOME=str(self.root / "home"),
+                   RECODE_FAKE_ARGS=str(self.args))
+        result = subprocess.run(
+            [sys.executable, "-B", str(CLIENT), "--recode", str(self.fake), "--mock",
+             str(self.root / "mock.json"), "--delegate-edit", "Start"],
+            input="", text=True, capture_output=True, timeout=8, env=env,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("editable helpers require a positive request limit", result.stderr)
+        self.assertFalse(self.args.exists())
 
 
 if __name__ == "__main__":

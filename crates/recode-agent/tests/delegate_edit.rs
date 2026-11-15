@@ -1,0 +1,445 @@
+use recode_agent::budget::{RunBudget, RunLimits};
+use recode_agent::{Agent, Update};
+use recode_core::config::GateMode;
+use recode_core::paths::Dirs;
+use recode_core::{Answer, Effect};
+use recode_llm::{MockError, MockProvider, MockStep};
+use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+fn setup() -> (tempfile::TempDir, PathBuf, PathBuf, Dirs) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let home = temp.path().join("home");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&home).unwrap();
+    let dirs = Dirs {
+        home: home.clone(),
+        config: root.join("private-config"),
+        data: root.join("private-data"),
+        cache: root.join("private-cache"),
+    };
+    (temp, root, home, dirs)
+}
+
+fn budget(max_requests: u32) -> Arc<RunBudget> {
+    Arc::new(
+        RunBudget::new(RunLimits {
+            max_requests,
+            output_per_request: 1024,
+            max_requested_output: None,
+        })
+        .unwrap(),
+    )
+}
+
+fn proposal(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+#[tokio::test]
+async fn editable_helper_returns_a_diff_without_changing_the_original() {
+    let (_temp, root, home, dirs) = setup();
+    fs::write(root.join("hello.txt"), "before\n").unwrap();
+    fs::create_dir(root.join("private-data")).unwrap();
+    fs::write(
+        root.join("private-data/secret.txt"),
+        "PRIVATE_DELEGATE_TEST\n",
+    )
+    .unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("delegate_edit", json!({"task":"Update hello.txt"})),
+            MockStep::tool("read_file", json!({"path":"hello.txt"})),
+            MockStep::tool(
+                "write_file",
+                json!({"path":"hello.txt","content":"after\n"}),
+            ),
+            MockStep::text("Updated the copy; no tests were run."),
+            MockStep::text("I will review the proposal."),
+        ],
+    ));
+    let shared = budget(8);
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.set_budget(shared.clone());
+    agent.enable_edit_delegation(dirs);
+    let mut outputs = Vec::new();
+    agent
+        .turn("PRIVATE_PARENT_CONTEXT: use the helper", |event| {
+            if let Update::ToolResult(output) = event {
+                outputs.push((output.is_error, output.text(), output.data.clone()));
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(outputs.len(), 1);
+    assert!(!outputs[0].0, "{}", outputs[0].1);
+    let result = proposal(&outputs[0].1);
+    assert_eq!(result["format"], "recode-edit-proposal@v1");
+    assert_eq!(result["helper_applied_to_source"], false);
+    assert_eq!(result["tests_run"], false);
+    assert_eq!(result["authenticated"], false);
+    assert_eq!(result["diff_is_applicable_patch"], false);
+    assert_eq!(result["changed_paths"], json!(["hello.txt"]));
+    assert_eq!(result["changed_path_count"], 1);
+    assert_eq!(result["tool_errors"], 0);
+    assert_eq!(result["write_attempts"], 1);
+    assert!(result["diff"].as_str().unwrap().contains("-before"));
+    assert!(result["diff"].as_str().unwrap().contains("+after"));
+    assert_eq!(
+        fs::read_to_string(root.join("hello.txt")).unwrap(),
+        "before\n"
+    );
+    assert!(result["snapshot"]["omitted_by_policy"].as_u64().unwrap() >= 1);
+    assert_eq!(shared.usage().unwrap().admitted_requests, 5);
+    let requests = provider.requests();
+    assert!(
+        requests[0]
+            .tools
+            .iter()
+            .any(|t| t.name == "delegate_edit" && t.effect == Effect::NonIdempotentEffect)
+    );
+    assert!(
+        !requests[0]
+            .tools
+            .iter()
+            .any(|t| t.name == "delegate_investigation")
+    );
+    assert!(requests[1].tools.iter().any(|t| t.name == "write_file"));
+    assert!(!requests[1].tools.iter().any(|t| matches!(
+        t.name.as_str(),
+        "execute_command" | "delegate_edit" | "ask_choice"
+    )));
+    assert!(
+        !serde_json::to_string(&requests[1])
+            .unwrap()
+            .contains("PRIVATE_PARENT_CONTEXT")
+    );
+    assert!(
+        !serde_json::to_string(&requests)
+            .unwrap()
+            .contains("PRIVATE_DELEGATE_TEST")
+    );
+    let root_part = requests[1]
+        .system
+        .iter()
+        .find_map(|p| p.text.strip_prefix("Project root: "))
+        .unwrap();
+    assert!(
+        !Path::new(root_part).exists(),
+        "temporary editable copy was not removed"
+    );
+    assert!(
+        serde_json::to_string(&requests[4])
+            .unwrap()
+            .contains("-before")
+    );
+}
+
+#[tokio::test]
+async fn editable_helper_cannot_replace_an_omitted_source_file() {
+    let (_temp, root, home, dirs) = setup();
+    let secret = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456789");
+    fs::write(root.join("notes.txt"), &secret).unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("delegate_edit", json!({"task":"Update notes.txt"})),
+            MockStep::tool(
+                "write_file",
+                json!({"path":"notes.txt","content":"replacement"}),
+            ),
+            MockStep::text("Write was refused."),
+            MockStep::text("Done."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.set_budget(budget(8));
+    agent.enable_edit_delegation(dirs);
+    let mut outputs = Vec::new();
+    agent
+        .turn("Propose", |event| {
+            if let Update::ToolResult(output) = event {
+                outputs.push(proposal(&output.text()));
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(outputs[0]["tool_errors"], 1);
+    assert_eq!(outputs[0]["write_attempts"], 1);
+    assert_eq!(outputs[0]["changed_path_count"], 0);
+    assert_eq!(fs::read_to_string(root.join("notes.txt")).unwrap(), secret);
+    assert!(
+        !serde_json::to_string(&provider.requests())
+            .unwrap()
+            .contains(&secret)
+    );
+}
+
+#[tokio::test]
+async fn editable_helper_cannot_escape_the_copy_or_run_commands() {
+    let (_temp, root, home, dirs) = setup();
+    let source = root.join("original.txt");
+    let marker = root.join("command-ran.txt");
+    fs::write(&source, "PRIVATE_ORIGINAL_CONTENT\n").unwrap();
+    let attempted_escape = MockStep::tool("write_file", json!({"path":source,"content":"changed"}))
+        .tool_call("read_file", json!({"path":source}))
+        .tool_call(
+            "execute_command",
+            json!({"command":format!("touch {}", marker.display())}),
+        )
+        .tool_call("delegate_edit", json!({"task":"Nested helper"}));
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("delegate_edit", json!({"task":"Propose a change"})),
+            attempted_escape,
+            MockStep::text("The attempted calls were refused."),
+            MockStep::text("Done."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.set_budget(budget(8));
+    agent.enable_edit_delegation(dirs);
+    let mut outputs = Vec::new();
+    agent
+        .turn("Propose", |event| {
+            if let Update::ToolResult(output) = event {
+                outputs.push(proposal(&output.text()));
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(outputs[0]["tool_errors"], 4);
+    assert_eq!(outputs[0]["write_attempts"], 1);
+    assert_eq!(outputs[0]["changed_path_count"], 0);
+    assert_eq!(
+        fs::read_to_string(&source).unwrap(),
+        "PRIVATE_ORIGINAL_CONTENT\n"
+    );
+    assert!(!marker.exists());
+    assert!(
+        !serde_json::to_string(&provider.requests())
+            .unwrap()
+            .contains("PRIVATE_ORIGINAL_CONTENT")
+    );
+}
+
+#[tokio::test]
+async fn editable_helper_redacts_a_secret_assembled_inside_the_copy() {
+    let (_temp, root, home, dirs) = setup();
+    let secret = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456789");
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("delegate_edit", json!({"task":"Update sample.txt"})),
+            MockStep::tool(
+                "write_file",
+                json!({"path":"sample.txt","content":"sk-abc"}),
+            ),
+            MockStep::tool(
+                "edit_file",
+                json!({"path":"sample.txt","old_text":"abc","new_text":"abcdefghijklmnopqrstuvwxyz0123456789"}),
+            ),
+            MockStep::text("Updated the copy."),
+            MockStep::text("I will review the proposal."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.set_budget(budget(8));
+    agent.enable_edit_delegation(dirs);
+    let mut outputs = Vec::new();
+    agent
+        .turn("Propose", |event| {
+            if let Update::ToolResult(output) = event {
+                outputs.push(proposal(&output.text()));
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(outputs[0]["changed_path_count"], 1);
+    assert_eq!(outputs[0]["diff_redacted"], true);
+    assert!(!outputs[0].to_string().contains(&secret));
+    assert!(
+        !serde_json::to_string(&provider.requests())
+            .unwrap()
+            .contains(&secret)
+    );
+    assert!(!root.join("sample.txt").exists());
+}
+
+#[tokio::test]
+async fn editable_helper_is_opt_in_and_requires_a_shared_budget() {
+    let (_temp, root, home, dirs) = setup();
+    for enabled in [false, true] {
+        let provider = Arc::new(MockProvider::with_steps(
+            "mock",
+            vec![
+                MockStep::tool("delegate_edit", json!({"task":"Make a proposal"})),
+                MockStep::text("Done."),
+            ],
+        ));
+        let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+        if enabled {
+            agent.enable_edit_delegation(dirs.clone());
+        }
+        let mut errors = Vec::new();
+        agent
+            .turn("Propose", |event| {
+                if let Update::ToolResult(output) = event {
+                    errors.push((output.is_error, output.text()));
+                }
+            })
+            .await
+            .unwrap();
+        assert_eq!(provider.request_count(), 2);
+        assert!(errors[0].0);
+        if enabled {
+            assert!(
+                errors[0]
+                    .1
+                    .contains("requires a shared model request limit")
+            );
+        }
+        assert_eq!(
+            provider.requests()[0]
+                .tools
+                .iter()
+                .any(|t| t.name == "delegate_edit"),
+            enabled
+        );
+    }
+}
+
+#[tokio::test]
+async fn denying_the_delegation_prevents_the_helper_from_running() {
+    let (_temp, root, home, dirs) = setup();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("delegate_edit", json!({"task":"Propose a change"})),
+            MockStep::text("Done."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.set_budget(budget(6));
+    agent.enable_edit_delegation(dirs);
+    agent.set_gate_mode(GateMode::Ask).unwrap();
+    let mut questions = 0;
+    agent
+        .turn_asking(
+            "Propose",
+            |_| {},
+            true,
+            |_| {
+                questions += 1;
+                Answer::Chose { value: "no".into() }
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(questions, 1);
+    assert_eq!(provider.request_count(), 2);
+}
+
+#[tokio::test]
+async fn editable_and_readonly_helpers_share_one_attempt_limit() {
+    let (_temp, root, home, dirs) = setup();
+    let first = MockStep::tool(
+        "delegate_investigation",
+        json!({"kind":"code","task":"Inspect"}),
+    )
+    .tool_call("delegate_edit", json!({"task":"Propose one"}))
+    .tool_call("delegate_edit", json!({"task":"Propose two"}))
+    .tool_call("delegate_edit", json!({"task":"Propose three"}));
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            first,
+            MockStep::text("Investigation."),
+            MockStep::text("Proposal one."),
+            MockStep::text("Proposal two."),
+            MockStep::text("Done."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.set_budget(budget(8));
+    agent.enable_readonly_delegation(dirs.clone());
+    agent.enable_edit_delegation(dirs);
+    let mut outputs = Vec::new();
+    agent
+        .turn("Investigate", |event| {
+            if let Update::ToolResult(output) = event {
+                outputs.push((output.is_error, output.text()));
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(outputs.len(), 4);
+    assert!(outputs[..3].iter().all(|row| !row.0));
+    assert!(outputs[3].0 && outputs[3].1.contains("per-turn helper limit"));
+    assert_eq!(provider.request_count(), 5);
+}
+
+#[tokio::test]
+async fn unknown_helper_outcome_stops_the_parent_without_retrying() {
+    let (_temp, root, home, dirs) = setup();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("delegate_edit", json!({"task":"Propose a change"})),
+            MockStep::fail(MockError::code("outcome_unknown")),
+            MockStep::text("Must not run."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.set_budget(budget(6));
+    agent.enable_edit_delegation(dirs);
+    let result = agent.turn("Propose", |_| {}).await;
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("no work was retried")
+    );
+    assert_eq!(provider.request_count(), 2);
+}
+
+#[tokio::test]
+async fn large_diff_is_bounded_and_does_not_invent_an_omitted_size() {
+    let (_temp, root, home, dirs) = setup();
+    fs::write(root.join("hello.txt"), "before\n").unwrap();
+    let content = "new line with enough content\n".repeat(6000);
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("delegate_edit", json!({"task":"Propose a large change"})),
+            MockStep::tool("write_file", json!({"path":"hello.txt","content":content})),
+            MockStep::text("Changed the copy."),
+            MockStep::text("Done."),
+        ],
+    ));
+    let mut agent = Agent::new(provider, "mock", &root, &home).unwrap();
+    agent.set_budget(budget(6));
+    agent.enable_edit_delegation(dirs);
+    let mut outputs = Vec::new();
+    agent
+        .turn("Propose", |event| {
+            if let Update::ToolResult(output) = event {
+                outputs.push(proposal(&output.text()));
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(outputs[0]["changed_path_count"], 1);
+    assert_eq!(outputs[0]["diff_truncated"], true);
+    assert!(outputs[0]["diff_omitted_bytes"].is_null());
+    assert!(outputs[0]["diff"].as_str().unwrap().len() <= 32 * 1024);
+    assert_eq!(
+        fs::read_to_string(root.join("hello.txt")).unwrap(),
+        "before\n"
+    );
+}

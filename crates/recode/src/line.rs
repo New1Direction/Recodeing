@@ -159,7 +159,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         .context("invalid compaction capability object")?
         .insert("paged_draft".into(), paged_draft);
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v28",
+        "format": "recode-cli-capabilities@v29",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -218,6 +218,8 @@ pub(super) fn print_capabilities() -> Result<()> {
         },
         "delegation": {
             "flag": "--delegate-readonly",
+            "scope": "read_only_helpers",
+            "editable_proposals": "editable_delegation",
             "project_access": "filtered_read_only_snapshot",
             "same_machine": true,
             "os_sandbox": false,
@@ -332,6 +334,23 @@ pub(super) fn print_capabilities() -> Result<()> {
             "regrades_completed_fixtures": true,
             "authenticates_run_conditions": false,
             "unix_only": true
+        },
+        "editable_delegation": {
+            "flag": "--delegate-edit",
+            "tool": "delegate_edit",
+            "format": recode_agent::EDIT_PROPOSAL_FORMAT,
+            "max_task_bytes": recode_agent::EDIT_PROPOSAL_MAX_TASK_BYTES,
+            "max_diff_bytes": recode_agent::EDIT_PROPOSAL_MAX_DIFF_BYTES,
+            "max_changed_paths": recode_agent::EDIT_PROPOSAL_MAX_PATHS,
+            "shared_helper_attempts_per_turn": 3,
+            "requires_flag": "--max-requests",
+            "shared_model_and_budget": true,
+            "copy_is_os_sandbox": false,
+            "can_run_shell": false,
+            "automatically_applies_changes": false,
+            "retains_workspace_on_success": false,
+            "source_authenticated": false,
+            "swarm_roles_supported": false
         },
         "mcp": mcp
     });

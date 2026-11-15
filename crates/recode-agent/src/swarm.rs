@@ -402,6 +402,42 @@ pub(crate) fn readonly_copy(
     Ok((snapshot.base, snapshot.stats))
 }
 
+/// A temporary editable helper copy, with its source and frozen baseline kept for scope checks.
+pub(crate) struct EditableCopy(snapshot::Snapshot);
+
+impl EditableCopy {
+    pub(crate) fn work(&self) -> &std::path::Path {
+        &self.0.work
+    }
+
+    pub(crate) fn source(&self) -> &std::path::Path {
+        &self.0.project
+    }
+
+    pub(crate) fn baseline(&self) -> &std::path::Path {
+        &self.0.base
+    }
+
+    pub(crate) fn stats(&self) -> &SnapshotStats {
+        &self.0.stats
+    }
+
+    pub(crate) fn changes(&self) -> Result<(Vec<String>, String, bool), String> {
+        let changes = snapshot::changes(&self.0)?;
+        Ok((changes.paths, changes.diff, changes.truncated))
+    }
+}
+
+/// Create a bounded filtered base and work copy for an opt-in editable helper.
+pub(crate) fn editable_copy(
+    project: &std::path::Path,
+    home: &std::path::Path,
+    parent: &std::path::Path,
+    dirs: &Dirs,
+) -> Result<EditableCopy, String> {
+    snapshot::create(project, home, parent, Some(dirs)).map(EditableCopy)
+}
+
 fn merge_worker_statuses(previous: &RoleReport, current: &mut RoleReport) {
     current.tool_errors = current.tool_errors.saturating_add(previous.tool_errors);
     let mut combined = Vec::new();

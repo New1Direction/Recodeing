@@ -26,6 +26,7 @@ from live_session import (
 
 MAX_COMMAND_BYTES = 16 * 1024
 READ_BYTES = 8192
+MAX_PROPOSAL_PREVIEW_BYTES = 8 * 1024
 
 
 def safe_text(text, limit=MAX_COMMAND_BYTES):
@@ -72,6 +73,49 @@ def question_details(question):
     if kind == "permission" and (options != ["Allow once", "Deny"] or allow_other):
         raise ClientError("The session returned an unsupported permission request.")
     return kind, title, detail, options, allow_other
+
+
+def show_edit_proposal(event):
+    message = event.get("message")
+    blocks = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(blocks, list) or len(blocks) != 1 or not isinstance(blocks[0], dict):
+        raise ClientError("The session returned an invalid editable helper result.")
+    block = blocks[0]
+    if block.get("type") != "tool_result" or not isinstance(block.get("is_error"), bool):
+        raise ClientError("The session returned an invalid editable helper result.")
+    if block["is_error"]:
+        print("[Editable helper failed; no proposal was returned.]", flush=True)
+        return
+    content = block.get("content")
+    if not isinstance(content, str):
+        raise ClientError("The session returned an invalid editable helper result.")
+    try:
+        proposal = json.loads(content, object_pairs_hook=unique_object, parse_constant=invalid_number)
+    except (ValueError, RecursionError, InvalidStream) as exc:
+        raise ClientError("The editable helper result is invalid JSON.") from exc
+    if not isinstance(proposal, dict) or proposal.get("format") != "recode-edit-proposal@v1":
+        raise ClientError("The editable helper result has an unsupported format.")
+    count = proposal.get("changed_path_count")
+    errors = proposal.get("tool_errors")
+    diff = proposal.get("diff")
+    if (
+        isinstance(count, bool) or not isinstance(count, int) or count < 0
+        or isinstance(errors, bool) or not isinstance(errors, int) or errors < 0
+        or not isinstance(diff, str)
+        or not isinstance(proposal.get("diff_truncated"), bool)
+        or not isinstance(proposal.get("diff_redacted"), bool)
+        or proposal.get("helper_applied_to_source") is not False
+        or proposal.get("diff_is_applicable_patch") is not False
+    ):
+        raise ClientError("The editable helper result is incomplete.")
+    print(f"[Editable helper proposed {count} file(s); tool errors: {errors}. Source was not changed by the helper.]", flush=True)
+    safe = safe_display(diff).encode("utf-8")
+    if safe:
+        print(safe[:MAX_PROPOSAL_PREVIEW_BYTES].decode("utf-8", "ignore"), flush=True)
+    if len(safe) > MAX_PROPOSAL_PREVIEW_BYTES or proposal["diff_truncated"]:
+        print("[Diff preview is incomplete; JSON output can capture bounded tool results when enabled.]", flush=True)
+    if proposal["diff_redacted"]:
+        print("[Credential-like text was redacted from the diff.]", flush=True)
 
 
 def show_help():
@@ -269,7 +313,9 @@ class Console:
             sys.stdout.flush()
         elif kind == "user" and isinstance(event.get("tool"), dict):
             tool = event["tool"]
-            if isinstance(tool.get("name"), str):
+            if tool.get("name") == "delegate_edit":
+                show_edit_proposal(event)
+            elif isinstance(tool.get("name"), str):
                 print(f"[Tool finished: {safe_display(tool['name'])}]", flush=True)
         elif kind == "result":
             requests = event.get("num_turns")
@@ -316,6 +362,10 @@ def run_console(args):
         command += ["--mock", str(Path(args.mock).expanduser().resolve())]
     else:
         command += ["--model", args.model]
+    if args.delegate_edit:
+        command.append("--delegate-edit")
+    if args.max_requests is not None:
+        command += ["--max-requests", str(args.max_requests)]
     selector_type = getattr(selectors, "PollSelector", selectors.SelectSelector)
     selector = selector_type()
     try:
@@ -418,6 +468,8 @@ def main():
         "--provider", choices=("anthropic", "openai"), default="anthropic",
         help="Provider for a real model",
     )
+    parser.add_argument("--delegate-edit", action="store_true", help="Allow editable-copy proposals")
+    parser.add_argument("--max-requests", type=int, help="Maximum model requests for this session")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--model", help="Configured model ID for the selected provider")
     source.add_argument("--mock", help="Path to an offline recode-mock@v1 script")
@@ -426,8 +478,10 @@ def main():
         not safe_text(args.prompt)
         or (args.mock is not None and not args.mock)
         or (args.model is not None and not args.model)
+        or (args.delegate_edit and args.max_requests is None)
+        or (args.max_requests is not None and not 1 <= args.max_requests <= 2**32 - 1)
     ):
-        parser.error("the prompt and selected model or mock path must be valid and nonempty")
+        parser.error("use a valid prompt and model or mock; editable helpers require a positive request limit")
     try:
         run_console(args)
         return 0

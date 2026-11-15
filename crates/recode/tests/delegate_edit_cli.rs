@@ -1,0 +1,102 @@
+use serde_json::Value;
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn run(home: &Path, project: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_recode"))
+        .current_dir(project)
+        .env_clear()
+        .env("HOME", home)
+        .env("RECODE_HOME", home.join("recode-home"))
+        .env("PATH", "/usr/bin:/bin")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn editable_helper_demo_requires_a_budget_and_preserves_the_source() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("hello.txt"), "before\n").unwrap();
+    let no_limit = run(temp.path(), &project, &["--delegate-edit"]);
+    assert!(!no_limit.status.success());
+    assert!(no_limit.stdout.is_empty());
+    let script =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mock-delegate-edit.json");
+    let args = [
+        "--no-save",
+        "--delegate-edit",
+        "--max-requests",
+        "5",
+        "--mock",
+        script.to_str().unwrap(),
+        "-x",
+        "Propose a change",
+    ];
+    let output = run(temp.path(), &project, &args);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("editable helper enabled"));
+    assert!(stderr.contains("editable helper proposed 1 changed file"));
+    assert!(stderr.contains("-before"));
+    assert!(stderr.contains("+after"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("did not apply"));
+    assert_eq!(
+        fs::read_to_string(project.join("hello.txt")).unwrap(),
+        "before\n"
+    );
+    assert!(!temp.path().join("recode-home/data/recode.db").exists());
+}
+
+#[test]
+fn editable_helper_proposal_is_available_as_a_structured_tool_result() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("hello.txt"), "before\n").unwrap();
+    let script =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mock-delegate-edit.json");
+    let args = [
+        "--no-save",
+        "--stream-json",
+        "--delegate-edit",
+        "--max-requests",
+        "5",
+        "--mock",
+        script.to_str().unwrap(),
+        "-x",
+        "Propose a change",
+    ];
+    let output = run(temp.path(), &project, &args);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let lines: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let result = lines
+        .iter()
+        .find(|line| line["type"] == "user" && line["tool"]["name"] == "delegate_edit")
+        .unwrap();
+    let proposal: Value =
+        serde_json::from_str(result["message"]["content"][0]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(proposal["format"], "recode-edit-proposal@v1");
+    assert_eq!(proposal["changed_paths"], serde_json::json!(["hello.txt"]));
+    assert_eq!(proposal["helper_applied_to_source"], false);
+    assert!(proposal["diff"].as_str().unwrap().contains("+after"));
+    assert_eq!(
+        fs::read_to_string(project.join("hello.txt")).unwrap(),
+        "before\n"
+    );
+}
