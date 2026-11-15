@@ -906,7 +906,7 @@ fn unsupported_live_messages_are_reported_without_echoing_them() {
     first(&receiver);
     send(
         &mut child,
-        "{\"type\":\"user\",\"delivery\":\"punch_in\",\"message\":{\"content\":\"PRIVATE_FIXTURE\"}}\n{\"type\":\"PRIVATE_FIXTURE\"}\n{\"type\":\"cut\",\"type\":\"user\",\"message\":{\"content\":\"ignored\"}}\n",
+        "{\"type\":\"PRIVATE_FIXTURE\"}\n{\"type\":\"cut\",\"type\":\"user\",\"message\":{\"content\":\"ignored\"}}\n",
     );
     let mut values = until(&mut child, &receiver, "idle");
     send(&mut child, "{\"type\":\"shutdown\"}\n");
@@ -918,13 +918,257 @@ fn unsupported_live_messages_are_reported_without_echoing_them() {
         .filter(|value| value["subtype"] == "input_error")
         .map(|value| value["error_code"].as_str().unwrap())
         .collect();
-    assert_eq!(codes, ["bad_field", "unknown_type", "bad_json"]);
+    assert_eq!(codes, ["unknown_type", "bad_json"]);
     assert_eq!(values.last().unwrap()["num_turns"], 1);
     assert!(
         !serde_json::to_string(&values)
             .unwrap()
             .contains("PRIVATE_FIXTURE")
     );
+}
+
+#[test]
+fn live_steering_waits_for_tool_results_and_precedes_queued_turns() {
+    use recode_store::Store;
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("a.txt"), "a").unwrap();
+    fs::write(temp.path().join("b.txt"), "b").unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1","steps":[
+            {"delay_ms":800,"tool_calls":[
+                {"name":"read_file","input":{"path":"a.txt"}},
+                {"name":"read_file","input":{"path":"b.txt"}}
+            ]},
+            {"text":"Steered reply."}, {"text":"Queued reply."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) = start_mode(temp.path(), &script, true);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Start\"}}\n",
+    );
+    let init = first(&receiver);
+    let id = init["session_id"].as_str().unwrap().to_owned();
+    wait_for_user(&receiver);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Later\"}}\n{\"type\":\"user\",\"delivery\":\"punch_in\",\"message\":{\"content\":\"Change direction\"}}\n",
+    );
+    let mut events = until_pending(&mut child, &receiver, 2);
+    events.extend(until(&mut child, &receiver, "idle"));
+    send(&mut child, "{\"type\":\"shutdown\"}\n");
+    let (status, rest) = finish(child, receiver, reader);
+    events.extend(rest);
+    assert!(status.success());
+    let steer = events
+        .iter()
+        .position(|v| {
+            v["type"] == "user"
+                && v["delivery"] == "punch_in"
+                && v["message"]["content"][0]["text"] == "Change direction"
+        })
+        .unwrap();
+    let results: Vec<_> = events
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| v["type"] == "user" && v["message"]["content"][0]["type"] == "tool_result")
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(results.len(), 2);
+    assert!(results.iter().all(|i| *i < steer));
+    let later = events
+        .iter()
+        .position(|v| v["type"] == "user" && v["message"]["content"][0]["text"] == "Later")
+        .unwrap();
+    assert!(steer < later);
+    assert_eq!(events.last().unwrap()["num_turns"], 3);
+    let store = Store::open(temp.path().join("recode-home/data/recode.db")).unwrap();
+    let take = store.resolve_take(&id).unwrap();
+    assert_eq!(store.runs(&take.id).unwrap().len(), 2);
+    let messages = store.messages(&take.id).unwrap();
+    let steered = messages
+        .iter()
+        .position(|m| m.message.meta.kind == recode_core::MessageKind::PunchIn)
+        .unwrap();
+    assert_eq!(messages[steered].message.text(), "Change direction");
+    assert_eq!(
+        messages[steered - 1].message.meta.kind,
+        recode_core::MessageKind::ToolResults
+    );
+    assert_eq!(messages[steered - 1].message.blocks.len(), 2);
+}
+
+#[test]
+fn live_steering_after_a_final_reply_stays_in_the_same_turn() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1","steps":[
+            {"text":"First reply.","delay_ms":800}, {"text":"Revised reply."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Start\"}}\n",
+    );
+    first(&receiver);
+    wait_for_user(&receiver);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"steer\":true,\"message\":{\"content\":\"Revise\"}}\n",
+    );
+    let mut events = until_pending(&mut child, &receiver, 1);
+    events.extend(until(&mut child, &receiver, "idle"));
+    send(&mut child, "{\"type\":\"shutdown\"}\n");
+    let (status, rest) = finish(child, receiver, reader);
+    events.extend(rest);
+    assert!(status.success());
+    let texts: Vec<_> = events
+        .iter()
+        .filter_map(|v| match v["type"].as_str() {
+            Some("user" | "assistant") => v["message"]["content"][0]["text"].as_str(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, ["First reply.", "Revise", "Revised reply."]);
+    assert_eq!(events.last().unwrap()["num_turns"], 2);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event["subtype"] == "turn_finished")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn live_unsend_can_remove_queued_steering() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1","steps":[
+            {"text":"Finished.","delay_ms":800}, {"text":"Must not run."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Start\"}}\n",
+    );
+    first(&receiver);
+    wait_for_user(&receiver);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"delivery\":\"punch_in\",\"message\":{\"content\":\"Unsent steering\"}}\n",
+    );
+    let mut events = until_pending(&mut child, &receiver, 1);
+    send(&mut child, "{\"type\":\"unsend\",\"index\":0}\n");
+    events.extend(until_pending(&mut child, &receiver, 0));
+    events.extend(until(&mut child, &receiver, "idle"));
+    send(&mut child, "{\"type\":\"shutdown\"}\n");
+    let (status, rest) = finish(child, receiver, reader);
+    events.extend(rest);
+    assert!(status.success());
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains("Unsent steering")
+    );
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains("Must not run.")
+    );
+    assert_eq!(events.last().unwrap()["num_turns"], 1);
+}
+
+#[test]
+fn cut_discards_queued_steering_without_delivering_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1","steps":[
+            {"text":"Too late.","delay_ms":10000}, {"text":"Must not run."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Start\"}}\n",
+    );
+    first(&receiver);
+    wait_for_user(&receiver);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"delivery\":\"punch_in\",\"message\":{\"content\":\"Must remain pending\"}}\n",
+    );
+    let mut events = until_pending(&mut child, &receiver, 1);
+    send(&mut child, "{\"type\":\"cut\"}\n");
+    let (status, rest) = finish(child, receiver, reader);
+    events.extend(rest);
+    assert!(!status.success());
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains("Must remain pending")
+    );
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains("Must not run.")
+    );
+    assert_eq!(events.last().unwrap()["subtype"], "error_cancelled");
+}
+
+#[test]
+fn input_eof_preserves_queued_steering_for_the_active_turn() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1","steps":[
+            {"text":"First.","delay_ms":800}, {"text":"Revised."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Start\"}}\n",
+    );
+    first(&receiver);
+    wait_for_user(&receiver);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"delivery\":\"punch_in\",\"message\":{\"content\":\"Revise\"}}\n",
+    );
+    let mut events = until_pending(&mut child, &receiver, 1);
+    drop(child.stdin.take());
+    let (status, rest) = finish(child, receiver, reader);
+    events.extend(rest);
+    assert!(status.success());
+    assert!(
+        events
+            .iter()
+            .any(|v| v["delivery"] == "punch_in" && v["message"]["content"][0]["text"] == "Revise")
+    );
+    assert_eq!(events.last().unwrap()["result"], "Revised.");
+    assert_eq!(events.last().unwrap()["num_turns"], 2);
 }
 
 #[test]

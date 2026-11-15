@@ -57,6 +57,9 @@ async fn stateless_function_round_trip_preserves_reasoning_and_results() {
             "file contents",
             false,
         )]));
+    request
+        .messages
+        .push(Message::user("also check y").with_kind(recode_core::MessageKind::PunchIn));
     let final_reply = drain(
         provider
             .stream(request, CancellationToken::new())
@@ -82,6 +85,8 @@ async fn stateless_function_round_trip_preserves_reasoning_and_results() {
     assert_eq!(follow_up["input"][2]["call_id"], "call_1");
     assert_eq!(follow_up["input"][3]["type"], "function_call_output");
     assert_eq!(follow_up["input"][3]["output"], "file contents");
+    assert_eq!(follow_up["input"][4]["role"], "user");
+    assert_eq!(follow_up["input"][4]["content"], "also check y");
 }
 
 #[tokio::test]

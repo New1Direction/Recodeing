@@ -1481,6 +1481,25 @@ mod tests {
     }
 
     #[test]
+    fn steering_after_tool_results_is_sent_after_the_results() {
+        let mut request = request("claude-opus-5-5");
+        request.messages = vec![
+            Message::user("start"),
+            Message::assistant(vec![Block::ToolCall {
+                id: "toolu_1".into(),
+                name: "read_file".into(),
+                input: json!({"path":"a"}),
+            }]),
+            Message::tool_results(vec![Block::tool_result_text("toolu_1", "contents", false)]),
+            Message::user("also check b").with_kind(recode_core::MessageKind::PunchIn),
+        ];
+        let value = body(&request);
+        let content = value["messages"][2]["content"].as_array().unwrap();
+        assert_eq!(content[0]["type"], "tool_result");
+        assert_eq!(content[1], json!({"type":"text","text":"also check b"}));
+    }
+
+    #[test]
     fn system_messages_follow_the_user_content_of_their_stretch() {
         let mut request = request("claude-opus-5-5");
         request.messages = vec![

@@ -159,7 +159,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         .context("invalid compaction capability object")?
         .insert("paged_draft".into(), paged_draft);
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v26",
+        "format": "recode-cli-capabilities@v27",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -199,7 +199,11 @@ pub(super) fn print_capabilities() -> Result<()> {
             "additional_prompts": true,
             "unsend": true,
             "shutdown_when_idle": true,
-            "punch_in_while_running": false,
+            "punch_in_while_running": true,
+            "punch_in_after_tool_results": true,
+            "punch_in_cancels_running_tools": false,
+            "punch_in_max_messages_per_boundary": recode_agent::MAX_STEERING_MESSAGES,
+            "punch_in_max_bytes_per_boundary": recode_agent::MAX_STEERING_BYTES,
             "bounce": false,
             "answer": true,
             "answer_choices_only": false,
@@ -679,9 +683,7 @@ fn handle_live(
                     });
                     return true;
                 };
-                let problem = if running && delivery != Delivery::LineUp {
-                    Some("punch_in is not supported during a turn")
-                } else if pending.len() >= MAX_INPUT_PROMPTS {
+                let problem = if pending.len() >= MAX_INPUT_PROMPTS {
                     Some("live queue is full")
                 } else {
                     None
@@ -883,7 +885,7 @@ pub(super) async fn run(
         emitter.send(lines);
     }
     let live_mode = live_input.is_some();
-    let mut pending: VecDeque<_> = prompts.iter().cloned().collect();
+    let pending: RefCell<VecDeque<_>> = RefCell::new(prompts.iter().cloned().collect());
     let (choice_sender, mut choice_receiver) = mpsc::channel::<ChoiceRequest>(1);
     let (approval_sender, mut approval_receiver) = mpsc::channel::<ApprovalRequest>(1);
     let mut pending_question = None;
@@ -895,7 +897,8 @@ pub(super) async fn run(
         if cancel.is_cancelled() {
             break;
         }
-        let Some((prompt, delivery)) = pending.pop_front() else {
+        let next = pending.borrow_mut().pop_front();
+        let Some((prompt, delivery)) = next else {
             if let Some(input) = &mut live_input {
                 if !idle_announced {
                     emitter.borrow_mut().event(AgentEvent::Idle);
@@ -903,7 +906,7 @@ pub(super) async fn run(
                 }
                 tokio::select! {
                     event = input.next() => {
-                        if !handle_live(event, &mut emitter.borrow_mut(), &cancel, &mut pending, &mut pending_question, false) {
+                        if !handle_live(event, &mut emitter.borrow_mut(), &cancel, &mut pending.borrow_mut(), &mut pending_question, false) {
                             live_input = None;
                         }
                     }
@@ -916,128 +919,148 @@ pub(super) async fn run(
         idle_announced = false;
         if live_mode {
             emitter.borrow_mut().event(AgentEvent::Pending {
-                count: u32::try_from(pending.len()).unwrap_or(u32::MAX),
+                count: u32::try_from(pending.borrow().len()).unwrap_or(u32::MAX),
             });
         }
         run = RunId::new();
         emitter
             .borrow_mut()
             .event(AgentEvent::TurnStarted { run: run.clone() });
-        let turn = agent.turn_observed_with_progress(
+        let turn = agent.turn_observed_with_steering(
             &prompt,
-            |update| {
-                if let Update::Notice(text) = update {
-                    emitter.borrow_mut().event(AgentEvent::Notice {
-                        level: NoticeLevel::Info,
-                        text: text.to_owned(),
-                    });
-                }
-            },
-            |observation| {
-                let event = match observation {
-                    TurnObservation::UserMessage(message) => AgentEvent::UserMessage {
-                        message: message.id.clone(),
-                        text: message.text(),
-                        delivery,
-                    },
-                    TurnObservation::RequestStarted { step } => AgentEvent::StepStarted {
-                        run: run.clone(),
-                        step,
-                    },
-                    TurnObservation::ModelCompleted {
-                        usage,
-                        context_window,
-                        ..
-                    } => {
-                        let total = match budget.usage() {
-                            Ok(total) => reported_total(&total, complete_take_usage),
-                            Err(_) => {
-                                let mut emitter = emitter.borrow_mut();
-                                emitter.failed = true;
-                                emitter.cancel.cancel();
-                                return;
-                            }
-                        };
-                        last_meter_total.set(Some(total));
-                        AgentEvent::Meter {
-                            run: run.clone(),
-                            last: usage,
-                            total,
-                            cost_micro_usd: None,
-                            context_used: exact_context_used(&usage),
-                            context_window,
-                        }
+            (
+                |update| {
+                    if let Update::Notice(text) = update {
+                        emitter.borrow_mut().event(AgentEvent::Notice {
+                            level: NoticeLevel::Info,
+                            text: text.to_owned(),
+                        });
                     }
-                    TurnObservation::AssistantMessage(message) => AgentEvent::AssistantMessage {
-                        run: run.clone(),
-                        message: message.clone(),
-                    },
-                    TurnObservation::ToolFinished {
-                        call,
-                        output,
-                        duration_ms,
-                    } => {
-                        // Tool metadata can contain outside content too; redact it before output.
-                        let safe = serde_json::to_value(output)
-                            .map(|value| recode_tape::redact::redact(&value).0)
-                            .and_then(serde_json::from_value::<ToolOutput>);
-                        let Ok(mut output) = safe else {
-                            let mut emitter = emitter.borrow_mut();
-                            emitter.failed = true;
-                            emitter.cancel.cancel();
-                            return;
-                        };
-                        if let Some(denial) = output.data.get("_recode_gate_denial_v1") {
-                            let details = denial
-                                .get("code")
-                                .and_then(|v| v.as_str())
-                                .zip(denial.get("message").and_then(|v| v.as_str()))
-                                .zip(denial.get("by").and_then(|v| v.as_str()));
-                            let Some(((code, message), by)) = details else {
+                },
+                |observation| {
+                    let event = match observation {
+                        TurnObservation::UserMessage(message) => AgentEvent::UserMessage {
+                            message: message.id.clone(),
+                            text: message.text(),
+                            delivery,
+                        },
+                        TurnObservation::SteeringMessage(message) => AgentEvent::UserMessage {
+                            message: message.id.clone(),
+                            text: message.text(),
+                            delivery: Delivery::PunchIn,
+                        },
+                        TurnObservation::RequestStarted { step } => AgentEvent::StepStarted {
+                            run: run.clone(),
+                            step,
+                        },
+                        TurnObservation::ModelCompleted {
+                            usage,
+                            context_window,
+                            ..
+                        } => {
+                            let total = match budget.usage() {
+                                Ok(total) => reported_total(&total, complete_take_usage),
+                                Err(_) => {
+                                    let mut emitter = emitter.borrow_mut();
+                                    emitter.failed = true;
+                                    emitter.cancel.cancel();
+                                    return;
+                                }
+                            };
+                            last_meter_total.set(Some(total));
+                            AgentEvent::Meter {
+                                run: run.clone(),
+                                last: usage,
+                                total,
+                                cost_micro_usd: None,
+                                context_used: exact_context_used(&usage),
+                                context_window,
+                            }
+                        }
+                        TurnObservation::AssistantMessage(message) => {
+                            AgentEvent::AssistantMessage {
+                                run: run.clone(),
+                                message: message.clone(),
+                            }
+                        }
+                        TurnObservation::ToolFinished {
+                            call,
+                            output,
+                            duration_ms,
+                        } => {
+                            // Tool metadata can contain outside content too; redact it before output.
+                            let safe = serde_json::to_value(output)
+                                .map(|value| recode_tape::redact::redact(&value).0)
+                                .and_then(serde_json::from_value::<ToolOutput>);
+                            let Ok(mut output) = safe else {
                                 let mut emitter = emitter.borrow_mut();
                                 emitter.failed = true;
                                 emitter.cancel.cancel();
                                 return;
                             };
-                            emitter.borrow_mut().event(AgentEvent::Gate {
-                                run: run.clone(),
-                                call_id: call.id.clone(),
-                                verdict: GateVerdict::Blocked {
-                                    code: code.to_owned(),
-                                    message: message.to_owned(),
-                                    by: by.to_owned(),
-                                },
-                            });
-                            if let Some(data) = output.data.as_object_mut() {
-                                data.remove("_recode_gate_denial_v1");
-                                if data.is_empty() {
-                                    output.data = serde_json::Value::Null;
+                            if let Some(denial) = output.data.get("_recode_gate_denial_v1") {
+                                let details = denial
+                                    .get("code")
+                                    .and_then(|v| v.as_str())
+                                    .zip(denial.get("message").and_then(|v| v.as_str()))
+                                    .zip(denial.get("by").and_then(|v| v.as_str()));
+                                let Some(((code, message), by)) = details else {
+                                    let mut emitter = emitter.borrow_mut();
+                                    emitter.failed = true;
+                                    emitter.cancel.cancel();
+                                    return;
+                                };
+                                emitter.borrow_mut().event(AgentEvent::Gate {
+                                    run: run.clone(),
+                                    call_id: call.id.clone(),
+                                    verdict: GateVerdict::Blocked {
+                                        code: code.to_owned(),
+                                        message: message.to_owned(),
+                                        by: by.to_owned(),
+                                    },
+                                });
+                                if let Some(data) = output.data.as_object_mut() {
+                                    data.remove("_recode_gate_denial_v1");
+                                    if data.is_empty() {
+                                        output.data = serde_json::Value::Null;
+                                    }
                                 }
                             }
+                            AgentEvent::ToolFinished {
+                                run: run.clone(),
+                                call_id: call.id.clone(),
+                                name: call.name.clone(),
+                                output,
+                                duration_ms,
+                            }
                         }
-                        AgentEvent::ToolFinished {
-                            run: run.clone(),
-                            call_id: call.id.clone(),
-                            name: call.name.clone(),
-                            output,
-                            duration_ms,
-                        }
+                    };
+                    emitter.borrow_mut().event(event);
+                },
+                |progress| match progress {
+                    TurnProgress::ResponseStarted { step } => {
+                        emitter.borrow_mut().event(AgentEvent::Notice {
+                            level: NoticeLevel::Info,
+                            text: format!("Model response for step {step} is arriving."),
+                        });
                     }
-                };
-                emitter.borrow_mut().event(event);
-            },
-            |progress| match progress {
-                TurnProgress::ResponseStarted { step } => {
-                    emitter.borrow_mut().event(AgentEvent::Notice {
-                        level: NoticeLevel::Info,
-                        text: format!("Model response for step {step} is arriving."),
-                    });
-                }
-            },
+                },
+            ),
             (
                 choice_sender.clone(),
                 live_mode.then(|| approval_sender.clone()),
             ),
+            || {
+                let mut pending = pending.borrow_mut();
+                let index = pending
+                    .iter()
+                    .position(|(_, delivery)| *delivery == Delivery::PunchIn)?;
+                let (text, _) = pending.remove(index)?;
+                emitter.borrow_mut().event(AgentEvent::Pending {
+                    count: u32::try_from(pending.len()).unwrap_or(u32::MAX),
+                });
+                Some(text)
+            },
             cancel.clone(),
         );
         tokio::pin!(turn);
@@ -1066,7 +1089,7 @@ pub(super) async fn run(
                         None => std::future::pending().await,
                     }
                 }, if input_available => {
-                    if !handle_live(event, &mut emitter.borrow_mut(), &cancel, &mut pending, &mut pending_question, true) {
+                    if !handle_live(event, &mut emitter.borrow_mut(), &cancel, &mut pending.borrow_mut(), &mut pending_question, true) {
                         live_input = None;
                     }
                 }
@@ -1082,9 +1105,9 @@ pub(super) async fn run(
             Answer::Unavailable,
         );
         if result.is_err() || cancel.is_cancelled() {
-            if live_mode && !pending.is_empty() {
-                let discarded = pending.len();
-                pending.clear();
+            if live_mode && !pending.borrow().is_empty() {
+                let discarded = pending.borrow().len();
+                pending.borrow_mut().clear();
                 emitter.borrow_mut().event(AgentEvent::Pending { count: 0 });
                 emitter.borrow_mut().event(AgentEvent::Notice {
                     level: NoticeLevel::Warn,

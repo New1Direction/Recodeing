@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v26` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v27` JSON object describing the built-in
 JSON input and output limits, questions, skills, and read-only delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -298,6 +298,13 @@ it runs, further text messages with `line_up` delivery (the default) join a queu
 messages. `system`/`pending` lines report its size. Send `{"type":"unsend","index":0}` to
 remove the first queued message; the index is zero-based when the command is processed.
 
+To steer the current turn, send a text message with `"delivery":"punch_in"` (or `"steer":true`).
+It waits until the current model reply and **all** of its proposed tool calls have finished and
+their results are recorded. The agent then appends the instruction before its next model request;
+queued `line_up` messages still wait for the turn to finish. If the reply was already a final
+answer and the turn has another request slot, steering starts a further request in that same turn.
+The `user` line with `delivery` set to `punch_in` reports when the message was appended.
+
 When a turn finishes, the next queued message runs. A `system`/`idle` line means the queue is
 empty and the session is waiting for more input. Send `{"type":"shutdown"}` while idle to finish;
 closing stdin lets the active turn and queued messages finish if no later choice needs an answer.
@@ -321,7 +328,7 @@ it. The live interface refuses to offer approval when the complete serialized re
 16 KiB or contains recognized credentials or unsafe display characters.
 
 **Live-input limits:** The entire session accepts at most 256 KiB of input, including controls
-and line endings. `punch_in` during an active turn, `shutdown` during an active turn, `bounce`,
+and line endings. `shutdown` during an active turn, `bounce`,
 images and multiple text blocks are rejected with `input_error`; commands are evaluated
 when processed. A turn can still succeed after a rejected line, so clients must inspect those
 errors. Unlike the batch mode, live input is validated as it arrives; earlier turns may already
@@ -336,6 +343,19 @@ have effects beyond those visible in its input. There are no live token deltas. 
 may remain blocked in a detached thread until the process exits. An open question has no timeout and can wait
 until an answer, cut, input EOF or interruption. Common credential patterns in choice answers are
 redacted before model use or storage; other private information may remain.
+
+**Steering limits:** Steering does not cancel model requests or tool calls already in progress; use
+`cut` to request cancellation. A waiting choice or permission question still needs an answer. At
+most 16 queued messages are accepted; `unsend` works until a message is selected for delivery.
+If a turn fails or is cut, queued messages are discarded. Input processing can race with the end of
+a turn; a message processed after it ends starts a new turn. If a final answer uses the turn's last
+request slot, remaining messages stay queued for a new turn. Steering can require additional paid
+model requests. Shared request, output or cost limits may stop a request after its steering message
+was recorded, leaving the saved turn failed; review it before starting again. The agent's Rust
+`TurnObservation` enum has a new `SteeringMessage` variant, so callers with exhaustive matches
+must handle it. Its steering callback must return promptly with the next queued message or `None`;
+the agent may poll it repeatedly at a boundary, with a maximum of 16 messages and 256 KiB there.
+Empty or oversized callback input stops the turn.
 
 ### Python live-session example
 

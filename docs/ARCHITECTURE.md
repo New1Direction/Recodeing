@@ -52,10 +52,11 @@ Arrows point at what a crate may depend on. Nothing depends upward.
    its input, block it with a reason, ask the person, or let a pedal answer for it.
 5. Allowed calls run, in parallel where their effects allow. Commands go through the C process
    runner, inside a booth when one is configured. Searches and edits go through the C++ engine.
-6. Every result goes back in **one** user message, in call order. A punch-in message that arrived
-   meanwhile is appended after the results.
+6. Every result goes back in **one** user message, in call order. In a live JSON session, queued
+   punch-in messages are appended after those results and before the next request.
 7. Steps 2 to 6 repeat until the model stops asking for tools, a limit is reached, or the person
-   cuts the turn.
+   cuts the turn. A punch-in already waiting after a final reply can start another request in the
+   same turn if a request slot remains.
 8. Model and tool calls can be written to the tape where it is wired. If observed input usage is
    at least 90% of a known context window, a normal turn warns; automatic bounce is not wired.
 
@@ -82,7 +83,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v26` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, history, reviewed compaction, fixture comparison, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v27` | `crates/recode/src/line.rs` | Built-in JSON, steering, questions, skills, history, reviewed compaction, fixture comparison, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-take-context@v1` | `crates/recode/src/context_take.rs` | Redacted, bounded text snapshot of an explicitly named prior take; not an authenticated or complete transcript |
 | `recode-take-search@v1` | `crates/recode-agent/src/history.rs` | Project-path-scoped search results with bounded redacted index previews; not authenticated or complete |
 | `recode-take-playback@v1` | `crates/recode-agent/src/history.rs` | Separately enabled, bounded pages of visible same-project conversation text; not authenticated or complete |

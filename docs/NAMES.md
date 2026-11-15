@@ -58,15 +58,15 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | The Dial: `low` `medium` `high` `ultra` | **Gain**: `clean` `warm` `hot` `overdrive` | How much model you put on the task. Fixed once a take starts. | planned |
 | Speed: Standard, Fast, Plaid | **Tempo**: `steady` `brisk` | Pay more for faster output where the provider offers it. | planned |
 | Claude Code mode | none | Runs another vendor's agent inside the product. | not planned |
-| Steer | **Punch-in** | A message sent mid-turn lands after the current step. | planned |
-| Queue | **Line-up** | A message that waits until the turn ends. | planned |
+| Steer | **Punch-in** | In live JSON sessions, a message sent mid-turn lands after the current model reply and its tool results. | partial |
+| Queue | **Line-up** | In live JSON sessions, a message waits until the turn ends. | partial |
 | Interrupt (`Esc Esc`) | **Cut** | Ctrl-C requests cancellation during normal turns and swarm runs; evaluation, standalone batches and resuming an interrupted turn are not yet wired. | partial |
 | Command palette (`Ctrl+O`) | **Board** | One searchable list of every command. | planned |
 | Status line, cost, context | **Meter** | Shared model-call limits and per-request JSON usage; warns near a known context limit, while missing counts and dollar cost remain unknown. | partial |
 | Saved prompts, custom commands | **Presets** | Reusable prompts stored as Markdown files. | planned |
 | Execute mode (`-x`) | **One-shot** (`recode -x`) | Run one prompt with no UI and print the answer; approval questions are unavailable. | partial |
 | Stream JSON | **Line out** (`recode-line@v1`) | One JSON object per line for scripts. | Partial: queued and live text input with cut and unsend, and JSON output; live deltas planned |
-| Capability discovery | **Capabilities** (`recode-cli-capabilities@v26`) | Describe built-in integration modes without a model call. | available |
+| Capability discovery | **Capabilities** (`recode-cli-capabilities@v27`) | Describe built-in integration modes without a model call. | available |
 | SDK (TypeScript, Python) | **librecode** | A C header and a Rust crate that drive `recode` over line out. | planned |
 | IDE connect | **Tether** | The editor tells the agent which file and selection you are on. | not planned |
 

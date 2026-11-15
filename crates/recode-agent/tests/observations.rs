@@ -2,9 +2,22 @@ use recode_agent::{Agent, TurnObservation, TurnProgress};
 use recode_core::{Answer, CancellationToken};
 use recode_llm::{MockProvider, MockScript, MockStep};
 use serde_json::json;
+use std::collections::VecDeque;
 use std::fs;
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
+
+#[test]
+fn the_existing_turn_future_remains_send_for_send_callbacks() {
+    fn assert_send<T: Send>(_: T) {}
+    let temp = tempfile::tempdir().unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::text("Done.")],
+    ));
+    let mut agent = Agent::new(provider, "mock", temp.path(), temp.path()).unwrap();
+    assert_send(agent.turn("Start", |_| {}));
+}
 
 #[tokio::test]
 async fn observations_preserve_message_and_tool_call_order() {
@@ -25,6 +38,9 @@ async fn observations_preserve_message_and_tool_call_order() {
             |event| match event {
                 TurnObservation::UserMessage(message) => {
                     events.push(format!("user:{}", message.text()));
+                }
+                TurnObservation::SteeringMessage(message) => {
+                    events.push(format!("steer:{}", message.text()));
                 }
                 TurnObservation::RequestStarted { step } => {
                     events.push(format!("request:{step}"));
@@ -66,6 +82,215 @@ async fn observations_preserve_message_and_tool_call_order() {
     assert_eq!(events[5], "request:2");
     assert_eq!(events[6], "assistant:Finished.");
     assert_eq!(events[7], "completed:2");
+}
+
+#[tokio::test]
+async fn steering_follows_all_tool_results_and_is_redacted_before_the_next_request() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("a.txt"), "a").unwrap();
+    fs::write(temp.path().join("b.txt"), "b").unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("read_file", json!({"path":"a.txt"}))
+                .tool_call("read_file", json!({"path":"b.txt"})),
+            MockStep::text("Done."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", temp.path(), temp.path()).unwrap();
+    let secret = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456789");
+    let mut queued = VecDeque::from([format!("Change direction {secret}")]);
+    let mut observed = Vec::new();
+    let (choices, _receiver) = mpsc::channel(1);
+    agent
+        .turn_observed_with_steering(
+            "Start",
+            (
+                |_| {},
+                |event| match event {
+                    TurnObservation::ToolFinished { .. } => observed.push("tool".to_string()),
+                    TurnObservation::SteeringMessage(message) => {
+                        observed.push(format!("steer:{}", message.text()))
+                    }
+                    _ => {}
+                },
+                |_| {},
+            ),
+            (choices, None),
+            || queued.pop_front(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(observed.len(), 3);
+    assert_eq!(&observed[..2], ["tool", "tool"]);
+    assert!(observed[2].starts_with("steer:Change direction"));
+    assert!(!observed[2].contains(&secret));
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let messages = &requests[1].messages;
+    let results = &messages[messages.len() - 2];
+    assert_eq!(results.meta.kind, recode_core::MessageKind::ToolResults);
+    assert_eq!(results.blocks.len(), 2);
+    let steer = messages.last().unwrap();
+    assert_eq!(steer.meta.kind, recode_core::MessageKind::PunchIn);
+    assert!(!steer.text().contains(&secret));
+    assert!(steer.text().contains("[REDACTED:"));
+}
+
+#[tokio::test]
+async fn steering_after_a_final_reply_causes_another_request_in_the_same_turn() {
+    let temp = tempfile::tempdir().unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::text("First answer."),
+            MockStep::text("Revised answer."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", temp.path(), temp.path()).unwrap();
+    let mut queued = VecDeque::from(["Please revise.".to_string()]);
+    let (choices, _receiver) = mpsc::channel(1);
+    agent
+        .turn_observed_with_steering(
+            "Start",
+            (|_| {}, |_| {}, |_| {}),
+            (choices, None),
+            || queued.pop_front(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let messages = &requests[1].messages;
+    assert_eq!(messages[messages.len() - 2].text(), "First answer.");
+    assert_eq!(messages.last().unwrap().text(), "Please revise.");
+}
+
+#[tokio::test]
+async fn a_steering_source_keeps_messages_beyond_one_boundary_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::text("One."),
+            MockStep::text("Two."),
+            MockStep::text("Three."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", temp.path(), temp.path()).unwrap();
+    let mut queued: VecDeque<_> = (0..17).map(|n| format!("steering {n}")).collect();
+    let (choices, _receiver) = mpsc::channel(1);
+    agent
+        .turn_observed_with_steering(
+            "Start",
+            (|_| {}, |_| {}, |_| {}),
+            (choices, None),
+            || queued.pop_front(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(
+        requests[1]
+            .messages
+            .iter()
+            .filter(|m| m.meta.kind == recode_core::MessageKind::PunchIn)
+            .count(),
+        16
+    );
+    assert_eq!(
+        requests[2]
+            .messages
+            .iter()
+            .filter(|m| m.meta.kind == recode_core::MessageKind::PunchIn)
+            .count(),
+        17
+    );
+    assert!(queued.is_empty());
+}
+
+#[tokio::test]
+async fn final_request_at_turn_limit_does_not_consume_more_steering() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("a.txt"), "a").unwrap();
+    let mut steps: Vec<_> = (0..19)
+        .map(|_| MockStep::tool("read_file", json!({"path":"a.txt"})))
+        .collect();
+    steps.push(MockStep::text("Finished."));
+    let provider = Arc::new(MockProvider::with_steps("mock", steps));
+    let mut agent = Agent::new(provider.clone(), "mock", temp.path(), temp.path()).unwrap();
+    let mut polls = 0;
+    let (choices, _receiver) = mpsc::channel(1);
+    agent
+        .turn_observed_with_steering(
+            "Start",
+            (|_| {}, |_| {}, |_| {}),
+            (choices, None),
+            || {
+                polls += 1;
+                (polls == 20).then(|| "do not consume".to_string())
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(polls, 19);
+    assert_eq!(provider.requests().len(), 20);
+}
+
+#[tokio::test]
+async fn oversized_steering_stops_before_another_model_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::text("First."), MockStep::text("Must not run.")],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", temp.path(), temp.path()).unwrap();
+    let mut queued = Some("x".repeat(recode_agent::MAX_STEERING_BYTES + 1));
+    let (choices, _receiver) = mpsc::channel(1);
+    let result = agent
+        .turn_observed_with_steering(
+            "Start",
+            (|_| {}, |_| {}, |_| {}),
+            (choices, None),
+            || queued.take(),
+            CancellationToken::new(),
+        )
+        .await;
+    assert!(result.unwrap_err().to_string().contains("byte limit"));
+    assert_eq!(provider.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn failed_model_requests_do_not_consume_steering() {
+    let temp = tempfile::tempdir().unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::fail(recode_llm::MockError::code(
+            "outcome_unknown",
+        ))],
+    ));
+    let mut agent = Agent::new(provider, "mock", temp.path(), temp.path()).unwrap();
+    let mut polls = 0;
+    let (choices, _receiver) = mpsc::channel(1);
+    let result = agent
+        .turn_observed_with_steering(
+            "Start",
+            (|_| {}, |_| {}, |_| {}),
+            (choices, None),
+            || {
+                polls += 1;
+                Some("should remain queued".to_string())
+            },
+            CancellationToken::new(),
+        )
+        .await;
+    assert!(result.is_err());
+    assert_eq!(polls, 0);
 }
 
 #[tokio::test]

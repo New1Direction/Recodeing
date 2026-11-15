@@ -503,6 +503,12 @@ A user message.
 The default is `line_up` because messages piped in one after another are separate prompts, each
 to be answered in turn. This differs from the terminal UI, where the default is punch-in.
 
+In the current CLI's live-input mode, `punch_in` is selected after the current model reply and all
+its tool results have been recorded. It does not cancel an in-flight request or tool. A queued
+`line_up` message waits for the whole turn, and does not block a later `punch_in`. A message
+processed after the turn ends starts a new turn. See the CLI reference for limits, unsend and
+request-budget behavior.
+
 Blocks:
 
 | `type` | Fields |
