@@ -1168,8 +1168,12 @@ cd "$RECODE_PARALLEL_DEMO"
 **Limits:** This is read-only investigation, not a general editable or background subagent. The
 helper cannot run a shell, write files, or start another helper. It uses temporary copies on the
 same machine; those are not an operating-system sandbox. The source snapshot excludes ignored,
-protected, credential-like, binary, and files over 256 KiB; it is limited to 2,000 files, 4,000
+protected, credential-like, binary, symlinked, hard-linked, and files over 256 KiB; it is limited to 2,000 files, 4,000
 entries, and 8 MiB. Missing files in the copy do not prove absence from the original project.
+The initial copy opens source files relative to an opened project directory without following
+links; files that cannot be opened safely count as unsupported. This is not an atomic view:
+ancestor links, mount changes, renames, concurrent writes and special-file replacement remain
+outside that check. Editable helpers, standalone swarms and local workers use the same initial reader.
 The final report is limited to 16 KiB; omitted report text is not retained. Tool failures are counted, and claims
 need verification. The task and relevant file contents can reach your chosen model provider and
 incur charges. Temporary copies are normally deleted but may remain after interruption or a crash.
@@ -1211,7 +1215,7 @@ to ask about the helper and later changes. One-shot mode cannot answer gate ques
 to eight model requests, and shares the three-attempt per-turn helper limit with read-only helpers.
 It has file tools, no shell or nested helpers, and receives no parent history, selected skills or
 Git diff. No tests run automatically. The temporary copy is not an OS sandbox. It omits ignored,
-protected, credential-like, binary, symlinked and files over 8 MiB; the snapshot is limited to
+protected, credential-like, binary, symlinked, hard-linked and files over 8 MiB; the snapshot is limited to
 10,000 files, 64 MiB total and 30 seconds. A missing file in the copy does not prove it is absent
 from the source, and a write cannot replace a source file omitted from the baseline. The report
 shows at most 64 paths, 32 KiB of diff and 16 KiB of summary; it marks omitted or redacted data.

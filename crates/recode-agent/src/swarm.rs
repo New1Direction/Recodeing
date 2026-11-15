@@ -4,7 +4,7 @@
 //! Each role uses at most eight model requests. Investigators and reviewer have read-only file
 //! tools; the builder has file tools but no shell. Work happens in private copies outside the
 //! source tree, not in an OS sandbox. No changes are applied to the source project. The snapshot
-//! skips ignored, protected, credential-like, binary, large and symlinked files, and reports its
+//! skips ignored, protected, credential-like, binary, large, symlinked and hard-linked files, and reports its
 //! known omissions. Project guidance above the original root is not loaded into the copies.
 //! A user may supply one foreground check, which requires an OS sandbox and runs in a third copy;
 //! nothing runs a check automatically. Model reviews are claims, not proof of correctness.

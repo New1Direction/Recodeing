@@ -160,6 +160,12 @@ agent to validate and snapshot all candidates before a take, MCP server or model
 It refuses more than eight candidates or any invalid candidate rather than selecting a subset.
 Discovery does not establish that any skill was individually reviewed.
 
+Initial helper, swarm and worker snapshots open the project directory, then open regular,
+singly linked files beneath it without following path links. Their bytes and permissions come from
+the same open file; files that cannot be opened safely count as unsupported. The directory walk is
+not atomic, ancestor links may be followed when the root is opened, and mount changes, renames,
+special-file replacement during opening and concurrent writes remain outside this check.
+
 An explicit `--context-take` handoff checks the saved project's path and reads a recent message
 suffix in one database read transaction. Stored JSON byte lengths are checked before bodies are
 loaded. Only redacted user and assistant text and summary text enter the new first prompt, marked

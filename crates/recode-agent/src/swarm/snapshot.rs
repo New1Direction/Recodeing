@@ -130,6 +130,25 @@ fn read_with_limit(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
     read_open_with_limit(file, max_bytes)
 }
 
+/// Read bytes and permissions from one project file opened relative to the directory handle.
+fn read_source_file(
+    root: &File,
+    relative: &Path,
+    max_bytes: u64,
+) -> Result<(Vec<u8>, fs::Permissions), String> {
+    if safe_relative(relative).is_none() {
+        return Err("unsupported project file path".into());
+    }
+    let file = recode_ffi::open_regular_beneath(root, relative)
+        .map_err(|_| "cannot safely open a project file".to_string())?;
+    let permissions = file
+        .metadata()
+        .map_err(|_| "cannot inspect project file permissions".to_string())?
+        .permissions();
+    let bytes = read_open_with_limit(file, max_bytes)?;
+    Ok((bytes, permissions))
+}
+
 fn read_open_with_limit(file: File, max_bytes: u64) -> Result<Vec<u8>, String> {
     let metadata = file
         .metadata()
@@ -330,6 +349,8 @@ fn create_with_limit(
     if parent.starts_with(&project) {
         return Err("the swarm workspace parent must be outside the project".into());
     }
+    let source_root = recode_ffi::open_directory(&project)
+        .map_err(|_| "cannot safely open the project directory")?;
     let temp = tempfile::Builder::new()
         .prefix("recode-swarm-")
         .tempdir_in(&parent)
@@ -424,8 +445,9 @@ fn create_with_limit(
             stats.protected_or_secret += 1;
             continue;
         }
-        let bytes = match read_with_limit(entry.path(), limits.file_bytes) {
-            Ok(bytes) => bytes,
+        let (bytes, permissions) = match read_source_file(&source_root, relative, limits.file_bytes)
+        {
+            Ok(file) => file,
             Err(_) => {
                 stats.unsupported += 1;
                 continue;
@@ -468,9 +490,6 @@ fn create_with_limit(
                 return Err(format!("snapshot exceeded its {max_entries}-entry limit"));
             }
         }
-        let permissions = fs::metadata(entry.path())
-            .map_err(|_| "cannot inspect project file permissions")?
-            .permissions();
         for destination in [&base, &work] {
             let target = destination.join(relative);
             if let Some(parent) = target.parent() {
@@ -819,6 +838,87 @@ fn copy_work(snapshot: &Snapshot, name: &str) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn source_reader_refuses_a_file_swapped_for_links() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        fs::create_dir(&project).unwrap();
+        let outside = temp.path().join("outside.txt");
+        fs::write(&outside, "outside data").unwrap();
+        let target = project.join("file.txt");
+        fs::write(&target, "project data").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+        let root = recode_ffi::open_directory(&project).unwrap();
+        let (bytes, permissions) = read_source_file(&root, Path::new("file.txt"), 100).unwrap();
+        assert_eq!(bytes, b"project data");
+        assert_eq!(permissions.mode() & 0o777, 0o640);
+
+        // The walk observed a regular file, but it became an outside link before the open.
+        assert!(fs::symlink_metadata(&target).unwrap().is_file());
+        fs::remove_file(&target).unwrap();
+        symlink(&outside, &target).unwrap();
+        assert!(read_source_file(&root, Path::new("file.txt"), 100).is_err());
+        fs::remove_file(&target).unwrap();
+        fs::hard_link(&outside, &target).unwrap();
+        assert!(read_source_file(&root, Path::new("file.txt"), 100).is_err());
+        assert!(read_source_file(&root, Path::new("../outside.txt"), 100).is_err());
+
+        let outside_dir = temp.path().join("outside-dir");
+        fs::create_dir(&outside_dir).unwrap();
+        fs::write(outside_dir.join("nested.txt"), "outside data").unwrap();
+        symlink(&outside_dir, project.join("linkdir")).unwrap();
+        assert!(read_source_file(&root, Path::new("linkdir/nested.txt"), 100).is_err());
+
+        // Replacing the project pathname does not redirect the already-open root handle.
+        fs::remove_file(&target).unwrap();
+        fs::write(&target, "pinned data").unwrap();
+        fs::write(outside_dir.join("file.txt"), "outside replacement").unwrap();
+        fs::rename(&project, temp.path().join("original-project")).unwrap();
+        symlink(&outside_dir, &project).unwrap();
+        let (bytes, _) = read_source_file(&root, Path::new("file.txt"), 100).unwrap();
+        assert_eq!(bytes, b"pinned data");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn snapshot_omits_links_and_preserves_permissions_from_the_open_file() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        fs::create_dir(&project).unwrap();
+        let outside = temp.path().join("outside.txt");
+        fs::write(&outside, "outside data").unwrap();
+        fs::hard_link(&outside, project.join("hard.txt")).unwrap();
+        symlink(&outside, project.join("link.txt")).unwrap();
+        fs::write(project.join("regular.txt"), "safe data").unwrap();
+        fs::set_permissions(
+            project.join("regular.txt"),
+            fs::Permissions::from_mode(0o640),
+        )
+        .unwrap();
+
+        let snapshot = create(&project, temp.path(), temp.path(), None).unwrap();
+        assert_eq!(snapshot.stats.copied, 1);
+        assert!(snapshot.stats.unsupported >= 2);
+        for copy in [&snapshot.base, &snapshot.work] {
+            assert_eq!(fs::read(copy.join("regular.txt")).unwrap(), b"safe data");
+            assert_eq!(
+                fs::metadata(copy.join("regular.txt"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o640
+            );
+            assert!(!copy.join("hard.txt").exists());
+            assert!(!copy.join("link.txt").exists());
+        }
+    }
 
     #[cfg(unix)]
     #[test]

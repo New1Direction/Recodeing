@@ -161,6 +161,55 @@ async fn helper_has_separate_read_only_context_and_shares_the_request_budget() {
     );
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn helper_does_not_expose_hardlinked_external_data_to_the_model() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let home = temp.path().join("home");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&home).unwrap();
+    let outside = temp.path().join("outside.txt");
+    fs::write(&outside, "EXTERNAL_FILE_SENTINEL\n").unwrap();
+    fs::hard_link(&outside, root.join("link.txt")).unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool(
+                "delegate_investigation",
+                json!({"kind":"code","task":"Read link.txt"}),
+            ),
+            MockStep::tool("read_file", json!({"path":"link.txt"})),
+            MockStep::text("The file was not available in the copy."),
+            MockStep::text("Finished."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.set_budget(budget(6));
+    agent.enable_readonly_delegation(dirs(&home, &root));
+    let mut outputs = Vec::new();
+    agent
+        .turn("Investigate", |event| {
+            if let Update::ToolResult(output) = event {
+                outputs.push(output.data.clone());
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(outputs.len(), 1);
+    assert!(outputs[0]["snapshot"]["unsupported"].as_u64().unwrap() >= 1);
+    assert!(outputs[0]["tool_errors"].as_u64().unwrap() >= 1);
+    assert!(
+        !serde_json::to_string(&provider.requests())
+            .unwrap()
+            .contains("EXTERNAL_FILE_SENTINEL")
+    );
+    assert_eq!(
+        fs::read_to_string(outside).unwrap(),
+        "EXTERNAL_FILE_SENTINEL\n"
+    );
+}
+
 #[tokio::test]
 async fn helper_cannot_use_write_tools_even_if_provider_requests_one() {
     let temp = tempfile::tempdir().unwrap();
