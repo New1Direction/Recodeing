@@ -158,8 +158,38 @@ pub(super) fn print_capabilities() -> Result<()> {
         .as_object_mut()
         .context("invalid compaction capability object")?
         .insert("paged_draft".into(), paged_draft);
+    let editable_delegation = serde_json::json!({
+        "flag": "--delegate-edit",
+        "tool": "delegate_edit",
+        "format": recode_agent::EDIT_PROPOSAL_FORMAT,
+        "max_task_bytes": recode_agent::EDIT_PROPOSAL_MAX_TASK_BYTES,
+        "max_diff_bytes": recode_agent::EDIT_PROPOSAL_MAX_DIFF_BYTES,
+        "max_changed_paths": recode_agent::EDIT_PROPOSAL_MAX_PATHS,
+        "shared_helper_attempts_per_turn": 3,
+        "requires_flag": "--max-requests",
+        "shared_model_and_budget": true,
+        "per_helper_request_counts": true,
+        "per_helper_reported_token_totals": true,
+        "per_helper_actual_cost_known": false,
+        "parallel_flag": "--delegate-edit-parallel",
+        "parallel_tool": "delegate_edits",
+        "parallel_format": recode_agent::EDIT_BATCH_FORMAT,
+        "parallel_min_helpers": 2,
+        "parallel_max_helpers": recode_agent::EDIT_BATCH_MAX_HELPERS,
+        "parallel_max_json_bytes": recode_agent::EDIT_BATCH_MAX_JSON_BYTES,
+        "parallel_shared_baseline": true,
+        "parallel_automatic_merge": false,
+        "parallel_exact_path_overlap": true,
+        "parallel_max_overlap_paths": recode_agent::EDIT_BATCH_MAX_OVERLAPS,
+        "copy_is_os_sandbox": false,
+        "can_run_shell": false,
+        "automatically_applies_changes": false,
+        "retains_workspace_on_success": false,
+        "source_authenticated": false,
+        "swarm_roles_supported": false
+    });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v32",
+        "format": "recode-cli-capabilities@v33",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -335,34 +365,7 @@ pub(super) fn print_capabilities() -> Result<()> {
             "authenticates_run_conditions": false,
             "unix_only": true
         },
-        "editable_delegation": {
-            "flag": "--delegate-edit",
-            "tool": "delegate_edit",
-            "format": recode_agent::EDIT_PROPOSAL_FORMAT,
-            "max_task_bytes": recode_agent::EDIT_PROPOSAL_MAX_TASK_BYTES,
-            "max_diff_bytes": recode_agent::EDIT_PROPOSAL_MAX_DIFF_BYTES,
-            "max_changed_paths": recode_agent::EDIT_PROPOSAL_MAX_PATHS,
-            "shared_helper_attempts_per_turn": 3,
-            "requires_flag": "--max-requests",
-            "shared_model_and_budget": true,
-            "per_helper_request_counts": true,
-            "per_helper_reported_token_totals": true,
-            "per_helper_actual_cost_known": false,
-            "parallel_flag": "--delegate-edit-parallel",
-            "parallel_tool": "delegate_edits",
-            "parallel_format": recode_agent::EDIT_BATCH_FORMAT,
-            "parallel_min_helpers": 2,
-            "parallel_max_helpers": recode_agent::EDIT_BATCH_MAX_HELPERS,
-            "parallel_max_json_bytes": recode_agent::EDIT_BATCH_MAX_JSON_BYTES,
-            "parallel_shared_baseline": true,
-            "parallel_automatic_merge": false,
-            "copy_is_os_sandbox": false,
-            "can_run_shell": false,
-            "automatically_applies_changes": false,
-            "retains_workspace_on_success": false,
-            "source_authenticated": false,
-            "swarm_roles_supported": false
-        },
+        "editable_delegation": editable_delegation,
         "mcp": mcp
     });
     let mut stdout = std::io::stdout().lock();

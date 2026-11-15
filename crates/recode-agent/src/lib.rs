@@ -153,6 +153,8 @@ pub const EDIT_BATCH_FORMAT: &str = delegate::EDIT_BATCH_FORMAT;
 pub const EDIT_BATCH_MAX_HELPERS: usize = delegate::MAX_EDIT_BATCH_HELPERS;
 /// Maximum serialized UTF-8 bytes in an editable proposal batch.
 pub const EDIT_BATCH_MAX_JSON_BYTES: usize = delegate::MAX_EDIT_BATCH_JSON_BYTES;
+/// Maximum exact overlapping paths shown in an editable proposal batch.
+pub const EDIT_BATCH_MAX_OVERLAPS: usize = delegate::MAX_EDIT_BATCH_OVERLAPS;
 
 /// Inspect explicitly named project-relative skills without starting an agent or a program.
 /// The ID binds the canonical project path and redacted snapshots, not raw bytes or authenticity.

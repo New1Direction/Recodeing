@@ -144,6 +144,8 @@ fn parallel_editable_helpers_return_distinct_proposals_without_changing_source()
     assert!(stderr.contains("parallel editable helpers enabled"));
     assert!(stderr.contains("editable helper alpha"));
     assert!(stderr.contains("editable helper beta"));
+    assert!(stderr.contains("exact paths touched by multiple helpers: 1"));
+    assert!(stderr.contains("hello.txt: alpha, beta"));
     assert!(stderr.contains("-before") && stderr.contains("+alpha") && stderr.contains("+beta"));
     assert_eq!(
         fs::read_to_string(project.join("hello.txt")).unwrap(),
@@ -179,8 +181,10 @@ fn parallel_editable_helpers_return_distinct_proposals_without_changing_source()
         .unwrap();
     let batch: Value =
         serde_json::from_str(result["message"]["content"][0]["content"].as_str().unwrap()).unwrap();
-    assert_eq!(batch["format"], "recode-edit-batch@v1");
+    assert_eq!(batch["format"], "recode-edit-batch@v2");
     assert_eq!(batch["same_starting_snapshot"], true);
+    assert_eq!(batch["overlap"]["path_count"], 1);
+    assert_eq!(batch["overlap"]["paths"][0]["path"], "hello.txt");
     assert_eq!(batch["results"][0]["id"], "alpha");
     assert_eq!(batch["results"][1]["id"], "beta");
     assert!(
@@ -199,4 +203,73 @@ fn parallel_editable_helpers_return_distinct_proposals_without_changing_source()
         fs::read_to_string(project.join("hello.txt")).unwrap(),
         "before\n"
     );
+}
+
+#[test]
+fn overlap_paths_cannot_reorder_terminal_text_and_json_preserves_the_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let path = "looks-safe\u{202e}txt.rs";
+    fs::write(project.join(path), "before\n").unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/mock-delegate-edit-parallel.json");
+    let mut script: Value = serde_json::from_slice(&fs::read(source).unwrap()).unwrap();
+    for index in 0..2 {
+        script["rules"][index]["reply"]["tool_calls"][0]["input"]["path"] = path.into();
+    }
+    let script_path = temp.path().join("mock.json");
+    fs::write(&script_path, serde_json::to_vec(&script).unwrap()).unwrap();
+    let args = [
+        "--no-save",
+        "--delegate-edit",
+        "--delegate-edit-parallel",
+        "--max-requests",
+        "6",
+        "--mock",
+        script_path.to_str().unwrap(),
+        "-x",
+        "Propose alternatives",
+    ];
+    let output = run(temp.path(), &project, &args);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(!stderr.contains('\u{202e}'));
+    assert!(stderr.contains("looks-safe�txt.rs"));
+
+    let json_args = [
+        "--no-save",
+        "--stream-json",
+        "--delegate-edit",
+        "--delegate-edit-parallel",
+        "--max-requests",
+        "6",
+        "--mock",
+        script_path.to_str().unwrap(),
+        "-x",
+        "Propose alternatives",
+    ];
+    let output = run(temp.path(), &project, &json_args);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let lines: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let result = lines
+        .iter()
+        .find(|line| line["type"] == "user" && line["tool"]["name"] == "delegate_edits")
+        .unwrap();
+    let batch: Value =
+        serde_json::from_str(result["message"]["content"][0]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(batch["overlap"]["paths"][0]["path"], path);
+    assert_eq!(fs::read_to_string(project.join(path)).unwrap(), "before\n");
 }

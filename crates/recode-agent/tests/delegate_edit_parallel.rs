@@ -113,10 +113,18 @@ async fn independent_helpers_overlap_and_return_separate_conflicting_proposals()
     assert_eq!(outputs.len(), 1);
     assert!(!outputs[0].0, "{}", outputs[0].1);
     let batch: Value = serde_json::from_str(&outputs[0].1).unwrap();
-    assert_eq!(batch["format"], "recode-edit-batch@v1");
+    assert_eq!(batch["format"], "recode-edit-batch@v2");
     assert_eq!(batch["reports_untrusted"], true);
     assert_eq!(batch["helper_applied_to_source"], false);
     assert_eq!(batch["same_starting_snapshot"], true);
+    assert_eq!(batch["overlap"]["exact_paths_only"], true);
+    assert_eq!(batch["overlap"]["path_count"], 1);
+    assert_eq!(batch["overlap"]["paths_omitted"], 0);
+    assert_eq!(
+        batch["overlap"]["paths"],
+        json!([{"path":"hello.txt","helpers":["alpha","beta"]}])
+    );
+    assert_eq!(outputs[0].2["overlap"], batch["overlap"]);
     assert_eq!(batch["results"][0]["id"], "alpha");
     assert_eq!(batch["results"][1]["id"], "beta");
     for (index, own, other) in [(0, "+alpha", "+beta"), (1, "+beta", "+alpha")] {
@@ -215,6 +223,59 @@ async fn parallel_editing_is_separately_opted_in_and_needs_a_budget() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn overlap_counts_include_paths_omitted_from_individual_proposal_lists() {
+    let (_temp, root, home, dirs) = setup();
+    let mut alpha = MockStep::default();
+    let mut beta = MockStep::default();
+    for index in 0..66 {
+        let path = format!("file-{index:03}.txt");
+        alpha = alpha.tool_call("write_file", json!({"path":path,"content":"a"}));
+        beta = beta.tool_call("write_file", json!({"path":path,"content":"b"}));
+    }
+    let script = MockScript::new()
+        .step(MockStep::tool(
+            "delegate_edits",
+            json!({"tasks":[
+                task("alpha","many alpha"),task("beta","many beta")
+            ]}),
+        ))
+        .step(MockStep::text("Done."))
+        .rule(MockRule::when_user_says("many alpha", alpha).times(1))
+        .rule(MockRule::when_user_says("many beta", beta).times(1))
+        .rule(
+            MockRule::when_tool_result_has("wrote 1 bytes", MockStep::text("Changes proposed."))
+                .times(2),
+        );
+    let provider = Arc::new(MockProvider::new("mock", script));
+    let mut agent = Agent::new(provider, "mock", &root, &home).unwrap();
+    agent.set_budget(budget(8));
+    parallel(&mut agent, dirs);
+    let mut output = None;
+    agent
+        .turn("Propose", |event| {
+            if let Update::ToolResult(result) = event {
+                output = Some(serde_json::from_str::<Value>(&result.text()).unwrap());
+            }
+        })
+        .await
+        .unwrap();
+    let batch = output.unwrap();
+    assert_eq!(batch["overlap"]["path_count"], 66);
+    assert_eq!(batch["overlap"]["paths_omitted"], 2);
+    assert_eq!(batch["overlap"]["paths"].as_array().unwrap().len(), 64);
+    assert_eq!(batch["overlap"]["paths"][0]["path"], "file-000.txt");
+    assert_eq!(batch["overlap"]["paths"][63]["path"], "file-063.txt");
+    for index in 0..2 {
+        assert_eq!(
+            batch["results"][index]["proposal"]["changed_path_count"],
+            66
+        );
+        assert_eq!(batch["results"][index]["proposal"]["paths_omitted"], 2);
+    }
+    assert!(!root.join("file-000.txt").exists());
 }
 
 #[tokio::test]
@@ -470,6 +531,7 @@ async fn one_helper_cannot_write_to_another_helpers_copy() {
     );
     assert_eq!(batch["results"][1]["proposal"]["tool_errors"], 1);
     assert_eq!(batch["results"][1]["proposal"]["changed_path_count"], 0);
+    assert_eq!(batch["overlap"]["path_count"], 0);
     assert_eq!(
         fs::read_to_string(root.join("hello.txt")).unwrap(),
         "before\n"

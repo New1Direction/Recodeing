@@ -215,7 +215,7 @@ def parse_edit_batch(event):
     except (ValueError, RecursionError, InvalidStream) as exc:
         raise ClientError("The editable helper batch is invalid JSON.") from exc
     if (
-        not isinstance(batch, dict) or batch.get("format") != "recode-edit-batch@v1"
+        not isinstance(batch, dict) or batch.get("format") not in ("recode-edit-batch@v1", "recode-edit-batch@v2")
         or batch.get("reports_untrusted") is not True
         or batch.get("helper_applied_to_source") is not False
         or batch.get("same_starting_snapshot") is not True
@@ -240,7 +240,39 @@ def parse_edit_batch(event):
         wrapped = {"message":{"content":[{"type":"tool_result", "is_error":False,
                                             "content":json.dumps(proposal)}]}}
         items.append((identifier, parse_edit_proposal(wrapped)))
-    return items
+    if batch["format"] == "recode-edit-batch@v1":
+        return items, None
+    overlap = batch.get("overlap")
+    if not isinstance(overlap, dict):
+        raise ClientError("The editable helper batch has an invalid overlap report.")
+    count = overlap.get("path_count")
+    omitted = overlap.get("paths_omitted")
+    paths = overlap.get("paths")
+    if (
+        overlap.get("exact_paths_only") is not True
+        or not nonnegative_integer(count) or count > 300
+        or not nonnegative_integer(omitted)
+        or not isinstance(paths, list) or len(paths) > 64 or count != len(paths) + omitted
+    ):
+        raise ClientError("The editable helper batch has an invalid overlap report.")
+    checked = []
+    seen_paths = set()
+    for entry in paths:
+        if not isinstance(entry, dict):
+            raise ClientError("The editable helper batch has an invalid overlap report.")
+        path = entry.get("path")
+        helpers = entry.get("helpers")
+        if (
+            not bounded_string(path, 1024) or not path
+            or any(unicodedata.category(char) == "Cc" for char in path)
+            or path in seen_paths or not isinstance(helpers, list) or not 2 <= len(helpers) <= len(items)
+            or not all(isinstance(helper, str) and helper in seen for helper in helpers)
+            or len(set(helpers)) != len(helpers)
+        ):
+            raise ClientError("The editable helper batch has an invalid overlap report.")
+        seen_paths.add(path)
+        checked.append((path, list(helpers)))
+    return items, {"path_count":count, "paths_omitted":omitted, "paths":checked}
 
 
 def show_help():
@@ -276,6 +308,7 @@ class Console:
         self.events = 0
         self.proposal = None
         self.parallel_proposals = None
+        self.parallel_overlaps = None
         self.selected_proposal = None
 
     def handle_input(self, line):
@@ -324,13 +357,27 @@ class Console:
         parts = argument.split()
         if parts == ["help"]:
             print("[Use /proposal, /proposal paths, /proposal diff [PAGE],", flush=True)
-            print(" /proposal summary [PAGE], /proposal list, /proposal select N, or /proposal clear.]", flush=True)
+            print(" /proposal summary [PAGE], /proposal list, /proposal overlaps,", flush=True)
+            print(" /proposal select N, or /proposal clear.]", flush=True)
             return
         if parts == ["clear"]:
             self.proposal = None
             self.parallel_proposals = None
+            self.parallel_overlaps = None
             self.selected_proposal = None
             print("[Last proposal cleared from console memory.]", flush=True)
+            return
+        if parts == ["overlaps"]:
+            if self.parallel_proposals is None:
+                print("[No parallel editable proposal batch is available.]", flush=True)
+            elif self.parallel_overlaps is None:
+                print("[This batch did not report exact-path overlaps; the result is unknown.]", flush=True)
+            else:
+                overlap = self.parallel_overlaps
+                print(f"[Exact paths touched by multiple helpers: {overlap['path_count']}; other paths may still interact.]", flush=True)
+                for path, helpers in overlap["paths"]:
+                    print(f"  {safe_display(path)}: {', '.join(safe_display(helper) for helper in helpers)}", flush=True)
+                print(f"[Additional overlapping paths omitted: {overlap['paths_omitted']}.]", flush=True)
             return
         if parts == ["list"]:
             if self.parallel_proposals is None:
@@ -535,6 +582,7 @@ class Console:
             if tool.get("name") == "delegate_edit":
                 self.proposal = None
                 self.parallel_proposals = None
+                self.parallel_overlaps = None
                 self.selected_proposal = None
                 self.proposal = parse_edit_proposal(event)
                 if self.proposal is None:
@@ -547,13 +595,19 @@ class Console:
             elif tool.get("name") == "delegate_edits":
                 self.proposal = None
                 self.parallel_proposals = None
+                self.parallel_overlaps = None
                 self.selected_proposal = None
-                self.parallel_proposals = parse_edit_batch(event)
-                if self.parallel_proposals is None:
+                parsed = parse_edit_batch(event)
+                if parsed is None:
                     print("[Parallel editable helpers failed; no proposals were returned.]", flush=True)
                 else:
+                    self.parallel_proposals, self.parallel_overlaps = parsed
                     print(f"[Parallel editable helpers returned {len(self.parallel_proposals)} separate proposals; review conflicts.]", flush=True)
-                    print("[Use /proposal list or /proposal select N to review them.]", flush=True)
+                    if self.parallel_overlaps is None:
+                        print("[Exact-path overlaps were not reported; the result is unknown.]", flush=True)
+                    else:
+                        print(f"[Exact paths touched by multiple helpers: {self.parallel_overlaps['path_count']}; other paths may still interact.]", flush=True)
+                    print("[Use /proposal list, /proposal overlaps, or /proposal select N to review them.]", flush=True)
                     self.review_proposal("select 1")
             elif isinstance(tool.get("name"), str):
                 print(f"[Tool finished: {safe_display(tool['name'])}]", flush=True)

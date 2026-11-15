@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v32` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v33` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -430,6 +430,7 @@ and [Parallel editable helper proposals](#parallel-editable-helper-proposals) fo
 | `/proposal` | Show the latest editable helper proposal's counts, model requests, reported usage, and snapshot omissions. |
 | `/proposal paths`, `/proposal diff [PAGE]`, `/proposal summary [PAGE]` | Review its returned paths, diff, or summary. Pages start at 1. |
 | `/proposal list`, `/proposal select N` | List the latest parallel batch and select one proposal for review. |
+| `/proposal overlaps` | Show exact paths touched by more than one helper in the latest parallel batch. |
 | `/proposal clear` | Remove the latest proposal from console memory. |
 | `/cut` | Request cancellation of the current turn. |
 | `/finish` | Discard queued messages and finish the current turn before exiting. Answers and cut remain available. |
@@ -1237,10 +1238,18 @@ unknown.
 Add `--delegate-edit-parallel` alongside `--delegate-edit` and `--max-requests` to let the normal
 agent ask two or three editable helpers to work concurrently. Each receives a separate writable
 copy of one filtered starting snapshot. The helpers do not see one another's edits. Their proposals
-are returned separately in request order as `recode-edit-batch@v1`, each containing a
+are returned separately in request order as `recode-edit-batch@v2`, each containing a
 `recode-edit-proposal@v3` report. No proposal is merged or applied automatically; inspect the source
 and any overlapping edits before acting. In interactive `--gate ask` mode, one permission decision
 covers the whole batch. A one-shot run cannot answer permission questions.
+
+The batch's `overlap` field lists exact relative paths changed by multiple helpers, the associated
+helper IDs, and the total and omitted counts. It considers all changed paths even when an individual
+proposal's displayed path list is truncated; at most 64 overlapping paths are shown. A matching path
+does not prove a merge conflict, and different paths can still interact. Names are compared exactly,
+so aliases that differ by case or Unicode spelling may be missed. The comparison does not authenticate
+the source or detect file-mode changes. The console treats overlap information from older v1 batches
+as unknown. Terminal previews replace text-direction controls; JSON retains the original path values.
 
 Try a scripted pair that proposes conflicting edits to the same file:
 
@@ -1257,7 +1266,7 @@ cat hello.txt
 
 The terminal shows separate `alpha` and `beta` previews, and `cat` still prints `before`.
 `--stream-json` returns the full bounded batch as tool-result JSON text. In the interactive console,
-use `/proposal list` and `/proposal select N` to review each returned proposal.
+use `/proposal overlaps`, `/proposal list` and `/proposal select N` to review the batch.
 
 **Parallel editable-helper limits:** The batch consumes two or three of the shared three helper
 attempts for that user turn, including attempts used by read-only helpers. Every helper uses the

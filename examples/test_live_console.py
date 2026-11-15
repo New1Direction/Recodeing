@@ -113,8 +113,10 @@ def proposal_event(proposal, *, is_error=False):
 
 
 def batch_event(items, *, is_error=False, **overrides):
-    batch = {"format":"recode-edit-batch@v1", "reports_untrusted":True,
+    batch = {"format":"recode-edit-batch@v2", "reports_untrusted":True,
              "helper_applied_to_source":False, "same_starting_snapshot":True,
+             "overlap":{"exact_paths_only":True, "path_count":1, "paths_omitted":0,
+                        "paths":[{"path":"hello.txt", "helpers":["alpha", "beta"]}]},
              "results":[{"id":identifier, "proposal":proposal} for identifier, proposal in items]}
     batch.update(overrides)
     return {"type":"user", "session_id":None, "tool":{"name":"delegate_edits"},
@@ -385,12 +387,16 @@ class ConsoleUnitTests(unittest.TestCase):
         self.output.seek(0)
         self.output.truncate()
         console.handle_input("/proposal list")
+        console.handle_input("/proposal overlaps")
         console.handle_input("/proposal select 2")
         console.handle_input("/proposal")
         console.handle_input("/proposal select 0")
         output = self.output.getvalue()
         self.assertIn("1. alpha (selected)", output)
         self.assertIn("2. beta", output)
+        self.assertIn("hello.txt: alpha, beta", output)
+        self.assertIn("Exact paths touched by multiple helpers: 1", output)
+        self.assertIn("other paths may still interact", output)
         self.assertIn("Selected proposal 2: beta", output)
         self.assertIn("+beta", output)
         self.assertIn("Selected proposal 2/2: beta", output)
@@ -408,6 +414,10 @@ class ConsoleUnitTests(unittest.TestCase):
             batch_event([("same", editable_proposal()), ("same", editable_proposal())]),
             batch_event(valid, same_starting_snapshot=False),
             batch_event([("alpha", editable_proposal()), ("beta", editable_proposal(authenticated=True))]),
+            batch_event(valid, overlap={"exact_paths_only":True,"path_count":1,"paths_omitted":0,
+                                        "paths":[{"path":"hello.txt","helpers":["alpha","unknown"]}]}),
+            batch_event(valid, overlap={"exact_paths_only":True,"path_count":2,"paths_omitted":0,
+                                        "paths":[{"path":"hello.txt","helpers":["alpha","beta"]}]}),
             batch_event(valid, extra="x" * (256 * 1024)),
         ):
             console.handle_event(proposal_event(editable_proposal()))
@@ -419,6 +429,32 @@ class ConsoleUnitTests(unittest.TestCase):
         console.handle_event(batch_event([], is_error=True))
         self.assertIsNone(console.proposal)
         self.assertIsNone(console.parallel_proposals)
+
+    def test_legacy_parallel_batch_reports_overlap_as_unknown(self):
+        console = Console(CapturingWriter())
+        init(console)
+        event = batch_event([("alpha", editable_proposal()), ("beta", editable_proposal())],
+                            format="recode-edit-batch@v1")
+        block = event["message"]["content"][0]
+        legacy = json.loads(block["content"])
+        del legacy["overlap"]
+        block["content"] = json.dumps(legacy)
+        console.handle_event(event)
+        console.handle_input("/proposal overlaps")
+        self.assertIn("did not report exact-path overlaps; the result is unknown", self.output.getvalue())
+
+    def test_overlap_path_direction_controls_are_escaped(self):
+        console = Console(CapturingWriter())
+        init(console)
+        path = "looks-safe\u202etxt.rs"
+        event = batch_event([("alpha", editable_proposal()), ("beta", editable_proposal())],
+            overlap={"exact_paths_only":True,"path_count":1,"paths_omitted":0,
+                     "paths":[{"path":path,"helpers":["alpha","beta"]}]})
+        console.handle_event(event)
+        console.handle_input("/proposal overlaps")
+        output = self.output.getvalue()
+        self.assertNotIn("\u202e", output)
+        self.assertIn("looks-safe\\u202etxt.rs", output)
 
     @unittest.skipUnless(os.name == "posix", "the example needs Unix file descriptors")
     def test_selector_failure_happens_before_starting_the_child(self):
@@ -782,6 +818,8 @@ class ConsoleProcessTests(unittest.TestCase):
         self.until(lines, "[Idle;")
         self.send(child, "/proposal list\n")
         self.until(lines, "2. beta")
+        self.send(child, "/proposal overlaps\n")
+        self.until(lines, "hello.txt: alpha, beta")
         self.send(child, "/proposal select 2\n")
         self.until(lines, "+beta")
         self.send(child, "/finish\n")

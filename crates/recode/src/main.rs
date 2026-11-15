@@ -2018,11 +2018,13 @@ fn parse_choice_answer(question: &Question, line: &str) -> Option<Answer> {
     None
 }
 
-/// Prevent model and tool text from controlling the terminal.
+/// Prevent model and tool text from controlling or reordering the terminal display.
 fn terminal_safe(text: &str) -> String {
     text.chars()
         .map(|ch| {
-            if ch.is_control() && ch != '\n' && ch != '\t' {
+            if (ch.is_control() && ch != '\n' && ch != '\t')
+                || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            {
                 '\u{fffd}'
             } else {
                 ch
@@ -2311,6 +2313,46 @@ fn print_edit_batch(text: &str) {
     }
     if let Some(results) = results {
         eprintln!("[parallel editable proposals are separate; review conflicts before acting]");
+        let overlap = batch.get("overlap");
+        let overlap_count = overlap
+            .and_then(|value| value.get("path_count"))
+            .and_then(serde_json::Value::as_u64);
+        if let Some(count) = overlap_count {
+            eprintln!(
+                "[exact paths touched by multiple helpers: {count}; other paths may still interact]"
+            );
+            let mut shown = 0u64;
+            if let Some(paths) = overlap
+                .and_then(|value| value.get("paths"))
+                .and_then(serde_json::Value::as_array)
+            {
+                for entry in paths.iter().take(8) {
+                    let path = entry
+                        .get("path")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("unknown");
+                    let helpers = entry
+                        .get("helpers")
+                        .and_then(serde_json::Value::as_array)
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(serde_json::Value::as_str)
+                                .map(terminal_safe)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        })
+                        .unwrap_or_else(|| "unknown".into());
+                    eprintln!("  {}: {helpers}", terminal_safe(path));
+                    shown += 1;
+                }
+            }
+            if count > shown {
+                eprintln!("[{} overlapping path(s) not shown]", count - shown);
+            }
+        } else {
+            eprintln!("[overlapping paths: unknown]");
+        }
         for result in results {
             let id = result
                 .get("id")
