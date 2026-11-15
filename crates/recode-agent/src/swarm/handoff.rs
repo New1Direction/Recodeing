@@ -1403,22 +1403,12 @@ pub struct ApplyStatus {
 }
 
 pub fn inspect(workspace: &Path) -> Result<Option<ApplyStatus>, HandoffError> {
-    let path = workspace.join(JOURNAL_NAME);
-    let meta = match fs::symlink_metadata(&path) {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
+    let mut bytes = match progress::read_workspace_file(workspace, JOURNAL_NAME, MAX_JOURNAL) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(None),
+        Err(progress::ProgressError::Io(error)) => return Err(error.into()),
+        Err(_) => return Err(invalid("application journal is not safely readable")),
     };
-    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > MAX_JOURNAL {
-        return Err(invalid("application journal is not a bounded regular file"));
-    }
-    let mut bytes = Vec::new();
-    File::open(path)?
-        .take(MAX_JOURNAL + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_JOURNAL {
-        return Err(invalid("application journal is too large"));
-    }
     let incomplete_tail = !bytes.is_empty() && bytes.last() != Some(&b'\n');
     if incomplete_tail {
         bytes.truncate(
@@ -2735,6 +2725,20 @@ mod tests {
         fs::write(f.workspace.join("progress.jsonl"),
             "{\"format\":\"recode-swarm-progress@v1\",\"phase\":\"build\",\"status\":\"started\"}\n").unwrap();
         assert!(matches!(f.plan(), Err(HandoffError::Incomplete)));
+    }
+
+    #[test]
+    fn hardlinked_application_journal_is_not_used_to_report_recovery_state() {
+        let f = Fixture::new(None);
+        fs::write(f.workspace.join(JOURNAL_NAME), b"").unwrap();
+        fs::hard_link(f.workspace.join(JOURNAL_NAME), f.workspace.join("alias")).unwrap();
+        assert!(inspect(&f.workspace).is_err());
+    }
+
+    #[test]
+    fn missing_workspace_is_not_mistaken_for_a_missing_application_journal() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(inspect(&temp.path().join("missing")).is_err());
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use recode_core::Coded;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const FORMAT: &str = "recode-swarm-progress@v1";
@@ -250,26 +250,39 @@ pub(super) fn write_summary(workspace: &Path, summary: &RunSummary) -> Result<()
     Ok(())
 }
 
+/// Read one local record through a pinned workspace directory and reject observed file changes.
+/// A missing final file is distinct from an unreadable, linked, or changing one.
+pub(super) fn read_workspace_file(
+    workspace: &Path,
+    name: &str,
+    max_bytes: u64,
+) -> Result<Option<Vec<u8>>, ProgressError> {
+    // Preserve the existing ability to inspect a workspace reached through a directory symlink.
+    let resolved = fs::canonicalize(workspace)?;
+    let directory = recode_ffi::open_directory(&resolved).map_err(|_| ProgressError::Invalid)?;
+    let file = match recode_ffi::open_regular_beneath(&directory, Path::new(name)) {
+        Ok(file) => file,
+        Err(recode_ffi::NativeError::Native { os_error, .. })
+            if os_error != 0
+                && std::io::Error::from_raw_os_error(os_error).kind()
+                    == std::io::ErrorKind::NotFound =>
+        {
+            return Ok(None);
+        }
+        Err(_) => return Err(ProgressError::Invalid),
+    };
+    let (bytes, _) = super::snapshot::read_open_with_metadata(file, max_bytes)
+        .map_err(|_| ProgressError::Invalid)?;
+    Ok(Some(bytes))
+}
+
 /// Read an optional, unauthenticated summary without checking the journal.
 /// Callers must inspect the journal before treating it as a completed run; older or interrupted
 /// runs may have no summary, or may have one written before the completion record.
 pub fn read_summary(workspace: &Path) -> Result<Option<RunSummary>, ProgressError> {
-    let path = workspace.join("summary.json");
-    let metadata = match fs::symlink_metadata(&path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
+    let Some(bytes) = read_workspace_file(workspace, "summary.json", MAX_SUMMARY_BYTES)? else {
+        return Ok(None);
     };
-    if !metadata.file_type().is_file() || metadata.len() > MAX_SUMMARY_BYTES {
-        return Err(ProgressError::Invalid);
-    }
-    let mut bytes = Vec::new();
-    File::open(path)?
-        .take(MAX_SUMMARY_BYTES + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_SUMMARY_BYTES {
-        return Err(ProgressError::Invalid);
-    }
     let summary: RunSummary = serde_json::from_slice(&bytes).map_err(|_| ProgressError::Invalid)?;
     let roles = [
         Some(&summary.investigator),
@@ -298,18 +311,8 @@ pub fn read_summary(workspace: &Path) -> Result<Option<RunSummary>, ProgressErro
 
 /// Inspect a workspace's journal without starting agents or replaying any effects.
 pub fn inspect(workspace: &Path) -> Result<Summary, ProgressError> {
-    let path = workspace.join("progress.jsonl");
-    let metadata = fs::symlink_metadata(&path)?;
-    if !metadata.file_type().is_file() || metadata.len() > MAX_BYTES {
-        return Err(ProgressError::Invalid);
-    }
-    let mut bytes = Vec::new();
-    File::open(path)?
-        .take(MAX_BYTES + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err(ProgressError::Invalid);
-    }
+    let mut bytes = read_workspace_file(workspace, "progress.jsonl", MAX_BYTES)?
+        .ok_or_else(|| ProgressError::Io(std::io::Error::from(std::io::ErrorKind::NotFound)))?;
     let incomplete_tail = !bytes.is_empty() && bytes.last() != Some(&b'\n');
     if incomplete_tail {
         let end = bytes
@@ -452,6 +455,58 @@ mod tests {
             read_summary(temp.path()),
             Err(ProgressError::Invalid)
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hardlinked_summary_is_not_treated_as_completed_run_evidence() {
+        let temp = tempfile::tempdir().unwrap();
+        let summary = RunSummary {
+            format: SUMMARY_FORMAT.into(),
+            investigator: role_summary(),
+            test_scout: role_summary(),
+            builder: role_summary(),
+            first_review: None,
+            reviewer: role_summary(),
+            check: None,
+        };
+        write_summary(temp.path(), &summary).unwrap();
+        fs::hard_link(temp.path().join("summary.json"), temp.path().join("alias")).unwrap();
+        assert!(read_summary(temp.path()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hardlinked_progress_is_not_treated_as_completed_run_evidence() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut journal = Writer::create(temp.path()).unwrap();
+        journal.record(Phase::Run, Status::Complete).unwrap();
+        fs::hard_link(
+            temp.path().join("progress.jsonl"),
+            temp.path().join("alias"),
+        )
+        .unwrap();
+        assert!(inspect(temp.path()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inspection_accepts_a_workspace_directory_symlink() {
+        let temp = tempfile::tempdir().unwrap();
+        let workspace = temp.path().join("workspace");
+        fs::create_dir(&workspace).unwrap();
+        let mut journal = Writer::create(&workspace).unwrap();
+        journal.record(Phase::Run, Status::Complete).unwrap();
+        let alias = temp.path().join("workspace-link");
+        std::os::unix::fs::symlink(&workspace, &alias).unwrap();
+        assert!(inspect(&alias.join(".")).unwrap().complete);
+        assert!(read_summary(&alias).unwrap().is_none());
+    }
+
+    #[test]
+    fn missing_workspace_is_not_mistaken_for_a_missing_summary() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(read_summary(&temp.path().join("missing")).is_err());
     }
 
     #[test]

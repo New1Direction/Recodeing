@@ -1416,6 +1416,13 @@ copies are stable and does not replay any action. The journal is not tamper-evid
 `--swarm` cannot automatically resume a prior swarm. One-shot `--gate ask` cannot ask for approval
 and therefore refuses builder edits and checks that need approval.
 
+Inspection opens the progress, summary and application records relative to an opened workspace
+directory. It refuses a final record file that is a symlink, has multiple hard links, or is observed
+changing while read. A missing workspace is an error, not proof that a record is absent. Inspection
+of a live run can fail if a record changes; inspect again after it stops.
+Workspace path resolution can follow directory symlinks, and these reads are not atomic or protected
+against mount changes or every concurrent modification.
+
 For programmatic inspection, add `--swarm-inspect-json` to the inspection command. The
 `recode-swarm-inspection@v1` object contains the phase journal, any application journal, and a
 redacted preview when one is available. `summary.status` is `available`, `missing`, `invalid`,
