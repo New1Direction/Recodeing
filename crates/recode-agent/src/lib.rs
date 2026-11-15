@@ -9,6 +9,8 @@
 //! Commands run in the foreground. The redaction policy recognizes common credential formats but
 //! cannot detect every secret. File tools and the gate are not a substitute for an OS sandbox.
 
+mod approval;
+pub use approval::{MAX_APPROVAL_REVIEW_BYTES, valid_approval_answer};
 mod ask_choice;
 pub use ask_choice::valid_choice_answer;
 mod batch_read;
@@ -141,6 +143,19 @@ pub struct ChoiceRequest {
     reply: oneshot::Sender<Answer>,
 }
 
+/// A permission decision for one proposed call. Asynchronous approvals can only allow once or deny.
+pub struct ApprovalRequest {
+    pub question: Question,
+    reply: oneshot::Sender<Answer>,
+}
+
+impl ApprovalRequest {
+    /// Answer once. An error means the turn no longer accepts the answer.
+    pub fn answer(self, answer: Answer) -> Result<(), Answer> {
+        self.reply.send(answer)
+    }
+}
+
 impl ChoiceRequest {
     /// Answer once. An error means the turn no longer accepts the answer.
     pub fn answer(self, answer: Answer) -> Result<(), Answer> {
@@ -181,6 +196,7 @@ struct ToolAccess<'a> {
     can_ask: bool,
     cancel: Option<&'a CancellationToken>,
     choices: Option<&'a mpsc::Sender<ChoiceRequest>>,
+    approvals: Option<&'a mpsc::Sender<ApprovalRequest>>,
 }
 
 #[derive(Clone)]
@@ -527,7 +543,7 @@ impl Agent {
         self.turn_observed_inner(
             prompt,
             (on_update, on_observation),
-            (can_ask, ask, None),
+            (can_ask, ask, None, None),
             cancel,
         )
         .await
@@ -546,7 +562,37 @@ impl Agent {
         self.turn_observed_inner(
             prompt,
             (on_update, on_observation),
-            (false, |_: &Question| Answer::Unavailable, Some(choices)),
+            (
+                false,
+                |_: &Question| Answer::Unavailable,
+                Some(choices),
+                None,
+            ),
+            cancel,
+        )
+        .await
+    }
+
+    /// Run an interruptible turn with separate channels for model choices and single-call gate
+    /// approvals. Dropped channels, invalid answers and cancellation never approve a call.
+    pub async fn turn_observed_with_interactions(
+        &mut self,
+        prompt: &str,
+        on_update: impl FnMut(Update<'_>),
+        on_observation: impl FnMut(TurnObservation<'_>),
+        choices: mpsc::Sender<ChoiceRequest>,
+        approvals: Option<mpsc::Sender<ApprovalRequest>>,
+        cancel: CancellationToken,
+    ) -> Result<(), AgentError> {
+        self.turn_observed_inner(
+            prompt,
+            (on_update, on_observation),
+            (
+                false,
+                |_: &Question| Answer::Unavailable,
+                Some(choices),
+                approvals,
+            ),
             cancel,
         )
         .await
@@ -560,11 +606,12 @@ impl Agent {
             bool,
             impl FnMut(&Question) -> Answer,
             Option<mpsc::Sender<ChoiceRequest>>,
+            Option<mpsc::Sender<ApprovalRequest>>,
         ),
         cancel: CancellationToken,
     ) -> Result<(), AgentError> {
         let (on_update, mut on_observation) = callbacks;
-        let (can_ask, mut ask, choices) = interaction;
+        let (can_ask, mut ask, choices, approvals) = interaction;
         if cancel.is_cancelled() {
             return Err(AgentError::Stop(
                 "the turn was cancelled before it started".into(),
@@ -603,7 +650,12 @@ impl Agent {
             .run_turn(
                 prompt,
                 run.as_ref(),
-                (on_update, &mut on_observation, choices.as_ref()),
+                (
+                    on_update,
+                    &mut on_observation,
+                    choices.as_ref(),
+                    approvals.as_ref(),
+                ),
                 can_ask,
                 &mut ask,
                 &cancel,
@@ -719,12 +771,13 @@ impl Agent {
             impl FnMut(Update<'_>),
             &mut impl FnMut(TurnObservation<'_>),
             Option<&mpsc::Sender<ChoiceRequest>>,
+            Option<&mpsc::Sender<ApprovalRequest>>,
         ),
         can_ask: bool,
         ask: &mut impl FnMut(&Question) -> Answer,
         cancel: &CancellationToken,
     ) -> Result<(), AgentError> {
-        let (mut on_update, on_observation, choices) = callbacks;
+        let (mut on_update, on_observation, choices, approvals) = callbacks;
         let cleaned = clean_text(prompt)?;
         if cleaned != prompt {
             on_update(Update::Notice(
@@ -897,6 +950,7 @@ impl Agent {
                                     can_ask,
                                     cancel: Some(cancel),
                                     choices,
+                                    approvals,
                                 },
                                 ask,
                             )
@@ -1026,6 +1080,7 @@ impl Agent {
                         can_ask: false,
                         cancel: None,
                         choices: None,
+                        approvals: None,
                     },
                     &mut |_| Answer::Unavailable,
                 )
@@ -1078,6 +1133,42 @@ impl Agent {
         }
     }
 
+    async fn resolve_gate(
+        &self,
+        decision: Decision,
+        call: &ToolCall,
+        ask: &mut impl FnMut(&Question) -> Answer,
+        approvals: Option<&mpsc::Sender<ApprovalRequest>>,
+        cancel: Option<&CancellationToken>,
+    ) -> Decision {
+        let Decision::Ask { ticket } = decision else {
+            return decision;
+        };
+        let mut answer = if let Some(approvals) = approvals {
+            // Modified calls are not dispatched by this agent; never ask to approve one.
+            if ticket.input.is_some() {
+                Answer::Unavailable
+            } else {
+                match approval::ask(approvals, &ticket.question, call, cancel).await {
+                    Ok(answer) => answer,
+                    Err(()) => {
+                        return Decision::Block {
+                            code: recode_gate::BlockCode::ApprovalUnavailable,
+                            message: "Approval could not be requested because its review details are unsafe, contain recognized credentials, or exceed the size limit; the call did not run. Do not retry it automatically.".into(),
+                            by: "ask.review_unavailable".into(),
+                        };
+                    }
+                }
+            }
+        } else {
+            ask(&ticket.question)
+        };
+        if approvals.is_some() && cancel.is_some_and(CancellationToken::is_cancelled) {
+            answer = Answer::Unavailable;
+        }
+        self.gate.resolve(&ticket, &answer).decision
+    }
+
     async fn call_tool(
         &self,
         call: &ToolCall,
@@ -1091,6 +1182,7 @@ impl Agent {
             can_ask,
             cancel,
             choices,
+            approvals,
         } = access;
         if !self.profile.allows(&call.name) {
             return Ok(ToolOutput::error(
@@ -1122,15 +1214,12 @@ impl Agent {
                 .check(
                     GateRequest::new(call, spec, &facts)
                         .cwd(&self.root)
-                        .can_ask(can_ask),
+                        .can_ask(can_ask || approvals.is_some()),
                 )
                 .await;
-            let decision = match outcome.decision {
-                Decision::Ask { ticket } => {
-                    self.gate.resolve(&ticket, &ask(&ticket.question)).decision
-                }
-                other => other,
-            };
+            let decision = self
+                .resolve_gate(outcome.decision, call, ask, approvals, cancel)
+                .await;
             return match decision {
                 Decision::Allow => {
                     let cancel = cancel.cloned().unwrap_or_default();
@@ -1170,7 +1259,9 @@ impl Agent {
             };
         }
         if call.name == "batch_read" {
-            return self.call_batch_read(call, spec, can_ask, ask, cancel).await;
+            return self
+                .call_batch_read(call, spec, (can_ask, approvals), ask, cancel)
+                .await;
         }
         if call.name == "ask_choice" {
             return ask_choice::call(call, can_ask, ask, choices, cancel).await;
@@ -1192,11 +1283,13 @@ impl Agent {
             return Ok(self.skills.load(call));
         }
         if call.name == "delegate_investigation" {
-            return self.call_delegate(call, spec, can_ask, ask, cancel).await;
+            return self
+                .call_delegate(call, spec, (can_ask, approvals), ask, cancel)
+                .await;
         }
         if call.name == "delegate_investigations" {
             return self
-                .call_delegate_batch(call, spec, can_ask, ask, cancel)
+                .call_delegate_batch(call, spec, (can_ask, approvals), ask, cancel)
                 .await;
         }
         let prepared = match recode_tools::prepare(call, &self.root) {
@@ -1238,13 +1331,12 @@ impl Agent {
             .check(
                 GateRequest::new(call, spec, &facts)
                     .cwd(&self.root)
-                    .can_ask(can_ask),
+                    .can_ask(can_ask || approvals.is_some()),
             )
             .await;
-        let decision = match outcome.decision {
-            Decision::Ask { ticket } => self.gate.resolve(&ticket, &ask(&ticket.question)).decision,
-            other => other,
-        };
+        let decision = self
+            .resolve_gate(outcome.decision, call, ask, approvals, cancel)
+            .await;
         match decision {
             Decision::Allow => {
                 if cancel.is_some_and(CancellationToken::is_cancelled) {

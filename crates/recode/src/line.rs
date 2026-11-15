@@ -4,7 +4,10 @@ use super::InterruptState;
 use super::live_input::{InputLines, LiveEvent, LiveInput};
 use anyhow::{Context, Result, bail};
 use recode_agent::budget::RunBudget;
-use recode_agent::{Agent, ChoiceRequest, TurnObservation, Update, valid_choice_answer};
+use recode_agent::{
+    Agent, ApprovalRequest, ChoiceRequest, MAX_APPROVAL_REVIEW_BYTES, TurnObservation, Update,
+    valid_approval_answer, valid_choice_answer,
+};
 use recode_core::{
     AgentCommand, AgentEvent, Answer, Block, CancellationToken, Coded, Delivery, GateVerdict,
     NoticeLevel, RunId, StopReason, ToolOutput, Usage,
@@ -69,7 +72,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         "server_processes_sandboxed": false
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v10",
+        "format": "recode-cli-capabilities@v11",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -107,8 +110,10 @@ pub(super) fn print_capabilities() -> Result<()> {
             "punch_in_while_running": false,
             "bounce": false,
             "answer": true,
-            "answer_choices_only": true,
-            "permission_answer": false,
+            "answer_choices_only": false,
+            "permission_answer": true,
+            "permission_scope": "one_call",
+            "permission_review_max_bytes": MAX_APPROVAL_REVIEW_BYTES,
             "resume_started_cut_turn": false
         },
         "delegation": {
@@ -127,7 +132,7 @@ pub(super) fn print_capabilities() -> Result<()> {
             "max_options": 5,
             "unavailable_answer_stops_turn": true,
             "live_json_answer": true,
-            "live_json_permission_answer": false
+            "live_json_permission_answer": true
         },
         "skills": {
             "flag": "--skill",
@@ -346,22 +351,79 @@ impl Emitter {
     }
 }
 
-struct PendingChoice {
-    id: String,
-    request: ChoiceRequest,
+enum QuestionRequest {
+    Choice(ChoiceRequest),
+    Approval(ApprovalRequest),
 }
 
-fn close_choice(
+impl QuestionRequest {
+    fn question(&self) -> &recode_core::Question {
+        match self {
+            Self::Choice(request) => &request.question,
+            Self::Approval(request) => &request.question,
+        }
+    }
+
+    fn accepts(&self, value: &str) -> bool {
+        match self {
+            Self::Choice(request) => valid_choice_answer(&request.question, value),
+            Self::Approval(request) => valid_approval_answer(&request.question, value),
+        }
+    }
+
+    fn answer(self, answer: Answer) -> bool {
+        match self {
+            Self::Choice(request) => request.answer(answer).is_ok(),
+            Self::Approval(request) => request.answer(answer).is_ok(),
+        }
+    }
+}
+
+struct PendingQuestion {
+    id: String,
+    request: QuestionRequest,
+}
+
+fn close_question(
     emitter: &mut Emitter,
-    pending: &mut Option<PendingChoice>,
+    pending: &mut Option<PendingQuestion>,
     answer: Answer,
 ) -> bool {
-    let Some(choice) = pending.take() else {
+    let Some(question) = pending.take() else {
         return false;
     };
-    let delivered = choice.request.answer(answer).is_ok();
-    emitter.event(AgentEvent::AskClosed { id: choice.id });
+    let delivered = question.request.answer(answer);
+    emitter.event(AgentEvent::AskClosed { id: question.id });
     delivered
+}
+
+fn offer_question(
+    emitter: &mut Emitter,
+    pending: &mut Option<PendingQuestion>,
+    request: QuestionRequest,
+    run: &RunId,
+    next_question: &mut u64,
+    input_available: bool,
+    cancel: &CancellationToken,
+) {
+    if !input_available || cancel.is_cancelled() {
+        request.answer(Answer::Unavailable);
+    } else if pending.is_some() {
+        request.answer(Answer::Unavailable);
+        cancel.cancel();
+    } else if let Some(next) = next_question.checked_add(1) {
+        *next_question = next;
+        let id = format!("ask_{}_{}", run.as_str(), next);
+        let question = request.question().clone();
+        *pending = Some(PendingQuestion {
+            id: id.clone(),
+            request,
+        });
+        emitter.event(AgentEvent::Asked { id, question });
+    } else {
+        request.answer(Answer::Unavailable);
+        cancel.cancel();
+    }
 }
 
 // False means input is closed or cut; any active turn must settle before returning.
@@ -370,7 +432,7 @@ fn handle_live(
     emitter: &mut Emitter,
     cancel: &CancellationToken,
     pending: &mut VecDeque<(String, Delivery)>,
-    question: &mut Option<PendingChoice>,
+    question: &mut Option<PendingQuestion>,
     running: bool,
 ) -> bool {
     match event {
@@ -387,7 +449,7 @@ fn handle_live(
                     });
                 }
                 cancel.cancel();
-                close_choice(emitter, question, Answer::Unavailable);
+                close_question(emitter, question, Answer::Unavailable);
                 false
             }
             Ok(Some(AgentCommand::Cut)) => {
@@ -460,12 +522,12 @@ fn handle_live(
                     emitter.input_error(recode_line::LineError::BadField {
                         line: number,
                         field: "id".into(),
-                        problem: "does not identify an open choice".into(),
+                        problem: "does not identify an open question".into(),
                     });
                     return true;
                 };
                 let valid = match &answer {
-                    Answer::Chose { value } => valid_choice_answer(&choice.request.question, value),
+                    Answer::Chose { value } => choice.request.accepts(value),
                     Answer::Dismissed => true,
                     Answer::Unavailable => false,
                 };
@@ -473,9 +535,9 @@ fn handle_live(
                     emitter.input_error(recode_line::LineError::BadField {
                         line: number,
                         field: "value".into(),
-                        problem: "is not a valid answer to the open choice".into(),
+                        problem: "is not a valid answer to the open question".into(),
                     });
-                } else if !close_choice(emitter, question, answer) {
+                } else if !close_question(emitter, question, answer) {
                     emitter.input_error(recode_line::LineError::BadField {
                         line: number,
                         field: "id".into(),
@@ -515,7 +577,7 @@ fn handle_live(
             pending.clear();
             emitter.event(AgentEvent::Pending { count: 0 });
             cancel.cancel();
-            close_choice(emitter, question, Answer::Unavailable);
+            close_question(emitter, question, Answer::Unavailable);
             false
         }
         Some(LiveEvent::ReadError { number }) => {
@@ -526,11 +588,11 @@ fn handle_live(
             pending.clear();
             emitter.event(AgentEvent::Pending { count: 0 });
             cancel.cancel();
-            close_choice(emitter, question, Answer::Unavailable);
+            close_question(emitter, question, Answer::Unavailable);
             false
         }
         Some(LiveEvent::End) | None => {
-            close_choice(emitter, question, Answer::Unavailable);
+            close_question(emitter, question, Answer::Unavailable);
             false
         }
     }
@@ -623,8 +685,9 @@ pub(super) async fn run(
     let live_mode = live_input.is_some();
     let mut pending: VecDeque<_> = prompts.iter().cloned().collect();
     let (choice_sender, mut choice_receiver) = mpsc::channel::<ChoiceRequest>(1);
-    let mut pending_choice = None;
-    let mut next_choice = 0u64;
+    let (approval_sender, mut approval_receiver) = mpsc::channel::<ApprovalRequest>(1);
+    let mut pending_question = None;
+    let mut next_question = 0u64;
     let mut idle_announced = false;
     let mut run = RunId::new();
     let mut result = Ok(());
@@ -640,7 +703,7 @@ pub(super) async fn run(
                 }
                 tokio::select! {
                     event = input.next() => {
-                        if !handle_live(event, &mut emitter.borrow_mut(), &cancel, &mut pending, &mut pending_choice, false) {
+                        if !handle_live(event, &mut emitter.borrow_mut(), &cancel, &mut pending, &mut pending_question, false) {
                             live_input = None;
                         }
                     }
@@ -660,7 +723,7 @@ pub(super) async fn run(
         emitter
             .borrow_mut()
             .event(AgentEvent::TurnStarted { run: run.clone() });
-        let turn = agent.turn_observed_with_choices(
+        let turn = agent.turn_observed_with_interactions(
             &prompt,
             |update| {
                 if let Update::Notice(text) = update {
@@ -740,6 +803,7 @@ pub(super) async fn run(
                 emitter.borrow_mut().event(event);
             },
             choice_sender.clone(),
+            live_mode.then(|| approval_sender.clone()),
             cancel.clone(),
         );
         tokio::pin!(turn);
@@ -750,21 +814,16 @@ pub(super) async fn run(
                 result = &mut turn => break result,
                 request = choice_receiver.recv() => {
                     if let Some(request) = request {
-                        if !input_available || cancel.is_cancelled() {
-                            let _ = request.answer(Answer::Unavailable);
-                        } else if pending_choice.is_some() {
-                            let _ = request.answer(Answer::Unavailable);
-                            cancel.cancel();
-                        } else if let Some(next) = next_choice.checked_add(1) {
-                            next_choice = next;
-                            let id = format!("ask_{}_{}", run.as_str(), next);
-                            let question = request.question.clone();
-                            pending_choice = Some(PendingChoice { id: id.clone(), request });
-                            emitter.borrow_mut().event(AgentEvent::Asked { id, question });
-                        } else {
-                            let _ = request.answer(Answer::Unavailable);
-                            cancel.cancel();
-                        }
+                        offer_question(&mut emitter.borrow_mut(), &mut pending_question,
+                            QuestionRequest::Choice(request), &run, &mut next_question,
+                            input_available, &cancel);
+                    }
+                }
+                request = approval_receiver.recv() => {
+                    if let Some(request) = request {
+                        offer_question(&mut emitter.borrow_mut(), &mut pending_question,
+                            QuestionRequest::Approval(request), &run, &mut next_question,
+                            input_available, &cancel);
                     }
                 }
                 event = async {
@@ -773,19 +832,19 @@ pub(super) async fn run(
                         None => std::future::pending().await,
                     }
                 }, if input_available => {
-                    if !handle_live(event, &mut emitter.borrow_mut(), &cancel, &mut pending, &mut pending_choice, true) {
+                    if !handle_live(event, &mut emitter.borrow_mut(), &cancel, &mut pending, &mut pending_question, true) {
                         live_input = None;
                     }
                 }
                 _ = cancel.cancelled(), if !cancellation_handled => {
                     cancellation_handled = true;
-                    close_choice(&mut emitter.borrow_mut(), &mut pending_choice, Answer::Unavailable);
+                    close_question(&mut emitter.borrow_mut(), &mut pending_question, Answer::Unavailable);
                 }
             }
         };
-        close_choice(
+        close_question(
             &mut emitter.borrow_mut(),
-            &mut pending_choice,
+            &mut pending_question,
             Answer::Unavailable,
         );
         if result.is_err() || cancel.is_cancelled() {

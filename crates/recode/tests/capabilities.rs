@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v10");
+    assert_eq!(report["format"], "recode-cli-capabilities@v11");
     assert_eq!(report["line_protocol"], "recode-line@v1");
     assert_eq!(report["json_input"]["flag"], "--stream-input");
     assert_eq!(report["json_input"]["max_total_bytes"], 256 * 1024);
@@ -39,8 +39,13 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(report["live_json_input"]["punch_in_while_running"], false);
     assert_eq!(report["live_json_input"]["bounce"], false);
     assert_eq!(report["live_json_input"]["answer"], true);
-    assert_eq!(report["live_json_input"]["answer_choices_only"], true);
-    assert_eq!(report["live_json_input"]["permission_answer"], false);
+    assert_eq!(report["live_json_input"]["answer_choices_only"], false);
+    assert_eq!(report["live_json_input"]["permission_answer"], true);
+    assert_eq!(report["live_json_input"]["permission_scope"], "one_call");
+    assert_eq!(
+        report["live_json_input"]["permission_review_max_bytes"],
+        16 * 1024
+    );
     assert_eq!(report["live_json_input"]["resume_started_cut_turn"], false);
     assert_eq!(report["delegation"]["parallel_batches"], true);
     assert_eq!(
@@ -55,7 +60,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(report["questions"]["max_options"], 5);
     assert_eq!(report["questions"]["unavailable_answer_stops_turn"], true);
     assert_eq!(report["questions"]["live_json_answer"], true);
-    assert_eq!(report["questions"]["live_json_permission_answer"], false);
+    assert_eq!(report["questions"]["live_json_permission_answer"], true);
     assert_eq!(report["skills"]["flag"], "--skill");
     assert_eq!(report["skills"]["max_selected"], 8);
     assert_eq!(report["skills"]["max_file_bytes"], 64 * 1024);

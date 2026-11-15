@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use tokio::sync::mpsc;
 
 struct Fake {
     calls: AtomicUsize,
@@ -274,6 +275,41 @@ async fn project_approval_revoked_during_gate_prompt_prevents_dispatch() {
         )
         .await
         .unwrap();
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+    assert!(format!("{:?}", provider.requests()[1].messages.last()).contains("awaiting-approval"));
+    hub.shutdown().await;
+}
+
+#[tokio::test]
+async fn project_approval_revoked_during_live_gate_prompt_prevents_dispatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, fake, approvals) = setup(dir.path(), true, false, "Inspect", "ok").await;
+    let provider = provider();
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.attach_mcp(hub.clone()).unwrap();
+    agent.set_gate_mode(GateMode::Workspace).unwrap();
+    let project_root = hub.project_root().to_path_buf();
+    let (choices, _choice_receiver) = mpsc::channel(1);
+    let (sender, mut receiver) = mpsc::channel(1);
+    let turn = agent.turn_observed_with_interactions(
+        "Inspect",
+        |_| {},
+        |_| {},
+        choices,
+        Some(sender),
+        CancellationToken::new(),
+    );
+    let answer = async {
+        let request = receiver.recv().await.unwrap();
+        assert!(approvals.revoke(&project_root, "local").unwrap());
+        request
+            .answer(Answer::Chose {
+                value: recode_gate::OPTION_ALLOW_ONCE.into(),
+            })
+            .unwrap();
+    };
+    let (result, ()) = tokio::join!(turn, answer);
+    result.unwrap();
     assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
     assert!(format!("{:?}", provider.requests()[1].messages.last()).contains("awaiting-approval"));
     hub.shutdown().await;

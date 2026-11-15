@@ -119,7 +119,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v10` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v11` JSON object describing the built-in
 JSON input and output limits, questions, skills, and read-only delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -211,11 +211,19 @@ While a turn is active, `{"type":"cut"}` requests cancellation and discards queu
 When the agent needs a choice, it emits a `system`/`ask` line with `question.kind` set to
 `choice` and an opaque `id`. Reply with `{"type":"answer","id":"<id from ask>","value":"SQLite"}`,
 using an offered option exactly (after trimming whitespace) or another single-line answer when
-`allow_other` is true. To
-dismiss it, send `dismissed: true` instead of `value`. An invalid value or stale ID produces an
+`allow_other` is true. To dismiss it, send `dismissed: true` instead of `value`. An invalid value
+or stale ID produces an
 `input_error` and leaves the question open. A matching answer, cut or input EOF closes it with
 `system`/`ask_closed`; dismissal or EOF stops the turn without guessing. Question IDs match
 replies but are not authentication tokens.
+
+With `--gate ask`, a permission question uses the same `ask` event, but `question.kind` is omitted
+(or `permission` in compatible clients). Its detail includes the proposed tool name, call ID and
+complete input. Review these before replying with `{"type":"answer","id":"<id from ask>","value":"Allow once"}`
+or `"Deny"`. Only these exact options are accepted after trimming whitespace. Approval applies to
+that one call, not later calls. Dismissal or EOF refuses the call; the agent may continue without
+it. The live interface refuses to offer approval when the complete serialized review exceeds
+16 KiB or contains recognized credentials or unsafe display characters.
 
 **Live-input limits:** The entire session accepts at most 256 KiB of input, including controls
 and line endings. `punch_in` during an active turn, `shutdown` during an active turn, `bounce`,
@@ -225,10 +233,13 @@ errors. Unlike the batch mode, live input is validated as it arrives; earlier tu
 have changed files when a later line is rejected. Exceeding the byte limit or an input read error
 reports an error and cancels the session. A cut can race with completion and does not roll back
 file changes or prove that a provider did no work. A started saved turn that was cut cannot be
-resumed automatically. With `--gate ask`, actions requiring approval are refused because live input
-cannot answer permission questions. There are no live token deltas. The stdin reader may remain
-blocked in a detached thread until the process exits. An open choice has no timeout and can wait
-until an answer, cut, input EOF or interruption. Common credential patterns in answers are
+resumed automatically. One-shot and queued JSON sessions cannot answer permission questions.
+The process does not authenticate whoever controls its stdin; a client should render review text
+as untrusted data. An approval covers the proposed input, not changes to files or the environment
+while the person is reviewing it. The gate is not a sandbox, and a command or external tool may
+have effects beyond those visible in its input. There are no live token deltas. The stdin reader
+may remain blocked in a detached thread until the process exits. An open question has no timeout and can wait
+until an answer, cut, input EOF or interruption. Common credential patterns in choice answers are
 redacted before model use or storage; other private information may remain.
 
 For a small independent consumer, pipe the stream to the included Python 3 example. In Bash,
@@ -471,7 +482,8 @@ environment-variable values.
 Only selected servers start. Their tools are offered to the normal agent and cross its permission
 gate. The default `free` mode allows external tool calls without a question; `workspace` and
 `ask` require approval for each external call unless a rule or remembered approval allows it.
-In one-shot and JSON modes where nobody can answer, calls requiring approval are refused.
+In one-shot and queued JSON modes, calls requiring approval are refused. Live JSON can approve
+one call at a time as described above.
 
 The CLI reads **only user settings** for this option. It does not load or start project MCP
 settings, even if a project uses the same server name. Without `--personal`, `recode mcp inspect`

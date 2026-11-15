@@ -373,10 +373,13 @@ A helper agent began or ended. Both lines belong to the agent that started the o
 carries the same `id`. `ask_closed`: the question no longer needs an answer because it was
 answered, became unavailable, or the turn was cut.
 
-The current CLI emits at most one open `choice` in `--live-input` mode. It rejects a stale ID or
+The current CLI emits at most one open question in `--live-input` mode. It rejects a stale ID or
 invalid value with `input_error` while keeping the question open. Input EOF, cut or interruption
-closes the question; EOF and dismissal stop the turn rather than inventing an answer. The CLI does
-not offer permission questions over live input. IDs are correlation values, not authentication.
+closes the question. EOF and dismissal stop an unanswered choice turn; for a permission question,
+they refuse the call and the agent may continue. Live permission questions offer only `Allow once`
+and `Deny`, with the complete proposed call in `detail`; an unreviewable or oversized call is
+refused without a question. IDs are correlation values, not authentication. Call input and review
+details are untrusted data.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -388,7 +391,7 @@ not offer permission questions over live input. IDs are correlation values, not 
 | `question.allow_other` | boolean | `ask` only. Whether text that is not one of the options is accepted. |
 
 ```json
-{"type":"system","subtype":"ask","id":"ask_1","question":{"title":"Regenerate the lockfile?","options":["Yes","No"],"allow_other":false},"parent_tool_use_id":null,"session_id":"tk_01k742sg00040g2081040g2081"}
+{"type":"system","subtype":"ask","id":"ask_1","question":{"title":"Allow write_file?","detail":"Review the proposed call here.","options":["Allow once","Deny"],"allow_other":false},"parent_tool_use_id":null,"session_id":"tk_01k742sg00040g2081040g2081"}
 {"type":"system","subtype":"ask_closed","id":"ask_1","parent_tool_use_id":null,"session_id":"tk_01k742sg00040g2081040g2081"}
 {"type":"system","subtype":"ask","id":"ask_2","question":{"kind":"choice","title":"Which database?","options":["SQLite","Postgres"],"allow_other":true},"parent_tool_use_id":null,"session_id":"tk_01k742sg00040g2081040g2081"}
 {"type":"system","subtype":"ask_closed","id":"ask_2","parent_tool_use_id":null,"session_id":"tk_01k742sg00040g2081040g2081"}

@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
+use tokio::sync::mpsc;
 
 fn directories(home: &Path, data: &Path) -> Dirs {
     Dirs {
@@ -263,6 +264,59 @@ async fn ask_mode_runs_the_batch_after_explicit_approval() {
             .unwrap()
             .contains("hello")
     );
+}
+
+#[tokio::test]
+async fn asynchronous_single_call_approval_allows_a_local_read_batch() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let home = temp.path().join("home");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&home).unwrap();
+    fs::write(root.join("hello.txt"), "hello\n").unwrap();
+    let input = json!({"calls":[{"id":"read", "worker":"local-a", "operation":{"type":"read_file", "path":"hello.txt"}}]});
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::tool("batch_read", input), MockStep::text("Done.")],
+    ));
+    let mut agent = Agent::new(provider, "mock", &root, &home).unwrap();
+    agent.enable_local_workers(directories(&home, &home.join("data")));
+    agent.set_gate_mode(GateMode::Ask).unwrap();
+    let (choices, _choice_receiver) = mpsc::channel(1);
+    let (sender, mut receiver) = mpsc::channel(1);
+    let mut output = String::new();
+    let turn = agent.turn_observed_with_interactions(
+        "Inspect",
+        |event| {
+            if let Update::ToolResult(result) = event {
+                output = result.text();
+            }
+        },
+        |_| {},
+        choices,
+        Some(sender),
+        CancellationToken::new(),
+    );
+    let answer = async {
+        let request = receiver.recv().await.unwrap();
+        assert!(
+            request
+                .question
+                .detail
+                .as_deref()
+                .unwrap()
+                .contains("batch_read")
+        );
+        request
+            .answer(Answer::Chose {
+                value: "Allow once".into(),
+            })
+            .unwrap();
+    };
+    let (result, ()) = tokio::join!(turn, answer);
+    result.unwrap();
+    assert!(output.contains("recode-worker-report@v2"));
+    assert!(output.contains("hello"));
 }
 
 #[tokio::test]

@@ -44,7 +44,7 @@ struct Args {
     /// Read up to 16 queued text-only recode-line@v1 user messages from stdin until EOF.
     #[arg(long, conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
     stream_input: bool,
-    /// Run a live JSON session with queued text, unsend, cut and idle shutdown.
+    /// Run a live JSON session with queued text, questions, cut and idle shutdown.
     #[arg(long, requires = "stream_json", conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
     live_input: bool,
     /// Emit recode-line@v1 JSON lines for one or more prompts.

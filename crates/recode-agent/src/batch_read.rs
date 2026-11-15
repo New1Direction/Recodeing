@@ -1,7 +1,7 @@
 //! Opt-in model-facing access to the local, read-only worker dispatcher.
 
 use crate::swarm::workers::{self, BatchEntry, BatchFile, LocalReport, Outcome, WorkerError};
-use crate::{Agent, AgentError};
+use crate::{Agent, AgentError, ApprovalRequest};
 use recode_core::config::GateSettings;
 use recode_core::{
     Answer, CallFacts, CancellationToken, Coded, Effect, Question, ToolCall, ToolOutput, ToolSpec,
@@ -10,6 +10,7 @@ use recode_gate::{Decision, GateRequest, GuardDirs, GuardedSet};
 use serde::Deserialize;
 use serde_json::json;
 use std::path::Path;
+use tokio::sync::mpsc;
 
 const MAX_RESULT_JSON_BYTES: usize = 2048;
 const MAX_REPORT_BYTES: usize = 64 * 1024;
@@ -66,10 +67,11 @@ impl Agent {
         &self,
         call: &ToolCall,
         spec: &ToolSpec,
-        can_ask: bool,
+        interaction: (bool, Option<&mpsc::Sender<ApprovalRequest>>),
         ask: &mut impl FnMut(&Question) -> Answer,
         cancel: Option<&CancellationToken>,
     ) -> Result<ToolOutput, AgentError> {
+        let (can_ask, approvals) = interaction;
         let Some(dirs) = self.worker_dirs.as_ref() else {
             return Ok(ToolOutput::error("local workers are not enabled"));
         };
@@ -132,13 +134,12 @@ impl Agent {
             .check(
                 GateRequest::new(call, spec, &facts)
                     .cwd(&self.root)
-                    .can_ask(can_ask),
+                    .can_ask(can_ask || approvals.is_some()),
             )
             .await;
-        let decision = match outcome.decision {
-            Decision::Ask { ticket } => self.gate.resolve(&ticket, &ask(&ticket.question)).decision,
-            other => other,
-        };
+        let decision = self
+            .resolve_gate(outcome.decision, call, ask, approvals, cancel)
+            .await;
         match decision {
             Decision::Block { code, message, by } => {
                 return Ok(crate::gate_blocked(code.as_str(), &message, &by));

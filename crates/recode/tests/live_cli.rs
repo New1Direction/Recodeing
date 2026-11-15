@@ -199,7 +199,7 @@ fn live_cut_closes_a_waiting_choice() {
 }
 
 #[test]
-fn live_choice_does_not_enable_permission_approval() {
+fn denying_a_live_permission_blocks_the_call() {
     let temp = tempfile::tempdir().unwrap();
     let script = temp.path().join("script.json");
     fs::write(
@@ -218,7 +218,20 @@ fn live_choice_does_not_enable_permission_approval() {
         "{\"type\":\"user\",\"message\":{\"content\":\"Write\"}}\n",
     );
     first(&receiver);
-    let mut events = until(&mut child, &receiver, "idle");
+    let ask = until(&mut child, &receiver, "ask").pop().unwrap();
+    assert!(
+        ask["question"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("blocked.txt")
+    );
+    let id = ask["id"].as_str().unwrap();
+    send(
+        &mut child,
+        &format!("{}\n", json!({"type":"answer", "id":id, "value":"Deny"})),
+    );
+    let mut events = until(&mut child, &receiver, "ask_closed");
+    events.extend(until(&mut child, &receiver, "idle"));
     send(&mut child, "{\"type\":\"shutdown\"}\n");
     let (status, rest) = finish(child, receiver, reader);
     events.extend(rest);
@@ -229,7 +242,220 @@ fn live_choice_does_not_enable_permission_approval() {
             .iter()
             .any(|event| event["subtype"] == "gate" && event["verdict"] == "blocked")
     );
+}
+
+#[test]
+fn live_permission_requires_an_explicit_allow_once_before_writing() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"tool_calls":[{"name":"write_file", "input":{"path":"approved.txt", "content":"approved"}}]},
+            {"text":"Done."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) =
+        start_extra(temp.path(), &script, false, &["--gate", "ask"]);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Write\"}}\n",
+    );
+    first(&receiver);
+    let ask = until(&mut child, &receiver, "ask").pop().unwrap();
+    assert_eq!(
+        ask["question"]["kind"].as_str().unwrap_or("permission"),
+        "permission"
+    );
+    assert_eq!(ask["question"]["options"], json!(["Allow once", "Deny"]));
+    assert_eq!(ask["question"]["allow_other"], false);
+    let detail = ask["question"]["detail"].as_str().unwrap();
+    assert!(detail.contains("approved.txt"));
+    assert!(detail.contains("approved"));
+    assert!(!temp.path().join("approved.txt").exists());
+    let id = ask["id"].as_str().unwrap();
+    send(
+        &mut child,
+        &format!("{}\n", json!({"type":"answer", "id":id, "value":"yes"})),
+    );
+    until(&mut child, &receiver, "input_error");
+    assert!(!temp.path().join("approved.txt").exists());
+    send(
+        &mut child,
+        &format!(
+            "{}\n",
+            json!({"type":"answer", "id":id, "value":"Allow once"})
+        ),
+    );
+    until(&mut child, &receiver, "ask_closed");
+    until(&mut child, &receiver, "idle");
+    send(&mut child, "{\"type\":\"shutdown\"}\n");
+    let (status, _) = finish(child, receiver, reader);
+    assert!(status.success());
+    assert_eq!(
+        fs::read_to_string(temp.path().join("approved.txt")).unwrap(),
+        "approved"
+    );
+}
+
+#[test]
+fn cutting_a_live_permission_does_not_run_the_proposed_call() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"tool_calls":[{"name":"write_file", "input":{"path":"blocked.txt", "content":"no"}}]},
+            {"text":"Must not run."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) =
+        start_extra(temp.path(), &script, false, &["--gate", "ask"]);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Write\"}}\n",
+    );
+    first(&receiver);
+    let ask = until(&mut child, &receiver, "ask").pop().unwrap();
+    send(&mut child, "{\"type\":\"cut\"}\n");
+    let (status, events) = finish(child, receiver, reader);
+    assert!(!status.success());
+    assert!(!temp.path().join("blocked.txt").exists());
+    assert!(
+        events
+            .iter()
+            .any(|event| event["subtype"] == "ask_closed" && event["id"] == ask["id"])
+    );
+    assert_eq!(events.last().unwrap()["subtype"], "error_cancelled");
+}
+
+#[test]
+fn eof_at_a_live_permission_refuses_the_proposed_call() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"tool_calls":[{"name":"write_file", "input":{"path":"blocked.txt", "content":"no"}}]},
+            {"text":"Done."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) =
+        start_extra(temp.path(), &script, false, &["--gate", "ask"]);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Write\"}}\n",
+    );
+    first(&receiver);
+    let ask = until(&mut child, &receiver, "ask").pop().unwrap();
+    drop(child.stdin.take());
+    let (status, events) = finish(child, receiver, reader);
+    assert!(status.success());
+    assert!(!temp.path().join("blocked.txt").exists());
+    assert!(
+        events
+            .iter()
+            .any(|event| event["subtype"] == "ask_closed" && event["id"] == ask["id"])
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event["subtype"] == "gate" && event["verdict"] == "blocked")
+    );
+}
+
+#[test]
+fn an_oversized_permission_review_is_blocked_without_a_prompt() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(&script, json!({"format":"recode-mock@v1", "steps":[
+        {"tool_calls":[{"name":"write_file", "input":{"path":"blocked.txt", "content":"x".repeat(20 * 1024)}}]},
+        {"text":"Done."}
+    ]}).to_string()).unwrap();
+    let (mut child, receiver, reader) =
+        start_extra(temp.path(), &script, false, &["--gate", "ask"]);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Write\"}}\n",
+    );
+    first(&receiver);
+    let mut events = until(&mut child, &receiver, "idle");
+    send(&mut child, "{\"type\":\"shutdown\"}\n");
+    let (status, rest) = finish(child, receiver, reader);
+    events.extend(rest);
+    assert!(status.success());
+    assert!(!temp.path().join("blocked.txt").exists());
     assert!(!events.iter().any(|event| event["subtype"] == "ask"));
+    assert!(events.iter().any(|event| event["subtype"] == "gate"
+        && event["verdict"] == "blocked"
+        && event["by"] == "ask.review_unavailable"));
+}
+
+#[test]
+fn an_answer_to_a_choice_cannot_approve_a_later_permission() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"tool_calls":[{"name":"ask_choice", "input":{
+                "question":"Choose a label", "options":["Allow once", "Other"], "allow_other":false
+            }}]},
+            {"tool_calls":[{"name":"write_file", "input":{"path":"blocked.txt", "content":"no"}}]},
+            {"text":"Done."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) =
+        start_extra(temp.path(), &script, false, &["--gate", "ask"]);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Choose\"}}\n",
+    );
+    first(&receiver);
+    let choice = until(&mut child, &receiver, "ask").pop().unwrap();
+    let choice_id = choice["id"].as_str().unwrap();
+    assert_eq!(choice["question"]["kind"], "choice");
+    send(
+        &mut child,
+        &format!(
+            "{}\n",
+            json!({"type":"answer", "id":choice_id, "value":"Allow once"})
+        ),
+    );
+    until(&mut child, &receiver, "ask_closed");
+    let approval = until(&mut child, &receiver, "ask").pop().unwrap();
+    let approval_id = approval["id"].as_str().unwrap();
+    assert_ne!(approval_id, choice_id);
+    send(
+        &mut child,
+        &format!(
+            "{}\n",
+            json!({"type":"answer", "id":choice_id, "value":"Allow once"})
+        ),
+    );
+    until(&mut child, &receiver, "input_error");
+    assert!(!temp.path().join("blocked.txt").exists());
+    send(
+        &mut child,
+        &format!(
+            "{}\n",
+            json!({"type":"answer", "id":approval_id, "value":"Deny"})
+        ),
+    );
+    until(&mut child, &receiver, "ask_closed");
+    until(&mut child, &receiver, "idle");
+    send(&mut child, "{\"type\":\"shutdown\"}\n");
+    let (status, _) = finish(child, receiver, reader);
+    assert!(status.success());
+    assert!(!temp.path().join("blocked.txt").exists());
 }
 
 #[test]

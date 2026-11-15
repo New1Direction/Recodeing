@@ -8,6 +8,7 @@ use serde_json::json;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
+use tokio::sync::mpsc;
 
 fn dirs(home: &Path, root: &Path) -> Dirs {
     Dirs {
@@ -442,6 +443,58 @@ async fn unavailable_or_declined_delegation_never_starts_a_helper() {
         .await
         .unwrap();
     assert_eq!(questions, 1);
+    assert_eq!(provider.request_count(), 2);
+}
+
+#[tokio::test]
+async fn asynchronous_denial_prevents_a_helper_from_running() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let home = temp.path().join("home");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&home).unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool(
+                "delegate_investigation",
+                json!({"kind":"code","task":"Inspect"}),
+            ),
+            MockStep::text("Done."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.set_budget(budget(6));
+    agent.enable_readonly_delegation(dirs(&home, &root));
+    agent.set_gate_mode(GateMode::Ask).unwrap();
+    let (choices, _choice_receiver) = mpsc::channel(1);
+    let (sender, mut receiver) = mpsc::channel(1);
+    let turn = agent.turn_observed_with_interactions(
+        "Investigate",
+        |_| {},
+        |_| {},
+        choices,
+        Some(sender),
+        CancellationToken::new(),
+    );
+    let answer = async {
+        let request = receiver.recv().await.unwrap();
+        assert!(
+            request
+                .question
+                .detail
+                .as_deref()
+                .unwrap()
+                .contains("delegate_investigation")
+        );
+        request
+            .answer(Answer::Chose {
+                value: "Deny".into(),
+            })
+            .unwrap();
+    };
+    let (result, ()) = tokio::join!(turn, answer);
+    result.unwrap();
     assert_eq!(provider.request_count(), 2);
 }
 

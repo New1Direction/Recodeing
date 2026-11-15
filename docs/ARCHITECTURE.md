@@ -82,7 +82,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v10` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v11` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-mcp-fingerprint@v2` | `crates/recode-mcp/src/config.rs` | Project MCP approval identity; version 1 approvals require renewed approval |
 | `recode-mcp-inventory@v1` | `crates/recode/src/mcp.rs` | Offline view of configured MCP server preflight and stored approval state |
 | `recode-mcp-personal-inventory@v1` | `crates/recode/src/mcp.rs` | Offline list of personal MCP server preflight states |
@@ -110,9 +110,12 @@ The `recode-core` Rust `Question` contract includes a `kind` field to distinguis
 decisions from assistant choices. Older serialized questions omit `kind` and deserialize as
 `permission`; permission serialization still omits it, while choices serialize it as `choice`.
 Rust callers constructing `Question` literals must now supply `QuestionKind`. The CLI accepts
-choice answers in an interactive terminal or live JSON; live JSON cannot answer permission gates.
-The agent's asynchronous choice channel is cancellable and carries choices only. Closed channels
-and unanswered choices stop the turn instead of providing a default answer.
+choice answers and single-call permission decisions in an interactive terminal or live JSON.
+The asynchronous choice and approval channels are separate and cancellable. A choice with no
+answer stops the turn; an unavailable approval refuses the call. Live approvals require an exact
+offered answer and do not remember permission for later calls. They include the complete proposed
+tool input and refuse a review that is oversized or contains recognized credentials or unsafe
+display characters. This does not authenticate clients, confine commands, or detect every secret.
 
 For selected skills, the native file ABI opens a regular, singly linked file relative to an
 already-open project directory, refusing parent traversal and symlinks at each component. The

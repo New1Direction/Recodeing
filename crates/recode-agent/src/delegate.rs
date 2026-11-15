@@ -1,6 +1,6 @@
 //! Opt-in, bounded read-only investigations in separate contexts and filtered local copies.
 
-use crate::{Agent, AgentError, AgentProfile, batch_read, clean_text, swarm};
+use crate::{Agent, AgentError, AgentProfile, ApprovalRequest, batch_read, clean_text, swarm};
 use futures_util::future::join_all;
 use recode_core::config::GateSettings;
 use recode_core::{
@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use tokio::sync::mpsc;
 
 const MAX_HELPERS_PER_TURN: usize = 3;
 const MAX_TASK_BYTES: usize = 4096;
@@ -159,11 +160,12 @@ impl Agent {
         &self,
         call: &ToolCall,
         spec: &ToolSpec,
-        can_ask: bool,
+        interaction: (bool, Option<&mpsc::Sender<ApprovalRequest>>),
         ask: &mut impl FnMut(&Question) -> Answer,
         cancel: Option<&CancellationToken>,
         count: usize,
     ) -> Result<Result<Prepared, ToolOutput>, AgentError> {
+        let (can_ask, approvals) = interaction;
         let Some(dirs) = self.delegate_dirs.as_ref() else {
             return Ok(Err(ToolOutput::error(
                 "read-only delegation is not enabled",
@@ -212,13 +214,12 @@ impl Agent {
             .check(
                 GateRequest::new(call, spec, &facts)
                     .cwd(&self.root)
-                    .can_ask(can_ask),
+                    .can_ask(can_ask || approvals.is_some()),
             )
             .await;
-        let decision = match outcome.decision {
-            Decision::Ask { ticket } => self.gate.resolve(&ticket, &ask(&ticket.question)).decision,
-            other => other,
-        };
+        let decision = self
+            .resolve_gate(outcome.decision, call, ask, approvals, cancel)
+            .await;
         match decision {
             Decision::Allow => {}
             Decision::Block { code, message, by } => {
@@ -331,7 +332,7 @@ impl Agent {
         &self,
         call: &ToolCall,
         spec: &ToolSpec,
-        can_ask: bool,
+        interaction: (bool, Option<&mpsc::Sender<ApprovalRequest>>),
         ask: &mut impl FnMut(&Question) -> Answer,
         cancel: Option<&CancellationToken>,
     ) -> Result<ToolOutput, AgentError> {
@@ -346,7 +347,7 @@ impl Agent {
         }
         let task = clean_text(&input.task)?;
         let prepared = match self
-            .prepare_helpers(call, spec, can_ask, ask, cancel, 1)
+            .prepare_helpers(call, spec, interaction, ask, cancel, 1)
             .await?
         {
             Ok(prepared) => prepared,
@@ -393,7 +394,7 @@ impl Agent {
         &self,
         call: &ToolCall,
         spec: &ToolSpec,
-        can_ask: bool,
+        interaction: (bool, Option<&mpsc::Sender<ApprovalRequest>>),
         ask: &mut impl FnMut(&Question) -> Answer,
         cancel: Option<&CancellationToken>,
     ) -> Result<ToolOutput, AgentError> {
@@ -416,7 +417,7 @@ impl Agent {
             item.task = clean_text(&item.task)?;
         }
         let prepared = match self
-            .prepare_helpers(call, spec, can_ask, ask, cancel, input.tasks.len())
+            .prepare_helpers(call, spec, interaction, ask, cancel, input.tasks.len())
             .await?
         {
             Ok(prepared) => prepared,
