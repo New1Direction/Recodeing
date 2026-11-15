@@ -428,6 +428,11 @@ Disabled or deferred selections, missing names, duplicate names, settings
 warnings, and startup timeouts outside 1–120 seconds are refused before any server starts. If a
 selected server fails or the hub reports a tool-list warning, the turn stops rather than silently
 dropping the reported tool. The MCP SDK can drop some malformed entries before the hub sees them.
+For a stateless server that advertises tool-list change notifications, Recodeing waits for its
+subscription to be acknowledged before offering tools. If monitoring ends, the tools are
+withdrawn and the server fails without automatically reconnecting. A change notification also
+pauses access to the old catalog until a fresh list succeeds. This depends on the server truthfully
+advertising and reporting changes.
 MCP tool catalogs are limited to 64 tools and 1 MiB in the agent. Server questions and progress
 are not available. The CLI has no MCP OAuth login command, and swarm-role MCP tools are not wired.
 These limits also apply to selected project servers. On normal exit, errors, and handled interrupts, the CLI requests server

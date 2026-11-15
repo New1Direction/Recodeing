@@ -35,6 +35,7 @@ process-wrap = { version = "10.0", features = ["tokio1"] }
 
 [dev-dependencies]
 axum.workspace = true
+futures-util.workspace = true
 
 # A fake MCP server speaking newline-delimited JSON-RPC on stdin and stdout. Used only by this
 # crate's tests (`tests/*.rs` find it through `CARGO_BIN_EXE_recode-mcp-fake-server`).

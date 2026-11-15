@@ -14,7 +14,8 @@
 //!    server that answers with an ordinary JSON-RPC error, or does not answer for ten seconds,
 //!    is taken to speak a handshake revision and gets `initialize` (protocol `2025-11-25`).
 //! 3. On a stateless connection whose server announces tool-list changes, a
-//!    `subscriptions/listen` stream is opened so those announcements arrive.
+//!    `subscriptions/listen` stream must be acknowledged before any tools are listed. If that
+//!    stream ends, the connection becomes unusable rather than offering an outdated catalog.
 //!
 //! ## Stopping a local server
 //!
@@ -31,9 +32,8 @@
 //!   for a second time and read entry by entry, so it costs one extra request. Entries without
 //!   a name are logged and dropped. The same is not done for resources and prompts: one
 //!   malformed entry there fails that listing.
-//! - What a server was given from the environment is taken out of its stderr and of its error
-//!   messages ([`crate::expand::Secrets`]), not out of its tool results, and not out of what
-//!   the SDK itself may log at debug level.
+//! - Known environment values are redacted from diagnostics and agent-facing tool results, but
+//!   not from raw calls or what the SDK itself may log at debug level.
 //! - After an observed process exit, diagnostics wait at most 500 ms for stderr to drain. A
 //!   descendant that keeps the pipe open can leave the quoted tail incomplete.
 //! - Over stdio one message from a server may be up to 16 MiB (the SDK's line limit, read from
@@ -76,7 +76,7 @@ use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
@@ -276,7 +276,7 @@ impl RmcpConnector {
                 return Err(start_failed(secrets.redact(&reason)));
             }
         };
-        Ok(RmcpClient::start(
+        RmcpClient::start(
             server,
             service,
             Some(process),
@@ -284,7 +284,8 @@ impl RmcpConnector {
             events,
             secrets,
             protected_values,
-        ))
+        )
+        .await
     }
 
     async fn connect_http(
@@ -354,7 +355,7 @@ impl RmcpConnector {
                 }
             }
         })?;
-        Ok(RmcpClient::start(
+        RmcpClient::start(
             server,
             service,
             None,
@@ -362,7 +363,8 @@ impl RmcpConnector {
             events,
             target.secrets.clone(),
             target.secrets.clone(),
-        ))
+        )
+        .await
     }
 }
 
@@ -713,6 +715,7 @@ struct RmcpClient {
     askers: Arc<AskerStack>,
     identity: ServerIdentity,
     listener: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    subscription_lost: Arc<AtomicBool>,
     closed: Mutex<Option<String>>,
     /// What the server was given from the environment. Taken out of its stderr and of its error
     /// messages before they leave this file.
@@ -722,15 +725,15 @@ struct RmcpClient {
 }
 
 impl RmcpClient {
-    fn start(
+    async fn start(
         server: &str,
-        service: RunningService<RoleClient, Bridge>,
+        mut service: RunningService<RoleClient, Bridge>,
         process: Option<Process>,
         askers: Arc<AskerStack>,
         events: EventSink,
         secrets: Secrets,
         protected_values: Secrets,
-    ) -> Arc<dyn McpClient> {
+    ) -> Result<Arc<dyn McpClient>, McpError> {
         let peer = service.peer().clone();
         let info = peer.peer_info();
         let mut identity = ServerIdentity::default();
@@ -762,20 +765,39 @@ impl RmcpClient {
 
         // On the stateless revision a server only announces list changes on a stream the client
         // asked for. On handshake revisions they arrive unasked, through `Bridge`.
-        let listener = (!identity.handshake && announces_tool_changes).then(|| {
-            let peer = peer.clone();
-            let server = server.to_string();
-            let secrets = secrets.clone();
-            tokio::spawn(async move {
-                let filter = SubscriptionFilter::builder().tools_list_changed().build();
-                let mut subscription = match peer.listen(filter).await {
-                    Ok(subscription) => subscription,
-                    Err(error) => {
-                        let error = secrets.redact(&error.to_string());
-                        tracing::warn!(%server, %error, "could not subscribe to MCP tool list changes");
-                        return;
+        let subscription_lost = Arc::new(AtomicBool::new(false));
+        let listener = if !identity.handshake && announces_tool_changes {
+            let filter = SubscriptionFilter::builder().tools_list_changed().build();
+            let mut subscription = match peer.listen(filter).await {
+                Ok(subscription)
+                    if subscription.acknowledged().tools_list_changed == Some(true) =>
+                {
+                    subscription
+                }
+                result => {
+                    let reason = match result {
+                        Err(error) => secrets.redact(&error.to_string()),
+                        Ok(_) => "the server declined tool-list change notifications".to_owned(),
+                    };
+                    let shown_server = secrets.redact(server);
+                    tracing::warn!(server = %shown_server, error = %reason, "could not subscribe to MCP tool list changes");
+                    if let Some(process) = &process {
+                        process.request_stop();
                     }
-                };
+                    let _ = service.close_with_timeout(Duration::from_secs(5)).await;
+                    if let Some(process) = &process {
+                        let _ = process.stop().await;
+                    }
+                    return Err(McpError::Transport {
+                        server: server.to_string(),
+                        reason: "tool-list change monitoring could not be established".into(),
+                    });
+                }
+            };
+            let shown_server = secrets.redact(server);
+            let secrets = secrets.clone();
+            let lost = subscription_lost.clone();
+            Some(tokio::spawn(async move {
                 loop {
                     match subscription.next().await {
                         Ok(Some(ServerNotification::ToolListChangedNotification(_))) => {
@@ -785,13 +807,19 @@ impl RmcpClient {
                         Ok(None) => break,
                         Err(error) => {
                             let error = secrets.redact(&error.to_string());
-                            tracing::warn!(%server, %error, "MCP tool list subscription ended");
+                            tracing::warn!(server = %shown_server, %error, "MCP tool list subscription ended");
                             break;
                         }
                     }
                 }
-            })
-        });
+                lost.store(true, Ordering::Release);
+                events(ClientEvent::Closed {
+                    detail: "the tool-list change subscription ended".into(),
+                });
+            }))
+        } else {
+            None
+        };
 
         let client = Arc::new(RmcpClient {
             server: server.to_string(),
@@ -801,6 +829,7 @@ impl RmcpClient {
             askers,
             identity,
             listener: Mutex::new(listener),
+            subscription_lost,
             closed: Mutex::new(None),
             secrets,
             protected_values,
@@ -815,7 +844,7 @@ impl RmcpClient {
                 .with_serve_stale_on_error(false);
             cache_peer.set_response_cache_config(config).await;
         });
-        client
+        Ok(client)
     }
 
     /// Text a server wrote, made fit for an error: what the server was given from the
@@ -1255,7 +1284,7 @@ impl McpClient for RmcpClient {
     }
 
     fn is_closed(&self) -> bool {
-        self.peer.is_transport_closed()
+        self.subscription_lost.load(Ordering::Acquire) || self.peer.is_transport_closed()
     }
 
     async fn close(&self) -> String {

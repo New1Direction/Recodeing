@@ -282,8 +282,9 @@ pub trait McpClient: Send + Sync {
         String::new()
     }
 
-    /// Whether the connection is known to be gone. `false` means "not known to be"; a remote
-    /// server that stopped answering is only found out by the next request.
+    /// Whether the connection or required tool-list monitoring is known to be gone. This must
+    /// not block. `false` means "not known to be"; a remote server that stopped answering may
+    /// only be found out by the next request.
     fn is_closed(&self) -> bool {
         false
     }

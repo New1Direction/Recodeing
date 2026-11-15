@@ -6,7 +6,7 @@ use common::protocol::long_tool_name;
 use common::*;
 use recode_core::config::McpServer;
 use recode_core::tool::valid_tool_name;
-use recode_core::{Answer, Coded, Effect, ImageSource, Part, ToolSource};
+use recode_core::{Answer, Coded, Effect, ImageSource, Part, Tool, ToolSource};
 use recode_mcp::{CallOptions, Content, Hub, McpError, Origin, ServerState, Transport, tools};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -197,7 +197,6 @@ async fn subscription_warning_redacts_values_given_to_the_server() {
     def.env.insert("ERROR_VALUE".into(), "${SOURCE}".into());
     let hub = Hub::new(sandbox.options(vec![("fake", def)], &[("SOURCE", VALUE)]));
     hub.start().await;
-    assert_ready(&hub, "fake");
     let seen = eventually(Duration::from_secs(3), || {
         logs.lock().unwrap().iter().any(|line| {
             line.contains(if mode == "stream" {
@@ -215,7 +214,133 @@ async fn subscription_warning_redacts_values_given_to_the_server() {
         "subscription warning exposed a value: {text}"
     );
     assert!(text.contains("[redacted: SOURCE]"), "{text}");
+    let failed = eventually(Duration::from_secs(3), || {
+        hub.server_status("fake")
+            .is_some_and(|status| status.state == ServerState::Failed)
+    })
+    .await;
+    assert!(failed, "subscription failure did not stop the server");
     hub.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tool_catalog_waits_for_subscription_acknowledgment() {
+    let sandbox = Sandbox::new();
+    let log = sandbox.path().join("methods.log");
+    let mut def = fake(
+        "modern",
+        &[
+            "--subscription-ack-delay",
+            "1500",
+            "--method-log",
+            log.to_str().unwrap(),
+        ],
+    );
+    def.include_tools = vec!["echo".into()];
+    let hub = Hub::new(sandbox.options(vec![("fake", def)], &[]));
+    let started = {
+        let hub = hub.clone();
+        tokio::spawn(async move { hub.start().await })
+    };
+    let observed = eventually(Duration::from_secs(3), || {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .any(|line| line == "subscriptions/listen")
+    })
+    .await;
+    assert!(observed, "the subscription request did not arrive");
+    let methods = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        !methods.lines().any(|line| line == "tools/list"),
+        "tools were listed before acknowledgment: {methods}"
+    );
+    assert!(
+        !started.is_finished(),
+        "startup completed before acknowledgment"
+    );
+    assert!(hub.ready_tools().is_err());
+    started.await.unwrap();
+    assert_ready(&hub, "fake");
+    assert!(hub.ready_tools().is_ok());
+    hub.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_or_declined_subscription_never_offers_a_catalog() {
+    for flags in [
+        vec!["--subscription-decline"],
+        vec!["--subscription-error-from-env", "ERROR_VALUE"],
+    ] {
+        let sandbox = Sandbox::new();
+        let mut def = fake("modern", &flags);
+        def.include_tools = vec!["echo".into()];
+        def.env.insert("ERROR_VALUE".into(), "${SOURCE}".into());
+        let hub = Hub::new(sandbox.options(
+            vec![("fake", def)],
+            &[("SOURCE", "fixture_subscription_error")],
+        ));
+        hub.start().await;
+        let status = hub.server_status("fake").unwrap();
+        assert_eq!(status.state, ServerState::Failed, "{flags:?}: {status:?}");
+        assert!(hub.specs().is_empty(), "{flags:?}");
+        assert!(hub.ready_tools().is_err());
+        hub.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ended_subscription_invalidates_previously_offered_tools() {
+    for mode in ["error", "graceful"] {
+        let sandbox = Sandbox::new();
+        let log = sandbox.path().join("methods.log");
+        let mut flags = vec![
+            "--subscription-end-delay",
+            "500",
+            "--method-log",
+            log.to_str().unwrap(),
+        ];
+        if mode == "error" {
+            flags.extend([
+                "--subscription-error-from-env",
+                "ERROR_VALUE",
+                "--subscription-error-after-ack",
+            ]);
+        } else {
+            flags.push("--subscription-end-after-ack");
+        }
+        let mut def = fake("modern", &flags);
+        def.include_tools = vec!["echo".into()];
+        def.env.insert("ERROR_VALUE".into(), "${SOURCE}".into());
+        let hub = Hub::new(sandbox.options(
+            vec![("fake", def)],
+            &[("SOURCE", "fixture_subscription_error")],
+        ));
+        hub.start().await;
+        assert_ready(&hub, "fake");
+        let held = hub
+            .tools()
+            .into_iter()
+            .find(|tool| tool.remote_name() == "echo")
+            .unwrap();
+        let stopped = eventually(Duration::from_secs(3), || {
+            hub.server_status("fake")
+                .is_some_and(|status| status.state == ServerState::Failed)
+        })
+        .await;
+        assert!(stopped, "{mode}: {:?}", hub.server_status("fake"));
+        assert!(hub.specs().is_empty());
+        assert!(hub.ready_tools().is_err());
+        let output = held.call(json!({"text":"should not run"}), &cx()).await;
+        assert!(output.is_error, "{mode}: {}", output.text());
+        assert!(
+            !std::fs::read_to_string(&log)
+                .unwrap()
+                .lines()
+                .any(|line| line == "tools/call")
+        );
+        hub.shutdown().await;
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

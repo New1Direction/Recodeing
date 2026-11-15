@@ -7,11 +7,14 @@ use axum::extract::{Form, Query, State};
 use axum::http::{HeaderMap, Response, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+use tokio::sync::watch;
 
 /// How the server answers a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +65,7 @@ pub struct App {
     pub tool_result: Mutex<Option<String>>,
     /// Optional text substituted into the server identity.
     pub identity: Mutex<Option<String>>,
+    subscription_stop: watch::Sender<bool>,
 }
 
 impl App {
@@ -87,6 +91,7 @@ impl Drop for HttpFake {
 
 impl HttpFake {
     pub async fn start(era: Era, reply: Reply, guard: Guard) -> HttpFake {
+        let (subscription_stop, _) = watch::channel(false);
         let app = Arc::new(App {
             fake: Fake::new(era),
             reply,
@@ -99,6 +104,7 @@ impl HttpFake {
             tool_description: Mutex::new(None),
             tool_result: Mutex::new(None),
             identity: Mutex::new(None),
+            subscription_stop,
         });
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
@@ -155,6 +161,11 @@ impl HttpFake {
             .iter()
             .map(|seen| seen.method.clone())
             .collect()
+    }
+
+    /// Close the long-lived notification stream, simulating a lost subscription.
+    pub fn stop_subscription(&self) {
+        self.app.subscription_stop.send_replace(true);
     }
 }
 
@@ -287,12 +298,30 @@ async fn mcp_post(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) 
             respond(StatusCode::OK, "application/json", answer.to_string())
         }
         // No single answer to give (a subscription), or the test asked for a stream.
-        _ => {
+        (_, answer) => {
             let mut body = String::from(": fake stream\n\n");
             for message in &messages {
                 body.push_str(&format!("event: message\ndata: {message}\n\n"));
             }
-            respond(StatusCode::OK, "text/event-stream", body)
+            if method == "subscriptions/listen" && answer.is_none() {
+                // A subscription acknowledgement is only the first part of a long-lived
+                // stream. Keep it open until the test explicitly ends the subscription.
+                let stop = app.subscription_stop.subscribe();
+                let first = stream::once(async move { Ok::<Bytes, Infallible>(Bytes::from(body)) });
+                let rest = stream::unfold(stop, |mut stop| async move {
+                    if !*stop.borrow() {
+                        let _ = stop.changed().await;
+                    }
+                    None::<(Result<Bytes, Infallible>, watch::Receiver<bool>)>
+                });
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .header("content-type", "text/event-stream")
+                    .body(Body::from_stream(first.chain(rest)))
+                    .expect("a valid response")
+            } else {
+                respond(StatusCode::OK, "text/event-stream", body)
+            }
         }
     }
 }

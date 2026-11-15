@@ -9,6 +9,9 @@
 //!                        [--identity-from-env NAME] [--identity-prefix COUNT]
 //!                        [--subscription-error-from-env NAME]
 //!                        [--subscription-error-after-ack]
+//!                        [--subscription-decline] [--subscription-ack-delay MS]
+//!                        [--subscription-end-after-ack] [--subscription-end-delay MS]
+//!                        [--method-log FILE]
 //! ```
 //!
 //! | Flag | Behaviour |
@@ -24,6 +27,11 @@
 //! | `--identity-prefix COUNT` | Prefix the identity with up to 10,000 `x` bytes. |
 //! | `--subscription-error-from-env NAME` | Repeat an environment value in a subscription error. |
 //! | `--subscription-error-after-ack` | Emit that error after acknowledging a subscription. |
+//! | `--subscription-decline` | Acknowledge without accepting the requested notification. |
+//! | `--subscription-ack-delay MS` | Delay the acknowledgment. |
+//! | `--subscription-end-after-ack` | Finish the subscription after acknowledging it. |
+//! | `--subscription-end-delay MS` | Delay the final result or error after acknowledgment. |
+//! | `--method-log FILE` | Append received method names to a file. |
 
 mod protocol;
 
@@ -49,6 +57,11 @@ fn main() {
     let mut identity_prefix = 0usize;
     let mut subscription_error_env = None;
     let mut subscription_error_after_ack = false;
+    let mut subscription_declined = false;
+    let mut subscription_ack_delay_ms = 0u64;
+    let mut subscription_end_after_ack = false;
+    let mut subscription_end_delay_ms = 30u64;
+    let mut method_log = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -65,6 +78,15 @@ fn main() {
             "--identity-from-env" => identity_env = args.next(),
             "--subscription-error-from-env" => subscription_error_env = args.next(),
             "--subscription-error-after-ack" => subscription_error_after_ack = true,
+            "--subscription-decline" => subscription_declined = true,
+            "--subscription-ack-delay" => {
+                subscription_ack_delay_ms = args.next().and_then(|n| n.parse().ok()).unwrap_or(0)
+            }
+            "--subscription-end-after-ack" => subscription_end_after_ack = true,
+            "--subscription-end-delay" => {
+                subscription_end_delay_ms = args.next().and_then(|n| n.parse().ok()).unwrap_or(30)
+            }
+            "--method-log" => method_log = args.next(),
             "--identity-prefix" => {
                 identity_prefix = args.next().and_then(|n| n.parse().ok()).unwrap_or(0)
             }
@@ -91,8 +113,27 @@ fn main() {
             .with_odd_tools(odd_tools)
             .with_identity(identity)
             .with_subscription_error(subscription_error)
-            .with_subscription_error_after_ack(subscription_error_after_ack),
+            .with_subscription_error_after_ack(subscription_error_after_ack)
+            .with_subscription_controls(
+                subscription_declined,
+                subscription_ack_delay_ms,
+                subscription_end_after_ack,
+                subscription_end_delay_ms,
+            ),
     );
+    let mut method_log = method_log.map(|path| {
+        match std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            Ok(file) => file,
+            Err(error) => {
+                eprintln!("fake server: cannot open method log: {error}");
+                std::process::exit(1);
+            }
+        }
+    });
     if garbage {
         write_line(&out, "Starting fake server v1.0 ...");
         write_line(&out, "{ this is not json");
@@ -110,6 +151,14 @@ fn main() {
         let Ok(message) = serde_json::from_str::<serde_json::Value>(&line) else {
             continue;
         };
+        if let (Some(log), Some(method)) = (
+            &mut method_log,
+            message.get("method").and_then(|value| value.as_str()),
+        ) && writeln!(log, "{method}").is_err()
+        {
+            eprintln!("fake server: cannot write method log");
+            std::process::exit(1);
+        }
         for action in fake.handle(&message) {
             match action {
                 Action::Send(message) => {

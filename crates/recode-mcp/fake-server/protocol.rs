@@ -64,6 +64,10 @@ pub struct Fake {
     identity_override: Option<String>,
     subscription_error: Option<String>,
     subscription_error_after_ack: bool,
+    subscription_declined: bool,
+    subscription_ack_delay_ms: u64,
+    subscription_end_after_ack: bool,
+    subscription_end_delay_ms: u64,
     state: Mutex<State>,
 }
 
@@ -111,6 +115,10 @@ impl Fake {
             identity_override: None,
             subscription_error: None,
             subscription_error_after_ack: false,
+            subscription_declined: false,
+            subscription_ack_delay_ms: 0,
+            subscription_end_after_ack: false,
+            subscription_end_delay_ms: 30,
             state: Mutex::new(State::default()),
         }
     }
@@ -134,6 +142,20 @@ impl Fake {
 
     pub fn with_subscription_error_after_ack(mut self, enabled: bool) -> Self {
         self.subscription_error_after_ack = enabled;
+        self
+    }
+
+    pub fn with_subscription_controls(
+        mut self,
+        declined: bool,
+        ack_delay_ms: u64,
+        end_after_ack: bool,
+        end_delay_ms: u64,
+    ) -> Self {
+        self.subscription_declined = declined;
+        self.subscription_ack_delay_ms = ack_delay_ms;
+        self.subscription_end_after_ack = end_after_ack;
+        self.subscription_end_delay_ms = end_delay_ms;
         self
     }
 
@@ -338,19 +360,33 @@ impl Fake {
                     return send(error(id, -32000, message));
                 }
                 self.state().subscriptions.push(id.clone());
-                let filter = params.get("notifications").cloned().unwrap_or_else(|| json!({}));
+                let filter = if self.subscription_declined {
+                    json!({})
+                } else {
+                    params.get("notifications").cloned().unwrap_or_else(|| json!({}))
+                };
                 let ack = json!({
                     "jsonrpc": "2.0",
                     "method": "notifications/subscriptions/acknowledged",
                     "params": {"_meta": {SUBSCRIPTION_META: id}, "notifications": filter}
                 });
-                if let Some(message) = &self.subscription_error {
-                    vec![Action::Send(ack), Action::SendLater {
-                        delay_ms: 30, id: id.clone(), message: error(id, -32000, message),
-                    }]
+                let mut actions = vec![if self.subscription_ack_delay_ms == 0 {
+                    Action::Send(ack)
                 } else {
-                    send(ack)
+                    Action::SendLater { delay_ms: self.subscription_ack_delay_ms, id: id.clone(), message: ack }
+                }];
+                if let Some(message) = &self.subscription_error {
+                    actions.push(Action::SendLater {
+                        delay_ms: self.subscription_ack_delay_ms.saturating_add(self.subscription_end_delay_ms),
+                        id: id.clone(), message: error(id, -32000, message),
+                    });
+                } else if self.subscription_end_after_ack {
+                    actions.push(Action::SendLater {
+                        delay_ms: self.subscription_ack_delay_ms.saturating_add(self.subscription_end_delay_ms),
+                        id: id.clone(), message: result(id, json!({"resultType":"complete", "_meta": {SUBSCRIPTION_META: id}})),
+                    });
                 }
+                actions
             }
             _ => send(error(id, -32601, "Method not found")),
         }

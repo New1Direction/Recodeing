@@ -220,6 +220,13 @@ or an encoded image payload, the result is withheld: changing those bytes could 
 call was already dispatched, so its effects are unknown and it must not be retried automatically.
 `Hub::call_raw` remains unredacted; callers of that API must protect its output themselves.
 
+On a stateless `2026-07-28` connection, a server that advertises tool-list change notifications
+must acknowledge a subscription before the hub lists or offers its tools. If the subscription is
+declined, fails, or ends, the server is marked failed and its tools are no longer offered; it is
+not reconnected automatically. A tool-change notice immediately makes the current catalog
+unavailable until a fresh list succeeds. A server that does not advertise or faithfully send
+changes can still change its tools without notice, and a call already sent may have taken effect.
+
 ## Login (`oauth.rs`)
 
 A remote server that answers `401` with a `WWW-Authenticate` challenge goes to `needs-login`.

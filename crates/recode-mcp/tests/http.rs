@@ -6,7 +6,7 @@ use common::http_fake::{ACCESS_TOKEN, Guard, HttpFake, Reply};
 use common::protocol::Era;
 use common::*;
 use recode_core::config::McpServer;
-use recode_core::{CancellationToken, Coded};
+use recode_core::{CancellationToken, Coded, Tool};
 use recode_mcp::{CallOptions, Content, Hub, McpError, ServerState, Transport};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -412,6 +412,38 @@ async fn a_server_that_goes_away_later_gives_an_error_output_that_names_it() {
     );
     assert_eq!(output.data["error"], "mcp_transport_error", "{message}");
     assert_eq!(output.data["outcome_unknown"], true);
+    hub.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ending_http_subscription_invalidates_the_previously_offered_tool() {
+    let server = HttpFake::start(Era::Modern, Reply::Json, Guard::Open).await;
+    let sandbox = Sandbox::new();
+    let mut def = remote(&server.url, &[]);
+    def.include_tools = vec!["echo".into()];
+    let hub = started(&sandbox, def, &[]).await;
+    assert_ready(&hub, "remote");
+    assert!(hub.ready_tools().is_ok());
+    let held = hub
+        .tools()
+        .into_iter()
+        .find(|tool| tool.remote_name() == "echo")
+        .unwrap();
+    server.stop_subscription();
+    assert!(
+        eventually(Duration::from_secs(3), || hub
+            .server_status("remote")
+            .is_some_and(|status| status.state == ServerState::Failed))
+        .await
+    );
+    assert!(hub.specs().is_empty());
+    assert!(hub.ready_tools().is_err());
+    assert!(
+        held.call(json!({"text": "should not run"}), &cx())
+            .await
+            .is_error
+    );
+    assert!(server.headers_of("tools/call").is_empty());
     hub.shutdown().await;
 }
 

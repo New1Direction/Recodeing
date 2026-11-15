@@ -295,6 +295,8 @@ struct Slot {
     tool_revision: u64,
     /// A change was announced but a complete, current listing has not yet been stored.
     tools_uncertain: bool,
+    /// A close notice arrived, including while the connection was still starting.
+    close_pending: bool,
     /// A listing after a tool-list change is under way for the current connection.
     relisting: bool,
     /// Another change was announced meanwhile (or before the connection was stored): list once
@@ -320,6 +322,7 @@ impl Slot {
             generation: 0,
             tool_revision: 0,
             tools_uncertain: false,
+            close_pending: false,
             relisting: false,
             relist_again: false,
         }
@@ -330,6 +333,7 @@ impl Slot {
         self.generation = generation;
         self.tool_revision = generation;
         self.tools_uncertain = false;
+        self.close_pending = false;
         self.relisting = false;
         self.relist_again = false;
     }
@@ -557,11 +561,40 @@ impl Hub {
             let Some(inner) = weak.upgrade() else {
                 return;
             };
+            let hub = Hub { inner };
+            // Invalidate the catalog before scheduling any asynchronous follow-up. A model or
+            // already-held tool handle must not use it while the follow-up is waiting to run.
+            let schedule = {
+                let mut state = lock(&hub.inner.state);
+                let Some(slot) = state.slots.get_mut(&name) else {
+                    return;
+                };
+                if slot.generation != generation {
+                    return;
+                }
+                slot.tools_uncertain = true;
+                match &event {
+                    ClientEvent::ToolsChanged
+                        if slot.relisting || slot.state == ServerState::Starting =>
+                    {
+                        slot.relist_again = true;
+                        false
+                    }
+                    ClientEvent::ToolsChanged => true,
+                    ClientEvent::Closed { .. } => {
+                        slot.close_pending = true;
+                        true
+                    }
+                }
+            };
+            hub.bump();
+            if !schedule {
+                return;
+            }
             // Events arrive on the connection's own tasks; the follow-up work gets its own.
             let Ok(runtime) = tokio::runtime::Handle::try_current() else {
                 return;
             };
-            let hub = Hub { inner };
             let name = name.clone();
             runtime.spawn(async move {
                 match event {
@@ -654,8 +687,7 @@ impl Hub {
             }
         };
 
-        // `Some(changed)` when the connection was stored; `changed` says the server announced a
-        // tool-list change while it was still starting.
+        // Record notices received before the connection could be stored.
         let stored = {
             let mut state = lock(&self.inner.state);
             match state.slots.get_mut(name) {
@@ -667,10 +699,11 @@ impl Hub {
                     slot.state = ServerState::Ready;
                     slot.error = None;
                     slot.stderr_tail.clear();
-                    let changed = std::mem::take(&mut slot.relist_again);
+                    let changed = std::mem::take(&mut slot.relist_again) || slot.tools_uncertain;
                     slot.tools_uncertain = changed;
+                    let closed = slot.close_pending;
                     Self::rebuild(&mut state);
-                    Some(changed)
+                    Some((changed, closed))
                 }
                 _ => None,
             }
@@ -681,15 +714,16 @@ impl Hub {
             None => {
                 client.close().await;
             }
-            // It went away between listing its tools and being stored. The notice of that
-            // arrived while the hub had no connection to match it to, so act on it now.
-            Some(_) if client.is_closed() => {
-                let detail = "the connection closed right after it was set up".to_string();
-                self.connection_lost(name, generation, detail).await;
+            Some((changed, closed)) => {
+                // The notice can arrive before the connection is stored; act on it now.
+                if closed || client.is_closed() {
+                    let detail = "the connection closed right after it was set up".to_string();
+                    self.connection_lost(name, generation, detail).await;
+                } else if changed {
+                    // The list that was just stored may already be out of date. List again.
+                    self.relist(name, generation).await;
+                }
             }
-            // The list that was just stored may already be out of date. List again.
-            Some(true) => self.relist(name, generation).await,
-            Some(false) => {}
         }
     }
 
@@ -869,7 +903,7 @@ impl Hub {
                 }
                 let again = std::mem::take(&mut slot.relist_again);
                 slot.relisting = again;
-                slot.tools_uncertain = again || !matches!(&listed, Ok(Ok(_)));
+                slot.tools_uncertain = again || slot.close_pending || !matches!(&listed, Ok(Ok(_)));
                 // A listing that failed keeps what was there.
                 if let Ok(Ok(tools)) = listed
                     && slot.state == ServerState::Ready
@@ -1310,7 +1344,8 @@ impl Hub {
             if let Some((name, _)) = state.slots.iter().find(|(_, slot)| {
                 !matches!(slot.state, ServerState::Ready | ServerState::Disabled)
                     || (slot.state == ServerState::Ready
-                        && (slot.tools_uncertain
+                        && (slot.client.as_ref().is_none_or(|client| client.is_closed())
+                            || slot.tools_uncertain
                             || slot.relisting
                             || slot.relist_again
                             || !slot.warnings.is_empty()))
@@ -1358,7 +1393,11 @@ impl Hub {
                     && slot.generation == *generation
                     && slot.tool_revision == *revision
                     && (slot.state == ServerState::Disabled
-                        || (!slot.tools_uncertain
+                        || (slot
+                            .client
+                            .as_ref()
+                            .is_some_and(|client| !client.is_closed())
+                            && !slot.tools_uncertain
                             && !slot.relisting
                             && !slot.relist_again
                             && slot.warnings.is_empty()))
@@ -1410,7 +1449,9 @@ impl Hub {
             .get(server)
             .ok_or_else(|| McpError::UnknownServer(server.to_string()))?;
         match (&slot.client, &slot.state) {
-            (Some(client), ServerState::Ready) => Ok(client.clone()),
+            (Some(client), ServerState::Ready) if !slot.close_pending && !client.is_closed() => {
+                Ok(client.clone())
+            }
             (_, ServerState::NeedsLogin { .. }) => Err(McpError::NeedsLogin {
                 server: server.to_string(),
                 challenge: None,
@@ -1487,6 +1528,8 @@ impl Hub {
         let still_current = state.slots.get(server).is_some_and(|slot| {
             slot.state == ServerState::Ready
                 && slot.generation == generation
+                && !slot.close_pending
+                && !client.is_closed()
                 && slot
                     .client
                     .as_ref()
@@ -2719,6 +2762,39 @@ mod tests {
         );
     }
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn change_or_close_events_immediately_block_stale_catalog_access() {
+        for closed in [false, true] {
+            let scripted = Scripted::with(&[("srv", vec![tool("t", object())])]);
+            let dir = tempfile::tempdir().unwrap();
+            let hub = hub(&scripted, &dir);
+            hub.start().await;
+            assert!(hub.ready_tools().is_ok());
+            let event = if closed {
+                ClientEvent::Closed {
+                    detail: "connection ended".into(),
+                }
+            } else {
+                ClientEvent::ToolsChanged
+            };
+            // This current-thread runtime cannot poll the follow-up task until we yield.
+            (scripted.sink("srv", 0))(event);
+            assert!(hub.ready_tools().is_err(), "stale catalog remained ready");
+            assert!(
+                hub.offered("srv", "t").is_err(),
+                "stale tool remained callable"
+            );
+            if closed {
+                assert!(
+                    until(|| hub.server_status("srv").unwrap().state == ServerState::Failed).await
+                );
+            } else {
+                assert!(until(|| hub.ready_tools().is_ok()).await);
+            }
+            hub.shutdown().await;
+        }
+    }
+
     #[tokio::test]
     async fn a_list_change_announced_while_the_server_is_starting_is_not_lost() {
         let scripted = Scripted::with(&[("srv", vec![tool("t", object())])]);
@@ -2748,6 +2824,29 @@ mod tests {
             "the announcement was dropped: {:?}",
             names(&hub)
         );
+    }
+
+    #[tokio::test]
+    async fn close_announced_while_starting_never_leaves_the_server_ready() {
+        let scripted = Scripted::with(&[("srv", vec![tool("t", object())])]);
+        scripted.list_delay_ms.store(150, Ordering::SeqCst);
+        let dir = tempfile::tempdir().unwrap();
+        let hub = Hub::new(options(&scripted, &dir).with_startup_timeout(Duration::from_secs(20)));
+        let starting = tokio::spawn({
+            let hub = hub.clone();
+            async move { hub.start().await }
+        });
+        assert!(until(|| connections(&scripted, "srv") == 1).await);
+        let client = scripted.client("srv");
+        assert!(until(|| client.lists.load(Ordering::SeqCst) == 1).await);
+        (scripted.sink("srv", 0))(ClientEvent::Closed {
+            detail: "connection ended".into(),
+        });
+        starting.await.unwrap();
+        assert_eq!(hub.server_status("srv").unwrap().state, ServerState::Failed);
+        assert!(hub.ready_tools().is_err());
+        assert!(hub.offered("srv", "t").is_err());
+        hub.shutdown().await;
     }
 
     /// A URL on this machine that counts every connection made to it and answers none.
