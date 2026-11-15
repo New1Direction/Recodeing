@@ -290,7 +290,12 @@ async fn uncertain_external_outcome_stops_the_turn_without_retrying() {
     let take = agent.attach_store(store.clone(), None).await.unwrap();
     agent.attach_mcp(hub.clone()).unwrap();
     let error = agent.turn("Inspect", |_| {}).await.err().unwrap();
-    assert!(error.to_string().contains("outcome is unknown"));
+    let message = error.to_string();
+    assert!(message.contains("outcome is unknown"));
+    assert!(message.contains("mcp__local__inspect"), "{message}");
+    assert!(message.contains("mcp_transport_error"), "{message}");
+    assert!(message.contains("server connection failed"), "{message}");
+    assert!(!message.contains("connection lost"), "{message}");
     assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
     assert_eq!(provider.request_count(), 1);
     assert_eq!(store.runs(&take).unwrap()[0].state, RunState::Failed);

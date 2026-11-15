@@ -606,6 +606,9 @@ fn sensitive_structured_keys_and_image_payloads_stop_after_one_dispatched_call()
         );
         assert!(!stdout.contains("finished"), "turn continued for {mode}");
         assert!(stderr.contains("outcome is unknown"), "{mode}: {stderr}");
+        assert!(stderr.contains("mcp__local__echo"), "{mode}: {stderr}");
+        assert!(stderr.contains("mcp_sensitive_result"), "{mode}: {stderr}");
+        assert!(stderr.contains("result was withheld"), "{mode}: {stderr}");
         let log = fixture.log();
         assert_eq!(log.matches("tools/call\n").count(), 1, "{mode}: {log}");
         assert!(log.ends_with("closed\n"), "{mode}: {log}");

@@ -1034,10 +1034,10 @@ impl Agent {
                         depth: 0,
                     };
                     let output = AssertUnwindSafe(tool.call(call.input.clone(), &cx))
-                        .catch_unwind().await.map_err(|_| AgentError::Session(
-                            "the MCP tool stopped unexpectedly; outcome is unknown; start a new conversation and review changes".into()
-                        ))?;
-                    require_known_tool_outcome(output)
+                        .catch_unwind()
+                        .await
+                        .map_err(|_| unknown_tool_outcome(&call.name, None))?;
+                    require_known_tool_outcome(output, &call.name)
                 }
                 Decision::Block { code, message, by } => {
                     Ok(gate_blocked(code.as_str(), &message, &by))
@@ -1128,7 +1128,7 @@ impl Agent {
                 }));
                 // A worker can stop after changing the filesystem. Do not record a normal
                 // result or allow the model to retry when the outcome is unknown.
-                let output = run_tool_worker(move || {
+                let output = run_tool_worker(&call.name, move || {
                     if options
                         .cancel
                         .as_ref()
@@ -1140,7 +1140,7 @@ impl Agent {
                     }
                 })
                 .await?;
-                require_known_tool_outcome(output)
+                require_known_tool_outcome(output, &call.name)
             }
             Decision::Block { code, message, by } => Ok(gate_blocked(code.as_str(), &message, &by)),
             Decision::Ask { .. } => Ok(ToolOutput::error(
@@ -1178,23 +1178,49 @@ fn context_warning(usage: &recode_core::Usage, window: Option<u64>) -> Option<St
     ))
 }
 
-fn require_known_tool_outcome(output: ToolOutput) -> Result<ToolOutput, AgentError> {
+fn unknown_tool_outcome(tool: &str, code: Option<&str>) -> AgentError {
+    // Tool names can originate with a model or external server. Only write a valid public name;
+    // never include free-form server error text in this diagnostic.
+    let tool = if recode_core::tool::valid_tool_name(tool) {
+        tool
+    } else {
+        "unknown"
+    };
+    let cause = match code {
+        Some("mcp_protocol_error") => " (mcp_protocol_error: the server reported a protocol error)",
+        Some("mcp_transport_error") => " (mcp_transport_error: the server connection failed)",
+        Some("mcp_timeout") => " (mcp_timeout: the call timed out)",
+        Some("mcp_cancelled") => " (mcp_cancelled: the call was interrupted)",
+        Some("mcp_needs_login") => " (mcp_needs_login: the server needs authentication)",
+        Some("mcp_io") => " (mcp_io: an input or output operation failed)",
+        Some("mcp_unsupported") => " (mcp_unsupported: the response could not be used)",
+        Some("mcp_sensitive_result") => {
+            " (mcp_sensitive_result: the result was withheld because it contained a protected value)"
+        }
+        _ => "",
+    };
+    AgentError::Session(format!(
+        "the tool `{tool}` outcome is unknown{cause}; start a new conversation and review changes"
+    ))
+}
+
+fn require_known_tool_outcome(output: ToolOutput, tool: &str) -> Result<ToolOutput, AgentError> {
     if output.data.get("outcome_unknown").and_then(Value::as_bool) == Some(true) {
-        return Err(AgentError::Session(
-            "the tool outcome is unknown; start a new conversation and review changes".into(),
+        return Err(unknown_tool_outcome(
+            tool,
+            output.data.get("error").and_then(Value::as_str),
         ));
     }
     Ok(output)
 }
 
 async fn run_tool_worker(
+    tool: &str,
     operation: impl FnOnce() -> ToolOutput + Send + 'static,
 ) -> Result<ToolOutput, AgentError> {
-    tokio::task::spawn_blocking(operation).await.map_err(|_| {
-        AgentError::Session(
-            "the tool worker stopped unexpectedly; outcome is unknown; start a new conversation and review changes".into(),
-        )
-    })
+    tokio::task::spawn_blocking(operation)
+        .await
+        .map_err(|_| unknown_tool_outcome(tool, None))
 }
 
 pub(crate) fn require_clean(value: &Value) -> Result<(), AgentError> {
@@ -1249,10 +1275,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_crashed_tool_worker_stops_the_turn_with_an_unknown_outcome() {
-        let result =
-            run_tool_worker(|| panic!("simulated worker crash after a possible effect")).await;
+        let result = run_tool_worker("execute_command", || {
+            panic!("simulated worker crash after a possible effect")
+        })
+        .await;
         assert!(
-            matches!(result, Err(AgentError::Session(message)) if message.contains("outcome is unknown"))
+            matches!(result, Err(AgentError::Session(message)) if message.contains("outcome is unknown") && message.contains("execute_command"))
         );
     }
 
@@ -1261,9 +1289,19 @@ mod tests {
         let output = ToolOutput::error("cannot capture command output")
             .with_data(serde_json::json!({"outcome_unknown":true}));
         assert!(
-            matches!(require_known_tool_outcome(output), Err(AgentError::Session(message)) if message.contains("outcome is unknown"))
+            matches!(require_known_tool_outcome(output, "execute_command"), Err(AgentError::Session(message)) if message.contains("outcome is unknown") && message.contains("execute_command"))
         );
-        assert!(require_known_tool_outcome(ToolOutput::error("ordinary failure")).is_ok());
+        assert!(
+            require_known_tool_outcome(ToolOutput::error("ordinary failure"), "read_file").is_ok()
+        );
+        let untrusted = ToolOutput::error("private details").with_data(serde_json::json!({
+            "outcome_unknown": true, "error": "private_fixture"
+        }));
+        let message = require_known_tool_outcome(untrusted, "bad\nname")
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("`unknown`"));
+        assert!(!message.contains("private_fixture") && !message.contains("private details"));
     }
 
     #[tokio::test]

@@ -484,7 +484,9 @@ questions are declined, progress is not forwarded, and other host operations are
 Tools run sequentially. Server processes run outside the command booth and may access resources
 the gate cannot inspect. The default `free` gate allows external calls; `ask` and `workspace` ask
 unless approval is unavailable or other configured policy allows them. A failed or interrupted
-dispatched call can have an unknown outcome and stops the turn without retry. A tool-list change
+dispatched call can have an unknown outcome and stops the turn without retry. The error names
+the tool and may include a stable MCP error code, without repeating free-form server error text.
+A tool-list change
 can race with dispatch, and a server can change behavior without notice. Callers must inspect
 server status themselves. Unless a configured server is ready or explicitly disabled, the turn
 stops before the model request; an uncertain tool list or reported list warning also stops it.
