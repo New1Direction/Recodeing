@@ -148,6 +148,49 @@ async fn unknown_provider_outcome_is_an_error_not_a_failed_fixture() {
     );
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[tokio::test]
+async fn unexpected_guest_exit_is_unscored_in_the_code_suite() {
+    use serde_json::json;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let qemu = temp.path().join("fake-qemu");
+    fs::write(
+        &qemu,
+        "#!/usr/bin/python3\nimport re,sys\nb=open(sys.argv[sys.argv.index('-initrd')+1],'rb').read()\nm=re.search(rb'RECODE_VM_RESULT_[0-9a-f]{32}',b).group().decode()\nprint(m+(':'+str(0 if b'/tmp/smoke.c' in b else 137)))\n",
+    )
+    .unwrap();
+    fs::set_permissions(&qemu, fs::Permissions::from_mode(0o755)).unwrap();
+    let dummy = temp.path().join("dummy");
+    fs::write(&dummy, b"test-only asset").unwrap();
+    let asset = |path: &Path| json!({"path":path, "sha256":hex::encode(recode_ffi::sha256(&fs::read(path).unwrap()))});
+    let config = temp.path().join("vm.json");
+    fs::write(
+        &config,
+        serde_json::to_vec(&json!({"format":"recode-vm@v1", "qemu":asset(&qemu),
+        "kernel":asset(&dummy), "busybox":asset(&dummy), "bios":asset(&dummy),
+        "linuxboot_dma":asset(&dummy), "kvmvapic":asset(&dummy)}))
+        .unwrap(),
+    )
+    .unwrap();
+    let vm = Arc::new(recode_tools::VmConfig::from_file(&config).unwrap());
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        (0..80).map(|_| MockStep::text("No change.")).collect(),
+    ));
+    let mut settings = options();
+    settings.code_vm = Some(vm);
+    let report = eval::run(provider, settings, |_, _, _| {}).await.unwrap();
+    assert_eq!(report.format, "recode-code-eval@v3");
+    assert_eq!(report.attempts.len(), 6);
+    assert!(report.attempts.iter().all(|row| {
+        row.outcome == EvalOutcome::Errored && row.detail.as_deref() == Some("vm_check_unknown")
+    }));
+    assert_eq!(report.paired_summary().unscored, 3);
+}
+
 #[tokio::test]
 async fn missing_vm_compiler_stops_before_any_model_request() {
     use serde_json::json;

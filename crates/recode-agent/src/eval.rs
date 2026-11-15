@@ -30,8 +30,8 @@ use std::time::Instant;
 pub const FORMAT: &str = "recode-eval@v2";
 /// Version of the multi-file fixtures and their comparison report.
 pub const PROJECT_FORMAT: &str = "recode-project-eval@v3";
-/// Version of the behavioral C fixtures; v2 expands the tested input cases.
-pub const CODE_FORMAT: &str = "recode-code-eval@v2";
+/// Version of the behavioral C fixtures and their outcome classification.
+pub const CODE_FORMAT: &str = "recode-code-eval@v3";
 const CASES: [Case; 3] = [Case::Settings, Case::Summary, Case::Clamp];
 const PROJECT_CASES: [Case; 3] = [Case::ProjectRename, Case::ProjectPort, Case::ProjectSummary];
 const CODE_CASES: [Case; 3] = [Case::CClamp, Case::CFind, Case::CSaturate];
@@ -611,7 +611,7 @@ pub async fn run(
         let vm = vm.clone();
         let root = parent.clone();
         let preflight = tokio::task::spawn_blocking(move || recode_tools::run_vm_check(&vm, &root,
-            "printf 'int main(void){return 0;}\\n' > /tmp/smoke.c; command -v tcc >/dev/null && tcc -run /tmp/smoke.c", 120_000)).await.map_err(|_| EvalError::Infrastructure)?;
+            "printf 'int main(void){return 0;}\\n' > /tmp/smoke.c && command -v tcc >/dev/null && tcc -run /tmp/smoke.c", 120_000)).await.map_err(|_| EvalError::Infrastructure)?;
         if preflight.is_error {
             return Err(EvalError::Infrastructure);
         }
@@ -745,12 +745,16 @@ fn grade_code(case: Case, root: &Path, vm: &recode_tools::VmConfig) -> Result<bo
     {
         return Ok(false);
     }
-    let code = code_test(case).ok_or_else(|| "invalid_code_fixture".to_string())?;
-    let command = format!(
-        "cat > /tmp/recode-test.c <<'RECODE_TEST_EOF'\n{code}\nRECODE_TEST_EOF\ncommand -v tcc >/dev/null || exit 126\ntcc -I/work -run /tmp/recode-test.c"
-    );
+    let command = code_check_command(case).ok_or_else(|| "invalid_code_fixture".to_string())?;
     let result = recode_tools::run_vm_check(vm, root, &command, 120_000);
     grade_code_exit(result.data.get("exit_code").and_then(Value::as_i64))
+}
+
+fn code_check_command(case: Case) -> Option<String> {
+    let code = code_test(case)?;
+    Some(format!(
+        "cat > /tmp/recode-test.c <<'RECODE_TEST_EOF' || exit 126\n{code}\nRECODE_TEST_EOF\ncommand -v tcc >/dev/null || exit 126\ntcc -I/work -run /tmp/recode-test.c"
+    ))
 }
 
 fn code_test(case: Case) -> Option<&'static str> {
@@ -810,7 +814,7 @@ int main(void) {
 fn grade_code_exit(exit: Option<i64>) -> Result<bool, String> {
     match exit {
         Some(0) => Ok(true),
-        Some(1..=125 | 128..=255) => Ok(false),
+        Some(1) => Ok(false),
         _ => Err("vm_check_unknown".into()),
     }
 }
@@ -932,9 +936,40 @@ mod code_tests {
     fn compiler_error_is_a_failed_solution_but_an_unknown_vm_result_is_not() {
         assert_eq!(grade_code_exit(Some(0)), Ok(true));
         assert_eq!(grade_code_exit(Some(1)), Ok(false));
-        assert_eq!(grade_code_exit(Some(255)), Ok(false));
-        assert!(grade_code_exit(Some(126)).is_err());
+        for code in [2, 125, 126, 127, 128, 137, 139, 255, 256, -1] {
+            assert!(grade_code_exit(Some(code)).is_err(), "accepted {code}");
+        }
         assert!(grade_code_exit(None).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_test_setup_does_not_run_the_compiler() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+
+        let temp = tempfile::tempdir().unwrap();
+        let bin = temp.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        let cat = bin.join("cat");
+        let compiler = bin.join("tcc");
+        fs::write(&cat, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::write(&compiler, "#!/bin/sh\nexit 7\n").unwrap();
+        fs::set_permissions(&cat, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = temp.path().join("test.c");
+        let quoted = format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
+        let command = code_check_command(Case::CClamp)
+            .unwrap()
+            .replace("/tmp/recode-test.c", &quoted);
+        let result = Command::new("/bin/sh")
+            .args(["-c", &command])
+            .current_dir(temp.path())
+            .env_clear()
+            .env("PATH", &bin)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(126));
     }
 }
 
