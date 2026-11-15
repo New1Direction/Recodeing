@@ -75,6 +75,9 @@ To continue from an earlier saved conversation in the same project, find its ID 
 `recode --search-takes QUERY`, then use `recode --context-take TAKE_ID -x "Continue the work"`.
 The agent receives a bounded, text-only snapshot; see the
 [handoff limits](docs/REFERENCE.md#conversation-handoff).
+You can also allow the agent to search bounded previews of saved work in this project with
+`recode --allow-history-search -x "Find earlier work on this problem"`; see the
+[history search limits](docs/REFERENCE.md#agent-history-search).
 For scripts, a one-shot run can emit [JSON lines](docs/REFERENCE.md#json-output-for-scripts).
 The [Python live-session example](docs/REFERENCE.md#python-live-session-example) shows how a
 client can display questions and request single-call approval without hand-writing JSON.

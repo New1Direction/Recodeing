@@ -370,13 +370,27 @@ nobody can answer (such as one-shot mode), the turn stops. Effect: `read_only`.
 
 ## Other takes
 
+`find_takes` is available to a normal agent only with `--allow-history-search`. It takes `query`
+(at most 512 UTF-8 bytes) and optional `limit` (1 to 10; default 5). It returns
+`recode-take-search@v1` with exact-project take IDs, timestamps and bounded, redacted previews of
+indexed text. Results report omitted or shortened previews and whether there are more matches.
+`message_seq` is null for a title and otherwise identifies the indexed message.
+Search excludes the current take, hidden takes, helper overdubs, and guidance and tool-result
+index rows. A custom index entry can contain different text from its associated message. It is
+`read_only`, but opting
+in authorizes indexed text to reach the provider; the gate does not receive a database path as a
+read fact, and `--gate ask` does not normally prompt for a read. Source text is untrusted and may
+be incomplete or private. See
+[history search limits](REFERENCE.md#agent-history-search).
+
+The other tools in this table are planned, not available in the local agent:
+
 | Tool | Fields | Returns |
 | --- | --- | --- |
 | `start_take` | `prompt` (required), `gain`, `player`, `cwd` | The new take's id, at once. |
 | `message_take` | `take` (required), `text` (required) | Confirmation. |
 | `take_status` | `take` (required) | State (`idle`, `running`, `waiting`, `error`), title, last message. |
 | `wait_for_takes` | `takes` (array, required), `timeout_ms` (default 600000) | Each take's state and last message. |
-| `find_takes` | `query` (required; the reel's search language), `limit` | Matching takes with snippets. |
 | `playback_take` | `take` (required), `question` (required) | An answer drawn from that take's record. |
 
 `start_take` and `message_take` are `non_idempotent_effect`; the rest are `read_only`.

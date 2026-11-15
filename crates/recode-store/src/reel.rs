@@ -16,9 +16,10 @@
 use crate::query::{Include, QueryClock, ReelQuery};
 use crate::store::{Result, Store};
 use crate::takes::{
-    TAKE_COLUMN_COUNT, TAKE_COLUMNS, Take, TakeKind, TakeRow, parse_message_id, read_take_row,
+    TAKE_COLUMN_COUNT, TAKE_COLUMNS, Take, TakeKind, TakeRow, parse_message_id, parse_take_id,
+    read_take_row,
 };
-use recode_core::MessageId;
+use recode_core::{MessageId, TakeId};
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::{Deserialize, Serialize};
@@ -101,6 +102,21 @@ pub struct ReelEntry {
     /// BM25 rank of the best matching text, when the query had text. Lower is better. Only good
     /// for comparing entries from the same search.
     pub score: Option<f64>,
+}
+
+/// A project-scoped search match with a bounded, unredacted indexed-text preview.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectSearchEntry {
+    /// The matching take's id.
+    pub take: TakeId,
+    /// When that take last moved, in milliseconds since the Unix epoch.
+    pub updated_ms: u64,
+    /// The sequence of the indexed message; `None` is a title or a query without text.
+    pub message_seq: Option<u64>,
+    /// The entire indexed text when it fits; callers must redact before shortening or storing it.
+    pub indexed_text: Option<String>,
+    /// The indexed text exceeded the caller's byte bound and was omitted, not shortened.
+    pub text_omitted: bool,
 }
 
 // -------------------------------------------------------------------------------------------
@@ -240,6 +256,17 @@ fn any_of(conditions: Vec<String>) -> Option<String> {
 }
 
 fn build(query: &ReelQuery, now_ms: u64) -> Built {
+    build_with_index_scope(query, now_ms, false)
+}
+
+// Search only titles and indexed user/assistant conversation messages. Custom index text can
+// still differ from the message itself; this is a scope filter, not content authentication.
+const CONVERSATION_INDEX_SCOPE: &str = "(d.seq = 0 OR EXISTS (SELECT 1 FROM messages eligible \
+    WHERE eligible.take_id = d.take_id AND eligible.seq = d.seq AND \
+    ((eligible.role = 'user' AND eligible.kind IN ('normal', 'punch_in', 'line_up', 'bounce_summary')) \
+     OR (eligible.role = 'assistant' AND eligible.kind IN ('normal', 'bounce_summary')))))";
+
+fn build_with_index_scope(query: &ReelQuery, now_ms: u64, conversation_only: bool) -> Built {
     let mut built = Built {
         with: String::new(),
         join: String::new(),
@@ -258,13 +285,18 @@ fn build(query: &ReelQuery, now_ms: u64) -> Built {
         let matcher = built.bind(any_term.clone());
         // `hits` asks the index alone, so bm25() runs in the plain full-text query it needs.
         // `best` keeps each take's best row: with MIN() the other columns come from that row.
+        let best_scope = if conversation_only {
+            format!(" WHERE {CONVERSATION_INDEX_SCOPE}")
+        } else {
+            String::new()
+        };
         built.with = format!(
             "WITH hits AS MATERIALIZED ( \
                SELECT rowid AS doc, bm25(search, {TITLE_WEIGHT:.1}, 1.0) AS score \
                FROM search WHERE search MATCH {matcher} \
              ), best AS ( \
                SELECT d.take_id AS take_id, d.seq AS seq, h.doc AS doc, MIN(h.score) AS score \
-               FROM hits h JOIN search_docs d ON d.id = h.doc GROUP BY d.take_id \
+               FROM hits h JOIN search_docs d ON d.id = h.doc{best_scope} GROUP BY d.take_id \
              ) "
         );
         built.join = "JOIN best b ON b.take_id = t.id".to_string();
@@ -273,9 +305,14 @@ fn build(query: &ReelQuery, now_ms: u64) -> Built {
         if query.terms.len() > 1 {
             for term in &query.terms {
                 let matcher = built.bind(term.fts());
+                let term_scope = if conversation_only {
+                    format!(" AND {CONVERSATION_INDEX_SCOPE}")
+                } else {
+                    String::new()
+                };
                 built.clauses.push(format!(
                     "t.id IN (SELECT d.take_id FROM search JOIN search_docs d \
-                       ON d.id = search.rowid WHERE search MATCH {matcher})"
+                       ON d.id = search.rowid WHERE search MATCH {matcher}{term_scope})"
                 ));
             }
         }
@@ -458,6 +495,97 @@ struct Hit {
 }
 
 impl Store {
+    /// Search an exact stored project-root path, returning bounded indexed text for each match.
+    ///
+    /// The project comparison is byte-sensitive and is applied inside the database query. An
+    /// optional take is excluded before the limit. Search matches only titles and indexed
+    /// user/assistant conversation messages, not guidance or tool-result rows. Custom indexed
+    /// text can differ from the corresponding message. The byte bound applies to each entire
+    /// indexed document; oversized text is omitted instead of being shortened before redaction.
+    /// The store does not redact. A caller must choose practical limits and treat indexed text as
+    /// untrusted. Ranking uses the database-wide FTS index, and SQLite memory and I/O are not
+    /// bounded by these result limits. Path equality is not filesystem authentication.
+    pub fn search_project_index(
+        &self,
+        query: &ReelQuery,
+        project_root: &str,
+        exclude: Option<&TakeId>,
+        limit: u32,
+        max_text_bytes: u64,
+    ) -> Result<Vec<ProjectSearchEntry>> {
+        query.check_size()?;
+        let mut built = build_with_index_scope(query, self.now_ms(), true);
+        let project = built.bind(project_root.to_owned());
+        built
+            .clauses
+            .push(format!("t.project_root = {project} COLLATE BINARY"));
+        if let Some(exclude) = exclude {
+            let exclude = built.bind(exclude.to_string());
+            built.clauses.push(format!("t.id != {exclude}"));
+        }
+        let limit = built.bind(i64::from(limit));
+        let text = query.has_text();
+        let extra = if text { "b.doc, b.seq" } else { "NULL, NULL" };
+        let order = if text {
+            "b.score ASC, t.updated_ms DESC, t.id DESC"
+        } else {
+            "t.pinned DESC, t.updated_ms DESC, t.id DESC"
+        };
+        let sql = format!(
+            "{with}SELECT CASE WHEN length(CAST(t.id AS BLOB)) <= 29 THEN t.id ELSE NULL END, \
+             t.updated_ms, {extra} FROM takes t {join} {filter} \
+             ORDER BY {order} LIMIT {limit}",
+            with = built.with,
+            join = built.join,
+            filter = built.where_sql(),
+        );
+        self.read(|conn| {
+            let mut statement = conn.prepare(&sql)?;
+            let rows = statement
+                .query_map(params_from_iter(built.params.iter()), |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, u64>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                        row.get::<_, Option<u64>>(3)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut contents = conn.prepare(
+                "SELECT CASE WHEN length(CAST(title AS BLOB)) + length(CAST(body AS BLOB)) \
+                 + CASE WHEN title != '' AND body != '' THEN 1 ELSE 0 END <= ?2 \
+                 THEN title || CASE WHEN title != '' AND body != '' THEN char(10) ELSE '' END || body \
+                 ELSE NULL END FROM search WHERE rowid = ?1",
+            )?;
+            rows.into_iter()
+                .map(|(id, updated_ms, doc, seq)| {
+                    let (indexed_text, text_omitted) = match doc {
+                        Some(doc) => {
+                            let value: Option<Option<String>> = contents
+                                .query_row(params![doc, max_text_bytes], |row| row.get(0))
+                                .optional()?;
+                            let value = value.ok_or_else(|| {
+                                crate::StoreError::Corrupt("search index entry is missing".into())
+                            })?;
+                            let omitted = value.is_none();
+                            (value, omitted)
+                        }
+                        None => (None, false),
+                    };
+                    Ok(ProjectSearchEntry {
+                        take: parse_take_id(id.as_deref().ok_or_else(|| {
+                            crate::StoreError::Corrupt("a search result has an invalid id".into())
+                        })?)?,
+                        updated_ms,
+                        message_seq: seq.filter(|seq| *seq > 0),
+                        indexed_text,
+                        text_omitted,
+                    })
+                })
+                .collect()
+        })
+    }
+
     /// List takes that match `query`.
     ///
     /// With no text in the query the order is pinned first, then most recently updated, and

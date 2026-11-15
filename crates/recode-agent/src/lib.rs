@@ -17,6 +17,7 @@ mod batch_read;
 pub mod budget;
 mod delegate;
 pub mod eval;
+mod history;
 pub mod imorb;
 mod mcp;
 mod session;
@@ -109,6 +110,19 @@ impl From<LlmError> for AgentError {
 
 /// Version of the offline, redacted selected-skill review report.
 pub const SKILL_REVIEW_FORMAT: &str = skills::REVIEW_FORMAT;
+
+/// Version of the opt-in project history search result.
+pub const HISTORY_SEARCH_FORMAT: &str = history::FORMAT;
+/// Maximum UTF-8 bytes in a history search query.
+pub const HISTORY_SEARCH_MAX_QUERY_BYTES: usize = history::MAX_QUERY_BYTES;
+/// Default number of matching takes returned by one history search.
+pub const HISTORY_SEARCH_DEFAULT_RESULTS: u32 = history::DEFAULT_RESULTS;
+/// Maximum matching takes returned by one history search.
+pub const HISTORY_SEARCH_MAX_RESULTS: u32 = history::MAX_RESULTS;
+/// Maximum raw indexed-document bytes loaded for one search preview.
+pub const HISTORY_SEARCH_MAX_DOCUMENT_BYTES: u64 = history::MAX_DOCUMENT_BYTES;
+/// Maximum UTF-8 bytes in one redacted preview.
+pub const HISTORY_SEARCH_MAX_PREVIEW_BYTES: usize = history::MAX_PREVIEW_BYTES;
 
 /// Inspect explicitly named project-relative skills without starting an agent or a program.
 /// The ID binds the canonical project path and redacted snapshots, not raw bytes or authenticity.
@@ -210,6 +224,7 @@ pub struct Agent {
     delegate_calls: AtomicUsize,
     mcp: Option<recode_mcp::Hub>,
     skills: skills::Skills,
+    history_store: Option<Arc<Store>>,
     memory_take: TakeId,
 }
 
@@ -330,6 +345,7 @@ impl Agent {
             failed: false,
             execution: recode_tools::ExecutionOptions::default(),
             session: None,
+            history_store: None,
             guidance_checked: false,
             pending_guidance: None,
             profile: AgentProfile::Normal,
@@ -828,6 +844,9 @@ impl Agent {
             tools.push(ask_choice::spec());
             if !self.skills.is_empty() {
                 tools.extend(skills::specs());
+            }
+            if self.history_store.is_some() {
+                tools.push(history::spec());
             }
         }
         tools
@@ -1396,6 +1415,34 @@ impl Agent {
         }
         if call.name == "load_riff" {
             return Ok(self.skills.load(call));
+        }
+        if call.name == "find_takes" {
+            let prepared = match history::prepare(call) {
+                Ok(prepared) => prepared,
+                Err(message) => return Ok(ToolOutput::error(message)),
+            };
+            let facts = recode_core::CallFacts::default();
+            let outcome = self
+                .gate
+                .check(
+                    GateRequest::new(call, spec, &facts)
+                        .cwd(&self.root)
+                        .can_ask(can_ask || approvals.is_some()),
+                )
+                .await;
+            let decision = self
+                .resolve_gate(outcome.decision, call, ask, approvals, cancel)
+                .await;
+            return match decision {
+                Decision::Allow => self.find_takes(prepared, cancel).await,
+                Decision::Block { code, message, by } => {
+                    Ok(gate_blocked(code.as_str(), &message, &by))
+                }
+                Decision::Ask { .. } => Ok(ToolOutput::error("approval is not available")),
+                Decision::AllowModified { .. } => Ok(ToolOutput::error(
+                    "modified history searches are not supported",
+                )),
+            };
         }
         if call.name == "delegate_investigation" {
             return self

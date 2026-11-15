@@ -9,6 +9,156 @@ use recode_store::{
 };
 use serde_json::json;
 
+#[test]
+fn project_search_uses_exact_root_and_bounds_indexed_text_before_returning_it() {
+    let store = memory();
+    let create = |root: &str| {
+        store
+            .create_take(&NewTake::new(root, root, Gain::Warm, model()))
+            .unwrap()
+            .id
+    };
+    let local = create("/work/project");
+    let foreign_suffix = create("/other/work/project");
+    let foreign_case = create("/work/Project");
+    let hidden = create("/work/project");
+    let large = create("/work/project");
+    store
+        .append_message(&local, &user("retry useful local evidence"))
+        .unwrap();
+    store
+        .append_message(&foreign_suffix, &user("retry foreign suffix"))
+        .unwrap();
+    store
+        .append_message(&foreign_case, &user("retry foreign case"))
+        .unwrap();
+    store
+        .append_message(&hidden, &user("retry hidden work"))
+        .unwrap();
+    store.set_shelved(&hidden, true).unwrap();
+    store
+        .append_message(&large, &user(&format!("retry {}", "x".repeat(4096))))
+        .unwrap();
+    let query = ReelQuery::parse("retry", QueryClock::utc(store.now_ms())).unwrap();
+    let hits = store
+        .search_project_index(&query, "/work/project", None, 10, 1024)
+        .unwrap();
+    assert_eq!(hits.len(), 2);
+    let local_hit = hits.iter().find(|hit| hit.take == local).unwrap();
+    assert_eq!(
+        local_hit.indexed_text.as_deref(),
+        Some("retry useful local evidence")
+    );
+    assert!(!local_hit.text_omitted);
+    let large_hit = hits.iter().find(|hit| hit.take == large).unwrap();
+    assert_eq!(large_hit.indexed_text, None);
+    assert!(large_hit.text_omitted);
+    assert!(!hits.iter().any(|hit| hit.take == foreign_suffix));
+    assert!(!hits.iter().any(|hit| hit.take == foreign_case));
+    assert!(!hits.iter().any(|hit| hit.take == hidden));
+    let without_local = store
+        .search_project_index(&query, "/work/project", Some(&local), 10, 1024)
+        .unwrap();
+    assert_eq!(without_local.len(), 1);
+    assert_eq!(without_local[0].take, large);
+    assert!(
+        store
+            .search_project_index(&query, "/work/project", None, 0, 1024)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn project_search_does_not_match_guidance_or_tool_result_index_records() {
+    let store = memory();
+    let take = store
+        .create_take(&NewTake::new(
+            "/work/project",
+            "/work/project",
+            Gain::Warm,
+            model(),
+        ))
+        .unwrap()
+        .id;
+    store.append_message(&take, &user("publicword")).unwrap();
+    store
+        .append_message(&take, &Message::harness("guidanceprivate"))
+        .unwrap();
+    store
+        .append_message_indexed(
+            &take,
+            &Message::tool_results(vec![Block::tool_result_text("call", "result", false)]),
+            &IndexText::Custom("toolprivate".into()),
+        )
+        .unwrap();
+    for text in [
+        "guidanceprivate",
+        "publicword guidanceprivate",
+        "toolprivate",
+        "publicword toolprivate",
+    ] {
+        let query = ReelQuery::parse(text, QueryClock::utc(store.now_ms())).unwrap();
+        let hits = store
+            .search_project_index(&query, "/work/project", None, 10, 1024)
+            .unwrap();
+        assert!(hits.is_empty(), "query {text:?} exposed hidden index text");
+    }
+    let query = ReelQuery::parse("publicword", QueryClock::utc(store.now_ms())).unwrap();
+    let hits = store
+        .search_project_index(&query, "/work/project", None, 10, 1024)
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].indexed_text.as_deref(), Some("publicword"));
+}
+
+#[test]
+fn project_search_index_text_byte_limit_is_inclusive_for_utf8() {
+    let store = memory();
+    let take = store
+        .create_take(&NewTake::new(
+            "/work/project",
+            "/work/project",
+            Gain::Warm,
+            model(),
+        ))
+        .unwrap()
+        .id;
+    let text = format!("needle {}x", "é".repeat(508));
+    assert_eq!(text.len(), 1024);
+    store.append_message(&take, &user(&text)).unwrap();
+    let query = ReelQuery::parse("needle", QueryClock::utc(store.now_ms())).unwrap();
+    let at_limit = store
+        .search_project_index(&query, "/work/project", None, 1, 1024)
+        .unwrap();
+    assert_eq!(at_limit[0].indexed_text.as_deref(), Some(text.as_str()));
+    assert!(!at_limit[0].text_omitted);
+    let below_limit = store
+        .search_project_index(&query, "/work/project", None, 1, 1023)
+        .unwrap();
+    assert!(below_limit[0].indexed_text.is_none());
+    assert!(below_limit[0].text_omitted);
+}
+
+#[test]
+fn project_search_can_match_terms_across_a_title_and_conversation_message() {
+    let store = memory();
+    let take = store
+        .create_take(
+            &NewTake::new("/work/project", "/work/project", Gain::Warm, model())
+                .with_title("titleword"),
+        )
+        .unwrap()
+        .id;
+    store.append_message(&take, &user("bodyword")).unwrap();
+    let query = ReelQuery::parse("titleword bodyword", QueryClock::utc(store.now_ms())).unwrap();
+    let hits = store
+        .search_project_index(&query, "/work/project", None, 10, 1024)
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].take, take);
+}
+
 /// Eight takes, one created per day from [`T0`], covering every property a filter can ask about.
 struct Fixture {
     store: Store,

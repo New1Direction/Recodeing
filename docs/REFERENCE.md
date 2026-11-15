@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v16` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v17` JSON object describing the built-in
 JSON input and output limits, questions, skills, and read-only delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -457,6 +457,39 @@ private text that the redactor does not recognize and will be sent to the chosen
 appropriate. In a swarm, the encoded background and prompt together must fit its 16 KiB task
 limit; an oversized handoff stops before a swarm workspace or take is created. This starts new
 work and cannot be combined with `--resume` or `--context-file`.
+
+### Agent history search
+
+To let a normal conversation search saved work in the current project, opt in when starting it:
+
+```sh
+recode --allow-history-search --gate ask -x "Find earlier work on retry handling"
+```
+
+The agent can call `find_takes` for words or quoted phrases and receives matching take IDs and
+bounded previews of indexed text. The current take, other project paths, shelved or held takes,
+helper overdubs, and index rows belonging to guidance or tool results are excluded. You can use
+an ID with `--context-take` in a new conversation
+for a larger text snapshot. Search is available on resumed conversations when the flag is supplied
+again; `--no-save` can be used to avoid saving the new conversation.
+
+**History search limits:** The flag authorizes the agent to read matching indexed text, which can
+be sent to the provider and saved in the current take. The gate evaluates the tool as read-only
+without the database path in its read facts; the flag authorizes this separate scoped access, and
+`--gate ask` does not normally prompt for a read. The database must already exist and is opened
+normally, so it may be migrated even with `--no-save`. Queries are at most 512 UTF-8 bytes and
+64 terms, may not change the default search filters, and return at most ten matches. A full indexed
+document is loaded only if it is at most 16 KiB, redacted, and then shortened to a 2 KiB preview; larger
+documents are omitted and the result reports it. A preview is not a complete conversation or a
+verified summary. Search covers indexed text only, and can miss relevant work. A custom index
+entry may contain different text from its associated message; row filtering does not authenticate
+its contents. Recognized
+credential patterns are redacted, but other private information can remain. The current project
+path must be UTF-8; exact stored path equality is not authentication or proof of filesystem
+identity. Ranking uses the database-wide full-text index, and database work and SQLite memory are
+not bounded by the result limits. An
+in-progress SQLite search is not interrupted and can delay cancellation until it returns. This
+opt-in is unavailable to swarm roles.
 
 In a normal terminal session or swarm run, Ctrl-C requests cancellation of active model calls and
 commands and waits for running command process groups to stop before exiting. A request may already

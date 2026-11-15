@@ -72,7 +72,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         "server_processes_sandboxed": false
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v16",
+        "format": "recode-cli-capabilities@v17",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -172,6 +172,28 @@ pub(super) fn print_capabilities() -> Result<()> {
             "supports_resume": false,
             "supports_swarm": true,
             "swarm_max_task_bytes": recode_agent::swarm::MAX_TASK_BYTES
+        },
+        "history_search": {
+            "flag": "--allow-history-search",
+            "tool": "find_takes",
+            "format": recode_agent::HISTORY_SEARCH_FORMAT,
+            "project_scope": "exact_stored_project_path",
+            "default_enabled": false,
+            "max_query_bytes": recode_agent::HISTORY_SEARCH_MAX_QUERY_BYTES,
+            "max_query_terms": recode_store::MAX_QUERY_TERMS,
+            "default_results": recode_agent::HISTORY_SEARCH_DEFAULT_RESULTS,
+            "max_results": recode_agent::HISTORY_SEARCH_MAX_RESULTS,
+            "max_document_bytes": recode_agent::HISTORY_SEARCH_MAX_DOCUMENT_BYTES,
+            "max_preview_bytes": recode_agent::HISTORY_SEARCH_MAX_PREVIEW_BYTES,
+            "hidden_takes_included": false,
+            "guidance_index_rows_included": false,
+            "tool_result_index_rows_included": false,
+            "source_authenticated": false,
+            "requires_existing_database": true,
+            "save_new_take_required": false,
+            "gate_receives_database_path": false,
+            "supports_resume": true,
+            "supports_swarm": false
         },
         "mcp": mcp
     });

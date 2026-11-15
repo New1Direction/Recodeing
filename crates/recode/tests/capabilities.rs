@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v16");
+    assert_eq!(report["format"], "recode-cli-capabilities@v17");
     assert_eq!(report["line_protocol"], "recode-line@v1");
     assert_eq!(report["json_input"]["flag"], "--stream-input");
     assert_eq!(report["json_input"]["max_total_bytes"], 256 * 1024);
@@ -128,6 +128,38 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
         report["conversation_handoff"]["swarm_max_task_bytes"],
         16 * 1024
     );
+    assert_eq!(report["history_search"]["flag"], "--allow-history-search");
+    assert_eq!(report["history_search"]["tool"], "find_takes");
+    assert_eq!(report["history_search"]["format"], "recode-take-search@v1");
+    assert_eq!(
+        report["history_search"]["project_scope"],
+        "exact_stored_project_path"
+    );
+    assert_eq!(report["history_search"]["default_enabled"], false);
+    assert_eq!(report["history_search"]["max_query_bytes"], 512);
+    assert_eq!(report["history_search"]["max_query_terms"], 64);
+    assert_eq!(report["history_search"]["default_results"], 5);
+    assert_eq!(report["history_search"]["max_results"], 10);
+    assert_eq!(report["history_search"]["max_document_bytes"], 16 * 1024);
+    assert_eq!(report["history_search"]["max_preview_bytes"], 2 * 1024);
+    assert_eq!(report["history_search"]["hidden_takes_included"], false);
+    assert_eq!(
+        report["history_search"]["guidance_index_rows_included"],
+        false
+    );
+    assert_eq!(
+        report["history_search"]["tool_result_index_rows_included"],
+        false
+    );
+    assert_eq!(report["history_search"]["source_authenticated"], false);
+    assert_eq!(report["history_search"]["requires_existing_database"], true);
+    assert_eq!(report["history_search"]["save_new_take_required"], false);
+    assert_eq!(
+        report["history_search"]["gate_receives_database_path"],
+        false
+    );
+    assert_eq!(report["history_search"]["supports_resume"], true);
+    assert_eq!(report["history_search"]["supports_swarm"], false);
     assert_eq!(report["mcp"]["inventory_command"], "recode mcp list");
     assert_eq!(report["mcp"]["inspection_command"], "recode mcp inspect");
     assert_eq!(report["mcp"]["approval_command"], "recode mcp approve");

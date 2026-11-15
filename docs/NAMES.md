@@ -39,7 +39,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | `@file` mention | `@file` | `--context-file` includes a file with a new conversation's first prompt or a swarm task; inline mentions are not wired. | partial |
 | `@@thread` mention | `@@take` | `--context-take` carries a bounded text snapshot from a named saved take in the same project; inline mentions are not wired. | partial |
 | Read Thread | **Playback** | The agent reads another take and pulls out what matters. | planned |
-| Find Thread | **Find takes** | The agent searches the reel. | planned |
+| Find Thread | **Find takes** | An opted-in agent searches indexed text from visible takes in the current project and receives bounded previews. | partial |
 | Automatic compaction at 90% | **Bounce** | When context is nearly full, the take is mixed down to a summary and carries on. | planned |
 | Handoff | **Splice** | Start a fresh take with a bounded snapshot from a named take; no summary is generated and the original provider history is not resumed. | partial |
 | Fork (removed from Amp) | **Alt take** | Branch a take from any message. | planned |
@@ -65,7 +65,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Saved prompts, custom commands | **Presets** | Reusable prompts stored as Markdown files. | planned |
 | Execute mode (`-x`) | **One-shot** (`recode -x`) | Run one prompt with no UI and print the answer; approval questions are unavailable. | partial |
 | Stream JSON | **Line out** (`recode-line@v1`) | One JSON object per line for scripts. | Partial: queued and live text input with cut and unsend, and JSON output; live deltas planned |
-| Capability discovery | **Capabilities** (`recode-cli-capabilities@v16`) | Describe built-in integration modes without a model call. | available |
+| Capability discovery | **Capabilities** (`recode-cli-capabilities@v17`) | Describe built-in integration modes without a model call. | available |
 | SDK (TypeScript, Python) | **librecode** | A C header and a Rust crate that drive `recode` over line out. | planned |
 | IDE connect | **Tether** | The editor tells the agent which file and selection you are on. | not planned |
 
@@ -114,7 +114,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | `skill` | `list_riffs`, `load_riff` | List and load project skill snapshots selected by path or opt-in discovery. | partial |
 | `Task` | `delegate_investigation`, `delegate_investigations` | When enabled, start one or a parallel batch of bounded, read-only local helpers with the same model and shared request budget. | partial |
 | `read_thread` | `playback_take` | Playback. | planned |
-| `find_thread` | `find_takes` | Find takes. | planned |
+| `find_thread` | `find_takes` | Search visible saved takes in the current project after explicit opt-in. | partial |
 | `create_thread` | `start_take` | Crosstalk. | planned |
 | `send_thread_message` | `message_take` | Crosstalk. | planned |
 | `get_thread_status` | `take_status` | Crosstalk. | planned |

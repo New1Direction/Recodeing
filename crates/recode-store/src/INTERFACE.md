@@ -139,6 +139,7 @@ a NUL separates words like other punctuation.
 | Call | Returns |
 | --- | --- |
 | `reel(&ReelQuery, &ReelPage { order, limit, offset })` | `Vec<ReelEntry { take, snippet, score }>`. No text: pinned first, then most recently updated. With text: best BM25 first (title hits weigh 8x), each with `Snippet { text, highlights: Vec<(start, end)>, seq, message }` |
+| `search_project_index(&query, root, exclude, limit, max_text_bytes)` | Exact-root matches with whole indexed text only when it fits the caller's byte limit. Results are unredacted and ranking uses the database-wide FTS index. |
 | `count(&ReelQuery)` | `u64` |
 | `search(text, limit)` | Parse (UTC, store clock) and list |
 

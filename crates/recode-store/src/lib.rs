@@ -101,7 +101,7 @@ pub use journal::{
 };
 pub use messages::{BouncePoint, IndexText, StoredMessage};
 pub use query::{Include, MAX_QUERY_TERMS, QueryClock, QueryError, ReelQuery, Term};
-pub use reel::{ReelEntry, ReelOrder, ReelPage, Snippet};
+pub use reel::{ProjectSearchEntry, ReelEntry, ReelOrder, ReelPage, Snippet};
 pub use schema::{APPLICATION_ID, AppliedMigration, SCHEMA_VERSION};
 pub use store::{BUSY_TIMEOUT_MS, Result, Store};
 pub use takes::{

@@ -83,6 +83,9 @@ struct Args {
     /// Allow up to three read-only helpers per turn, with an optional parallel batch.
     #[arg(long, requires = "max_requests", conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade"])]
     delegate_readonly: bool,
+    /// Allow the agent to search saved conversation text in this project.
+    #[arg(long, conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
+    allow_history_search: bool,
     /// Resume a completed saved conversation by its take ID or unique prefix.
     #[arg(long, value_name = "TAKE_ID", conflicts_with = "no_save")]
     resume: Option<String>,
@@ -1107,6 +1110,20 @@ async fn run_cli() -> Result<()> {
         .stream_json
         .then(|| format!("{}/{}", provider.connection(), model));
     let mut agent = Agent::new(provider, model, &cwd, &home)?;
+    let history_store = if args.allow_history_search {
+        let path = Dirs::from_env()?.db_file();
+        let store = tokio::task::spawn_blocking(move || -> Result<Store> {
+            require_saved_database(&path)?;
+            Store::open(path).map_err(|_| anyhow::anyhow!("cannot open saved conversations"))
+        })
+        .await??;
+        let store = Arc::new(store);
+        agent.enable_history_search(store.clone())?;
+        eprintln!("[project history search enabled; indexed previews may contain private text]");
+        Some(store)
+    } else {
+        None
+    };
     if args.discover_skills {
         let paths = skill_inventory::selected_paths(cwd.clone()).await?;
         if paths.is_empty() {
@@ -1182,8 +1199,12 @@ async fn run_cli() -> Result<()> {
     });
     let mut line_take = None;
     if !args.no_save {
-        let path = Dirs::from_env()?.db_file();
-        let store = Arc::new(tokio::task::spawn_blocking(move || Store::open(path)).await??);
+        let store = if let Some(store) = history_store {
+            store
+        } else {
+            let path = Dirs::from_env()?.db_file();
+            Arc::new(tokio::task::spawn_blocking(move || Store::open(path)).await??)
+        };
         let resumed = args.resume.is_some();
         let take = agent.attach_store(store.clone(), args.resume).await?;
         if args.stream_json {
