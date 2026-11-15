@@ -247,6 +247,32 @@ may remain blocked in a detached thread until the process exits. An open questio
 until an answer, cut, input EOF or interruption. Common credential patterns in choice answers are
 redacted before model use or storage; other private information may remain.
 
+### Python live-session example
+
+After building `recode`, try the included client without an AI account:
+
+```sh
+python3 examples/live_session.py --recode target/debug/recode \
+  --mock examples/mock-ask-choice.json "Help me choose a database"
+```
+
+The mock asks a fixed question; enter `1` or `2`, or type another answer when offered. The client
+starts one `--no-save` session with `--gate ask`, displays each question and its review details,
+and shuts down when the turn becomes idle. Permission questions require selecting **Allow once**
+or **Deny**; blank input or EOF dismisses the question. It does not choose for you. Use `--project`
+to select another working directory. For a real Anthropic model, replace `--mock ...` with
+`--model YOUR_ANTHROPIC_MODEL` and configure the provider credentials as usual.
+
+**Example limits:** This is a small one-prompt terminal example, not a complete SDK or a remote
+control service. It inherits the user's environment and the child process's stderr, displays
+model and review text, and cannot identify every secret; do not type secrets into answers. It
+escapes terminal control and direction characters, accepts lines up to 1 MiB, allows at most
+10,000 events and sends at most 256 KiB of input. It does not support nested agents or other
+question types, and it does not impose a model or question timeout. If the example is interrupted
+or the stream fails, it attempts to cut the turn and may terminate the child; inspect any changes
+before continuing. User-configured gate rules can allow calls without a question; the gate is not
+an OS sandbox.
+
 For a small independent consumer, pipe the stream to the included Python 3 example. In Bash,
 enable `pipefail` so the pipeline also reports a producer failure:
 

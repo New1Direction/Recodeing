@@ -5,6 +5,8 @@
 *.o
 *.a
 *.dSYM/
+__pycache__/
+*.py[cod]
 
 # Local credentials and private keys
 .env

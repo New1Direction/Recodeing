@@ -67,6 +67,8 @@ Leave out `-x` and its prompt for an interactive session; enter `/quit` to leave
 You can also choose a reviewed project playbook with `--skill path/to/SKILL.md`; see
 [selected skills](docs/REFERENCE.md#selected-skills) for the limits and an offline example.
 For scripts, a one-shot run can emit [JSON lines](docs/REFERENCE.md#json-output-for-scripts).
+The [Python live-session example](docs/REFERENCE.md#python-live-session-example) shows how a
+client can display questions and request single-call approval without hand-writing JSON.
 Use [`recode mcp list` and `recode mcp inspect`](docs/REFERENCE.md#inspect-mcp-configuration)
 to review configured MCP servers and manage project approvals without connecting. To use a
 personal server, list them with `recode mcp list --personal`, review one with
