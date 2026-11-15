@@ -1443,6 +1443,13 @@ each affected project file against the swarm's starting copy. A file changed in 
 already occupied new-file destination, or a symlink in an affected path is a conflict. If the
 retained baseline or proposal contains a hard-linked file, planning is refused. It reads retained
 contents and permissions from the same file opened relative to a directory handle.
+The suggested apply command includes `--swarm-require-check-match` when a passed check was
+recorded, and includes `--swarm-require-context-match` when the plan requested a copied-context
+comparison. Those requirements remain in the suggestion if their results are different or unknown,
+so the command refuses until they match. If neither requirement is included, the plan says so.
+If an executable or workspace path contains recognized display-control or text-direction characters,
+the plan does not print a copyable command. The JSON handoff retains the exact workspace path;
+use that structured value rather than copying the altered terminal display.
 If the diff is truncated or control characters are replaced, inspect the actual files in the workspace
 before deciding. A failed requested check or an incomplete swarm run prevents a plan. For a host
 check with a retained input reference, the plan compares that reference's regular-file contents

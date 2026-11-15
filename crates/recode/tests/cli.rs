@@ -2460,6 +2460,7 @@ fn swarm_json_handoff_describes_the_reviewed_plan_and_rejects_changes() {
     fs::create_dir(&project).unwrap();
     fs::create_dir(&workspace_parent).unwrap();
     fs::write(project.join("hello.txt"), "before\n").unwrap();
+    fs::write(project.join("context.txt"), "shared context\n").unwrap();
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mock-swarm.json");
     let swarm = run(
         temp.path(),
@@ -2490,6 +2491,26 @@ fn swarm_json_handoff_describes_the_reviewed_plan_and_rejects_changes() {
     let text = run(temp.path(), &project, &["--swarm-plan", workspace]);
     assert!(text.status.success());
     let text = String::from_utf8(text.stdout).unwrap();
+    let command = text
+        .lines()
+        .find(|line| line.starts_with("After reviewing, from this project run:"))
+        .unwrap();
+    assert!(!command.contains("--swarm-require-check-match"));
+    assert!(!command.contains("--swarm-require-context-match"));
+    assert!(text.contains("This command does not require matching check or copied context"));
+    let contextual = run(
+        temp.path(),
+        &project,
+        &["--swarm-plan", workspace, "--swarm-compare-context"],
+    );
+    assert!(contextual.status.success());
+    let contextual = String::from_utf8(contextual.stdout).unwrap();
+    let contextual_command = contextual
+        .lines()
+        .find(|line| line.starts_with("After reviewing, from this project run:"))
+        .unwrap();
+    assert!(!contextual_command.contains("--swarm-require-check-match"));
+    assert!(contextual_command.contains("--swarm-require-context-match"));
     let id = text
         .lines()
         .find_map(|line| line.strip_prefix("Plan ID: "))
@@ -2699,6 +2720,72 @@ fn swarm_json_handoff_requires_a_plan() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn swarm_plan_does_not_print_a_misleading_command_for_a_directional_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let workspace = temp.path().join("swarm-\u{202e}example");
+    fs::create_dir(&project).unwrap();
+    for directory in ["base", "work"] {
+        fs::create_dir_all(workspace.join(directory)).unwrap();
+    }
+    fs::write(project.join("file.txt"), "before\n").unwrap();
+    fs::write(workspace.join("base/file.txt"), "before\n").unwrap();
+    fs::write(workspace.join("work/file.txt"), "after\n").unwrap();
+    let mut journal = String::new();
+    for phase in ["build", "review"] {
+        for status in ["started", "finished"] {
+            journal.push_str(
+                &serde_json::json!({
+                    "format": "recode-swarm-progress@v1", "phase": phase, "status": status
+                })
+                .to_string(),
+            );
+            journal.push('\n');
+        }
+    }
+    journal.push_str(
+        &serde_json::json!({
+            "format": "recode-swarm-progress@v1", "phase": "run", "status": "complete"
+        })
+        .to_string(),
+    );
+    journal.push('\n');
+    fs::write(workspace.join("progress.jsonl"), journal).unwrap();
+    let workspace_arg = workspace.to_str().unwrap();
+    let preview = run(temp.path(), &project, &["--swarm-plan", workspace_arg]);
+    assert!(
+        preview.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    let preview = String::from_utf8(preview.stdout).unwrap();
+    assert!(!preview.contains('\u{202e}'));
+    assert!(!preview.contains("After reviewing, from this project run:"));
+    assert!(preview.contains("Cannot safely display an apply command"));
+    let machine = run(
+        temp.path(),
+        &project,
+        &["--swarm-plan", workspace_arg, "--swarm-plan-json"],
+    );
+    assert!(machine.status.success());
+    assert!(!String::from_utf8_lossy(&machine.stdout).contains('\u{202e}'));
+    let machine: serde_json::Value = serde_json::from_slice(&machine.stdout).unwrap();
+    assert_eq!(machine["workspace"], workspace_arg);
+    let id = machine["plan_id"].as_str().unwrap();
+    let applied = run(
+        temp.path(),
+        &project,
+        &["--swarm-apply", workspace_arg, "--swarm-plan-id", id],
+    );
+    assert!(applied.status.success());
+    assert_eq!(
+        fs::read_to_string(project.join("file.txt")).unwrap(),
+        "after\n"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn strict_swarm_apply_rechecks_synthetic_check_evidence_end_to_end() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
@@ -2827,6 +2914,21 @@ fn strict_swarm_apply_rechecks_synthetic_check_evidence_end_to_end() {
     let human = String::from_utf8(human.stdout).unwrap();
     assert!(human.contains("Copied unchanged context: identical"));
     assert!(!human.contains("shared context"));
+    let suggested = human
+        .lines()
+        .find(|line| line.starts_with("After reviewing, from this project run:"))
+        .unwrap();
+    assert!(suggested.contains("--swarm-require-check-match"));
+    assert!(suggested.contains("--swarm-require-context-match"));
+    let without_context = run(temp.path(), &project, &["--swarm-plan", workspace_arg]);
+    assert!(without_context.status.success());
+    let without_context = String::from_utf8(without_context.stdout).unwrap();
+    let suggested = without_context
+        .lines()
+        .find(|line| line.starts_with("After reviewing, from this project run:"))
+        .unwrap();
+    assert!(suggested.contains("--swarm-require-check-match"));
+    assert!(!suggested.contains("--swarm-require-context-match"));
 
     for directory in ["base", "work", "check-reference"] {
         fs::remove_file(workspace.join(directory).join("context.txt")).unwrap();
@@ -2911,6 +3013,19 @@ fn strict_swarm_apply_rechecks_synthetic_check_evidence_end_to_end() {
     assert_eq!(drift["plan_id"], id);
     assert_eq!(drift["status"], "different");
     assert_eq!(drift["different"], 1);
+    let human_drift = run(
+        temp.path(),
+        &project,
+        &["--swarm-plan", workspace_arg, "--swarm-compare-context"],
+    );
+    assert!(human_drift.status.success());
+    let human_drift = String::from_utf8(human_drift.stdout).unwrap();
+    let suggested = human_drift
+        .lines()
+        .find(|line| line.starts_with("After reviewing, from this project run:"))
+        .unwrap();
+    assert!(suggested.contains("--swarm-require-check-match"));
+    assert!(suggested.contains("--swarm-require-context-match"));
     let blocked = run(
         temp.path(),
         &project,
@@ -2947,6 +3062,32 @@ fn strict_swarm_apply_rechecks_synthetic_check_evidence_end_to_end() {
         "changed evidence\n",
     )
     .unwrap();
+    let unchecked = run(temp.path(), &project, &["--swarm-plan", workspace_arg]);
+    assert!(unchecked.status.success());
+    let unchecked = String::from_utf8(unchecked.stdout).unwrap();
+    let suggested = unchecked
+        .lines()
+        .find(|line| line.starts_with("After reviewing, from this project run:"))
+        .unwrap();
+    assert!(suggested.contains("--swarm-require-check-match"));
+    let unchecked_id = unchecked
+        .lines()
+        .find_map(|line| line.strip_prefix("Plan ID: "))
+        .unwrap();
+    let refused = run(
+        temp.path(),
+        &project,
+        &[
+            "--swarm-apply",
+            workspace_arg,
+            "--swarm-plan-id",
+            unchecked_id,
+            "--swarm-require-check-match",
+        ],
+    );
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("checked input differs"));
+    assert!(!workspace.join("apply.jsonl").exists());
     let stale = run(temp.path(), &project, &apply_args);
     assert!(!stale.status.success());
     assert!(String::from_utf8_lossy(&stale.stderr).contains("plan ID does not match"));

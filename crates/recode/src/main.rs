@@ -829,15 +829,49 @@ async fn run_cli() -> Result<()> {
             if !plan.changes().is_empty() {
                 let executable = std::env::current_exe()
                     .ok()
-                    .and_then(|path| path.to_str().map(str::to_owned))
-                    .filter(|text| !text.chars().any(char::is_control))
-                    .unwrap_or_else(|| "recode".into());
-                println!(
-                    "After reviewing, from this project run: {} --swarm-apply {} --swarm-plan-id {}",
-                    shell_quote(&executable),
-                    shell_quote(&plan.workspace().to_string_lossy()),
-                    plan.id()
-                );
+                    .and_then(|path| path.to_str().map(str::to_owned));
+                let workspace = plan.workspace().to_str();
+                let require_check = plan.check() == swarm::handoff::CheckState::Passed;
+                let require_context = context.is_some();
+                if let (Some(executable), Some(workspace)) = (executable, workspace)
+                    && shell_command_path_is_displayable(&executable)
+                    && shell_command_path_is_displayable(workspace)
+                {
+                    println!(
+                        "After reviewing, from this project run: {} --swarm-apply {} --swarm-plan-id {}{}{}",
+                        shell_quote(&executable),
+                        shell_quote(workspace),
+                        plan.id(),
+                        if require_check {
+                            " --swarm-require-check-match"
+                        } else {
+                            ""
+                        },
+                        if require_context {
+                            " --swarm-require-context-match"
+                        } else {
+                            ""
+                        }
+                    );
+                    match (require_check, require_context) {
+                        (true, true) => println!(
+                            "This command requires matching check evidence and copied context; both are rechecked before writing."
+                        ),
+                        (true, false) => println!(
+                            "This command requires matching check evidence, rechecked before writing. Use --swarm-compare-context when planning to review copied context."
+                        ),
+                        (false, true) => println!(
+                            "This command requires matching copied context, rechecked before writing. No check was requested."
+                        ),
+                        (false, false) => println!(
+                            "This command does not require matching check or copied context. Review the limits before applying."
+                        ),
+                    }
+                } else {
+                    println!(
+                        "Cannot safely display an apply command because a path is unavailable or contains display-control characters. Use the exact executable and workspace paths with --swarm-apply; the workspace path is available in --swarm-plan-json."
+                    );
+                }
                 println!(
                     "Stop concurrent project writers first. Multi-file application is not atomic."
                 );
@@ -1778,6 +1812,10 @@ fn cost_reservation(args: &Args) -> Option<CostReservation> {
 
 fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+fn shell_command_path_is_displayable(text: &str) -> bool {
+    !text.chars().any(char::is_control) && terminal_safe(text) == text
 }
 
 struct InterruptState {
