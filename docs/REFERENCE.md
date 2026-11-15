@@ -412,8 +412,8 @@ recognizable literal credentials in its definition are refused. The detector can
 every secret. A local server inherits a limited set of environment variables, including proxy
 settings, plus values named in its `env` configuration; it can also read files and access other
 resources available to the user. The connector redacts exact environment values of at least eight
-bytes passed to the server from its identity, diagnostic errors and stderr; fragments and encoded
-values may remain. A tool list is
+bytes passed to the server from its identity, diagnostic errors, stderr and connector subscription
+warnings; fragments and encoded values may remain. A tool list is
 refused before a model request if a tool name, title, description or schema contains an exact
 configured `env` or `headers` reference value of at least eight bytes, or a well-formed inherited
 proxy URL containing a username or password. This can also refuse a non-secret value, such as a

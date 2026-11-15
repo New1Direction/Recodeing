@@ -201,7 +201,8 @@ with `"env": {"GITHUB_TOKEN": "${GITHUB_TOKEN}"}`.
 
 `Target::secrets()` (`recode_mcp::Secrets`) remembers which values were read from the environment
 for a server. They are replaced by `[redacted: NAME]` in server identity, `stderr_tail` and every
-`McpError` that quotes the server. Redaction runs before status text is shortened. For local
+`McpError` that quotes the server, as well as the connector's subscription warnings. Redaction
+runs before status text is shortened. For local
 servers, the connector also redacts the exact values
 it passes through from the inherited allowlist and `env_allow`; these extra values are not part of
 `Target::secrets()`. `Debug` output of a target shows names only. The standard connector protects
@@ -285,7 +286,7 @@ what environment a process gets and what it redacts.
   explicitly expanded values, `env_allow` values and well-formed credential-bearing proxy URLs,
   not other inherited values or OAuth tokens; they have the same length and exact-match limits.
   The result check does not inspect decoded image contents. Raw calls, resource and prompt APIs,
-  SDK logging, and subscription warnings are outside these protections.
+  SDK logging, and other server-supplied log fields are outside these protections.
 - No limit on how many tools one server lists; mark large catalogs `deferred`.
 - A project approval is checked before each tool, resource and prompt request, including one
   removed by another process. Revocation does not stop a running server, and a request already

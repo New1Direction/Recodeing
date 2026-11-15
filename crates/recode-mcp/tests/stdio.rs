@@ -13,6 +13,34 @@ use std::time::{Duration, Instant};
 
 const ERAS: [&str; 2] = ["modern", "handshake"];
 
+#[cfg(unix)]
+struct TraceCapture(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+#[cfg(unix)]
+impl tracing::Subscriber for TraceCapture {
+    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+        metadata.target() == "recode_mcp::rmcp_client"
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        struct Fields(String);
+        impl tracing::field::Visit for Fields {
+            fn record_debug(&mut self, _: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                self.0.push_str(&format!("{value:?} "));
+            }
+        }
+        let mut fields = Fields(String::new());
+        event.record(&mut fields);
+        self.0.lock().unwrap().push(fields.0);
+    }
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
 // ---------------------------------------------------------------------------------------------
 // Both eras
 // ---------------------------------------------------------------------------------------------
@@ -124,6 +152,70 @@ async fn server_identity_redacts_known_environment_values_before_truncation() {
             hub.shutdown().await;
         }
     }
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn subscription_warning_redacts_values_given_to_the_server() {
+    const CHILD: &str = "RECODE_MCP_SUBSCRIPTION_LOG_CHILD";
+    const MODE: &str = "RECODE_MCP_SUBSCRIPTION_LOG_MODE";
+    const VALUE: &str = "fixture_private_subscription_value_65731";
+    if std::env::var_os(CHILD).is_none() {
+        let home = tempfile::tempdir().unwrap();
+        for mode in ["start", "stream"] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("HOME", home.path())
+                .env(CHILD, "1")
+                .env(MODE, mode)
+                .args([
+                    "--exact",
+                    "subscription_warning_redacts_values_given_to_the_server",
+                    "--nocapture",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "child test {mode} failed:\n{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        return;
+    }
+    let logs = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    tracing::subscriber::set_global_default(TraceCapture(logs.clone())).unwrap();
+    let sandbox = Sandbox::new();
+    let mode = std::env::var(MODE).unwrap();
+    let mut flags = vec!["--subscription-error-from-env", "ERROR_VALUE"];
+    if mode == "stream" {
+        flags.push("--subscription-error-after-ack");
+    }
+    let mut def = fake("modern", &flags);
+    def.env.insert("ERROR_VALUE".into(), "${SOURCE}".into());
+    let hub = Hub::new(sandbox.options(vec![("fake", def)], &[("SOURCE", VALUE)]));
+    hub.start().await;
+    assert_ready(&hub, "fake");
+    let seen = eventually(Duration::from_secs(3), || {
+        logs.lock().unwrap().iter().any(|line| {
+            line.contains(if mode == "stream" {
+                "subscription ended"
+            } else {
+                "could not subscribe"
+            })
+        })
+    })
+    .await;
+    let text = logs.lock().unwrap().join("\n");
+    assert!(seen, "subscription warning was not observed: {text}");
+    assert!(
+        !text.contains(VALUE),
+        "subscription warning exposed a value: {text}"
+    );
+    assert!(text.contains("[redacted: SOURCE]"), "{text}");
+    hub.shutdown().await;
 }
 
 // ---------------------------------------------------------------------------------------------

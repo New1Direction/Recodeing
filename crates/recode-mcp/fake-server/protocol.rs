@@ -62,6 +62,8 @@ pub struct Fake {
     /// Also list tools whose entries are not what the protocol asks for.
     odd_tools: bool,
     identity_override: Option<String>,
+    subscription_error: Option<String>,
+    subscription_error_after_ack: bool,
     state: Mutex<State>,
 }
 
@@ -107,6 +109,8 @@ impl Fake {
             era,
             odd_tools: false,
             identity_override: None,
+            subscription_error: None,
+            subscription_error_after_ack: false,
             state: Mutex::new(State::default()),
         }
     }
@@ -120,6 +124,16 @@ impl Fake {
 
     pub fn with_identity(mut self, identity: Option<String>) -> Self {
         self.identity_override = identity;
+        self
+    }
+
+    pub fn with_subscription_error(mut self, error: Option<String>) -> Self {
+        self.subscription_error = error;
+        self
+    }
+
+    pub fn with_subscription_error_after_ack(mut self, enabled: bool) -> Self {
+        self.subscription_error_after_ack = enabled;
         self
     }
 
@@ -320,13 +334,23 @@ impl Fake {
                 ))
             }
             ("subscriptions/listen", Era::Modern) => {
+                if let Some(message) = &self.subscription_error && !self.subscription_error_after_ack {
+                    return send(error(id, -32000, message));
+                }
                 self.state().subscriptions.push(id.clone());
                 let filter = params.get("notifications").cloned().unwrap_or_else(|| json!({}));
-                send(json!({
+                let ack = json!({
                     "jsonrpc": "2.0",
                     "method": "notifications/subscriptions/acknowledged",
                     "params": {"_meta": {SUBSCRIPTION_META: id}, "notifications": filter}
-                }))
+                });
+                if let Some(message) = &self.subscription_error {
+                    vec![Action::Send(ack), Action::SendLater {
+                        delay_ms: 30, id: id.clone(), message: error(id, -32000, message),
+                    }]
+                } else {
+                    send(ack)
+                }
             }
             _ => send(error(id, -32601, "Method not found")),
         }

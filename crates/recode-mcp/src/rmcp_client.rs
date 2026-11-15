@@ -765,11 +765,13 @@ impl RmcpClient {
         let listener = (!identity.handshake && announces_tool_changes).then(|| {
             let peer = peer.clone();
             let server = server.to_string();
+            let secrets = secrets.clone();
             tokio::spawn(async move {
                 let filter = SubscriptionFilter::builder().tools_list_changed().build();
                 let mut subscription = match peer.listen(filter).await {
                     Ok(subscription) => subscription,
                     Err(error) => {
+                        let error = secrets.redact(&error.to_string());
                         tracing::warn!(%server, %error, "could not subscribe to MCP tool list changes");
                         return;
                     }
@@ -782,6 +784,7 @@ impl RmcpClient {
                         Ok(Some(_)) => {}
                         Ok(None) => break,
                         Err(error) => {
+                            let error = secrets.redact(&error.to_string());
                             tracing::warn!(%server, %error, "MCP tool list subscription ended");
                             break;
                         }

@@ -7,6 +7,8 @@
 //! recode-mcp-fake-server [--era modern|handshake] [--garbage] [--hang] [--ignore-eof]
 //!                        [--odd-tools] [--exit-at-start CODE] [--stderr-at-start TEXT]
 //!                        [--identity-from-env NAME] [--identity-prefix COUNT]
+//!                        [--subscription-error-from-env NAME]
+//!                        [--subscription-error-after-ack]
 //! ```
 //!
 //! | Flag | Behaviour |
@@ -20,6 +22,8 @@
 //! | `--stderr-at-start TEXT` | Write `TEXT` to stderr first. |
 //! | `--identity-from-env NAME` | Use an environment value for the server identity. |
 //! | `--identity-prefix COUNT` | Prefix the identity with up to 10,000 `x` bytes. |
+//! | `--subscription-error-from-env NAME` | Repeat an environment value in a subscription error. |
+//! | `--subscription-error-after-ack` | Emit that error after acknowledging a subscription. |
 
 mod protocol;
 
@@ -43,6 +47,8 @@ fn main() {
     let mut odd_tools = false;
     let mut identity_env = None;
     let mut identity_prefix = 0usize;
+    let mut subscription_error_env = None;
+    let mut subscription_error_after_ack = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -57,6 +63,8 @@ fn main() {
             "--ignore-eof" => ignore_eof = true,
             "--odd-tools" => odd_tools = true,
             "--identity-from-env" => identity_env = args.next(),
+            "--subscription-error-from-env" => subscription_error_env = args.next(),
+            "--subscription-error-after-ack" => subscription_error_after_ack = true,
             "--identity-prefix" => {
                 identity_prefix = args.next().and_then(|n| n.parse().ok()).unwrap_or(0)
             }
@@ -77,10 +85,13 @@ fn main() {
     let identity = identity_env
         .and_then(|name| std::env::var(name).ok())
         .map(|value| format!("{}{}", "x".repeat(identity_prefix.min(10_000)), value));
+    let subscription_error = subscription_error_env.and_then(|name| std::env::var(name).ok());
     let fake = Arc::new(
         Fake::new(era)
             .with_odd_tools(odd_tools)
-            .with_identity(identity),
+            .with_identity(identity)
+            .with_subscription_error(subscription_error)
+            .with_subscription_error_after_ack(subscription_error_after_ack),
     );
     if garbage {
         write_line(&out, "Starting fake server v1.0 ...");
