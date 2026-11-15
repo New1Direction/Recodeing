@@ -17,11 +17,13 @@ const MAX_ENTRIES: usize = 100_000;
 const MAX_DEPTH: usize = 32;
 const MAX_PATH_BYTES: usize = 4096;
 const MAX_OUTPUT_BYTES: usize = 24 * 1024;
+const NOTICE_RESERVE_BYTES: usize = 512;
 const DEADLINE: Duration = Duration::from_secs(20);
 
 pub(crate) struct FindOptions {
     pattern: String,
     limit: usize,
+    query: Option<String>,
 }
 
 impl FindOptions {
@@ -45,9 +47,26 @@ impl FindOptions {
                 .ok_or("`limit` must be an integer between 1 and 1000")?
                 as usize,
         };
+        let query = match input.get("query") {
+            None => None,
+            Some(Value::String(value))
+                if !value.trim().is_empty()
+                    && value.len() <= recode_ffi::FUZZY_MAX_QUERY_BYTES
+                    && !value.chars().any(char::is_control) =>
+            {
+                Some(value.clone())
+            }
+            _ => {
+                return Err(format!(
+                    "`query` must be a non-empty string of at most {} bytes without control characters",
+                    recode_ffi::FUZZY_MAX_QUERY_BYTES
+                ));
+            }
+        };
         Ok(Self {
             pattern: pattern.into(),
             limit,
+            query,
         })
     }
 }
@@ -108,6 +127,8 @@ fn find_inner(
     let mut stopped = None;
     let mut results = Vec::new();
     let mut result_bytes = 0;
+    let mut ranked_candidates = Vec::new();
+    let mut ranked_bytes = 0usize;
     for entry in walk.build() {
         if start.elapsed() >= DEADLINE {
             stopped = Some("the 20-second limit");
@@ -153,16 +174,65 @@ fn find_inner(
         if !glob.matches(in_scope).map_err(|error| error.to_string())? {
             continue;
         }
+        if find.query.is_some() {
+            // The native ranking API separates candidates with newlines. Do not let a file
+            // name containing one change the candidate identities or silently disappear.
+            if in_scope.contains('\n') {
+                skipped += 1;
+                continue;
+            }
+            let next_bytes = ranked_bytes
+                .checked_add(in_scope.len())
+                .and_then(|value| value.checked_add(1));
+            if ranked_candidates.len() >= recode_ffi::FUZZY_MAX_CANDIDATES
+                || next_bytes.is_none_or(|value| value > recode_ffi::FUZZY_MAX_INPUT_BYTES)
+            {
+                stopped = Some("the fuzzy candidate limit (5,000 files or 512 KiB)");
+                break;
+            }
+            ranked_bytes = next_bytes.ok_or("fuzzy candidate size overflow")?;
+            ranked_candidates.push((relative.to_owned(), in_scope.to_owned()));
+            continue;
+        }
         let quoted = crate::encode_display_text(relative)?;
-        if results.len() == find.limit || result_bytes + quoted.len() + 1 > MAX_OUTPUT_BYTES - 256 {
+        if results.len() == find.limit
+            || result_bytes + quoted.len() + 1 > MAX_OUTPUT_BYTES - NOTICE_RESERVE_BYTES
+        {
             stopped = Some("the result or output limit");
             break;
         }
         result_bytes += quoted.len() + 1;
         results.push(quoted);
     }
+    let mut result_limited = false;
+    if let Some(query) = &find.query {
+        let candidates: Vec<&str> = ranked_candidates
+            .iter()
+            .map(|(_, in_scope)| in_scope.as_str())
+            .collect();
+        let ranked = recode_ffi::fuzzy_rank_indices(&candidates, query, find.limit + 1)
+            .map_err(|error| error.to_string())?;
+        result_limited = ranked.len() > find.limit;
+        for index in ranked.into_iter().take(find.limit) {
+            let (relative, _) = ranked_candidates
+                .get(index)
+                .ok_or("the text engine returned an invalid candidate")?;
+            let quoted = crate::encode_display_text(relative)?;
+            if result_bytes + quoted.len() + 1 > MAX_OUTPUT_BYTES - NOTICE_RESERVE_BYTES {
+                result_limited = true;
+                break;
+            }
+            result_bytes += quoted.len() + 1;
+            results.push(quoted);
+        }
+    }
     if results.is_empty() {
-        results.push("no matching files".into());
+        results.push("no matching files returned".into());
+    }
+    if result_limited {
+        results.push(
+            "[search stopped at the result or output limit; results may be incomplete]".into(),
+        );
     }
     if let Some(reason) = stopped {
         results.push(format!(

@@ -656,7 +656,7 @@ async fn swarm_repair_retains_worker_statuses_from_both_builder_turns() {
 }
 
 #[tokio::test]
-async fn each_swarm_role_can_find_files_in_its_project_copy() {
+async fn each_swarm_role_can_rank_files_in_its_project_copy() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     fs::create_dir(&project).unwrap();
@@ -664,7 +664,7 @@ async fn each_swarm_role_can_find_files_in_its_project_copy() {
     fs::write(project.join("src/main.rs"), "fn main() {}\n").unwrap();
     let role = || {
         mock(vec![
-            MockStep::tool("find_files", json!({"glob":"*.rs"})),
+            MockStep::tool("find_files", json!({"glob":"*.rs","query":"main"})),
             MockStep::text("Found the Rust file."),
         ])
     };

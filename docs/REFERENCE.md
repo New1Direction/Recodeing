@@ -1106,18 +1106,31 @@ and local test servers rather than real credentials.
 The agent and swarm roles can use `find_files` to find project paths by glob without running a
 shell. For example, `{"glob":"**/*.rs","path":"src"}` finds Rust files under `src`; returned
 paths are relative to the project root. `path` defaults to the root, and `limit` defaults to 100
-results (maximum 1,000). Globs are matched relative to the selected directory.
+results (maximum 1,000). Globs are matched relative to the selected directory. Add a `query`, as in
+`{"glob":"*.rs","query":"main","limit":5}`, to rank matching paths by fuzzy name.
 
-**Limits:** This supports globs, not fuzzy queries. Results follow a deterministic path traversal,
-honor project `.gitignore` and `.ignore` files, and skip symlinks and protected paths; global Git
-ignore rules are not loaded. Paths are JSON-quoted with control and bidirectional formatting
-characters escaped. Searches stop at 100,000 entries, 32 levels, a 20-second deadline
-checked between entries, or 24 KiB of output, and report incomplete results. Non-UTF-8, very
-long, and credential-like paths are skipped. Directory sorting, a complex match, or a blocked
-filesystem call can exceed the deadline. The root is opened without following its final symlink;
-on Unix its identity is checked before and after the walk, but the walk is path-based and non-atomic; root
-replacement and restoration, intermediate replacements and mount changes can still race. Local worker
-batches can also use `find_files` with the version 2 batch format described below.
+Try the tool without a model using the bundled script; the JSON `tool_result` contains the paths:
+
+```sh
+./target/debug/recode --no-save --stream-json --mock examples/mock-fuzzy-find.json -x "Find Rust files"
+```
+
+The mock's final text is fixed and does not interpret the results.
+
+**Limits:** Without a query, results follow a deterministic path traversal. Ranking considers paths
+relative to the selected directory, not file contents. Queries are at most 128 bytes; smart-case
+matching uses partial Unicode case mapping. Ranking examines at most 5,000 candidates and 512 KiB
+of candidate paths and separators; paths containing newlines relative to the selected directory are
+skipped with a notice. All searches honor project `.gitignore` and `.ignore` files and skip symlinks
+and protected paths; global Git ignore rules are
+not loaded. Paths are JSON-quoted with control and bidirectional formatting characters escaped.
+Searches stop at 100,000 entries, 32 levels, a 20-second deadline checked between entries, or 24 KiB
+of output, and report incomplete results. Non-UTF-8, very long, and credential-like paths are skipped.
+Directory sorting, a complex match, a blocked filesystem call, or the non-cancellable ranking call
+can exceed the deadline. The root is opened without following its final symlink; on Unix its identity
+is checked before and after the walk, but the walk is path-based and non-atomic. Root replacement
+and restoration, intermediate replacements and mount changes can still race. Local worker batches
+support glob-only `find_files` in the version 2 batch format described below.
 
 ## Read-only delegated investigations
 

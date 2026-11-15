@@ -55,6 +55,47 @@ fn compiled_globs_match_paths_and_reject_bad_patterns() {
     assert!(!glob.matches("src/main.cpp").unwrap());
     assert!(Glob::new("[").is_err());
 }
+
+#[test]
+fn fuzzy_ranking_preserves_candidate_identity_and_smart_case() {
+    use recode_ffi::fuzzy_rank_indices;
+
+    let paths = [
+        "src/main.rs",
+        "src/MaIn.rs",
+        "tests/other.rs",
+        "src/İfoo.rs",
+        "src/İFoo.rs",
+    ];
+    let lower = fuzzy_rank_indices(&paths, "main", 10).unwrap();
+    assert_eq!(lower.len(), 2);
+    assert!(lower.contains(&0) && lower.contains(&1));
+    assert_eq!(fuzzy_rank_indices(&paths, "MaIn", 10).unwrap(), vec![1]);
+    assert_eq!(fuzzy_rank_indices(&paths, "İf", 10).unwrap(), vec![3]);
+    assert!(
+        fuzzy_rank_indices(&paths, "no-such-name", 10)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(fuzzy_rank_indices(&["ambiguous\nname"], "name", 10).is_err());
+    assert!(fuzzy_rank_indices(&[""], "name", 10).is_err());
+    assert!(fuzzy_rank_indices(&paths, "", 10).is_err());
+    assert!(fuzzy_rank_indices(&paths, "main", 0).is_err());
+    assert!(fuzzy_rank_indices(&paths, "main", recode_ffi::FUZZY_MAX_RESULTS + 1).is_err());
+    let too_many = vec!["file"; recode_ffi::FUZZY_MAX_CANDIDATES + 1];
+    assert!(fuzzy_rank_indices(&too_many, "file", 1).is_err());
+    let too_large = "x".repeat(recode_ffi::FUZZY_MAX_INPUT_BYTES);
+    assert!(fuzzy_rank_indices(&[&too_large], "x", 1).is_err());
+    assert!(
+        fuzzy_rank_indices(
+            &paths,
+            &"x".repeat(recode_ffi::FUZZY_MAX_QUERY_BYTES + 1),
+            1
+        )
+        .is_err()
+    );
+}
+
 #[test]
 fn unified_diff_reports_changes_and_empty_for_identical_files() {
     let diff = recode_ffi::diff_unified(b"old\n", b"new\n", "a/file", "b/file").unwrap();
@@ -80,5 +121,9 @@ fn engine_errors_expose_stable_codes() {
     assert_eq!(
         recode_ffi::EngineError::GlobPattern("bad".into()).code(),
         "invalid_glob"
+    );
+    assert_eq!(
+        recode_ffi::EngineError::FuzzyInput.code(),
+        "invalid_fuzzy_input"
     );
 }

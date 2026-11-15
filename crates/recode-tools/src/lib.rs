@@ -8,7 +8,8 @@
 //! in the foreground with a bounded timeout; background jobs, multi-file patching and many other
 //! tools are not built. Search uses
 //! ignore-aware Rust walking and the C++ regex and glob engines; it is bounded and is not the
-//! full `rce_search` interface. File finding supports globs, not fuzzy queries.
+//! full `rce_search` interface. File finding can rank a bounded set of glob matches with the C++
+//! fuzzy scorer; it does not use the C++ tree walker.
 
 mod command;
 mod files;

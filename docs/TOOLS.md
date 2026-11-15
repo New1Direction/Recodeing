@@ -304,18 +304,25 @@ Find files by name.
 | --- | --- | --- |
 | `glob` | string, required | For example `**/*.rs`, relative to the selected directory. |
 | `path` | string | Directory to search. Default: the project root. |
+| `query` | string | Optional fuzzy path query, up to 128 UTF-8 bytes. |
 | `limit` | integer | Default 100, at most 1000. |
 
-Returns JSON-quoted project-relative paths in deterministic traversal order. A glob without `/`
-matches basenames at any depth; `**` may match multiple directories. Project `.gitignore` and
+Returns JSON-quoted project-relative paths. Without `query`, results follow deterministic traversal
+order. With `query`, the C++ engine ranks matching paths relative to the selected directory; its
+smart-case matching is case-sensitive when the query has a recognized uppercase letter. Unicode
+case mapping is partial. A glob without `/` matches basenames at any depth; `**` may match multiple
+directories. Project `.gitignore` and
 `.ignore` rules are honored, and symlinks and protected paths are skipped. Global Git ignores are
 not loaded. Control and bidirectional formatting characters are escaped. The result says when a
 limit or unreadable entry makes the search incomplete.
 
-**Limits:** Fuzzy queries and modification-time ordering are not implemented. The walk stops after
-100,000 entries, at 32 levels, after 20 seconds checked between filesystem operations, or when
-output reaches 24 KiB. A blocked filesystem operation, directory sort, or complex match may exceed that time.
-Non-UTF-8, overlong, and credential-like paths are omitted. The project root is opened without
+**Limits:** Modification-time ordering is not implemented. A fuzzy query ranks at most 5,000 glob
+matches and 512 KiB of candidate paths and separators. It skips paths containing newlines relative
+to the selected directory and reports those omissions. The walk stops after 100,000 entries, at 32
+levels, after 20 seconds checked between filesystem operations, or when output reaches 24 KiB. A
+blocked filesystem operation, directory
+sort, complex match, or the non-cancellable ranking call may exceed that time. Non-UTF-8, overlong,
+and credential-like paths are omitted. The project root is opened without
 following its final symlink; on Unix, its identity is checked before and after the walk. The walk still
 uses paths and is not atomic: ancestor links, intermediate replacements, root replacement and
 restoration, and mount changes can race it. This is not an OS sandbox.

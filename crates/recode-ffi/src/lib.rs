@@ -9,8 +9,9 @@ mod engine;
 mod process;
 
 pub use engine::{
-    EngineError, Glob, LocateResult, LocateRung, Match, NearestMatch, Regex, UnifiedDiff,
-    diff_unified, locate, locate_exact,
+    EngineError, FUZZY_MAX_CANDIDATES, FUZZY_MAX_INPUT_BYTES, FUZZY_MAX_QUERY_BYTES,
+    FUZZY_MAX_RESULTS, Glob, LocateResult, LocateRung, Match, NearestMatch, Regex, UnifiedDiff,
+    diff_unified, fuzzy_rank_indices, locate, locate_exact,
 };
 #[cfg(unix)]
 pub use process::{

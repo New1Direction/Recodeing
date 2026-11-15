@@ -1,0 +1,14 @@
+{
+  "format": "recode-mock@v1",
+  "steps": [
+    {
+      "tool_calls": [
+        {
+          "name": "find_files",
+          "input": {"glob": "*.rs", "query": "main", "limit": 5}
+        }
+      ]
+    },
+    {"text": "Ranked file search finished."}
+  ]
+}

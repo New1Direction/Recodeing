@@ -55,6 +55,14 @@ unsafe extern "C" {
     ) -> i32;
     fn rce_glob_test(glob: *const c_void, path: *const c_char, len: usize) -> i32;
     fn rce_glob_free(glob: *mut c_void);
+    fn rce_fuzzy_rank(
+        candidates: *const c_char,
+        candidates_len: usize,
+        query: *const c_char,
+        query_len: usize,
+        limit: u32,
+        out: *mut EngineBuf,
+    ) -> i32;
 }
 
 struct Buffer(EngineBuf);
@@ -76,6 +84,8 @@ pub enum EngineError {
     Pattern(String),
     #[error("invalid glob pattern: {0}")]
     GlobPattern(String),
+    #[error("fuzzy ranking input is invalid or exceeds its limits")]
+    FuzzyInput,
 }
 
 impl recode_core::Coded for EngineError {
@@ -85,8 +95,103 @@ impl recode_core::Coded for EngineError {
             Self::InvalidOutput => "engine_invalid_output",
             Self::Pattern(_) => "invalid_pattern",
             Self::GlobPattern(_) => "invalid_glob",
+            Self::FuzzyInput => "invalid_fuzzy_input",
         }
     }
+}
+
+/// Maximum number of candidates accepted by the bounded fuzzy-ranking wrapper.
+pub const FUZZY_MAX_CANDIDATES: usize = 5_000;
+/// Maximum combined candidate bytes, including line separators.
+pub const FUZZY_MAX_INPUT_BYTES: usize = 512 * 1024;
+/// Maximum query length in UTF-8 bytes.
+pub const FUZZY_MAX_QUERY_BYTES: usize = 128;
+/// Maximum requested results, including any extra result used to detect truncation.
+pub const FUZZY_MAX_RESULTS: usize = 1_001;
+const FUZZY_MAX_OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+
+/// Return candidate indices ordered by the engine's fuzzy path score.
+///
+/// # Limits
+/// Candidates must be non-empty UTF-8 strings without newlines, since the native interface
+/// separates paths by newline. The query must be non-empty and contain no control characters.
+/// Input, candidate count, query and output limits are enforced before or after the native call.
+/// Unicode case mapping is partial; see `recode_engine.h`. This call is not cancellable.
+pub fn fuzzy_rank_indices(
+    candidates: &[&str],
+    query: &str,
+    limit: usize,
+) -> Result<Vec<usize>, EngineError> {
+    if candidates.len() > FUZZY_MAX_CANDIDATES
+        || query.is_empty()
+        || query.len() > FUZZY_MAX_QUERY_BYTES
+        || query.chars().any(char::is_control)
+        || !(1..=FUZZY_MAX_RESULTS).contains(&limit)
+    {
+        return Err(EngineError::FuzzyInput);
+    }
+    let mut total = 0usize;
+    for candidate in candidates {
+        if candidate.is_empty() || candidate.contains('\n') {
+            return Err(EngineError::FuzzyInput);
+        }
+        total = total
+            .checked_add(candidate.len())
+            .and_then(|value| value.checked_add(1))
+            .filter(|value| *value <= FUZZY_MAX_INPUT_BYTES)
+            .ok_or(EngineError::FuzzyInput)?;
+    }
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let input = candidates.join("\n");
+    let mut output = Buffer(EngineBuf {
+        ptr: ptr::null_mut(),
+        len: 0,
+        cap: 0,
+    });
+    // SAFETY: both UTF-8 slices stay live for their lengths and the output pointer is writable.
+    let status = unsafe {
+        rce_fuzzy_rank(
+            input.as_ptr().cast(),
+            input.len(),
+            query.as_ptr().cast(),
+            query.len(),
+            limit as u32,
+            &mut output.0,
+        )
+    };
+    if status != 0 {
+        return Err(EngineError::Native(status));
+    }
+    if output.0.ptr.is_null() || output.0.len > FUZZY_MAX_OUTPUT_BYTES {
+        return Err(EngineError::InvalidOutput);
+    }
+    #[derive(serde::Deserialize)]
+    struct Ranked {
+        results: Vec<Hit>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Hit {
+        index: usize,
+        path: String,
+    }
+    // SAFETY: a successful engine call returns len initialized bytes until Buffer is dropped.
+    let bytes = unsafe { std::slice::from_raw_parts(output.0.ptr, output.0.len) };
+    let ranked: Ranked = serde_json::from_slice(bytes).map_err(|_| EngineError::InvalidOutput)?;
+    if ranked.results.len() > limit {
+        return Err(EngineError::InvalidOutput);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut indices = Vec::with_capacity(ranked.results.len());
+    for hit in ranked.results {
+        if candidates.get(hit.index).copied() != Some(hit.path.as_str()) || !seen.insert(hit.index)
+        {
+            return Err(EngineError::InvalidOutput);
+        }
+        indices.push(hit.index);
+    }
+    Ok(indices)
 }
 
 /// An immutable compiled path glob, owned by the text engine.

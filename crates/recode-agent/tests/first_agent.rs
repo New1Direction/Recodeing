@@ -510,6 +510,30 @@ async fn agent_can_find_project_files_without_a_shell() {
 }
 
 #[tokio::test]
+async fn agent_can_request_ranked_file_results() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a_mxxxxxxxxaxxxxxxxixxxxxxxn.rs"), "").unwrap();
+    fs::write(dir.path().join("zmain.rs"), "").unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool(
+                "find_files",
+                json!({"glob":"*.rs","query":"main","limit":1}),
+            ),
+            MockStep::text("Found the best match."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.turn("Find main", |_| {}).await.unwrap();
+    let requests = provider.requests();
+    let result = format!("{:?}", requests[1].messages.last().unwrap().blocks);
+    assert!(result.contains("zmain.rs"), "{result}");
+    assert!(!result.contains("a_mxxxxxxxx"), "{result}");
+    assert!(result.contains("incomplete"), "{result}");
+}
+
+#[tokio::test]
 async fn blocks_secret_paths_traversal_and_unknown_tools() {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("project");

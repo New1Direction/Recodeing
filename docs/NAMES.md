@@ -105,7 +105,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | `edit_file` | `edit_file` | Replace uniquely matched text in files up to 8 MiB, with whitespace-aware matching and a bounded diff; large files have line and match limits. | partial |
 | `apply_patch` | `patch_files` | Apply a multi-file patch. | planned |
 | (via `rg` in the shell) | `search_code` | Search with the native regex engine and ignore-aware walking; see README for limits. | partial |
-| (via `rg --files`) | `find_files` | Find project files by glob with ignore rules and bounded output; fuzzy queries are not yet available. | partial |
+| (via `rg --files`) | `find_files` | Find project files by glob, optionally rank names by fuzzy query, and report bounded or incomplete results. | partial |
 | (via `ls`) | `list_files` | List one project directory; at most 1,000 entries. | partial |
 | — | `batch_read` | When enabled, batch local snapshot reads with per-call results; temporary copies are a gated effect. | partial |
 | `web_search` | `search_web` | Search the web. | planned |

@@ -718,6 +718,110 @@ fn find_files_respects_globs_ignore_rules_limits_and_read_policy() {
 
 #[cfg(unix)]
 #[test]
+fn find_files_ranks_only_allowed_candidates_and_reports_omissions() {
+    use recode_core::ToolCall;
+    use recode_tools::ExecutionOptions;
+    use serde_json::json;
+    use std::os::unix::fs::symlink;
+    use std::sync::Arc;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let outside = temp.path().join("outside");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&outside).unwrap();
+    for directory in ["src", "src/private", "src/ignored", "other"] {
+        std::fs::create_dir(root.join(directory)).unwrap();
+    }
+    for file in [
+        "src/a_mxxxxxxxxaxxxxxxxixxxxxxxn.rs",
+        "src/zmain.rs",
+        "src/private/main.rs",
+        "src/ignored/main.rs",
+        "src/line\nbreak.rs",
+        "other/main.rs",
+    ] {
+        std::fs::write(root.join(file), "").unwrap();
+    }
+    let fake_token = format!("ghp_{}", "a".repeat(36));
+    std::fs::write(root.join("src").join(format!("{fake_token}-main.rs")), "").unwrap();
+    std::fs::write(outside.join("main.rs"), "").unwrap();
+    symlink(outside.join("main.rs"), root.join("src/linkmain.rs")).unwrap();
+    std::fs::write(root.join(".gitignore"), "src/ignored/\n").unwrap();
+    let root = root.canonicalize().unwrap();
+    let options = ExecutionOptions {
+        read_allowed: Some(Arc::new(|path| {
+            !path
+                .components()
+                .any(|component| component.as_os_str() == "private")
+        })),
+        ..ExecutionOptions::default()
+    };
+    let call = |input| ToolCall {
+        id: "find".into(),
+        name: "find_files".into(),
+        input,
+    };
+    let result = recode_tools::prepare(
+        &call(json!({"path":"src","glob":"*.rs","query":"main","limit":1})),
+        &root,
+    )
+    .unwrap()
+    .run_with(&root, &options);
+    assert!(!result.is_error, "{}", result.text());
+    let text = result.text();
+    assert_eq!(text.lines().next(), Some("\"src/zmain.rs\""));
+    assert!(text.contains("result or output limit"));
+    assert!(text.contains("unsupported path"));
+    assert!(!text.contains("private"));
+    assert!(!text.contains("ignored"));
+    assert!(!text.contains("other/main.rs"));
+    assert!(!text.contains("linkmain.rs"));
+    assert!(!text.contains("line\\nbreak.rs"));
+    assert!(!text.contains(&fake_token));
+
+    let no_match = recode_tools::prepare(
+        &call(json!({"path":"src","glob":"*.rs","query":"nothing-matches"})),
+        &root,
+    )
+    .unwrap()
+    .run_with(&root, &options);
+    assert!(!no_match.is_error);
+    assert!(no_match.text().contains("no matching files"));
+    for invalid in [
+        json!(""),
+        json!("   "),
+        json!("a\nb"),
+        json!(123),
+        json!("é".repeat(65)),
+    ] {
+        assert!(recode_tools::prepare(&call(json!({"glob":"*","query":invalid})), &root).is_err());
+    }
+}
+
+#[test]
+fn find_files_reports_the_fuzzy_candidate_limit() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    for number in 0..=recode_ffi::FUZZY_MAX_CANDIDATES {
+        std::fs::write(root.join(format!("candidate{number:05}.txt")), "").unwrap();
+    }
+    let call = ToolCall {
+        id: "find".into(),
+        name: "find_files".into(),
+        input: json!({"glob":"*.txt","query":"candidate","limit":1}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(result.text().contains("fuzzy candidate limit"));
+    assert!(result.text().contains("results may be incomplete"));
+}
+
+#[cfg(unix)]
+#[test]
 fn find_files_refuses_a_project_root_replaced_by_a_symlink() {
     use recode_core::ToolCall;
     use serde_json::json;
@@ -771,6 +875,19 @@ fn find_files_does_not_follow_symlinks_and_escapes_control_characters() {
     assert!(!result.text().contains('\u{009b}'));
     assert!(!result.text().contains('\u{202e}'));
     assert!(!result.text().contains("outside.rs"));
+
+    let ranked_call = ToolCall {
+        id: "find-ranked".into(),
+        name: "find_files".into(),
+        input: json!({"glob":"*.rs", "query":"bidi"}),
+    };
+    let ranked = recode_tools::prepare(&ranked_call, &root)
+        .unwrap()
+        .run(&root);
+    assert!(!ranked.is_error, "{}", ranked.text());
+    assert!(ranked.text().contains("c1\\u009bbidi\\u202e.rs"));
+    assert!(!ranked.text().contains('\u{009b}'));
+    assert!(!ranked.text().contains('\u{202e}'));
 }
 
 #[test]
