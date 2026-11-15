@@ -44,8 +44,8 @@
 //! - Sampling requests from a server are refused; roots are reported as an empty list.
 
 use crate::client::{
-    Asker, CallOptions, CallResult, ClientEvent, Connector, EventSink, McpClient, PromptInfo,
-    PromptResult, ResourceContent, ResourceInfo, ServerIdentity, ToolInfo,
+    Asker, CallOptions, CallResult, ClientEvent, Connector, Content, EventSink, McpClient,
+    PromptInfo, PromptResult, ResourceContent, ResourceInfo, ServerIdentity, ToolInfo,
 };
 use crate::config::{HttpTarget, StdioTarget, Target};
 use crate::elicit;
@@ -1088,6 +1088,68 @@ impl McpClient for RmcpClient {
             },
             None => work.await,
         }
+    }
+
+    fn redact_tool_result_for_agent(&self, result: &mut CallResult) -> Result<bool, McpError> {
+        if self.metadata_secrets.is_empty() {
+            return Ok(false);
+        }
+        let secrets = &self.metadata_secrets;
+        let withheld = || McpError::SensitiveToolResult {
+            server: self.server.clone(),
+        };
+        let has_text = result.content.iter().any(|content| match content {
+            Content::Text { .. } => true,
+            Content::Resource { resource } => resource.text.is_some(),
+            _ => false,
+        });
+        let mut changed = false;
+        for content in &mut result.content {
+            match content {
+                Content::Text { text } => changed |= secrets.redact_in_place(text),
+                Content::Image { data, mime_type } => {
+                    // Replacing bytes in an encoded image would corrupt the image.
+                    if secrets.contains_in(data) {
+                        return Err(withheld());
+                    }
+                    changed |= secrets.redact_in_place(mime_type);
+                }
+                Content::Audio { mime_type, .. } => changed |= secrets.redact_in_place(mime_type),
+                Content::ResourceLink {
+                    uri,
+                    name,
+                    description,
+                    mime_type,
+                } => {
+                    changed |= secrets.redact_in_place(uri);
+                    if let Some(text) = name {
+                        changed |= secrets.redact_in_place(text);
+                    }
+                    if let Some(text) = description {
+                        changed |= secrets.redact_in_place(text);
+                    }
+                    if let Some(text) = mime_type {
+                        changed |= secrets.redact_in_place(text);
+                    }
+                }
+                Content::Resource { resource } => {
+                    changed |= secrets.redact_in_place(&mut resource.uri);
+                    if let Some(text) = &mut resource.mime_type {
+                        changed |= secrets.redact_in_place(text);
+                    }
+                    if let Some(text) = &mut resource.text {
+                        changed |= secrets.redact_in_place(text);
+                    }
+                }
+            }
+        }
+        // The converter uses structured content only when there is no text content.
+        if !has_text && let Some(structured) = &mut result.structured_content {
+            changed |= secrets
+                .redact_json_values(structured)
+                .map_err(|_| withheld())?;
+        }
+        Ok(changed)
     }
 
     async fn list_resources(&self) -> Result<Vec<ResourceInfo>, McpError> {

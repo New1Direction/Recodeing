@@ -253,6 +253,13 @@ pub trait McpClient: Send + Sync {
         options: CallOptions,
     ) -> Result<CallResult, McpError>;
 
+    /// Protect an agent-facing result before it is truncated or recorded. Return whether text
+    /// changed. The default does nothing; custom connectors must provide their own protection.
+    /// Direct [`Hub::call_raw`](crate::Hub::call_raw) results deliberately bypass this hook.
+    fn redact_tool_result_for_agent(&self, _result: &mut CallResult) -> Result<bool, McpError> {
+        Ok(false)
+    }
+
     /// Every resource the server lists, across all pages.
     async fn list_resources(&self) -> Result<Vec<ResourceInfo>, McpError>;
 

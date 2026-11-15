@@ -7,7 +7,7 @@ use common::*;
 use recode_core::config::McpServer;
 use recode_core::tool::valid_tool_name;
 use recode_core::{Answer, Coded, Effect, ImageSource, Part, ToolSource};
-use recode_mcp::{CallOptions, Hub, McpError, Origin, ServerState, Transport, tools};
+use recode_mcp::{CallOptions, Content, Hub, McpError, Origin, ServerState, Transport, tools};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -1227,9 +1227,25 @@ async fn a_secret_given_to_a_server_is_not_repeated_in_errors_status_or_logs() {
     assert!(seen, "{tail}");
     assert!(!tail.contains(SECRET), "the status repeats it: {tail}");
 
-    // The server did get the real value.
+    // The raw API stays raw. The agent-facing API removes configured environment values.
+    let raw = hub
+        .call_raw(
+            "runs",
+            "env",
+            json!({"name": "API_TOKEN"}).as_object().unwrap().clone(),
+            CallOptions::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        raw.content,
+        vec![Content::Text {
+            text: format!("Bearer {SECRET}")
+        }]
+    );
     let given = call(&hub, "runs", "env", json!({"name": "API_TOKEN"})).await;
-    assert_eq!(text(&given), format!("Bearer {SECRET}"));
+    assert_eq!(text(&given), "Bearer [redacted: MY_TOKEN]");
+    assert_eq!(given.data["environment_redacted"], true);
 
     let rejected = call(&hub, "runs", "leak_error", json!({"name": "API_TOKEN"})).await;
     assert!(rejected.is_error);

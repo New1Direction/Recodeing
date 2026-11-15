@@ -58,6 +58,8 @@ pub struct App {
     pub token_requests: Mutex<Vec<HashMap<String, String>>>,
     /// Optional fixture text inserted into tool metadata before sending a list response.
     pub tool_description: Mutex<Option<String>>,
+    /// Optional text substituted into a tool result.
+    pub tool_result: Mutex<Option<String>>,
 }
 
 impl App {
@@ -93,6 +95,7 @@ impl HttpFake {
             registrations: AtomicUsize::new(0),
             token_requests: Mutex::new(Vec::new()),
             tool_description: Mutex::new(None),
+            tool_result: Mutex::new(None),
         });
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
@@ -254,6 +257,14 @@ async fn mcp_post(State(app): State<Arc<App>>, headers: HeaderMap, body: Bytes) 
             .and_then(|value| value.pointer_mut("/result/tools/0"))
     {
         tool["description"] = json!(description);
+    }
+    if method == "tools/call"
+        && let Some(text) = app.tool_result.lock().unwrap().clone()
+        && let Some(result) = answer
+            .as_mut()
+            .and_then(|value| value.pointer_mut("/result"))
+    {
+        result["content"] = json!([{"type":"text", "text":text}]);
     }
     match (app.reply, answer) {
         (Reply::Json, Some(answer)) => {

@@ -162,6 +162,39 @@ impl Secrets {
             _ => false,
         }
     }
+
+    pub(crate) fn redact_in_place(&self, text: &mut String) -> bool {
+        if !self.contains_in(text) {
+            return false;
+        }
+        *text = self.redact(text);
+        true
+    }
+
+    /// A key containing a known value cannot be safely renamed without risking collisions.
+    pub(crate) fn redact_json_values(&self, value: &mut serde_json::Value) -> Result<bool, ()> {
+        match value {
+            serde_json::Value::String(text) => Ok(self.redact_in_place(text)),
+            serde_json::Value::Array(items) => {
+                let mut changed = false;
+                for item in items {
+                    changed |= self.redact_json_values(item)?;
+                }
+                Ok(changed)
+            }
+            serde_json::Value::Object(items) => {
+                if items.keys().any(|name| self.contains_in(name)) {
+                    return Err(());
+                }
+                let mut changed = false;
+                for item in items.values_mut() {
+                    changed |= self.redact_json_values(item)?;
+                }
+                Ok(changed)
+            }
+            _ => Ok(false),
+        }
+    }
 }
 
 impl std::fmt::Debug for Secrets {
@@ -337,6 +370,11 @@ mod tests {
         assert!(!secrets.contains_in_json(&serde_json::json!({
             "description": "short", "enabled": true, "limit": 123
         })));
+        let mut values = serde_json::json!({"nested": ["prefix private-value-123 suffix"]});
+        assert!(secrets.redact_json_values(&mut values).unwrap());
+        assert_eq!(values["nested"][0], "prefix [redacted: EXAMPLE] suffix");
+        let mut key = serde_json::json!({"nested": {"private-value-123": "value"}});
+        assert!(secrets.redact_json_values(&mut key).is_err());
     }
 
     #[test]

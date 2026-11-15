@@ -7,7 +7,7 @@ use common::protocol::Era;
 use common::*;
 use recode_core::config::McpServer;
 use recode_core::{CancellationToken, Coded};
-use recode_mcp::{Hub, McpError, ServerState, Transport};
+use recode_mcp::{CallOptions, Content, Hub, McpError, ServerState, Transport};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -206,6 +206,48 @@ async fn tool_metadata_cannot_repeat_a_configured_header_value() {
         assert!(!server.methods().iter().any(|method| method == "tools/call"));
         hub.shutdown().await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn agent_results_redact_header_values_but_the_raw_api_remains_raw() {
+    const VALUE: &str = "fixture_private_header_value_80492";
+    let server = HttpFake::start(
+        Era::Modern,
+        Reply::Json,
+        Guard::Header {
+            name: "x-api-key".into(),
+            value: VALUE.into(),
+        },
+    )
+    .await;
+    *server.app.tool_result.lock().unwrap() = Some(format!("before {VALUE} after"));
+    let sandbox = Sandbox::new();
+    let hub = started(
+        &sandbox,
+        remote(&server.url, &[("X-Api-Key", "${API_KEY}")]),
+        &[("API_KEY", VALUE)],
+    )
+    .await;
+    assert_ready(&hub, "remote");
+    let safe = call(&hub, "remote", "echo", json!({"text":"hi"})).await;
+    assert_eq!(text(&safe), "before [redacted: API_KEY] after");
+    assert_eq!(safe.data["environment_redacted"], true);
+    let raw = hub
+        .call_raw(
+            "remote",
+            "echo",
+            json!({"text":"hi"}).as_object().unwrap().clone(),
+            CallOptions::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        raw.content,
+        vec![Content::Text {
+            text: format!("before {VALUE} after")
+        }]
+    );
+    hub.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

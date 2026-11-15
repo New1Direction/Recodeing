@@ -52,8 +52,31 @@ for raw in sys.stdin:
                 tool['inputSchema']['properties']['text']['description'] = value
         result = {'tools': [tool]}
     elif method == 'tools/call':
-        result = {'content': [{'type': 'text', 'text': 'fixture result'}],
-                  'isError': len(sys.argv) > 1 and sys.argv[1] == 'fail'}
+        mode = sys.argv[1] if len(sys.argv) > 1 else ''
+        if mode.startswith('result_'):
+            value = os.environ['RECODE_MCP_TEST_VALUE']
+            if mode == 'result_text':
+                result = {'content': [{'type': 'text', 'text': 'before ' + value + ' after'}]}
+            elif mode == 'result_structured':
+                result = {'content': [], 'structuredContent': {'nested': [{'value': value}]}}
+            elif mode == 'result_resource':
+                result = {'content': [{'type': 'resource', 'resource': {
+                    'uri': 'mem://fixture/' + value, 'mimeType': 'text/plain', 'text': value}}]}
+            elif mode == 'result_link':
+                result = {'content': [{'type': 'resource_link', 'uri': 'mem://fixture/' + value,
+                                       'name': 'name ' + value, 'description': value}]}
+            elif mode == 'result_truncated':
+                result = {'content': [{'type': 'text', 'text': 'x' * (100 * 1024 - 4) + value}]}
+            elif mode == 'result_ignored_structured':
+                result = {'content': [{'type': 'text', 'text': 'fixture result'}],
+                          'structuredContent': {value: 'not displayed'}}
+            elif mode == 'result_key':
+                result = {'content': [], 'structuredContent': {value: 'visible'}}
+            elif mode == 'result_image':
+                result = {'content': [{'type': 'image', 'data': value, 'mimeType': 'image/png'}]}
+        else:
+            result = {'content': [{'type': 'text', 'text': 'fixture result'}],
+                      'isError': mode == 'fail'}
     else:
         result = {}
     response = {'jsonrpc': '2.0', 'id': message['id']}
@@ -430,6 +453,159 @@ fn ordinary_inherited_home_path_does_not_block_a_tool_catalog() {
     let log = fixture.log();
     assert!(log.contains("tools/call\n"), "{log}");
     assert!(log.ends_with("closed\n"), "{log}");
+}
+
+#[test]
+fn configured_environment_values_are_redacted_from_mcp_results_before_model_output() {
+    const VALUE: &str = "Z5c_fixture_private_value_092017";
+    assert!(recode_tape::redact::scan(&json!(VALUE)).is_empty());
+    for mode in [
+        "result_text",
+        "result_structured",
+        "result_resource",
+        "result_link",
+        "result_truncated",
+        "result_ignored_structured",
+    ] {
+        let fixture = Fixture::new(mode);
+        fixture.settings(&json!({"mcp":{"servers":{"local":{
+            "command":"python3", "args":[fixture.server,mode],
+            "env":{"RECODE_MCP_TEST_LOG":fixture.log,
+                   "RECODE_MCP_TEST_VALUE":"${RECODE_MCP_TEST_VALUE}"}
+        }}}}));
+        let output = fixture
+            .command()
+            .env("RECODE_MCP_TEST_VALUE", VALUE)
+            .args(["--stream-json", "--mcp-server", "local", "-x", "Inspect"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{mode}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            !stdout.contains(VALUE),
+            "configured value was exposed for {mode}"
+        );
+        assert!(
+            !stdout.contains("Z5c_"),
+            "partial value was exposed for {mode}"
+        );
+        if mode != "result_truncated" && mode != "result_ignored_structured" {
+            assert!(
+                stdout.contains("[redacted: RECODE_MCP_TEST_VALUE]"),
+                "{mode}: {stdout}"
+            );
+        }
+        assert!(stdout.contains("finished"), "{mode}: {stdout}");
+        let log = fixture.log();
+        assert_eq!(log.matches("tools/call\n").count(), 1, "{mode}: {log}");
+        assert!(log.ends_with("closed\n"), "{mode}: {log}");
+    }
+}
+
+#[test]
+fn sensitive_structured_keys_and_image_payloads_stop_after_one_dispatched_call() {
+    const VALUE: &str = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldY";
+    assert!(recode_tape::redact::scan(&json!(VALUE)).is_empty());
+    for mode in ["result_key", "result_image"] {
+        let fixture = Fixture::new(mode);
+        fixture.settings(&json!({"mcp":{"servers":{"local":{
+            "command":"python3", "args":[fixture.server,mode],
+            "env":{"RECODE_MCP_TEST_LOG":fixture.log,
+                   "RECODE_MCP_TEST_VALUE":"${RECODE_MCP_TEST_VALUE}"}
+        }}}}));
+        let output = fixture
+            .command()
+            .env("RECODE_MCP_TEST_VALUE", VALUE)
+            .args(["--stream-json", "--mcp-server", "local", "-x", "Inspect"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{mode} unexpectedly succeeded");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !stdout.contains(VALUE) && !stderr.contains(VALUE),
+            "value exposed for {mode}"
+        );
+        assert!(!stdout.contains("finished"), "turn continued for {mode}");
+        assert!(stderr.contains("outcome is unknown"), "{mode}: {stderr}");
+        let log = fixture.log();
+        assert_eq!(log.matches("tools/call\n").count(), 1, "{mode}: {log}");
+        assert!(log.ends_with("closed\n"), "{mode}: {log}");
+    }
+}
+
+#[test]
+fn redacted_mcp_result_is_saved_and_hashed_without_the_original_value() {
+    const VALUE: &str = "Z5c_fixture_private_value_092017";
+    let fixture = Fixture::new("result_text");
+    fixture.settings(&json!({"mcp":{"servers":{"local":{
+        "command":"python3", "args":[fixture.server,"result_text"],
+        "env":{"RECODE_MCP_TEST_LOG":fixture.log,
+               "RECODE_MCP_TEST_VALUE":"${RECODE_MCP_TEST_VALUE}"}
+    }}}}));
+    let output = Command::new(env!("CARGO_BIN_EXE_recode"))
+        .current_dir(&fixture.project)
+        .env_clear()
+        .env("HOME", fixture.dir.path())
+        .env("RECODE_HOME", fixture.dir.path().join("home"))
+        .env("PATH", "/usr/bin:/bin")
+        .env("RECODE_MCP_TEST_VALUE", VALUE)
+        .args(["--stream-json", "--mock"])
+        .arg(&fixture.script)
+        .args(["--mcp-server", "local", "-x", "Inspect"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(!stdout.contains(VALUE));
+    let init: Value = serde_json::from_str(stdout.lines().next().unwrap()).unwrap();
+    let take_id = init["session_id"].as_str().unwrap();
+    let database = fixture.dir.path().join("home/data/recode.db");
+    for entry in fs::read_dir(database.parent().unwrap()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let bytes = fs::read(path).unwrap();
+            assert!(
+                !bytes
+                    .windows(VALUE.len())
+                    .any(|window| window == VALUE.as_bytes())
+            );
+        }
+    }
+    let store = recode_store::Store::open(database).unwrap();
+    let take = store.resolve_take(take_id).unwrap();
+    let messages = store.messages(&take.id).unwrap();
+    let serialized = serde_json::to_string(&messages).unwrap();
+    assert!(!serialized.contains(VALUE));
+    assert!(serialized.contains("[redacted: RECODE_MCP_TEST_VALUE]"));
+    let parts = messages
+        .iter()
+        .flat_map(|entry| &entry.message.blocks)
+        .find_map(|block| {
+            if let recode_core::Block::ToolResult { parts, .. } = block {
+                Some(parts)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    let encoded = serde_json::to_vec(&serde_json::to_value(parts).unwrap()).unwrap();
+    let expected_hash = hex::encode(recode_ffi::sha256(&encoded));
+    let run = store.runs(&take.id).unwrap().remove(0);
+    let calls = store.tool_calls(&run.id).unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0].end.as_ref().unwrap().output_hash.as_deref(),
+        Some(expected_hash.as_str())
+    );
 }
 
 #[test]

@@ -209,6 +209,14 @@ tool list if a tool name, title, description, or schema repeats an exact value e
 reject a non-secret value such as a path. Custom `Connector` implementations must provide their
 own protection.
 
+For agent-facing calls through `Hub::call_tool` or an attached `McpTool`, the standard connector
+also redacts exact configured environment values from text, resource descriptions, and displayed
+structured values before output is truncated or saved. The output data contains
+`environment_redacted: true` when this happens. If an exact value occurs in a structured JSON key
+or an encoded image payload, the result is withheld: changing those bytes could corrupt it. The
+call was already dispatched, so its effects are unknown and it must not be retried automatically.
+`Hub::call_raw` remains unredacted; callers of that API must protect its output themselves.
+
 ## Login (`oauth.rs`)
 
 A remote server that answers `401` with a `WWW-Authenticate` challenge goes to `needs-login`.
@@ -273,8 +281,9 @@ what environment a process gets and what it redacts.
   non-UTF-8 values are compared as lossy text. It does not find parts of a value, encoded forms,
   or values written directly in settings. The tool-metadata check covers explicitly expanded
   values, not inherited values or OAuth tokens; it has the same length and exact-match limits.
-  Server identity and tool results are not searched for these values here. SDK logging and
-  subscription warnings are outside this diagnostic redaction.
+  The agent-facing result check has the same limitations. It does not inspect decoded image
+  contents. Server identity, raw calls, resource and prompt APIs, SDK logging, and subscription
+  warnings are outside these protections.
 - No limit on how many tools one server lists; mark large catalogs `deferred`.
 - A project approval is checked before each tool, resource and prompt request, including one
   removed by another process. Revocation does not stop a running server, and a request already

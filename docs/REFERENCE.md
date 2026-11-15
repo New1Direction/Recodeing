@@ -417,7 +417,12 @@ refused before a model request if a tool name, title, description or schema cont
 configured `env` or `headers` reference value of at least eight bytes. This can also refuse a
 non-secret value, such as a path; inspect the server configuration and metadata to resolve it.
 Server identity, tool results, inherited values in metadata, OAuth tokens and some logs are
-outside this check.
+outside the tool-metadata check. For an agent-facing tool call, exact configured `env` and
+`headers` reference values are also redacted from text and displayed structured values before
+output is shortened or recorded. If one appears in a structured key or encoded image payload,
+the result is withheld and its effects are treated as unknown; review before retrying. Inherited
+values, partial or encoded secrets, decoded image contents and OAuth tokens are not covered.
+The Rust `Hub::call_raw` API returns unredacted results and needs separate care.
 Disabled or deferred selections, missing names, duplicate names, settings
 warnings, and startup timeouts outside 1–120 seconds are refused before any server starts. If a
 selected server fails or the hub reports a tool-list warning, the turn stops rather than silently

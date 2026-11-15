@@ -1700,10 +1700,17 @@ impl Hub {
             asker: Some(Arc::new(HostAsker(cx.host.clone()))),
         };
         match self
-            .call_raw_with_phase(server, tool, arguments, options, expected)
+            .call_raw_with_phase(server, tool, arguments, options, expected, true)
             .await
         {
-            Ok(result) => convert::tool_output(server, tool, result, self.inner.options.limits),
+            Ok((result, redacted)) => {
+                let mut output =
+                    convert::tool_output(server, tool, result, self.inner.options.limits);
+                if redacted {
+                    output.data["environment_redacted"] = serde_json::json!(true);
+                }
+                output
+            }
             Err(failure) if failure.may_have_dispatched => {
                 convert::attempted_error_output(server, tool, &failure.error)
             }
@@ -1722,8 +1729,9 @@ impl Hub {
         arguments: Map<String, Value>,
         options: CallOptions,
     ) -> Result<CallResult, McpError> {
-        self.call_raw_with_phase(server, tool, arguments, options, None)
+        self.call_raw_with_phase(server, tool, arguments, options, None, false)
             .await
+            .map(|(result, _)| result)
             .map_err(|failure| failure.error)
     }
 
@@ -1734,7 +1742,8 @@ impl Hub {
         arguments: Map<String, Value>,
         mut options: CallOptions,
         expected: Option<ToolRevision>,
-    ) -> Result<CallResult, CallFailure> {
+        for_agent: bool,
+    ) -> Result<(CallResult, bool), CallFailure> {
         let (deadline, timeout_ms) = self.call_deadline(server).map_err(CallFailure::before)?;
         let cancel = options.cancel.clone().unwrap_or_default();
         let client = self
@@ -1786,7 +1795,15 @@ impl Hub {
                 slot.challenge = challenge.or(slot.challenge.take());
             }
         }
-        result.map_err(CallFailure::after)
+        let mut result = result.map_err(CallFailure::after)?;
+        let redacted = if for_agent {
+            client
+                .redact_tool_result_for_agent(&mut result)
+                .map_err(CallFailure::after)?
+        } else {
+            false
+        };
+        Ok((result, redacted))
     }
 
     async fn timed<T>(

@@ -77,6 +77,11 @@ pub enum McpError {
         "MCP server `{server}` advertised tool metadata containing a configured environment value"
     )]
     SensitiveToolMetadata { server: String },
+    /// A configured value occurred where changing a result would corrupt its structure or bytes.
+    #[error(
+        "MCP server `{server}` returned a configured environment value in a structured key or image payload; the result was withheld"
+    )]
+    SensitiveToolResult { server: String },
 }
 
 impl Coded for McpError {
@@ -98,6 +103,7 @@ impl Coded for McpError {
             McpError::Io { .. } => "mcp_io",
             McpError::Unsupported { .. } => "mcp_unsupported",
             McpError::SensitiveToolMetadata { .. } => "mcp_sensitive_metadata",
+            McpError::SensitiveToolResult { .. } => "mcp_sensitive_result",
         }
     }
 
@@ -141,6 +147,11 @@ mod tests {
         };
         assert_eq!(metadata.code(), "mcp_sensitive_metadata");
         assert!(!metadata.retryable());
+        let result = McpError::SensitiveToolResult {
+            server: "db".into(),
+        };
+        assert_eq!(result.code(), "mcp_sensitive_result");
+        assert!(!result.retryable());
         assert!(
             McpError::StartTimeout {
                 server: "db".into(),
