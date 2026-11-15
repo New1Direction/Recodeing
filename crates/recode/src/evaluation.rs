@@ -26,6 +26,9 @@ pub(super) enum Action {
     Compare {
         /// Project-relative JSON manifest, read without following links.
         manifest: PathBuf,
+        /// Print a human-readable summary instead of JSON.
+        #[arg(long)]
+        text: bool,
     },
 }
 
@@ -321,10 +324,130 @@ fn compare(manifest: Manifest) -> Result<(Value, bool)> {
     Ok((report, unscored == 0))
 }
 
+fn text_field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .context("cannot render comparison report")
+}
+
+fn text_count(value: &Value, key: &str) -> Result<u64> {
+    value
+        .get(key)
+        .and_then(Value::as_u64)
+        .context("cannot render comparison report")
+}
+
+fn text_outcome(row: &Value) -> Result<&'static str> {
+    match text_field(row, "outcome")? {
+        "passed" => Ok("passed"),
+        "failed" => Ok("failed (fixture did not match)"),
+        "unscored" => Ok(match text_field(row, "reason")? {
+            "missing_run" => "unscored (missing run)",
+            "run_errored" => "unscored (run errored)",
+            "run_interrupted" => "unscored (run interrupted)",
+            "not_run" => "unscored (not run)",
+            "fixture_unavailable" => "unscored (fixture unavailable)",
+            _ => "unscored (reason unavailable)",
+        }),
+        _ => bail!("cannot render comparison report"),
+    }
+}
+
+fn text_difference(value: &Value, unit: &str) -> Result<String> {
+    if value.is_null() {
+        return Ok("unknown".into());
+    }
+    let direction = text_field(value, "first_vs_second")?;
+    let amount = text_field(value, "absolute_difference")?;
+    if amount.is_empty() || !amount.bytes().all(|byte| byte.is_ascii_digit()) {
+        bail!("cannot render comparison report");
+    }
+    match direction {
+        "equal" => Ok("equal".into()),
+        "lower" => Ok(format!("first lower by {amount} {unit}")),
+        "higher" => Ok(format!("first higher by {amount} {unit}")),
+        _ => bail!("cannot render comparison report"),
+    }
+}
+
+fn render_text(report: &Value) -> Result<String> {
+    let arms = report
+        .get("arms")
+        .and_then(Value::as_array)
+        .context("cannot render comparison report")?;
+    let [first, second] = arms.as_slice() else {
+        bail!("cannot render comparison report");
+    };
+    let mut text = format!(
+        "Fixture comparison ({REPORT_FORMAT})\nFirst: {} ({})\nSecond: {} ({})\n",
+        text_field(first, "id")?,
+        text_field(first, "agent")?,
+        text_field(second, "id")?,
+        text_field(second, "agent")?,
+    );
+    let pairs = report
+        .get("pairs")
+        .and_then(Value::as_array)
+        .context("cannot render comparison report")?;
+    for pair in pairs {
+        let rows = pair
+            .get("results")
+            .and_then(Value::as_array)
+            .context("cannot render comparison report")?;
+        let [first, second] = rows.as_slice() else {
+            bail!("cannot render comparison report");
+        };
+        text.push_str(&format!(
+            "\n{} - attempt {}\n  {}: {}\n  {}: {}\n",
+            text_field(pair, "case")?,
+            text_count(pair, "attempt")?,
+            text_field(first, "arm")?,
+            text_outcome(first)?,
+            text_field(second, "arm")?,
+            text_outcome(second)?,
+        ));
+        let differences = pair
+            .get("metric_differences")
+            .context("cannot render comparison report")?;
+        for (name, label, unit) in [
+            ("elapsed_ms", "Time", "ms"),
+            ("input_tokens", "Input tokens", "tokens"),
+            ("output_tokens", "Output tokens", "tokens"),
+            ("cost_micro_usd", "Cost", "micro-USD"),
+        ] {
+            let difference = differences
+                .get(name)
+                .context("cannot render comparison report")?;
+            text.push_str(&format!(
+                "  {label}: {}\n",
+                text_difference(difference, unit)?
+            ));
+        }
+    }
+    let summary = report
+        .get("summary")
+        .context("cannot render comparison report")?;
+    text.push_str(&format!(
+        "\nBoth passed: {}; Only first passed: {}; Only second passed: {}; Neither passed: {}; Unscored: {}\n",
+        text_count(summary, "both_passed")?,
+        text_count(summary, "first_only")?,
+        text_count(summary, "second_only")?,
+        text_count(summary, "neither_passed")?,
+        text_count(summary, "unscored")?,
+    ));
+    text.push_str("Measurements and conditions are operator-supplied and unverified; differences do not establish a winner or general agent quality.");
+    Ok(super::terminal_safe(&text))
+}
+
 pub(super) fn run(action: Action) -> Result<()> {
-    let Action::Compare { manifest } = action;
+    let Action::Compare { manifest, text } = action;
     let (report, complete) = compare(read_manifest(&manifest)?)?;
-    let text = super::json_terminal_safe(&serde_json::to_string_pretty(&report)?);
+    let text = if text {
+        render_text(&report)?
+    } else {
+        super::json_terminal_safe(&serde_json::to_string_pretty(&report)?)
+    };
     if text.len() > MAX_REPORT_BYTES {
         bail!("the comparison report exceeds 256 KiB");
     }

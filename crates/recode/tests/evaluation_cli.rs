@@ -20,6 +20,18 @@ fn command(root: &Path, manifest: &str) -> Output {
         .unwrap()
 }
 
+fn command_text(root: &Path, manifest: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_recode"))
+        .current_dir(root)
+        .env_clear()
+        .env("HOME", root)
+        .env("RECODE_HOME", root.join("unused-home"))
+        .env("PATH", "/usr/bin:/bin")
+        .args(["evaluate", "compare", manifest, "--text"])
+        .output()
+        .unwrap()
+}
+
 fn manifest(repetitions: u32) -> Value {
     json!({
         "format":"recode-fixture-comparison-input@v2",
@@ -158,6 +170,73 @@ fn metric_differences_preserve_missing_values_and_large_counts() {
     ] {
         assert!(report["pairs"][1]["metric_differences"][name].is_null());
     }
+}
+
+#[test]
+fn text_comparison_explains_outcomes_and_available_differences() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut input = manifest(1);
+    input["runs"] = json!([
+        {"case":CASE,"attempt":1,"arm":"first","state":"completed",
+         "fixture_dir":create(root,"private-first",true),
+         "metrics":{"elapsed_ms":100,"input_tokens":0,"output_tokens":2,"cost_micro_usd":7}},
+        {"case":CASE,"attempt":1,"arm":"second","state":"completed",
+         "fixture_dir":create(root,"private-second",false),
+         "metrics":{"elapsed_ms":60,"input_tokens":20,"output_tokens":2,"cost_micro_usd":null}}
+    ]);
+    save(root, &input);
+    let output = command_text(root, "comparison.json");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("First: first (Recodeing)"));
+    assert!(text.contains("Second: second (Other)"));
+    assert!(text.contains("project-config-rename - attempt 1"));
+    assert!(text.contains("first: passed"));
+    assert!(text.contains("second: failed (fixture did not match)"));
+    assert!(text.contains("Time: first higher by 40 ms"));
+    assert!(text.contains("Input tokens: first lower by 20 tokens"));
+    assert!(text.contains("Output tokens: equal"));
+    assert!(text.contains("Cost: unknown"));
+    assert!(text.contains("Only first passed: 1"));
+    assert!(text.contains("operator-supplied"));
+    assert!(!text.contains("private-first"));
+    assert!(!text.contains("private-second"));
+}
+
+#[test]
+fn text_comparison_reports_unscored_pairs_and_returns_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut input = manifest(3);
+    input["runs"] = json!([
+        {"case":CASE,"attempt":1,"arm":"first","state":"interrupted",
+         "metrics":{"elapsed_ms":5}},
+        {"case":CASE,"attempt":1,"arm":"second","state":"completed",
+         "fixture_dir":create(root,"private-second",true),"metrics":{"elapsed_ms":10}},
+        {"case":CASE,"attempt":2,"arm":"first","state":"errored"},
+        {"case":CASE,"attempt":2,"arm":"second","state":"not_run"},
+        {"case":CASE,"attempt":3,"arm":"second","state":"completed","fixture_dir":"missing"}
+    ]);
+    save(root, &input);
+    let output = command_text(root, "comparison.json");
+    assert!(!output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("first: unscored (run interrupted)"));
+    assert!(text.contains("second: passed"));
+    assert!(text.contains("Time: unknown"));
+    assert!(text.contains("first: unscored (run errored)"));
+    assert!(text.contains("second: unscored (not run)"));
+    assert!(text.contains("first: unscored (missing run)"));
+    assert!(text.contains("second: unscored (fixture unavailable)"));
+    assert!(text.contains("Unscored: 3"));
+    assert!(text.contains("operator-supplied"));
+    assert!(!text.contains("private-second"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unscored pairs"));
 }
 
 #[test]
