@@ -23,7 +23,7 @@ fn command(root: &Path, manifest: &str) -> Output {
 fn manifest(repetitions: u32) -> Value {
     json!({
         "format":"recode-fixture-comparison-input@v2",
-        "suite":"recode-project-eval@v2",
+        "suite":"recode-project-eval@v3",
         "cases":[CASE], "repetitions":repetitions,
         "arms":[
             {"id":"first","agent":"Recodeing","version":"local build","model":"model-a","budget":"10 calls"},
@@ -159,6 +159,11 @@ fn each_case_is_graded_with_its_own_fixture_rules() {
         let text = fs::read_to_string(&path).unwrap();
         fs::write(path, text.replace("8080", "8443")).unwrap();
     }
+    fs::write(
+        port.join("config/server.json"),
+        r#"{"api":{"host":"127.0.0.1","port":8.443e3},"debug":false}"#,
+    )
+    .unwrap();
     let mut input = manifest(1);
     input["cases"] = json!([CASE, "project-port-update"]);
     input["runs"] = json!([
@@ -211,6 +216,12 @@ fn invalid_or_reused_inputs_are_rejected_before_a_report() {
     assert!(old_suite.stdout.is_empty());
 
     input["suite"] = json!("recode-project-eval@v2");
+    save(root, &input);
+    let old_suite = command(root, "comparison.json");
+    assert!(!old_suite.status.success());
+    assert!(old_suite.stdout.is_empty());
+
+    input["suite"] = json!("recode-project-eval@v3");
     input["format"] = json!("recode-fixture-comparison-input@v1");
     save(root, &input);
     let old_format = command(root, "comparison.json");

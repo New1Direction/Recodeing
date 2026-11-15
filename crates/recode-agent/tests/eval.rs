@@ -49,7 +49,7 @@ async fn compares_both_arms_on_identical_fixtures_with_equal_limits() {
     let report = eval::run(provider.clone(), options(), |_, _, _| {})
         .await
         .unwrap();
-    assert_eq!(report.format, "recode-eval@v1");
+    assert_eq!(report.format, "recode-eval@v2");
     assert_eq!(report.limits_per_attempt.max_requests, 7);
     assert_eq!(report.limits_per_attempt.max_requested_output, Some(7000));
     assert_eq!(report.attempts.len(), 6);
@@ -100,7 +100,7 @@ async fn project_suite_scores_multifile_work_for_both_arms() {
     let report = eval::run(provider.clone(), settings, |_, _, _| {})
         .await
         .unwrap();
-    assert_eq!(report.format, "recode-project-eval@v2");
+    assert_eq!(report.format, "recode-project-eval@v3");
     assert_eq!(report.attempts.len(), 6);
     assert_eq!(report.limits_per_attempt.max_requests, 7);
     assert!(

@@ -246,7 +246,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     );
     assert_eq!(
         report["fixture_comparison"]["fixture_suite"],
-        "recode-project-eval@v2"
+        "recode-project-eval@v3"
     );
     assert_eq!(
         report["fixture_comparison"]["max_manifest_bytes"],

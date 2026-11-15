@@ -1734,7 +1734,7 @@ fn scripted_evaluation_reports_both_arms_without_modifying_the_project() {
         String::from_utf8_lossy(&output.stderr)
     );
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-eval@v1");
+    assert_eq!(report["format"], "recode-eval@v2");
     assert_eq!(report["attempts"].as_array().unwrap().len(), 6);
     assert!(
         report["attempts"]
@@ -1779,7 +1779,7 @@ fn project_evaluation_reports_multifile_fixtures_and_rejects_mixed_suites() {
         String::from_utf8_lossy(&output.stderr)
     );
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-project-eval@v2");
+    assert_eq!(report["format"], "recode-project-eval@v3");
     assert_eq!(report["provider"], "mock");
     let attempts = report["attempts"].as_array().unwrap();
     assert_eq!(attempts.len(), 6);
@@ -1839,7 +1839,7 @@ fn external_agents_can_use_the_same_fixtures_without_a_model_or_overwriting_file
     ] {
         assert!(listing.contains(id));
     }
-    assert!(listing.contains("recode-project-eval@v2"));
+    assert!(listing.contains("recode-project-eval@v3"));
     assert!(!temp.path().join("recode-home/data/recode.db").exists());
     let create_args = ["--fixture-create", case, "--fixture-dir", fixture_path];
     let created = run(temp.path(), &project, &create_args);
@@ -1849,7 +1849,7 @@ fn external_agents_can_use_the_same_fixtures_without_a_model_or_overwriting_file
         String::from_utf8_lossy(&created.stderr)
     );
     assert!(String::from_utf8_lossy(&created.stdout).contains("Rename the environment variable"));
-    assert!(String::from_utf8_lossy(&created.stdout).contains("recode-project-eval@v2"));
+    assert!(String::from_utf8_lossy(&created.stdout).contains("recode-project-eval@v3"));
     assert!(!temp.path().join("recode-home/data/recode.db").exists());
     #[cfg(unix)]
     {

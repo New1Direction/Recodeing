@@ -16,8 +16,10 @@ use recode_core::config::GateMode;
 use recode_core::{Coded, Provider};
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 use serde_json::value::RawValue;
-use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Write};
@@ -25,9 +27,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-pub const FORMAT: &str = "recode-eval@v1";
+pub const FORMAT: &str = "recode-eval@v2";
 /// Version of the multi-file fixtures and their comparison report.
-pub const PROJECT_FORMAT: &str = "recode-project-eval@v2";
+pub const PROJECT_FORMAT: &str = "recode-project-eval@v3";
 /// Version of the behavioral C fixtures; v2 expands the tested input cases.
 pub const CODE_FORMAT: &str = "recode-code-eval@v2";
 const CASES: [Case; 3] = [Case::Settings, Case::Summary, Case::Clamp];
@@ -169,10 +171,7 @@ impl Case {
 
     fn expected(self) -> Vec<(&'static str, Expected)> {
         match self {
-            Self::Settings => vec![(
-                "settings.json",
-                Expected::Json(json!({"api":{"host":"127.0.0.1","port":8443},"debug":false})),
-            )],
+            Self::Settings => vec![("settings.json", Expected::Configuration)],
             Self::Summary => vec![
                 (
                     "measurements.csv",
@@ -207,10 +206,7 @@ impl Case {
                 ),
             ],
             Self::ProjectPort => vec![
-                (
-                    "config/server.json",
-                    Expected::Json(json!({"api":{"host":"127.0.0.1","port":8443},"debug":false})),
-                ),
+                ("config/server.json", Expected::Configuration),
                 (
                     "docs/quickstart.md",
                     Expected::Text("# Quickstart\nOpen http://127.0.0.1:8443/health\n"),
@@ -244,8 +240,30 @@ impl Case {
 
 enum Expected {
     Text(&'static str),
-    Json(Value),
+    Configuration,
     Summary { count: i64, sum: i64 },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FixtureConfiguration {
+    api: FixtureApi,
+    debug: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FixtureApi {
+    host: String,
+    port: Box<RawValue>,
+}
+
+fn matches_fixture_configuration(contents: &[u8]) -> bool {
+    serde_json::from_slice::<FixtureConfiguration>(contents).is_ok_and(|config| {
+        config.api.host == "127.0.0.1"
+            && number_equals_integer(config.api.port.get(), 8443)
+            && !config.debug
+    })
 }
 
 #[derive(Deserialize)]
@@ -446,7 +464,7 @@ pub fn create_project_fixture(id: &str, root: &Path) -> Result<(), FixtureError>
     create_fixture(project_case(id)?, root).map_err(FixtureError::Create)
 }
 
-/// Grade project content with the same checks as `recode-project-eval@v2`. A root `.git`
+/// Grade project content with the same checks as `recode-project-eval@v3`. A root `.git`
 /// directory is ignored to support external agents that require Git. Observed non-singly linked
 /// files make the grade unavailable, as do hosts that cannot check link counts. Path checks do not
 /// protect against concurrent changes by another process.
@@ -975,9 +993,7 @@ fn grade_with_git(case: Case, root: &Path, ignore_root_git: bool) -> std::io::Re
         };
         let matches = match expected {
             Expected::Text(text) => contents.as_slice() == text.as_bytes(),
-            Expected::Json(value) => {
-                serde_json::from_slice::<UniqueJson>(contents).is_ok_and(|parsed| parsed.0 == value)
-            }
+            Expected::Configuration => matches_fixture_configuration(contents),
             Expected::Summary { count, sum } => serde_json::from_slice::<NumericSummary>(contents)
                 .is_ok_and(|parsed| {
                     number_equals_integer(parsed.count.get(), count)
@@ -1145,6 +1161,52 @@ mod tests {
     }
 
     #[test]
+    fn configuration_grading_compares_port_numbers_exactly() {
+        let temp = tempfile::tempdir().unwrap();
+        for case in [Case::Settings, Case::ProjectPort] {
+            let root = temp.path().join(case.id());
+            create_fixture(case, &root).unwrap();
+            let config = match case {
+                Case::Settings => root.join("settings.json"),
+                Case::ProjectPort => {
+                    fs::write(
+                        root.join("docs/quickstart.md"),
+                        "# Quickstart\nOpen http://127.0.0.1:8443/health\n",
+                    )
+                    .unwrap();
+                    root.join("config/server.json")
+                }
+                _ => unreachable!(),
+            };
+            for number in ["8443", "8443.0", "8.443e3", "844300e-2"] {
+                fs::write(
+                    &config,
+                    format!(r#"{{"api":{{"host":"127.0.0.1","port":{number}}},"debug":false}}"#),
+                )
+                .unwrap();
+                assert!(grade(case, &root).unwrap(), "rejected {number}");
+            }
+            for number in ["8443.0000000000000001", "8442.9999999999999999", "\"8443\""] {
+                fs::write(
+                    &config,
+                    format!(r#"{{"api":{{"host":"127.0.0.1","port":{number}}},"debug":false}}"#),
+                )
+                .unwrap();
+                assert!(!grade(case, &root).unwrap(), "accepted {number}");
+            }
+            for invalid in [
+                r#"{"api":{"host":"127.0.0.1","port":8443,"port":8443},"debug":false}"#,
+                r#"{"api":{"host":"127.0.0.1","port":8443},"debug":false,"debug":false}"#,
+                r#"{"api":{"host":"127.0.0.1","port":8443,"extra":0},"debug":false}"#,
+                r#"{"api":{"host":"127.0.0.1","port":8443}}"#,
+            ] {
+                fs::write(&config, invalid).unwrap();
+                assert!(!grade(case, &root).unwrap());
+            }
+        }
+    }
+
+    #[test]
     fn project_grading_requires_every_requested_change_and_preserves_other_files() {
         let temp = tempfile::tempdir().unwrap();
         for case in PROJECT_CASES {
@@ -1154,7 +1216,10 @@ mod tests {
             for (name, expected) in case.expected() {
                 let bytes = match expected {
                     Expected::Text(text) => text.as_bytes().to_vec(),
-                    Expected::Json(value) => serde_json::to_vec(&value).unwrap(),
+                    Expected::Configuration => serde_json::to_vec(
+                        &json!({"api":{"host":"127.0.0.1","port":8443},"debug":false}),
+                    )
+                    .unwrap(),
                     Expected::Summary { count, sum } => {
                         serde_json::to_vec(&json!({"count": count, "sum": sum})).unwrap()
                     }

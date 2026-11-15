@@ -1764,13 +1764,16 @@ the report if an attempt could not be scored; a scored failure is not an infrast
 
 The default fixtures check JSON values, unchanged inputs, and an exact C source edit as text;
 they do not compile or run model-written code and can reject equivalent C solutions. The default
-JSON report is `recode-eval@v1`.
+JSON report is `recode-eval@v2`. The configuration check accepts mathematically equivalent port
+numbers without rounding nearby values into a match. Keep earlier v1 results separate because their
+configuration grading differs.
 
 For a small multi-file comparison, use `--eval-project`. It checks a configuration rename across
 code and documentation, a matching port change in configuration and documentation, and a summary
 across two data files. It also checks that unrelated files are unchanged. The report format is
-`recode-project-eval@v2`. Version 2 treats an observed hard-linked fixture file as unavailable,
-so it cannot produce a passing or failing grade from shared file data. For an offline demonstration
+`recode-project-eval@v3`. It accepts exactly equivalent numeric port values and treats an observed
+hard-linked fixture file as unavailable, so it cannot produce a passing or failing grade from shared
+file data. Earlier project-suite versions use different grading rules. For an offline demonstration
 of its plumbing:
 
 ```sh
@@ -1779,7 +1782,8 @@ of its plumbing:
 
 These are fixed, synthetic text and JSON fixtures, not real repositories. They do not run the
 edited code, and exact text checks can reject otherwise valid solutions. JSON configuration checks
-reject duplicate keys; summaries accept equivalent numeric forms such as `20` and `20.0`. Scripted
+reject duplicate keys; configurations and summaries accept exact equivalent numeric forms such as
+`20` and `20.0`. Scripted
 mock responses do not measure model quality. `--eval-project` cannot be combined with `--eval-vm`.
 
 To try the same fixture with another coding agent, create a new directory and give that agent the
@@ -1832,7 +1836,7 @@ the illustrative descriptions and measurements with your own; use `null` for any
 ```json
 {
   "format": "recode-fixture-comparison-input@v2",
-  "suite": "recode-project-eval@v2",
+  "suite": "recode-project-eval@v3",
   "cases": ["project-config-rename"],
   "repetitions": 1,
   "arms": [
@@ -1851,8 +1855,9 @@ recode evaluate compare comparison.json > comparison-report.json
 ```
 
 The input and report use `recode-fixture-comparison-input@v2` and
-`recode-fixture-comparison@v2`. Older v1 manifests need their format and suite updated before
-regrading, and may need separate fixture copies. Keep older reports to preserve their original results.
+`recode-fixture-comparison@v2`. Manifests using an older project suite need their suite updated to
+v3 before regrading; v1 comparison manifests also need their format updated and may need separate
+fixture copies. Keep older reports to preserve their original results.
 
 The report contains one result for each arm, case and attempt, plus counts of both passing, only
 the first passing, only the second passing, neither passing, and unscored pairs. A `completed` run
