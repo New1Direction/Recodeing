@@ -1410,7 +1410,9 @@ text. One tool error can cover a batch containing multiple failed worker calls. 
 API key. If the summary cannot be written, the coordinator reports an error and does not record
 the run as complete. Older or interrupted workspaces may have no summary; a missing or unreadable
 summary leaves these counts unknown. The local files are editable, not authenticated evidence. A started phase
-without a finished record has an unknown outcome. Inspection also reconstructs a redacted,
+without a finished record has an unknown outcome. Inspection rejects a completion record following
+a failed investigation, build, comparison, review or repair. A check can fail in a completed run;
+a handoff is refused when its latest requested check failed. Inspection also reconstructs a redacted,
 bounded diff from retained `base` and `work` copies when possible. It does not verify that the
 copies are stable and does not replay any action. The journal is not tamper-evident, and
 `--swarm` cannot automatically resume a prior swarm. One-shot `--gate ask` cannot ask for approval

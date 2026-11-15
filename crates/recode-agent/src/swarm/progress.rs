@@ -325,16 +325,26 @@ pub fn inspect(workspace: &Path) -> Result<Summary, ProgressError> {
     let mut records = Vec::new();
     let mut active = None;
     let mut complete = false;
+    let mut terminal_failure = false;
     for line in text.lines() {
         let record: Record = serde_json::from_str(line).map_err(|_| ProgressError::Invalid)?;
         if record.format != FORMAT || complete {
             return Err(ProgressError::Invalid);
         }
         match (record.phase, record.status) {
-            (Phase::Run, Status::Complete) if active.is_none() => complete = true,
+            (Phase::Run, Status::Complete) if active.is_none() && !terminal_failure => {
+                complete = true;
+            }
             (Phase::Run, _) | (_, Status::Complete) => return Err(ProgressError::Invalid),
             (phase, Status::Started) if active.is_none() => active = Some(phase),
-            (phase, Status::Finished | Status::Failed) if active == Some(phase) => active = None,
+            (phase, Status::Finished) if active == Some(phase) => active = None,
+            (phase, Status::Failed) if active == Some(phase) => {
+                active = None;
+                // Checks may fail and still be reviewed or repaired; other failed phases stop the run.
+                if phase != Phase::Check {
+                    terminal_failure = true;
+                }
+            }
             _ => return Err(ProgressError::Invalid),
         }
         records.push(record);
@@ -538,6 +548,47 @@ mod tests {
         let mut journal = Writer::create(temp.path()).unwrap();
         journal.record(Phase::Build, Status::Finished).unwrap();
         assert!(matches!(inspect(temp.path()), Err(ProgressError::Invalid)));
+    }
+
+    #[test]
+    fn failed_non_check_phase_cannot_be_followed_by_a_completed_run() {
+        for failed in [
+            Phase::Investigation,
+            Phase::Build,
+            Phase::Compare,
+            Phase::Review,
+            Phase::Repair,
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let mut journal = Writer::create(temp.path()).unwrap();
+            journal.record(failed, Status::Started).unwrap();
+            journal.record(failed, Status::Failed).unwrap();
+            assert!(!inspect(temp.path()).unwrap().complete);
+            journal.record(Phase::Run, Status::Complete).unwrap();
+            assert!(matches!(inspect(temp.path()), Err(ProgressError::Invalid)));
+        }
+    }
+
+    #[test]
+    fn a_failed_check_can_be_recorded_in_a_completed_run() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut journal = Writer::create(temp.path()).unwrap();
+        journal.record(Phase::Check, Status::Started).unwrap();
+        journal.record(Phase::Check, Status::Failed).unwrap();
+        journal.record(Phase::Run, Status::Complete).unwrap();
+        assert!(inspect(temp.path()).unwrap().complete);
+    }
+
+    #[test]
+    fn a_failed_check_can_be_followed_by_a_successful_recheck() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut journal = Writer::create(temp.path()).unwrap();
+        for status in [Status::Failed, Status::Finished] {
+            journal.record(Phase::Check, Status::Started).unwrap();
+            journal.record(Phase::Check, status).unwrap();
+        }
+        journal.record(Phase::Run, Status::Complete).unwrap();
+        assert!(inspect(temp.path()).unwrap().complete);
     }
 
     #[test]

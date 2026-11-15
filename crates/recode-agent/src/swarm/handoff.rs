@@ -2742,6 +2742,57 @@ mod tests {
     }
 
     #[test]
+    fn failed_repair_cannot_be_disguised_as_a_completed_handoff() {
+        let f = Fixture::new(None);
+        f.put("base", "file", "old");
+        f.put("work", "file", "new");
+        f.put("project", "file", "old");
+        fs::remove_file(f.workspace.join("progress.jsonl")).unwrap();
+        let mut journal = progress::Writer::create(&f.workspace).unwrap();
+        for phase in [progress::Phase::Build, progress::Phase::Review] {
+            journal.record(phase, progress::Status::Started).unwrap();
+            journal.record(phase, progress::Status::Finished).unwrap();
+        }
+        journal
+            .record(progress::Phase::Repair, progress::Status::Started)
+            .unwrap();
+        journal
+            .record(progress::Phase::Repair, progress::Status::Failed)
+            .unwrap();
+        journal
+            .record(progress::Phase::Run, progress::Status::Complete)
+            .unwrap();
+        assert!(matches!(f.plan(), Err(HandoffError::Incomplete)));
+        assert_eq!(fs::read_to_string(f.project.join("file")).unwrap(), "old");
+    }
+
+    #[test]
+    fn a_passed_recheck_after_a_failed_check_can_be_planned() {
+        let f = Fixture::new(None);
+        f.put("base", "file", "old");
+        f.put("work", "file", "new");
+        f.put("project", "file", "old");
+        fs::remove_file(f.workspace.join("progress.jsonl")).unwrap();
+        let mut journal = progress::Writer::create(&f.workspace).unwrap();
+        for (phase, outcome) in [
+            (progress::Phase::Build, progress::Status::Finished),
+            (progress::Phase::Check, progress::Status::Failed),
+            (progress::Phase::Review, progress::Status::Finished),
+            (progress::Phase::Repair, progress::Status::Finished),
+            (progress::Phase::Check, progress::Status::Finished),
+            (progress::Phase::Review, progress::Status::Finished),
+        ] {
+            journal.record(phase, progress::Status::Started).unwrap();
+            journal.record(phase, outcome).unwrap();
+        }
+        journal
+            .record(progress::Phase::Run, progress::Status::Complete)
+            .unwrap();
+        assert_eq!(f.plan().unwrap().check(), CheckState::Passed);
+        assert_eq!(fs::read_to_string(f.project.join("file")).unwrap(), "old");
+    }
+
+    #[test]
     fn failed_checks_symlinks_and_protected_files_are_refused() {
         let failed = Fixture::new(Some(false));
         assert!(matches!(failed.plan(), Err(HandoffError::CheckFailed)));
