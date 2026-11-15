@@ -73,7 +73,8 @@ personal server, list them with `recode mcp list --personal`, review one with
 The CLI starts only the servers you name. You can also use a project server after separately
 trusting the project's MCP settings and approving that server's reviewed definition. See the
 [personal setup](docs/REFERENCE.md#use-a-personal-mcp-server) and
-[project setup and limits](docs/REFERENCE.md#trust-project-mcp-settings).
+[project setup and limits](docs/REFERENCE.md#trust-project-mcp-settings), or follow the
+[step-by-step MCP guide](docs/MCP_GUIDE.md).
 
 ## Offline demo
 

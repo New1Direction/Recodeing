@@ -1,0 +1,158 @@
+# Connect tools with MCP
+
+MCP is a way to give the regular Recodeing agent tools from another program or service. For
+example, an MCP server might offer tools for a database or a development service. You choose
+which configured servers to start; the agent can then request their tools through the permission
+gate.
+
+![You review a server, Recodeing starts it, and the agent requests a tool through the permission gate. The server returns a result.](assets/mcp-flow.svg)
+
+The server is a separate program or service. Starting a local server can itself run code and
+access your files or network, before any tool call reaches the gate. Review its source and
+configuration as you would any program you choose to run.
+
+## Try it without an AI account
+
+This demo runs a test server and a fixed mock response. It uses a temporary settings directory,
+does not connect to a model, and does not change your normal Recodeing settings. You need Rust,
+Cargo, a C/C++ toolchain, and Python 3. Run this from the Recodeing checkout:
+
+```sh
+(
+  set -e
+  RECODE_CHECKOUT="$PWD"
+  cargo build --locked -p recode -p recode-mcp --bin recode --bin recode-mcp-fake-server
+  RECODE_DEMO="$(mktemp -d)"
+  export RECODE_HOME="$RECODE_DEMO/home"
+  mkdir -p "$RECODE_HOME/config" "$RECODE_DEMO/project"
+  python3 - "$RECODE_HOME/config/settings.json" "$RECODE_CHECKOUT/target/debug/recode-mcp-fake-server" <<'PY'
+import json, sys
+with open(sys.argv[1], "w", encoding="utf-8") as settings:
+    json.dump({"mcp": {"servers": {"demo": {
+        "command": sys.argv[2], "include_tools": ["echo"]
+    }}}}, settings)
+PY
+  cd "$RECODE_DEMO/project"
+  "$RECODE_CHECKOUT/target/debug/recode" mcp inspect demo --personal
+  "$RECODE_CHECKOUT/target/debug/recode" --no-save \
+    --mock "$RECODE_CHECKOUT/examples/mock-mcp.json" \
+    --mcp-server demo --gate free --stream-json -x "Try the MCP demo"
+  printf 'Demo files: %s\n' "$RECODE_DEMO"
+)
+```
+
+The inspection prints the server definition without starting it. The scripted run starts the
+test server and calls its `echo` tool. In the JSON output, look for a `tool_result` containing
+`hello from the demo`, followed by `MCP demo complete.` The demo uses the `free` gate and a
+known test server; fixed mock responses do not measure model quality. The
+temporary directory remains on disk; its path is printed so you can remove it when finished.
+
+## Choose where to configure a server
+
+| Server | Configuration | What to review |
+| --- | --- | --- |
+| Personal | Your user settings, normally `~/.config/recode/settings.json` | Inspect the personal definition and explicitly select it. |
+| Project | The project's `.recode/settings.json` | Trust the project's MCP settings and separately approve each server's reviewed definition. |
+
+When `RECODE_HOME` is set, user settings are under `RECODE_HOME/config/settings.json`. A project
+definition can combine with a user definition of the same name; inspect the merged definition
+before approving it. For either type, configure only servers you trust. Adding a definition does
+not start it.
+
+## Use a personal server
+
+Add a server to the `mcp.servers` object in your user settings. Preserve any existing settings;
+this example shows the shape to add and uses a placeholder executable:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "my_server": {
+        "command": "/absolute/path/to/your/server",
+        "args": []
+      }
+    }
+  }
+}
+```
+
+From the directory where you intend to run the agent, inspect it without starting it:
+
+```sh
+recode mcp list --personal
+recode mcp inspect my_server --personal
+```
+
+Read the command, arguments, environment references, and tool filter in the inspection. Copy its
+`review_id` and start an interactive conversation from the same directory:
+
+```sh
+recode --mcp-server my_server --mcp-review-id REVIEW_ID_FROM_INSPECTION --gate ask
+```
+
+Set your provider key and pass `--provider` and `--model` if needed, as in
+[getting started](GETTING_STARTED.md#3-use-a-model). The review ID is optional for personal
+servers; when supplied, it binds the selection to the definition and working directory you
+inspected. It does not bind the executable's contents or the values of environment variables.
+The server starts before the model request. `--gate ask` asks about external tool calls in an
+interactive session, unless a rule or remembered approval allows them. A one-shot run cannot
+answer a prompt and refuses calls that need approval.
+
+## Use a project server
+
+From the project root, first inspect and record trust for the project's MCP settings. Copy the
+`review_id` from the inspection into the grant command:
+
+```sh
+recode mcp project-trust inspect
+recode mcp project-trust grant --review-id PROJECT_TRUST_REVIEW_ID
+```
+
+This trust is limited to MCP settings; it does not approve a server or enable project hooks. Now
+inspect the server's merged definition, copy its separate `review_id`, and approve it:
+
+```sh
+recode mcp inspect my_server
+recode mcp approve my_server --review-id SERVER_REVIEW_ID
+```
+
+Trust and approval do not start the server. To use it, select it explicitly in an interactive
+conversation from the project root:
+
+```sh
+recode --project-mcp-server my_server --gate ask
+```
+
+The CLI requires both decisions before starting the server and checks them again when offering
+and calling its tools. Project MCP trust currently supports Unix. See the
+[project trust reference](REFERENCE.md#trust-project-mcp-settings) for its scope and limits.
+
+## Stop using a server
+
+Leave the conversation with `/quit`; Recodeing requests server shutdown on normal exit. For a
+project server, remove its saved approval or the project's MCP trust when you no longer want
+them:
+
+```sh
+recode mcp revoke my_server
+recode mcp project-trust revoke
+```
+
+Revocation does not stop a server already running in another process or undo a call already sent.
+Removing a personal server from your settings prevents it being selected in a future conversation.
+
+## Limits
+
+- MCP tools are currently available to the normal agent, not local swarm roles or ImOrb agents.
+  Select up to eight personal servers or eight project servers; do not mix both kinds in one run.
+- `--booth required` cannot be combined with MCP server selection: the command booth cannot
+  confine the server. The permission gate applies to tool calls, not server startup.
+- Tool output and descriptions are external data. A server can change behavior without notice,
+  and a call that was already sent may have an unknown outcome. Recodeing does not automatically
+  retry it. Redaction is limited and may miss secrets or encoded values.
+- The CLI has no MCP OAuth login command. Review IDs do not verify server binaries, files, or
+  environment values. Inspection is offline and cannot prove that a server will connect or is safe.
+
+The [CLI reference](REFERENCE.md#inspect-mcp-configuration) has the full command, transport,
+credential, monitoring, and shutdown limits.

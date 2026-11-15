@@ -16,6 +16,7 @@ const pages = [
   ['GETTING_STARTED.md', 'getting-started', 'Getting started', 'Build Recodeing and try a scripted swarm without an AI account.'],
   ['SWARM_GUIDE.md', 'swarm-guide', 'Follow a swarm task', 'From a task to a proposal you can review.'],
   ['IMORB.md', 'workspaces', 'Durable workspaces and goals', 'Use the bundled workspace runtime for a budgeted swarm goal.'],
+  ['MCP_GUIDE.md', 'mcp-guide', 'Connect tools with MCP', 'Review, start, and use a selected MCP server.'],
   ['SAFETY.md', 'safety', 'Safety and boundaries', 'Understand permissions, copies, model providers, and checks.'],
   ['FAQ.md', 'faq', 'Frequently asked questions', 'Plain answers to common questions.'],
   ['REFERENCE.md', 'reference', 'CLI reference', 'Commands, configuration, workflows, and limits.'],

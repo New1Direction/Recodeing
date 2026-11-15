@@ -1,0 +1,7 @@
+{
+  "format": "recode-mock@v1",
+  "steps": [
+    {"tool_calls": [{"name": "mcp__demo__echo", "input": {"text": "hello from the demo"}}]},
+    {"text": "MCP demo complete."}
+  ]
+}

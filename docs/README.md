@@ -15,6 +15,7 @@ small team and leaves the decision to apply a proposal with you.
 | Build it and run an offline demo | [Getting started](GETTING_STARTED.md) |
 | Follow a task through the swarm | [Swarm guide](SWARM_GUIDE.md) |
 | Use durable ImOrb workspaces and goals | [Workspace guide](IMORB.md) |
+| Connect tools from another program or service | [MCP guide](MCP_GUIDE.md) |
 | Understand permissions and where data goes | [Safety and boundaries](SAFETY.md) |
 | Get quick answers | [Frequently asked questions](FAQ.md) |
 | Look up flags, commands, and limits | [CLI reference](REFERENCE.md) |

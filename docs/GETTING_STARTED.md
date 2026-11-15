@@ -80,6 +80,7 @@ Inspect the workspace before applying anything to the original project.
 
 - [Learn the workflow](OVERVIEW.md) and [explore it visually](explorer.html).
 - [Understand the trust boundaries](SAFETY.md).
+- [Connect an MCP server](MCP_GUIDE.md), including a scripted demo without an AI account.
 - [Look up all CLI options and limits](REFERENCE.md).
 
 ## Limits
