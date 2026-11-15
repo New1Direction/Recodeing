@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v14");
+    assert_eq!(report["format"], "recode-cli-capabilities@v15");
     assert_eq!(report["line_protocol"], "recode-line@v1");
     assert_eq!(report["json_input"]["flag"], "--stream-input");
     assert_eq!(report["json_input"]["max_total_bytes"], 256 * 1024);
@@ -87,8 +87,11 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(report["skills"]["max_total_bytes"], 256 * 1024);
     assert_eq!(report["skills"]["unix_only"], true);
     assert_eq!(report["skills"]["project_relative_only"], true);
-    assert_eq!(report["skills"]["requires_explicit_selection"], true);
-    assert_eq!(report["skills"]["automatic_discovery"], false);
+    assert_eq!(report["skills"]["requires_explicit_selection"], false);
+    assert_eq!(report["skills"]["automatic_discovery"], true);
+    assert_eq!(report["skills"]["discovery_requires_opt_in"], true);
+    assert_eq!(report["skills"]["discovery_flag"], "--discover-skills");
+    assert_eq!(report["skills"]["discovery_selects_all_candidates"], true);
     assert_eq!(report["skills"]["reselect_on_resume"], false);
     assert_eq!(report["skills"]["automatic_program_start"], false);
     assert_eq!(report["mcp"]["inventory_command"], "recode mcp list");

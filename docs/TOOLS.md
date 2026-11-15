@@ -354,7 +354,8 @@ reports locations. Field: `query` (string, required). Effect: `read_only`.
 
 ### `load_riff`
 
-Available only when the person starts a new conversation with `--skill`. `list_riffs` takes an
+Available when the person starts a new conversation with `--skill` or uses `--discover-skills`
+and candidates are selected. `list_riffs` takes an
 empty object and lists selected names and descriptions. `load_riff` takes a selected `name` and
 optional single-line `arguments` and returns the redacted snapshot. `{baseDir}` and `$ARGUMENTS`
 are expanded with a 64 KiB body limit. The content is untrusted and no bundled program or

@@ -90,7 +90,21 @@ recode skills list
 The `recode-skill-inventory@v1` report lists candidates under `.recode/riffs`, `.agents/skills`
 and `.claude/skills`. It reports each location as complete, missing, partial or unavailable;
 inspect `complete` and `issues` before treating the list as exhaustive. Candidate paths are not
-automatically selected for the agent.
+selected by this listing command.
+
+To make all candidates in those locations available in a new conversation, opt in:
+
+```sh
+recode --discover-skills -x "Review this project"
+```
+
+This scans the project and then reads and validates each discovered `SKILL.md` as an in-memory
+snapshot. It stops before creating a take, starting an MCP server or contacting a model if the
+scan is incomplete, more than eight candidates are found, or any candidate cannot be selected.
+It does not choose a subset. If no candidates are found, it reports that and continues without
+skill tools. The flag authorizes the startup reads and makes the snapshots available to the model;
+the model can list descriptions and load bodies as needed. No personal skill directory is searched
+separately, and no skill program or server is started by discovery.
 
 You can select a `SKILL.md` file inside the project for a new conversation. Review it first, then
 pass its project-relative path with `--skill`; repeat the flag for up to eight files. The agent
@@ -117,6 +131,8 @@ recode --skill examples/skills/change-review/SKILL.md --skill-review-id REVIEW_I
 For multiple skills, list every path in the inspection and repeat `--skill` for each one. Their
 order does not affect the ID. A malformed or stale ID stops startup before a saved take, MCP server
 or model request is created. The ID is optional; an ordinary `--skill` selection still works.
+To bind startup to a review ID, list and inspect the desired paths, then pass them with `--skill`;
+`--discover-skills` cannot be combined with explicit selections or a review ID.
 
 Try the included original review skill with a scripted model, without a provider key:
 
@@ -131,8 +147,8 @@ limited to 64 KiB, with 256 KiB total. Paths are limited to 4,096 bytes, 32 comp
 bytes per component. Each file must have bounded YAML front matter with a distinct
 `name`, a `description`, and a nonempty body. YAML is limited to 16 levels, 1,024 nodes and
 2,048 parser events; anchors, aliases and merge keys are refused.
-The agent does not automatically discover or
-install skills, read bundled files, or start bundled programs or servers. Front matter accepts
+The agent does not discover skills unless `--discover-skills` is provided, install skills, read
+bundled files, or start bundled programs or servers. Front matter accepts
 `name`, `description`, `license`, `compatibility` and descriptive `metadata`; other top-level
 fields, including `allowed-tools` and `model`, are refused. Of the front matter, only the name and
 description are sent to the model; `license`, `compatibility` and `metadata` are neither sent nor
@@ -151,6 +167,14 @@ candidate may be oversized or invalid; use
 `skills inspect` to validate it. Directory renames, mount points and mount changes are not
 prevented, and filesystem I/O can block. Names that do not match known credential patterns may
 still reveal private information.
+
+**Discovery limits:** Discovery is a convenience for a new normal conversation, not a review of
+individual skills. It cannot be combined with resume, a swarm, or explicit selection. The scan
+and the snapshot read occur separately: a candidate may change between them, and the agent uses
+the valid snapshot it reads at startup. Scan completeness covers only the bounded scope above,
+not every possible skill in the project. Review individual paths and use a review ID if you need
+to bind startup to the inspected redacted snapshots. Skill content may contain private information
+that redaction does not recognize and can be sent to the model or saved in the conversation.
 
 **Review limits:** Inspection reads only the paths you name; it does not discover skills or start
 an agent, model or program. The ID binds the canonical project path and the selected **redacted,
@@ -172,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v14` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v15` JSON object describing the built-in
 JSON input and output limits, questions, skills, and read-only delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.

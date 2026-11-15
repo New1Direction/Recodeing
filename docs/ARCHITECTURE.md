@@ -66,7 +66,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | User settings | `~/.config/recode/settings.json` |
 | User riffs, presets, rack, pedals | `~/.config/recode/{riffs,presets,rack,pedals}/` |
 | Project settings | `<project>/.recode/settings.json` |
-| Project riffs, presets, checks | `<project>/.recode/{riffs,presets,checks}/`; the CLI only reads skills explicitly selected with `--skill` |
+| Project riffs, presets, checks | `<project>/.recode/{riffs,presets,checks}/`; skills can be inspected offline, selected by path, or discovered with an opt-in flag |
 | Guidance | `AGENTS.md` in every directory from the working directory up to `$HOME`, plus `~/.config/recode/AGENTS.md` |
 | The reel (index) | `~/.local/share/recode/recode.db` |
 | One take | `~/.local/share/recode/takes/<take>/` with `tape.jsonl` and `blobs/` |
@@ -82,7 +82,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v14` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v15` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-skill-inventory@v1` | `crates/recode/src/skill_inventory.rs` | Bounded project-only candidate paths and incomplete-scan status; not an inspection or selection |
 | `recode-skill-review@v1` | `crates/recode-agent/src/skills.rs` | Redacted snapshots and an optional ID binding selected skills to a project path; not authentication |
 | `recode-mcp-fingerprint@v2` | `crates/recode-mcp/src/config.rs` | Project MCP approval identity; version 1 approvals require renewed approval |
@@ -136,6 +136,10 @@ Explicit project skill listing uses native directory handles, bounded enumeratio
 child opens. It reports candidate paths only; inspection and selection reopen and validate them.
 The native ABI adds child-directory opening and bounded directory listing. The listing's entry
 types can change after observation; directory renames and mount changes are not prevented.
+With `--discover-skills`, the CLI uses the same inventory, requires a complete scan, and asks the
+agent to validate and snapshot all candidates before a take, MCP server or model request starts.
+It refuses more than eight candidates or any invalid candidate rather than selecting a subset.
+Discovery does not establish that any skill was individually reviewed.
 
 ## Decisions that are settled
 

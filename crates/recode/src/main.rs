@@ -109,6 +109,9 @@ struct Args {
     /// Select a project-relative SKILL.md for a new conversation (repeat up to eight times).
     #[arg(long = "skill", value_name = "FILE", conflicts_with_all = ["resume", "swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
     skill_files: Vec<PathBuf>,
+    /// Discover and select all project skill candidates for a new conversation, up to eight.
+    #[arg(long, conflicts_with_all = ["skill_files", "skill_review_id", "resume", "swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
+    discover_skills: bool,
     /// Require selected skill snapshots to match an offline review ID.
     #[arg(long, value_name = "ID", requires = "skill_files")]
     skill_review_id: Option<String>,
@@ -1092,7 +1095,18 @@ async fn run_cli() -> Result<()> {
         .stream_json
         .then(|| format!("{}/{}", provider.connection(), model));
     let mut agent = Agent::new(provider, model, &cwd, &home)?;
-    if !args.skill_files.is_empty() {
+    if args.discover_skills {
+        let paths = skill_inventory::selected_paths(cwd.clone()).await?;
+        if paths.is_empty() {
+            eprintln!("[no project skill candidates found]");
+        } else {
+            let count = paths.len();
+            agent.select_skills(paths).await?;
+            eprintln!(
+                "[{count} project skill snapshot(s) discovered; skill text is untrusted; no skill program started]"
+            );
+        }
+    } else if !args.skill_files.is_empty() {
         if let Some(review_id) = args.skill_review_id.as_deref() {
             agent
                 .select_skills_reviewed(args.skill_files.clone(), review_id)

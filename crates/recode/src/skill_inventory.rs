@@ -12,6 +12,34 @@ pub(super) async fn list(root: PathBuf) -> Result<Value> {
         .context("the skill inventory task stopped unexpectedly")?
 }
 
+/// Select every candidate only after a complete bounded scan. The agent reopens and validates
+/// the files as a single snapshot selection; this report alone does not validate file contents.
+pub(super) async fn selected_paths(root: PathBuf) -> Result<Vec<PathBuf>> {
+    let report = list(root).await?;
+    if report.get("format").and_then(Value::as_str) != Some(FORMAT) {
+        anyhow::bail!("the project skill inventory has an unrecognized format");
+    }
+    if report.get("complete").and_then(Value::as_bool) != Some(true) {
+        anyhow::bail!(
+            "project skill discovery is incomplete; run 'recode skills list' for details or select paths explicitly with --skill"
+        );
+    }
+    let skills = report
+        .get("skills")
+        .and_then(Value::as_array)
+        .context("the project skill inventory has no candidate list")?;
+    skills
+        .iter()
+        .map(|skill| {
+            skill
+                .get("path")
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+                .context("the project skill inventory contains an invalid candidate path")
+        })
+        .collect()
+}
+
 #[cfg(not(unix))]
 fn list_blocking(_root: PathBuf) -> Result<Value> {
     anyhow::bail!("project skill inventory is supported only on Unix")

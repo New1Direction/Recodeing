@@ -68,7 +68,9 @@ You can also choose a reviewed project playbook with `--skill path/to/SKILL.md`;
 [selected skills](docs/REFERENCE.md#selected-skills) for the limits and an offline example.
 Use `recode skills list` to find project candidates, then `recode skills inspect path/to/SKILL.md`
 to review its redacted snapshot and optionally bind
-the selection to the report's ID.
+the selection to the report's ID. To select all project candidates at startup instead, use
+`recode --discover-skills -x "Review this project"`. Discovery is opt-in, project-only, and stops
+if the scan is incomplete or any candidate is invalid; it does not review the skills for you.
 For scripts, a one-shot run can emit [JSON lines](docs/REFERENCE.md#json-output-for-scripts).
 The [Python live-session example](docs/REFERENCE.md#python-live-session-example) shows how a
 client can display questions and request single-call approval without hand-writing JSON.
