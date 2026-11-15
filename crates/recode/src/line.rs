@@ -72,7 +72,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         "server_processes_sandboxed": false
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v18",
+        "format": "recode-cli-capabilities@v19",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -216,6 +216,23 @@ pub(super) fn print_capabilities() -> Result<()> {
             "gate_receives_database_path": false,
             "supports_resume": true,
             "supports_swarm": false
+        },
+        "manual_compaction": {
+            "inspect_command": "recode compact inspect",
+            "apply_command": "recode compact apply",
+            "review_format": super::compaction::REVIEW_FORMAT,
+            "result_format": super::compaction::RESULT_FORMAT,
+            "review_id_required": true,
+            "summary_project_relative": true,
+            "max_summary_bytes": recode_store::MAX_COMPACTION_SUMMARY_BYTES,
+            "max_guidance_messages": recode_store::MAX_COMPACTION_GUIDANCE_MESSAGES,
+            "max_guidance_bytes": recode_store::MAX_COMPACTION_GUIDANCE_BYTES,
+            "max_review_bytes": super::compaction::MAX_REVIEW_BYTES,
+            "unix_only": true,
+            "model_called": false,
+            "automatic": false,
+            "source_history_authenticated": false,
+            "original_history_preserved": true
         },
         "mcp": mcp
     });

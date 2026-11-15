@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v18` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v19` JSON object describing the built-in
 JSON input and output limits, questions, skills, and read-only delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -216,6 +216,8 @@ The discovery object's fields are:
 | `delegation` | The opt-in flag, project access, whether batches run in parallel on the same machine, and whether OS sandboxing, editable helpers or background helpers are implemented. |
 | `questions` | The choice tool, option limits, terminal availability, and what happens when an answer is unavailable. |
 | `skills` | The explicit selection flag, file and total size limits, and discovery, resume and program-start behavior. |
+| `conversation_handoff`, `history_search`, `history_read` | The scoped handoff and opt-in history tools, their limits and availability. |
+| `manual_compaction` | Offline review and apply commands, limits, and whether history is preserved or authenticated. |
 | `mcp` | Offline inventory and inspection, local approval and revocation, their limits, and whether they start servers or integrate tools into the agent. |
 
 A one-shot run can write [`recode-line@v1`](../spec/recode-line-v1.md) JSON lines to stdout,
@@ -411,6 +413,46 @@ original conversation when those details matter. An active or interrupted take m
 The transcript can contain private project details: it redacts common credential patterns, but
 redaction cannot recognize every secret. Review it before sharing. Exporting loads the saved
 conversation in memory, and messages may contain Markdown that imitates transcript headings.
+
+### Manually compact a saved conversation
+
+For a long conversation, review the transcript and any relevant project or tool evidence, then
+write your own summary in a UTF-8 file inside the same project. Review the report before applying
+the summary with its `review_id`:
+
+```sh
+recode --export-take TAKE_ID > conversation.md
+# Write and check summary.md yourself.
+recode compact inspect TAKE_ID --summary-file summary.md
+recode compact apply TAKE_ID --summary-file summary.md --review-id REVIEW_ID
+recode --resume TAKE_ID -x "Continue"
+```
+
+This works locally without calling a model. It appends the summary and copies the effective
+guidance into the future model context; the original messages remain in the saved history. The
+command refuses active, failed, or unresolved work, missing initial guidance, and a conversation
+that changes after review. It does not recover or retry interrupted work automatically. The
+summary is untrusted background and may be incomplete or wrong; the review does not inspect the
+whole conversation or establish the summary's quality. Export also omits tool inputs and results,
+reasoning, guidance and attachments, so check those separately when needed. No token savings are
+measured, and a later model request can still exceed its context window. Automatic summarization
+and compaction are not implemented.
+
+**Review and file limits:** This command is available on Unix. The summary must be a nonempty,
+project-relative regular UTF-8 file, at most 64 KiB both as read and after encoding. Parent
+traversal, symlinks and hard links in the selected file path are refused. Effective guidance is
+limited to eight messages and 256 KiB of stored JSON; recognized credentials in guidance cause
+the operation to stop. Recognized credentials in the summary are redacted before the review and
+storage, but other private text may remain. The review is limited to 512 KiB before display and
+the displayed report to 1 MiB.
+
+The review ID binds the canonical project path, take ID, observed revision counters, effective
+guidance and redacted summary. It does not bind raw file bytes, the summary file path, the full
+history, or filesystem identity; it is not authentication. Two credentials that redact the same
+way can produce the same ID. The project path check is not authentication either. Ancestor
+symlinks, mount changes and file changes during the initial read are not prevented. SQLite I/O is
+not bounded by these limits, and opening the database may migrate it. If output fails after an
+apply, the operation may already have committed; inspect the conversation before trying again.
 
 After reviewing the transcript, you can write your own brief summary and start a fresh normal
 conversation with it:
@@ -920,8 +962,9 @@ Budgets are not persisted across a resumed conversation or a new invocation. Lon
 still exceed a provider's context limit; automatic compaction is not yet implemented. When the
 build knows the model's context window and observed input counts total at least 90% of it, the
 agent warns once per turn. Missing counts remain unknown, so no warning does not prove the next
-request will fit. Model limits in the build may be outdated. You can export a saved conversation
-as described above and write a summary for a fresh take; export does not do this automatically.
+request will fit. Model limits in the build may be outdated. You can review and apply your own
+summary as described under [manual compaction](#manually-compact-a-saved-conversation), or use
+one to start a fresh take; export does not summarize automatically.
 
 For an optional, shared estimate-based guard, pass both `--max-reserved-micro-usd N` and
 `--reserve-micro-usd-per-request N`. The second amount is the estimate you choose to reserve for

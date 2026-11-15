@@ -70,6 +70,8 @@ gaps, allocated inside the INSERT under `BEGIN IMMEDIATE`.
 | `messages_after(&take, after_seq, limit)`, `message(&take, &id)`, `last_message(&take)` | |
 | `context(&take)` | What the model should see: the latest bounce summary first, then every message from its `from_seq` on **except the summaries of earlier bounces**; the whole history if there is no bounce |
 | `bounce(&take, &summary, keep_from_seq, before_tokens, after_tokens)` | `BouncePoint { n, from_seq, summary_seq, created_ms, .. }`. Stores the summary (kind must be `BounceSummary`, not indexed) and the point in one transaction |
+| `compaction_snapshot(&take)` | `CompactionSnapshot { revision, context_messages, guidance }` in one read transaction. Guidance is unredacted, bounded by `MAX_COMPACTION_GUIDANCE_MESSAGES` and `MAX_COMPACTION_GUIDANCE_BYTES`, and must be checked by the caller. Active, failed or unresolved work and unsupported guidance are refused. |
+| `bounce_if_unchanged(&take, &revision, &summary)` | Atomically rechecks the revision and idle state, then appends the text-only summary, bounce point and fresh copies of effective guidance. Summary and guidance are not indexed. Original messages remain intact and token counts are unknown. Caller must redact first. |
 | `bounces(&take)` | `Vec<BouncePoint>` |
 
 Bounce notes for the agent:
@@ -82,6 +84,11 @@ Bounce notes for the agent:
   message that arrived meanwhile stays in the context.
 - A `BounceSummary` message appended with `append_message` (a splice's first message) is an
   ordinary message: no bounce point, and it stays in the context.
+- `ContextRevision` contains the last message, bounce and run sequence counters. It detects
+  supported appends and new runs, not external database modification or the truth of a summary.
+  `MAX_COMPACTION_SUMMARY_BYTES` bounds summary text; SQLite I/O and memory are not bounded by
+  these limits. `context_changed` and `context_not_idle` require a fresh inspection or resolution.
+  These are new `StoreError` variants, so exhaustive Rust matches must handle them.
 
 ## Run journal
 
@@ -171,7 +178,8 @@ Not for secrets.
 
 `store_busy` (retryable), `store_failed`, `store_io`, `not_a_store`, `store_too_new`,
 `store_corrupt`, `no_such_take`, `ambiguous_take`, `take_exists`, `bad_take`, `take_busy`,
-`no_such_message`, `duplicate_message`, `bad_message`, `bad_bounce`, `bad_tag`, `too_many_tags`,
+`no_such_message`, `duplicate_message`, `bad_message`, `bad_bounce`, `context_changed`,
+`context_not_idle`, `bad_tag`, `too_many_tags`,
 `no_such_run`, `run_exists`, `run_not_running`, `no_such_call`, `call_not_open`, `bad_call`,
 `duplicate_tool_call`, `bad_key`, `bad_export`, `unsupported_export`, and from the query parser
 `query_unterminated_quote`, `query_unknown_filter`, `query_empty_value`, `query_bad_value`,

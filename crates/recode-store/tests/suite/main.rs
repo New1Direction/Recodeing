@@ -5,6 +5,7 @@
 
 mod common;
 
+mod compaction;
 mod export;
 mod journal;
 mod messages;

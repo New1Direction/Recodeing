@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v18");
+    assert_eq!(report["format"], "recode-cli-capabilities@v19");
     assert_eq!(report["line_protocol"], "recode-line@v1");
     assert_eq!(report["json_input"]["flag"], "--stream-input");
     assert_eq!(report["json_input"]["max_total_bytes"], 256 * 1024);
@@ -189,6 +189,45 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(report["history_read"]["gate_receives_database_path"], false);
     assert_eq!(report["history_read"]["supports_resume"], true);
     assert_eq!(report["history_read"]["supports_swarm"], false);
+    assert_eq!(
+        report["manual_compaction"]["inspect_command"],
+        "recode compact inspect"
+    );
+    assert_eq!(
+        report["manual_compaction"]["apply_command"],
+        "recode compact apply"
+    );
+    assert_eq!(
+        report["manual_compaction"]["review_format"],
+        "recode-compaction-review@v1"
+    );
+    assert_eq!(
+        report["manual_compaction"]["result_format"],
+        "recode-compaction-result@v1"
+    );
+    assert_eq!(report["manual_compaction"]["review_id_required"], true);
+    assert_eq!(
+        report["manual_compaction"]["summary_project_relative"],
+        true
+    );
+    assert_eq!(report["manual_compaction"]["max_summary_bytes"], 64 * 1024);
+    assert_eq!(report["manual_compaction"]["max_guidance_messages"], 8);
+    assert_eq!(
+        report["manual_compaction"]["max_guidance_bytes"],
+        256 * 1024
+    );
+    assert_eq!(report["manual_compaction"]["max_review_bytes"], 512 * 1024);
+    assert_eq!(report["manual_compaction"]["unix_only"], true);
+    assert_eq!(report["manual_compaction"]["model_called"], false);
+    assert_eq!(report["manual_compaction"]["automatic"], false);
+    assert_eq!(
+        report["manual_compaction"]["source_history_authenticated"],
+        false
+    );
+    assert_eq!(
+        report["manual_compaction"]["original_history_preserved"],
+        true
+    );
     assert_eq!(report["mcp"]["inventory_command"], "recode mcp list");
     assert_eq!(report["mcp"]["inspection_command"], "recode mcp inspect");
     assert_eq!(report["mcp"]["approval_command"], "recode mcp approve");

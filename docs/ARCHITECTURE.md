@@ -82,10 +82,11 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v18` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, history, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v19` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, history, manual compaction, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-take-context@v1` | `crates/recode/src/context_take.rs` | Redacted, bounded text snapshot of an explicitly named prior take; not an authenticated or complete transcript |
 | `recode-take-search@v1` | `crates/recode-agent/src/history.rs` | Project-path-scoped search results with bounded redacted index previews; not authenticated or complete |
 | `recode-take-playback@v1` | `crates/recode-agent/src/history.rs` | Separately enabled, bounded pages of visible same-project conversation text; not authenticated or complete |
+| `recode-compaction-review@v1`, `recode-compaction-result@v1` | `crates/recode/src/compaction.rs` | Offline review and checked application of a person's summary; neither authenticates the source or proves completeness |
 | `recode-skill-inventory@v1` | `crates/recode/src/skill_inventory.rs` | Bounded project-only candidate paths and incomplete-scan status; not an inspection or selection |
 | `recode-skill-review@v1` | `crates/recode-agent/src/skills.rs` | Redacted snapshots and an optional ID binding selected skills to a project path; not authentication |
 | `recode-mcp-fingerprint@v2` | `crates/recode-mcp/src/config.rs` | Project MCP approval identity; version 1 approvals require renewed approval |
@@ -161,6 +162,16 @@ Separately enabled `playback_take` reads forward pages after checking take visib
 project path in the same transaction. Stored JSON and encoded output are bounded, and only
 redacted user, assistant and summary text is returned, though that text may quote omitted records.
 It has the same gate-path and authentication limits as history search.
+
+Manual compaction reads a bounded, redacted person-supplied summary and effective guidance for
+offline review. A revision of message, bounce and run counters is checked again inside the write
+transaction, which refuses active, failed or unresolved work. The transaction appends the summary,
+the bounce point and fresh copies of effective guidance; original history remains intact. Token
+counts remain unknown. The review ID binds the redacted review and project path, not all historical
+content, raw file bytes or filesystem identity. It is not an authentication mechanism. The store
+offers additive `compaction_snapshot` and `bounce_if_unchanged` APIs; callers must redact before
+hashing or storage and must not treat the revision as proof against external database changes.
+Automatic summarization, token measurement and recovery are not part of this operation.
 
 ## Decisions that are settled
 

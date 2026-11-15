@@ -246,7 +246,7 @@ pub(crate) fn insert_at(
 }
 
 /// Run a query that selects `seq, body` and decode each row.
-fn query_messages(
+pub(crate) fn query_messages(
     conn: &Connection,
     take: &str,
     sql: &str,

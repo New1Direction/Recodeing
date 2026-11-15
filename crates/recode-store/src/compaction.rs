@@ -1,0 +1,274 @@
+//! Checked, append-only compaction primitives. This module does not generate or redact summaries.
+
+use crate::StoreError;
+use crate::messages::{BouncePoint, IndexText, StoredMessage, append_in, query_messages};
+use crate::store::{Result, Store};
+use crate::takes::require_take_exists;
+use recode_core::{Block, Message, MessageKind, Role, TakeId};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+
+/// The maximum number of effective guidance messages preserved by checked compaction.
+pub const MAX_COMPACTION_GUIDANCE_MESSAGES: usize = 8;
+/// The maximum complete stored JSON bytes of preserved guidance.
+pub const MAX_COMPACTION_GUIDANCE_BYTES: u64 = 256 * 1024;
+/// The maximum UTF-8 bytes of text in a checked compaction summary.
+pub const MAX_COMPACTION_SUMMARY_BYTES: usize = 64 * 1024;
+const MAX_SUMMARY_BLOCKS: usize = 16;
+
+/// Append-only sequence counters identifying a take's observed context and run journal.
+///
+/// This detects supported appends and new runs; it is not a signature, content hash, or proof
+/// against external database modification. Zero means no corresponding row exists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContextRevision {
+    /// The last stored message sequence, or zero when there are no messages.
+    pub last_message_seq: u64,
+    /// The latest bounce number, or zero when none exists.
+    pub last_bounce_n: u64,
+    /// The latest run sequence, or zero when none exists.
+    pub last_run_seq: u64,
+}
+
+/// Metadata and effective guidance observed in a single read transaction.
+///
+/// Guidance is unredacted stored content. The caller must check it and the proposed summary for
+/// secrets before hashing, displaying, or writing them elsewhere. This snapshot does not inspect
+/// the rest of the conversation or prove that a proposed summary covers it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompactionSnapshot {
+    /// Revision to pass to [`Store::bounce_if_unchanged`].
+    pub revision: ContextRevision,
+    /// Number of messages currently in the effective model context.
+    pub context_messages: u64,
+    /// Effective, supported guidance messages, oldest first.
+    pub guidance: Vec<StoredMessage>,
+}
+
+fn snapshot_in(conn: &Connection, take: &TakeId) -> Result<CompactionSnapshot> {
+    require_take_exists(conn, take)?;
+    let revision: ContextRevision = conn.query_row(
+        "SELECT COALESCE((SELECT MAX(seq) FROM messages WHERE take_id = ?1), 0), \
+                COALESCE((SELECT MAX(n) FROM bounces WHERE take_id = ?1), 0), \
+                COALESCE((SELECT MAX(seq) FROM runs WHERE take_id = ?1), 0)",
+        [take.as_str()],
+        |row| {
+            Ok(ContextRevision {
+                last_message_seq: row.get(0)?,
+                last_bounce_n: row.get(1)?,
+                last_run_seq: row.get(2)?,
+            })
+        },
+    )?;
+    let unresolved: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM runs WHERE take_id = ?1 AND state = 'running') \
+          OR EXISTS(SELECT 1 FROM model_calls WHERE take_id = ?1 AND state = 'sent') \
+          OR EXISTS(SELECT 1 FROM tool_calls WHERE take_id = ?1 AND outcome IS NULL)",
+        [take.as_str()],
+        |row| row.get(0),
+    )?;
+    let latest_run: Option<String> = conn
+        .query_row(
+            "SELECT state FROM runs WHERE take_id = ?1 ORDER BY seq DESC LIMIT 1",
+            [take.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if unresolved
+        || latest_run
+            .as_deref()
+            .is_some_and(|state| state != "finished")
+    {
+        return Err(StoreError::ContextNotIdle);
+    }
+
+    let latest_bounce: Option<(u64, u64)> = conn
+        .query_row(
+            "SELECT from_seq, summary_seq FROM bounces WHERE take_id = ?1 ORDER BY n DESC LIMIT 1",
+            [take.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let (from_seq, context_messages) = if let Some((from_seq, summary_seq)) = latest_bounce {
+        if from_seq == 0 || from_seq > summary_seq || summary_seq > revision.last_message_seq {
+            return Err(StoreError::Corrupt(
+                "the current bounce points outside the conversation".into(),
+            ));
+        }
+        let retained: u64 = conn.query_row(
+            "SELECT COUNT(*) FROM messages WHERE take_id = ?1 AND seq >= ?2 \
+             AND seq NOT IN (SELECT summary_seq FROM bounces WHERE take_id = ?1)",
+            params![take.as_str(), from_seq],
+            |row| row.get(0),
+        )?;
+        (
+            from_seq,
+            retained.checked_add(1).ok_or_else(|| {
+                StoreError::Corrupt("the current context count is too large".into())
+            })?,
+        )
+    } else {
+        let count: u64 = conn.query_row(
+            "SELECT COUNT(*) FROM messages WHERE take_id = ?1",
+            [take.as_str()],
+            |row| row.get(0),
+        )?;
+        (1, count)
+    };
+
+    let mut statement = conn.prepare(
+        "SELECT seq, length(CAST(body AS BLOB)) FROM messages \
+         WHERE take_id = ?1 AND seq >= ?2 AND kind = 'harness' ORDER BY seq LIMIT ?3",
+    )?;
+    let guidance_limit = u64::try_from(MAX_COMPACTION_GUIDANCE_MESSAGES + 1)
+        .map_err(|_| StoreError::BadBounce("the guidance limit is invalid".into()))?;
+    let mut rows = statement.query(params![take.as_str(), from_seq, guidance_limit])?;
+    let mut sequences = Vec::new();
+    let mut remaining = MAX_COMPACTION_GUIDANCE_BYTES;
+    while let Some(row) = rows.next()? {
+        let seq: u64 = row.get(0)?;
+        let bytes: u64 = row.get(1)?;
+        if sequences.len() >= MAX_COMPACTION_GUIDANCE_MESSAGES || bytes > remaining {
+            return Err(StoreError::BadBounce(
+                "effective guidance exceeds the checked compaction limits".into(),
+            ));
+        }
+        remaining -= bytes;
+        sequences.push(seq);
+    }
+    drop(rows);
+    drop(statement);
+    let guidance = if let (Some(&first), Some(&last)) = (sequences.first(), sequences.last()) {
+        query_messages(
+            conn,
+            take.as_str(),
+            "SELECT seq, body FROM messages WHERE take_id = ?1 AND seq >= ?2 AND seq <= ?3 \
+             AND kind = 'harness' ORDER BY seq",
+            params![take.as_str(), first, last],
+        )?
+    } else {
+        Vec::new()
+    };
+    if guidance.len() != sequences.len() {
+        return Err(StoreError::Corrupt(
+            "effective guidance changed during inspection".into(),
+        ));
+    }
+    if guidance.iter().any(|entry| {
+        entry.message.role != Role::User
+            || entry.message.meta.kind != MessageKind::Harness
+            || entry.message.origin.is_some()
+            || entry
+                .message
+                .blocks
+                .iter()
+                .any(|block| !matches!(block, Block::Text { .. }))
+    }) {
+        return Err(StoreError::BadBounce(
+            "effective guidance contains unsupported message content".into(),
+        ));
+    }
+    Ok(CompactionSnapshot {
+        revision,
+        context_messages,
+        guidance,
+    })
+}
+
+fn check_summary(summary: &Message) -> Result<()> {
+    if summary.role != Role::User
+        || summary.meta.kind != MessageKind::BounceSummary
+        || summary.origin.is_some()
+        || summary.meta.created_ms != 0
+        || summary.meta.usage.is_some()
+        || summary.meta.stop.is_some()
+        || summary.blocks.is_empty()
+        || summary.blocks.len() > MAX_SUMMARY_BLOCKS
+    {
+        return Err(StoreError::BadBounce(
+            "the summary must be a new user text message".into(),
+        ));
+    }
+    let mut bytes = 0usize;
+    let mut nonempty = false;
+    for block in &summary.blocks {
+        let Block::Text { text } = block else {
+            return Err(StoreError::BadBounce(
+                "the summary must contain only text".into(),
+            ));
+        };
+        bytes = bytes
+            .checked_add(text.len())
+            .ok_or_else(|| StoreError::BadBounce("the summary exceeds the text limit".into()))?;
+        nonempty |= !text.trim().is_empty();
+    }
+    if !nonempty || bytes > MAX_COMPACTION_SUMMARY_BYTES {
+        return Err(StoreError::BadBounce(
+            "the summary is empty or exceeds 64 KiB".into(),
+        ));
+    }
+    Ok(())
+}
+
+impl Store {
+    /// Inspect an idle, safely resumable take's context revision and bounded effective guidance.
+    ///
+    /// Guidance is unredacted. No model is contacted and no summary is generated. This method
+    /// refuses active, failed or unresolved work, unsupported guidance and guidance above the
+    /// limits. Database work and SQLite memory are not bounded by the guidance limits.
+    pub fn compaction_snapshot(&self, take: &TakeId) -> Result<CompactionSnapshot> {
+        self.read(|conn| snapshot_in(conn, take))
+    }
+
+    /// Atomically append a summary and copies of effective guidance if the inspected revision
+    /// is still current and the take remains safely resumable.
+    ///
+    /// No existing messages or bounce points are modified. The new effective context starts
+    /// with the summary followed by copies of guidance; both are left out of the search index.
+    /// The caller must inspect and redact the summary, and refuse guidance containing secrets,
+    /// before calling: this store never redacts. The revision detects supported appends and new
+    /// runs, not external database tampering, and does not prove the summary is complete or true.
+    pub fn bounce_if_unchanged(
+        &self,
+        take: &TakeId,
+        expected: &ContextRevision,
+        summary: &Message,
+    ) -> Result<BouncePoint> {
+        check_summary(summary)?;
+        let now = self.now_ms();
+        self.write(|tx| {
+            let current = snapshot_in(tx, take)?;
+            if current.revision != *expected {
+                return Err(StoreError::ContextChanged);
+            }
+            if current.context_messages == 0 {
+                return Err(StoreError::BadBounce(
+                    "there is no conversation context to compact".into(),
+                ));
+            }
+            let stored = append_in(tx, take.as_str(), summary, &IndexText::None, now)?;
+            let n: u64 = tx.query_row(
+                "INSERT INTO bounces (take_id, n, from_seq, summary_seq, created_ms, \
+                 before_tokens, after_tokens) \
+                 SELECT ?1, COALESCE(MAX(n), 0) + 1, ?2, ?2, ?3, NULL, NULL \
+                 FROM bounces WHERE take_id = ?1 RETURNING n",
+                params![take.as_str(), stored.seq, now],
+                |row| row.get(0),
+            )?;
+            for original in current.guidance {
+                let copy =
+                    Message::user_blocks(original.message.blocks).with_kind(MessageKind::Harness);
+                append_in(tx, take.as_str(), &copy, &IndexText::None, now)?;
+            }
+            Ok(BouncePoint {
+                n,
+                from_seq: stored.seq,
+                summary_seq: stored.seq,
+                created_ms: now,
+                before_tokens: None,
+                after_tokens: None,
+            })
+        })
+    }
+}

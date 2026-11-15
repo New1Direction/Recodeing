@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+mod compaction;
 mod context_take;
 mod imorb;
 mod line;
@@ -218,6 +219,11 @@ struct Args {
 enum Command {
     /// Print built-in integration capabilities as versioned JSON, without contacting a model.
     Capabilities,
+    /// Review or apply a person's summary to an idle saved conversation.
+    Compact {
+        #[command(subcommand)]
+        action: compaction::Action,
+    },
     /// Inspect configured MCP servers without starting them.
     Mcp {
         #[command(subcommand)]
@@ -292,6 +298,7 @@ async fn run_cli() -> Result<()> {
     if let Some(command) = args.command.take() {
         return match command {
             Command::Capabilities => line::print_capabilities(),
+            Command::Compact { action } => compaction::run(action).await,
             Command::Mcp { action } => mcp::run(action).await,
             Command::Skills { action } => skill_review::run(action).await,
             Command::Imorb { action } => imorb::run(action),

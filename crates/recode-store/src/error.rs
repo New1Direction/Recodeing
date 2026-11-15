@@ -90,6 +90,12 @@ pub enum StoreError {
     /// The summary is not a bounce summary, or the bounce keeps messages it cannot keep.
     #[error("the bounce point is not valid: {0}")]
     BadBounce(String),
+    /// The saved context changed after the caller inspected it.
+    #[error("the conversation changed after inspection; inspect it again")]
+    ContextChanged,
+    /// A run or tool outcome is active or unresolved, or the latest run did not finish safely.
+    #[error("the conversation has active, failed or unresolved work and cannot be compacted")]
+    ContextNotIdle,
 
     /// The text cannot be a tag.
     #[error("`{tag}` cannot be used as a tag: {reason}")]
@@ -193,6 +199,8 @@ impl Coded for StoreError {
             StoreError::DuplicateMessage { .. } => "duplicate_message",
             StoreError::BadMessage(_) => "bad_message",
             StoreError::BadBounce(_) => "bad_bounce",
+            StoreError::ContextChanged => "context_changed",
+            StoreError::ContextNotIdle => "context_not_idle",
             StoreError::BadTag { .. } => "bad_tag",
             StoreError::TooManyTags { .. } => "too_many_tags",
             StoreError::NoSuchRun(_) => "no_such_run",
