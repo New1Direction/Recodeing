@@ -322,12 +322,15 @@ pub struct McpServerInfo {
 }
 
 /// The `status` values this build writes for an MCP server.
-pub const MCP_STATUSES: [&str; 5] = [
+pub const MCP_STATUSES: [&str; 8] = [
     "connected",
     "connecting",
     "failed",
     "awaiting-approval",
     "disabled",
+    "awaiting-trust",
+    "needs-login",
+    "stopped",
 ];
 
 /// The gate's ruling, as one word.

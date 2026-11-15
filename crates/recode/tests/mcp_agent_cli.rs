@@ -247,6 +247,13 @@ fn write_json(path: &Path, value: &Value) {
     fs::write(path, value.to_string()).unwrap();
 }
 
+fn assert_mcp_servers(stdout: &str, expected: Value) {
+    let init: Value = serde_json::from_str(stdout.lines().next().expect("an init line")).unwrap();
+    assert_eq!(init["type"], "system");
+    assert_eq!(init["subtype"], "init");
+    assert_eq!(init["mcp_servers"], expected, "{stdout}");
+}
+
 #[test]
 fn project_mcp_requires_trust_before_reading_settings_and_separate_approval() {
     let fixture = Fixture::new("ok");
@@ -297,6 +304,7 @@ fn approved_project_mcp_runs_only_selected_project_server_and_requires_current_a
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_mcp_servers(&stdout, json!([{"name":"local", "status":"connected"}]));
     assert!(stdout.contains("fixture result"), "{stdout}");
     assert!(stdout.contains("finished"), "{stdout}");
     let log = fixture.log();
@@ -632,6 +640,7 @@ fn redacted_mcp_result_is_saved_and_hashed_without_the_original_value() {
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(!stdout.contains(VALUE));
+    assert_mcp_servers(&stdout, json!([{"name":"local", "status":"connected"}]));
     let init: Value = serde_json::from_str(stdout.lines().next().unwrap()).unwrap();
     let take_id = init["session_id"].as_str().unwrap();
     let database = fixture.dir.path().join("home/data/recode.db");
@@ -740,6 +749,7 @@ fn explicitly_selected_personal_server_works_and_is_stopped() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_mcp_servers(&stdout, json!([{"name":"local", "status":"connected"}]));
     assert!(stdout.contains("fixture result"), "{stdout}");
     assert!(stdout.contains("finished"), "{stdout}");
     let log = fixture.log();
@@ -752,12 +762,13 @@ fn explicitly_selected_personal_server_works_and_is_stopped() {
 #[test]
 fn servers_are_not_started_without_selection_and_invalid_selection_starts_nothing() {
     let fixture = Fixture::new("ok");
-    let output = fixture.output(&["-x", "Inspect"]);
+    let output = fixture.output(&["--stream-json", "-x", "Inspect"]);
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    assert_mcp_servers(&String::from_utf8_lossy(&output.stdout), json!([]));
     assert!(!fixture.log.exists());
 
     let output = fixture.output(&[
@@ -931,6 +942,7 @@ fn multiple_review_ids_must_match_server_selection_order() {
     assert!(!fixture.log.exists());
 
     let correct = fixture.output(&[
+        "--stream-json",
         "--mcp-server",
         "local",
         "--mcp-server",
@@ -946,6 +958,10 @@ fn multiple_review_ids_must_match_server_selection_order() {
         correct.status.success(),
         "{}",
         String::from_utf8_lossy(&correct.stderr)
+    );
+    assert_mcp_servers(
+        &String::from_utf8_lossy(&correct.stdout),
+        json!([{"name":"local", "status":"connected"}, {"name":"other", "status":"connected"}]),
     );
     assert_eq!(fixture.log().matches("started\n").count(), 2);
     assert_eq!(fixture.log().matches("closed\n").count(), 2);

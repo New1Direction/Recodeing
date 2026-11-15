@@ -88,7 +88,9 @@ recode --stream-json --model YOUR_ANTHROPIC_MODEL -x "Explain this project"
 recode --stream-json --resume TAKE_ID --model YOUR_ANTHROPIC_MODEL -x "Continue"
 ```
 
-The first line is `system`/`init` with the saved take ID and its initial metadata. Pass `--no-save`
+The first line is `system`/`init` with the saved take ID and its initial metadata. When MCP
+servers were selected, `mcp_servers` identifies them and their last observed status as the stream
+starts. This is a snapshot, not a live health check. Pass `--no-save`
 for a null session ID and an in-memory conversation. A null ID does not mean the run failed;
 clients should use the `result` line, including when interoperating with older readers that assumed
 otherwise. On resume, the stream contains only the new turn; previous messages remain in the

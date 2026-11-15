@@ -60,7 +60,7 @@ The first line.
 | `cwd` | string or null | The working directory. |
 | `model` | string or null | The take's model, as `connection/model`. |
 | `tools` | array of string | Names of the tools offered to the model. MCP tools are `mcp__<server>__<tool>`. |
-| `mcp_servers` | array of object | `{"name": string, "status": string}`. Status is `connected`, `connecting`, `failed`, `awaiting-approval` or `disabled`. |
+| `mcp_servers` | array of object | `{"name": string, "status": string}`. Status is `connected`, `connecting`, `failed`, `awaiting-approval`, `disabled`, `awaiting-trust`, `needs-login`, or `stopped`. Readers must accept other statuses. |
 | `gain` | string or null | **ext** `clean`, `warm`, `hot` or `overdrive`. |
 | `title` | string or null | **ext** The take's title, if it has one. |
 | `resumed` | boolean | **ext** `true` when an earlier take was reopened. |
@@ -69,6 +69,12 @@ The first line.
 ```json
 {"type":"system","subtype":"init","protocol":"recode-line@v1","session_id":"tk_01k742sg00040g2081040g2081","cwd":"/work/app","model":"mock/studio-1","tools":["read_file","search_code","mcp__docs__lookup"],"mcp_servers":[{"name":"docs","status":"connected"}],"gain":"warm","title":null,"resumed":false,"version":"0.1.0"}
 ```
+
+The CLI reports only servers explicitly selected for the conversation. Their status and the
+tool names are snapshots taken as output begins, not a live health check; a server or its tools
+can change immediately afterward. A server that fails selection or startup stops the CLI before
+this stream is initialized. Server names are redacted for recognized credential patterns, which
+may leave other sensitive text.
 
 ### `user`
 

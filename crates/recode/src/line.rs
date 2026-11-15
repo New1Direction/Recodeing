@@ -9,7 +9,7 @@ use recode_core::{
     AgentCommand, AgentEvent, Answer, Block, CancellationToken, Coded, Delivery, GateVerdict,
     NoticeLevel, RunId, StopReason, ToolOutput, Usage,
 };
-use recode_line::{Encoder, EncoderOptions, OutMessage, SessionInfo};
+use recode_line::{Encoder, EncoderOptions, McpServerInfo, OutMessage, SessionInfo};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::Path;
@@ -262,6 +262,27 @@ pub(super) struct Options<'a> {
     pub model: Option<&'a str>,
     pub budget: &'a RunBudget,
     pub live_input: Option<LiveInput>,
+    pub mcp_hub: Option<&'a recode_mcp::Hub>,
+}
+
+fn mcp_server_snapshot(hub: Option<&recode_mcp::Hub>) -> Vec<McpServerInfo> {
+    hub.map(|hub| {
+        hub.status()
+            .into_iter()
+            .map(|server| {
+                let status = match server.state {
+                    recode_mcp::ServerState::Ready => "connected",
+                    recode_mcp::ServerState::Starting => "connecting",
+                    _ => server.state.as_str(),
+                };
+                McpServerInfo {
+                    name: recode_tape::redact::redact_string(&server.name).0,
+                    status: status.to_string(),
+                }
+            })
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 impl Emitter {
@@ -454,6 +475,7 @@ pub(super) async fn run(
         model,
         budget,
         mut live_input,
+        mcp_hub,
     } = options;
     if live_input.is_some() && prompts.len() != 1 {
         bail!("live input requires exactly one initial prompt");
@@ -487,6 +509,7 @@ pub(super) async fn run(
         SessionInfo {
             cwd: Some(safe_cwd.clone()),
             tools: agent.offered_tool_names_with_cancel(&cancel).await?,
+            mcp_servers: mcp_server_snapshot(mcp_hub),
             ..SessionInfo::default()
         },
     );

@@ -1198,6 +1198,7 @@ async fn run_cli() -> Result<()> {
                         model: line_model.as_deref(),
                         budget: budget.as_deref().context("JSON usage meter unavailable")?,
                         live_input,
+                        mcp_hub: active_hub.as_ref(),
                     },
                 )
                 .await
