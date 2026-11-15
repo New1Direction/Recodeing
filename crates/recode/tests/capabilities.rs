@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v15");
+    assert_eq!(report["format"], "recode-cli-capabilities@v16");
     assert_eq!(report["line_protocol"], "recode-line@v1");
     assert_eq!(report["json_input"]["flag"], "--stream-input");
     assert_eq!(report["json_input"]["max_total_bytes"], 256 * 1024);
@@ -94,6 +94,40 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(report["skills"]["discovery_selects_all_candidates"], true);
     assert_eq!(report["skills"]["reselect_on_resume"], false);
     assert_eq!(report["skills"]["automatic_program_start"], false);
+    assert_eq!(report["conversation_handoff"]["flag"], "--context-take");
+    assert_eq!(
+        report["conversation_handoff"]["format"],
+        "recode-take-context@v1"
+    );
+    assert_eq!(
+        report["conversation_handoff"]["scope"],
+        "same_canonical_project_path"
+    );
+    assert_eq!(report["conversation_handoff"]["max_messages"], 64);
+    assert_eq!(
+        report["conversation_handoff"]["max_stored_bytes"],
+        256 * 1024
+    );
+    assert_eq!(
+        report["conversation_handoff"]["max_encoded_bytes"],
+        256 * 1024
+    );
+    assert_eq!(report["conversation_handoff"]["recent_suffix"], true);
+    assert_eq!(report["conversation_handoff"]["text_only"], true);
+    assert_eq!(
+        report["conversation_handoff"]["source_authenticated"],
+        false
+    );
+    assert_eq!(
+        report["conversation_handoff"]["save_new_take_required"],
+        false
+    );
+    assert_eq!(report["conversation_handoff"]["supports_resume"], false);
+    assert_eq!(report["conversation_handoff"]["supports_swarm"], true);
+    assert_eq!(
+        report["conversation_handoff"]["swarm_max_task_bytes"],
+        16 * 1024
+    );
     assert_eq!(report["mcp"]["inventory_command"], "recode mcp list");
     assert_eq!(report["mcp"]["inspection_command"], "recode mcp inspect");
     assert_eq!(report["mcp"]["approval_command"], "recode mcp approve");

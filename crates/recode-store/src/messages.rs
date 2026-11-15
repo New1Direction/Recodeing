@@ -362,6 +362,62 @@ impl Store {
         })
     }
 
+    /// Read a recent, contiguous suffix of messages within caller-supplied bounds.
+    ///
+    /// Returns messages oldest first and whether older messages were omitted. The byte bound
+    /// counts UTF-8 bytes of the complete stored JSON, including attachments and provider wire
+    /// data. It is checked in the database before message bodies are loaded into Rust. The
+    /// newest message is not skipped when it exceeds the bound: the result is then empty and
+    /// marked truncated. Callers must choose finite, practical limits and handle truncation.
+    /// Both queries run in the same read transaction. This is not a bound on SQLite's internal
+    /// memory or filesystem I/O.
+    pub fn recent_messages_bounded(
+        &self,
+        take: &TakeId,
+        max_messages: u32,
+        max_bytes: u64,
+    ) -> Result<(Vec<StoredMessage>, bool)> {
+        self.read(|conn| {
+            require_take_exists(conn, take)?;
+            let mut statement = conn.prepare(
+                "SELECT seq, length(CAST(body AS BLOB)) FROM messages WHERE take_id = ?1 \
+                 ORDER BY seq DESC LIMIT ?2",
+            )?;
+            let mut rows = statement.query(params![take.as_str(), u64::from(max_messages) + 1])?;
+            let mut chosen = Vec::new();
+            let mut remaining = max_bytes;
+            let mut truncated = false;
+            while let Some(row) = rows.next()? {
+                let seq: u64 = row.get(0)?;
+                let bytes: u64 = row.get(1)?;
+                if chosen.len() >= max_messages as usize || bytes > remaining {
+                    truncated = true;
+                    break;
+                }
+                remaining -= bytes;
+                chosen.push(seq);
+            }
+            drop(rows);
+            drop(statement);
+            let (Some(&first), Some(&last)) = (chosen.last(), chosen.first()) else {
+                return Ok((Vec::new(), truncated));
+            };
+            let messages = query_messages(
+                conn,
+                take.as_str(),
+                "SELECT seq, body FROM messages WHERE take_id = ?1 AND seq >= ?2 AND seq <= ?3 \
+                 ORDER BY seq",
+                params![take.as_str(), first, last],
+            )?;
+            if messages.len() != chosen.len() {
+                return Err(StoreError::Corrupt(
+                    "the bounded message window changed during the read".into(),
+                ));
+            }
+            Ok((messages, truncated))
+        })
+    }
+
     /// One message by id. Fails with [`StoreError::NoSuchMessage`] if the take does not hold it.
     pub fn message(&self, take: &TakeId, id: &MessageId) -> Result<StoredMessage> {
         self.read(|conn| {

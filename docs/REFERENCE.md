@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v15` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v16` JSON object describing the built-in
 JSON input and output limits, questions, skills, and read-only delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -428,6 +428,35 @@ may still misinterpret them. This starts a new conversation and cannot be combin
 No summary is generated or linked to the original take. `--context-file` also works with `--swarm`;
 in that case the encoded context and prompt together must fit the swarm's 16 KiB task limit, and
 the task is sent to each role.
+
+### Conversation handoff
+
+To carry recent text from a named saved conversation into a new conversation in the same project:
+
+```sh
+recode --context-take TAKE_ID --gate ask -x "Continue the work"
+```
+
+Use a full ID or unique prefix from `--search-takes` or `--list-takes`. The CLI checks the saved
+project path against the current canonical project path, then adds a `recode-take-context@v1`
+snapshot to the first prompt as untrusted background. It reports when older messages were omitted.
+The snapshot contains user and assistant text, plus any saved summary text, in chronological order.
+It also works with `--swarm`, where every role receives that background.
+
+**Handoff limits:** The CLI reads a contiguous suffix of at most 64 stored messages and 256 KiB
+of their complete serialized JSON; it also limits the encoded prompt background to 256 KiB. Tool
+calls and results, reasoning, guidance and attachments are omitted from the snapshot, but count
+toward the stored-message limits. If the latest message cannot fit, or the selected window has no
+user or assistant text, the command stops. A truncated or active conversation can omit important
+decisions or results. No summary is generated, and the new conversation is not a continuation of
+the original provider's signed history. The project-path check is not authentication or a check of
+filesystem identity. The source database is opened normally and may be migrated; SQLite's own
+memory use and filesystem I/O are not bounded by the message limits. The snapshot can contain
+private text that the redactor does not recognize and will be sent to the chosen model and, unless
+`--no-save` is used, saved with the new take. Review the source with `--export-take` first when
+appropriate. In a swarm, the encoded background and prompt together must fit its 16 KiB task
+limit; an oversized handoff stops before a swarm workspace or take is created. This starts new
+work and cannot be combined with `--resume` or `--context-file`.
 
 In a normal terminal session or swarm run, Ctrl-C requests cancellation of active model calls and
 commands and waits for running command process groups to stop before exiting. A request may already

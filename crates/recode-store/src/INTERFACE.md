@@ -65,6 +65,7 @@ gaps, allocated inside the INSERT under `BEGIN IMMEDIATE`.
 | `append_message_indexed(&take, &Message, &IndexText)` | Same, with `IndexText::Default | None | Custom(text)` |
 | `append_messages(&take, &[Message])` | `Vec<StoredMessage>`, all or none |
 | `messages(&take)` | The whole history |
+| `recent_messages_bounded(&take, max_messages, max_bytes)` | A contiguous recent suffix, oldest first, plus an omission flag. Stored JSON byte lengths are checked before bodies are loaded; caller chooses practical bounds. |
 | `messages_after(&take, after_seq, limit)`, `message(&take, &id)`, `last_message(&take)` | |
 | `context(&take)` | What the model should see: the latest bounce summary first, then every message from its `from_seq` on **except the summaries of earlier bounces**; the whole history if there is no bounce |
 | `bounce(&take, &summary, keep_from_seq, before_tokens, after_tokens)` | `BouncePoint { n, from_seq, summary_seq, created_ms, .. }`. Stores the summary (kind must be `BounceSummary`, not indexed) and the point in one transaction |

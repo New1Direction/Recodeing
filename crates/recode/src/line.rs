@@ -72,7 +72,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         "server_processes_sandboxed": false
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v15",
+        "format": "recode-cli-capabilities@v16",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -157,6 +157,21 @@ pub(super) fn print_capabilities() -> Result<()> {
             "discovery_selects_all_candidates": true,
             "reselect_on_resume": false,
             "automatic_program_start": false
+        },
+        "conversation_handoff": {
+            "flag": "--context-take",
+            "format": super::context_take::FORMAT,
+            "scope": "same_canonical_project_path",
+            "max_messages": super::context_take::MAX_MESSAGES,
+            "max_stored_bytes": super::context_take::MAX_STORED_BYTES,
+            "max_encoded_bytes": super::context_take::MAX_ENCODED_BYTES,
+            "recent_suffix": true,
+            "text_only": true,
+            "source_authenticated": false,
+            "save_new_take_required": false,
+            "supports_resume": false,
+            "supports_swarm": true,
+            "swarm_max_task_bytes": recode_agent::swarm::MAX_TASK_BYTES
         },
         "mcp": mcp
     });

@@ -44,6 +44,70 @@ fn messages_get_consecutive_sequence_numbers_from_one() {
 }
 
 #[test]
+fn recent_bounded_messages_keep_chronological_order_and_report_omissions() {
+    let store = memory();
+    let take = new_take(&store);
+    let first = store.append_message(&take.id, &user("first")).unwrap();
+    let second = store
+        .append_message(&take.id, &assistant("second"))
+        .unwrap();
+    let third = store.append_message(&take.id, &user("third")).unwrap();
+
+    let (recent, truncated) = store
+        .recent_messages_bounded(&take.id, 2, 64 * 1024)
+        .unwrap();
+    assert_eq!(recent, vec![second.clone(), third.clone()]);
+    assert!(truncated);
+    let (all, truncated) = store
+        .recent_messages_bounded(&take.id, 3, 64 * 1024)
+        .unwrap();
+    assert_eq!(all, vec![first, second, third]);
+    assert!(!truncated);
+    let (none, truncated) = store
+        .recent_messages_bounded(&take.id, 0, 64 * 1024)
+        .unwrap();
+    assert!(none.is_empty());
+    assert!(truncated);
+    assert_eq!(
+        store
+            .recent_messages_bounded(&TakeId::new(), 2, 64 * 1024)
+            .unwrap_err()
+            .code(),
+        "no_such_take"
+    );
+}
+
+#[test]
+fn recent_bounded_messages_respect_serialized_utf8_byte_budget() {
+    let store = memory();
+    let take = new_take(&store);
+    let first = store
+        .append_message(&take.id, &user("older message"))
+        .unwrap();
+    let second = store
+        .append_message(&take.id, &user("newer 🎵 message"))
+        .unwrap();
+    let first_bytes = serde_json::to_vec(&first.message).unwrap().len() as u64;
+    let second_bytes = serde_json::to_vec(&second.message).unwrap().len() as u64;
+
+    let (recent, truncated) = store
+        .recent_messages_bounded(&take.id, 3, second_bytes)
+        .unwrap();
+    assert_eq!(recent, vec![second.clone()]);
+    assert!(truncated);
+    let (none, truncated) = store
+        .recent_messages_bounded(&take.id, 3, second_bytes - 1)
+        .unwrap();
+    assert!(none.is_empty());
+    assert!(truncated);
+    let (all, truncated) = store
+        .recent_messages_bounded(&take.id, 3, first_bytes + second_bytes)
+        .unwrap();
+    assert_eq!(all, vec![first, second]);
+    assert!(!truncated);
+}
+
+#[test]
 fn a_message_is_stamped_once_when_it_is_stored() {
     let (store, clock) = memory_at();
     let take = new_take(&store);

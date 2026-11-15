@@ -71,6 +71,10 @@ to review its redacted snapshot and optionally bind
 the selection to the report's ID. To select all project candidates at startup instead, use
 `recode --discover-skills -x "Review this project"`. Discovery is opt-in, project-only, and stops
 if the scan is incomplete or any candidate is invalid; it does not review the skills for you.
+To continue from an earlier saved conversation in the same project, find its ID with
+`recode --search-takes QUERY`, then use `recode --context-take TAKE_ID -x "Continue the work"`.
+The agent receives a bounded, text-only snapshot; see the
+[handoff limits](docs/REFERENCE.md#conversation-handoff).
 For scripts, a one-shot run can emit [JSON lines](docs/REFERENCE.md#json-output-for-scripts).
 The [Python live-session example](docs/REFERENCE.md#python-live-session-example) shows how a
 client can display questions and request single-call approval without hand-writing JSON.

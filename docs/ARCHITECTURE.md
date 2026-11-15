@@ -82,7 +82,8 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v15` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v16` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, handoff, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-take-context@v1` | `crates/recode/src/context_take.rs` | Redacted, bounded text snapshot of an explicitly named prior take; not an authenticated or complete transcript |
 | `recode-skill-inventory@v1` | `crates/recode/src/skill_inventory.rs` | Bounded project-only candidate paths and incomplete-scan status; not an inspection or selection |
 | `recode-skill-review@v1` | `crates/recode-agent/src/skills.rs` | Redacted snapshots and an optional ID binding selected skills to a project path; not authentication |
 | `recode-mcp-fingerprint@v2` | `crates/recode-mcp/src/config.rs` | Project MCP approval identity; version 1 approvals require renewed approval |
@@ -140,6 +141,13 @@ With `--discover-skills`, the CLI uses the same inventory, requires a complete s
 agent to validate and snapshot all candidates before a take, MCP server or model request starts.
 It refuses more than eight candidates or any invalid candidate rather than selecting a subset.
 Discovery does not establish that any skill was individually reviewed.
+
+An explicit `--context-take` handoff checks the saved project's path and reads a recent message
+suffix in one database read transaction. Stored JSON byte lengths are checked before bodies are
+loaded. Only redacted user and assistant text and summary text enter the new first prompt, marked
+as untrusted; tool traffic and attachments are omitted. The snapshot is not a restorable history,
+and path equality does not authenticate the database or filesystem identity. A swarm passes the
+same background to each role and refuses a task exceeding the existing 16 KiB limit.
 
 ## Decisions that are settled
 
