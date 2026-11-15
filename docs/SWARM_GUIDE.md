@@ -100,8 +100,8 @@ unknown outcomes are not automatically retried. See the [worker reference](REFER
 Snapshots omit ignored, protected, credential-like, binary, oversized, symlinked, and hard-linked
 content. Source files are opened relative to a directory handle without following links, and
 bytes and permissions come from the same open file. Diff, check-copy, retained-file comparison,
-handoff planning and existing-target reads also use directory handles. Handoff path checks, later
-writes and worker fingerprinting use separate operations that can race. The opened root can still
+handoff planning, existing-target reads and worker fingerprint reads also use directory handles.
+Handoff path checks, later writes and worker tools use separate operations that can race. The opened root can still
 have ancestor links;
 mount changes, renames, concurrent writes and special-file replacement during opening are not prevented. Snapshots are not operating-system
 sandboxes, and concurrent filesystem changes can race the snapshot or handoff. Tests run only when

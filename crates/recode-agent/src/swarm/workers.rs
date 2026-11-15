@@ -16,6 +16,7 @@ use recode_gate::{Decision, Gate, GateEnv, GateRequest, GuardDirs, GuardedSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::{File, Metadata, Permissions};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -695,23 +696,67 @@ struct FileFingerprint<'a> {
     sha256: Option<String>,
 }
 
+#[cfg(unix)]
+fn fingerprint_mode(permissions: &Permissions) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    permissions.mode() & 0o7777
+}
+
+#[cfg(not(unix))]
+fn fingerprint_mode(_permissions: &Permissions) -> u32 {
+    0
+}
+
+#[cfg(unix)]
+fn root_still_matches(path: &Path, opened: &Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path).is_ok_and(|current| {
+        current.is_dir()
+            && !current.file_type().is_symlink()
+            && current.dev() == opened.dev()
+            && current.ino() == opened.ino()
+            && current.mode() == opened.mode()
+    })
+}
+
+#[cfg(not(unix))]
+fn root_still_matches(path: &Path, _opened: &Metadata) -> bool {
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|current| current.is_dir() && !current.file_type().is_symlink())
+}
+
+/// Open a relative directory one component at a time without following links.
+fn open_directory_beneath(root: &File, relative: &Path) -> Result<File, WorkerError> {
+    if snapshot::safe_relative(relative).is_none() {
+        return Err(WorkerError::Snapshot("unsupported snapshot path".into()));
+    }
+    let mut directory = root
+        .try_clone()
+        .map_err(|_| WorkerError::Snapshot("cannot open snapshot directory".into()))?;
+    for part in relative.components() {
+        let Component::Normal(name) = part else {
+            return Err(WorkerError::Snapshot("unsupported snapshot path".into()));
+        };
+        directory = recode_ffi::open_child_directory(&directory, name)
+            .map_err(|_| WorkerError::Snapshot("cannot open snapshot directory".into()))?;
+    }
+    Ok(directory)
+}
+
 /// Hash only bounded paths and UTF-8 contents that passed credential scanning.
 fn fingerprint(root: &Path, guard: &GuardedSet) -> Result<String, WorkerError> {
     let start = Instant::now();
-    let root_metadata = std::fs::symlink_metadata(root)
+    let root_file = recode_ffi::open_directory(root)
+        .map_err(|_| WorkerError::Snapshot("cannot open the snapshot root".into()))?;
+    let root_metadata = root_file
+        .metadata()
         .map_err(|_| WorkerError::Snapshot("cannot inspect the snapshot root".into()))?;
-    if !root_metadata.is_dir() || root_metadata.file_type().is_symlink() {
+    if !root_metadata.is_dir() || !root_still_matches(root, &root_metadata) {
         return Err(WorkerError::Snapshot(
-            "snapshot root is not a directory".into(),
+            "snapshot root changed or is not a directory".into(),
         ));
     }
-    #[cfg(unix)]
-    let root_mode = {
-        use std::os::unix::fs::PermissionsExt;
-        root_metadata.permissions().mode() & 0o7777
-    };
-    #[cfg(not(unix))]
-    let root_mode = 0;
+    let root_mode = fingerprint_mode(&root_metadata.permissions());
     let mut walk = WalkBuilder::new(root);
     walk.standard_filters(false)
         .follow_links(false)
@@ -754,26 +799,29 @@ fn fingerprint(root: &Path, guard: &GuardedSet) -> Result<String, WorkerError> {
         let kind = entry
             .file_type()
             .ok_or_else(|| WorkerError::Snapshot("cannot inspect snapshot entry".into()))?;
-        let meta = std::fs::symlink_metadata(entry.path())
-            .map_err(|_| WorkerError::Snapshot("cannot inspect snapshot entry".into()))?;
-        if meta.file_type().is_symlink() {
-            return Err(WorkerError::Snapshot("snapshot contains a symlink".into()));
-        }
-        #[cfg(unix)]
-        let mode = {
-            use std::os::unix::fs::PermissionsExt;
-            meta.permissions().mode() & 0o7777
-        };
-        #[cfg(not(unix))]
-        let mode = 0;
-        if kind.is_dir() && meta.is_dir() {
-            entries.push((name, "directory", mode, None));
-        } else if kind.is_file() && meta.is_file() {
+        if kind.is_dir() {
+            let directory = open_directory_beneath(&root_file, relative)?;
+            let metadata = directory
+                .metadata()
+                .map_err(|_| WorkerError::Snapshot("cannot inspect snapshot directory".into()))?;
+            if !metadata.is_dir() {
+                return Err(WorkerError::Snapshot(
+                    "snapshot entry is not a directory".into(),
+                ));
+            }
+            entries.push((
+                name,
+                "directory",
+                fingerprint_mode(&metadata.permissions()),
+                None,
+            ));
+        } else if kind.is_file() {
             file_count += 1;
             if file_count > MAX_SNAPSHOT_FILES {
                 return Err(WorkerError::Snapshot("snapshot file limit exceeded".into()));
             }
-            let bytes = snapshot::read_worker_file(entry.path()).map_err(WorkerError::Snapshot)?;
+            let (bytes, permissions) =
+                snapshot::read_worker_file(&root_file, relative).map_err(WorkerError::Snapshot)?;
             bytes_total = bytes_total
                 .checked_add(bytes.len())
                 .ok_or_else(|| WorkerError::Snapshot("snapshot size overflow".into()))?;
@@ -790,7 +838,7 @@ fn fingerprint(root: &Path, guard: &GuardedSet) -> Result<String, WorkerError> {
             entries.push((
                 name,
                 "file",
-                mode,
+                fingerprint_mode(&permissions),
                 Some(hex::encode(recode_ffi::sha256(&bytes))),
             ));
         } else {
@@ -798,6 +846,11 @@ fn fingerprint(root: &Path, guard: &GuardedSet) -> Result<String, WorkerError> {
                 "snapshot contains an unsupported entry".into(),
             ));
         }
+    }
+    if !root_still_matches(root, &root_metadata) {
+        return Err(WorkerError::Snapshot(
+            "snapshot root changed during fingerprinting".into(),
+        ));
     }
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     let manifest: Vec<_> = entries
@@ -1947,6 +2000,90 @@ mod tests {
         assert!(
             matches!(&results[0].outcome, Outcome::NotDispatched {code} if code == "snapshot_changed")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn worker_snapshot_identity_stays_stable_for_regular_files() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("snapshot");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::create_dir(root.join("dir")).unwrap();
+        std::fs::set_permissions(root.join("dir"), std::fs::Permissions::from_mode(0o750)).unwrap();
+        std::fs::write(root.join("dir/file.txt"), "hello\n").unwrap();
+        std::fs::set_permissions(
+            root.join("dir/file.txt"),
+            std::fs::Permissions::from_mode(0o640),
+        )
+        .unwrap();
+        let worker = LocalWorker::attach("local-a", &root, temp.path(), None).unwrap();
+        assert_eq!(
+            worker.info().snapshot_id,
+            "be8c1062485811456af52043aca9316fd07298b38b5f29b8d4d75fc4b6c6bc6e"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn worker_fingerprint_refuses_hardlinked_external_data() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("snapshot");
+        std::fs::create_dir(&root).unwrap();
+        let outside = temp.path().join("outside.txt");
+        std::fs::write(&outside, "EXTERNAL_FINGERPRINT_SENTINEL").unwrap();
+        std::fs::hard_link(&outside, root.join("file.txt")).unwrap();
+        assert!(matches!(
+            LocalWorker::attach("local-a", &root, temp.path(), None),
+            Err(WorkerError::Snapshot(_))
+        ));
+        assert_eq!(
+            std::fs::read_to_string(outside).unwrap(),
+            "EXTERNAL_FINGERPRINT_SENTINEL"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fingerprint_directory_open_refuses_a_link_swapped_after_observation() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("snapshot");
+        let outside = temp.path().join("outside");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        let child = root.join("dir");
+        std::fs::create_dir(&child).unwrap();
+        let root_file = recode_ffi::open_directory(&root).unwrap();
+        assert!(std::fs::symlink_metadata(&child).unwrap().is_dir());
+        std::fs::remove_dir(&child).unwrap();
+        symlink(&outside, &child).unwrap();
+        assert!(open_directory_beneath(&root_file, Path::new("dir")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fingerprint_root_identity_detects_mode_changes_and_replacement() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("snapshot");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let opened = recode_ffi::open_directory(&root).unwrap();
+        let metadata = opened.metadata().unwrap();
+        assert!(root_still_matches(&root, &metadata));
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o750)).unwrap();
+        assert!(!root_still_matches(&root, &metadata));
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(root_still_matches(&root, &metadata));
+        std::fs::rename(&root, temp.path().join("moved")).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(!root_still_matches(&root, &metadata));
     }
 
     #[tokio::test]

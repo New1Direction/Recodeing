@@ -167,9 +167,10 @@ not atomic, ancestor links may be followed when the root is opened, and mount ch
 special-file replacement during opening and concurrent writes remain outside this check.
 Diff generation, retained-file comparison, check-copy construction and handoff planning also open
 their retained input files relative to directory handles. The handoff reads existing target files
-the same way and checks their metadata against its earlier observation. Target path checks and
-writes, and the worker fingerprint reader, can still race filesystem changes; none of these
-operations is an OS sandbox.
+the same way and checks their metadata against its earlier observation. Worker fingerprints use
+directory handles for file contents and directory modes; on Unix they check the root's identity
+before and after traversal. Enumeration, target path checks and writes, and worker tools can still race
+filesystem changes; none of these operations is an OS sandbox.
 
 An explicit `--context-take` handoff checks the saved project's path and reads a recent message
 suffix in one database read transaction. Stored JSON byte lengths are checked before bodies are

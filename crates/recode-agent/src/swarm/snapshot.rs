@@ -117,13 +117,11 @@ pub(super) fn sensitive_name(name: &std::ffi::OsStr) -> bool {
             .any(|suffix| name.ends_with(suffix))
 }
 
-pub(super) fn read_worker_file(path: &Path) -> Result<Vec<u8>, String> {
-    read_with_limit(path, MAX_WORKER_FILE_BYTES)
-}
-
-fn read_with_limit(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
-    let file = File::open(path).map_err(|_| "could not open a project file".to_string())?;
-    read_open_with_limit(file, max_bytes)
+pub(super) fn read_worker_file(
+    root: &File,
+    relative: &Path,
+) -> Result<(Vec<u8>, fs::Permissions), String> {
+    read_file_beneath(root, relative, MAX_WORKER_FILE_BYTES)
 }
 
 /// Open a regular, singly linked file relative to a directory handle without following links.

@@ -1175,8 +1175,8 @@ links; files that cannot be opened safely count as unsupported. This is not an a
 ancestor links, mount changes, renames, concurrent writes and special-file replacement remain
 outside that check. Editable helpers, standalone swarms and local workers use the same initial reader.
 Diff generation, check-copy construction and retained handoff planning also open input files
-relative to directory handles. Handoff target reads use the same approach, but target path checks,
-later writes and worker fingerprinting use separate operations that can race.
+relative to directory handles. Handoff target reads and worker fingerprint reads use the same
+approach, but enumeration, target path checks, later writes and worker tools can still race.
 The final report is limited to 16 KiB; omitted report text is not retained. Tool failures are counted, and claims
 need verification. The task and relevant file contents can reach your chosen model provider and
 incur charges. Temporary copies are normally deleted but may remain after interruption or a crash.
@@ -1597,6 +1597,10 @@ contents and 32 levels. Copying and fingerprinting each check a 20-second deadli
 filesystem operations; a single operation or directory sort can take longer.
 The digest describes the filtered copy, not files omitted from it. Path checks, fingerprints and
 redaction are not an OS sandbox and can race filesystem changes; secret scanning is incomplete.
+Fingerprint file contents and directory modes are read through no-follow directory handles; on
+Unix, the root's identity is checked before and after traversal. The walk is not atomic, and concurrent
+writes, renames or mount changes can still make a fingerprint stale or incomplete. Hard-linked
+files are refused rather than fingerprinted.
 A blocked filesystem operation may continue after its async timeout. Temporary copies are removed
 after the report; an interrupted process may leave them behind. There is no durable batch journal:
 if the process stops, results can be lost and calls are not automatically resumed.
