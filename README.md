@@ -93,7 +93,8 @@ Try those controls without writing JSON in the [interactive live console](docs/R
 For small, repeatable checks, [compare two agents' fixture results](docs/REFERENCE.md#compare-two-agents-fixture-results)
 with an offline report of the supplied run conditions and separately graded work.
 An opt-in [editable helper](docs/REFERENCE.md#editable-helper-proposals) can propose a diff in a
-temporary copy for review; it does not apply that proposal itself.
+temporary copy for review; the interactive console can page through its latest bounded report.
+The helper does not apply the proposal itself.
 Use [`recode mcp list` and `recode mcp inspect`](docs/REFERENCE.md#inspect-mcp-configuration)
 to review configured MCP servers and manage project approvals without connecting. To use a
 personal server, list them with `recode mcp list --personal`, review one with

@@ -27,6 +27,9 @@ from live_session import (
 MAX_COMMAND_BYTES = 16 * 1024
 READ_BYTES = 8192
 MAX_PROPOSAL_PREVIEW_BYTES = 8 * 1024
+MAX_PROPOSAL_DIFF_BYTES = 32 * 1024
+MAX_PROPOSAL_SUMMARY_BYTES = 16 * 1024
+MAX_PROPOSAL_PATHS = 64
 
 
 def safe_text(text, limit=MAX_COMMAND_BYTES):
@@ -75,7 +78,20 @@ def question_details(question):
     return kind, title, detail, options, allow_other
 
 
-def show_edit_proposal(event):
+def bounded_string(value, maximum):
+    if not isinstance(value, str):
+        return False
+    try:
+        return len(value.encode("utf-8")) <= maximum
+    except UnicodeEncodeError:
+        return False
+
+
+def nonnegative_integer(value):
+    return not isinstance(value, bool) and isinstance(value, int) and 0 <= value <= 2**64 - 1
+
+
+def parse_edit_proposal(event):
     message = event.get("message")
     blocks = message.get("content") if isinstance(message, dict) else None
     if not isinstance(blocks, list) or len(blocks) != 1 or not isinstance(blocks[0], dict):
@@ -84,8 +100,7 @@ def show_edit_proposal(event):
     if block.get("type") != "tool_result" or not isinstance(block.get("is_error"), bool):
         raise ClientError("The session returned an invalid editable helper result.")
     if block["is_error"]:
-        print("[Editable helper failed; no proposal was returned.]", flush=True)
-        return
+        return None
     content = block.get("content")
     if not isinstance(content, str):
         raise ClientError("The session returned an invalid editable helper result.")
@@ -98,29 +113,70 @@ def show_edit_proposal(event):
     count = proposal.get("changed_path_count")
     errors = proposal.get("tool_errors")
     diff = proposal.get("diff")
+    paths = proposal.get("changed_paths")
+    omitted_paths = proposal.get("paths_omitted")
+    omitted_diff = proposal.get("diff_omitted_bytes")
+    snapshot = proposal.get("snapshot")
     if (
-        isinstance(count, bool) or not isinstance(count, int) or count < 0
-        or isinstance(errors, bool) or not isinstance(errors, int) or errors < 0
-        or not isinstance(diff, str)
+        not nonnegative_integer(count) or count > 200
+        or not nonnegative_integer(errors) or not nonnegative_integer(proposal.get("write_attempts"))
+        or not bounded_string(diff, MAX_PROPOSAL_DIFF_BYTES)
+        or not bounded_string(proposal.get("summary"), MAX_PROPOSAL_SUMMARY_BYTES)
+        or not nonnegative_integer(proposal.get("summary_omitted_bytes"))
+        or not isinstance(paths, list) or len(paths) > MAX_PROPOSAL_PATHS
+        or not all(bounded_string(path, 1024) and path and not any(
+            unicodedata.category(char) == "Cc" for char in path
+        ) for path in paths)
+        or len(set(paths)) != len(paths)
+        or not nonnegative_integer(omitted_paths) or count != len(paths) + omitted_paths
         or not isinstance(proposal.get("diff_truncated"), bool)
         or not isinstance(proposal.get("diff_redacted"), bool)
+        or "diff_omitted_bytes" not in proposal
+        or (omitted_diff is not None and not nonnegative_integer(omitted_diff))
+        or ((omitted_diff is None or omitted_diff > 0) and not proposal["diff_truncated"])
+        or (omitted_diff == 0 and proposal["diff_truncated"])
+        or not isinstance(snapshot, dict)
+        or not all(nonnegative_integer(snapshot.get(field)) for field in (
+            "files_copied", "omitted_by_policy", "unsupported", "excluded_entries"
+        ))
+        or not isinstance(snapshot.get("depth_limited"), bool)
+        or proposal.get("report_untrusted") is not True
         or proposal.get("helper_applied_to_source") is not False
         or proposal.get("diff_is_applicable_patch") is not False
+        or proposal.get("tests_run") is not False
+        or proposal.get("authenticated") is not False
     ):
         raise ClientError("The editable helper result is incomplete.")
-    print(f"[Editable helper proposed {count} file(s); tool errors: {errors}. Source was not changed by the helper.]", flush=True)
-    safe = safe_display(diff).encode("utf-8")
-    if safe:
-        print(safe[:MAX_PROPOSAL_PREVIEW_BYTES].decode("utf-8", "ignore"), flush=True)
-    if len(safe) > MAX_PROPOSAL_PREVIEW_BYTES or proposal["diff_truncated"]:
-        print("[Diff preview is incomplete; JSON output can capture bounded tool results when enabled.]", flush=True)
-    if proposal["diff_redacted"]:
-        print("[Credential-like text was redacted from the diff.]", flush=True)
+    # Keep only the bounded fields used for display, not arbitrary extra child data.
+    return {
+        "changed_path_count":count, "changed_paths":paths, "paths_omitted":omitted_paths,
+        "tool_errors":errors, "write_attempts":proposal["write_attempts"], "diff":diff,
+        "diff_truncated":proposal["diff_truncated"], "diff_redacted":proposal["diff_redacted"],
+        "summary":proposal["summary"], "summary_omitted_bytes":proposal["summary_omitted_bytes"],
+        "snapshot":{field:snapshot[field] for field in (
+            "files_copied", "omitted_by_policy", "unsupported", "excluded_entries", "depth_limited"
+        )},
+    }
+
+
+def display_pages(text):
+    """Split terminal-safe text into bounded pages without losing a UTF-8 character."""
+    raw = safe_display(text).encode("utf-8")
+    pages = []
+    start = 0
+    while start < len(raw):
+        end = min(start + MAX_PROPOSAL_PREVIEW_BYTES, len(raw))
+        while end < len(raw) and raw[end] & 0xC0 == 0x80:
+            end -= 1
+        pages.append(raw[start:end].decode("utf-8"))
+        start = end
+    return pages or [""]
 
 
 def show_help():
     print("Type a message to queue it. Commands: /steer TEXT, /queue TEXT, /unsend N,", flush=True)
     print("/answer N, /answer TEXT (when offered), /dismiss, /cut, /finish, /quit, /help.", flush=True)
+    print("/proposal shows the latest editable helper report; /proposal help lists review commands.", flush=True)
 
 
 class TrackedWriter(InputWriter):
@@ -148,6 +204,7 @@ class Console:
         self.quit_line = None
         self.input_closed = False
         self.events = 0
+        self.proposal = None
 
     def handle_input(self, line):
         text = line.strip()
@@ -157,6 +214,8 @@ class Console:
         argument = argument.strip()
         if command == "/help" and not argument:
             show_help()
+        elif command == "/proposal":
+            self.review_proposal(argument)
         elif command == "/cut" and not argument:
             self.writer.send({"type": "cut"})
         elif command == "/finish" and not argument:
@@ -188,6 +247,57 @@ class Console:
             print("[Unknown command; use /help.]", flush=True)
         else:
             self.send_message(text, "line_up")
+
+    def review_proposal(self, argument):
+        parts = argument.split()
+        if parts == ["help"]:
+            print("[Use /proposal, /proposal paths, /proposal diff [PAGE],", flush=True)
+            print(" /proposal summary [PAGE], or /proposal clear.]", flush=True)
+            return
+        if parts == ["clear"]:
+            self.proposal = None
+            print("[Last proposal cleared from console memory.]", flush=True)
+            return
+        proposal = self.proposal
+        if proposal is None:
+            print("[No editable helper proposal is available in this console.]", flush=True)
+            return
+        if not parts:
+            snapshot = proposal["snapshot"]
+            print(f"[Last proposal: {proposal['changed_path_count']} changed file(s); "
+                  f"{proposal['tool_errors']} tool error(s); {proposal['write_attempts']} write attempt(s).]", flush=True)
+            print(f"[Snapshot: {snapshot['files_copied']} copied; {snapshot['omitted_by_policy']} "
+                  f"protected or secret, {snapshot['unsupported']} unsupported, "
+                  f"{snapshot['excluded_entries']} excluded; depth limited: {snapshot['depth_limited']}.]", flush=True)
+            print("[Untrusted report; no tests ran. Source may have changed since the copy was made.]", flush=True)
+            print("[Use /proposal paths, /proposal diff [PAGE], or /proposal summary [PAGE].]", flush=True)
+        elif parts == ["paths"]:
+            print("[Changed paths in the bounded report:]", flush=True)
+            for path in proposal["changed_paths"]:
+                print(f"  {safe_display(path)}", flush=True)
+            print(f"[Additional paths omitted: {proposal['paths_omitted']}.]", flush=True)
+        elif parts[0] in ("diff", "summary") and len(parts) <= 2:
+            page_arg = parts[1] if len(parts) == 2 else "1"
+            if not page_arg.isascii() or not page_arg.isdigit() or len(page_arg) > 9:
+                print("[Use a one-based page number.]", flush=True)
+                return
+            page = int(page_arg)
+            section = parts[0]
+            pages = display_pages(proposal[section])
+            if not 1 <= page <= len(pages):
+                print(f"[Choose a page from 1 to {len(pages)}.]", flush=True)
+                return
+            print(f"[Untrusted proposal {section}, page {page}/{len(pages)}:]", flush=True)
+            if pages[page - 1]:
+                print(pages[page - 1], flush=True)
+            if section == "diff" and proposal["diff_truncated"]:
+                print("[The helper's diff was truncated; omitted content is not retained.]", flush=True)
+            if section == "diff" and proposal["diff_redacted"]:
+                print("[Credential-like text was redacted from the diff.]", flush=True)
+            if section == "summary" and proposal["summary_omitted_bytes"]:
+                print(f"[Summary omitted {proposal['summary_omitted_bytes']} bytes.]", flush=True)
+        else:
+            print("[Use /proposal help for review commands.]", flush=True)
 
     def send_message(self, text, delivery):
         if self.finishing:
@@ -314,7 +424,15 @@ class Console:
         elif kind == "user" and isinstance(event.get("tool"), dict):
             tool = event["tool"]
             if tool.get("name") == "delegate_edit":
-                show_edit_proposal(event)
+                self.proposal = None
+                self.proposal = parse_edit_proposal(event)
+                if self.proposal is None:
+                    print("[Editable helper failed; no proposal was returned.]", flush=True)
+                else:
+                    print(f"[Editable helper proposed {self.proposal['changed_path_count']} file(s); "
+                          f"tool errors: {self.proposal['tool_errors']}. Source was not changed by the helper.]", flush=True)
+                    self.review_proposal("diff 1")
+                    print("[Use /proposal to review the last bounded report.]", flush=True)
             elif isinstance(tool.get("name"), str):
                 print(f"[Tool finished: {safe_display(tool['name'])}]", flush=True)
         elif kind == "result":

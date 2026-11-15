@@ -12,7 +12,10 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from live_console import ClientError, Console, parse_event, process_lines, run_console, safe_text
+from live_console import (
+    ClientError, Console, MAX_PROPOSAL_PREVIEW_BYTES, display_pages, parse_event, process_lines,
+    run_console, safe_text,
+)
 from live_session import InputWriter
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -83,6 +86,27 @@ def init(console):
     console.handle_event({
         "type": "system", "subtype": "init", "protocol": "recode-line@v1", "session_id": None,
     })
+
+
+def editable_proposal(**overrides):
+    result = {
+        "format":"recode-edit-proposal@v1", "report_untrusted":True,
+        "changed_path_count":1, "changed_paths":["hello.txt"], "paths_omitted":0,
+        "tool_errors":0, "write_attempts":1, "summary":"Updated the copy.",
+        "summary_omitted_bytes":0, "diff":"-before\n+after", "diff_truncated":False,
+        "diff_redacted":False, "diff_omitted_bytes":0, "helper_applied_to_source":False,
+        "diff_is_applicable_patch":False, "tests_run":False, "authenticated":False,
+        "snapshot":{"files_copied":1, "omitted_by_policy":0, "unsupported":0,
+                    "excluded_entries":0, "depth_limited":False},
+    }
+    result.update(overrides)
+    return result
+
+
+def proposal_event(proposal, *, is_error=False):
+    return {"type":"user", "session_id":None, "tool":{"name":"delegate_edit"},
+            "message":{"content":[{"type":"tool_result", "is_error":is_error,
+                                     "content":json.dumps(proposal)}]}}
 
 
 class ConsoleUnitTests(unittest.TestCase):
@@ -238,23 +262,71 @@ class ConsoleUnitTests(unittest.TestCase):
     def test_edit_proposal_is_displayed_as_untrusted_bounded_content(self):
         console = Console(CapturingWriter())
         init(console)
-        proposal = {
-            "format":"recode-edit-proposal@v1", "changed_path_count":1, "tool_errors":0,
-            "diff":"-before\n+after\u001b[31m", "diff_truncated":False, "diff_redacted":False,
-            "helper_applied_to_source":False, "diff_is_applicable_patch":False,
-        }
-        event = {"type":"user", "session_id":None, "tool":{"name":"delegate_edit"},
-                 "message":{"content":[{"type":"tool_result", "is_error":False,
-                                          "content":json.dumps(proposal)}]}}
-        console.handle_event(event)
+        proposal = editable_proposal(diff="-before\n+after\u001b[31m")
+        console.handle_event(proposal_event(proposal))
         output = self.output.getvalue()
         self.assertIn("Editable helper proposed 1 file", output)
         self.assertIn("+after", output)
         self.assertNotIn("\u001b", output)
         proposal["helper_applied_to_source"] = True
-        event["message"]["content"][0]["content"] = json.dumps(proposal)
         with self.assertRaises(ClientError):
-            console.handle_event(event)
+            console.handle_event(proposal_event(proposal))
+        self.assertIsNone(console.proposal)
+
+    def test_proposal_review_is_local_bounded_and_marks_omissions(self):
+        writer = CapturingWriter()
+        console = Console(writer)
+        init(console)
+        diff = "x" * (MAX_PROPOSAL_PREVIEW_BYTES - 1) + "😀tail\n"
+        pages = display_pages(diff)
+        self.assertEqual("".join(pages), diff)
+        self.assertTrue(all(len(page.encode("utf-8")) <= MAX_PROPOSAL_PREVIEW_BYTES for page in pages))
+        console.handle_event(proposal_event(editable_proposal(
+            diff=diff, diff_truncated=True, diff_omitted_bytes=None, diff_redacted=True,
+            summary="Untrusted\u001b[31m summary", summary_omitted_bytes=4,
+            changed_path_count=2, paths_omitted=1,
+        )))
+        self.output.seek(0)
+        self.output.truncate()
+        for command in ("/proposal", "/proposal paths", "/proposal diff 2", "/proposal summary", "/proposal diff 0"):
+            console.handle_input(command)
+        output = self.output.getvalue()
+        self.assertIn("Source may have changed", output)
+        self.assertIn("hello.txt", output)
+        self.assertIn("Additional paths omitted: 1", output)
+        self.assertIn("😀tail", output)
+        self.assertIn("omitted content is not retained", output)
+        self.assertIn("Credential-like text was redacted", output)
+        self.assertIn("Summary omitted 4 bytes", output)
+        self.assertIn("Choose a page from 1 to", output)
+        self.assertNotIn("\u001b", output)
+        self.assertEqual(writer.messages, [])
+        console.handle_input("/proposal clear")
+        self.assertIsNone(console.proposal)
+        console.handle_input("/proposal paths")
+        self.assertIn("No editable helper proposal", self.output.getvalue())
+
+    def test_new_failed_or_malformed_proposals_do_not_leave_a_stale_result(self):
+        console = Console(CapturingWriter())
+        init(console)
+        console.handle_event(proposal_event(editable_proposal()))
+        console.handle_event(proposal_event({}, is_error=True))
+        self.assertIsNone(console.proposal)
+        self.assertIn("no proposal was returned", self.output.getvalue())
+        for invalid in (
+            editable_proposal(changed_path_count=True),
+            editable_proposal(paths_omitted=1),
+            editable_proposal(diff="x" * (32 * 1024 + 1)),
+            editable_proposal(diff_truncated=False, diff_omitted_bytes=None),
+            editable_proposal(diff_truncated=True, diff_omitted_bytes=0),
+            editable_proposal(changed_paths=["bad\npath"]),
+            editable_proposal(changed_path_count=2, changed_paths=["same", "same"]),
+            editable_proposal(authenticated=True),
+        ):
+            console.handle_event(proposal_event(editable_proposal()))
+            with self.assertRaises(ClientError):
+                console.handle_event(proposal_event(invalid))
+            self.assertIsNone(console.proposal)
 
     @unittest.skipUnless(os.name == "posix", "the example needs Unix file descriptors")
     def test_selector_failure_happens_before_starting_the_child(self):
@@ -566,6 +638,10 @@ class ConsoleProcessTests(unittest.TestCase):
         self.assertIn("Editable helper proposed 1 file", output)
         self.assertIn("-before", output)
         self.until(lines, "[Idle;")
+        self.send(child, "/proposal paths\n")
+        self.assertIn("hello.txt", self.until(lines, "Additional paths omitted:"))
+        self.send(child, "/proposal summary\n")
+        self.until(lines, "Changed hello.txt in the copy; no tests were run.")
         self.send(child, "/finish\n")
         self.assertEqual(child.wait(timeout=8), 0, child.stderr.read())
         self.assertEqual((self.root / "hello.txt").read_text(), "before\n")

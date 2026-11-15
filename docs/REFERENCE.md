@@ -425,6 +425,9 @@ See [Editable helper proposals](#editable-helper-proposals) for the copy and rep
 | `/steer TEXT` | Add an instruction after the active model reply and its tool results. |
 | `/unsend N` | Remove the queued message at zero-based index `N`, if it is still waiting. |
 | `/answer N`, `/answer TEXT`, `/dismiss` | Answer the displayed question or decline it. Text answers work only when a choice offers them; permission questions require a displayed number. |
+| `/proposal` | Show the latest editable helper proposal's counts and snapshot omissions. |
+| `/proposal paths`, `/proposal diff [PAGE]`, `/proposal summary [PAGE]` | Review its returned paths, diff, or summary. Pages start at 1. |
+| `/proposal clear` | Remove the latest proposal from console memory. |
 | `/cut` | Request cancellation of the current turn. |
 | `/finish` | Discard queued messages and finish the current turn before exiting. Answers and cut remain available. |
 | `/quit` | Use the older shutdown command while idle. |
@@ -436,6 +439,12 @@ retried when the server identifies its line. Closing the console's stdin closes 
 the active turn and queued messages may finish, but an unanswered question becomes unavailable.
 The selected binary must support steering and `shutdown_after_turn` for `/steer` and `/finish`;
 check `recode capabilities` if either is rejected. `/quit` remains available when idle.
+
+The proposal commands read only the last completed editable-helper result held by this console;
+they do not send a message to the agent or apply a change. A later proposal replaces it, a failed
+helper clears it, and it is lost when the console exits. The displayed pages cover the bounded
+result received by the console, not content the helper omitted or redacted. Review against the
+current source: the report is untrusted and the source may have changed since the copy was made.
 
 **Console limits:** This is an example, not a full terminal UI, SDK, sandbox or remote service. It
 starts `--no-save --gate ask`, inherits the user's environment and the child's stderr, and does not
