@@ -38,6 +38,20 @@ pub(super) enum Action {
         #[arg(long, default_value = "Second agent")]
         second_agent: String,
     },
+    /// Record outcomes from a prepared comparison in a new manifest.
+    Record {
+        /// Existing manifest filename in the comparison directory.
+        manifest: PathBuf,
+        /// New manifest filename; an existing file is never overwritten.
+        #[arg(long)]
+        output: PathBuf,
+        /// First run: completed, errored, interrupted, or not-run.
+        #[arg(long)]
+        first: String,
+        /// Second run: completed, errored, interrupted, or not-run.
+        #[arg(long)]
+        second: String,
+    },
     /// Regrade a planned two-agent comparison and report scored and unscored pairs.
     Compare {
         /// Project-relative JSON manifest, read without following links.
@@ -48,7 +62,7 @@ pub(super) enum Action {
     },
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
     format: String,
@@ -82,7 +96,7 @@ struct Metrics {
     cost_micro_usd: Option<u64>,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum RunState {
     Completed,
@@ -91,7 +105,7 @@ enum RunState {
     NotRun,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Run {
     case: String,
@@ -126,6 +140,14 @@ fn safe_text(text: &str) -> bool {
 #[cfg(unix)]
 fn safe_path_text(text: &str) -> bool {
     !text.trim().is_empty() && text.len() <= MAX_PATH_BYTES && safe_display_text(text)
+}
+
+#[cfg(unix)]
+fn displayable_executable() -> Option<String> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|path| path.to_str().map(str::to_owned))
+        .filter(|text| super::shell_command_path_is_displayable(text))
 }
 
 fn validate(manifest: &Manifest) -> Result<()> {
@@ -353,11 +375,27 @@ fn prepare(case: &str, directory: &Path, first_agent: &str, second_agent: &str) 
     )?;
     writeln!(
         stdout,
-        "In comparison.json, mark finished runs completed and set fixture_dir to first or second. Use errored or interrupted for other outcomes and leave their fixture_dir null."
+        "After the runs, record their reported outcomes from the comparison directory. Use errored, interrupted, or not-run when appropriate."
     )?;
+    if let Some(executable) = displayable_executable() {
+        let executable = super::shell_quote(&executable);
+        writeln!(
+            stdout,
+            "  {executable} evaluate record comparison.json --output ready.json --first completed --second completed"
+        )?;
+        writeln!(
+            stdout,
+            "Then compare: {executable} evaluate compare --text -- 'ready.json'"
+        )?;
+    } else {
+        writeln!(
+            stdout,
+            "Use your executable to run evaluate record and evaluate compare with the manifest filenames."
+        )?;
+    }
     writeln!(
         stdout,
-        "Add measurements only when known. From the comparison directory, run: recode evaluate compare comparison.json --text"
+        "Measurements are optional and remain operator-supplied."
     )?;
     stdout
         .flush()
@@ -368,6 +406,134 @@ fn prepare(case: &str, directory: &Path, first_agent: &str, second_agent: &str) 
 #[cfg(not(unix))]
 fn prepare(_case: &str, _directory: &Path, _first_agent: &str, _second_agent: &str) -> Result<()> {
     bail!("offline fixture preparation is supported only on Unix")
+}
+
+#[cfg(unix)]
+fn recorded_state(value: &str) -> Result<RunState> {
+    match value {
+        "completed" => Ok(RunState::Completed),
+        "errored" => Ok(RunState::Errored),
+        "interrupted" => Ok(RunState::Interrupted),
+        "not-run" | "not_run" => Ok(RunState::NotRun),
+        _ => bail!("run state must be completed, errored, interrupted, or not-run"),
+    }
+}
+
+#[cfg(unix)]
+fn local_filename(path: &Path) -> Result<&str> {
+    use std::path::Component;
+
+    let mut components = path.components();
+    let (Some(Component::Normal(name)), None) = (components.next(), components.next()) else {
+        bail!("manifest paths must be filenames in the current directory");
+    };
+    if path.as_os_str() != name {
+        bail!("manifest paths must be filenames in the current directory");
+    }
+    let text = name.to_str().context("manifest filenames must be UTF-8")?;
+    if !safe_path_text(text) {
+        bail!("manifest filename is empty, unsafe, or too long");
+    }
+    Ok(text)
+}
+
+#[cfg(unix)]
+fn record(manifest_path: &Path, output_path: &Path, first: &str, second: &str) -> Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let first = recorded_state(first)?;
+    let second = recorded_state(second)?;
+    let manifest_name = local_filename(manifest_path)?;
+    let output_name = local_filename(output_path)?;
+    let mut manifest = read_manifest(Path::new(manifest_name))?;
+    validate(&manifest)?;
+    let [first_arm, second_arm] = manifest.arms.as_slice() else {
+        bail!("record requires a prepared one-case comparison with first and second arms");
+    };
+    if manifest.cases.len() != 1
+        || manifest.repetitions != 1
+        || first_arm.id != "first"
+        || second_arm.id != "second"
+        || manifest.runs.len() != 2
+    {
+        bail!("record requires a prepared one-case comparison with first and second arms");
+    }
+    for run in &mut manifest.runs {
+        if run
+            .fixture_dir
+            .as_deref()
+            .is_some_and(|path| path != Path::new(&run.arm))
+        {
+            bail!("record requires the prepared first and second fixture directories");
+        }
+        let state = if run.arm == "first" { first } else { second };
+        if state == RunState::Completed {
+            let metadata = fs::symlink_metadata(&run.arm).map_err(|_| {
+                anyhow::anyhow!("a completed run's fixture directory is unavailable")
+            })?;
+            if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                bail!("a completed run's fixture directory is unavailable");
+            }
+            run.fixture_dir = Some(PathBuf::from(&run.arm));
+        } else {
+            run.fixture_dir = None;
+        }
+        run.state = state;
+    }
+    validate(&manifest)?;
+    let value = serde_json::to_value(&manifest).context("cannot prepare the recorded manifest")?;
+    if !recode_tape::redact::scan(&value).is_empty() {
+        bail!("the recorded manifest could not be safely prepared");
+    }
+    let mut bytes =
+        serde_json::to_vec_pretty(&value).context("cannot prepare the recorded manifest")?;
+    bytes.push(b'\n');
+    if bytes.len() > MAX_MANIFEST_BYTES {
+        bail!("the recorded manifest exceeds its size limit");
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(output_name)
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                anyhow::anyhow!("output manifest already exists; choose a new filename")
+            } else {
+                anyhow::anyhow!("cannot create the output manifest")
+            }
+        })?;
+    file.write_all(&bytes)
+        .map_err(|_| anyhow::anyhow!("could not write the new manifest; it may be incomplete"))?;
+
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "Created manifest: {output_name}")?;
+    writeln!(
+        stdout,
+        "Original manifest was not changed. No agents or models were run."
+    )?;
+    if let Some(executable) = displayable_executable() {
+        writeln!(
+            stdout,
+            "From this directory run: {} evaluate compare --text -- {}",
+            super::shell_quote(&executable),
+            super::shell_quote(output_name)
+        )?;
+    } else {
+        writeln!(
+            stdout,
+            "Use your executable to run evaluate compare with --text and the new manifest filename."
+        )?;
+    }
+    stdout
+        .flush()
+        .context("cannot write the recording summary")?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn record(_manifest_path: &Path, _output_path: &Path, _first: &str, _second: &str) -> Result<()> {
+    bail!("offline fixture recording is supported only on Unix")
 }
 
 fn score(run: Option<&Run>) -> (Outcome, &'static str, Metrics) {
@@ -625,6 +791,12 @@ pub(super) fn run(action: Action) -> Result<()> {
             first_agent,
             second_agent,
         } => return prepare(&case, &directory, &first_agent, &second_agent),
+        Action::Record {
+            manifest,
+            output,
+            first,
+            second,
+        } => return record(&manifest, &output, &first, &second),
         Action::Compare { manifest, text } => (manifest, text),
     };
     let (report, complete) = compare(read_manifest(&manifest)?)?;

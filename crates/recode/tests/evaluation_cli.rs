@@ -54,6 +54,21 @@ fn prepare(root: &Path, case: &str, directory: &str, first: &str, second: &str) 
         .unwrap()
 }
 
+fn record(root: &Path, manifest: &str, output: &str, first: &str, second: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_recode"))
+        .current_dir(root)
+        .env_clear()
+        .env("HOME", root)
+        .env("RECODE_HOME", root.join("unused-home"))
+        .env("PATH", "/usr/bin:/bin")
+        .args([
+            "evaluate", "record", manifest, "--output", output, "--first", first, "--second",
+            second,
+        ])
+        .output()
+        .unwrap()
+}
+
 fn manifest(repetitions: u32) -> Value {
     json!({
         "format":"recode-fixture-comparison-input@v2",
@@ -211,6 +226,256 @@ fn prepare_refuses_existing_paths_and_unsafe_inputs_before_writing() {
     let missing_parent = prepare(root, CASE, "missing/new", "First", "Second");
     assert!(!missing_parent.status.success());
     assert!(!root.join("missing").exists());
+}
+
+#[test]
+fn record_creates_a_new_manifest_and_preserves_the_original() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let prepared_output = prepare(root, CASE, "paired", "First", "Second");
+    assert!(prepared_output.status.success());
+    let prepared_text = String::from_utf8(prepared_output.stdout).unwrap();
+    let record_command = prepared_text
+        .lines()
+        .map(str::trim)
+        .find(|line| line.contains(" evaluate record "))
+        .unwrap();
+    let prepared = root.join("paired");
+    for arm in ["first", "second"] {
+        for name in ["src/config.py", "docs/config.md", "examples/config.txt"] {
+            let path = prepared.join(arm).join(name);
+            let contents = fs::read_to_string(&path).unwrap();
+            fs::write(path, contents.replace("MAX_RETRIES", "RETRY_LIMIT")).unwrap();
+        }
+    }
+    let source_path = prepared.join("comparison.json");
+    let mut source: Value = serde_json::from_slice(&fs::read(&source_path).unwrap()).unwrap();
+    source["runs"][0]["metrics"]["input_tokens"] = json!(0);
+    fs::write(&source_path, source.to_string()).unwrap();
+    let original = fs::read(&source_path).unwrap();
+    let output = Command::new("/bin/sh")
+        .args(["-c", record_command])
+        .current_dir(&prepared)
+        .env_clear()
+        .env("HOME", &prepared)
+        .env("RECODE_HOME", prepared.join("unused-home"))
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("No agents or models were run"));
+    assert_eq!(fs::read(&source_path).unwrap(), original);
+    let ready: Value =
+        serde_json::from_slice(&fs::read(prepared.join("ready.json")).unwrap()).unwrap();
+    assert_eq!(ready["runs"][0]["state"], "completed");
+    assert_eq!(ready["runs"][0]["fixture_dir"], "first");
+    assert_eq!(ready["runs"][0]["metrics"]["input_tokens"], 0);
+    assert_eq!(ready["runs"][1]["fixture_dir"], "second");
+    assert!(ready["runs"][1]["metrics"]["input_tokens"].is_null());
+    assert_eq!(
+        fs::metadata(prepared.join("ready.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o077,
+        0
+    );
+    let comparison = command_text(&prepared, "ready.json");
+    assert!(
+        comparison.status.success(),
+        "{}",
+        String::from_utf8_lossy(&comparison.stderr)
+    );
+    assert!(String::from_utf8_lossy(&comparison.stdout).contains("Both passed: 1"));
+    let printed_form = Command::new(env!("CARGO_BIN_EXE_recode"))
+        .current_dir(&prepared)
+        .env_clear()
+        .env("HOME", &prepared)
+        .env("RECODE_HOME", prepared.join("unused-home"))
+        .env("PATH", "/usr/bin:/bin")
+        .args(["evaluate", "compare", "--text", "--", "ready.json"])
+        .output()
+        .unwrap();
+    assert!(printed_form.status.success());
+
+    let quoted = record(
+        &prepared,
+        "comparison.json",
+        "ready 'copy'.json",
+        "completed",
+        "completed",
+    );
+    assert!(quoted.status.success());
+    let quoted = String::from_utf8(quoted.stdout).unwrap();
+    let command = quoted
+        .lines()
+        .find_map(|line| line.strip_prefix("From this directory run: "))
+        .unwrap();
+    let output = Command::new("/bin/sh")
+        .args(["-c", command])
+        .current_dir(&prepared)
+        .env_clear()
+        .env("HOME", &prepared)
+        .env("RECODE_HOME", prepared.join("unused-home"))
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let partial = record(
+        &prepared,
+        "comparison.json",
+        "partial.json",
+        "completed",
+        "interrupted",
+    );
+    assert!(partial.status.success());
+    let partial: Value =
+        serde_json::from_slice(&fs::read(prepared.join("partial.json")).unwrap()).unwrap();
+    assert_eq!(partial["runs"][1]["state"], "interrupted");
+    assert!(partial["runs"][1]["fixture_dir"].is_null());
+    let comparison = command_text(&prepared, "partial.json");
+    assert!(!comparison.status.success());
+    assert!(String::from_utf8_lossy(&comparison.stdout).contains("unscored (run interrupted)"));
+    let partial_bytes = fs::read(prepared.join("partial.json")).unwrap();
+    let updated = record(
+        &prepared,
+        "partial.json",
+        "updated.json",
+        "completed",
+        "completed",
+    );
+    assert!(updated.status.success());
+    assert_eq!(
+        fs::read(prepared.join("partial.json")).unwrap(),
+        partial_bytes
+    );
+    assert!(command_text(&prepared, "updated.json").status.success());
+    let pending = record(
+        &prepared,
+        "comparison.json",
+        "pending.json",
+        "not-run",
+        "completed",
+    );
+    assert!(pending.status.success());
+    let pending: Value =
+        serde_json::from_slice(&fs::read(prepared.join("pending.json")).unwrap()).unwrap();
+    assert_eq!(pending["runs"][0]["state"], "not_run");
+    assert!(pending["runs"][0]["fixture_dir"].is_null());
+}
+
+#[test]
+fn record_refuses_overwrites_and_invalid_output_paths() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    assert!(
+        prepare(root, CASE, "paired", "First", "Second")
+            .status
+            .success()
+    );
+    let prepared = root.join("paired");
+    let source = fs::read(prepared.join("comparison.json")).unwrap();
+    let overwrite = record(
+        &prepared,
+        "comparison.json",
+        "comparison.json",
+        "completed",
+        "completed",
+    );
+    assert!(!overwrite.status.success());
+    assert!(overwrite.stdout.is_empty());
+    assert_eq!(fs::read(prepared.join("comparison.json")).unwrap(), source);
+    fs::write(prepared.join("sentinel"), "keep").unwrap();
+    symlink(prepared.join("sentinel"), prepared.join("link")).unwrap();
+    let linked = record(
+        &prepared,
+        "comparison.json",
+        "link",
+        "completed",
+        "completed",
+    );
+    assert!(!linked.status.success());
+    assert_eq!(
+        fs::read_to_string(prepared.join("sentinel")).unwrap(),
+        "keep"
+    );
+    let traversal = record(
+        &prepared,
+        "comparison.json",
+        "../outside.json",
+        "completed",
+        "completed",
+    );
+    assert!(!traversal.status.success());
+    assert!(!root.join("outside.json").exists());
+    let source_traversal = record(
+        &prepared,
+        "../comparison.json",
+        "outside.json",
+        "completed",
+        "completed",
+    );
+    assert!(!source_traversal.status.success());
+    assert!(!prepared.join("outside.json").exists());
+    let fake_secret = format!("ghp_{}", "a".repeat(36));
+    let bad_state = record(
+        &prepared,
+        "comparison.json",
+        "bad-state.json",
+        &fake_secret,
+        "completed",
+    );
+    assert!(!bad_state.status.success());
+    assert!(!String::from_utf8_lossy(&bad_state.stderr).contains(&fake_secret));
+    assert!(!prepared.join("bad-state.json").exists());
+    let unsafe_path = "direction-\u{202e}name";
+    let unsafe_output = record(
+        &prepared,
+        "comparison.json",
+        unsafe_path,
+        "completed",
+        "completed",
+    );
+    assert!(!unsafe_output.status.success());
+    assert!(!prepared.join(unsafe_path).exists());
+    assert!(!String::from_utf8_lossy(&unsafe_output.stderr).contains('\u{202e}'));
+    let mut custom: Value = serde_json::from_slice(&source).unwrap();
+    custom["runs"][0]["state"] = json!("completed");
+    custom["runs"][0]["fixture_dir"] = json!("custom-folder");
+    fs::write(prepared.join("custom.json"), custom.to_string()).unwrap();
+    let custom_result = record(
+        &prepared,
+        "custom.json",
+        "custom-output.json",
+        "completed",
+        "completed",
+    );
+    assert!(!custom_result.status.success());
+    assert!(!prepared.join("custom-output.json").exists());
+    fs::remove_dir_all(prepared.join("first")).unwrap();
+    let missing = record(
+        &prepared,
+        "comparison.json",
+        "missing.json",
+        "completed",
+        "completed",
+    );
+    assert!(!missing.status.success());
+    assert!(!prepared.join("missing.json").exists());
+    assert_eq!(fs::read(prepared.join("comparison.json")).unwrap(), source);
 }
 
 #[test]

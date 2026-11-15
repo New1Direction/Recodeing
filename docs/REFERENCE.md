@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v44` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v45` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -1830,10 +1830,23 @@ recode evaluate prepare project-config-rename --directory comparison-work \
 This creates a new private `comparison-work` directory containing separate `first` and `second`
 fixtures and a `comparison.json` starter manifest. It prints the task but runs no agents or models.
 Each run starts as `not_run` with unknown measurements. Run and stop one agent in each folder.
-Then edit the manifest: set each finished run to `completed` and its `fixture_dir` to `first` or
-`second`. For an interrupted or errored run, use that state and leave `fixture_dir` null. Fill in
-measurements only when known. From inside `comparison-work`, run
-`recode evaluate compare comparison.json --text`.
+From inside `comparison-work`, record the outcomes and compare the results:
+
+```sh
+recode evaluate record comparison.json --output ready.json --first completed --second completed
+recode evaluate compare ready.json --text
+```
+
+Choose `errored`, `interrupted`, or `not-run` instead of `completed` where appropriate. These are
+operator-reported states; recording them does not run agents or verify what happened. The command
+creates a new manifest and leaves the source unchanged. It preserves any existing measurements but
+does not collect them; edit measurements only when known.
+
+`record` handles the prepared one-case, one-attempt layout and expects the `first` and `second`
+directories in the current directory. A completed run needs its directory present and not a symlink.
+The input and output must be filenames in the current directory, and the output must not exist.
+A write failure can leave an incomplete new file. Like preparation and grading, recording is not
+atomic against concurrent filesystem changes.
 
 Preparation covers one case and one attempt; the comparison format supports more when a manifest
 and separate fixtures are prepared manually. The destination must not already exist and its parent

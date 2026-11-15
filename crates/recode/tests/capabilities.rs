@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v44");
+    assert_eq!(report["format"], "recode-cli-capabilities@v45");
     assert_eq!(
         report["swarm_handoff"]["require_context_match_flag"],
         "--swarm-require-context-match"
@@ -255,6 +255,28 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(report["fixture_comparison"]["prepare_runs_agents"], false);
     assert_eq!(report["fixture_comparison"]["prepare_cases"], 1);
     assert_eq!(report["fixture_comparison"]["prepare_repetitions"], 1);
+    assert_eq!(
+        report["fixture_comparison"]["record_command"],
+        "recode evaluate record"
+    );
+    assert_eq!(
+        report["fixture_comparison"]["record_requires_new_output"],
+        true
+    );
+    assert_eq!(
+        report["fixture_comparison"]["record_source_unchanged"],
+        true
+    );
+    assert_eq!(
+        report["fixture_comparison"]["record_requires_prepared_layout"],
+        true
+    );
+    assert_eq!(report["fixture_comparison"]["record_filename_only"], true);
+    assert_eq!(report["fixture_comparison"]["record_runs_agents"], false);
+    assert_eq!(
+        report["fixture_comparison"]["record_updates_metrics"],
+        false
+    );
     assert_eq!(report["fixture_comparison"]["text_flag"], "--text");
     assert_eq!(
         report["fixture_comparison"]["text_omits_fixture_paths"],

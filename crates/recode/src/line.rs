@@ -205,6 +205,13 @@ pub(super) fn print_capabilities() -> Result<()> {
         "prepare_runs_agents": false,
         "prepare_cases": 1,
         "prepare_repetitions": 1,
+        "record_command": "recode evaluate record",
+        "record_requires_new_output": true,
+        "record_source_unchanged": true,
+        "record_requires_prepared_layout": true,
+        "record_filename_only": true,
+        "record_runs_agents": false,
+        "record_updates_metrics": false,
         "text_flag": "--text",
         "text_omits_fixture_paths": true,
         "text_exits_nonzero_on_unscored": true,
@@ -229,7 +236,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         "unix_only": true
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v44",
+        "format": "recode-cli-capabilities@v45",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "swarm_handoff": {
