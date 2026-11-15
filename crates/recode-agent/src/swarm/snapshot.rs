@@ -513,6 +513,10 @@ fn create_with_limit(
             stats.unsupported += 1;
             continue;
         }
+        if recode_core::paths::sensitive_project_path(relative) {
+            stats.protected_or_secret += 1;
+            continue;
+        }
         let normal = recode_gate::paths::normalize(entry.path(), &project);
         if guarded.check(&normal).is_some() {
             stats.protected_or_secret += 1;
@@ -945,9 +949,7 @@ fn copy_work(snapshot: &Snapshot, name: &str) -> Result<PathBuf, String> {
     let source = files(&snapshot.work)?;
     let mut total = 0u64;
     for name in source.keys() {
-        if Path::new(name).components().any(|component| {
-            matches!(component, Component::Normal(part) if recode_core::paths::sensitive_project_component(part))
-        }) {
+        if recode_core::paths::sensitive_project_path(Path::new(name)) {
             return Err("the retained copy contains a sensitive path".into());
         }
         let (bytes, permissions) =
@@ -1015,6 +1017,23 @@ mod tests {
         let error = check_copy(&snapshot).unwrap_err();
         assert!(error.contains("sensitive"));
         assert!(!snapshot.root.join("check/.env").exists());
+    }
+
+    #[test]
+    fn initial_and_check_copies_reject_contextual_credential_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        fs::create_dir_all(project.join(".docker")).unwrap();
+        fs::create_dir_all(project.join(".cargo")).unwrap();
+        fs::write(project.join(".docker/config.json"), "short value").unwrap();
+        fs::write(project.join(".cargo/config.toml"), "[build]\njobs = 2\n").unwrap();
+        let snapshot = create(&project, temp.path(), temp.path(), None).unwrap();
+        assert!(!snapshot.work.join(".docker/config.json").exists());
+        assert!(snapshot.work.join(".cargo/config.toml").exists());
+        fs::create_dir_all(snapshot.work.join(".docker")).unwrap();
+        fs::write(snapshot.work.join(".docker/config.json"), "short value").unwrap();
+        assert!(check_copy(&snapshot).is_err());
+        assert!(!snapshot.root.join("check/.docker/config.json").exists());
     }
 
     #[cfg(unix)]

@@ -581,9 +581,7 @@ fn build_archive_with_hooks(
         {
             return Err(VmError::Project);
         }
-        if relative.components().any(|part| {
-            matches!(part, Component::Normal(name) if recode_core::paths::sensitive_project_component(name))
-        }) {
+        if recode_core::paths::sensitive_project_path(relative) {
             return Err(VmError::SensitiveInput);
         }
         let name = relative.to_str().ok_or(VmError::Project)?;
@@ -930,6 +928,39 @@ mod tests {
                 "accepted {name}"
             );
         }
+    }
+
+    #[test]
+    fn archive_refuses_contextual_credential_stores_but_keeps_ordinary_config() {
+        for name in [
+            ".docker/config.json",
+            ".cargo/credentials.toml",
+            ".gem/credentials",
+            ".config/gh/hosts.yml",
+            ".config/gcloud/application_default_credentials.json",
+            ".git/config",
+            ".git/config.worktree",
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "short value").unwrap();
+            assert!(
+                matches!(
+                    build_archive(temp.path(), b"busybox", "true", "MARK", &[]),
+                    Err(VmError::SensitiveInput)
+                ),
+                "accepted {name}"
+            );
+        }
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir(temp.path().join(".cargo")).unwrap();
+        fs::write(
+            temp.path().join(".cargo/config.toml"),
+            "[build]\njobs = 2\n",
+        )
+        .unwrap();
+        assert!(build_archive(temp.path(), b"busybox", "true", "MARK", &[]).is_ok());
     }
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

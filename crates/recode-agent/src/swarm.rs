@@ -36,6 +36,17 @@ pub(crate) const EDIT_SOURCE_COMPARE_SECONDS: u64 = 5;
 pub const MAX_TASK_BYTES: usize = 16 * 1024;
 
 pub(super) fn restricted_path(path: &std::path::Path) -> bool {
+    // Leave invalid traversal or absolute paths to the normal path validator so its existing
+    // diagnostic is preserved. The name checks below still refuse protected components.
+    if path.components().all(|part| {
+        matches!(
+            part,
+            std::path::Component::Normal(_) | std::path::Component::CurDir
+        )
+    }) && recode_core::paths::sensitive_project_path(path)
+    {
+        return true;
+    }
     path.components().any(|part| match part {
         std::path::Component::Normal(name) => {
             snapshot::excluded_directory(name) || snapshot::sensitive_name(name)

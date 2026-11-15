@@ -13,7 +13,7 @@ use crate::error::CoreError;
 use crate::ids::TakeId;
 use crate::names::{PROJECT_DIR, SETTINGS_FILE, USER_DIR};
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The per-user directories.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -148,6 +148,7 @@ pub fn sensitive_project_component(name: &OsStr) -> bool {
             | ".htpasswd"
             | ".dockercfg"
             | ".git-credentials"
+            | ".gitconfig"
             | "credentials.json"
             | "secrets.json"
             | "id_rsa"
@@ -164,6 +165,41 @@ pub fn sensitive_project_component(name: &OsStr) -> bool {
         || [".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"]
             .iter()
             .any(|suffix| name.ends_with(suffix))
+}
+
+/// Recognize sensitive components and common credential-store paths in a relative project path.
+/// `.` is accepted; absolute paths, parent traversal and non-UTF-8 names are treated as sensitive.
+/// This name-based policy is conservative and cannot identify every secret.
+pub fn sensitive_project_path(path: &Path) -> bool {
+    let mut previous: Option<String> = None;
+    let mut inside_git = false;
+    for component in path.components() {
+        let name = match component {
+            Component::CurDir => continue,
+            Component::Normal(name) => name,
+            _ => return true,
+        };
+        if sensitive_project_component(name) {
+            return true;
+        }
+        let Some(text) = name.to_str() else {
+            return true;
+        };
+        let current = text.to_ascii_lowercase();
+        if matches!(
+            (previous.as_deref(), current.as_str()),
+            (Some(".docker"), "config.json")
+                | (Some(".cargo"), "credentials" | "credentials.toml")
+                | (Some(".gem"), "credentials")
+                | (Some(".config"), "gcloud" | "gh" | "glab-cli" | "git")
+        ) || (inside_git && matches!(current.as_str(), "config" | "config.worktree"))
+        {
+            return true;
+        }
+        inside_git |= current == ".git";
+        previous = Some(current);
+    }
+    false
 }
 
 /// Walk up from `start` to the nearest directory holding `.git` or `.recode`. Falls back to
@@ -192,6 +228,7 @@ mod tests {
             ".env.example",
             "credentials.json",
             "service.KEY",
+            ".gitconfig",
             ".SSH",
             ".aws",
             ".recode",
@@ -216,6 +253,33 @@ mod tests {
         assert!(sensitive_project_component(OsStr::from_bytes(
             b"bad\xffname"
         )));
+    }
+
+    #[test]
+    fn contextual_credential_paths_are_distinguished_from_normal_config() {
+        for path in [
+            ".docker/config.json",
+            ".CARGO/credentials.toml",
+            ".gem/credentials",
+            ".config/gh/hosts.yml",
+            ".config/gcloud/token",
+            ".git/config",
+            ".git/config.worktree",
+            ".git/modules/sub/config",
+            "../outside",
+            "/absolute",
+        ] {
+            assert!(sensitive_project_path(Path::new(path)), "accepted {path}");
+        }
+        for path in [
+            ".",
+            ".cargo/config.toml",
+            ".config/app/settings.json",
+            ".git/HEAD",
+            "src/config.json",
+        ] {
+            assert!(!sensitive_project_path(Path::new(path)), "refused {path}");
+        }
     }
 
     fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {

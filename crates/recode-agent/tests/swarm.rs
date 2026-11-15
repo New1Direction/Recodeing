@@ -290,6 +290,37 @@ async fn assembled_credentials_stop_before_a_requested_check() {
 }
 
 #[tokio::test]
+async fn swarm_builder_cannot_create_a_contextual_credential_store() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let role = || mock(vec![MockStep::text("Done.")]);
+    let builder = mock(vec![
+        MockStep::tool(
+            "write_file",
+            json!({"path":".docker/config.json","content":"short value"}),
+        ),
+        MockStep::text("Done."),
+    ]);
+    let report = swarm::run(
+        options(temp.path(), &project, None),
+        SwarmProviders {
+            investigator: role(),
+            test_scout: role(),
+            builder,
+            reviewer: role(),
+        },
+        "Update the project",
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.builder.tool_errors, 1);
+    assert!(!report.workspace.join("work/.docker/config.json").exists());
+    assert!(!project.join(".docker/config.json").exists());
+}
+
+#[tokio::test]
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 async fn cancelling_a_running_mock_vm_check_leaves_its_outcome_unknown() {
     use std::os::unix::fs::PermissionsExt;

@@ -40,9 +40,9 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `recode-server` | Control Room, decks, the sequencer | core, store |
 | `recode` | The binary: argument parsing and wiring | everything |
 
-`recode-core::paths::sensitive_project_component` supplies a conservative shared name check for
-swarm copies and VM packaging. It is not an exhaustive secret detector; both paths also scan file
-contents for recognized credentials before writing their copies.
+`recode-core::paths::sensitive_project_component` and `sensitive_project_path` supply conservative
+shared checks for swarm copies and VM packaging. They are not exhaustive secret detectors; both
+paths also scan file contents for recognized credentials before writing their copies.
 
 ## One turn
 
