@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v39` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v40` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -1486,12 +1486,22 @@ This compares their current project contents and Unix permission bits with the r
 It reports aggregate identical, different, unknown and unexamined counts without returning file
 contents or names. `different` takes precedence when any difference was observed; otherwise an
 unavailable or unexamined file makes the status `unknown`. If there are no copied unchanged files,
-the status is `no_files`. Add `--swarm-context-json` for a `recode-swarm-context@v2` report instead
-of the human-readable plan. Its plan ID binds the list of copied unchanged paths, but not their
-contents or the context result. Repeat the comparison when needed. The JSON names its scope and
+the status is `no_files`. Add `--swarm-context-json` for a `recode-swarm-context@v3` report instead
+of the human-readable plan. Its plan ID binds the copied unchanged paths and their Unix permission
+bits. It also binds fingerprints of eligible baseline contents within the limits described below;
+`unbound_files` counts files whose contents could not be bound. The comparison first checks that
+each baseline still matches its bound fingerprint and mode. An unbound or changed baseline is
+unknown. The plan ID does not bind the current comparison result. Repeat the comparison when
+needed. The JSON names its scope and
 states explicitly that omitted files, later additions, directories, ownership, ACLs, extended
 attributes, timestamps and the execution environment are not included, and that the comparison
 is not atomic or authenticated.
+
+When creating a plan, at most 2,000 eligible copied files and 16 MiB of their baseline contents are
+scanned and fingerprinted in sorted path order. Protected files, binary or non-UTF-8 content,
+credential-like content, and files exceeding the remaining fingerprint budget are not fingerprinted.
+Unbound files are unknown in the context comparison. Secret detection is incomplete, and the
+fingerprints are local evidence, not authenticated receipts.
 
 The comparison covers at most 2,000 files and 16 MiB of file bytes, including a growth-check byte
 per read, with a five-second deadline checked between files. Initial baseline enumeration has its
@@ -1526,8 +1536,9 @@ and it cannot prevent concurrent filesystem races. A large project may exceed th
 limits and be refused as unverified.
 
 The ID binds the target directory, workspace, affected file paths and contents, new-file modes, the
-copied unchanged path scope, and the recorded check-comparison result. It does not bind the contents
-of copied unchanged files. This version uses a new plan-ID format; regenerate and review
+copied unchanged paths and modes, eligible baseline fingerprints within the stated limits, and the
+recorded check-comparison result. It does not bind the current context-comparison result or the
+contents of unbound files. This version uses a new plan-ID format; regenerate and review
 any plan created by an older version before applying it.
 The command rebuilds the plan and refuses it if those details changed. It rechecks all affected project files
 before writing the first one and rechecks each destination before replacing it. New files never

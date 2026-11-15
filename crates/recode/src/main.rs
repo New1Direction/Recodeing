@@ -784,6 +784,12 @@ async fn run_cli() -> Result<()> {
                     "Copied unchanged context: {status} ({} identical, {} different, {} unknown, {} unexamined).",
                     context.identical, context.different, context.unknown, context.unexamined
                 );
+                if context.unbound_files > 0 {
+                    println!(
+                        "{} copied files have no verified baseline fingerprint.",
+                        context.unbound_files
+                    );
+                }
                 if let Some(reason) = &context.stopped_at {
                     let reason = match reason {
                         swarm::handoff::ContextStop::FileLimit => "file limit",

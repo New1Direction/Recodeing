@@ -197,7 +197,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         "swarm_roles_supported": false
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v39",
+        "format": "recode-cli-capabilities@v40",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "swarm_handoff": {
@@ -223,6 +223,10 @@ pub(super) fn print_capabilities() -> Result<()> {
             "context_includes_files_omitted_from_snapshot": false,
             "plan_id_binds_copied_context_scope": true,
             "plan_id_binds_copied_context_contents": false,
+            "plan_id_binds_eligible_copied_context_contents_within_limits": true,
+            "context_fingerprint_max_files": recode_agent::swarm::handoff::CONTEXT_MAX_FILES,
+            "context_fingerprint_max_bytes": recode_agent::swarm::handoff::CONTEXT_MAX_BYTES,
+            "unbound_context_refused_by_strict_policy": true,
             "require_context_match_flag": "--swarm-require-context-match",
             "context_match_required_by_default": false,
             "context_rechecked_before_apply": true,

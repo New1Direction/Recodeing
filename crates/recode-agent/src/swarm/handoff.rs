@@ -19,7 +19,7 @@ use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
-const PLAN_FORMAT: &str = "recode-swarm-plan@v3";
+const PLAN_FORMAT: &str = "recode-swarm-plan@v4";
 /// The versioned, machine-readable view of a reviewed plan.
 pub const HANDOFF_FORMAT: &str = "recode-swarm-handoff@v1";
 const JOURNAL_FORMAT: &str = "recode-swarm-apply@v1";
@@ -30,7 +30,7 @@ const MAX_CHANGES: usize = 200;
 const MAX_DIFF: usize = 128 * 1024;
 const MAX_FILE_BYTES: u64 = snapshot::MAX_FILE_BYTES;
 /// Format of the optional, local copied-context comparison.
-pub const CONTEXT_FORMAT: &str = "recode-swarm-context@v2";
+pub const CONTEXT_FORMAT: &str = "recode-swarm-context@v3";
 pub const CONTEXT_MAX_FILES: usize = 2_000;
 pub const CONTEXT_MAX_BYTES: u64 = 16 * 1024 * 1024;
 pub const CONTEXT_MAX_SECONDS: u64 = 5;
@@ -124,7 +124,7 @@ pub struct Plan {
     check: CheckState,
     check_matches_current_proposal: Option<bool>,
     changes: Vec<Change>,
-    copied_context_paths: Vec<String>,
+    copied_context: Vec<CopiedContextFile>,
     diff: String,
     diff_truncated: bool,
 }
@@ -162,7 +162,8 @@ pub struct HandoffChange<'a> {
 }
 
 /// An aggregate, unauthenticated comparison of unchanged files included in the starting copy.
-/// The plan ID identifies the plan; it does not bind or authenticate this comparison.
+/// The plan binds their paths and modes and, within limits, fingerprints of clean contents. It
+/// does not bind or authenticate the current comparison result.
 #[derive(Serialize)]
 pub struct ContextReport<'a> {
     pub format: &'static str,
@@ -182,6 +183,7 @@ pub struct ContextReport<'a> {
     pub atomic: bool,
     pub status: ContextStatus,
     pub copied_unchanged_files: usize,
+    pub unbound_files: usize,
     pub examined: usize,
     pub identical: usize,
     pub different: usize,
@@ -264,24 +266,29 @@ fn compare_copied_context_with_limits<'a>(
         .keys()
         .filter(|name| !changed.contains(name.as_str()))
         .collect();
-    if candidates.len() != plan.copied_context_paths.len()
+    if candidates.len() != plan.copied_context.len()
         || candidates
             .iter()
             .map(|name| name.as_str())
-            .ne(plan.copied_context_paths.iter().map(String::as_str))
+            .ne(plan.copied_context.iter().map(|entry| entry.path.as_str()))
     {
         return Err(invalid(
             "the retained copied-context scope changed; review a fresh plan",
         ));
     }
-    let total = plan.copied_context_paths.len();
+    let total = plan.copied_context.len();
+    let unbound = plan
+        .copied_context
+        .iter()
+        .filter(|entry| entry.before_sha256.is_none())
+        .count();
     let mut report = ContextReport {
         format: CONTEXT_FORMAT,
         plan_id: plan.id(),
         scope: "copied_unchanged_regular_files",
         compared_attributes: "contents_and_unix_mode_bits",
         plan_id_binds_scope: true,
-        plan_id_binds_context_contents: false,
+        plan_id_binds_context_contents: total > 0 && unbound == 0,
         plan_id_binds_context: false,
         includes_omitted_files: false,
         includes_project_additions: false,
@@ -293,6 +300,7 @@ fn compare_copied_context_with_limits<'a>(
         atomic: false,
         status: ContextStatus::NoFiles,
         copied_unchanged_files: total,
+        unbound_files: unbound,
         examined: 0,
         identical: 0,
         different: 0,
@@ -303,7 +311,7 @@ fn compare_copied_context_with_limits<'a>(
     };
     let start = Instant::now();
     let mut remaining = max_bytes;
-    for name in &plan.copied_context_paths {
+    for entry in &plan.copied_context {
         if report.examined == max_files {
             report.stopped_at = Some(ContextStop::FileLimit);
             break;
@@ -312,13 +320,13 @@ fn compare_copied_context_with_limits<'a>(
             report.stopped_at = Some(ContextStop::TimeLimit);
             break;
         }
-        let relative = Path::new(name);
+        let relative = Path::new(&entry.path);
         let target = plan.project.join(relative);
         let normal = recode_gate::paths::normalize(&target, &plan.project);
         let result = if restricted_path(relative) || guard.check(&normal).is_some() {
             ContextFile::Unknown
         } else {
-            compare_context_file(&baseline, &project, relative, &mut remaining)
+            compare_context_file(&baseline, &project, entry, &mut remaining)
         };
         match result {
             ContextFile::Identical => report.identical += 1,
@@ -378,52 +386,62 @@ enum ContextFile {
 fn compare_context_file(
     baseline: &File,
     project: &File,
-    relative: &Path,
+    entry: &CopiedContextFile,
     remaining: &mut u64,
 ) -> ContextFile {
-    compare_context_file_inner(baseline, project, relative, remaining, || {})
+    compare_context_file_inner(baseline, project, entry, remaining, || {})
 }
 
 #[cfg(unix)]
 fn compare_context_file_inner(
     baseline: &File,
     project: &File,
-    relative: &Path,
+    entry: &CopiedContextFile,
     remaining: &mut u64,
     after_metadata: impl FnOnce(),
 ) -> ContextFile {
     use std::os::unix::fs::PermissionsExt;
 
+    let Some(expected_digest) = &entry.before_sha256 else {
+        return ContextFile::Unknown;
+    };
+    let relative = Path::new(&entry.path);
     let Ok(before) = recode_ffi::open_regular_beneath(baseline, relative) else {
         return ContextFile::Unknown;
     };
     let current = match recode_ffi::open_regular_beneath(project, relative) {
-        Ok(file) => file,
+        Ok(file) => Some(file),
         Err(recode_ffi::NativeError::Native { os_error, .. })
             if os_error != 0
                 && std::io::Error::from_raw_os_error(os_error).kind()
                     == std::io::ErrorKind::NotFound =>
         {
-            return ContextFile::Different;
+            None
         }
         Err(_) => return ContextFile::Unknown,
     };
-    let (Ok(before_meta), Ok(current_meta)) = (before.metadata(), current.metadata()) else {
+    let Ok(before_meta) = before.metadata() else {
         return ContextFile::Unknown;
     };
-    if before_meta.len() > MAX_FILE_BYTES {
+    if before_meta.len() > MAX_FILE_BYTES || before_meta.permissions().mode() & 0o7777 != entry.mode
+    {
         return ContextFile::Unknown;
     }
-    if before_meta.len() != current_meta.len()
-        || before_meta.permissions().mode() & 0o7777 != current_meta.permissions().mode() & 0o7777
-    {
-        return ContextFile::Different;
-    }
-    let Some(needed) = before_meta
-        .len()
-        .checked_add(1)
-        .and_then(|n| n.checked_mul(2))
-    else {
+    let current_meta = match current.as_ref().map(File::metadata).transpose() {
+        Ok(meta) => meta,
+        Err(_) => return ContextFile::Unknown,
+    };
+    let metadata_differs = current_meta.as_ref().is_none_or(|meta| {
+        before_meta.len() != meta.len() || meta.permissions().mode() & 0o7777 != entry.mode
+    });
+    let needed = before_meta.len().checked_add(1).and_then(|size| {
+        if metadata_differs {
+            Some(size)
+        } else {
+            size.checked_mul(2)
+        }
+    });
+    let Some(needed) = needed else {
         return ContextFile::Unknown;
     };
     if needed > *remaining {
@@ -431,13 +449,25 @@ fn compare_context_file_inner(
     }
     *remaining -= needed;
     after_metadata();
-    let (Ok(before), Ok(current)) = (
-        snapshot::read_open_with_limit(before, before_meta.len()),
-        snapshot::read_open_with_limit(current, current_meta.len()),
-    ) else {
+    let Ok(before) = snapshot::read_open_with_limit(before, before_meta.len()) else {
         return ContextFile::Unknown;
     };
-    if before.len() as u64 != before_meta.len() || current.len() as u64 != current_meta.len() {
+    if before.len() as u64 != before_meta.len()
+        || clean_text_bytes(&before).is_err()
+        || hex::encode(recode_ffi::sha256(&before)) != *expected_digest
+    {
+        return ContextFile::Unknown;
+    }
+    if metadata_differs {
+        return ContextFile::Different;
+    }
+    let (Some(current), Some(current_meta)) = (current, current_meta) else {
+        return ContextFile::Unknown;
+    };
+    let Ok(current) = snapshot::read_open_with_limit(current, current_meta.len()) else {
+        return ContextFile::Unknown;
+    };
+    if current.len() as u64 != current_meta.len() {
         return ContextFile::Unknown;
     }
     if before == current {
@@ -451,7 +481,7 @@ fn compare_context_file_inner(
 fn compare_context_file(
     _baseline: &File,
     _project: &File,
-    _relative: &Path,
+    _entry: &CopiedContextFile,
     _remaining: &mut u64,
 ) -> ContextFile {
     ContextFile::Unknown
@@ -522,8 +552,34 @@ struct Seal<'a> {
     project: &'a str,
     check: CheckState,
     check_matches_current_proposal: Option<bool>,
-    copied_context_paths: &'a [String],
+    copied_context: &'a [CopiedContextFile],
     changes: Vec<SealChange<'a>>,
+}
+
+#[derive(Serialize)]
+struct CopiedContextFile {
+    path: String,
+    before_sha256: Option<String>,
+    mode: u32,
+}
+
+struct ContextFingerprintBudget {
+    remaining_files: usize,
+    remaining_bytes: u64,
+}
+
+impl ContextFingerprintBudget {
+    fn capture(&mut self, bytes: &[u8]) -> Option<String> {
+        let size = u64::try_from(bytes.len()).ok()?;
+        if self.remaining_files == 0 || size > self.remaining_bytes {
+            return None;
+        }
+        self.remaining_files -= 1;
+        self.remaining_bytes -= size;
+        // Never hash unscanned, binary or credential-like retained content.
+        clean_text_bytes(bytes).ok()?;
+        Some(hex::encode(recode_ffi::sha256(bytes)))
+    }
 }
 
 #[derive(Serialize)]
@@ -736,7 +792,11 @@ fn plan_inner(
     let names: BTreeSet<_> = before.keys().chain(after.keys()).cloned().collect();
     let mut total = 0usize;
     let mut changes = Vec::new();
-    let mut copied_context_paths = Vec::new();
+    let mut copied_context = Vec::new();
+    let mut context_budget = ContextFingerprintBudget {
+        remaining_files: CONTEXT_MAX_FILES,
+        remaining_bytes: CONTEXT_MAX_BYTES,
+    };
     let mut diff = String::new();
     let mut diff_truncated = false;
     for name in names {
@@ -766,7 +826,10 @@ fn plan_inner(
                 ));
             }
         }
-        let old = old_entry.map(|(bytes, _)| bytes);
+        let (old, old_permissions) = match old_entry {
+            Some((bytes, permissions)) => (Some(bytes), Some(permissions)),
+            None => (None, None),
+        };
         let (new, new_permissions) = match new_entry {
             Some((bytes, permissions)) => (Some(bytes), Some(permissions)),
             None => (None, None),
@@ -779,8 +842,25 @@ fn plan_inner(
             return Err(invalid("retained copies exceed the read limit"));
         }
         if old == new {
-            if old.is_some() {
-                copied_context_paths.push(name);
+            if let (Some(bytes), Some(permissions)) = (&old, &old_permissions) {
+                #[cfg(unix)]
+                let mode = {
+                    use std::os::unix::fs::PermissionsExt;
+                    permissions.mode() & 0o7777
+                };
+                #[cfg(not(unix))]
+                return Err(invalid("handoff requires Unix-style permissions"));
+                let normal = recode_gate::paths::normalize(&project.join(relative), &project);
+                let before_sha256 = if restricted_path(relative) || guard.check(&normal).is_some() {
+                    None
+                } else {
+                    context_budget.capture(bytes)
+                };
+                copied_context.push(CopiedContextFile {
+                    path: name,
+                    before_sha256,
+                    mode,
+                });
             }
             continue;
         }
@@ -866,7 +946,7 @@ fn plan_inner(
         project: clean_path(&project)?,
         check,
         check_matches_current_proposal,
-        copied_context_paths: &copied_context_paths,
+        copied_context: &copied_context,
         changes: changes
             .iter()
             .map(|change| SealChange {
@@ -892,7 +972,7 @@ fn plan_inner(
         check,
         check_matches_current_proposal,
         changes,
-        copied_context_paths,
+        copied_context,
         diff,
         diff_truncated,
     })
@@ -1579,6 +1659,8 @@ mod tests {
         let context = compare_copied_context(&plan, f.temp.path(), None).unwrap();
         assert_eq!(context.status, ContextStatus::NoFiles);
         assert_eq!(context.copied_unchanged_files, 0);
+        assert!(!context.plan_id_binds_context_contents);
+        assert_eq!(context.unbound_files, 0);
 
         for directory in ["base", "work", "project"] {
             f.put(directory, "context.txt", "unchanged\n");
@@ -1656,6 +1738,8 @@ mod tests {
         let context = compare_copied_context(&plan, f.temp.path(), None).unwrap();
         assert_eq!(context.status, ContextStatus::Unknown);
         assert_eq!(context.unknown, 1);
+        assert_eq!(context.unbound_files, 1);
+        assert!(plan.copied_context[0].before_sha256.is_none());
         let rendered = serde_json::to_string(&context).unwrap();
         assert!(!rendered.contains(".env"));
         assert!(!rendered.contains("sensitive-test-data"));
@@ -1672,17 +1756,21 @@ mod tests {
         fs::write(project_path.join("file"), "contents").unwrap();
         let baseline = recode_ffi::open_directory(&baseline_path).unwrap();
         let project = recode_ffi::open_directory(&project_path).unwrap();
+        let entry = CopiedContextFile {
+            path: "file".to_string(),
+            before_sha256: Some(hex::encode(recode_ffi::sha256(b"contents"))),
+            mode: fs::metadata(baseline_path.join("file"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777,
+        };
         let mut remaining = 100;
-        let result = compare_context_file_inner(
-            &baseline,
-            &project,
-            Path::new("file"),
-            &mut remaining,
-            || {
+        let result =
+            compare_context_file_inner(&baseline, &project, &entry, &mut remaining, || {
                 fs::write(baseline_path.join("file"), "").unwrap();
                 fs::write(project_path.join("file"), "").unwrap();
-            },
-        );
+            });
         assert_eq!(result, ContextFile::Unknown);
     }
 
@@ -1912,6 +2000,153 @@ mod tests {
         f.put("project", "b-context.txt", "changed\n");
         let revised = f.plan().unwrap().id().to_owned();
         assert_ne!(original, revised);
+    }
+
+    #[test]
+    fn context_requirement_refuses_rewritten_retained_contents_and_modes() {
+        for change_mode in [false, true] {
+            let f = Fixture::new(None);
+            f.put("base", "file.c", "old\n");
+            f.put("work", "file.c", "new\n");
+            f.put("project", "file.c", "old\n");
+            for directory in ["base", "work", "project"] {
+                f.put(directory, "context.txt", "same\n");
+            }
+            let plan = f.plan().unwrap();
+            let id = plan.id().to_owned();
+            if change_mode {
+                for path in [
+                    f.workspace.join("base/context.txt"),
+                    f.workspace.join("work/context.txt"),
+                    f.project.join("context.txt"),
+                ] {
+                    let mode = fs::metadata(&path).unwrap().permissions().mode();
+                    fs::set_permissions(path, Permissions::from_mode(mode ^ 0o100)).unwrap();
+                }
+            } else {
+                for directory in ["base", "work", "project"] {
+                    f.put(directory, "context.txt", "rewritten\n");
+                }
+            }
+            let requirements = ApplyRequirements {
+                check_match: false,
+                context_match: true,
+            };
+            assert!(matches!(
+                apply_with_requirements(plan, &id, f.temp.path(), None, requirements),
+                Err(HandoffError::ContextUnverified)
+            ));
+            assert_eq!(
+                fs::read_to_string(f.project.join("file.c")).unwrap(),
+                "old\n"
+            );
+            assert!(!f.workspace.join("apply.jsonl").exists());
+        }
+    }
+
+    #[test]
+    fn context_requirement_refuses_unclean_baselines_without_disclosing_them() {
+        let fake_secret = format!("ghp_{}", "a".repeat(36));
+        for contents in [fake_secret.as_bytes(), &[0xff, 0x00, 0x01]] {
+            let f = Fixture::new(None);
+            f.put("base", "file.c", "old\n");
+            f.put("work", "file.c", "new\n");
+            f.put("project", "file.c", "old\n");
+            for root in [
+                &f.workspace.join("base"),
+                &f.workspace.join("work"),
+                &f.project,
+            ] {
+                fs::write(root.join("context.txt"), contents).unwrap();
+            }
+            let plan = f.plan().unwrap();
+            assert!(plan.copied_context[0].before_sha256.is_none());
+            let report = compare_copied_context(&plan, f.temp.path(), None).unwrap();
+            assert_eq!(report.status, ContextStatus::Unknown);
+            assert_eq!(report.unbound_files, 1);
+            assert_eq!(report.unknown, 1);
+            assert!(!report.plan_id_binds_context_contents);
+            let report_json = serde_json::to_string(&report).unwrap();
+            let handoff_json = serde_json::to_string(&plan.handoff()).unwrap();
+            assert!(!report_json.contains(&fake_secret));
+            assert!(!handoff_json.contains(&fake_secret));
+            let id = plan.id().to_owned();
+            let requirements = ApplyRequirements {
+                check_match: false,
+                context_match: true,
+            };
+            assert!(matches!(
+                apply_with_requirements(plan, &id, f.temp.path(), None, requirements),
+                Err(HandoffError::ContextUnverified)
+            ));
+            assert_eq!(
+                fs::read_to_string(f.project.join("file.c")).unwrap(),
+                "old\n"
+            );
+            assert!(!f.workspace.join("apply.jsonl").exists());
+        }
+    }
+
+    #[test]
+    fn context_reports_unknown_for_a_rewritten_baseline_even_when_target_differs() {
+        for missing_target in [false, true] {
+            let f = Fixture::new(None);
+            f.put("base", "file.c", "old\n");
+            f.put("work", "file.c", "new\n");
+            f.put("project", "file.c", "old\n");
+            for directory in ["base", "work", "project"] {
+                f.put(directory, "context.txt", "same\n");
+            }
+            let plan = f.plan().unwrap();
+            f.put("base", "context.txt", "rewritten baseline\n");
+            if missing_target {
+                fs::remove_file(f.project.join("context.txt")).unwrap();
+            } else {
+                f.put("project", "context.txt", "a different target length\n");
+            }
+            let report = compare_copied_context(&plan, f.temp.path(), None).unwrap();
+            assert_eq!(report.status, ContextStatus::Unknown);
+            assert_eq!((report.unknown, report.different), (1, 0));
+        }
+    }
+
+    #[test]
+    fn fingerprint_budget_limits_files_and_scanned_bytes() {
+        let mut budget = ContextFingerprintBudget {
+            remaining_files: 2,
+            remaining_bytes: 3,
+        };
+        assert!(budget.capture(b"too long").is_none());
+        assert!(budget.capture(b"ok").is_some());
+        assert!(budget.capture(&[0xff]).is_none());
+        assert!(budget.capture(b"").is_none());
+        assert_eq!(budget.remaining_bytes, 0);
+    }
+
+    #[test]
+    fn plan_id_changes_when_copied_unchanged_contents_or_modes_change() {
+        for change_mode in [false, true] {
+            let f = Fixture::new(None);
+            f.put("base", "file.c", "old\n");
+            f.put("work", "file.c", "new\n");
+            f.put("project", "file.c", "old\n");
+            for directory in ["base", "work", "project"] {
+                f.put(directory, "context.txt", "same\n");
+            }
+            let original = f.plan().unwrap().id().to_owned();
+            if change_mode {
+                for directory in ["base", "work"] {
+                    let path = f.workspace.join(directory).join("context.txt");
+                    let mode = fs::metadata(&path).unwrap().permissions().mode();
+                    fs::set_permissions(path, Permissions::from_mode(mode ^ 0o100)).unwrap();
+                }
+            } else {
+                f.put("base", "context.txt", "rewritten\n");
+                f.put("work", "context.txt", "rewritten\n");
+            }
+            let revised = f.plan().unwrap().id().to_owned();
+            assert_ne!(original, revised);
+        }
     }
 
     #[test]

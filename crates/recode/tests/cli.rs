@@ -2791,11 +2791,11 @@ fn strict_swarm_apply_rechecks_synthetic_check_evidence_end_to_end() {
     );
     assert!(!String::from_utf8_lossy(&context.stdout).contains("shared context"));
     let context: serde_json::Value = serde_json::from_slice(&context.stdout).unwrap();
-    assert_eq!(context["format"], "recode-swarm-context@v2");
+    assert_eq!(context["format"], "recode-swarm-context@v3");
     assert_eq!(context["plan_id"], id);
     assert_eq!(context["scope"], "copied_unchanged_regular_files");
     assert_eq!(context["plan_id_binds_scope"], true);
-    assert_eq!(context["plan_id_binds_context_contents"], false);
+    assert_eq!(context["plan_id_binds_context_contents"], true);
     assert_eq!(
         context["compared_attributes"],
         "contents_and_unix_mode_bits"
@@ -2811,6 +2811,7 @@ fn strict_swarm_apply_rechecks_synthetic_check_evidence_end_to_end() {
     assert_eq!(context["atomic"], false);
     assert_eq!(context["status"], "identical");
     assert_eq!(context["copied_unchanged_files"], 1);
+    assert_eq!(context["unbound_files"], 0);
     assert_eq!(context["examined"], 1);
     assert_eq!(context["authenticated"], false);
     let human = run(
@@ -2850,6 +2851,54 @@ fn strict_swarm_apply_rechecks_synthetic_check_evidence_end_to_end() {
         )
         .unwrap();
     }
+
+    for directory in ["base", "work", "check-reference"] {
+        fs::write(
+            workspace.join(directory).join("context.txt"),
+            "rewritten context\n",
+        )
+        .unwrap();
+    }
+    fs::write(project.join("context.txt"), "rewritten context\n").unwrap();
+    let rewritten = run(
+        temp.path(),
+        &project,
+        &["--swarm-plan", workspace_arg, "--swarm-plan-json"],
+    );
+    assert!(
+        rewritten.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rewritten.stderr)
+    );
+    let rewritten: serde_json::Value = serde_json::from_slice(&rewritten.stdout).unwrap();
+    assert_eq!(rewritten["check"]["matches_current_proposal"], true);
+    assert_ne!(rewritten["plan_id"], id);
+    let blocked = run(
+        temp.path(),
+        &project,
+        &[
+            "--swarm-apply",
+            workspace_arg,
+            "--swarm-plan-id",
+            id,
+            "--swarm-require-context-match",
+        ],
+    );
+    assert!(!blocked.status.success());
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("plan ID does not match"));
+    assert_eq!(
+        fs::read_to_string(project.join("file.txt")).unwrap(),
+        "before\n"
+    );
+    assert!(!workspace.join("apply.jsonl").exists());
+    for directory in ["base", "work", "check-reference"] {
+        fs::write(
+            workspace.join(directory).join("context.txt"),
+            "shared context\n",
+        )
+        .unwrap();
+    }
+    fs::write(project.join("context.txt"), "shared context\n").unwrap();
 
     fs::write(project.join("context.txt"), "changed context\n").unwrap();
     let drift = run(temp.path(), &project, &context_args);
