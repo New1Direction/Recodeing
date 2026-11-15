@@ -211,7 +211,16 @@ pub(super) fn print_capabilities() -> Result<()> {
         "record_requires_prepared_layout": true,
         "record_filename_only": true,
         "record_runs_agents": false,
-        "record_updates_metrics": false,
+        "record_updates_metrics": true,
+        "record_collects_metrics": false,
+        "record_metric_unknown_value": "unknown",
+        "record_omitted_metrics_preserved": true,
+        "record_metric_flags": {
+            "first": {"elapsed_ms":"--first-elapsed-ms", "input_tokens":"--first-input-tokens",
+                "output_tokens":"--first-output-tokens", "cost_micro_usd":"--first-cost-micro-usd"},
+            "second": {"elapsed_ms":"--second-elapsed-ms", "input_tokens":"--second-input-tokens",
+                "output_tokens":"--second-output-tokens", "cost_micro_usd":"--second-cost-micro-usd"}
+        },
         "text_flag": "--text",
         "text_omits_fixture_paths": true,
         "text_exits_nonzero_on_unscored": true,
@@ -236,7 +245,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         "unix_only": true
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v45",
+        "format": "recode-cli-capabilities@v46",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "swarm_handoff": {

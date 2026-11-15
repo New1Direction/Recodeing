@@ -55,6 +55,17 @@ fn prepare(root: &Path, case: &str, directory: &str, first: &str, second: &str) 
 }
 
 fn record(root: &Path, manifest: &str, output: &str, first: &str, second: &str) -> Output {
+    record_with_metrics(root, manifest, output, first, second, &[])
+}
+
+fn record_with_metrics(
+    root: &Path,
+    manifest: &str,
+    output: &str,
+    first: &str,
+    second: &str,
+    metrics: &[&str],
+) -> Output {
     Command::new(env!("CARGO_BIN_EXE_recode"))
         .current_dir(root)
         .env_clear()
@@ -65,6 +76,7 @@ fn record(root: &Path, manifest: &str, output: &str, first: &str, second: &str) 
             "evaluate", "record", manifest, "--output", output, "--first", first, "--second",
             second,
         ])
+        .args(metrics)
         .output()
         .unwrap()
 }
@@ -476,6 +488,130 @@ fn record_refuses_overwrites_and_invalid_output_paths() {
     assert!(!missing.status.success());
     assert!(!prepared.join("missing.json").exists());
     assert_eq!(fs::read(prepared.join("comparison.json")).unwrap(), source);
+}
+
+#[test]
+fn record_accepts_reported_metrics_and_keeps_unknown_distinct_from_zero() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    assert!(
+        prepare(root, CASE, "paired", "First", "Second")
+            .status
+            .success()
+    );
+    let prepared = root.join("paired");
+    let source_path = prepared.join("comparison.json");
+    let mut source: Value = serde_json::from_slice(&fs::read(&source_path).unwrap()).unwrap();
+    source["runs"][0]["metrics"]["cost_micro_usd"] = json!(1000);
+    fs::write(&source_path, source.to_string()).unwrap();
+    let original = fs::read(&source_path).unwrap();
+
+    let result = record_with_metrics(
+        &prepared,
+        "comparison.json",
+        "ready.json",
+        "completed",
+        "completed",
+        &[
+            "--first-elapsed-ms",
+            "1250",
+            "--first-input-tokens",
+            "0",
+            "--first-output-tokens",
+            "18446744073709551615",
+            "--first-cost-micro-usd",
+            "unknown",
+            "--second-elapsed-ms",
+            "1400",
+            "--second-input-tokens",
+            "12",
+            "--second-output-tokens",
+            "1",
+            "--second-cost-micro-usd",
+            "250000",
+        ],
+    );
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fs::read(&source_path).unwrap(), original);
+    let ready: Value =
+        serde_json::from_slice(&fs::read(prepared.join("ready.json")).unwrap()).unwrap();
+    assert_eq!(
+        ready["runs"][0]["metrics"],
+        json!({
+            "elapsed_ms":1250,"input_tokens":0,"output_tokens":u64::MAX,"cost_micro_usd":null
+        })
+    );
+    assert_eq!(
+        ready["runs"][1]["metrics"],
+        json!({
+            "elapsed_ms":1400,"input_tokens":12,"output_tokens":1,"cost_micro_usd":250000
+        })
+    );
+    let comparison = command(&prepared, "ready.json");
+    assert!(comparison.status.success());
+    let report: Value = serde_json::from_slice(&comparison.stdout).unwrap();
+    assert_eq!(
+        report["pairs"][0]["metric_differences"]["input_tokens"],
+        json!({"first_vs_second":"lower","absolute_difference":"12"})
+    );
+    assert!(report["pairs"][0]["metric_differences"]["cost_micro_usd"].is_null());
+
+    let updated = record_with_metrics(
+        &prepared,
+        "ready.json",
+        "updated.json",
+        "completed",
+        "completed",
+        &[
+            "--first-input-tokens",
+            "unknown",
+            "--second-cost-micro-usd",
+            "0",
+        ],
+    );
+    assert!(updated.status.success());
+    let updated: Value =
+        serde_json::from_slice(&fs::read(prepared.join("updated.json")).unwrap()).unwrap();
+    assert!(updated["runs"][0]["metrics"]["input_tokens"].is_null());
+    assert_eq!(updated["runs"][0]["metrics"]["output_tokens"], u64::MAX);
+    assert_eq!(updated["runs"][1]["metrics"]["cost_micro_usd"], 0);
+    assert_eq!(updated["runs"][1]["metrics"]["elapsed_ms"], 1400);
+
+    let partial = record_with_metrics(
+        &prepared,
+        "comparison.json",
+        "partial-metrics.json",
+        "completed",
+        "interrupted",
+        &["--first-elapsed-ms", "0", "--second-elapsed-ms", "10"],
+    );
+    assert!(partial.status.success());
+    let partial_comparison = command_text(&prepared, "partial-metrics.json");
+    assert!(!partial_comparison.status.success());
+    let partial_text = String::from_utf8(partial_comparison.stdout).unwrap();
+    assert!(partial_text.contains("Reported (possibly partial): time 10 ms"));
+    assert!(partial_text.contains("Time: unknown"));
+
+    let fake_secret = format!("ghp_{}", "a".repeat(36));
+    for bad in ["-1", "18446744073709551616", "1.5", &fake_secret] {
+        let result = record_with_metrics(
+            &prepared,
+            "comparison.json",
+            "invalid.json",
+            "completed",
+            "completed",
+            &["--first-elapsed-ms", bad],
+        );
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&result.stderr).contains(bad));
+        assert!(!prepared.join("invalid.json").exists());
+    }
+    assert_eq!(fs::read(&source_path).unwrap(), original);
 }
 
 #[test]

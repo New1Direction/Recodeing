@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v45` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v46` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -1839,8 +1839,30 @@ recode evaluate compare ready.json --text
 
 Choose `errored`, `interrupted`, or `not-run` instead of `completed` where appropriate. These are
 operator-reported states; recording them does not run agents or verify what happened. The command
-creates a new manifest and leaves the source unchanged. It preserves any existing measurements but
-does not collect them; edit measurements only when known.
+creates a new manifest and leaves the source unchanged. It does not collect measurements.
+
+You can optionally provide measurements you recorded yourself. For example:
+
+```sh
+recode evaluate record comparison.json --output measured.json \
+  --first completed --second completed \
+  --first-elapsed-ms 1250 --second-elapsed-ms 1400 \
+  --first-input-tokens 4500 --second-input-tokens 5200
+```
+
+The available flags are:
+
+| Measurement | First run | Second run |
+| --- | --- | --- |
+| Elapsed time in milliseconds | `--first-elapsed-ms` | `--second-elapsed-ms` |
+| Input tokens | `--first-input-tokens` | `--second-input-tokens` |
+| Output tokens | `--first-output-tokens` | `--second-output-tokens` |
+| Cost in millionths of a US dollar | `--first-cost-micro-usd` | `--second-cost-micro-usd` |
+
+For example, `250000` micro-USD means $0.25. Values must be non-negative whole numbers up to
+18,446,744,073,709,551,615. Omitting a flag preserves its existing value; starter measurements are
+unknown. To clear a value, supply `unknown`. An explicitly reported `0` remains zero. Measurements
+for interrupted or errored runs may be partial and are labeled accordingly in the comparison.
 
 `record` handles the prepared one-case, one-attempt layout and expects the `first` and `second`
 directories in the current directory. A completed run needs its directory present and not a symlink.

@@ -51,6 +51,8 @@ pub(super) enum Action {
         /// Second run: completed, errored, interrupted, or not-run.
         #[arg(long)]
         second: String,
+        #[command(flatten)]
+        metrics: RecordMetricsArgs,
     },
     /// Regrade a planned two-agent comparison and report scored and unscored pairs.
     Compare {
@@ -60,6 +62,34 @@ pub(super) enum Action {
         #[arg(long)]
         text: bool,
     },
+}
+
+#[derive(clap::Args)]
+pub(super) struct RecordMetricsArgs {
+    /// First run's elapsed milliseconds, or unknown.
+    #[arg(long, allow_hyphen_values = true)]
+    first_elapsed_ms: Option<String>,
+    /// First run's input tokens, or unknown.
+    #[arg(long, allow_hyphen_values = true)]
+    first_input_tokens: Option<String>,
+    /// First run's output tokens, or unknown.
+    #[arg(long, allow_hyphen_values = true)]
+    first_output_tokens: Option<String>,
+    /// First run's cost in millionths of a US dollar, or unknown.
+    #[arg(long, allow_hyphen_values = true)]
+    first_cost_micro_usd: Option<String>,
+    /// Second run's elapsed milliseconds, or unknown.
+    #[arg(long, allow_hyphen_values = true)]
+    second_elapsed_ms: Option<String>,
+    /// Second run's input tokens, or unknown.
+    #[arg(long, allow_hyphen_values = true)]
+    second_input_tokens: Option<String>,
+    /// Second run's output tokens, or unknown.
+    #[arg(long, allow_hyphen_values = true)]
+    second_output_tokens: Option<String>,
+    /// Second run's cost in millionths of a US dollar, or unknown.
+    #[arg(long, allow_hyphen_values = true)]
+    second_cost_micro_usd: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -395,7 +425,7 @@ fn prepare(case: &str, directory: &Path, first_agent: &str, second_agent: &str) 
     }
     writeln!(
         stdout,
-        "Measurements are optional and remain operator-supplied."
+        "Measurements are optional and remain operator-supplied; see evaluate record --help for the flags."
     )?;
     stdout
         .flush()
@@ -420,6 +450,68 @@ fn recorded_state(value: &str) -> Result<RunState> {
 }
 
 #[cfg(unix)]
+fn reported_metric(value: Option<&str>) -> Result<Option<Option<u64>>> {
+    match value {
+        None => Ok(None),
+        Some("unknown") => Ok(Some(None)),
+        Some(number) if !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()) => {
+            let value = number.parse::<u64>().map_err(|_| {
+                anyhow::anyhow!(
+                    "measurements must be whole numbers from 0 to 18446744073709551615, or unknown"
+                )
+            })?;
+            Ok(Some(Some(value)))
+        }
+        _ => bail!("measurements must be whole numbers from 0 to 18446744073709551615, or unknown"),
+    }
+}
+
+#[cfg(unix)]
+struct MetricsUpdate {
+    elapsed_ms: Option<Option<u64>>,
+    input_tokens: Option<Option<u64>>,
+    output_tokens: Option<Option<u64>>,
+    cost_micro_usd: Option<Option<u64>>,
+}
+
+#[cfg(unix)]
+impl MetricsUpdate {
+    fn apply(&self, metrics: &mut Metrics) {
+        if let Some(value) = self.elapsed_ms {
+            metrics.elapsed_ms = value;
+        }
+        if let Some(value) = self.input_tokens {
+            metrics.input_tokens = value;
+        }
+        if let Some(value) = self.output_tokens {
+            metrics.output_tokens = value;
+        }
+        if let Some(value) = self.cost_micro_usd {
+            metrics.cost_micro_usd = value;
+        }
+    }
+}
+
+#[cfg(unix)]
+impl RecordMetricsArgs {
+    fn updates(&self) -> Result<(MetricsUpdate, MetricsUpdate)> {
+        let first = MetricsUpdate {
+            elapsed_ms: reported_metric(self.first_elapsed_ms.as_deref())?,
+            input_tokens: reported_metric(self.first_input_tokens.as_deref())?,
+            output_tokens: reported_metric(self.first_output_tokens.as_deref())?,
+            cost_micro_usd: reported_metric(self.first_cost_micro_usd.as_deref())?,
+        };
+        let second = MetricsUpdate {
+            elapsed_ms: reported_metric(self.second_elapsed_ms.as_deref())?,
+            input_tokens: reported_metric(self.second_input_tokens.as_deref())?,
+            output_tokens: reported_metric(self.second_output_tokens.as_deref())?,
+            cost_micro_usd: reported_metric(self.second_cost_micro_usd.as_deref())?,
+        };
+        Ok((first, second))
+    }
+}
+
+#[cfg(unix)]
 fn local_filename(path: &Path) -> Result<&str> {
     use std::path::Component;
 
@@ -438,11 +530,18 @@ fn local_filename(path: &Path) -> Result<&str> {
 }
 
 #[cfg(unix)]
-fn record(manifest_path: &Path, output_path: &Path, first: &str, second: &str) -> Result<()> {
+fn record(
+    manifest_path: &Path,
+    output_path: &Path,
+    first: &str,
+    second: &str,
+    metrics: &RecordMetricsArgs,
+) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
 
     let first = recorded_state(first)?;
     let second = recorded_state(second)?;
+    let (first_metrics, second_metrics) = metrics.updates()?;
     let manifest_name = local_filename(manifest_path)?;
     let output_name = local_filename(output_path)?;
     let mut manifest = read_manifest(Path::new(manifest_name))?;
@@ -466,7 +565,11 @@ fn record(manifest_path: &Path, output_path: &Path, first: &str, second: &str) -
         {
             bail!("record requires the prepared first and second fixture directories");
         }
-        let state = if run.arm == "first" { first } else { second };
+        let (state, updates) = if run.arm == "first" {
+            (first, &first_metrics)
+        } else {
+            (second, &second_metrics)
+        };
         if state == RunState::Completed {
             let metadata = fs::symlink_metadata(&run.arm).map_err(|_| {
                 anyhow::anyhow!("a completed run's fixture directory is unavailable")
@@ -479,6 +582,7 @@ fn record(manifest_path: &Path, output_path: &Path, first: &str, second: &str) -
             run.fixture_dir = None;
         }
         run.state = state;
+        updates.apply(&mut run.metrics);
     }
     validate(&manifest)?;
     let value = serde_json::to_value(&manifest).context("cannot prepare the recorded manifest")?;
@@ -512,6 +616,7 @@ fn record(manifest_path: &Path, output_path: &Path, first: &str, second: &str) -
         stdout,
         "Original manifest was not changed. No agents or models were run."
     )?;
+    writeln!(stdout, "Measurements are operator-supplied and unverified.")?;
     if let Some(executable) = displayable_executable() {
         writeln!(
             stdout,
@@ -532,7 +637,13 @@ fn record(manifest_path: &Path, output_path: &Path, first: &str, second: &str) -
 }
 
 #[cfg(not(unix))]
-fn record(_manifest_path: &Path, _output_path: &Path, _first: &str, _second: &str) -> Result<()> {
+fn record(
+    _manifest_path: &Path,
+    _output_path: &Path,
+    _first: &str,
+    _second: &str,
+    _metrics: &RecordMetricsArgs,
+) -> Result<()> {
     bail!("offline fixture recording is supported only on Unix")
 }
 
@@ -796,7 +907,8 @@ pub(super) fn run(action: Action) -> Result<()> {
             output,
             first,
             second,
-        } => return record(&manifest, &output, &first, &second),
+            metrics,
+        } => return record(&manifest, &output, &first, &second, &metrics),
         Action::Compare { manifest, text } => (manifest, text),
     };
     let (report, complete) = compare(read_manifest(&manifest)?)?;
