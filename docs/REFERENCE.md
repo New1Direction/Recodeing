@@ -1470,7 +1470,9 @@ captured in the plan also matches that input. It is `false` if an observed compa
 block apply.
 Both checks read files relative to the same opened reference directory, and the planned-file
 comparison uses the bytes and modes captured for the plan. Observed file changes during these
-bounded reads make the comparison unavailable. These reads are not atomic. The
+bounded reads make the comparison unavailable. On Unix, the work and reference root paths are
+checked against their opened directories during the comparison; replacing either root makes the
+result unavailable when the replacement is observed. These reads are not atomic. The
 comparison does not cover directory state, the test environment, later changes in the target
 project, or whether the check actually tested the changed behavior. It is not a tamper-proof
 receipt; concurrent filesystem changes can race the comparison. The retained reference is another

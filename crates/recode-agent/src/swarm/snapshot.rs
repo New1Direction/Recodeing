@@ -69,6 +69,24 @@ pub(super) fn safe_relative(path: &Path) -> Option<String> {
     Some(text.replace(std::path::MAIN_SEPARATOR, "/"))
 }
 
+/// Check that a visible directory is still the directory represented by an open handle.
+#[cfg(unix)]
+pub(super) fn directory_matches(path: &Path, opened: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    fs::symlink_metadata(path).is_ok_and(|current| {
+        current.is_dir()
+            && current.dev() == opened.dev()
+            && current.ino() == opened.ino()
+            && current.mode() == opened.mode()
+    })
+}
+
+#[cfg(not(unix))]
+pub(super) fn directory_matches(path: &Path, _opened: &fs::Metadata) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|current| current.is_dir())
+}
+
 pub(super) fn excluded_directory(name: &std::ffi::OsStr) -> bool {
     let Some(name) = name.to_str() else {
         return true;
@@ -836,24 +854,35 @@ fn same_regular_files_with_reference_inner(
     left: &Path,
     right: &Path,
     right_root: &File,
+    after_metadata: impl FnMut(),
+) -> Result<bool, String> {
+    let left_root = recode_ffi::open_directory(left).map_err(|_| "cannot open a swarm copy")?;
+    let left_identity = left_root
+        .metadata()
+        .map_err(|_| "cannot inspect a swarm copy")?;
+    let right_identity = right_root
+        .metadata()
+        .map_err(|_| "cannot inspect a swarm copy")?;
+    if !directory_matches(left, &left_identity) || !directory_matches(right, &right_identity) {
+        return Err("a swarm copy changed during comparison".into());
+    }
+    let result = compare_regular_files_pinned(left, right, &left_root, right_root, after_metadata);
+    if !directory_matches(left, &left_identity) || !directory_matches(right, &right_identity) {
+        return Err("a swarm copy changed during comparison".into());
+    }
+    result
+}
+
+#[cfg(unix)]
+fn compare_regular_files_pinned(
+    left: &Path,
+    right: &Path,
+    left_root: &File,
+    right_root: &File,
     mut after_metadata: impl FnMut(),
 ) -> Result<bool, String> {
     use std::os::unix::fs::PermissionsExt;
 
-    for root in [left, right] {
-        let metadata = fs::symlink_metadata(root).map_err(|_| "cannot inspect a swarm copy")?;
-        if !metadata.is_dir() || metadata.file_type().is_symlink() {
-            return Err("a swarm copy is not a directory".into());
-        }
-    }
-    let left_root = recode_ffi::open_directory(left).map_err(|_| "cannot open a swarm copy")?;
-    if !right_root
-        .metadata()
-        .map_err(|_| "cannot inspect a swarm copy")?
-        .is_dir()
-    {
-        return Err("a swarm copy is not a directory".into());
-    }
     let left = files(left)?;
     let right = files(right)?;
     if left.keys().ne(right.keys()) {
@@ -862,7 +891,7 @@ fn same_regular_files_with_reference_inner(
     let mut total = 0u64;
     for name in left.keys() {
         let relative = Path::new(name);
-        let left_file = open_file_beneath(&left_root, relative)?;
+        let left_file = open_file_beneath(left_root, relative)?;
         let right_file = open_file_beneath(right_root, relative)?;
         let left_meta = left_file
             .metadata()
@@ -1078,6 +1107,46 @@ mod tests {
                 });
             assert!(result.is_err(), "accepted {change}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn retained_check_comparison_refuses_replaced_roots() {
+        for replace_left in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let left = temp.path().join("left");
+            let right = temp.path().join("right");
+            fs::create_dir(&left).unwrap();
+            fs::create_dir(&right).unwrap();
+            fs::write(left.join("file"), "matching").unwrap();
+            fs::write(right.join("file"), "matching").unwrap();
+            let right_root = recode_ffi::open_directory(&right).unwrap();
+            let root = if replace_left { &left } else { &right };
+            let mut swapped = false;
+            let result =
+                same_regular_files_with_reference_inner(&left, &right, &right_root, || {
+                    if !swapped {
+                        fs::rename(root, temp.path().join("old-root")).unwrap();
+                        fs::create_dir(root).unwrap();
+                        fs::write(root.join("file"), "replacement").unwrap();
+                        swapped = true;
+                    }
+                });
+            assert!(result.is_err());
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let left = temp.path().join("left");
+        let right = temp.path().join("right");
+        fs::create_dir(&left).unwrap();
+        fs::create_dir(&right).unwrap();
+        fs::write(left.join("file"), "matching").unwrap();
+        fs::write(right.join("file"), "matching").unwrap();
+        let right_root = recode_ffi::open_directory(&right).unwrap();
+        fs::rename(&right, temp.path().join("old-root")).unwrap();
+        fs::create_dir(&right).unwrap();
+        fs::write(right.join("file"), "replacement").unwrap();
+        assert!(same_regular_files_with_reference(&left, &right, &right_root).is_err());
     }
 
     #[cfg(unix)]

@@ -249,8 +249,8 @@ fn compare_copied_context_with_limits<'a>(
     let project_identity = project
         .metadata()
         .map_err(|_| invalid("cannot inspect the target project"))?;
-    if !context_root_matches(&base_path, &baseline_identity)
-        || !context_root_matches(&plan.project, &project_identity)
+    if !snapshot::directory_matches(&base_path, &baseline_identity)
+        || !snapshot::directory_matches(&plan.project, &project_identity)
     {
         return Err(invalid("a context directory changed during comparison"));
     }
@@ -349,29 +349,12 @@ fn compare_copied_context_with_limits<'a>(
     } else {
         ContextStatus::Identical
     };
-    if !context_root_matches(&base_path, &baseline_identity)
-        || !context_root_matches(&plan.project, &project_identity)
+    if !snapshot::directory_matches(&base_path, &baseline_identity)
+        || !snapshot::directory_matches(&plan.project, &project_identity)
     {
         return Err(invalid("a context directory changed during comparison"));
     }
     Ok(report)
-}
-
-#[cfg(unix)]
-fn context_root_matches(path: &Path, opened: &fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-
-    fs::symlink_metadata(path).is_ok_and(|current| {
-        current.is_dir()
-            && current.dev() == opened.dev()
-            && current.ino() == opened.ino()
-            && current.mode() == opened.mode()
-    })
-}
-
-#[cfg(not(unix))]
-fn context_root_matches(path: &Path, _opened: &fs::Metadata) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|current| current.is_dir())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -701,15 +684,28 @@ fn check_matches_current_proposal(
     {
         return None;
     }
+    let work = workspace.join("work");
     let reference = workspace.join(stage.directory());
+    let work_directory = recode_ffi::open_directory(&work).ok()?;
     let directory = recode_ffi::open_directory(&reference).ok()?;
-    if !snapshot::same_regular_files_with_reference(&workspace.join("work"), &reference, &directory)
-        .ok()?
+    let work_identity = work_directory.metadata().ok()?;
+    let reference_identity = directory.metadata().ok()?;
+    if !snapshot::directory_matches(&work, &work_identity)
+        || !snapshot::directory_matches(&reference, &reference_identity)
     {
+        return None;
+    }
+    if !snapshot::same_regular_files_with_reference(&work, &reference, &directory).ok()? {
         return Some(false);
     }
     after_work_comparison();
-    planned_changes_match_reference(&directory, changes)
+    let result = planned_changes_match_reference(&directory, changes);
+    if !snapshot::directory_matches(&work, &work_identity)
+        || !snapshot::directory_matches(&reference, &reference_identity)
+    {
+        return None;
+    }
+    result
 }
 
 #[cfg(unix)]
@@ -2442,7 +2438,48 @@ mod tests {
         )
         .unwrap();
         assert_eq!(plan.changes[0].after, b"planned but unchecked\n");
-        assert_eq!(plan.check_matches_current_proposal(), Some(false));
+        assert_eq!(plan.check_matches_current_proposal(), None);
+    }
+
+    #[test]
+    fn check_match_becomes_unknown_if_a_root_changes_after_work_comparison() {
+        for replace_work in [false, true] {
+            let f = checked_fixture();
+            assert_eq!(
+                f.plan().unwrap().check_matches_current_proposal(),
+                Some(true)
+            );
+            let root = f.workspace.join(if replace_work {
+                "work"
+            } else {
+                "check-reference"
+            });
+            let plan = plan_inner(
+                &f.workspace,
+                &f.project,
+                f.temp.path(),
+                None,
+                || {},
+                || {},
+                || {
+                    fs::rename(&root, f.workspace.join("old-copy")).unwrap();
+                    fs::create_dir(&root).unwrap();
+                    fs::write(root.join("file.c"), "replacement\n").unwrap();
+                },
+            )
+            .unwrap();
+            assert_eq!(plan.check_matches_current_proposal(), None);
+            let id = plan.id().to_owned();
+            assert!(matches!(
+                apply_with_matching_check(plan, &id),
+                Err(HandoffError::CheckUnverified)
+            ));
+            assert_eq!(
+                fs::read_to_string(f.project.join("file.c")).unwrap(),
+                "old\n"
+            );
+            assert!(!f.workspace.join("apply.jsonl").exists());
+        }
     }
 
     #[test]
