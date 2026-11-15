@@ -27,6 +27,7 @@ mod imorb;
 mod line;
 mod live_input;
 mod mcp;
+mod skill_inventory;
 mod skill_review;
 
 #[derive(Parser)]

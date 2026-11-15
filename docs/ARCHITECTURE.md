@@ -82,7 +82,8 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v13` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v14` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-skill-inventory@v1` | `crates/recode/src/skill_inventory.rs` | Bounded project-only candidate paths and incomplete-scan status; not an inspection or selection |
 | `recode-skill-review@v1` | `crates/recode-agent/src/skills.rs` | Redacted snapshots and an optional ID binding selected skills to a project path; not authentication |
 | `recode-mcp-fingerprint@v2` | `crates/recode-mcp/src/config.rs` | Project MCP approval identity; version 1 approvals require renewed approval |
 | `recode-mcp-inventory@v1` | `crates/recode/src/mcp.rs` | Offline view of configured MCP server preflight and stored approval state |
@@ -131,6 +132,10 @@ still change, and mount points and mount changes are outside this path check; th
 Offline review uses the same snapshot reader. Its optional ID is checked against the redacted,
 normalized selected snapshots and canonical project path before the conversation starts; it does
 not bind raw file bytes, ignored metadata or filesystem identity.
+Explicit project skill listing uses native directory handles, bounded enumeration and no-follow
+child opens. It reports candidate paths only; inspection and selection reopen and validate them.
+The native ABI adds child-directory opening and bounded directory listing. The listing's entry
+types can change after observation; directory renames and mount changes are not prevented.
 
 ## Decisions that are settled
 

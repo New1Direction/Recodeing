@@ -91,6 +91,23 @@ rcn_status rcn_open_directory(const char *path, int32_t *out_fd);
  * Thread-safe. */
 rcn_status rcn_open_regular_beneath(int32_t root_fd, const char *relative, int32_t *out_fd);
 
+/* Open one direct child directory relative to a borrowed directory descriptor, without following
+ * a symlink. `name` must be one nonempty component of at most 255 bytes, excluding "." and "..".
+ * On success *out_fd is a new close-on-exec descriptor owned by the caller; on failure it is -1.
+ * The parent is not closed or repositioned. Directory renames, mount points and changes to an
+ * already-open directory are not prevented. Filesystem I/O may block. Thread-safe. */
+rcn_status rcn_open_child_directory(int32_t parent_fd, const char *name, int32_t *out_fd);
+
+/* List one open directory without following entry symlinks. Each record in the returned buffer
+ * is a one-byte type ('d' directory, 'f' singly-linked regular file, 'h' other regular file,
+ * 'l' symlink, 'o' other, 'u' unknown),
+ * followed by the filename bytes and a NUL. Dot entries are omitted; order is unspecified.
+ * `max_entries` must be 1..4096 and `max_bytes` 1..1048576. Exceeding either returns
+ * RCN_E_RANGE with an empty output, never a partial list. Entry types can become stale immediately.
+ * `out` must be zeroed on entry; the caller frees a successful buffer with rcn_buf_free. The
+ * borrowed directory is not closed or repositioned. Filesystem I/O may block. Thread-safe. */
+rcn_status rcn_list_directory(int32_t dir_fd, uint32_t max_entries, size_t max_bytes, rcn_buf *out);
+
 /* ============================================================================================
  * proc
  * ========================================================================================== */

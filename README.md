@@ -66,7 +66,8 @@ Leave out `-x` and its prompt for an interactive session; enter `/quit` to leave
 [getting started](docs/GETTING_STARTED.md) for providers and permission settings.
 You can also choose a reviewed project playbook with `--skill path/to/SKILL.md`; see
 [selected skills](docs/REFERENCE.md#selected-skills) for the limits and an offline example.
-Use `recode skills inspect path/to/SKILL.md` to review its redacted snapshot and optionally bind
+Use `recode skills list` to find project candidates, then `recode skills inspect path/to/SKILL.md`
+to review its redacted snapshot and optionally bind
 the selection to the report's ID.
 For scripts, a one-shot run can emit [JSON lines](docs/REFERENCE.md#json-output-for-scripts).
 The [Python live-session example](docs/REFERENCE.md#python-live-session-example) shows how a

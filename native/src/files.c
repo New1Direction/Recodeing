@@ -2,6 +2,7 @@
 #include "rcn_internal.h"
 
 #include <errno.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -99,5 +100,75 @@ rcn_status rcn_open_regular_beneath(int32_t root_fd, const char *relative, int32
     break;
   }
   if (owned >= 0) close(owned);
+  return result;
+}
+
+rcn_status rcn_open_child_directory(int32_t parent_fd, const char *name, int32_t *out_fd) {
+  if (out_fd == NULL) return RCN_E_INVAL;
+  *out_fd = -1;
+  if (parent_fd < 0 || name == NULL) return RCN_E_INVAL;
+  size_t length = strnlen(name, 256);
+  if (length == 0 || length > 255 || strchr(name, '/') != NULL ||
+      strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return RCN_E_INVAL;
+  struct stat parent;
+  if (fstat(parent_fd, &parent) != 0) return rcn_fail_sys(errno);
+  if (!S_ISDIR(parent.st_mode)) return RCN_E_INVAL;
+  int child = openat(parent_fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (child < 0) return rcn_fail_sys(errno);
+  *out_fd = child;
+  return RCN_OK;
+}
+
+rcn_status rcn_list_directory(int32_t dir_fd, uint32_t max_entries, size_t max_bytes, rcn_buf *out) {
+  if (out == NULL) return RCN_E_INVAL;
+  *out = (rcn_buf){0};
+  if (dir_fd < 0 || max_entries == 0 || max_entries > 4096 ||
+      max_bytes == 0 || max_bytes > 1048576) return RCN_E_INVAL;
+  struct stat directory;
+  if (fstat(dir_fd, &directory) != 0) return rcn_fail_sys(errno);
+  if (!S_ISDIR(directory.st_mode)) return RCN_E_INVAL;
+  /* openat creates an independent file description; dup would share the directory offset. */
+  int copy = openat(dir_fd, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (copy < 0) return rcn_fail_sys(errno);
+  DIR *stream = fdopendir(copy);
+  if (stream == NULL) {
+    int saved = errno;
+    close(copy);
+    return rcn_fail_sys(saved);
+  }
+  rcn_status result = RCN_OK;
+  int saved = 0;
+  uint32_t count = 0;
+  for (;;) {
+    errno = 0;
+    struct dirent *entry = readdir(stream);
+    if (entry == NULL) {
+      if (errno != 0) { saved = errno; result = RCN_E_SYS; }
+      break;
+    }
+    if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+    size_t length = strnlen(entry->d_name, 256);
+    if (length == 0 || length > 255 || count == max_entries ||
+        length + 2 > max_bytes || out->len > max_bytes - (length + 2)) {
+      result = RCN_E_RANGE;
+      break;
+    }
+    struct stat info;
+    uint8_t type = 'u';
+    if (fstatat(dir_fd, entry->d_name, &info, AT_SYMLINK_NOFOLLOW) == 0) {
+      type = S_ISDIR(info.st_mode) ? 'd' : S_ISREG(info.st_mode) ? (info.st_nlink == 1 ? 'f' : 'h') :
+             S_ISLNK(info.st_mode) ? 'l' : 'o';
+    }
+    if (rcn_buf_append_byte(out, type) != 0 ||
+        rcn_buf_append(out, entry->d_name, length) != 0 ||
+        rcn_buf_append_byte(out, 0) != 0) {
+      result = RCN_E_NOMEM;
+      break;
+    }
+    count++;
+  }
+  if (closedir(stream) != 0 && result == RCN_OK) { saved = errno; result = RCN_E_SYS; }
+  if (result != RCN_OK) rcn_buf_free(out);
+  if (result == RCN_E_SYS) return rcn_fail_sys(saved);
   return result;
 }

@@ -81,6 +81,17 @@ shortens long fields; it may still reveal other private information in project p
 
 ## Selected skills
 
+To find candidate skill paths in the current project without opening their contents, run:
+
+```sh
+recode skills list
+```
+
+The `recode-skill-inventory@v1` report lists candidates under `.recode/riffs`, `.agents/skills`
+and `.claude/skills`. It reports each location as complete, missing, partial or unavailable;
+inspect `complete` and `issues` before treating the list as exhaustive. Candidate paths are not
+automatically selected for the agent.
+
 You can select a `SKILL.md` file inside the project for a new conversation. Review it first, then
 pass its project-relative path with `--skill`; repeat the flag for up to eight files. The agent
 can list the selected names and descriptions and load a skill's instructions when useful. The
@@ -128,6 +139,19 @@ description are sent to the model; `license`, `compatibility` and `metadata` are
 enforced. The normal permission mode still applies to actions the model chooses to take; with the
 default `free` mode it can run commands without asking.
 
+**Inventory limits:** Listing is an explicit Unix-only, project-only scan. It does not read skill
+bodies, check YAML, activate skills, start programs, or scan personal skill directories. It
+examines at most 2,048 entries and 512 KiB of name and type records, returns at most 128 paths,
+and descends at most five directories below each search root. It skips symlinks, hard-linked
+candidates, names with control, direction or recognized credential patterns, `.git` and
+`node_modules`, and reports skipped or unreachable areas as incomplete. An observed candidate
+`SKILL.md` ends the search below that directory; `complete` refers to this defined scope, not
+every possible skill file in the project. An entry's type can change during or after the scan. A
+candidate may be oversized or invalid; use
+`skills inspect` to validate it. Directory renames, mount points and mount changes are not
+prevented, and filesystem I/O can block. Names that do not match known credential patterns may
+still reveal private information.
+
 **Review limits:** Inspection reads only the paths you name; it does not discover skills or start
 an agent, model or program. The ID binds the canonical project path and the selected **redacted,
 normalized snapshots**, not the raw files, filesystem identity, or ignored front-matter metadata.
@@ -148,7 +172,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v13` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v14` JSON object describing the built-in
 JSON input and output limits, questions, skills, and read-only delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.

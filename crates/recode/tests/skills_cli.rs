@@ -31,6 +31,16 @@ fn inspect(project: &Path, paths: &[&str]) -> Output {
         .unwrap()
 }
 
+fn inventory(project: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_recode"))
+        .current_dir(project)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .args(["skills", "list"])
+        .output()
+        .unwrap()
+}
+
 #[test]
 fn selected_skill_is_visible_to_a_scripted_model_without_running_a_program() {
     let temp = tempfile::tempdir().unwrap();
@@ -272,4 +282,158 @@ fn credential_like_paths_are_not_exposed_or_bound_in_a_review() {
     assert!(!report.status.success());
     assert!(!String::from_utf8_lossy(&report.stdout).contains(&secret));
     assert!(!String::from_utf8_lossy(&report.stderr).contains(&secret));
+}
+
+#[test]
+fn offline_inventory_finds_paths_without_reading_bodies_or_following_links() {
+    use std::os::unix::fs::symlink;
+    let project = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let a = project.path().join(".agents/skills/review");
+    let b = project.path().join(".claude/skills/group/test");
+    fs::create_dir_all(&a).unwrap();
+    fs::create_dir_all(&b).unwrap();
+    fs::write(
+        a.join("SKILL.md"),
+        "---\nname: review\ndescription: Review\n---\nPRIVATE_SKILL_BODY",
+    )
+    .unwrap();
+    fs::write(
+        b.join("SKILL.md"),
+        "---\nname: test\ndescription: Test\n---\nBody.",
+    )
+    .unwrap();
+    fs::write(outside.path().join("SKILL.md"), "OUTSIDE_PRIVATE_BODY").unwrap();
+    symlink(outside.path(), project.path().join(".agents/skills/escape")).unwrap();
+    let hard = project.path().join(".agents/skills/hard");
+    fs::create_dir(&hard).unwrap();
+    fs::hard_link(outside.path().join("SKILL.md"), hard.join("SKILL.md")).unwrap();
+    let report = inventory(project.path());
+    assert!(
+        report.status.success(),
+        "{}",
+        String::from_utf8_lossy(&report.stderr)
+    );
+    let raw = String::from_utf8(report.stdout).unwrap();
+    assert!(!raw.contains("PRIVATE_SKILL_BODY"));
+    assert!(!raw.contains("OUTSIDE_PRIVATE_BODY"));
+    let report: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(report["format"], "recode-skill-inventory@v1");
+    assert_eq!(report["complete"], false);
+    let paths: Vec<_> = report["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["path"].as_str().unwrap())
+        .collect();
+    assert!(paths.contains(&".agents/skills/review/SKILL.md"));
+    assert!(paths.contains(&".claude/skills/group/test/SKILL.md"));
+    assert!(
+        !paths
+            .iter()
+            .any(|path| path.contains("escape") || path.contains("hard"))
+    );
+    assert!(
+        inspect(project.path(), &[".agents/skills/review/SKILL.md"])
+            .status
+            .success()
+    );
+    assert!(!project.path().join("state").exists());
+}
+
+#[test]
+fn inventory_reports_depth_and_entry_limits_as_incomplete() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().join(".agents/skills");
+    fs::create_dir_all(root.join("a/b/c/d/e/f")).unwrap();
+    fs::write(root.join("a/b/c/d/e/f/SKILL.md"), "hidden").unwrap();
+    let depth = inventory(project.path());
+    assert!(depth.status.success());
+    let depth: Value = serde_json::from_slice(&depth.stdout).unwrap();
+    assert_eq!(depth["complete"], false);
+    assert!(depth["locations"].to_string().contains("depth_limit"));
+    assert!(depth["skills"].as_array().unwrap().is_empty());
+    for number in 0..2050 {
+        fs::write(root.join(format!("file-{number:04}")), "").unwrap();
+    }
+    let capped = inventory(project.path());
+    assert!(capped.status.success());
+    let capped: Value = serde_json::from_slice(&capped.stdout).unwrap();
+    assert_eq!(capped["complete"], false);
+    assert!(capped["locations"].to_string().contains("entry_limit"));
+}
+
+#[test]
+fn inventory_refuses_linked_roots_and_unsafe_directory_names() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    use std::os::unix::fs::symlink;
+    let project = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::create_dir_all(outside.path().join("skills/private")).unwrap();
+    fs::write(
+        outside.path().join("skills/private/SKILL.md"),
+        "OUTSIDE_SECRET",
+    )
+    .unwrap();
+    symlink(outside.path(), project.path().join(".agents")).unwrap();
+    let root = project.path().join(".claude/skills");
+    fs::create_dir_all(&root).unwrap();
+    let invalid = root.join(OsString::from_vec(vec![0xff]));
+    fs::create_dir(&invalid).unwrap();
+    fs::write(invalid.join("SKILL.md"), "NOT_PUBLIC").unwrap();
+    let secret = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456789");
+    fs::create_dir(root.join(&secret)).unwrap();
+    fs::write(root.join(&secret).join("SKILL.md"), "NOT_PUBLIC").unwrap();
+    let output = inventory(project.path());
+    assert!(output.status.success());
+    let raw = String::from_utf8(output.stdout).unwrap();
+    assert!(!raw.contains("OUTSIDE_SECRET"));
+    assert!(!raw.contains(&secret));
+    let report: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(report["complete"], false);
+    assert!(
+        report["locations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|location| location["path"] == ".agents/skills"
+                && location["status"] == "unavailable")
+    );
+    assert!(report["locations"].to_string().contains("unsafe_name"));
+    assert!(report["skills"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn inventory_reports_skill_limit_without_claiming_completeness() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().join(".agents/skills");
+    for number in 0..129 {
+        let directory = root.join(format!("skill-{number:03}"));
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("SKILL.md"), "body is not read").unwrap();
+    }
+    let output = inventory(project.path());
+    assert!(output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["complete"], false);
+    assert_eq!(report["skills"].as_array().unwrap().len(), 128);
+    assert!(report["locations"].to_string().contains("skill_limit"));
+}
+
+#[test]
+fn inventory_does_not_descend_into_a_candidate_skill_directory() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().join(".agents/skills/parent");
+    fs::create_dir_all(root.join("child")).unwrap();
+    fs::write(root.join("SKILL.md"), "parent body").unwrap();
+    fs::write(root.join("child/SKILL.md"), "nested body").unwrap();
+    let output = inventory(project.path());
+    assert!(output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["complete"], true);
+    assert_eq!(
+        report["skills"],
+        json!([{"path":".agents/skills/parent/SKILL.md"}])
+    );
 }

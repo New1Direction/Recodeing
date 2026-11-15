@@ -7,6 +7,8 @@ use std::path::PathBuf;
 
 #[derive(Subcommand)]
 pub(super) enum Action {
+    /// List bounded project skill paths without reading their bodies or following links.
+    List,
     /// Show redacted snapshots and a review ID without starting an agent or program.
     Inspect {
         /// Project-relative paths ending in SKILL.md (one to eight).
@@ -17,8 +19,10 @@ pub(super) enum Action {
 
 pub(super) async fn run(action: Action) -> Result<()> {
     let root = std::env::current_dir().context("cannot locate the project directory")?;
-    let Action::Inspect { files } = action;
-    let report = recode_agent::inspect_skills(root, files).await?;
+    let report = match action {
+        Action::List => super::skill_inventory::list(root).await?,
+        Action::Inspect { files } => recode_agent::inspect_skills(root, files).await?,
+    };
     let text = serde_json::to_string_pretty(&report)?;
     let mut stdout = std::io::stdout().lock();
     writeln!(stdout, "{}", super::json_terminal_safe(&text))

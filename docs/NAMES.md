@@ -65,7 +65,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Saved prompts, custom commands | **Presets** | Reusable prompts stored as Markdown files. | planned |
 | Execute mode (`-x`) | **One-shot** (`recode -x`) | Run one prompt with no UI and print the answer; approval questions are unavailable. | partial |
 | Stream JSON | **Line out** (`recode-line@v1`) | One JSON object per line for scripts. | Partial: queued and live text input with cut and unsend, and JSON output; live deltas planned |
-| Capability discovery | **Capabilities** (`recode-cli-capabilities@v13`) | Describe built-in integration modes without a model call. | available |
+| Capability discovery | **Capabilities** (`recode-cli-capabilities@v14`) | Describe built-in integration modes without a model call. | available |
 | SDK (TypeScript, Python) | **librecode** | A C header and a Rust crate that drive `recode` over line out. | planned |
 | IDE connect | **Tether** | The editor tells the agent which file and selection you are on. | not planned |
 
@@ -131,7 +131,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | Amp | Recodeing | In plain words | Status |
 | --- | --- | --- | --- |
 | `AGENTS.md` | **Charts** (`AGENTS.md`) | Initial user and ancestor guidance is saved as a snapshot; mentions, symlinks and subdirectory guidance are not yet loaded. | partial |
-| Skills (`SKILL.md`) | **Riffs** | Inspect and explicitly select project skill snapshots, optionally binding startup to a review ID. No automatic discovery or script startup. | partial |
+| Skills (`SKILL.md`) | **Riffs** | List candidate project paths, inspect and explicitly select snapshots, optionally binding startup to a review ID. No automatic discovery or script startup. | partial |
 | Plugins (TypeScript, on Bun) | **Pedals** | Small programs in any language that sit in the signal chain: they see each tool call and can pass, change or block it. | planned |
 | Plugin events | **Taps** | `take.start`, `turn.start`, `tool.call`, `tool.result`, `turn.end`. | planned |
 | Toolboxes (legacy) | **Rack** | Drop an executable in a folder and it becomes a tool. | planned |

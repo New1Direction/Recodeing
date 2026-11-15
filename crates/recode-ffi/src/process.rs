@@ -84,6 +84,13 @@ unsafe extern "C" {
     fn rcn_file_has_xattrs(fd: i32, out: *mut i32) -> i32;
     fn rcn_open_directory(path: *const c_char, out_fd: *mut i32) -> i32;
     fn rcn_open_regular_beneath(root_fd: i32, relative: *const c_char, out_fd: *mut i32) -> i32;
+    fn rcn_open_child_directory(parent_fd: i32, name: *const c_char, out_fd: *mut i32) -> i32;
+    fn rcn_list_directory(
+        dir_fd: i32,
+        max_entries: u32,
+        max_bytes: usize,
+        out: *mut NativeBuf,
+    ) -> i32;
     fn rcn_proc_spawn(opts: *const SpawnOpts, out: *mut *mut c_void) -> i32;
     fn rcn_proc_pump(
         proc: *mut c_void,
@@ -299,6 +306,101 @@ pub fn open_regular_beneath(root: &File, relative: &Path) -> Result<File, Native
         "open file beneath root",
     )?;
     take_open_fd(fd, "open file beneath root")
+}
+
+/// Type observed without following the directory entry. It may change immediately after listing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectoryEntryKind {
+    /// A directory as observed during listing.
+    Directory,
+    /// A regular file with exactly one link as observed during listing.
+    Regular,
+    /// A regular file with a link count other than one as observed during listing.
+    HardLinkedRegular,
+    /// A symbolic link, not followed by the listing.
+    Symlink,
+    /// Another known file type.
+    Other,
+    /// Its type could not be inspected.
+    Unknown,
+}
+
+/// One filename and its observed type. The filename can contain non-UTF-8 bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirectoryEntry {
+    pub name: OsString,
+    pub kind: DirectoryEntryKind,
+}
+
+/// Open one child directory without following symlinks. The returned file owns its descriptor.
+/// Directory renames, mount points, and changes to the opened directory are not prevented.
+pub fn open_child_directory(parent: &File, name: &OsStr) -> Result<File, NativeError> {
+    let name = c_string(name, "child directory name")?;
+    let mut fd = -1;
+    // SAFETY: parent stays open, and the C string and output pointer are valid for this call.
+    checked(
+        unsafe { rcn_open_child_directory(parent.as_raw_fd(), name.as_ptr(), &mut fd) },
+        "open child directory",
+    )?;
+    take_open_fd(fd, "open child directory")
+}
+
+/// List a borrowed directory with explicit entry and byte limits, without following symlinks.
+/// A limit error returns no partial listing; filesystem I/O may block and entry types may change.
+pub fn list_directory(
+    directory: &File,
+    max_entries: u32,
+    max_bytes: usize,
+) -> Result<Vec<DirectoryEntry>, NativeError> {
+    let mut buf = Buffer(NativeBuf {
+        ptr: ptr::null_mut(),
+        len: 0,
+        cap: 0,
+    });
+    // SAFETY: directory remains open, and the zeroed buffer is writable and freed on return.
+    checked(
+        unsafe { rcn_list_directory(directory.as_raw_fd(), max_entries, max_bytes, &mut buf.0) },
+        "list directory",
+    )?;
+    if buf.0.len == 0 {
+        return Ok(Vec::new());
+    }
+    if buf.0.ptr.is_null() || buf.0.len > max_bytes || buf.0.len >= buf.0.cap {
+        return Err(NativeError::Invalid("native directory listing"));
+    }
+    // SAFETY: a successful native call returns len initialized bytes until the buffer is freed.
+    let bytes = unsafe { std::slice::from_raw_parts(buf.0.ptr, buf.0.len) };
+    if bytes.last() != Some(&0) {
+        return Err(NativeError::Invalid("native directory listing"));
+    }
+    let mut entries = Vec::new();
+    for record in bytes[..bytes.len() - 1].split(|byte| *byte == 0) {
+        if record.len() < 2
+            || record.len() > 256
+            || record[1..].contains(&b'/')
+            || &record[1..] == b"."
+            || &record[1..] == b".."
+        {
+            return Err(NativeError::Invalid("native directory listing"));
+        }
+        let kind = match record[0] {
+            b'd' => DirectoryEntryKind::Directory,
+            b'f' => DirectoryEntryKind::Regular,
+            b'h' => DirectoryEntryKind::HardLinkedRegular,
+            b'l' => DirectoryEntryKind::Symlink,
+            b'o' => DirectoryEntryKind::Other,
+            b'u' => DirectoryEntryKind::Unknown,
+            _ => return Err(NativeError::Invalid("native directory listing")),
+        };
+        entries.push(DirectoryEntry {
+            name: OsString::from_vec(record[1..].to_vec()),
+            kind,
+        });
+    }
+    if entries.len() > max_entries as usize {
+        return Err(NativeError::Invalid("native directory listing"));
+    }
+    Ok(entries)
 }
 
 fn take_open_fd(fd: i32, operation: &'static str) -> Result<File, NativeError> {
