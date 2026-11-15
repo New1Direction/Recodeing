@@ -1117,6 +1117,34 @@ async fn tool_entries_the_protocol_does_not_allow_cost_one_tool_not_the_server()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn subscription_ending_just_before_a_crash_preserves_exit_diagnostics() {
+    let sandbox = Sandbox::new();
+    let mut def = fake("modern", &["--subscription-end-before-crash"]);
+    def.include_tools = vec!["crash".into()];
+    let hub = Hub::new(sandbox.options(vec![("fragile", def)], &[]));
+    hub.start().await;
+    assert!(hub.ready_tools().is_ok());
+    let output = call(&hub, "fragile", "crash", json!({})).await;
+    assert!(output.is_error);
+    assert!(
+        eventually(Duration::from_secs(3), || hub
+            .server_status("fragile")
+            .is_some_and(|status| status.state == ServerState::Failed))
+        .await
+    );
+    let status = hub.server_status("fragile").unwrap();
+    let error = status.error.unwrap().to_string();
+    assert!(error.contains("exit status: 3"), "{error}");
+    assert!(
+        status.stderr_tail.contains("crashing on purpose"),
+        "{}",
+        status.stderr_tail
+    );
+    assert!(hub.ready_tools().is_err());
+    hub.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_server_that_crashes_mid_call_is_reported_and_can_be_reloaded() {
     for era in ERAS {
         let sandbox = Sandbox::new();

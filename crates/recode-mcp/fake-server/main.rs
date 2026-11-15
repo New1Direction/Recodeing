@@ -11,6 +11,7 @@
 //!                        [--subscription-error-after-ack]
 //!                        [--subscription-decline] [--subscription-ack-delay MS]
 //!                        [--subscription-end-after-ack] [--subscription-end-delay MS]
+//!                        [--subscription-end-before-crash]
 //!                        [--method-log FILE]
 //! ```
 //!
@@ -31,6 +32,7 @@
 //! | `--subscription-ack-delay MS` | Delay the acknowledgment. |
 //! | `--subscription-end-after-ack` | Finish the subscription after acknowledging it. |
 //! | `--subscription-end-delay MS` | Delay the final result or error after acknowledgment. |
+//! | `--subscription-end-before-crash` | Finish subscriptions 100 ms before a crash. |
 //! | `--method-log FILE` | Append received method names to a file. |
 
 mod protocol;
@@ -61,6 +63,7 @@ fn main() {
     let mut subscription_ack_delay_ms = 0u64;
     let mut subscription_end_after_ack = false;
     let mut subscription_end_delay_ms = 30u64;
+    let mut subscription_end_before_crash = false;
     let mut method_log = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -83,6 +86,7 @@ fn main() {
                 subscription_ack_delay_ms = args.next().and_then(|n| n.parse().ok()).unwrap_or(0)
             }
             "--subscription-end-after-ack" => subscription_end_after_ack = true,
+            "--subscription-end-before-crash" => subscription_end_before_crash = true,
             "--subscription-end-delay" => {
                 subscription_end_delay_ms = args.next().and_then(|n| n.parse().ok()).unwrap_or(30)
             }
@@ -114,6 +118,7 @@ fn main() {
             .with_identity(identity)
             .with_subscription_error(subscription_error)
             .with_subscription_error_after_ack(subscription_error_after_ack)
+            .with_subscription_end_before_crash(subscription_end_before_crash)
             .with_subscription_controls(
                 subscription_declined,
                 subscription_ack_delay_ms,
@@ -182,7 +187,12 @@ fn main() {
                     });
                 }
                 Action::Stderr(text) => eprintln!("{text}"),
-                Action::Exit(code) => std::process::exit(code),
+                Action::Exit(code) => {
+                    if subscription_end_before_crash {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    std::process::exit(code)
+                }
             }
         }
     }

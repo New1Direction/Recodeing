@@ -595,6 +595,7 @@ impl Process {
         }
         let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
         let (exit_tx, exit_rx) = watch::channel(None);
+        let mut stderr_before_notice = stderr_done.clone();
         tokio::spawn(async move {
             let mut guard = GroupGuard {
                 child,
@@ -635,6 +636,13 @@ impl Process {
             }
             let _ = exit_tx.send(Some(description.clone()));
             if unexpected {
+                // Preserve the end of stderr in the status notice without waiting forever for
+                // a descendant that inherited the pipe.
+                let _ = tokio::time::timeout(
+                    STDERR_DRAIN_WAIT,
+                    stderr_before_notice.wait_for(|done| *done),
+                )
+                .await;
                 events(ClientEvent::Closed {
                     detail: format!("the server process {description}"),
                 });
@@ -797,6 +805,7 @@ impl RmcpClient {
             let shown_server = secrets.redact(server);
             let secrets = secrets.clone();
             let lost = subscription_lost.clone();
+            let process_exit = process.as_ref().map(|process| process.exit.clone());
             Some(tokio::spawn(async move {
                 loop {
                     match subscription.next().await {
@@ -813,6 +822,18 @@ impl RmcpClient {
                     }
                 }
                 lost.store(true, Ordering::Release);
+                // A local process can exit at the same time its subscription ends. Give its
+                // supervisor a bounded chance to report the more useful exit status and stderr.
+                // `is_closed` already blocks calls while we wait.
+                if let Some(mut exit) = process_exit
+                    && matches!(
+                        tokio::time::timeout(EXIT_WAIT, exit.wait_for(|state| state.is_some()))
+                            .await,
+                        Ok(Ok(_))
+                    )
+                {
+                    return;
+                }
                 events(ClientEvent::Closed {
                     detail: "the tool-list change subscription ended".into(),
                 });

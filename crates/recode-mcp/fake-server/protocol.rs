@@ -68,6 +68,7 @@ pub struct Fake {
     subscription_ack_delay_ms: u64,
     subscription_end_after_ack: bool,
     subscription_end_delay_ms: u64,
+    subscription_end_before_crash: bool,
     state: Mutex<State>,
 }
 
@@ -119,6 +120,7 @@ impl Fake {
             subscription_ack_delay_ms: 0,
             subscription_end_after_ack: false,
             subscription_end_delay_ms: 30,
+            subscription_end_before_crash: false,
             state: Mutex::new(State::default()),
         }
     }
@@ -142,6 +144,11 @@ impl Fake {
 
     pub fn with_subscription_error_after_ack(mut self, enabled: bool) -> Self {
         self.subscription_error_after_ack = enabled;
+        self
+    }
+
+    pub fn with_subscription_end_before_crash(mut self, enabled: bool) -> Self {
+        self.subscription_end_before_crash = enabled;
         self
     }
 
@@ -440,10 +447,24 @@ impl Fake {
                     message: result(id, self.complete(text(format!("slept {delay_ms} ms")))),
                 }]
             }
-            "crash" => vec![
-                Action::Stderr("fatal: the fake server is crashing on purpose".into()),
-                Action::Exit(3),
-            ],
+            "crash" => {
+                let mut actions = Vec::new();
+                if self.subscription_end_before_crash && self.era == Era::Modern {
+                    for subscription in &self.state().subscriptions {
+                        actions.push(Action::Send(result(
+                            subscription,
+                            json!({
+                                "resultType": "complete", "_meta": {SUBSCRIPTION_META: subscription}
+                            }),
+                        )));
+                    }
+                }
+                actions.push(Action::Stderr(
+                    "fatal: the fake server is crashing on purpose".into(),
+                ));
+                actions.push(Action::Exit(3));
+                actions
+            }
             "grow" => {
                 let subscriptions = {
                     let mut state = self.state();
