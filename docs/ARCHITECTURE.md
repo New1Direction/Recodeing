@@ -46,8 +46,8 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 2. The agent builds a `ModelRequest`: the system prompt (stable parts first), every message so
    far, the tool list in a fixed order. Assistant messages go back to the provider that wrote
    them exactly as they arrived (`Origin::wire`).
-3. `recode-llm` sends the request once and streams `StreamEvent`s. Text reaches the screen as it
-   arrives.
+3. `recode-llm` sends the request once and receives `StreamEvent`s. The JSON CLI can report
+   content-free response activity; it buffers the response text until the complete reply is checked.
 4. When the reply ends with tool calls, each call crosses the gate. The gate can allow it, change
    its input, block it with a reason, ask the person, or let a pedal answer for it.
 5. Allowed calls run, in parallel where their effects allow. Commands go through the C process
@@ -82,7 +82,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v11` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v12` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-mcp-fingerprint@v2` | `crates/recode-mcp/src/config.rs` | Project MCP approval identity; version 1 approvals require renewed approval |
 | `recode-mcp-inventory@v1` | `crates/recode/src/mcp.rs` | Offline view of configured MCP server preflight and stored approval state |
 | `recode-mcp-personal-inventory@v1` | `crates/recode/src/mcp.rs` | Offline list of personal MCP server preflight states |
@@ -116,6 +116,11 @@ answer stops the turn; an unavailable approval refuses the call. Live approvals 
 offered answer and do not remember permission for later calls. They include the complete proposed
 tool input and refuse a review that is oversized or contains recognized credentials or unsafe
 display characters. This does not authenticate clients, confine commands, or detect every secret.
+
+The agent can opt a front end into content-free `TurnProgress` callbacks when a provider begins
+emitting a response. The JSON CLI turns these into informational notices. The callback contains
+only the step number; response text, reasoning and tool drafts remain buffered until the completed
+message is checked. A provider can buffer a response or fail after reporting progress.
 
 For selected skills, the native file ABI opens a regular, singly linked file relative to an
 already-open project directory, refusing parent traversal and symlinks at each component. The

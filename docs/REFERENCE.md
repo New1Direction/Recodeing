@@ -119,7 +119,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v11` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v12` JSON object describing the built-in
 JSON input and output limits, questions, skills, and read-only delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -134,7 +134,7 @@ The discovery object's fields are:
 | --- | --- |
 | `format`, `version`, `line_protocol` | Format identifier, binary version and line protocol identifier. |
 | `json_input` | The flag, total-byte and message limits, text-only restriction, delivery rule, EOF requirement and support for controls. Duplicate keys are rejected. |
-| `json_output` | The flag, line and queue limits, saved-take support, live-delta support, and whether a result may be missing after an output failure. Lifetime usage on resume and actual cost are unknown. |
+| `json_output` | The flag, line and queue limits, saved-take support, content-free response progress, live-delta support, and whether a result may be missing after an output failure. Lifetime usage on resume and actual cost are unknown. |
 | `live_json_input` | The live-input flag, byte and queue limits, EOF behavior and supported controls. |
 | `delegation` | The opt-in flag, project access, whether batches run in parallel on the same machine, and whether OS sandboxing, editable helpers or background helpers are implemented. |
 | `questions` | The choice tool, option limits, terminal availability, and what happens when an answer is unavailable. |
@@ -160,6 +160,11 @@ reports success or failure. Tool result IDs match the
 assistant's tool calls. Direction controls are JSON-escaped so viewing the output cannot apply
 them to a terminal; their values are unchanged when parsed. Permission settings and optional
 request limits still apply.
+
+When a provider emits response fragments, the CLI can send an informational `system`/`notice`
+such as `Model response for step 1 is arriving.` It contains no model text, reasoning or tool
+input. The notice is sent at most once per model request, and the request may still fail. Some
+providers buffer responses, so it can arrive late or not at all.
 
 **Limits:** This version requires `-x`, `--stream-input` or `--live-input`; it does not support local swarms or
 emit live token deltas. Responses are buffered and checked before they are written. For a new

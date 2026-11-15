@@ -1,9 +1,10 @@
-use recode_agent::{Agent, TurnObservation};
+use recode_agent::{Agent, TurnObservation, TurnProgress};
 use recode_core::{Answer, CancellationToken};
 use recode_llm::{MockProvider, MockScript, MockStep};
 use serde_json::json;
 use std::fs;
 use std::sync::Arc;
+use tokio::sync::{mpsc, oneshot};
 
 #[tokio::test]
 async fn observations_preserve_message_and_tool_call_order() {
@@ -89,6 +90,93 @@ async fn unchecked_model_response_is_never_observed() {
         .await;
     assert!(result.is_err());
     assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn progress_arrives_before_an_unchecked_response_finishes_without_exposing_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let fake_key = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456789");
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::text(fake_key).in_chunks(4).chunk_every_ms(150)],
+    ));
+    let mut agent = Agent::new(provider, "mock", temp.path(), temp.path()).unwrap();
+    let (choices, _choice_receiver) = mpsc::channel(1);
+    let (notify, received) = oneshot::channel();
+    let mut notify = Some(notify);
+    let turn = agent.turn_observed_with_progress(
+        "Respond",
+        |_| {},
+        |_| {},
+        |progress| {
+            if let Some(notify) = notify.take() {
+                let _ = notify.send(progress);
+            }
+        },
+        (choices, None),
+        CancellationToken::new(),
+    );
+    tokio::pin!(turn);
+    let progress = tokio::select! {
+        event = received => event.unwrap(),
+        result = &mut turn => panic!("turn ended before progress: {result:?}"),
+    };
+    assert_eq!(progress, TurnProgress::ResponseStarted { step: 1 });
+    assert!(turn.await.is_err());
+}
+
+#[tokio::test]
+async fn response_progress_is_reported_once_for_each_request() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("example.txt"), "evidence\n").unwrap();
+    let provider = Arc::new(MockProvider::new(
+        "mock",
+        MockScript::new()
+            .step(MockStep::tool("read_file", json!({"path":"example.txt"})))
+            .step(MockStep::text("Finished.").in_chunks(4)),
+    ));
+    let mut agent = Agent::new(provider, "mock", temp.path(), temp.path()).unwrap();
+    let (choices, _receiver) = mpsc::channel(1);
+    let mut progress = Vec::new();
+    agent
+        .turn_observed_with_progress(
+            "Read",
+            |_| {},
+            |_| {},
+            |event| progress.push(event),
+            (choices, None),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        progress,
+        [
+            TurnProgress::ResponseStarted { step: 1 },
+            TurnProgress::ResponseStarted { step: 2 },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_reply_without_fragments_does_not_invent_progress() {
+    let temp = tempfile::tempdir().unwrap();
+    let provider = Arc::new(MockProvider::with_steps("mock", vec![MockStep::text("")]));
+    let mut agent = Agent::new(provider, "mock", temp.path(), temp.path()).unwrap();
+    let (choices, _receiver) = mpsc::channel(1);
+    let mut progress = Vec::new();
+    agent
+        .turn_observed_with_progress(
+            "Respond",
+            |_| {},
+            |_| {},
+            |event| progress.push(event),
+            (choices, None),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(progress.is_empty());
 }
 
 #[tokio::test]

@@ -5,8 +5,8 @@ use super::live_input::{InputLines, LiveEvent, LiveInput};
 use anyhow::{Context, Result, bail};
 use recode_agent::budget::RunBudget;
 use recode_agent::{
-    Agent, ApprovalRequest, ChoiceRequest, MAX_APPROVAL_REVIEW_BYTES, TurnObservation, Update,
-    valid_approval_answer, valid_choice_answer,
+    Agent, ApprovalRequest, ChoiceRequest, MAX_APPROVAL_REVIEW_BYTES, TurnObservation,
+    TurnProgress, Update, valid_approval_answer, valid_choice_answer,
 };
 use recode_core::{
     AgentCommand, AgentEvent, Answer, Block, CancellationToken, Coded, Delivery, GateVerdict,
@@ -72,7 +72,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         "server_processes_sandboxed": false
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v11",
+        "format": "recode-cli-capabilities@v12",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -93,6 +93,7 @@ pub(super) fn print_capabilities() -> Result<()> {
             "saved_takes": true,
             "resumed_takes": true,
             "live_token_deltas": false,
+            "content_free_response_progress": true,
             "result_may_be_missing_on_output_failure": true,
             "resumed_lifetime_usage": "unknown",
             "actual_cost": "unknown"
@@ -723,7 +724,7 @@ pub(super) async fn run(
         emitter
             .borrow_mut()
             .event(AgentEvent::TurnStarted { run: run.clone() });
-        let turn = agent.turn_observed_with_interactions(
+        let turn = agent.turn_observed_with_progress(
             &prompt,
             |update| {
                 if let Update::Notice(text) = update {
@@ -802,8 +803,18 @@ pub(super) async fn run(
                 };
                 emitter.borrow_mut().event(event);
             },
-            choice_sender.clone(),
-            live_mode.then(|| approval_sender.clone()),
+            |progress| match progress {
+                TurnProgress::ResponseStarted { step } => {
+                    emitter.borrow_mut().event(AgentEvent::Notice {
+                        level: NoticeLevel::Info,
+                        text: format!("Model response for step {step} is arriving."),
+                    });
+                }
+            },
+            (
+                choice_sender.clone(),
+                live_mode.then(|| approval_sender.clone()),
+            ),
             cancel.clone(),
         );
         tokio::pin!(turn);

@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v11");
+    assert_eq!(report["format"], "recode-cli-capabilities@v12");
     assert_eq!(report["line_protocol"], "recode-line@v1");
     assert_eq!(report["json_input"]["flag"], "--stream-input");
     assert_eq!(report["json_input"]["max_total_bytes"], 256 * 1024);
@@ -30,6 +30,10 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(report["json_output"]["max_line_bytes"], 1024 * 1024);
     assert_eq!(report["json_output"]["max_queued_lines"], 32);
     assert_eq!(report["json_output"]["live_token_deltas"], false);
+    assert_eq!(
+        report["json_output"]["content_free_response_progress"],
+        true
+    );
     assert_eq!(report["live_json_input"]["flag"], "--live-input");
     assert_eq!(report["live_json_input"]["cut"], true);
     assert_eq!(report["live_json_input"]["additional_prompts"], true);

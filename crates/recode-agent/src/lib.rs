@@ -28,8 +28,8 @@ use recode_core::config::{GateMode, GateSettings};
 use recode_core::paths::Dirs;
 use recode_core::{
     Answer, Block, CancellationToken, Channel, Coded, LlmError, Message, ModelRef, ModelRequest,
-    Part, Provider, Question, RunId, StopReason, SystemPart, TakeId, Tool, ToolCall, ToolCx,
-    ToolOutput, ToolSpec,
+    Part, Provider, Question, RunId, StopReason, StreamEvent, SystemPart, TakeId, Tool, ToolCall,
+    ToolCx, ToolOutput, ToolSpec,
 };
 use recode_gate::{Decision, Gate, GateEnv, GateRequest, GuardDirs, GuardedSet};
 use recode_store::{
@@ -137,6 +137,13 @@ pub enum TurnObservation<'a> {
     },
 }
 
+/// Content-free progress for a model request. It does not imply a completed or valid reply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnProgress {
+    /// The provider emitted the first text, reasoning or tool-call fragment for this step.
+    ResponseStarted { step: u32 },
+}
+
 /// A model choice awaiting a front-end reply. This channel never asks for permission decisions.
 pub struct ChoiceRequest {
     pub question: Question,
@@ -195,6 +202,11 @@ struct ToolAccess<'a> {
     run: Option<&'a RunId>,
     can_ask: bool,
     cancel: Option<&'a CancellationToken>,
+    choices: Option<&'a mpsc::Sender<ChoiceRequest>>,
+    approvals: Option<&'a mpsc::Sender<ApprovalRequest>>,
+}
+
+struct InteractionChannels<'a> {
     choices: Option<&'a mpsc::Sender<ChoiceRequest>>,
     approvals: Option<&'a mpsc::Sender<ApprovalRequest>>,
 }
@@ -542,7 +554,7 @@ impl Agent {
     ) -> Result<(), AgentError> {
         self.turn_observed_inner(
             prompt,
-            (on_update, on_observation),
+            (on_update, on_observation, |_| {}),
             (can_ask, ask, None, None),
             cancel,
         )
@@ -561,7 +573,7 @@ impl Agent {
     ) -> Result<(), AgentError> {
         self.turn_observed_inner(
             prompt,
-            (on_update, on_observation),
+            (on_update, on_observation, |_| {}),
             (
                 false,
                 |_: &Question| Answer::Unavailable,
@@ -586,7 +598,7 @@ impl Agent {
     ) -> Result<(), AgentError> {
         self.turn_observed_inner(
             prompt,
-            (on_update, on_observation),
+            (on_update, on_observation, |_| {}),
             (
                 false,
                 |_: &Question| Answer::Unavailable,
@@ -598,10 +610,43 @@ impl Agent {
         .await
     }
 
+    /// Run a turn with content-free response progress as well as choices and gate approvals.
+    /// Progress can be absent or delayed when a provider buffers its response; it is not a
+    /// checked message, live text, or evidence that the request will succeed.
+    pub async fn turn_observed_with_progress(
+        &mut self,
+        prompt: &str,
+        on_update: impl FnMut(Update<'_>),
+        on_observation: impl FnMut(TurnObservation<'_>),
+        on_progress: impl FnMut(TurnProgress),
+        interactions: (
+            mpsc::Sender<ChoiceRequest>,
+            Option<mpsc::Sender<ApprovalRequest>>,
+        ),
+        cancel: CancellationToken,
+    ) -> Result<(), AgentError> {
+        self.turn_observed_inner(
+            prompt,
+            (on_update, on_observation, on_progress),
+            (
+                false,
+                |_: &Question| Answer::Unavailable,
+                Some(interactions.0),
+                interactions.1,
+            ),
+            cancel,
+        )
+        .await
+    }
+
     async fn turn_observed_inner(
         &mut self,
         prompt: &str,
-        callbacks: (impl FnMut(Update<'_>), impl FnMut(TurnObservation<'_>)),
+        callbacks: (
+            impl FnMut(Update<'_>),
+            impl FnMut(TurnObservation<'_>),
+            impl FnMut(TurnProgress),
+        ),
         interaction: (
             bool,
             impl FnMut(&Question) -> Answer,
@@ -610,7 +655,7 @@ impl Agent {
         ),
         cancel: CancellationToken,
     ) -> Result<(), AgentError> {
-        let (on_update, mut on_observation) = callbacks;
+        let (on_update, mut on_observation, mut on_progress) = callbacks;
         let (can_ask, mut ask, choices, approvals) = interaction;
         if cancel.is_cancelled() {
             return Err(AgentError::Stop(
@@ -653,8 +698,11 @@ impl Agent {
                 (
                     on_update,
                     &mut on_observation,
-                    choices.as_ref(),
-                    approvals.as_ref(),
+                    &mut on_progress,
+                    InteractionChannels {
+                        choices: choices.as_ref(),
+                        approvals: approvals.as_ref(),
+                    },
                 ),
                 can_ask,
                 &mut ask,
@@ -770,14 +818,15 @@ impl Agent {
         callbacks: (
             impl FnMut(Update<'_>),
             &mut impl FnMut(TurnObservation<'_>),
-            Option<&mpsc::Sender<ChoiceRequest>>,
-            Option<&mpsc::Sender<ApprovalRequest>>,
+            &mut impl FnMut(TurnProgress),
+            InteractionChannels<'_>,
         ),
         can_ask: bool,
         ask: &mut impl FnMut(&Question) -> Answer,
         cancel: &CancellationToken,
     ) -> Result<(), AgentError> {
-        let (mut on_update, on_observation, choices, approvals) = callbacks;
+        let (mut on_update, on_observation, on_progress, channels) = callbacks;
+        let InteractionChannels { choices, approvals } = channels;
         let cleaned = clean_text(prompt)?;
         if cleaned != prompt {
             on_update(Update::Notice(
@@ -845,7 +894,23 @@ impl Agent {
             let step = u32::try_from(index.saturating_add(1)).unwrap_or(u32::MAX);
             on_observation(TurnObservation::RequestStarted { step });
             let reply = match self.provider.stream(request, cancel.clone()).await {
-                Ok(stream) => recode_llm::drain(stream).await,
+                Ok(stream) => {
+                    let mut reported = false;
+                    recode_llm::drain_with(stream, |event| {
+                        let fragment = match event {
+                            StreamEvent::Text { delta, .. }
+                            | StreamEvent::Thinking { delta, .. }
+                            | StreamEvent::ToolCallInput { delta, .. } => !delta.is_empty(),
+                            StreamEvent::ToolCallStart { .. } => true,
+                            _ => false,
+                        };
+                        if fragment && !reported {
+                            reported = true;
+                            on_progress(TurnProgress::ResponseStarted { step });
+                        }
+                    })
+                    .await
+                }
                 Err(error) => Err(error),
             };
             if let Some(budget) = &self.budget {

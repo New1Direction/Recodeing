@@ -339,6 +339,11 @@ The conversation was mixed down to a summary because the context was nearly full
 
 Something the agent wants whoever is watching to know.
 
+The CLI may emit an informational notice such as `Model response for step 1 is arriving.` when
+the provider emits its first response fragment for a request. This notice contains no model
+content, can be delayed or absent for buffered providers, and does not imply the request will
+finish successfully. Completed assistant messages remain separately checked and buffered.
+
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `level` | string | `info`, `warn` or `error`. |

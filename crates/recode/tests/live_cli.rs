@@ -55,6 +55,37 @@ fn start_extra(
 }
 
 #[test]
+fn live_response_progress_has_no_unchecked_model_content() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    let secret = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456789");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"text":secret, "chunks":4, "chunk_delay_ms":250}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Respond\"}}\n",
+    );
+    first(&receiver);
+    let mut events = until_matching(&mut child, &receiver, |event| {
+        event["subtype"] == "notice" && event["text"] == "Model response for step 1 is arriving."
+    });
+    assert!(!events.iter().any(|event| event["type"] == "assistant"));
+    send(&mut child, "{\"type\":\"cut\"}\n");
+    let (status, rest) = finish(child, receiver, reader);
+    events.extend(rest);
+    assert!(!status.success());
+    assert!(!serde_json::to_string(&events).unwrap().contains(&secret));
+    assert!(!events.iter().any(|event| event["type"] == "assistant"));
+}
+
+#[test]
 fn live_choice_rejects_wrong_answers_and_continues_after_a_valid_reply() {
     let temp = tempfile::tempdir().unwrap();
     let script = temp.path().join("script.json");
