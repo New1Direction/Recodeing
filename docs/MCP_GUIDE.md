@@ -77,6 +77,22 @@ this example shows the shape to add and uses a placeholder executable:
 }
 ```
 
+If the server supports reading its credential from an environment variable, its definition can
+look like this. Use the variable name from that server's documentation:
+
+```json
+{
+  "command": "/absolute/path/to/your/server",
+  "args": [],
+  "env": {
+    "SERVICE_API_KEY": "${SERVICE_API_KEY}"
+  }
+}
+```
+
+Set the variable in your environment before starting Recodeing. The settings contain its name,
+not the credential value.
+
 From the directory where you intend to run the agent, inspect it without starting it:
 
 ```sh
@@ -156,9 +172,10 @@ Removing a personal server from your settings prevents it being selected in a fu
   server status reports the error and calls stay blocked until a clean list is received. This
   check can flag non-secrets and cannot find every secret.
 - Simple string field declarations named `api_key` or `password`, including `format: "password"`,
-  can be offered to the model.
-  Definitions with defaults, examples, or other annotations may still be refused. Actual tool
-  arguments remain subject to the credential checks described in the reference.
+  can be offered to the model. Definitions with defaults, examples, or other annotations may
+  still be refused. Non-empty argument values under these names are blocked, even if the value is
+  a placeholder such as `${API_KEY}`. Configure the server to read credentials from its own
+  environment; a tool that requires a non-empty credential argument cannot be called that way.
 - The CLI has no MCP OAuth login command. Review IDs do not verify server binaries, files, or
   environment values. Inspection is offline and cannot prove that a server will connect or is safe.
 

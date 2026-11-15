@@ -1027,7 +1027,9 @@ sensitive-looking names. These declarations may contain `title`, `description`, 
 `readOnly`, `deprecated`, `format: "password"`, and nonnegative `minLength` or `maxLength`; they
 are scanned before use.
 Declarations with defaults, examples, or other annotations remain subject to the ordinary scan
-and may be refused. Actual tool arguments are still checked separately for sensitive values.
+and may be refused. Actual tool arguments are checked separately: non-empty values under names
+such as `api_key` or `password` are blocked, including placeholders such as `${API_KEY}`. Configure
+the server to read credentials from its own environment if its tool supports that instead.
 When an unusable schema is reported, a scalar type value is redacted before the warning is
 shortened; arrays and objects are described by kind without printing their contents.
 For an agent-facing tool call, these protected values are also redacted from text and displayed structured values before
