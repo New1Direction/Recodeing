@@ -308,19 +308,92 @@ static struct {
 #define CMD(...) ((const char *const[]){__VA_ARGS__, NULL})
 #define HELPER(...) CMD(g_self, "__helper", __VA_ARGS__)
 
+static void remove_tree(void);
+
+/* Build a test path without silently truncating it. On failure, leave the output untouched. */
+static int join_path(char *out, size_t capacity, const char *base, const char *rel) {
+  size_t base_len = strlen(base), rel_len = strlen(rel);
+  if (base_len >= capacity || capacity - base_len < 2 || rel_len > capacity - base_len - 2) return -1;
+  memcpy(out, base, base_len);
+  out[base_len] = '/';
+  memcpy(out + base_len + 1, rel, rel_len + 1);
+  return 0;
+}
+
+static int scratch_pattern(char *out, size_t capacity, const char *executable) {
+  const char *slash = strrchr(executable, '/');
+  static const char suffix[] = "/jail-test-XXXXXX";
+  if (slash == NULL) return -1;
+  size_t prefix_len = (size_t)(slash - executable);
+  if (prefix_len > capacity || sizeof suffix > capacity - prefix_len) return -1;
+  memcpy(out, executable, prefix_len);
+  memcpy(out + prefix_len, suffix, sizeof suffix);
+  return 0;
+}
+
+static void require_join(char *out, size_t capacity, const char *base, const char *rel) {
+  if (join_path(out, capacity, base, rel) != 0) {
+    CHECK(0 && "test path is too long");
+    remove_tree();
+    exit(1);
+  }
+}
+
+static void test_path_join_bounds(void) {
+  char buf[8] = "old";
+  CHECK_EQ_INT(join_path(buf, sizeof buf, "ab", "cdef"), 0);
+  CHECK_EQ_STR(buf, "ab/cdef");
+  CHECK_EQ_INT(join_path(buf, sizeof buf, "ab", "cdefg"), -1);
+  CHECK_EQ_STR(buf, "ab/cdef");
+  char tiny[1] = {'X'};
+  CHECK_EQ_INT(join_path(tiny, 0, "", ""), -1);
+  CHECK_EQ_INT(tiny[0], 'X');
+  CHECK_EQ_INT(join_path(buf, 2, "", ""), 0);
+  CHECK_EQ_STR(buf, "/");
+  char pattern[32] = "old";
+  const char *expected = "/a/jail-test-XXXXXX";
+  size_t needed = strlen(expected) + 1;
+  CHECK_EQ_INT(scratch_pattern(pattern, needed, "/a/bin"), 0);
+  CHECK_EQ_STR(pattern, expected);
+  CHECK_EQ_INT(scratch_pattern(pattern, needed - 1, "/a/bin"), -1);
+  CHECK_EQ_STR(pattern, expected);
+  CHECK_EQ_INT(scratch_pattern(pattern, sizeof pattern, "bin"), -1);
+  CHECK_EQ_STR(pattern, expected);
+
+  /* An oversized path stops the harness rather than continuing with an unsafe path. */
+  pid_t child = fork();
+  if (child == 0) {
+    int null_fd = open("/dev/null", O_WRONLY);
+    if (null_fd >= 0) {
+      (void)dup2(null_fd, STDERR_FILENO);
+      close(null_fd);
+    }
+    g_base[0] = '\0'; /* the parent owns the scratch tree */
+    require_join(tiny, sizeof tiny, "too-long", "path");
+    _exit(99);
+  }
+  CHECK(child > 0);
+  if (child > 0) {
+    int status = 0;
+    CHECK_EQ_INT(waitpid(child, &status, 0), child);
+    CHECK(WIFEXITED(status));
+    if (WIFEXITED(status)) CHECK_EQ_INT(WEXITSTATUS(status), 1);
+  }
+}
+
 /* base + "/" + rel, in one of a few rotating buffers so several fit in one expression. The
  * result is only good until a few more calls have been made; use pin() for anything kept. */
 static const char *at(const char *rel) {
   static char slots[8][PATH_MAX];
   static int next = 0;
   char *slot = slots[next++ % 8];
-  snprintf(slot, PATH_MAX, "%s/%s", g_base, rel);
+  require_join(slot, PATH_MAX, g_base, rel);
   return slot;
 }
 
 /* The same path in a buffer the caller owns. */
 static const char *pin(char buf[PATH_MAX], const char *rel) {
-  snprintf(buf, PATH_MAX, "%s/%s", g_base, rel);
+  require_join(buf, PATH_MAX, g_base, rel);
   return buf;
 }
 
@@ -463,8 +536,10 @@ static void remove_tree(void) {
 /* Build the tree. Returns 0, or -1 when the directory could not be made. */
 static int make_tree(void) {
   char pattern[PATH_MAX];
-  char *slash = strrchr(g_self, '/');
-  snprintf(pattern, sizeof pattern, "%.*s/jail-test-XXXXXX", (int)(slash - g_self), g_self);
+  if (scratch_pattern(pattern, sizeof pattern, g_self) != 0) {
+    errno = ENAMETOOLONG;
+    return -1;
+  }
   if (mkdtemp(pattern) == NULL || realpath(pattern, g_base) == NULL) return -1;
   pin(g_root, "root");
   int bad = mkdir(at("root"), 0755) != 0 || mkdir(at("outside"), 0755) != 0 || mkdir(at("tmp"), 0755) != 0 ||
@@ -718,7 +793,7 @@ static void test_wrap_shape(void) {
   CHECK(argv[index_of(argv, "--rw", rw + 1)] == NULL); /* no second --rw anywhere */
   /* A protected path keeps its missing tail on top of the resolved part. */
   size_t ro = index_of(argv, "--ro", 2);
-  snprintf(expect, sizeof expect, "%s/not/yet", real_root);
+  require_join(expect, sizeof expect, real_root, "not/yet");
   CHECK(ro < end);
   CHECK_EQ_STR(argv[ro + 1], expect);
   rcn_argv_free(argv);
@@ -1184,16 +1259,23 @@ static void test_profile_budget(void) {
 static void test_many_paths(void) {
   enum { MANY = 100 };
   static char roots[MANY][PATH_MAX], guards[MANY][PATH_MAX + 16];
-  static const char *root_list[MANY + 1], *guard_list[MANY + 1];
+  static const char *root_list[MANY + 1];
+#ifndef __linux__
+  static const char *guard_list[MANY + 1];
+#endif
   char path[PATH_MAX + 16];
   int made = mkdir(at("many"), 0755) == 0;
   for (int i = 0; i < MANY; i++) {
-    snprintf(roots[i], sizeof roots[i], "%s/many/r%03d", g_base, i);
-    snprintf(guards[i], sizeof guards[i], "%s/guard.txt", roots[i]);
+    char rel[32];
+    snprintf(rel, sizeof rel, "many/r%03d", i);
+    require_join(roots[i], sizeof roots[i], g_base, rel);
+    require_join(guards[i], sizeof guards[i], roots[i], "guard.txt");
     made = made && mkdir(roots[i], 0755) == 0;
     put_file(guards[i], "guarded\n");
     root_list[i] = roots[i];
+#ifndef __linux__
     guard_list[i] = guards[i];
+#endif
   }
   CHECK(made);
 #ifdef __linux__
@@ -1215,7 +1297,8 @@ static void test_many_paths(void) {
 /* A root whose path is nearly as long as a path may be. */
 static void test_long_root(void) {
   char deep[PATH_MAX];
-  size_t len = (size_t)snprintf(deep, sizeof deep, "%s/deep", g_base);
+  require_join(deep, sizeof deep, g_base, "deep");
+  size_t len = strlen(deep);
   int made = mkdir(deep, 0755) == 0;
   /* 200-character directory names for as long as a file inside would still have a legal path. */
   while (made && len + 201 + 16 < PATH_MAX) {
@@ -1581,6 +1664,7 @@ int main(int argc, char **argv) {
   rcn_jail_probe(&g_caps);
   g_net = g_caps.net_deny ? RCN_NET_DENY : RCN_NET_ALLOW;
 
+  RUN(test_path_join_bounds);
   RUN(test_probe);
   RUN(test_wrap_rejects_bad_requests);
   RUN(test_launcher_refuses);
