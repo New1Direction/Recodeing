@@ -27,6 +27,7 @@ mod imorb;
 mod line;
 mod live_input;
 mod mcp;
+mod skill_review;
 
 #[derive(Parser)]
 #[command(
@@ -107,6 +108,9 @@ struct Args {
     /// Select a project-relative SKILL.md for a new conversation (repeat up to eight times).
     #[arg(long = "skill", value_name = "FILE", conflicts_with_all = ["resume", "swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
     skill_files: Vec<PathBuf>,
+    /// Require selected skill snapshots to match an offline review ID.
+    #[arg(long, value_name = "ID", requires = "skill_files")]
+    skill_review_id: Option<String>,
     /// Run a bounded local team on a separate project copy. Requires -x.
     #[arg(long, requires = "prompt", conflicts_with = "resume")]
     swarm: bool,
@@ -205,6 +209,11 @@ enum Command {
         #[command(subcommand)]
         action: mcp::Action,
     },
+    /// Review explicitly named project skill snapshots without starting an agent.
+    Skills {
+        #[command(subcommand)]
+        action: skill_review::Action,
+    },
     /// Plan and control an explicitly configured ImOrb swarm.
     Imorb {
         #[command(subcommand)]
@@ -270,6 +279,7 @@ async fn run_cli() -> Result<()> {
         return match command {
             Command::Capabilities => line::print_capabilities(),
             Command::Mcp { action } => mcp::run(action).await,
+            Command::Skills { action } => skill_review::run(action).await,
             Command::Imorb { action } => imorb::run(action),
         };
     }
@@ -1082,7 +1092,13 @@ async fn run_cli() -> Result<()> {
         .then(|| format!("{}/{}", provider.connection(), model));
     let mut agent = Agent::new(provider, model, &cwd, &home)?;
     if !args.skill_files.is_empty() {
-        agent.select_skills(args.skill_files.clone()).await?;
+        if let Some(review_id) = args.skill_review_id.as_deref() {
+            agent
+                .select_skills_reviewed(args.skill_files.clone(), review_id)
+                .await?;
+        } else {
+            agent.select_skills(args.skill_files.clone()).await?;
+        }
         eprintln!(
             "[{} selected skill snapshot(s); no program started; descriptive metadata is not enforced]",
             args.skill_files.len()

@@ -88,6 +88,25 @@ selection reads each file once and keeps a snapshot for that process, so later f
 silently change the skill during the conversation. Passing the flag explicitly authorizes these
 startup reads; the permission gate applies to the model's subsequent actions.
 
+To review the selected snapshots offline before starting a conversation, run:
+
+```sh
+recode skills inspect examples/skills/change-review/SKILL.md
+```
+
+The `recode-skill-review@v1` JSON report shows the redacted name, description, path and body that
+the agent would use, plus a `review_id`. To require the same project and snapshot at startup, copy
+that ID and pass it with the same selection:
+
+```sh
+recode --skill examples/skills/change-review/SKILL.md --skill-review-id REVIEW_ID \
+  -x "Review this change"
+```
+
+For multiple skills, list every path in the inspection and repeat `--skill` for each one. Their
+order does not affect the ID. A malformed or stale ID stops startup before a saved take, MCP server
+or model request is created. The ID is optional; an ordinary `--skill` selection still works.
+
 Try the included original review skill with a scripted model, without a provider key:
 
 ```sh
@@ -109,6 +128,16 @@ description are sent to the model; `license`, `compatibility` and `metadata` are
 enforced. The normal permission mode still applies to actions the model chooses to take; with the
 default `free` mode it can run commands without asking.
 
+**Review limits:** Inspection reads only the paths you name; it does not discover skills or start
+an agent, model or program. The ID binds the canonical project path and the selected **redacted,
+normalized snapshots**, not the raw files, filesystem identity, or ignored front-matter metadata.
+Changing a recognized credential to another value that redacts the same way can leave the ID
+unchanged. The ID binds the template and relative directory, not arguments that the model later
+provides when loading a skill. The report can contain private text that the redactor does not
+recognize. Paths that cannot be safely displayed and bound are refused. IDs are not signatures or
+authentication. Review the source and the report; changes after the startup read do not alter the
+in-memory snapshot.
+
 The model is instructed to treat selected skill text as untrusted guidance below your direct
 request, but this is not a guarantee against malicious instructions. Recognized credentials are
 redacted before text reaches the model or saved history; other private text may remain. File
@@ -119,7 +148,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v12` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v13` JSON object describing the built-in
 JSON input and output limits, questions, skills, and read-only delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.

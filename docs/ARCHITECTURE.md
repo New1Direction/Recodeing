@@ -82,7 +82,8 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v12` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v13` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-skill-review@v1` | `crates/recode-agent/src/skills.rs` | Redacted snapshots and an optional ID binding selected skills to a project path; not authentication |
 | `recode-mcp-fingerprint@v2` | `crates/recode-mcp/src/config.rs` | Project MCP approval identity; version 1 approvals require renewed approval |
 | `recode-mcp-inventory@v1` | `crates/recode/src/mcp.rs` | Offline view of configured MCP server preflight and stored approval state |
 | `recode-mcp-personal-inventory@v1` | `crates/recode/src/mcp.rs` | Offline list of personal MCP server preflight states |
@@ -127,6 +128,9 @@ already-open project directory, refusing parent traversal and symlinks at each c
 agent parses and redacts bounded snapshots before offering their descriptions and bodies through
 read-only tools. It does not run bundled programs or change the gate. An already-open file can
 still change, and mount points and mount changes are outside this path check; this is not an OS sandbox.
+Offline review uses the same snapshot reader. Its optional ID is checked against the redacted,
+normalized selected snapshots and canonical project path before the conversation starts; it does
+not bind raw file bytes, ignored metadata or filesystem identity.
 
 ## Decisions that are settled
 

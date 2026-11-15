@@ -107,6 +107,23 @@ impl From<LlmError> for AgentError {
     }
 }
 
+/// Version of the offline, redacted selected-skill review report.
+pub const SKILL_REVIEW_FORMAT: &str = skills::REVIEW_FORMAT;
+
+/// Inspect explicitly named project-relative skills without starting an agent or a program.
+/// The ID binds the canonical project path and redacted snapshots, not raw bytes or authenticity.
+pub async fn inspect_skills(root: PathBuf, paths: Vec<PathBuf>) -> Result<Value, AgentError> {
+    tokio::task::spawn_blocking(move || {
+        let root = root.canonicalize().map_err(|_| {
+            AgentError::Skill("the project directory cannot be resolved for review".into())
+        })?;
+        let selected = skills::Skills::select(&root, &paths).map_err(AgentError::Skill)?;
+        selected.review(&root).map_err(AgentError::Skill)
+    })
+    .await
+    .map_err(|_| AgentError::Skill("the skill reviewer stopped unexpectedly".into()))?
+}
+
 /// Updates a front end can display as the agent works.
 pub enum Update<'a> {
     Text(&'a str),
@@ -342,6 +359,27 @@ impl Agent {
     /// Their redacted snapshots remain fixed for this process; no directory scan or execution is
     /// performed. This does not reselect skills when a saved conversation is resumed.
     pub async fn select_skills(&mut self, paths: Vec<PathBuf>) -> Result<(), AgentError> {
+        self.select_skills_inner(paths, None).await
+    }
+
+    /// Select the snapshots only when they match an offline review ID for this project.
+    pub async fn select_skills_reviewed(
+        &mut self,
+        paths: Vec<PathBuf>,
+        review_id: &str,
+    ) -> Result<(), AgentError> {
+        if !skills::valid_review_id(review_id) {
+            return Err(AgentError::Skill("invalid skill review ID".into()));
+        }
+        self.select_skills_inner(paths, Some(review_id.to_owned()))
+            .await
+    }
+
+    async fn select_skills_inner(
+        &mut self,
+        paths: Vec<PathBuf>,
+        expected_review: Option<String>,
+    ) -> Result<(), AgentError> {
         if self.session.is_some()
             || !self.messages.is_empty()
             || self.guidance_checked
@@ -353,10 +391,22 @@ impl Agent {
             ));
         }
         let root = self.root.clone();
-        let skills = tokio::task::spawn_blocking(move || skills::Skills::select(&root, &paths))
-            .await
-            .map_err(|_| AgentError::Skill("the skill reader stopped unexpectedly".into()))?
-            .map_err(AgentError::Skill)?;
+        let skills = tokio::task::spawn_blocking(move || {
+            let selected = skills::Skills::select(&root, &paths)?;
+            if let Some(expected) = expected_review {
+                let report = selected.review(&root)?;
+                if report.get("review_id").and_then(Value::as_str) != Some(expected.as_str()) {
+                    return Err(
+                        "the skill review ID is stale or does not match this project and selection"
+                            .into(),
+                    );
+                }
+            }
+            Ok(selected)
+        })
+        .await
+        .map_err(|_| AgentError::Skill("the skill reader stopped unexpectedly".into()))?
+        .map_err(AgentError::Skill)?;
         self.skills = skills;
         Ok(())
     }

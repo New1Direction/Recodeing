@@ -72,7 +72,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         "server_processes_sandboxed": false
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v12",
+        "format": "recode-cli-capabilities@v13",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -137,6 +137,11 @@ pub(super) fn print_capabilities() -> Result<()> {
         },
         "skills": {
             "flag": "--skill",
+            "inspection_command": "recode skills inspect",
+            "inspection_format": recode_agent::SKILL_REVIEW_FORMAT,
+            "review_id_flag": "--skill-review-id",
+            "review_id_required": false,
+            "review_scope": "project_and_redacted_snapshots",
             "max_selected": 8,
             "max_file_bytes": 64 * 1024,
             "max_total_bytes": 256 * 1024,
