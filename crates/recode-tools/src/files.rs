@@ -46,7 +46,7 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         ToolSpec::builtin(
             "edit_file",
-            "Replace text in one UTF-8 project file up to 8 MiB. Read it first. Large files have line and match limits. Exact matches are preferred; a unique whole-line match may also tolerate line endings, trailing whitespace or a common added indent. replace_all requires exact matches.",
+            "Replace text in one UTF-8 project file up to 8 MiB. Read it first. Large files have line and match limits. Exact matches are preferred; a unique whole-line match may also tolerate line endings, trailing whitespace or a common added indent. replace_all requires exact matches. Symlinks and hard-linked files are refused; relative paths are limited to 32 components, 4096 bytes total and 255 bytes per component.",
             json!({"type":"object", "properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"},"replace_all":{"type":"boolean"}}, "required":["path","old_text","new_text"], "additionalProperties":false}),
             Effect::NonIdempotentEffect,
         ),
@@ -158,6 +158,7 @@ impl PreparedCall {
             ),
             "write_file" => write_file(&self.path, self.content.as_deref().unwrap_or_default()),
             "edit_file" => edit_file(
+                root,
                 &self.path,
                 self.old_text.as_deref().unwrap_or_default(),
                 self.content.as_deref().unwrap_or_default(),
@@ -391,8 +392,7 @@ fn read_file(
     limit: usize,
     line_byte_offset: Option<usize>,
 ) -> Result<String, String> {
-    let file = open_read_file(root, path)?;
-    let original = read_open_content(file, MAX_READ_FILE_BYTES)?;
+    let original = read_project_content(root, path, MAX_READ_FILE_BYTES)?;
     // Redact the complete file before selecting or shortening lines. Otherwise a page boundary
     // can expose part of a credential or start in the middle of a private-key block.
     let text = redact_complete_output(&original)?;
@@ -525,18 +525,8 @@ fn open_read_file(root: &Path, path: &Path) -> Result<File, String> {
     })
 }
 
-fn read_content(path: &Path, max_bytes: usize) -> Result<String, String> {
-    // Opening a pipe can block before metadata on its handle is available. Reject non-files
-    // first, then check the opened handle again in case the path changed.
-    if !fs::metadata(path)
-        .map_err(|error| format!("cannot inspect {}: {error}", path.display()))?
-        .is_file()
-    {
-        return Err("path is not a regular file".into());
-    }
-    let file =
-        File::open(path).map_err(|error| format!("cannot open {}: {error}", path.display()))?;
-    read_open_content(file, max_bytes)
+fn read_project_content(root: &Path, path: &Path, max_bytes: usize) -> Result<String, String> {
+    read_open_content(open_read_file(root, path)?, max_bytes)
 }
 
 fn read_open_content(file: File, max_bytes: usize) -> Result<String, String> {
@@ -561,12 +551,13 @@ fn read_open_content(file: File, max_bytes: usize) -> Result<String, String> {
 }
 
 fn edit_file(
+    root: &Path,
     path: &Path,
     old_text: &str,
     new_text: &str,
     replace_all: bool,
 ) -> Result<String, String> {
-    let original = read_content(path, MAX_READ_FILE_BYTES)?;
+    let original = read_project_content(root, path, MAX_READ_FILE_BYTES)?;
     check_large_edit_lines(&original)?;
     // Bound the native locator's match list before asking it to serialize every exact match.
     // Smaller files retain their previous behavior; normalized matches are bounded by lines.
@@ -695,7 +686,7 @@ fn edit_file(
     let diff = recode_ffi::diff_unified(original.as_bytes(), updated.as_bytes(), "before", "after")
         .map_err(|error| format!("cannot prepare the edit diff: {error}"))?;
     let diff = redact_complete_output(&diff.text)?;
-    if read_content(path, MAX_READ_FILE_BYTES)? != original {
+    if read_project_content(root, path, MAX_READ_FILE_BYTES)? != original {
         return Err("file changed during the edit; read it again".into());
     }
     write_file(path, &updated)?;

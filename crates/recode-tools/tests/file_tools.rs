@@ -159,6 +159,37 @@ fn reading_a_hardlink_to_an_external_file_is_refused() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn editing_a_hardlink_to_an_external_file_is_refused() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    std::fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let outside = temp.path().join("outside.txt");
+    std::fs::write(&outside, "OUTSIDE_EDIT_SENTINEL\n").unwrap();
+    std::fs::hard_link(&outside, root.join("linked.txt")).unwrap();
+    let call = ToolCall {
+        id: "edit".into(),
+        name: "edit_file".into(),
+        input: json!({"path":"linked.txt", "old_text":"SENTINEL", "new_text":"changed"}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(result.is_error);
+    assert!(!result.text().contains("OUTSIDE_EDIT_SENTINEL"));
+    assert_eq!(
+        std::fs::read_to_string(&outside).unwrap(),
+        "OUTSIDE_EDIT_SENTINEL\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("linked.txt")).unwrap(),
+        "OUTSIDE_EDIT_SENTINEL\n"
+    );
+}
+
 #[test]
 fn read_file_accepts_a_dot_component_in_a_project_path() {
     use recode_core::ToolCall;
@@ -210,6 +241,28 @@ fn read_file_reports_its_component_limit() {
         .run(&root);
     assert!(refused.is_error);
     assert!(refused.text().contains("32 components"));
+    let edit = |path: &std::path::Path| ToolCall {
+        id: "edit".into(),
+        name: "edit_file".into(),
+        input: json!({"path":path.to_str().unwrap(), "old_text":"limit", "new_text":"range"}),
+    };
+    let allowed_edit = recode_tools::prepare(&edit(&accepted), &root)
+        .unwrap()
+        .run(&root);
+    assert!(!allowed_edit.is_error, "{}", allowed_edit.text());
+    assert_eq!(
+        std::fs::read_to_string(root.join(&accepted)).unwrap(),
+        "inside range\n"
+    );
+    let refused_edit = recode_tools::prepare(&edit(&too_deep), &root)
+        .unwrap()
+        .run(&root);
+    assert!(refused_edit.is_error);
+    assert!(refused_edit.text().contains("32 components"));
+    assert_eq!(
+        std::fs::read_to_string(root.join(&too_deep)).unwrap(),
+        "beyond limit\n"
+    );
 }
 
 #[test]

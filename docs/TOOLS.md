@@ -190,6 +190,10 @@ Replace one piece of text in a file.
 - The byte-order mark and final-newline state are kept. For a file with consistent LF or CRLF
   endings, replacement newlines use that style. A replacement containing newlines is refused in a
   mixed-ending file. The file is rechecked before replacement, although another writer can race it.
+- Initial and recheck reads open the file relative to the project directory without following links.
+  Symlinks and hard-linked files are refused; relative paths are limited to 32 components, 4,096
+  bytes total and 255 bytes per component. The subsequent write is a separate operation and can race
+  concurrent filesystem changes.
 - Original and edited files may be up to 8 MiB. Files over 256 KiB are limited to 100,000 lines
   before and after the edit and at most 10,000 exact matches; narrow `old_text` if needed. The
   individual `old_text` and `new_text` inputs remain limited to 256 KiB each. Large edits and their
