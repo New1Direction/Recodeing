@@ -720,13 +720,13 @@ async fn run_cli() -> Result<()> {
             match plan.check() {
                 swarm::handoff::CheckState::Passed => match plan.check_matches_current_proposal() {
                     Some(true) => println!(
-                        "The current proposal's regular-file contents and modes match the retained host-check input. This does not prove test coverage or authenticate the record."
+                        "The retained work and this plan's changed-file contents and modes match the host-check input. This does not prove test coverage or authenticate the record."
                     ),
                     Some(false) => println!(
-                        "The current proposal's regular files or modes differ from the retained host-check input. The earlier check does not establish results for this proposal."
+                        "The retained work or this plan's changed-file contents or modes differ from the host-check input. The earlier check does not establish results for this plan."
                     ),
                     None => println!(
-                        "The last requested check passed earlier in a separate copy; whether it covered these files is unknown."
+                        "The last requested check passed earlier in a separate copy; whether its input matches the work and this plan is unknown."
                     ),
                 },
                 swarm::handoff::CheckState::NotRequested => println!(

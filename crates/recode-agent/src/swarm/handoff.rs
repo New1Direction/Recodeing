@@ -118,7 +118,7 @@ pub struct PlanHandoff<'a> {
     pub authenticated: bool,
 }
 
-/// The phase journal's last observed check and any local comparison to its recorded input files.
+/// The phase journal's last check and any local comparison to its recorded input and plan bytes.
 #[derive(Serialize)]
 pub struct HandoffCheck {
     pub status: CheckState,
@@ -276,8 +276,14 @@ fn check_progress(workspace: &Path) -> Result<CheckState, HandoffError> {
     }
 }
 
-/// Compare only local regular-file contents and modes. Missing or inconsistent evidence is unknown.
-fn check_matches_current_proposal(workspace: &Path, check: CheckState) -> Option<bool> {
+/// Compare the retained check input with both the current work copy and the bytes in this plan.
+/// Missing or inconsistent evidence is unknown; the observations are not atomic or authenticated.
+fn check_matches_current_proposal(
+    workspace: &Path,
+    check: CheckState,
+    changes: &[Change],
+    after_work_comparison: impl FnOnce(),
+) -> Option<bool> {
     if check != CheckState::Passed {
         return None;
     }
@@ -309,7 +315,42 @@ fn check_matches_current_proposal(workspace: &Path, check: CheckState) -> Option
     {
         return None;
     }
-    snapshot::same_regular_files(&workspace.join("work"), &workspace.join(stage.directory())).ok()
+    let reference = workspace.join(stage.directory());
+    let directory = recode_ffi::open_directory(&reference).ok()?;
+    if !snapshot::same_regular_files_with_reference(&workspace.join("work"), &reference, &directory)
+        .ok()?
+    {
+        return Some(false);
+    }
+    after_work_comparison();
+    planned_changes_match_reference(&directory, changes)
+}
+
+#[cfg(unix)]
+fn planned_changes_match_reference(directory: &File, changes: &[Change]) -> Option<bool> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut read_bytes = 0usize;
+    for change in changes {
+        let remaining = MAX_TOTAL_READ
+            .checked_sub(read_bytes)?
+            .checked_sub(change.after.len())?;
+        let limit = MAX_FILE_BYTES.min(remaining as u64);
+        let (bytes, permissions) =
+            snapshot::read_file_beneath(directory, Path::new(&change.path), limit).ok()?;
+        read_bytes = read_bytes
+            .checked_add(bytes.len())?
+            .checked_add(change.after.len())?;
+        if bytes != change.after || permissions.mode() & 0o7777 != change.new_mode {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+#[cfg(not(unix))]
+fn planned_changes_match_reference(_reference: &File, _changes: &[Change]) -> Option<bool> {
+    None
 }
 
 /// Compare the retained proposal with an explicitly selected project, without changing either.
@@ -319,6 +360,18 @@ pub fn plan(
     project: &Path,
     home: &Path,
     dirs: Option<&Dirs>,
+) -> Result<Plan, HandoffError> {
+    plan_inner(workspace, project, home, dirs, || {}, || {}, || {})
+}
+
+fn plan_inner(
+    workspace: &Path,
+    project: &Path,
+    home: &Path,
+    dirs: Option<&Dirs>,
+    after_check: impl FnOnce(),
+    after_changes: impl FnOnce(),
+    after_work_comparison: impl FnOnce(),
 ) -> Result<Plan, HandoffError> {
     if !cfg!(target_os = "linux") {
         return Err(invalid("handoff currently requires Linux metadata checks"));
@@ -341,7 +394,7 @@ pub fn plan(
         ));
     }
     let check = check_progress(&workspace)?;
-    let check_matches_current_proposal = check_matches_current_proposal(&workspace, check);
+    after_check();
     let guard = guarded(&project, home, dirs)?;
     let base = workspace.join("base");
     let work = workspace.join("work");
@@ -477,6 +530,9 @@ pub fn plan(
         check_target(&project, &change)?;
         changes.push(change);
     }
+    after_changes();
+    let check_matches_current_proposal =
+        check_matches_current_proposal(&workspace, check, &changes, after_work_comparison);
     let seal = Seal {
         format: PLAN_FORMAT,
         workspace: clean_path(&workspace)?,
@@ -1136,6 +1192,148 @@ mod tests {
             .remove("snapshot_stage");
         fs::write(&summary_path, summary.to_string()).unwrap();
         assert_eq!(f.plan().unwrap().check_matches_current_proposal(), None);
+    }
+
+    #[test]
+    fn check_comparison_uses_the_bytes_the_plan_will_apply() {
+        let f = Fixture::new(Some(true));
+        f.put("base", "file.c", "old\n");
+        f.put("project", "file.c", "old\n");
+        f.put("work", "file.c", "checked\n");
+        f.put("check-reference", "file.c", "checked\n");
+        let role = serde_json::json!({
+            "tool_errors": 0, "worker_statuses_observed": 0, "worker_statuses_omitted": 0
+        });
+        let summary = serde_json::json!({
+            "format": "recode-swarm-summary@v2", "investigator": role,
+            "test_scout": role, "builder": role, "first_review": null, "reviewer": role,
+            "check": {"is_error": false, "completed": true, "stale": false,
+                      "snapshot_stage": "initial"}
+        });
+        fs::write(f.workspace.join("summary.json"), summary.to_string()).unwrap();
+
+        let plan = plan_inner(
+            &f.workspace,
+            &f.project,
+            f.temp.path(),
+            None,
+            || {
+                f.put("work", "file.c", "changed after comparison\n");
+            },
+            || {},
+            || {},
+        )
+        .unwrap();
+        assert_eq!(plan.changes[0].after, b"changed after comparison\n");
+        assert_eq!(plan.check_matches_current_proposal(), Some(false));
+    }
+
+    #[test]
+    fn check_comparison_does_not_substitute_restored_work_for_planned_bytes() {
+        let f = Fixture::new(Some(true));
+        f.put("base", "file.c", "old\n");
+        f.put("project", "file.c", "old\n");
+        f.put("work", "file.c", "checked\n");
+        f.put("check-reference", "file.c", "checked\n");
+        let role = serde_json::json!({
+            "tool_errors": 0, "worker_statuses_observed": 0, "worker_statuses_omitted": 0
+        });
+        let summary = serde_json::json!({
+            "format": "recode-swarm-summary@v2", "investigator": role,
+            "test_scout": role, "builder": role, "first_review": null, "reviewer": role,
+            "check": {"is_error": false, "completed": true, "stale": false,
+                      "snapshot_stage": "initial"}
+        });
+        fs::write(f.workspace.join("summary.json"), summary.to_string()).unwrap();
+        let plan = plan_inner(
+            &f.workspace,
+            &f.project,
+            f.temp.path(),
+            None,
+            || f.put("work", "file.c", "planned but unchecked\n"),
+            || f.put("work", "file.c", "checked\n"),
+            || {},
+        )
+        .unwrap();
+        assert_eq!(plan.changes[0].after, b"planned but unchecked\n");
+        assert_eq!(plan.check_matches_current_proposal(), Some(false));
+    }
+
+    #[test]
+    fn check_comparison_does_not_reopen_a_replaced_reference() {
+        let f = Fixture::new(Some(true));
+        f.put("base", "file.c", "old\n");
+        f.put("project", "file.c", "old\n");
+        f.put("work", "file.c", "checked\n");
+        f.put("check-reference", "file.c", "checked\n");
+        let role = serde_json::json!({
+            "tool_errors": 0, "worker_statuses_observed": 0, "worker_statuses_omitted": 0
+        });
+        let summary = serde_json::json!({
+            "format": "recode-swarm-summary@v2", "investigator": role,
+            "test_scout": role, "builder": role, "first_review": null, "reviewer": role,
+            "check": {"is_error": false, "completed": true, "stale": false,
+                      "snapshot_stage": "initial"}
+        });
+        fs::write(f.workspace.join("summary.json"), summary.to_string()).unwrap();
+        let plan = plan_inner(
+            &f.workspace,
+            &f.project,
+            f.temp.path(),
+            None,
+            || f.put("work", "file.c", "planned but unchecked\n"),
+            || f.put("work", "file.c", "checked\n"),
+            || {
+                fs::rename(
+                    f.workspace.join("check-reference"),
+                    f.workspace.join("old-reference"),
+                )
+                .unwrap();
+                f.put("check-reference", "file.c", "planned but unchecked\n");
+            },
+        )
+        .unwrap();
+        assert_eq!(plan.changes[0].after, b"planned but unchecked\n");
+        assert_eq!(plan.check_matches_current_proposal(), Some(false));
+    }
+
+    #[test]
+    fn planned_bytes_comparison_reports_differences_and_unavailable_inputs() {
+        let temp = tempfile::tempdir().unwrap();
+        let reference = temp.path().join("reference");
+        fs::create_dir(&reference).unwrap();
+        let file = reference.join("file.c");
+        fs::write(&file, "checked\n").unwrap();
+        fs::set_permissions(&file, Permissions::from_mode(0o644)).unwrap();
+        let directory = recode_ffi::open_directory(&reference).unwrap();
+        let changes = [Change {
+            path: "file.c".into(),
+            kind: ChangeKind::Update,
+            before: Some(b"old\n".to_vec()),
+            after: b"checked\n".to_vec(),
+            new_mode: 0o644,
+        }];
+        assert_eq!(
+            planned_changes_match_reference(&directory, &changes),
+            Some(true)
+        );
+        fs::write(&file, "other\n").unwrap();
+        assert_eq!(
+            planned_changes_match_reference(&directory, &changes),
+            Some(false)
+        );
+        fs::write(&file, "checked\n").unwrap();
+        fs::set_permissions(&file, Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(
+            planned_changes_match_reference(&directory, &changes),
+            Some(false)
+        );
+        fs::remove_file(&file).unwrap();
+        assert_eq!(planned_changes_match_reference(&directory, &changes), None);
+        let outside = temp.path().join("outside");
+        fs::write(&outside, "checked\n").unwrap();
+        fs::hard_link(&outside, &file).unwrap();
+        assert_eq!(planned_changes_match_reference(&directory, &changes), None);
     }
 
     #[test]

@@ -741,9 +741,14 @@ pub(super) fn check_reference(
     )
 }
 
-/// Compare retained regular-file contents and modes, without claiming directory or environment equality.
+/// Compare retained regular-file contents and modes using the already-open reference directory.
+/// This does not claim directory or environment equality.
 #[cfg(unix)]
-pub(super) fn same_regular_files(left: &Path, right: &Path) -> Result<bool, String> {
+pub(super) fn same_regular_files_with_reference(
+    left: &Path,
+    right: &Path,
+    right_root: &File,
+) -> Result<bool, String> {
     use std::os::unix::fs::PermissionsExt;
 
     for root in [left, right] {
@@ -753,7 +758,13 @@ pub(super) fn same_regular_files(left: &Path, right: &Path) -> Result<bool, Stri
         }
     }
     let left_root = recode_ffi::open_directory(left).map_err(|_| "cannot open a swarm copy")?;
-    let right_root = recode_ffi::open_directory(right).map_err(|_| "cannot open a swarm copy")?;
+    if !right_root
+        .metadata()
+        .map_err(|_| "cannot inspect a swarm copy")?
+        .is_dir()
+    {
+        return Err("a swarm copy is not a directory".into());
+    }
     let left = files(left)?;
     let right = files(right)?;
     if left.keys().ne(right.keys()) {
@@ -763,7 +774,7 @@ pub(super) fn same_regular_files(left: &Path, right: &Path) -> Result<bool, Stri
     for name in left.keys() {
         let relative = Path::new(name);
         let left_file = open_file_beneath(&left_root, relative)?;
-        let right_file = open_file_beneath(&right_root, relative)?;
+        let right_file = open_file_beneath(right_root, relative)?;
         let left_meta = left_file
             .metadata()
             .map_err(|_| "cannot inspect a swarm file")?;
@@ -790,8 +801,18 @@ pub(super) fn same_regular_files(left: &Path, right: &Path) -> Result<bool, Stri
 }
 
 #[cfg(not(unix))]
-pub(super) fn same_regular_files(_left: &Path, _right: &Path) -> Result<bool, String> {
+pub(super) fn same_regular_files_with_reference(
+    _left: &Path,
+    _right: &Path,
+    _right_root: &File,
+) -> Result<bool, String> {
     Err("comparing swarm file modes requires Unix".into())
+}
+
+#[cfg(all(test, unix))]
+fn same_regular_files(left: &Path, right: &Path) -> Result<bool, String> {
+    let right_root = recode_ffi::open_directory(right).map_err(|_| "cannot open a swarm copy")?;
+    same_regular_files_with_reference(left, right, &right_root)
 }
 
 /// Freeze the proposed files before an optional repair, so its incremental changes can be reviewed.

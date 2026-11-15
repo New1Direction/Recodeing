@@ -167,7 +167,9 @@ not atomic, ancestor links may be followed when the root is opened, and mount ch
 special-file replacement during opening and concurrent writes remain outside this check.
 Diff generation, retained-file comparison, check-copy construction and handoff planning also open
 their retained input files relative to directory handles. The handoff reads existing target files
-the same way and checks their metadata against its earlier observation. Worker fingerprints use
+the same way and checks their metadata against its earlier observation. Its check comparison uses
+one opened reference directory for both the work copy and the plan's captured changes; the evidence
+remains unauthenticated and the reads are not atomic. Worker fingerprints use
 directory handles for file contents and directory modes; on Unix they check the root's identity
 before and after traversal. `read_file`, `search_code` file reads and the reads performed by
 `edit_file` also open files relative to the project directory without following links. `list_files`

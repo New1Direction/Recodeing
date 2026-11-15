@@ -1461,10 +1461,13 @@ keeps its own mode; the retained-copy mode is used for a new file. `kind` is `cr
 the human-readable plan. It does not apply files or contact a model. A consumer can pass the
 `plan_id` to the separate apply command after a person reviews the result.
 
-The handoff is **not authenticated**. `check.matches_current_proposal` is `true` if the local
-regular-file contents and modes match the retained host-check input, `false` if they differ, and
+The handoff is **not authenticated**. `check.matches_current_proposal` is `true` if the local work
+copy's regular-file contents and modes match the retained host-check input and every changed file
+captured in the plan also matches that input. It is `false` if an observed comparison differs and
 `null` when the comparison is unavailable. A mismatch is reported but does not itself block apply.
-The comparison does not cover directory state, the test environment, later changes in the target
+Both checks read files relative to the same opened reference directory, and the planned-file
+comparison uses the bytes and modes captured for the plan. These reads are not atomic. The
+comparison does not cover directory state, the test environment, later changes in the target
 project, or whether the check actually tested the changed behavior. It is not a tamper-proof
 receipt; concurrent filesystem changes can race the comparison. The retained reference is another
 private copy of the proposal and consumes disk space. The diff and paths can contain private
