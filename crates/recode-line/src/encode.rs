@@ -958,7 +958,9 @@ impl Encoder {
                 ..
             } => {
                 if main {
-                    self.usage = Some(*total);
+                    // All-null totals mean the total is unknown, including after a later failed
+                    // request. Clear an older total instead of carrying it into the result.
+                    self.usage = (*total != Usage::default()).then_some(*total);
                     self.cost_micro_usd = *cost_micro_usd;
                 }
                 out.push(system(SystemMessage::Meter {

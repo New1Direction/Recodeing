@@ -672,6 +672,22 @@ fn a_known_zero_is_written_as_zero() {
 /// A cost that was known and then became unknown (a later request had no price) is unknown in
 /// the result. The last word of the meter wins; an old figure is not kept.
 #[test]
+fn an_unknown_later_total_clears_an_earlier_total() {
+    let events = vec![
+        opened(Gain::Warm),
+        turn_started(1),
+        step(1, 1),
+        meter(1, usage(10, 2), usage(10, 2), None),
+        step(1, 2),
+        meter(1, Usage::default(), Usage::default(), None),
+        turn_finished(1, StopReason::EndTurn),
+    ];
+    let (mut encoder, lines) = feed(EncoderOptions::default(), &events);
+    assert!(subtype(&lines, "meter")[1]["total_usage"]["input_tokens"].is_null());
+    assert!(result_of(&mut encoder)["usage"].is_null());
+}
+
+#[test]
 fn a_cost_that_became_unknown_is_null_in_the_result() {
     let events = vec![
         opened(Gain::Warm),

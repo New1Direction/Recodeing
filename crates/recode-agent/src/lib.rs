@@ -161,7 +161,8 @@ pub enum Update<'a> {
 ///
 /// Messages arrive only after the entire provider response has been received and checked for
 /// credential-like text. Tool results arrive after output text is redacted and the result is
-/// recorded, when a store is attached. They are not live provider deltas or tool progress.
+/// recorded, when a store is attached. Completion observations carry only usage and window
+/// metadata, even if the response is withheld. These are not live deltas or tool progress.
 /// A message may contain model thinking; observers must decide whether to expose it.
 pub enum TurnObservation<'a> {
     /// The accepted user message, after redaction and optional persistence.
@@ -169,6 +170,13 @@ pub enum TurnObservation<'a> {
     /// The numbered request is about to be dispatched; this does not prove the provider received it.
     RequestStarted {
         step: u32,
+    },
+    /// A request completed. Usage and the configured window can be unknown; this carries no
+    /// response content, including when the response itself cannot be shown safely.
+    ModelCompleted {
+        step: u32,
+        usage: recode_core::Usage,
+        context_window: Option<u64>,
     },
     AssistantMessage(&'a Message),
     ToolFinished {
@@ -1016,11 +1024,14 @@ impl Agent {
                     return Err(error.into());
                 }
             };
+            let context_window = self
+                .provider
+                .caps(&self.model)
+                .context_window
+                .filter(|w| *w > 0);
             if !warned_about_context
-                && let Some(notice) = context_warning(
-                    &completion.usage,
-                    self.provider.caps(&self.model).context_window,
-                )
+                && let Some(notice) =
+                    context_warning(&completion.usage, context_window, self.session.is_some())
             {
                 on_update(Update::Notice(&notice));
                 warned_about_context = true;
@@ -1035,6 +1046,14 @@ impl Agent {
                 })
                 .await?;
             }
+            if reply_clean && !cancel.is_cancelled() {
+                on_observation(TurnObservation::AssistantMessage(&completion.message));
+            }
+            on_observation(TurnObservation::ModelCompleted {
+                step,
+                usage: completion.usage,
+                context_window,
+            });
             if !reply_clean {
                 return Err(AgentError::Redaction);
             }
@@ -1043,7 +1062,6 @@ impl Agent {
                     "the turn was interrupted; review any changes before continuing".into(),
                 ));
             }
-            on_observation(TurnObservation::AssistantMessage(&completion.message));
             for block in &completion.message.blocks {
                 if let Block::Text { text } = block {
                     on_update(Update::Text(text));
@@ -1570,7 +1588,7 @@ fn gate_blocked(code: &str, message: &str, by: &str) -> ToolOutput {
     }))
 }
 
-fn context_warning(usage: &recode_core::Usage, window: Option<u64>) -> Option<String> {
+fn context_warning(usage: &recode_core::Usage, window: Option<u64>, saved: bool) -> Option<String> {
     let window = window.filter(|window| *window > 0)?;
     let mut observed = false;
     let mut lower_bound = 0u64;
@@ -1584,8 +1602,13 @@ fn context_warning(usage: &recode_core::Usage, window: Option<u64>) -> Option<St
     if !observed || lower_bound < window - window / 10 {
         return None;
     }
+    let next = if saved {
+        "After the turn finishes, use `recode compact` to review a summary, then reopen the conversation."
+    } else {
+        "This conversation is not saved; consider starting a new one with a summary."
+    };
     Some(format!(
-        "the last request used at least {lower_bound} input tokens; this build lists a {window}-token context window. Automatic compaction is not yet available; consider starting a new conversation with a summary."
+        "the last request used at least {lower_bound} input tokens; this build lists a {window}-token context window. Automatic compaction is not yet available. {next}"
     ))
 }
 
@@ -1667,10 +1690,19 @@ mod tests {
             cache_write: None,
             ..recode_core::Usage::default()
         };
-        assert!(context_warning(&usage, Some(100)).is_some());
-        assert!(context_warning(&usage, Some(101)).is_none());
-        assert!(context_warning(&usage, None).is_none());
-        assert!(context_warning(&recode_core::Usage::default(), Some(100)).is_none());
+        assert!(
+            context_warning(&usage, Some(100), true)
+                .unwrap()
+                .contains("recode compact")
+        );
+        assert!(
+            context_warning(&usage, Some(100), false)
+                .unwrap()
+                .contains("not saved")
+        );
+        assert!(context_warning(&usage, Some(101), true).is_none());
+        assert!(context_warning(&usage, None, true).is_none());
+        assert!(context_warning(&recode_core::Usage::default(), Some(100), true).is_none());
         assert!(
             context_warning(
                 &recode_core::Usage {
@@ -1679,6 +1711,7 @@ mod tests {
                     ..recode_core::Usage::default()
                 },
                 Some(100),
+                true,
             )
             .is_none()
         );

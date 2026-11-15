@@ -638,6 +638,85 @@ fn stream_omits_model_thinking_and_does_not_guess_total_usage() {
 }
 
 #[test]
+fn stream_reports_each_completed_request_and_known_context_window() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("visible.txt"), "evidence\n").unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1",
+        "caps":{"context_window":1000,"vision":false,"tools":true,"efforts":[],"brisk":false},
+        "steps":[
+            {"tool_calls":[{"name":"read_file","input":{"path":"visible.txt"}}],
+             "usage":{"input":50,"cache_read":10,"cache_write":5,"output":3}},
+            {"text":"Finished.","usage":{"input":80,"output":4}}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let output = execute(temp.path(), temp.path(), &script, "Inspect");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let values = lines(&output);
+    let meters: Vec<_> = values
+        .iter()
+        .filter(|line| line["type"] == "system" && line["subtype"] == "meter")
+        .collect();
+    assert_eq!(meters.len(), 2);
+    let first_meter = values
+        .iter()
+        .position(|line| line["subtype"] == "meter")
+        .unwrap();
+    let tool_result = values
+        .iter()
+        .position(|line| line["tool"]["name"] == "read_file")
+        .unwrap();
+    assert!(
+        first_meter < tool_result,
+        "the first request's meter should arrive before the tool finishes"
+    );
+    assert_eq!(meters[0]["usage"]["input_tokens"], 50);
+    assert_eq!(meters[0]["context_used"], 65);
+    assert_eq!(meters[0]["context_window"], 1000);
+    assert_eq!(meters[1]["usage"]["input_tokens"], 80);
+    assert!(meters[1]["context_used"].is_null());
+    assert_eq!(meters[1]["context_window"], 1000);
+    assert_eq!(meters[1]["total_usage"]["input_tokens"], 130);
+    assert_eq!(meters[1]["total_usage"]["output_tokens"], 7);
+    assert!(meters[1]["total_usage"]["cache_read_input_tokens"].is_null());
+    assert_eq!(values.last().unwrap()["usage"]["input_tokens"], 130);
+}
+
+#[test]
+fn withheld_model_content_still_reports_observed_usage_without_disclosing_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let secret = "sk-abcdefghijklmnopqrstuvwxyz0123456789";
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1", "steps":[
+            {"text":secret, "usage":{"input":21,"output":2}}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let output = execute(temp.path(), temp.path(), &script, "Inspect");
+    assert!(!output.status.success());
+    assert!(!String::from_utf8_lossy(&output.stdout).contains(secret));
+    let values = lines(&output);
+    assert!(!values.iter().any(|line| line["type"] == "assistant"));
+    let meter = values
+        .iter()
+        .find(|line| line["subtype"] == "meter")
+        .unwrap();
+    assert_eq!(meter["usage"]["input_tokens"], 21);
+    assert_eq!(values.last().unwrap()["usage"]["input_tokens"], 21);
+}
+
+#[test]
 fn stream_reports_only_complete_observed_usage_fields() {
     let temp = tempfile::tempdir().unwrap();
     fs::write(temp.path().join("visible.txt"), "evidence\n").unwrap();
@@ -727,7 +806,15 @@ fn an_unknown_provider_outcome_makes_the_run_total_unknown() {
     ]}).to_string()).unwrap();
     let output = execute(temp.path(), temp.path(), &script, "Inspect");
     assert!(!output.status.success());
-    assert!(lines(&output).last().unwrap()["usage"].is_null());
+    let values = lines(&output);
+    assert!(values.last().unwrap()["usage"].is_null());
+    let meters: Vec<_> = values
+        .iter()
+        .filter(|line| line["subtype"] == "meter")
+        .collect();
+    assert_eq!(meters.len(), 2);
+    assert_eq!(meters[0]["total_usage"]["input_tokens"], 10);
+    assert!(meters[1]["total_usage"]["input_tokens"].is_null());
 }
 
 #[test]
@@ -977,6 +1064,12 @@ fn saved_stream_can_resume_with_its_real_session_metadata() {
     assert!(!raw_output.contains('\u{202e}'));
     assert_eq!(resumed_lines.last().unwrap()["result"], "Second.");
     assert!(resumed_lines.last().unwrap()["usage"].is_null());
+    let meter = resumed_lines
+        .iter()
+        .find(|line| line["subtype"] == "meter")
+        .unwrap();
+    assert_eq!(meter["usage"]["input_tokens"], 20);
+    assert!(meter["total_usage"]["input_tokens"].is_null());
     let store = Store::open(temp.path().join("recode-home/data/recode.db")).unwrap();
     let take = store.resolve_take(&id).unwrap();
     let messages = store.messages(&take.id).unwrap();

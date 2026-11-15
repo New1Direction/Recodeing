@@ -68,6 +68,10 @@ that follows without a new `TurnStarted` or `StepStarted` in between does not tu
 a success: the failure stands until the next turn begins. An agent may send both events for one
 turn, or only one of them.
 
+For main-agent meters, an all-unknown `total` clears any earlier total and produces a null result
+`usage`. This prevents a completed first request from appearing to be the whole run when a later
+request has an unknown outcome. Individually reported zeroes remain known zeroes.
+
 ## The message types
 
 `OutMessage` is the line: `System(SystemMessage)`, `Assistant(AssistantLine)`, `User(UserLine)`,

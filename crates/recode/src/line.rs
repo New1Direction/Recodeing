@@ -3,7 +3,7 @@
 use super::InterruptState;
 use super::live_input::{InputLines, LiveEvent, LiveInput};
 use anyhow::{Context, Result, bail};
-use recode_agent::budget::RunBudget;
+use recode_agent::budget::{RunBudget, RunUsage};
 use recode_agent::{
     Agent, ApprovalRequest, ChoiceRequest, MAX_APPROVAL_REVIEW_BYTES, TurnObservation,
     TurnProgress, Update, valid_approval_answer, valid_choice_answer,
@@ -13,7 +13,7 @@ use recode_core::{
     NoticeLevel, RunId, StopReason, ToolOutput, Usage,
 };
 use recode_line::{Encoder, EncoderOptions, McpServerInfo, OutMessage, SessionInfo};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::Path;
 use std::time::Instant;
@@ -72,7 +72,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         "server_processes_sandboxed": false
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v20",
+        "format": "recode-cli-capabilities@v21",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -94,6 +94,10 @@ pub(super) fn print_capabilities() -> Result<()> {
             "resumed_takes": true,
             "live_token_deltas": false,
             "content_free_response_progress": true,
+            "per_request_usage_meters": true,
+            "context_window_when_known": true,
+            "context_used_requires_all_input_counts": true,
+            "final_usage_reconciled": true,
             "result_may_be_missing_on_output_failure": true,
             "resumed_lifetime_usage": "unknown",
             "actual_cost": "unknown"
@@ -391,6 +395,26 @@ pub(super) struct Options<'a> {
     pub budget: &'a RunBudget,
     pub live_input: Option<LiveInput>,
     pub mcp_hub: Option<&'a recode_mcp::Hub>,
+}
+
+fn reported_total(usage: &RunUsage, complete_take: bool) -> Usage {
+    if !complete_take {
+        return Usage::default();
+    }
+    Usage {
+        input: usage.input_tokens,
+        output: usage.output_tokens,
+        cache_read: usage.cache_read_tokens,
+        cache_write: usage.cache_write_tokens,
+        reasoning: usage.reasoning_tokens,
+    }
+}
+
+fn exact_context_used(usage: &Usage) -> Option<u64> {
+    usage
+        .input?
+        .checked_add(usage.cache_read?)?
+        .checked_add(usage.cache_write?)
 }
 
 fn mcp_server_snapshot(hub: Option<&recode_mcp::Hub>) -> Vec<McpServerInfo> {
@@ -721,6 +745,7 @@ pub(super) async fn run(
     }
     // A resumed take can contain older untracked helper usage, so its lifetime total is unknown.
     let complete_take_usage = saved.as_ref().is_none_or(|take| !take.resumed);
+    let last_meter_total = Cell::new(None::<Usage>);
     let cancel = CancellationToken::new();
     *interrupts
         .active
@@ -844,6 +869,30 @@ pub(super) async fn run(
                         run: run.clone(),
                         step,
                     },
+                    TurnObservation::ModelCompleted {
+                        usage,
+                        context_window,
+                        ..
+                    } => {
+                        let total = match budget.usage() {
+                            Ok(total) => reported_total(&total, complete_take_usage),
+                            Err(_) => {
+                                let mut emitter = emitter.borrow_mut();
+                                emitter.failed = true;
+                                emitter.cancel.cancel();
+                                return;
+                            }
+                        };
+                        last_meter_total.set(Some(total));
+                        AgentEvent::Meter {
+                            run: run.clone(),
+                            last: usage,
+                            total,
+                            cost_micro_usd: None,
+                            context_used: exact_context_used(&usage),
+                            context_window,
+                        }
+                    }
                     TurnObservation::AssistantMessage(message) => AgentEvent::AssistantMessage {
                         run: run.clone(),
                         message: message.clone(),
@@ -984,15 +1033,9 @@ pub(super) async fn run(
     let usage = budget.usage();
     {
         let mut emitter = emitter.borrow_mut();
-        if complete_take_usage && let Ok(usage) = &usage {
-            let total = Usage {
-                input: usage.input_tokens,
-                output: usage.output_tokens,
-                cache_read: usage.cache_read_tokens,
-                cache_write: usage.cache_write_tokens,
-                reasoning: usage.reasoning_tokens,
-            };
-            if total != Usage::default() {
+        if let Ok(usage) = &usage {
+            let total = reported_total(usage, complete_take_usage);
+            if usage.admitted_requests > 0 && last_meter_total.get() != Some(total) {
                 emitter.event(AgentEvent::Meter {
                     run: run.clone(),
                     last: Usage::default(),
@@ -1066,6 +1109,25 @@ pub(super) async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_context_requires_every_input_count_without_overflow() {
+        let mut usage = Usage {
+            input: Some(10),
+            cache_read: Some(2),
+            cache_write: Some(3),
+            ..Usage::default()
+        };
+        assert_eq!(exact_context_used(&usage), Some(15));
+        usage.cache_write = None;
+        assert_eq!(exact_context_used(&usage), None);
+        usage.input = Some(u64::MAX);
+        usage.cache_write = Some(0);
+        assert_eq!(exact_context_used(&usage), None);
+        usage.input = Some(0);
+        usage.cache_read = Some(0);
+        assert_eq!(exact_context_used(&usage), Some(0));
+    }
 
     #[test]
     fn a_full_output_queue_stops_the_turn() {

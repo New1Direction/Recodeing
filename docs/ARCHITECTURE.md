@@ -82,7 +82,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v20` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, history, reviewed compaction, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v21` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, history, reviewed compaction, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-take-context@v1` | `crates/recode/src/context_take.rs` | Redacted, bounded text snapshot of an explicitly named prior take; not an authenticated or complete transcript |
 | `recode-take-search@v1` | `crates/recode-agent/src/history.rs` | Project-path-scoped search results with bounded redacted index previews; not authenticated or complete |
 | `recode-take-playback@v1` | `crates/recode-agent/src/history.rs` | Separately enabled, bounded pages of visible same-project conversation text; not authenticated or complete |
@@ -128,6 +128,12 @@ The agent can opt a front end into content-free `TurnProgress` callbacks when a 
 emitting a response. The JSON CLI turns these into informational notices. The callback contains
 only the step number; response text, reasoning and tool drafts remain buffered until the completed
 message is checked. A provider can buffer a response or fail after reporting progress.
+`TurnObservation::ModelCompleted` reports the last request's usage and known window, even when
+the response content is withheld. It is a new public enum variant; exhaustive Rust matches must
+handle it. The JSON CLI emits a meter for each completed main request and reconciles shared-budget
+totals before the result. It reports exact context used only when all three input counts are
+available without overflow; a known window may be outdated. A final all-unknown total clears an
+earlier known total rather than making a partial run look complete.
 
 For selected skills, the native file ABI opens a regular, singly linked file relative to an
 already-open project directory, refusing parent traversal and symlinks at each component. The

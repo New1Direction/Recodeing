@@ -230,7 +230,7 @@ The last line. Exactly one, on success and on failure.
 | `error_code` | string, optional | **ext** A stable code for `error`. Present with `error`. |
 | `retryable` | boolean, optional | **ext** Whether running the same thing again could work with nothing changed. Present with `error`. |
 | `stop_reason` | string or null | **ext** Stop reason of the last turn. `null` when no turn ended, or the last one failed. |
-| `usage` | usage or null | The running total from the last `meter` line of the main agent. `null` when there was none. |
+| `usage` | usage or null | The running total from the last `meter` line of the main agent. `null` when there was none or every total field is unknown. |
 | `total_cost_usd` | number or null | Cost in US dollars, from the same `meter` line. `null` when unknown. |
 | `total_cost_micro_usd` | integer or null | **ext** The same cost in millionths of a dollar, exact. |
 | `permission_denials` | array of object | Tool calls the gate blocked, oldest first: `{"tool_name": string or null, "tool_use_id": string, "code": string, "message": string, "by": string, "parent_tool_use_id": string or null}`. |
@@ -311,15 +311,24 @@ Totals after a model request.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `usage` | usage | The request that just finished. |
+| `usage` | usage | The request that just finished, or all `null` for a final total reconciliation with no new completed request. |
 | `total_usage` | usage | Running total, as the agent counts it. |
 | `total_cost_usd` | number or null | Cost so far. `null` when any request had no known price. |
 | `total_cost_micro_usd` | integer or null | The same, in millionths of a dollar. |
 | `context_used` | integer or null | Tokens the model read on the last request. |
 | `context_window` | integer or null | The window they must fit in. |
 
+The CLI emits a meter after each completed main-model request, including one whose content was
+withheld. Its `context_used` is the sum of fresh input, cache read and cache write only when all
+three were reported and the sum fits; otherwise it is `null`. The build's context window can be
+unknown or outdated. With missing counts, the sum of the reported input components is only a
+lower bound, not an exact size. Totals use the shared request budget and can be unknown while helper calls
+are in flight or after an uncertain outcome. A resumed take's lifetime total is unknown. The CLI
+may send a final reconciliation meter when totals changed after the last completed request; this
+can clear a formerly known total. Actual cost is not calculated by the CLI.
+
 ```json
-{"type":"system","subtype":"meter","usage":{"input_tokens":5200,"output_tokens":null,"cache_read_input_tokens":null,"cache_creation_input_tokens":null,"reasoning_tokens":null},"total_usage":{"input_tokens":5200,"output_tokens":null,"cache_read_input_tokens":null,"cache_creation_input_tokens":null,"reasoning_tokens":null},"total_cost_usd":null,"total_cost_micro_usd":null,"context_used":5200,"context_window":200000,"parent_tool_use_id":null,"session_id":"tk_01k742sg00040g2081040g2081"}
+{"type":"system","subtype":"meter","usage":{"input_tokens":5200,"output_tokens":null,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":null},"total_usage":{"input_tokens":5200,"output_tokens":null,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":null},"total_cost_usd":null,"total_cost_micro_usd":null,"context_used":5200,"context_window":200000,"parent_tool_use_id":null,"session_id":"tk_01k742sg00040g2081040g2081"}
 ```
 
 ### `bounce`

@@ -40,6 +40,37 @@ async fn warns_once_when_observed_input_is_near_a_known_context_limit() {
     assert!(notices[0].contains("at least 95"));
     assert!(notices[0].contains("100"));
     assert!(notices[0].contains("compaction"));
+    assert!(notices[0].contains("not saved"));
+}
+
+#[tokio::test]
+async fn saved_conversation_warning_points_to_reviewed_compaction_after_the_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = MockScript::new()
+        .with_caps(ModelCaps {
+            context_window: Some(100),
+            ..ModelCaps::default()
+        })
+        .step(MockStep::text("Done.").with_usage(Usage {
+            input: Some(90),
+            ..Usage::default()
+        }));
+    let provider = Arc::new(MockProvider::new("mock", script));
+    let mut agent = Agent::new(provider, "mock", dir.path(), dir.path()).unwrap();
+    let store = Arc::new(recode_store::Store::open_in_memory().unwrap());
+    agent.attach_store(store, None).await.unwrap();
+    let mut notices = Vec::new();
+    agent
+        .turn("Inspect", |event| {
+            if let Update::Notice(notice) = event {
+                notices.push(notice.to_owned());
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].contains("After the turn finishes"));
+    assert!(notices[0].contains("recode compact"));
 }
 
 #[tokio::test]
