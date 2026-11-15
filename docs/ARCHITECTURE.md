@@ -66,7 +66,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | User settings | `~/.config/recode/settings.json` |
 | User riffs, presets, rack, pedals | `~/.config/recode/{riffs,presets,rack,pedals}/` |
 | Project settings | `<project>/.recode/settings.json` |
-| Project riffs, presets, checks | `<project>/.recode/{riffs,presets,checks}/` (also read: `.agents/skills`, `.claude/skills`) |
+| Project riffs, presets, checks | `<project>/.recode/{riffs,presets,checks}/`; the CLI only reads skills explicitly selected with `--skill` |
 | Guidance | `AGENTS.md` in every directory from the working directory up to `$HOME`, plus `~/.config/recode/AGENTS.md` |
 | The reel (index) | `~/.local/share/recode/recode.db` |
 | One take | `~/.local/share/recode/takes/<take>/` with `tape.jsonl` and `blobs/` |
@@ -82,7 +82,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v8` | `crates/recode/src/line.rs` | Built-in JSON, questions, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v9` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-mcp-fingerprint@v2` | `crates/recode-mcp/src/config.rs` | Project MCP approval identity; version 1 approvals require renewed approval |
 | `recode-mcp-inventory@v1` | `crates/recode/src/mcp.rs` | Offline view of configured MCP server preflight and stored approval state |
 | `recode-mcp-personal-inventory@v1` | `crates/recode/src/mcp.rs` | Offline list of personal MCP server preflight states |
@@ -111,6 +111,12 @@ decisions from assistant choices. Older serialized questions omit `kind` and des
 `permission`; permission serialization still omits it, while choices serialize it as `choice`.
 Rust callers constructing `Question` literals must now supply `QuestionKind`. The CLI currently
 answers choices only in an interactive terminal, not through live JSON input.
+
+For selected skills, the native file ABI opens a regular, singly linked file relative to an
+already-open project directory, refusing parent traversal and symlinks at each component. The
+agent parses and redacts bounded snapshots before offering their descriptions and bodies through
+read-only tools. It does not run bundled programs or change the gate. An already-open file can
+still change, and mount points and mount changes are outside this path check; this is not an OS sandbox.
 
 ## Decisions that are settled
 

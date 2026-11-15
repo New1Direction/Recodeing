@@ -73,6 +73,24 @@ void rcn_buf_free(rcn_buf *buf);
  * hidden by filesystem permissions may not be reported. Thread-safe. */
 rcn_status rcn_file_has_xattrs(int32_t fd, int32_t *out);
 
+/* Open a directory without following a symlink in its final component. The path must be nonempty,
+ * at most 4096 bytes, and have no trailing slash except for the root path "/". The returned
+ * descriptor is close-on-exec and owned by the caller; on failure *out_fd is -1. Opening may still
+ * block on the filesystem, and ancestor symlinks or mount points are not prohibited. Thread-safe. */
+rcn_status rcn_open_directory(const char *path, int32_t *out_fd);
+
+/* Open one regular, singly-linked file beneath an already-open directory descriptor. `relative`
+ * must be a nonempty relative path of at most 32 ordinary components, with no empty, "." or ".."
+ * components; its total length is at most 4096 bytes and each component at most 255 bytes.
+ * Directory components and the final file are opened without following symlinks. The operation
+ * never blocks waiting for a FIFO. On success *out_fd is a new close-on-exec descriptor owned by
+ * the caller; on failure it is -1. The borrowed root descriptor is never closed or repositioned.
+ * It must refer to a directory. This pins traversal to that opened directory, not to a path that
+ * might later be replaced. It is not a sandbox against a process that can modify an already-open
+ * regular file, use mount points or alter mounts, or replace a special file during the final open.
+ * Thread-safe. */
+rcn_status rcn_open_regular_beneath(int32_t root_fd, const char *relative, int32_t *out_fd);
+
 /* ============================================================================================
  * proc
  * ========================================================================================== */

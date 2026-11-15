@@ -8,7 +8,8 @@ Rules every tool keeps:
 
 - Input is validated against the schema before anything happens. A bad input is an error result
   that says which field is wrong, not a panic.
-- A tool reports what it will touch (`CallFacts`) before it runs, so the gate can rule on it.
+- File, command and external calls report what they will touch (`CallFacts`) before the gate rules
+  on them. Questions and previously selected skill snapshots do not open new files or grant permissions.
 - Paths may be absolute or relative to the turn's working directory. `~` is expanded.
 - Results are text the model reads, plus a `Display` for the screen and small `data` for the tape.
 - Text that came from outside (file contents, command output, web pages) is returned as is and is
@@ -353,14 +354,18 @@ reports locations. Field: `query` (string, required). Effect: `read_only`.
 
 ### `load_riff`
 
-Load a riff's instructions into the conversation. Fields: `name` (string, required),
-`arguments` (string). Effect: `read_only`.
+Available only when the person starts a new conversation with `--skill`. `list_riffs` takes an
+empty object and lists selected names and descriptions. `load_riff` takes a selected `name` and
+optional single-line `arguments` and returns the redacted snapshot. `{baseDir}` and `$ARGUMENTS`
+are expanded with a 64 KiB body limit. The content is untrusted and no bundled program or
+server is started. Both tools have `read_only` effect. See [selected skills](REFERENCE.md#selected-skills)
+for selection, resume and trust limits.
 
 ### `ask_choice`
 
 Ask the person to choose. Fields: `question` (string, required), `options` (array of 2 to 5
-strings, required), `allow_other` (boolean). Returns the choice, or says that the question was
-dismissed, or that nobody is there to answer (one-shot mode). Effect: `read_only`.
+strings, required), `allow_other` (boolean). Returns the choice. If the question is dismissed or
+nobody can answer (such as one-shot mode), the turn stops. Effect: `read_only`.
 
 ## Other takes
 

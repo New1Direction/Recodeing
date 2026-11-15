@@ -38,6 +38,15 @@ async fn helper_has_separate_read_only_context_and_shares_the_request_budget() {
     fs::create_dir(&home).unwrap();
     fs::create_dir(root.join("private-data")).unwrap();
     fs::write(root.join("public.txt"), "visible evidence\n").unwrap();
+    #[cfg(unix)]
+    {
+        fs::create_dir(root.join("skills")).unwrap();
+        fs::write(
+            root.join("skills/SKILL.md"),
+            "---\nname: parent-only\ndescription: Parent guidance\n---\nUNIQUE_PARENT_SKILL_BODY",
+        )
+        .unwrap();
+    }
     fs::write(
         root.join("private-data/secret.txt"),
         "PRIVATE_HELPER_TEST\n",
@@ -57,6 +66,11 @@ async fn helper_has_separate_read_only_context_and_shares_the_request_budget() {
     ));
     let budget = budget(8);
     let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    #[cfg(unix)]
+    agent
+        .select_skills(vec!["skills/SKILL.md".into()])
+        .await
+        .unwrap();
     agent.set_budget(budget.clone());
     agent.enable_readonly_delegation(dirs(&home, &root));
     let mut outputs = Vec::new();
@@ -83,6 +97,13 @@ async fn helper_has_separate_read_only_context_and_shares_the_request_budget() {
     assert_eq!(budget.usage().unwrap().admitted_requests, 4);
     let requests = provider.requests();
     assert_eq!(requests.len(), 4);
+    #[cfg(unix)]
+    assert!(
+        requests[0]
+            .tools
+            .iter()
+            .any(|tool| tool.name == "load_riff")
+    );
     assert!(
         requests[0]
             .tools
@@ -92,7 +113,13 @@ async fn helper_has_separate_read_only_context_and_shares_the_request_budget() {
     );
     assert!(!requests[1].tools.iter().any(|tool| matches!(
         tool.name.as_str(),
-        "delegate_investigation" | "write_file" | "edit_file" | "execute_command" | "ask_choice"
+        "delegate_investigation"
+            | "write_file"
+            | "edit_file"
+            | "execute_command"
+            | "ask_choice"
+            | "list_riffs"
+            | "load_riff"
     )));
     assert!(
         requests[1]
@@ -104,6 +131,12 @@ async fn helper_has_separate_read_only_context_and_shares_the_request_budget() {
         !serde_json::to_string(&requests[1])
             .unwrap()
             .contains("raspberry telescope")
+    );
+    #[cfg(unix)]
+    assert!(
+        !serde_json::to_string(&requests[1])
+            .unwrap()
+            .contains("UNIQUE_PARENT_SKILL_BODY")
     );
     let all_requests = serde_json::to_string(&requests).unwrap();
     assert!(!all_requests.contains("PRIVATE_HELPER_TEST"));

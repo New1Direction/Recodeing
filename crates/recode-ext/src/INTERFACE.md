@@ -163,6 +163,8 @@ pub fn roots(dirs, project_root: Option<&Path>, extra_dirs: &[String]) -> Vec<(R
 pub fn discover(dirs, project_root, extra_dirs) -> RiffSet;      // extra_dirs = settings.riff_dirs
 pub fn load(riff: &Riff, arguments: Option<&str>) -> Result<LoadedRiff, RiffError>;
 pub fn valid_riff_name(name: &str) -> bool;
+pub fn parse_selected(text: &str) -> Result<SelectedRiff, SelectedRiffError>;
+pub struct SelectedRiff { pub name: String, pub description: String, pub body: String }
 
 pub struct RiffSet { pub riffs: Vec<Riff> /*sorted by name*/, pub masked: Vec<MaskedRiff>, pub warnings: Vec<Warning> }
 impl RiffSet { pub fn get(&self, name) -> Option<&Riff>;
@@ -184,7 +186,18 @@ without them is skipped with a warning. A name that differs from the directory n
 only. `load` reads the file again, fills `{baseDir}` and `$ARGUMENTS`, appends
 `Arguments: ...` when there is no placeholder, and lists bundled files (at most 200).
 `RiffError`: `NotFound` (`riff_not_found`), `Io` (`riff_io`), `Malformed` (`riff_malformed`).
-All types are `Serialize`, for `--json` listings.
+The discovery and load types are `Serialize`, for `--json` listings.
+
+`parse_selected` reads no files. It accepts at most 64 KiB of UTF-8 text with valid, unambiguous
+YAML front matter, a valid name, a description up to 1024 bytes and a nonempty body. Nesting and
+parser events are limited to 2048, nodes to 1024 and depth to 16; anchors, aliases and merge keys
+are refused. Only `name`, `description`,
+`license`, `compatibility` and `metadata` are accepted; other top-level fields are refused. It
+returns the name, description and body only; the other accepted fields are not enforced. It does
+not use the lenient YAML fallback or execute anything. Its error code
+is `selected_riff_invalid`. The older `discover` and `load` functions follow symlinks, and
+discovery has no aggregate entry limit; callers must not treat them as a sandbox. The CLI's
+explicit skill selection uses `parse_selected` on separately opened, bounded snapshots.
 
 ## `presets`
 

@@ -203,6 +203,102 @@ pub fn valid_riff_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
+/// Maximum size of an explicitly selected skill document, including front matter.
+pub const MAX_SELECTED_RIFF_BYTES: usize = 64 * 1024;
+/// Maximum size of a selected skill's normalized description.
+pub const MAX_SELECTED_DESCRIPTION_BYTES: usize = 1024;
+
+/// A selected skill parsed from a caller-supplied snapshot, without reading or running files.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectedRiff {
+    pub name: String,
+    pub description: String,
+    pub body: String,
+}
+
+/// An explicitly selected skill could not be interpreted safely.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("selected skill is invalid: {0}")]
+pub struct SelectedRiffError(pub &'static str);
+
+impl Coded for SelectedRiffError {
+    fn code(&self) -> &'static str {
+        "selected_riff_invalid"
+    }
+}
+
+/// Parse one bounded skill snapshot. Unlike discovery, this performs no filesystem access and
+/// requires valid YAML rather than the lenient fallback. YAML nesting, nodes and events are
+/// bounded; anchors, aliases and merge keys are refused. Only descriptive standard fields are
+/// accepted; other top-level fields are refused rather than silently ignoring tool or model rules.
+pub fn parse_selected(text: &str) -> Result<SelectedRiff, SelectedRiffError> {
+    if text.len() > MAX_SELECTED_RIFF_BYTES || text.contains('\0') {
+        return Err(SelectedRiffError(
+            "the document is too large or contains a NUL",
+        ));
+    }
+    let split = frontmatter::split(text).ok_or(SelectedRiffError("missing front matter"))?;
+    let options = serde_saphyr::options! {
+        budget: serde_saphyr::budget! {
+            max_depth: 16,
+            flow_nesting_limit: 16,
+            max_events: 2048,
+            max_nodes: 1024,
+            max_aliases: 0,
+            max_anchors: 0,
+            max_documents: 1,
+            max_total_scalar_bytes: MAX_SELECTED_RIFF_BYTES,
+            max_total_comment_bytes: MAX_SELECTED_RIFF_BYTES,
+        },
+        merge_keys: serde_saphyr::options::MergeKeyPolicy::Error,
+    };
+    let parsed: Value = serde_saphyr::from_str_with_options(split.yaml, options)
+        .map_err(|_| SelectedRiffError("front matter is invalid or exceeds YAML limits"))?;
+    let map = parsed
+        .as_object()
+        .ok_or(SelectedRiffError("front matter must be a mapping"))?;
+    if map.keys().any(|key| {
+        !matches!(
+            key.as_str(),
+            "name" | "description" | "license" | "compatibility" | "metadata"
+        )
+    }) {
+        return Err(SelectedRiffError(
+            "unsupported front matter field; tool and model settings are not enforced",
+        ));
+    }
+    let name = map
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| valid_riff_name(name))
+        .ok_or(SelectedRiffError(
+            "name must be lowercase letters, digits or hyphens",
+        ))?;
+    let description = map
+        .get("description")
+        .and_then(Value::as_str)
+        .ok_or(SelectedRiffError("description must be text"))?
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if description.is_empty() || description.len() > MAX_SELECTED_DESCRIPTION_BYTES
+        || description.chars().any(|ch| ch.is_control() || matches!(ch,
+            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+    {
+        return Err(SelectedRiffError("description must be a short, safe line"));
+    }
+    let body = split.body.trim();
+    if body.is_empty() {
+        return Err(SelectedRiffError("the skill has no body"));
+    }
+    Ok(SelectedRiff {
+        name: name.to_owned(),
+        description,
+        body: body.to_owned(),
+    })
+}
+
 /// The directories searched for riffs, in precedence order. Missing directories are included;
 /// [`discover`] skips them. Entries of `extra_dirs` may start with `~/`; relative ones are taken
 /// from the project root when there is one.
@@ -762,6 +858,33 @@ mod tests {
         assert!(!valid_riff_name("pdf tools"));
         assert!(!valid_riff_name("plugin:skill"));
         assert!(!valid_riff_name("naïve"));
+    }
+
+    #[test]
+    fn selected_skill_requires_bounded_unambiguous_front_matter() {
+        let parsed = parse_selected("---\nname: review\ndescription: >\n  Review changes\n  carefully\nmetadata: {source: example}\n---\nInspect the diff.").unwrap();
+        assert_eq!(parsed.name, "review");
+        assert_eq!(parsed.description, "Review changes carefully");
+        assert_eq!(parsed.body, "Inspect the diff.");
+        for document in [
+            "---\nname: a\nname: b\ndescription: duplicate\n---\nBody",
+            "---\nname: A\ndescription: invalid\n---\nBody",
+            "---\nname: a\ndescription: unsafe\u{202e}\n---\nBody",
+            "---\nname: a\ndescription: okay\n---\n",
+            "---\nname: a\ndescription: okay\n---\nbody\0hidden",
+            "---\nname: a\ndescription: &d okay\nother: *d\n---\nBody",
+            "---\nname: a\ndescription: okay\nallowed-tools: [Read]\n---\nBody",
+            "---\nname: a\ndescription: okay\nmodel: other\n---\nBody",
+        ] {
+            assert!(parse_selected(document).is_err(), "{document:?}");
+        }
+        assert!(parse_selected(&"x".repeat(MAX_SELECTED_RIFF_BYTES + 1)).is_err());
+        let deep = format!(
+            "---\nname: a\ndescription: okay\nmetadata: {}0{}\n---\nBody",
+            "[".repeat(20),
+            "]".repeat(20)
+        );
+        assert!(parse_selected(&deep).is_err());
     }
 
     #[test]

@@ -78,10 +78,48 @@ cannot be resumed automatically: start a new take and review any changes first.
 The list redacts recognized credential patterns, replaces terminal control characters, and
 shortens long fields; it may still reveal other private information in project paths.
 
+## Selected skills
+
+You can select a `SKILL.md` file inside the project for a new conversation. Review it first, then
+pass its project-relative path with `--skill`; repeat the flag for up to eight files. The agent
+can list the selected names and descriptions and load a skill's instructions when useful. The
+selection reads each file once and keeps a snapshot for that process, so later file edits do not
+silently change the skill during the conversation. Passing the flag explicitly authorizes these
+startup reads; the permission gate applies to the model's subsequent actions.
+
+Try the included original review skill with a scripted model, without a provider key:
+
+```sh
+cargo run -p recode -- --no-save --mock examples/mock-skill-review.json \
+  --skill examples/skills/change-review/SKILL.md -x "Review this change"
+```
+
+**Skill limits:** Selection works on Unix, with project-relative paths ending in `SKILL.md`.
+Symlinks, hard-linked files, parent traversal and non-regular files are refused. Each file is
+limited to 64 KiB, with 256 KiB total. Paths are limited to 4,096 bytes, 32 components and 255
+bytes per component. Each file must have bounded YAML front matter with a distinct
+`name`, a `description`, and a nonempty body. YAML is limited to 16 levels, 1,024 nodes and
+2,048 parser events; anchors, aliases and merge keys are refused.
+The agent does not automatically discover or
+install skills, read bundled files, or start bundled programs or servers. Front matter accepts
+`name`, `description`, `license`, `compatibility` and descriptive `metadata`; other top-level
+fields, including `allowed-tools` and `model`, are refused. Of the front matter, only the name and
+description are sent to the model; `license`, `compatibility` and `metadata` are neither sent nor
+enforced. The normal permission mode still applies to actions the model chooses to take; with the
+default `free` mode it can run commands without asking.
+
+The model is instructed to treat selected skill text as untrusted guidance below your direct
+request, but this is not a guarantee against malicious instructions. Recognized credentials are
+redacted before text reaches the model or saved history; other private text may remain. File
+replacing the root with another directory before it is opened, ancestor symlinks, changes during
+the initial read, mount points and mount changes are not prevented. Filesystem I/O may block. Skills can be selected only
+for a new conversation; on resume, prior loaded text remains in history but skills are not offered
+again. Swarm roles do not receive these tools.
+
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v8` JSON object describing the built-in
-JSON input and output limits, questions, and read-only delegation support. It does not contact a
+`recode capabilities` prints a `recode-cli-capabilities@v9` JSON object describing the built-in
+JSON input and output limits, questions, skills, and read-only delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
 
@@ -99,6 +137,7 @@ The discovery object's fields are:
 | `live_json_input` | The live-input flag, byte and queue limits, EOF behavior and supported controls. |
 | `delegation` | The opt-in flag, project access, whether batches run in parallel on the same machine, and whether OS sandboxing, editable helpers or background helpers are implemented. |
 | `questions` | The choice tool, option limits, terminal availability, and whether unattended and live JSON input can answer. |
+| `skills` | The explicit selection flag, file and total size limits, and discovery, resume and program-start behavior. |
 | `mcp` | Offline inventory and inspection, local approval and revocation, their limits, and whether they start servers or integrate tools into the agent. |
 
 A one-shot run can write [`recode-line@v1`](../spec/recode-line-v1.md) JSON lines to stdout,

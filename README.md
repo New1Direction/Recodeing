@@ -64,6 +64,8 @@ cd /path/to/your/project
 
 Leave out `-x` and its prompt for an interactive session; enter `/quit` to leave. See
 [getting started](docs/GETTING_STARTED.md) for providers and permission settings.
+You can also choose a reviewed project playbook with `--skill path/to/SKILL.md`; see
+[selected skills](docs/REFERENCE.md#selected-skills) for the limits and an offline example.
 For scripts, a one-shot run can emit [JSON lines](docs/REFERENCE.md#json-output-for-scripts).
 Use [`recode mcp list` and `recode mcp inspect`](docs/REFERENCE.md#inspect-mcp-configuration)
 to review configured MCP servers and manage project approvals without connecting. To use a

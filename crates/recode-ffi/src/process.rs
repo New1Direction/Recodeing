@@ -1,6 +1,6 @@
 use std::ffi::{CStr, CString, OsStr, OsString, c_char, c_int, c_void};
 use std::fs::File;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
@@ -82,6 +82,8 @@ struct NativeJailCaps {
 unsafe extern "C" {
     fn rcn_last_errno() -> i32;
     fn rcn_file_has_xattrs(fd: i32, out: *mut i32) -> i32;
+    fn rcn_open_directory(path: *const c_char, out_fd: *mut i32) -> i32;
+    fn rcn_open_regular_beneath(root_fd: i32, relative: *const c_char, out_fd: *mut i32) -> i32;
     fn rcn_proc_spawn(opts: *const SpawnOpts, out: *mut *mut c_void) -> i32;
     fn rcn_proc_pump(
         proc: *mut c_void,
@@ -269,6 +271,46 @@ pub fn file_has_visible_xattrs(file: &File) -> Result<bool, NativeError> {
         "file attribute query",
     )?;
     Ok(has_attributes != 0)
+}
+
+/// Open a directory without following a symlink in its final component. Except for `/`, paths
+/// must not have a trailing slash. Ancestor symlinks and mount points remain possible; the
+/// returned file owns its descriptor.
+pub fn open_directory(path: &Path) -> Result<File, NativeError> {
+    let path = c_string(path.as_os_str(), "directory path")?;
+    let mut fd = -1;
+    // SAFETY: the C string and output pointer remain valid during this call.
+    checked(
+        unsafe { rcn_open_directory(path.as_ptr(), &mut fd) },
+        "open directory",
+    )?;
+    take_open_fd(fd, "open directory")
+}
+
+/// Open a singly linked regular file beneath a borrowed directory handle without following links.
+/// The returned file owns its descriptor. Concurrent writes, mount points or mount changes, and
+/// replacement of a special file during the final open are not prevented by this operation.
+pub fn open_regular_beneath(root: &File, relative: &Path) -> Result<File, NativeError> {
+    let path = c_string(relative.as_os_str(), "relative file path")?;
+    let mut fd = -1;
+    // SAFETY: the root descriptor remains open and the C string and output pointer are valid.
+    checked(
+        unsafe { rcn_open_regular_beneath(root.as_raw_fd(), path.as_ptr(), &mut fd) },
+        "open file beneath root",
+    )?;
+    take_open_fd(fd, "open file beneath root")
+}
+
+fn take_open_fd(fd: i32, operation: &'static str) -> Result<File, NativeError> {
+    if fd < 0 {
+        return Err(NativeError::Native {
+            operation,
+            status: -9,
+            os_error: 0,
+        });
+    }
+    // SAFETY: success returns a new descriptor, and File is its sole owner.
+    Ok(unsafe { File::from_raw_fd(fd) })
 }
 
 /// SHA-256 from the native library, for redacted journal records.

@@ -104,6 +104,9 @@ struct Args {
     /// Include a UTF-8 context file with a new conversation or swarm task.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["resume", "list_takes", "export_take", "eval", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor"])]
     context_file: Option<PathBuf>,
+    /// Select a project-relative SKILL.md for a new conversation (repeat up to eight times).
+    #[arg(long = "skill", value_name = "FILE", conflicts_with_all = ["resume", "swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
+    skill_files: Vec<PathBuf>,
     /// Run a bounded local team on a separate project copy. Requires -x.
     #[arg(long, requires = "prompt", conflicts_with = "resume")]
     swarm: bool,
@@ -1078,6 +1081,13 @@ async fn run_cli() -> Result<()> {
         .stream_json
         .then(|| format!("{}/{}", provider.connection(), model));
     let mut agent = Agent::new(provider, model, &cwd, &home)?;
+    if !args.skill_files.is_empty() {
+        agent.select_skills(args.skill_files.clone()).await?;
+        eprintln!(
+            "[{} selected skill snapshot(s); no program started; descriptive metadata is not enforced]",
+            args.skill_files.len()
+        );
+    }
     if args.local_workers {
         agent.enable_local_workers(
             Dirs::from_env().context("local workers require configured user directories")?,
@@ -1656,6 +1666,17 @@ async fn run(
                             );
                         } else {
                             eprintln!("\n[execute_command proposed]");
+                        }
+                    } else if call.name == "load_riff" {
+                        if let Some(name) = call
+                            .input
+                            .get("name")
+                            .and_then(|value| value.as_str())
+                            .filter(|name| recode_ext::riffs::valid_riff_name(name))
+                        {
+                            eprintln!("\n[load_riff {name}]");
+                        } else {
+                            eprintln!("\n[load_riff]");
                         }
                     } else if let Some(path) =
                         call.input.get("path").and_then(|value| value.as_str())

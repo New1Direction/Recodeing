@@ -1,0 +1,14 @@
+{
+  "format": "recode-mock@v1",
+  "steps": [
+    {
+      "tool_calls": [{"name": "list_riffs", "input": {}}]
+    },
+    {
+      "tool_calls": [{"name": "load_riff", "input": {"name": "change-review"}}]
+    },
+    {
+      "text": "The selected review skill was loaded. This is a scripted demonstration."
+    }
+  ]
+}
