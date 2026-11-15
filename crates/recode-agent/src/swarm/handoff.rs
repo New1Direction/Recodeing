@@ -35,6 +35,12 @@ pub enum HandoffError {
     Incomplete,
     #[error("the most recent requested check failed; inspect the run before applying")]
     CheckFailed,
+    #[error("a passed check is required before applying this plan")]
+    CheckRequired,
+    #[error("the checked input differs from this plan; review and check the proposal again")]
+    CheckMismatch,
+    #[error("the check input could not be verified against this plan; review the evidence again")]
+    CheckUnverified,
     #[error("cannot prepare the handoff: {0}")]
     Invalid(String),
     #[error("project conflict at {path}: {reason}")]
@@ -58,6 +64,9 @@ impl Coded for HandoffError {
         match self {
             Self::Incomplete => "handoff_incomplete",
             Self::CheckFailed => "handoff_check_failed",
+            Self::CheckRequired => "handoff_check_required",
+            Self::CheckMismatch => "handoff_check_mismatch",
+            Self::CheckUnverified => "handoff_check_unverified",
             Self::Invalid(_) => "handoff_invalid",
             Self::Conflict { .. } => "handoff_conflict",
             Self::PlanChanged => "handoff_plan_changed",
@@ -769,12 +778,40 @@ fn record(
 
 /// Explicitly apply an already reviewed plan. The ID must match a previously displayed plan.
 pub fn apply(plan: Plan, expected_id: &str) -> Result<usize, HandoffError> {
-    apply_inner(plan, expected_id, |_| Ok(()))
+    apply_inner(plan, expected_id, false, |_| Ok(()))
+}
+
+/// Apply only if a passed check was observed to match the plan and still matches on recheck.
+/// This is local, unauthenticated evidence, not an atomic guarantee or proof of test coverage.
+pub fn apply_with_matching_check(plan: Plan, expected_id: &str) -> Result<usize, HandoffError> {
+    apply_inner(plan, expected_id, true, |_| Ok(()))
+}
+
+fn require_matching_check(plan: &Plan) -> Result<(), HandoffError> {
+    if plan.check != CheckState::Passed {
+        return Err(HandoffError::CheckRequired);
+    }
+    let require_match = |result| match result {
+        Some(true) => Ok(()),
+        Some(false) => Err(HandoffError::CheckMismatch),
+        None => Err(HandoffError::CheckUnverified),
+    };
+    require_match(plan.check_matches_current_proposal)?;
+    if check_progress(&plan.workspace)? != CheckState::Passed {
+        return Err(HandoffError::CheckRequired);
+    }
+    require_match(check_matches_current_proposal(
+        &plan.workspace,
+        plan.check,
+        &plan.changes,
+        || {},
+    ))
 }
 
 fn apply_inner(
     plan: Plan,
     expected_id: &str,
+    require_check_match: bool,
     mut after_write: impl FnMut(usize) -> Result<(), String>,
 ) -> Result<usize, HandoffError> {
     if plan.id != expected_id {
@@ -785,6 +822,9 @@ fn apply_inner(
     }
     if fs::symlink_metadata(plan.workspace.join(JOURNAL_NAME)).is_ok() {
         return Err(HandoffError::AlreadyAttempted);
+    }
+    if require_check_match {
+        require_matching_check(&plan)?;
     }
     // No project write begins until every target has been checked a second time.
     for change in &plan.changes {
@@ -1088,6 +1128,118 @@ mod tests {
         fn plan(&self) -> Result<Plan, HandoffError> {
             plan(&self.workspace, &self.project, self.temp.path(), None)
         }
+    }
+
+    fn checked_fixture() -> Fixture {
+        let f = Fixture::new(Some(true));
+        f.put("base", "file.c", "old\n");
+        f.put("project", "file.c", "old\n");
+        f.put("work", "file.c", "checked\n");
+        f.put("check-reference", "file.c", "checked\n");
+        let role = serde_json::json!({
+            "tool_errors": 0, "worker_statuses_observed": 0, "worker_statuses_omitted": 0
+        });
+        let summary = serde_json::json!({
+            "format": "recode-swarm-summary@v2", "investigator": role,
+            "test_scout": role, "builder": role, "first_review": null, "reviewer": role,
+            "check": {"is_error": false, "completed": true, "stale": false,
+                      "snapshot_stage": "initial"}
+        });
+        fs::write(f.workspace.join("summary.json"), summary.to_string()).unwrap();
+        f
+    }
+
+    #[test]
+    fn strict_apply_refuses_missing_or_unverifiable_checks_without_writing() {
+        for check in [None, Some(true)] {
+            let f = Fixture::new(check);
+            f.put("base", "file.c", "old\n");
+            f.put("project", "file.c", "old\n");
+            f.put("work", "file.c", "new\n");
+            let plan = f.plan().unwrap();
+            let id = plan.id().to_owned();
+            let error = apply_with_matching_check(plan, &id).unwrap_err();
+            assert_eq!(
+                error.code(),
+                if check.is_none() {
+                    "handoff_check_required"
+                } else {
+                    "handoff_check_unverified"
+                }
+            );
+            assert_eq!(
+                fs::read_to_string(f.project.join("file.c")).unwrap(),
+                "old\n"
+            );
+            assert!(!f.workspace.join("apply.jsonl").exists());
+        }
+    }
+
+    #[test]
+    fn strict_apply_rechecks_mismatched_or_missing_evidence_before_writing() {
+        let f = checked_fixture();
+        f.put("check-reference", "file.c", "different\n");
+        let plan = f.plan().unwrap();
+        let id = plan.id().to_owned();
+        assert!(matches!(
+            apply_with_matching_check(plan, &id),
+            Err(HandoffError::CheckMismatch)
+        ));
+        assert!(!f.workspace.join("apply.jsonl").exists());
+
+        let f = checked_fixture();
+        let plan = f.plan().unwrap();
+        let id = plan.id().to_owned();
+        f.put("work", "file.c", "changed after review\n");
+        assert!(matches!(
+            apply_with_matching_check(plan, &id),
+            Err(HandoffError::CheckMismatch)
+        ));
+        assert_eq!(
+            fs::read_to_string(f.project.join("file.c")).unwrap(),
+            "old\n"
+        );
+        assert!(!f.workspace.join("apply.jsonl").exists());
+
+        let f = checked_fixture();
+        let plan = f.plan().unwrap();
+        let id = plan.id().to_owned();
+        fs::remove_dir_all(f.workspace.join("check-reference")).unwrap();
+        assert!(matches!(
+            apply_with_matching_check(plan, &id),
+            Err(HandoffError::CheckUnverified)
+        ));
+        assert_eq!(
+            fs::read_to_string(f.project.join("file.c")).unwrap(),
+            "old\n"
+        );
+        assert!(!f.workspace.join("apply.jsonl").exists());
+    }
+
+    #[test]
+    fn strict_apply_accepts_a_matching_checked_plan() {
+        let f = checked_fixture();
+        let plan = f.plan().unwrap();
+        assert!(matches!(
+            apply_with_matching_check(plan, "incorrect-plan-id"),
+            Err(HandoffError::PlanChanged)
+        ));
+        assert_eq!(
+            fs::read_to_string(f.project.join("file.c")).unwrap(),
+            "old\n"
+        );
+        assert!(!f.workspace.join("apply.jsonl").exists());
+
+        let f = checked_fixture();
+        let plan = f.plan().unwrap();
+        let id = plan.id().to_owned();
+        assert_eq!(plan.check_matches_current_proposal(), Some(true));
+        assert_eq!(apply_with_matching_check(plan, &id).unwrap(), 1);
+        assert_eq!(
+            fs::read_to_string(f.project.join("file.c")).unwrap(),
+            "checked\n"
+        );
+        assert!(inspect(&f.workspace).unwrap().unwrap().complete);
     }
 
     #[test]
@@ -1434,7 +1586,7 @@ mod tests {
         let second = f.plan().unwrap();
         let id = first.id().to_owned();
         assert!(matches!(
-            apply_inner(first, &id, |_| Err("simulated interruption".into())),
+            apply_inner(first, &id, false, |_| Err("simulated interruption".into())),
             Err(HandoffError::Interrupted { .. })
         ));
         let state = inspect(&f.workspace).unwrap().unwrap();
@@ -1511,7 +1663,7 @@ mod tests {
         }
         let plan = f.plan().unwrap();
         let id = plan.id().to_owned();
-        let result = apply_inner(plan, &id, |index| {
+        let result = apply_inner(plan, &id, false, |index| {
             if index == 1 {
                 Err("simulated interruption".into())
             } else {

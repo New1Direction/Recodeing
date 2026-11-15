@@ -21,7 +21,36 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v35");
+    assert_eq!(report["format"], "recode-cli-capabilities@v36");
+    assert_eq!(report["swarm_handoff"]["plan_flag"], "--swarm-plan");
+    assert_eq!(
+        report["swarm_handoff"]["handoff_format"],
+        "recode-swarm-handoff@v1"
+    );
+    assert_eq!(report["swarm_handoff"]["apply_flag"], "--swarm-apply");
+    assert_eq!(report["swarm_handoff"]["plan_id_flag"], "--swarm-plan-id");
+    assert_eq!(
+        report["swarm_handoff"]["require_check_match_flag"],
+        "--swarm-require-check-match"
+    );
+    assert_eq!(
+        report["swarm_handoff"]["check_match_required_by_default"],
+        false
+    );
+    assert_eq!(
+        report["swarm_handoff"]["requires_passed_host_check_when_selected"],
+        true
+    );
+    assert_eq!(
+        report["swarm_handoff"]["comparison_refreshed_before_apply"],
+        true
+    );
+    assert_eq!(report["swarm_handoff"]["unknown_check_match_refused"], true);
+    assert_eq!(
+        report["swarm_handoff"]["check_evidence_authenticated"],
+        false
+    );
+    assert_eq!(report["swarm_handoff"]["comparison_atomic"], false);
     assert_eq!(report["editable_delegation"]["flag"], "--delegate-edit");
     assert_eq!(report["editable_delegation"]["tool"], "delegate_edit");
     assert_eq!(

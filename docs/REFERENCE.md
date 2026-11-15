@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v35` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v36` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -1464,7 +1464,8 @@ the human-readable plan. It does not apply files or contact a model. A consumer 
 The handoff is **not authenticated**. `check.matches_current_proposal` is `true` if the local work
 copy's regular-file contents and modes match the retained host-check input and every changed file
 captured in the plan also matches that input. It is `false` if an observed comparison differs and
-`null` when the comparison is unavailable. A mismatch is reported but does not itself block apply.
+`null` when the comparison is unavailable. By default, a mismatch is reported but does not itself
+block apply.
 Both checks read files relative to the same opened reference directory, and the planned-file
 comparison uses the bytes and modes captured for the plan. These reads are not atomic. The
 comparison does not cover directory state, the test environment, later changes in the target
@@ -1482,6 +1483,12 @@ it prints, with its exact ID:
 recode --swarm-apply /path/to/swarm-workspace --swarm-plan-id PLAN_ID
 ```
 
+To require a passed host check whose retained input matches the reviewed plan, add the optional
+`--swarm-require-check-match` flag. The command refuses to write if the check was not requested,
+the comparison differs, or the evidence is unavailable; it refreshes the comparison before
+applying. Older runs and VM checks without a retained host-check input cannot satisfy this flag.
+This is an opt-in policy; without it the existing apply behavior is unchanged.
+
 The ID binds the target directory, workspace, affected file paths and contents, new-file modes, and
 the recorded check-comparison result. This version uses a new plan-ID format; regenerate and review
 any plan created by an older version before applying it.
@@ -1492,7 +1499,8 @@ record before and after each file. Use `recode --swarm-inspect WORKSPACE` to ins
 attempt; an existing application journal blocks automatic retries. Review and test the result.
 Existing targets are opened relative to the project directory without following links, and the
 opened file's metadata is compared with the earlier observation. This does not make the surrounding
-path checks or writes atomic.
+path checks or writes atomic. The optional check-match policy does not authenticate the retained
+evidence, guarantee the check covered the change, or prevent later filesystem races.
 
 **Limits:** Handoff currently requires Linux. Changed files may be up to 8 MiB; files over 256 KiB
 are limited to 100,000 lines before and after the change. File deletions, changes to existing file permissions,

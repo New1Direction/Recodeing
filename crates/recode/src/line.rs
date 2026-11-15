@@ -197,9 +197,22 @@ pub(super) fn print_capabilities() -> Result<()> {
         "swarm_roles_supported": false
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v35",
+        "format": "recode-cli-capabilities@v36",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
+        "swarm_handoff": {
+            "plan_flag": "--swarm-plan",
+            "handoff_format": recode_agent::swarm::handoff::HANDOFF_FORMAT,
+            "apply_flag": "--swarm-apply",
+            "plan_id_flag": "--swarm-plan-id",
+            "require_check_match_flag": "--swarm-require-check-match",
+            "check_match_required_by_default": false,
+            "requires_passed_host_check_when_selected": true,
+            "comparison_refreshed_before_apply": true,
+            "unknown_check_match_refused": true,
+            "check_evidence_authenticated": false,
+            "comparison_atomic": false
+        },
         "json_input": {
             "flag": "--stream-input",
             "max_total_bytes": MAX_INPUT_BYTES,

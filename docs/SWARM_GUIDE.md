@@ -83,6 +83,10 @@ plan ID printed by the preceding command:
 "$RECODE_BIN" --swarm-apply /path/to/swarm-workspace --swarm-plan-id PLAN_ID
 ```
 
+Add `--swarm-require-check-match` to refuse the apply unless a passed host check's retained input
+still matches the reviewed plan. This policy does not run a check or authenticate its evidence;
+VM checks and older runs without the retained input cannot satisfy it.
+
 The ID binds the plan to its target and proposed changes. Application across multiple files is
 not atomic; if it is interrupted, inspect the application journal and affected files before
 acting again. You can instead inspect and apply the changes yourself. The [full handoff

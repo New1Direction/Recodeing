@@ -2682,6 +2682,10 @@ fn swarm_json_handoff_requires_a_plan() {
     let output = run(temp.path(), temp.path(), &["--swarm-inspect-json"]);
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
+    let output = run(temp.path(), temp.path(), &["--swarm-require-check-match"]);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--swarm-apply"));
 }
 
 #[test]
@@ -2739,6 +2743,25 @@ fn swarm_plan_and_apply_require_the_reviewed_contents_and_an_unchanged_project()
         fs::read_to_string(project.join("hello.txt")).unwrap(),
         "before\n"
     );
+
+    let strict = run(
+        temp.path(),
+        &project,
+        &[
+            "--swarm-apply",
+            workspace,
+            "--swarm-plan-id",
+            id,
+            "--swarm-require-check-match",
+        ],
+    );
+    assert!(!strict.status.success());
+    assert!(String::from_utf8_lossy(&strict.stderr).contains("a passed check is required"));
+    assert_eq!(
+        fs::read_to_string(project.join("hello.txt")).unwrap(),
+        "before\n"
+    );
+    assert!(!Path::new(workspace).join("apply.jsonl").exists());
 
     fs::write(project.join("hello.txt"), "local change\n").unwrap();
     let conflict = run(
