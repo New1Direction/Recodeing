@@ -1,13 +1,49 @@
+use async_trait::async_trait;
 use recode_agent::budget::{RunBudget, RunLimits};
 use recode_agent::{Agent, Update};
 use recode_core::config::GateMode;
 use recode_core::paths::Dirs;
-use recode_core::{Answer, Effect, Usage};
+use recode_core::{
+    Answer, CancellationToken, Effect, EventStream, LlmError, ModelCaps, ModelRequest, Provider,
+    Usage,
+};
 use recode_llm::{MockError, MockProvider, MockStep};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tokio::sync::Barrier;
+
+struct SourceChangeProvider {
+    inner: MockProvider,
+    gate: Arc<Barrier>,
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl Provider for SourceChangeProvider {
+    fn family(&self) -> &'static str {
+        self.inner.family()
+    }
+    fn connection(&self) -> &str {
+        self.inner.connection()
+    }
+    fn caps(&self, model: &str) -> ModelCaps {
+        self.inner.caps(model)
+    }
+    async fn stream(
+        &self,
+        request: ModelRequest,
+        cancel: CancellationToken,
+    ) -> Result<EventStream, LlmError> {
+        if self.calls.fetch_add(1, Ordering::SeqCst) == 1 {
+            self.gate.wait().await;
+            self.gate.wait().await;
+        }
+        self.inner.stream(request, cancel).await
+    }
+}
 
 fn setup() -> (tempfile::TempDir, PathBuf, PathBuf, Dirs) {
     let temp = tempfile::tempdir().unwrap();
@@ -78,7 +114,14 @@ async fn editable_helper_returns_a_diff_without_changing_the_original() {
     assert_eq!(outputs.len(), 1);
     assert!(!outputs[0].0, "{}", outputs[0].1);
     let result = proposal(&outputs[0].1);
-    assert_eq!(result["format"], "recode-edit-proposal@v3");
+    assert_eq!(result["format"], "recode-edit-proposal@v4");
+    assert_eq!(
+        result["source_check"]["comparisons"],
+        json!([
+            {"content_comparison":"identical","unknown_reason":null}
+        ])
+    );
+    assert_eq!(outputs[0].2["source_check"], result["source_check"]);
     assert!(result["model_usage"]["input_tokens"].is_null());
     assert!(result["model_usage"]["cost_micro_usd"].is_null());
     assert_eq!(result["model_requests"], json!({"started":3,"completed":3}));
@@ -143,6 +186,61 @@ async fn editable_helper_returns_a_diff_without_changing_the_original() {
         serde_json::to_string(&requests[4])
             .unwrap()
             .contains("-before")
+    );
+}
+
+#[tokio::test]
+async fn editable_helper_reports_when_the_source_changes_during_its_work() {
+    let (_temp, root, home, dirs) = setup();
+    fs::write(root.join("hello.txt"), "before\n").unwrap();
+    let gate = Arc::new(Barrier::new(2));
+    let provider = Arc::new(SourceChangeProvider {
+        inner: MockProvider::with_steps(
+            "mock",
+            vec![
+                MockStep::tool("delegate_edit", json!({"task":"Update hello.txt"})),
+                MockStep::tool(
+                    "write_file",
+                    json!({"path":"hello.txt","content":"helper\n"}),
+                ),
+                MockStep::text("Proposal ready."),
+                MockStep::text("Done."),
+            ],
+        ),
+        gate: gate.clone(),
+        calls: AtomicUsize::new(0),
+    });
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
+    agent.set_budget(budget(5));
+    agent.enable_edit_delegation(dirs);
+    let mut outputs = Vec::new();
+    let turn = agent.turn("Propose", |event| {
+        if let Update::ToolResult(output) = event {
+            outputs.push(proposal(&output.text()));
+        }
+    });
+    let mutate = async {
+        gate.wait().await;
+        fs::write(root.join("hello.txt"), "user change\n").unwrap();
+        gate.wait().await;
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(turn, mutate)
+    })
+    .await
+    .unwrap();
+    result.unwrap();
+    assert_eq!(outputs.len(), 1);
+    assert_eq!(outputs[0]["changed_paths"], json!(["hello.txt"]));
+    assert_eq!(
+        outputs[0]["source_check"]["comparisons"],
+        json!([
+            {"content_comparison":"different","unknown_reason":null}
+        ])
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("hello.txt")).unwrap(),
+        "user change\n"
     );
 }
 

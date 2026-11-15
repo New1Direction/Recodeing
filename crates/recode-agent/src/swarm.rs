@@ -29,6 +29,8 @@ pub use snapshot::SnapshotStats;
 
 pub(crate) const EDIT_OVERLAP_COMPARE_BYTES: u64 = 8 * 1024 * 1024;
 pub(crate) const EDIT_OVERLAP_COMPARE_SECONDS: u64 = 5;
+pub(crate) const EDIT_SOURCE_COMPARE_BYTES: u64 = 8 * 1024 * 1024;
+pub(crate) const EDIT_SOURCE_COMPARE_SECONDS: u64 = 5;
 
 /// Maximum UTF-8 bytes in a swarm task after credential redaction.
 pub const MAX_TASK_BYTES: usize = 16 * 1024;
@@ -503,6 +505,18 @@ impl EditableCopy {
         Ok((changes.paths, changes.diff, changes.truncated))
     }
 
+    /// Compare only the paths included in the bounded proposal, before its copies are removed.
+    pub(crate) fn source_check(&self, paths: &[String], max_paths: usize) -> Value {
+        compare_source_paths_with_limits(
+            self.baseline(),
+            self.source(),
+            paths,
+            max_paths,
+            EDIT_SOURCE_COMPARE_BYTES,
+            Duration::from_secs(EDIT_SOURCE_COMPARE_SECONDS),
+        )
+    }
+
     /// Clone the unmodified work copy before dispatch; later edits stay separate.
     pub(crate) fn into_parallel(self, count: usize) -> Result<Vec<Self>, String> {
         if !(2..=3).contains(&count) {
@@ -517,6 +531,34 @@ impl EditableCopy {
         copies.extend(extra);
         Ok(copies)
     }
+}
+
+fn compare_source_paths_with_limits(
+    baseline: &std::path::Path,
+    source: &std::path::Path,
+    paths: &[String],
+    max_paths: usize,
+    max_bytes: u64,
+    max_time: Duration,
+) -> Value {
+    let started = Instant::now();
+    let mut remaining = max_bytes;
+    let mut comparisons = Vec::with_capacity(paths.len().min(max_paths));
+    for path in paths.iter().take(max_paths) {
+        let (comparison, reason) = if started.elapsed() >= max_time {
+            (
+                snapshot::ContentComparison::Unknown,
+                Some(snapshot::ComparisonUnknown::TimeLimit),
+            )
+        } else {
+            snapshot::compare_helper_contents(&[baseline, source], path, &mut remaining)
+        };
+        comparisons
+            .push(serde_json::json!({"content_comparison":comparison,"unknown_reason":reason}));
+    }
+    serde_json::json!({"scope":"listed_changed_paths", "comparison_authenticated":false,
+        "comparison_read_limit_bytes":max_bytes, "comparison_time_limit_seconds":max_time.as_secs(),
+        "comparisons":comparisons})
 }
 
 /// Inspect only the bounded displayed exact-path overlaps, after all helpers settle.
@@ -590,6 +632,71 @@ mod overlap_tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn source_comparison_reports_contents_presence_limits_and_omissions() {
+        let temp = tempfile::tempdir().unwrap();
+        let baseline = temp.path().join("baseline");
+        let source = temp.path().join("source");
+        fs::create_dir(&baseline).unwrap();
+        fs::create_dir(&source).unwrap();
+        for path in ["same", "different", "removed", "link", "hard"] {
+            fs::write(baseline.join(path), "PRIVATE_SOURCE_BYTES").unwrap();
+        }
+        fs::write(source.join("same"), "PRIVATE_SOURCE_BYTES").unwrap();
+        fs::write(source.join("different"), "changed").unwrap();
+        symlink("same", source.join("link")).unwrap();
+        fs::write(source.join("hard-target"), "PRIVATE_SOURCE_BYTES").unwrap();
+        fs::hard_link(source.join("hard-target"), source.join("hard")).unwrap();
+        let paths: Vec<String> = [
+            "same",
+            "different",
+            "removed",
+            "new",
+            "link",
+            "hard",
+            "omitted",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+        let result = compare_source_paths_with_limits(
+            &baseline,
+            &source,
+            &paths,
+            6,
+            1024,
+            Duration::from_secs(5),
+        );
+        assert_eq!(result["scope"], "listed_changed_paths");
+        assert_eq!(result["comparison_authenticated"], false);
+        assert_eq!(
+            result["comparisons"],
+            serde_json::json!([
+                {"content_comparison":"identical","unknown_reason":null},
+                {"content_comparison":"different","unknown_reason":null},
+                {"content_comparison":"different","unknown_reason":null},
+                {"content_comparison":"identical","unknown_reason":null},
+                {"content_comparison":"unknown","unknown_reason":"unavailable"},
+                {"content_comparison":"unknown","unknown_reason":"unavailable"}
+            ])
+        );
+        assert!(!result.to_string().contains("PRIVATE_SOURCE_BYTES"));
+        let limited = compare_source_paths_with_limits(
+            &baseline,
+            &source,
+            &paths,
+            1,
+            1,
+            Duration::from_secs(5),
+        );
+        assert_eq!(limited["comparisons"][0]["content_comparison"], "unknown");
+        assert_eq!(limited["comparisons"][0]["unknown_reason"], "byte_limit");
+        let timed_out =
+            compare_source_paths_with_limits(&baseline, &source, &paths, 1, 1024, Duration::ZERO);
+        assert_eq!(timed_out["comparisons"][0]["content_comparison"], "unknown");
+        assert_eq!(timed_out["comparisons"][0]["unknown_reason"], "time_limit");
+    }
 
     #[test]
     fn overlap_limits_and_unavailable_files_are_reported_as_unknown() {

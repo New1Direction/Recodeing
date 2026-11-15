@@ -171,6 +171,10 @@ pub(super) fn print_capabilities() -> Result<()> {
         "per_helper_request_counts": true,
         "per_helper_reported_token_totals": true,
         "per_helper_actual_cost_known": false,
+        "source_comparison": "listed_changed_paths",
+        "source_compare_max_bytes": recode_agent::EDIT_SOURCE_COMPARE_MAX_BYTES,
+        "source_compare_max_seconds": recode_agent::EDIT_SOURCE_COMPARE_MAX_SECONDS,
+        "source_comparison_authenticated": false,
         "parallel_flag": "--delegate-edit-parallel",
         "parallel_tool": "delegate_edits",
         "parallel_format": recode_agent::EDIT_BATCH_FORMAT,
@@ -193,7 +197,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         "swarm_roles_supported": false
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v34",
+        "format": "recode-cli-capabilities@v35",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {

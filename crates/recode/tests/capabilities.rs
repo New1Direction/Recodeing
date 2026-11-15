@@ -21,12 +21,12 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v34");
+    assert_eq!(report["format"], "recode-cli-capabilities@v35");
     assert_eq!(report["editable_delegation"]["flag"], "--delegate-edit");
     assert_eq!(report["editable_delegation"]["tool"], "delegate_edit");
     assert_eq!(
         report["editable_delegation"]["format"],
-        "recode-edit-proposal@v3"
+        "recode-edit-proposal@v4"
     );
     assert_eq!(report["editable_delegation"]["max_task_bytes"], 4096);
     assert_eq!(report["editable_delegation"]["max_diff_bytes"], 32 * 1024);
@@ -56,6 +56,22 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
         false
     );
     assert_eq!(
+        report["editable_delegation"]["source_comparison"],
+        "listed_changed_paths"
+    );
+    assert_eq!(
+        report["editable_delegation"]["source_compare_max_bytes"],
+        8 * 1024 * 1024
+    );
+    assert_eq!(
+        report["editable_delegation"]["source_compare_max_seconds"],
+        5
+    );
+    assert_eq!(
+        report["editable_delegation"]["source_comparison_authenticated"],
+        false
+    );
+    assert_eq!(
         report["editable_delegation"]["parallel_flag"],
         "--delegate-edit-parallel"
     );
@@ -65,7 +81,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     );
     assert_eq!(
         report["editable_delegation"]["parallel_format"],
-        "recode-edit-batch@v3"
+        "recode-edit-batch@v4"
     );
     assert_eq!(report["editable_delegation"]["parallel_min_helpers"], 2);
     assert_eq!(report["editable_delegation"]["parallel_max_helpers"], 3);

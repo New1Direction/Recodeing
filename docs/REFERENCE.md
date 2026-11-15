@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v34` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v35` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -429,6 +429,7 @@ and [Parallel editable helper proposals](#parallel-editable-helper-proposals) fo
 | `/answer N`, `/answer TEXT`, `/dismiss` | Answer the displayed question or decline it. Text answers work only when a choice offers them; permission questions require a displayed number. |
 | `/proposal` | Show the latest editable helper proposal's counts, model requests, reported usage, and snapshot omissions. |
 | `/proposal paths`, `/proposal diff [PAGE]`, `/proposal summary [PAGE]` | Review its returned paths, diff, or summary. Pages start at 1. |
+| `/proposal source` | Show the latest proposal's reported source comparison for listed changed paths. |
 | `/proposal list`, `/proposal select N` | List the latest parallel batch and select one proposal for review. |
 | `/proposal compare` | Compare the latest batch's reported changes, omissions, usage, and listed overlaps. |
 | `/proposal overlaps` | Show exact paths touched by more than one helper in the latest parallel batch. |
@@ -1183,8 +1184,8 @@ calls already made can still incur charges. A helper's own transcript is not sav
 
 To allow the normal agent to ask one helper for a proposed edit, add `--delegate-edit` and an
 explicit shared model-call limit. The helper works in a filtered temporary copy and returns a
-`recode-edit-proposal@v3` report with changed paths, a bounded diff, tool-error counts, model
-request and reported token counts for that helper, and snapshot omissions. It does not apply the
+`recode-edit-proposal@v4` report with changed paths, a bounded diff, tool-error counts, model
+request and reported token counts, a bounded source comparison, and snapshot omissions. It does not apply the
 proposal to the original project. The normal agent still has its own tools and can propose or
 make subsequent changes under the permission mode you selected.
 
@@ -1216,8 +1217,7 @@ from the source, and a write cannot replace a source file omitted from the basel
 shows at most 64 paths, 32 KiB of diff and 16 KiB of summary; it marks omitted or redacted data.
 Comparison stops without a proposal if more than 200 files changed or if a changed file above
 256 KiB has more than 100,000 lines. File mode changes are not included in the diff.
-The diff is a reading aid, not an authenticated or directly applicable patch, and does not verify
-that the source remained unchanged. Model claims and reported tool errors are not proof of
+The diff is a reading aid, not an authenticated or directly applicable patch. Model claims and reported tool errors are not proof of
 correctness. The copy is normally removed after use, but can remain after a crash or failed cleanup.
 The parent turn stops on an unknown helper outcome without retrying. Project data can reach the
 provider and requests can incur charges even if they fail. Redaction does not identify every secret.
@@ -1226,21 +1226,38 @@ its budget is shared. A started request was about to be dispatched, not necessar
 the provider; a completed request produced a finished response. These are agent-level calls, not a
 count of HTTP attempts; a provider adapter can retry certain failures before a response.
 
+The `source_check` compares starting-snapshot contents with the source at the time of comparison,
+after the helper finishes and before its copy is removed. Its `comparisons` array corresponds in
+order to `changed_paths`; paths counted by `paths_omitted` are not checked. A listed result is
+`identical`, `different`, or `unknown`. Two absent files are identical; one absent file is different.
+Each entry contains `content_comparison` and `unknown_reason`: the latter is `null` for a known
+result and `byte_limit`, `time_limit`, or `unavailable` for an unknown result. The scope is
+`listed_changed_paths`, and `comparison_authenticated` is always `false`.
+The comparison reads at most 8 MiB per proposal, including one growth-check byte per file, and
+checks its five-second limit between paths, not as an OS I/O timeout. A symlink, hard-linked,
+special or unavailable file, or an exceeded limit results in `unknown`. Files are opened relative
+to directory handles without following links beneath them; opening a root can follow ancestor links.
+Concurrent writes, renames and replacements, mount changes, and replacement of special files during
+opening are not prevented. It compares bytes in memory without
+storing those contents or hashes. It does not check file modes or other paths. The comparison is
+not authenticated or atomic, cannot prove that source content stayed unchanged during the run,
+and can become stale immediately. Inspect the source again before acting.
+
 The `model_usage` object gives `input_tokens`, `output_tokens`, `cache_read_tokens`,
 `cache_write_tokens`, and `reasoning_tokens`. A total is `null` if any helper request omitted that
 field or the total overflowed; a reported zero remains zero. Input excludes separately reported cache
 tokens, and reasoning may already be included in output. Providers report these counts, which do not
 establish cost or billing; `cost_micro_usd` is always `null`. Counts are available only when a
-proposal returns. The console also accepts older v1 and v2 reports and shows unavailable counts as
-unknown.
+proposal returns. The console also accepts older v1–v3 reports and shows unavailable usage or
+source comparisons as unknown.
 
 ### Parallel editable helper proposals
 
 Add `--delegate-edit-parallel` alongside `--delegate-edit` and `--max-requests` to let the normal
 agent ask two or three editable helpers to work concurrently. Each receives a separate writable
 copy of one filtered starting snapshot. The helpers do not see one another's edits. Their proposals
-are returned separately in request order as `recode-edit-batch@v3`, each containing a
-`recode-edit-proposal@v3` report. No proposal is merged or applied automatically; inspect the source
+are returned separately in request order as `recode-edit-batch@v4`, each containing a
+`recode-edit-proposal@v4` report. No proposal is merged or applied automatically; inspect the source
 and any overlapping edits before acting. In interactive `--gate ask` mode, one permission decision
 covers the whole batch. A one-shot run cannot answer permission questions.
 
@@ -1253,7 +1270,8 @@ files count as identical; a mix of absent and present files counts as different.
 compares bytes in memory without storing contents or hashes, though the separate proposal diff can
 contain redacted file text. It reserves at most 8 MiB of reads including one extra check byte per file;
 its five-second limit is checked between paths, not an OS I/O timeout. An unavailable file or a limit
-produces an unknown result with a reason.
+produces an unknown result with a reason. Symlinks, hard links and special files are unavailable
+to this comparison; directory renames, mount changes and concurrent writes can still race it.
 
 A matching path or different contents do not prove a merge conflict, and different paths can still
 interact. Names are compared exactly, so aliases that differ by case or Unicode spelling may be missed.
@@ -1277,7 +1295,7 @@ cat hello.txt
 The terminal shows separate `alpha` and `beta` previews, and `cat` still prints `before`.
 `--stream-json` returns the full bounded batch as tool-result JSON text. In the interactive console,
 use `/proposal compare` for a compact view of each helper's change counts, tool errors, diff flags,
-reported requests and usage, and counts of listed overlaps by comparison result. It preserves
+reported requests and usage, and counts of listed source and overlap comparisons. It preserves
 unknown usage and reports how many overlapping paths were omitted. Counts for each helper cover
 only the listed paths, so omitted paths can make them incomplete. `/proposal overlaps` shows those
 paths; use `/proposal list` and `/proposal select N` to inspect individual reports.
@@ -1288,6 +1306,8 @@ same model and shared request budget; a small budget can admit some helpers and 
 The console comparison is a reading aid, not a merge check or a recommendation. Its reports and
 content comparisons are unauthenticated, the source may have changed, and the redaction flags do
 not guarantee all secrets were detected.
+The source check runs separately for each proposal, so the same path can produce different results
+if the source changes while the batch is being compared; the per-proposal limits apply each time.
 If any helper fails or is interrupted, all admitted helpers settle, no proposals are returned, and
 none are retried. Calls already made can incur charges. Each helper has the same proposal and copy
 limits described above. If the serialized batch exceeds 256 KiB after helpers complete, the turn

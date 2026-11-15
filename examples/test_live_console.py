@@ -90,7 +90,7 @@ def init(console):
 
 def editable_proposal(**overrides):
     result = {
-        "format":"recode-edit-proposal@v3", "report_untrusted":True,
+        "format":"recode-edit-proposal@v4", "report_untrusted":True,
         "changed_path_count":1, "changed_paths":["hello.txt"], "paths_omitted":0,
         "tool_errors":0, "write_attempts":1, "summary":"Updated the copy.",
         "summary_omitted_bytes":0, "diff":"-before\n+after", "diff_truncated":False,
@@ -103,6 +103,11 @@ def editable_proposal(**overrides):
                     "excluded_entries":0, "depth_limited":False},
     }
     result.update(overrides)
+    if result["format"] == "recode-edit-proposal@v4" and "source_check" not in overrides:
+        result["source_check"] = {"scope":"listed_changed_paths", "comparison_authenticated":False,
+            "comparison_read_limit_bytes":8 * 1024 * 1024, "comparison_time_limit_seconds":5,
+            "comparisons":[{"content_comparison":"identical", "unknown_reason":None}
+                           for _ in result["changed_paths"]]}
     return result
 
 
@@ -123,7 +128,7 @@ def overlap_report(**overrides):
 
 
 def batch_event(items, *, is_error=False, **overrides):
-    batch = {"format":"recode-edit-batch@v3", "reports_untrusted":True,
+    batch = {"format":"recode-edit-batch@v4", "reports_untrusted":True,
              "helper_applied_to_source":False, "same_starting_snapshot":True,
              "overlap":overlap_report(),
              "results":[{"id":identifier, "proposal":proposal} for identifier, proposal in items]}
@@ -353,6 +358,13 @@ class ConsoleUnitTests(unittest.TestCase):
             editable_proposal(model_usage={"input_tokens":False}),
             editable_proposal(model_usage={"input_tokens":0, "output_tokens":0, "cache_read_tokens":0,
                                           "cache_write_tokens":0, "reasoning_tokens":0, "cost_micro_usd":1}),
+            editable_proposal(source_check={}),
+            editable_proposal(source_check={"scope":"listed_changed_paths", "comparison_authenticated":False,
+                "comparison_read_limit_bytes":8 * 1024 * 1024, "comparison_time_limit_seconds":5,
+                "comparisons":[]}),
+            editable_proposal(source_check={"scope":"listed_changed_paths", "comparison_authenticated":False,
+                "comparison_read_limit_bytes":8 * 1024 * 1024, "comparison_time_limit_seconds":5,
+                "comparisons":[{"content_comparison":"identical", "unknown_reason":"byte_limit"}]}),
         ):
             console.handle_event(proposal_event(editable_proposal()))
             with self.assertRaises(ClientError):
@@ -384,6 +396,39 @@ class ConsoleUnitTests(unittest.TestCase):
         console.handle_input("/proposal")
         self.assertIn("fresh input 10, output 0, cache read unknown, cache write 2, reasoning 3", self.output.getvalue())
         self.assertIn("actual cost unknown", self.output.getvalue())
+
+    def test_source_review_shows_drift_unknowns_and_omitted_paths(self):
+        writer = CapturingWriter()
+        console = Console(writer)
+        init(console)
+        proposal = editable_proposal(changed_path_count=4,
+            changed_paths=["same.txt", "different.txt", "unsafe\u202etxt"], paths_omitted=1,
+            source_check={"scope":"listed_changed_paths", "comparison_authenticated":False,
+                "comparison_read_limit_bytes":8 * 1024 * 1024, "comparison_time_limit_seconds":5,
+                "comparisons":[
+                    {"content_comparison":"identical", "unknown_reason":None},
+                    {"content_comparison":"different", "unknown_reason":None},
+                    {"content_comparison":"unknown", "unknown_reason":"unavailable"},
+                ]})
+        console.handle_event(proposal_event(proposal))
+        self.assertIn("Listed source paths: identical 1, different 1, unknown 1; 1 path(s) not compared",
+                      self.output.getvalue())
+        self.assertIn("not a directly applicable patch", self.output.getvalue())
+        self.output.seek(0)
+        self.output.truncate()
+        console.handle_input("/proposal source")
+        output = self.output.getvalue()
+        self.assertIn("same.txt: identical", output)
+        self.assertIn("different.txt: different", output)
+        self.assertIn("unsafe\\u202etxt: unknown; file unavailable", output)
+        self.assertNotIn("\u202e", output)
+        self.assertIn("Changed paths not listed or compared: 1", output)
+        self.assertIn("comparison is not atomic", output)
+        self.assertEqual(writer.messages, [])
+        old = editable_proposal(format="recode-edit-proposal@v3")
+        console.handle_event(proposal_event(old))
+        console.handle_input("/proposal source")
+        self.assertIn("did not report source comparisons; the result is unknown", self.output.getvalue())
 
     def test_parallel_proposals_can_be_selected_without_sending_agent_input(self):
         writer = CapturingWriter()
@@ -445,8 +490,10 @@ class ConsoleUnitTests(unittest.TestCase):
         beta_row, gamma_row = rest.split("  3. gamma", 1)
         self.assertIn("3 changed path(s), 1 omitted from the path list", alpha_row)
         self.assertIn("Completed requests: unknown; fresh input tokens: unknown; output tokens: unknown", alpha_row)
+        self.assertIn("Source comparison: unknown (not reported by this proposal)", alpha_row)
         self.assertIn("Listed overlaps: identical 1, different 1, unknown 0", alpha_row)
         self.assertIn("Completed requests: 1; fresh input tokens: 10; output tokens: 0", beta_row)
+        self.assertIn("Listed source paths: identical 2, different 0, unknown 0", beta_row)
         self.assertIn("Listed overlaps: identical 1, different 0, unknown 1", beta_row)
         self.assertIn("(selected)", gamma_row)
         self.assertIn("2 tool error(s)", gamma_row)
@@ -861,6 +908,8 @@ class ConsoleProcessTests(unittest.TestCase):
         self.until(lines, "3 completed helper model request")
         self.send(child, "/proposal paths\n")
         self.assertIn("hello.txt", self.until(lines, "Additional paths omitted:"))
+        self.send(child, "/proposal source\n")
+        self.assertIn("hello.txt: identical", self.until(lines, "comparison is not atomic"))
         self.send(child, "/proposal summary\n")
         self.until(lines, "Changed hello.txt in the copy; no tests were run.")
         self.send(child, "/finish\n")

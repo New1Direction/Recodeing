@@ -113,7 +113,7 @@ async fn independent_helpers_overlap_and_return_separate_conflicting_proposals()
     assert_eq!(outputs.len(), 1);
     assert!(!outputs[0].0, "{}", outputs[0].1);
     let batch: Value = serde_json::from_str(&outputs[0].1).unwrap();
-    assert_eq!(batch["format"], "recode-edit-batch@v3");
+    assert_eq!(batch["format"], "recode-edit-batch@v4");
     assert_eq!(batch["reports_untrusted"], true);
     assert_eq!(batch["helper_applied_to_source"], false);
     assert_eq!(batch["same_starting_snapshot"], true);
@@ -130,8 +130,14 @@ async fn independent_helpers_overlap_and_return_separate_conflicting_proposals()
     assert_eq!(batch["results"][1]["id"], "beta");
     for (index, own, other) in [(0, "+alpha", "+beta"), (1, "+beta", "+alpha")] {
         let proposal = &batch["results"][index]["proposal"];
-        assert_eq!(proposal["format"], "recode-edit-proposal@v3");
+        assert_eq!(proposal["format"], "recode-edit-proposal@v4");
         assert_eq!(proposal["changed_paths"], json!(["hello.txt"]));
+        assert_eq!(
+            proposal["source_check"]["comparisons"],
+            json!([
+                {"content_comparison":"identical","unknown_reason":null}
+            ])
+        );
         assert_eq!(
             proposal["model_requests"],
             json!({"started":2,"completed":2})

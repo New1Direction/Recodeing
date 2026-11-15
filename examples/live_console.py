@@ -111,7 +111,7 @@ def parse_edit_proposal(event):
     except (ValueError, RecursionError, InvalidStream) as exc:
         raise ClientError("The editable helper result is invalid JSON.") from exc
     if not isinstance(proposal, dict) or proposal.get("format") not in (
-        "recode-edit-proposal@v1", "recode-edit-proposal@v2", "recode-edit-proposal@v3"
+        "recode-edit-proposal@v1", "recode-edit-proposal@v2", "recode-edit-proposal@v3", "recode-edit-proposal@v4"
     ):
         raise ClientError("The editable helper result has an unsupported format.")
     count = proposal.get("changed_path_count")
@@ -151,13 +151,13 @@ def parse_edit_proposal(event):
         or proposal.get("diff_is_applicable_patch") is not False
         or proposal.get("tests_run") is not False
         or proposal.get("authenticated") is not False
-        or (proposal["format"] in ("recode-edit-proposal@v2", "recode-edit-proposal@v3") and (
+        or (proposal["format"] in ("recode-edit-proposal@v2", "recode-edit-proposal@v3", "recode-edit-proposal@v4") and (
             not isinstance(requests, dict) or not nonnegative_integer(requests.get("started"))
             or not 1 <= requests["started"] <= 8
             or not nonnegative_integer(requests.get("completed"))
             or requests["completed"] != requests["started"]
         ))
-        or (proposal["format"] == "recode-edit-proposal@v3" and (
+        or (proposal["format"] in ("recode-edit-proposal@v3", "recode-edit-proposal@v4") and (
             not isinstance(usage, dict) or not all(field in usage and (
                 usage[field] is None or nonnegative_integer(usage[field])
             ) for field in USAGE_FIELDS)
@@ -165,6 +165,33 @@ def parse_edit_proposal(event):
         ))
     ):
         raise ClientError("The editable helper result is incomplete.")
+    checked_source = None
+    if proposal["format"] == "recode-edit-proposal@v4":
+        source_check = proposal.get("source_check")
+        comparisons = source_check.get("comparisons") if isinstance(source_check, dict) else None
+        if (
+            not isinstance(source_check, dict)
+            or source_check.get("scope") != "listed_changed_paths"
+            or source_check.get("comparison_authenticated") is not False
+            or not nonnegative_integer(source_check.get("comparison_read_limit_bytes"))
+            or source_check.get("comparison_read_limit_bytes") != 8 * 1024 * 1024
+            or not nonnegative_integer(source_check.get("comparison_time_limit_seconds"))
+            or source_check.get("comparison_time_limit_seconds") != 5
+            or not isinstance(comparisons, list) or len(comparisons) != len(paths)
+        ):
+            raise ClientError("The editable helper result has an invalid source comparison.")
+        checked_source = []
+        for comparison in comparisons:
+            if not isinstance(comparison, dict):
+                raise ClientError("The editable helper result has an invalid source comparison.")
+            state, reason = comparison.get("content_comparison"), comparison.get("unknown_reason")
+            if (
+                state not in ("identical", "different", "unknown") or "unknown_reason" not in comparison
+                or (state == "unknown" and reason not in ("byte_limit", "time_limit", "unavailable"))
+                or (state != "unknown" and reason is not None)
+            ):
+                raise ClientError("The editable helper result has an invalid source comparison.")
+            checked_source.append((state, reason))
     # Keep only the bounded fields used for display, not arbitrary extra child data.
     return {
         "changed_path_count":count, "changed_paths":paths, "paths_omitted":omitted_paths,
@@ -174,9 +201,10 @@ def parse_edit_proposal(event):
         "model_requests":None if proposal["format"] == "recode-edit-proposal@v1" else {
             "started":requests["started"], "completed":requests["completed"]
         },
-        "model_usage":None if proposal["format"] != "recode-edit-proposal@v3" else {
+        "model_usage":None if proposal["format"] not in ("recode-edit-proposal@v3", "recode-edit-proposal@v4") else {
             field:usage[field] for field in USAGE_FIELDS
         },
+        "source_check":checked_source,
         "snapshot":{field:snapshot[field] for field in (
             "files_copied", "omitted_by_policy", "unsupported", "excluded_entries", "depth_limited"
         )},
@@ -216,7 +244,7 @@ def parse_edit_batch(event):
         raise ClientError("The editable helper batch is invalid JSON.") from exc
     if (
         not isinstance(batch, dict) or batch.get("format") not in (
-            "recode-edit-batch@v1", "recode-edit-batch@v2", "recode-edit-batch@v3"
+            "recode-edit-batch@v1", "recode-edit-batch@v2", "recode-edit-batch@v3", "recode-edit-batch@v4"
         )
         or batch.get("reports_untrusted") is not True
         or batch.get("helper_applied_to_source") is not False
@@ -257,7 +285,7 @@ def parse_edit_batch(event):
         or not isinstance(paths, list) or len(paths) > 64 or count != len(paths) + omitted
     ):
         raise ClientError("The editable helper batch has an invalid overlap report.")
-    if batch["format"] == "recode-edit-batch@v3" and (
+    if batch["format"] in ("recode-edit-batch@v3", "recode-edit-batch@v4") and (
         overlap.get("content_comparison") != "final_copy_bytes"
         or overlap.get("comparison_authenticated") is not False
         or not nonnegative_integer(overlap.get("comparison_read_limit_bytes"))
@@ -282,7 +310,7 @@ def parse_edit_batch(event):
         ):
             raise ClientError("The editable helper batch has an invalid overlap report.")
         seen_paths.add(path)
-        if batch["format"] == "recode-edit-batch@v3":
+        if batch["format"] in ("recode-edit-batch@v3", "recode-edit-batch@v4"):
             comparison = entry.get("content_comparison")
             reason = entry.get("unknown_reason")
             if (
@@ -379,7 +407,7 @@ class Console:
     def review_proposal(self, argument):
         parts = argument.split()
         if parts == ["help"]:
-            print("[Use /proposal, /proposal paths, /proposal diff [PAGE],", flush=True)
+            print("[Use /proposal, /proposal paths, /proposal source, /proposal diff [PAGE],", flush=True)
             print(" /proposal summary [PAGE], /proposal list, /proposal compare, /proposal overlaps,", flush=True)
             print(" /proposal select N, or /proposal clear.]", flush=True)
             return
@@ -429,6 +457,7 @@ class Console:
             self.selected_proposal = int(parts[1])
             identifier, self.proposal = self.parallel_proposals[self.selected_proposal - 1]
             print(f"[Selected proposal {self.selected_proposal}: {safe_display(identifier)}.]", flush=True)
+            self.show_source_overview(self.proposal)
             self.review_proposal("diff 1")
             return
         proposal = self.proposal
@@ -456,12 +485,26 @@ class Console:
                   f"protected or secret, {snapshot['unsupported']} unsupported, "
                   f"{snapshot['excluded_entries']} excluded; depth limited: {snapshot['depth_limited']}.]", flush=True)
             print("[Untrusted report; no tests ran. Source may have changed since the copy was made.]", flush=True)
-            print("[Use /proposal paths, /proposal diff [PAGE], or /proposal summary [PAGE].]", flush=True)
+            self.show_source_overview(proposal)
+            print("[Use /proposal paths, /proposal source, /proposal diff [PAGE], or /proposal summary [PAGE].]", flush=True)
         elif parts == ["paths"]:
             print("[Changed paths in the bounded report:]", flush=True)
             for path in proposal["changed_paths"]:
                 print(f"  {safe_display(path)}", flush=True)
             print(f"[Additional paths omitted: {proposal['paths_omitted']}.]", flush=True)
+        elif parts == ["source"]:
+            checks = proposal["source_check"]
+            if checks is None:
+                print("[This proposal did not report source comparisons; the result is unknown.]", flush=True)
+            else:
+                print("[Listed paths compared with the starting snapshot and source at comparison time:]", flush=True)
+                for path, (state, reason) in zip(proposal["changed_paths"], checks):
+                    reason_text = {"byte_limit":"read limit reached", "time_limit":"time limit reached",
+                                   "unavailable":"file unavailable"}.get(reason)
+                    detail = f"; {reason_text}" if reason_text else ""
+                    print(f"  {safe_display(path)}: {state}{detail}", flush=True)
+                print(f"[Changed paths not listed or compared: {proposal['paths_omitted']}. "
+                      "The comparison is not atomic; source may have changed since.]", flush=True)
         elif parts[0] in ("diff", "summary") and len(parts) <= 2:
             page_arg = parts[1] if len(parts) == 2 else "1"
             if not page_arg.isascii() or not page_arg.isdigit() or len(page_arg) > 9:
@@ -484,6 +527,18 @@ class Console:
                 print(f"[Summary omitted {proposal['summary_omitted_bytes']} bytes.]", flush=True)
         else:
             print("[Use /proposal help for review commands.]", flush=True)
+
+    def show_source_overview(self, proposal):
+        checks = proposal["source_check"]
+        if checks is None:
+            print("[Source comparison was not reported; the result is unknown.]", flush=True)
+            return
+        counts = {"identical": 0, "different": 0, "unknown": 0}
+        for state, _ in checks:
+            counts[state] += 1
+        print(f"[Listed source paths: identical {counts['identical']}, different {counts['different']}, "
+              f"unknown {counts['unknown']}; {proposal['paths_omitted']} path(s) not compared. "
+              "Comparison is not atomic.]", flush=True)
 
     def compare_proposals(self):
         if self.parallel_proposals is None:
@@ -509,6 +564,15 @@ class Console:
                 return "unknown" if value is None else str(value)
             print(f"    Completed requests: {completed}; fresh input tokens: {shown('input_tokens')}; "
                   f"output tokens: {shown('output_tokens')}.", flush=True)
+            source = proposal["source_check"]
+            if source is None:
+                print("    Source comparison: unknown (not reported by this proposal).", flush=True)
+            else:
+                counts = {"identical": 0, "different": 0, "unknown": 0}
+                for state, _ in source:
+                    counts[state] += 1
+                print(f"    Listed source paths: identical {counts['identical']}, "
+                      f"different {counts['different']}, unknown {counts['unknown']}.", flush=True)
             if self.parallel_overlaps is None:
                 print("    Overlaps: unknown (not reported by this batch).", flush=True)
             else:
@@ -659,6 +723,8 @@ class Console:
                 else:
                     print(f"[Editable helper proposed {self.proposal['changed_path_count']} file(s); "
                           f"tool errors: {self.proposal['tool_errors']}. Source was not changed by the helper.]", flush=True)
+                    self.show_source_overview(self.proposal)
+                    print("[The bounded diff is a reading aid, not a directly applicable patch.]", flush=True)
                     self.review_proposal("diff 1")
                     print("[Use /proposal to review the last bounded report.]", flush=True)
             elif tool.get("name") == "delegate_edits":

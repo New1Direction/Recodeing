@@ -2267,6 +2267,39 @@ fn print_edit_proposal(text: &str) {
         tokens("input_tokens"),
         tokens("output_tokens")
     );
+    let checked = proposal
+        .get("source_check")
+        .and_then(|value| value.get("comparisons"))
+        .and_then(serde_json::Value::as_array);
+    let listed = proposal
+        .get("changed_paths")
+        .and_then(serde_json::Value::as_array);
+    if let Some(checks) =
+        checked.filter(|checks| listed.is_some_and(|paths| paths.len() == checks.len()))
+    {
+        let mut identical = 0usize;
+        let mut different = 0usize;
+        let mut unknown = 0usize;
+        for check in checks {
+            match check
+                .get("content_comparison")
+                .and_then(serde_json::Value::as_str)
+            {
+                Some("identical") => identical += 1,
+                Some("different") => different += 1,
+                _ => unknown += 1,
+            }
+        }
+        let omitted = proposal
+            .get("paths_omitted")
+            .and_then(serde_json::Value::as_u64)
+            .map_or_else(|| "unknown".into(), |value| value.to_string());
+        eprintln!(
+            "[listed paths compared with the source: identical {identical}, different {different}, unknown {unknown}; {omitted} paths omitted; comparison is not atomic]"
+        );
+    } else {
+        eprintln!("[source comparison unavailable; source state is unknown]");
+    }
     if let Some(diff) = proposal.get("diff").and_then(serde_json::Value::as_str) {
         let safe = terminal_safe(diff);
         let mut end = safe.len().min(8 * 1024);

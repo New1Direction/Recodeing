@@ -147,6 +147,10 @@ pub const EDIT_PROPOSAL_MAX_DIFF_BYTES: usize = delegate::MAX_EDIT_DIFF_BYTES;
 pub const EDIT_PROPOSAL_MAX_PATHS: usize = delegate::MAX_EDIT_PATHS;
 /// Maximum task bytes supplied to an editable helper.
 pub const EDIT_PROPOSAL_MAX_TASK_BYTES: usize = delegate::EDIT_TASK_BYTES;
+/// Maximum bytes reserved per proposal when comparing the source to its starting snapshot.
+pub const EDIT_SOURCE_COMPARE_MAX_BYTES: u64 = swarm::EDIT_SOURCE_COMPARE_BYTES;
+/// Source comparison deadline checked between paths, not an OS I/O timeout.
+pub const EDIT_SOURCE_COMPARE_MAX_SECONDS: u64 = swarm::EDIT_SOURCE_COMPARE_SECONDS;
 /// Format of a bounded batch of independent editable helper proposals.
 pub const EDIT_BATCH_FORMAT: &str = delegate::EDIT_BATCH_FORMAT;
 /// Maximum helpers in one editable proposal batch.

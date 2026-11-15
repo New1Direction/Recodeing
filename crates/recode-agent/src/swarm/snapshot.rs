@@ -127,6 +127,10 @@ pub(super) fn read_worker_file(path: &Path) -> Result<Vec<u8>, String> {
 
 fn read_with_limit(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
     let file = File::open(path).map_err(|_| "could not open a project file".to_string())?;
+    read_open_with_limit(file, max_bytes)
+}
+
+fn read_open_with_limit(file: File, max_bytes: u64) -> Result<Vec<u8>, String> {
     let metadata = file
         .metadata()
         .map_err(|_| "could not inspect a project file".to_string())?;
@@ -160,38 +164,29 @@ pub(super) enum ComparisonUnknown {
     Unavailable,
 }
 
-/// An inspection of one already-validated relative path. Symlinks and special files are refused.
-fn comparison_file(root: &Path, relative: &str) -> Result<Option<(PathBuf, u64)>, ()> {
-    let root_meta = fs::symlink_metadata(root).map_err(|_| ())?;
-    if !root_meta.is_dir() || root_meta.file_type().is_symlink() {
-        return Err(());
-    }
+/// Open one relative path without following links. Unavailable and non-regular files are unknown.
+fn comparison_file(root: &Path, relative: &str) -> Result<Option<(File, u64)>, ()> {
     let relative = Path::new(relative);
     if safe_relative(relative).is_none() {
         return Err(());
     }
-    let components: Vec<_> = relative.components().collect();
-    let mut current = root.to_path_buf();
-    for (index, component) in components.iter().enumerate() {
-        let Component::Normal(name) = component else {
-            return Err(());
-        };
-        current.push(name);
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) if metadata.file_type().is_symlink() => return Err(()),
-            Ok(metadata) if index + 1 == components.len() => {
-                if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
-                    return Err(());
-                }
-                return Ok(Some((current, metadata.len())));
-            }
-            Ok(metadata) if !metadata.is_dir() => return Err(()),
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err(()),
+    let directory = recode_ffi::open_directory(root).map_err(|_| ())?;
+    let file = match recode_ffi::open_regular_beneath(&directory, relative) {
+        Ok(file) => file,
+        Err(recode_ffi::NativeError::Native { os_error, .. })
+            if os_error != 0
+                && std::io::Error::from_raw_os_error(os_error).kind()
+                    == std::io::ErrorKind::NotFound =>
+        {
+            return Ok(None);
         }
+        Err(_) => return Err(()),
+    };
+    let metadata = file.metadata().map_err(|_| ())?;
+    if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
+        return Err(());
     }
-    Err(())
+    Ok(Some((file, metadata.len())))
 }
 
 /// Compare bytes directly without hashing or retaining contents. The allowance reserves one extra
@@ -242,8 +237,8 @@ pub(super) fn compare_helper_contents(
     }
     *remaining -= needed;
     let mut first: Option<Vec<u8>> = None;
-    for (path, size) in files {
-        let Ok(bytes) = read_with_limit(&path, size) else {
+    for (file, size) in files {
+        let Ok(bytes) = read_open_with_limit(file, size) else {
             return (
                 ContentComparison::Unknown,
                 Some(ComparisonUnknown::Unavailable),
@@ -874,6 +869,15 @@ mod tests {
                 Some(ComparisonUnknown::Unavailable)
             )
         ));
+        fs::hard_link(second.join("file"), second.join("hard")).unwrap();
+        assert!(matches!(
+            compare_helper_contents(&roots, "hard", &mut remaining),
+            (
+                ContentComparison::Unknown,
+                Some(ComparisonUnknown::Unavailable)
+            )
+        ));
+        fs::remove_file(second.join("hard")).unwrap();
         assert!(matches!(
             compare_helper_contents(&roots, "../file", &mut remaining),
             (
