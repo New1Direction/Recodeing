@@ -1657,6 +1657,20 @@ role copies, so a second filtering step may omit additional files. Each role's r
 64 worker statuses and the number omitted; up to 16 are passed to later roles with the tool-error
 count. Worker statuses are not a substitute for verifying the actual files.
 
+To try fuzzy file ranking through the swarm and both workers, add two files in the same demo
+directory and run a second fixed script:
+
+```sh
+printf 'fn main() {}\n' > "$RECODE_DEMO/main.rs"
+printf 'test\n' > "$RECODE_DEMO/main_test.rs"
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --swarm --local-workers \
+  --mock "$RECODE_CHECKOUT/examples/mock-swarm-fuzzy-batch.json" -x "Find the Rust files"
+```
+
+Each role requests a ranked search on both local workers. The terminal shows their statuses; to
+inspect ranked paths directly, use the version 3 command-line example below. This script does not
+contact a model, change the project, or run tests.
+
 **Agent batch limits:** Each call creates two filtered temporary snapshots and removes them on
 normal completion; interruption or a crash can leave copies behind. Project operations are
 read-only, but snapshot creation writes to the temporary directory, so the permission gate treats

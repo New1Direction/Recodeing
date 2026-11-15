@@ -2233,6 +2233,61 @@ fn swarm_can_show_local_worker_statuses_for_each_role() {
 }
 
 #[test]
+fn scripted_swarm_can_rank_files_on_both_local_workers() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("main.rs"), "fn main() {}\n").unwrap();
+    fs::write(project.join("main_test.rs"), "test\n").unwrap();
+    let script =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mock-swarm-fuzzy-batch.json");
+    let output = run(
+        temp.path(),
+        &project,
+        &[
+            "--no-save",
+            "--swarm",
+            "--local-workers",
+            "--swarm-dir",
+            temp.path().to_str().unwrap(),
+            "--mock",
+            script.to_str().unwrap(),
+            "-x",
+            "Find the Rust files",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(stdout.matches("main @ local-a: completed").count(), 4);
+    assert_eq!(stdout.matches("tests @ local-b: completed").count(), 4);
+    assert!(stdout.contains("fixed demo"));
+    let workspace = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("Workspace: "))
+        .unwrap();
+    let inspect = run(temp.path(), &project, &["--swarm-inspect", workspace]);
+    assert!(inspect.status.success());
+    let inspected = String::from_utf8_lossy(&inspect.stdout);
+    for role in ["Investigator", "Test scout", "Builder", "Reviewer"] {
+        assert!(inspected.contains(&format!(
+            "{role}: 0 tool error(s); 2 worker status(es) observed"
+        )));
+    }
+    assert_eq!(
+        fs::read_to_string(project.join("main.rs")).unwrap(),
+        "fn main() {}\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("main_test.rs")).unwrap(),
+        "test\n"
+    );
+}
+
+#[test]
 fn inspecting_interrupted_swarm_does_not_require_a_provider() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");

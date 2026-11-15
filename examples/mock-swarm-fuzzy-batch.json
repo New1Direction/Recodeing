@@ -1,0 +1,25 @@
+{
+  "format": "recode-mock@v1",
+  "rules": [
+    {
+      "user_contains": "[Recodeing guidance snapshot]",
+      "reply": {
+        "tool_calls": [
+          {
+            "name": "batch_read",
+            "input": {
+              "calls": [
+                {"id": "main", "worker": "local-a", "operation": {"type": "find_files", "glob": "*.rs", "query": "main", "limit": 5}},
+                {"id": "tests", "worker": "local-b", "operation": {"type": "find_files", "glob": "*.rs", "query": "test", "limit": 5}}
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "tool_result_contains": "main.rs",
+      "reply": {"text": "The scripted batch returned; inspect the worker statuses. This is a fixed demo; no tests were run."}
+    }
+  ]
+}
