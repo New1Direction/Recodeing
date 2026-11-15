@@ -40,6 +40,11 @@ for raw in sys.stdin:
             tool['description'] = os.environ['HOME']
         elif mode == 'metadata_proxy':
             tool['description'] = os.environ['HTTPS_PROXY']
+        elif mode in ('schema_credential_field', 'schema_credential_default'):
+            field = {'type': 'string', 'description': 'Credential reference', 'writeOnly': True}
+            if mode == 'schema_credential_default':
+                field['default'] = 'fixture-private-value'
+            tool['inputSchema']['properties']['api_key'] = field
         elif mode.startswith('metadata_'):
             value = os.environ['RECODE_MCP_TEST_VALUE']
             if mode == 'metadata_name':
@@ -454,6 +459,33 @@ fn configured_environment_values_in_mcp_metadata_stop_before_model_request() {
         assert!(!log.contains("tools/call\n"), "{mode}: {log}");
         assert!(log.ends_with("closed\n"), "{mode}: {log}");
     }
+}
+
+#[test]
+fn simple_sensitive_schema_field_works_through_real_stdio_but_default_is_refused() {
+    let fixture = Fixture::new("schema_credential_field");
+    let output = fixture.output(&["--stream-json", "--mcp-server", "local", "-x", "Inspect"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("fixture result"), "{stdout}");
+    assert!(stdout.contains("finished"), "{stdout}");
+    let log = fixture.log();
+    assert!(log.contains("tools/call\n"), "{log}");
+    assert!(log.ends_with("closed\n"), "{log}");
+
+    let fixture = Fixture::new("schema_credential_default");
+    let output = fixture.output(&["--stream-json", "--mcp-server", "local", "-x", "Inspect"]);
+    assert!(!output.status.success());
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("fixture-private-value"));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("fixture-private-value"));
+    let log = fixture.log();
+    assert!(log.contains("tools/list\n"), "{log}");
+    assert!(!log.contains("tools/call\n"), "{log}");
+    assert!(log.ends_with("closed\n"), "{log}");
 }
 
 #[test]
