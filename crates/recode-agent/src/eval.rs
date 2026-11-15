@@ -511,21 +511,40 @@ pub struct PairedSummary {
 }
 
 impl EvalReport {
+    /// Summarize one single/swarm result per case and attempt. Missing, errored, duplicated,
+    /// or unrecognized arms leave the pair unscored; the summary does not authenticate results.
     pub fn paired_summary(&self) -> PairedSummary {
+        #[derive(Default)]
+        struct Pair {
+            single: Option<EvalOutcome>,
+            swarm: Option<EvalOutcome>,
+            ambiguous: bool,
+        }
+
         let mut pairs = BTreeMap::new();
         for result in &self.attempts {
             let pair = pairs
                 .entry((result.case, result.attempt))
-                .or_insert((None, None));
-            match result.arm {
-                "single" => pair.0 = Some(result.outcome),
-                "swarm" => pair.1 = Some(result.outcome),
-                _ => {}
+                .or_insert_with(Pair::default);
+            let arm = match result.arm {
+                "single" => &mut pair.single,
+                "swarm" => &mut pair.swarm,
+                _ => {
+                    pair.ambiguous = true;
+                    continue;
+                }
+            };
+            if arm.replace(result.outcome).is_some() {
+                pair.ambiguous = true;
             }
         }
         let mut summary = PairedSummary::default();
-        for (single, swarm) in pairs.into_values() {
-            match (single, swarm) {
+        for pair in pairs.into_values() {
+            if pair.ambiguous {
+                summary.unscored += 1;
+                continue;
+            }
+            match (pair.single, pair.swarm) {
                 (Some(EvalOutcome::Passed), Some(EvalOutcome::Passed)) => summary.both_passed += 1,
                 (Some(EvalOutcome::Passed), Some(EvalOutcome::Failed)) => summary.single_only += 1,
                 (Some(EvalOutcome::Failed), Some(EvalOutcome::Passed)) => summary.swarm_only += 1,
@@ -1003,6 +1022,65 @@ mod code_tests {
                 unscored: 2,
             }
         );
+    }
+
+    #[test]
+    fn paired_results_keep_duplicate_and_unrecognized_arms_unscored() {
+        let budget = RunBudget::new(RunLimits {
+            max_requests: 1,
+            output_per_request: 1,
+            max_requested_output: None,
+        })
+        .unwrap();
+        let row = |case, arm, outcome| EvalAttempt {
+            case,
+            arm,
+            attempt: 1,
+            outcome,
+            detail: None,
+            elapsed_ms: 0,
+            usage: budget.usage().unwrap(),
+            cost_micro_usd: None,
+        };
+        for reverse in [false, true] {
+            let mut attempts = vec![
+                row("conflicting", "single", EvalOutcome::Failed),
+                row("conflicting", "single", EvalOutcome::Passed),
+                row("conflicting", "swarm", EvalOutcome::Passed),
+                row("duplicate", "single", EvalOutcome::Passed),
+                row("duplicate", "single", EvalOutcome::Passed),
+                row("duplicate", "swarm", EvalOutcome::Passed),
+                row("unexpected", "single", EvalOutcome::Passed),
+                row("unexpected", "swarm", EvalOutcome::Passed),
+                row("unexpected", "other", EvalOutcome::Failed),
+                row("unknown-only", "other", EvalOutcome::Passed),
+                row("valid", "single", EvalOutcome::Passed),
+                row("valid", "swarm", EvalOutcome::Passed),
+            ];
+            if reverse {
+                attempts.reverse();
+            }
+            let report = EvalReport {
+                format: FORMAT,
+                model: "mock".into(),
+                provider: "mock",
+                limits_per_attempt: EvalLimits {
+                    max_requests: 1,
+                    output_per_request: 1,
+                    max_requested_output: None,
+                },
+                attempts,
+            };
+            assert_eq!(
+                report.paired_summary(),
+                PairedSummary {
+                    both_passed: 1,
+                    unscored: 4,
+                    ..PairedSummary::default()
+                },
+                "reverse: {reverse}"
+            );
+        }
     }
 
     #[test]

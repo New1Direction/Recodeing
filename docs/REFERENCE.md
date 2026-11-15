@@ -1782,7 +1782,9 @@ admitted requests, fresh and cached token counts when known, and unknown cost. N
 conversations and the evaluation does not load the current project or user guidance. Generated
 temporary directories are removed on completion; a killed process may leave them behind.
 The text report also pairs the results for each fixture and attempt, separating both-passed,
-single-only, swarm-only, neither-passed and unscored pairs.
+single-only, swarm-only, neither-passed and unscored pairs. The CLI creates one result per arm.
+For reports constructed through the library, its paired summary leaves duplicate or unrecognized
+arms unscored; it does not authenticate the supplied results.
 
 ```sh
 # Scripted plumbing demo: does not contact a model and is not a quality measurement.
