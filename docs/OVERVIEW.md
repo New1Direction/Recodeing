@@ -84,7 +84,8 @@ flowchart TD
 Today both local workers run on the same machine, using separate copies of the same filtered
 project snapshot. A normal conversation or swarm can opt in with `--local-workers`. The included
 ImOrb runtime also has an optional remote runner; the `recode imorb` goal workflow does not yet
-dispatch runner jobs. See the [workspace guide](IMORB.md).
+dispatch runner jobs. [Explore example worker outcomes](explorer.html#workers) in the interactive
+field guide; it is a simulation, not a live search. See the [workspace guide](IMORB.md) for ImOrb.
 
 ## Try the swarm without an AI account
 

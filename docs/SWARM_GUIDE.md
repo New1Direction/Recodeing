@@ -105,8 +105,10 @@ reference](REFERENCE.md#review-and-apply-a-swarm-proposal) covers file and platf
 
 `--local-workers` lets the model roles request small batches of read-only file operations. There
 are two named workers, both on the same host, each using a filtered snapshot. A missing file in a
-worker snapshot does not prove it is absent from the project. Results include individual status;
-unknown outcomes are not automatically retried. See the [worker reference](REFERENCE.md#local-worker-batch).
+worker snapshot does not prove it is absent from the project. Workers can rank approximate filename
+matches as part of a read batch. Results include individual status; unknown outcomes are not
+automatically retried. [Explore example outcomes](explorer.html#workers), or see the
+[worker reference](REFERENCE.md#local-worker-batch) for the commands and limits.
 
 ## Limits
 
