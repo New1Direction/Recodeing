@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v22` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v23` JSON object describing the built-in
 JSON input and output limits, questions, skills, and read-only delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -217,7 +217,7 @@ The discovery object's fields are:
 | `questions` | The choice tool, option limits, terminal availability, and what happens when an answer is unavailable. |
 | `skills` | The explicit selection flag, file and total size limits, and discovery, resume and program-start behavior. |
 | `conversation_handoff`, `history_search`, `history_read` | The scoped handoff and opt-in history tools, their limits and availability. |
-| `manual_compaction` | Offline source review, summary review, apply and model-draft commands, their limits, and whether history is preserved or authenticated. |
+| `manual_compaction` | Paged and full source review, summary review, apply and model-draft commands, their limits, and whether history is preserved or authenticated. |
 | `mcp` | Offline inventory and inspection, local approval and revocation, their limits, and whether they start servers or integrate tools into the agent. |
 
 A one-shot run can write [`recode-line@v1`](../spec/recode-line-v1.md) JSON lines to stdout,
@@ -463,6 +463,42 @@ way can produce the same ID. The project path check is not authentication either
 symlinks, mount changes and file changes during the initial read are not prevented. SQLite I/O is
 not bounded by these limits, and opening the database may migrate it. If output fails after an
 apply, the operation may already have committed; inspect the conversation before trying again.
+
+#### Read a long context in pages
+
+When the current context is too large for a single draft, inspect it offline in pages. Each report
+has a `next_cursor`; pass it to the next call until it is `null`. Keep the report's
+`context_revision_id` and use it when inspecting the summary you wrote from those pages:
+
+```sh
+recode compact page TAKE_ID --limit 16 > page-1.json
+# Read page-1.json and copy next_cursor; repeat until next_cursor is null.
+recode compact page TAKE_ID --cursor CURSOR --limit 16 > page-2.json
+# Write summary.md after reviewing the pages and relevant original evidence.
+recode compact inspect TAKE_ID --summary-file summary.md --context-revision-id CONTEXT_REVISION_ID
+# Review that report, then apply its review_id as shown above.
+```
+
+Pages follow effective model-context order: after an earlier compaction the latest summary comes
+first, even when retained messages have lower sequence numbers. `offset` and `scanned_messages`
+describe positions in that order. Guidance, reasoning, attachments and provider-specific blocks
+are omitted; tool inputs and text results are included after redaction. An empty projected page
+can still have a next cursor. A changed conversation makes a prior cursor or context revision ID
+fail, so start the review again.
+
+The report's `source` field is redacted serialized text, not a decoded JSON object. Redaction can
+make two different field names identical, so treat it as text; parsing it as a JSON map can lose
+values. The outer report remains valid JSON and is safe to view as JSON in a terminal.
+
+**Page limits:** Pages default to 16 and allow at most 32 stored messages and 256 KiB of complete
+stored JSON. The redacted encoded page is capped at 512 KiB and displayed JSON at 1 MiB; the
+cursor is capped at 1,024 bytes. If a single message cannot fit, paging stops without skipping it.
+A smaller `--limit` can help when a multi-message encoded page is too large. Pages cover only the
+current effective context, not necessarily the entire stored history, and omitted blocks can hold
+important evidence. The cursor and revision ID are not authentication or proof that every page
+was read or accurately summarized. Path equality is not authentication. Opening the database may
+migrate it; SQLite I/O is not bounded by the page limits. Redaction can miss private information,
+so treat page files as private. Paging does not call a model or automatically make a summary.
 
 #### Draft a summary with a model
 

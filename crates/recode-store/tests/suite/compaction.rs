@@ -267,6 +267,143 @@ fn bounded_source_reads_the_entire_effective_context_with_its_revision() {
 }
 
 #[test]
+fn source_pages_follow_context_order_and_refuse_stale_revisions() {
+    let store = memory();
+    let take = new_take(&store);
+    store
+        .append_message(&take.id, &user("old request"))
+        .unwrap();
+    store
+        .append_message(&take.id, &guidance("retained guidance"))
+        .unwrap();
+    store
+        .append_message(&take.id, &assistant("retained reply"))
+        .unwrap();
+    store
+        .bounce(&take.id, &summary("later summary"), Some(2), None, None)
+        .unwrap();
+    store
+        .append_message(&take.id, &user("new request"))
+        .unwrap();
+    let expected_context = store.context(&take.id).unwrap();
+    assert_eq!(
+        texts(&expected_context),
+        [
+            "later summary",
+            "retained guidance",
+            "retained reply",
+            "new request"
+        ]
+    );
+    assert!(expected_context[0].seq > expected_context[1].seq);
+
+    let first = store
+        .compaction_source_page(&take.id, None, 0, 2, 1024 * 1024)
+        .unwrap();
+    assert_eq!(first.next_offset, Some(2));
+    let second = store
+        .compaction_source_page(&take.id, Some(&first.snapshot.revision), 2, 2, 1024 * 1024)
+        .unwrap();
+    assert_eq!(second.next_offset, None);
+    let joined: Vec<_> = first
+        .messages
+        .iter()
+        .chain(&second.messages)
+        .cloned()
+        .collect();
+    assert_eq!(joined, expected_context);
+    assert_eq!(first.snapshot, second.snapshot);
+    let finished = store
+        .compaction_source_page(&take.id, Some(&first.snapshot.revision), 4, 2, 1024 * 1024)
+        .unwrap();
+    assert!(finished.messages.is_empty());
+    assert_eq!(finished.next_offset, None);
+    for (offset, count, bytes) in [(0, 0, 1000), (0, 1, 0), (0, 1, 1), (5, 1, 1000)] {
+        assert_eq!(
+            store
+                .compaction_source_page(&take.id, None, offset, count, bytes)
+                .unwrap_err()
+                .code(),
+            "bad_bounce"
+        );
+    }
+    store
+        .append_message(&take.id, &user("concurrent message"))
+        .unwrap();
+    assert_eq!(
+        store
+            .compaction_source_page(&take.id, Some(&first.snapshot.revision), 2, 2, 1024 * 1024)
+            .unwrap_err()
+            .code(),
+        "context_changed"
+    );
+
+    let unbounced = new_take(&store);
+    store.append_message(&unbounced.id, &user("one")).unwrap();
+    store.append_message(&unbounced.id, &user("two")).unwrap();
+    let first_bytes = serde_json::to_vec(&store.messages(&unbounced.id).unwrap()[0].message)
+        .unwrap()
+        .len() as u64;
+    let byte_limited = store
+        .compaction_source_page(&unbounced.id, None, 0, 2, first_bytes)
+        .unwrap();
+    assert_eq!(texts(&byte_limited.messages), ["one"]);
+    assert_eq!(byte_limited.next_offset, Some(1));
+    let page = store
+        .compaction_source_page(&unbounced.id, None, 0, 1, 1024 * 1024)
+        .unwrap();
+    assert_eq!(texts(&page.messages), ["one"]);
+    assert_eq!(page.next_offset, Some(1));
+    let page = store
+        .compaction_source_page(
+            &unbounced.id,
+            Some(&page.snapshot.revision),
+            1,
+            1,
+            1024 * 1024,
+        )
+        .unwrap();
+    assert_eq!(texts(&page.messages), ["two"]);
+    assert_eq!(page.next_offset, None);
+    let run = RunId::new();
+    store.start_run(&unbounced.id, &run).unwrap();
+    assert_eq!(
+        store
+            .compaction_source_page(
+                &unbounced.id,
+                Some(&byte_limited.snapshot.revision),
+                1,
+                1,
+                1024 * 1024
+            )
+            .unwrap_err()
+            .code(),
+        "context_not_idle"
+    );
+    store
+        .end_run(
+            &run,
+            &RunOutcome::Finished {
+                stop: StopReason::EndTurn,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .compaction_source_page(
+                &unbounced.id,
+                Some(&byte_limited.snapshot.revision),
+                1,
+                1,
+                1024 * 1024
+            )
+            .unwrap_err()
+            .code(),
+        "context_changed"
+    );
+}
+
+#[test]
 fn compaction_snapshot_bounds_effective_guidance_without_writing() {
     let store = memory();
     let many = new_take(&store);

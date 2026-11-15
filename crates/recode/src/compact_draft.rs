@@ -6,7 +6,7 @@ use recode_core::{
     Block, CancellationToken, Channel, Coded, Completion, Message, MessageKind, ModelRequest, Part,
     Role, StopReason, StreamEvent, TakeId,
 };
-use recode_store::{CompactionSnapshot, Store};
+use recode_store::{CompactionSnapshot, Store, StoredMessage};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -37,37 +37,20 @@ struct Prepared {
     source_redacted: bool,
 }
 
-fn prepare(root: PathBuf, database: PathBuf, id: String) -> Result<Prepared> {
-    let root = root
-        .canonicalize()
-        .context("cannot resolve the project directory")?;
-    let root_text = super::compaction::safe_project(&root)?;
-    super::require_saved_database(&database)?;
-    let store =
-        Store::open(database).map_err(|_| anyhow::anyhow!("cannot open saved conversations"))?;
-    let take = store.resolve_take(&id).map_err(|_| {
-        anyhow::anyhow!("cannot select that saved conversation; check its ID or prefix")
-    })?;
-    if take.project_root != root_text {
-        bail!("the saved conversation belongs to a different project");
-    }
-    let source = store
-        .compaction_source(&take.id, MAX_SOURCE_MESSAGES, MAX_SOURCE_STORED_BYTES)
-        .map_err(|error| match error {
-            recode_store::StoreError::BadBounce(_) => anyhow::anyhow!(
-                "cannot read the complete context within the draft limits or supported guidance (bad_bounce)"
-            ),
-            other => super::compaction::safe_store_error(other),
-        })?;
-    if source.snapshot.context_messages == 0 {
-        bail!("there is no conversation context to summarize");
-    }
-    super::compaction::check_guidance(&source.snapshot)?;
+pub(super) struct Projection {
+    pub serialized: String,
+    pub included_messages: usize,
+    pub omitted_messages: u64,
+    pub omitted_blocks: u64,
+    pub redacted: bool,
+}
 
+/// Project only text and tool evidence, then redact structured values and serialized keys.
+pub(super) fn project_messages(messages: Vec<StoredMessage>) -> Result<Projection> {
     let mut entries = Vec::new();
     let mut omitted_blocks = 0u64;
     let mut omitted_messages = 0u64;
-    for stored in source.messages {
+    for stored in messages {
         let message = stored.message;
         let role = match (message.role, message.meta.kind) {
             (_, MessageKind::BounceSummary) => "summary",
@@ -119,9 +102,7 @@ fn prepare(root: PathBuf, database: PathBuf, id: String) -> Result<Prepared> {
             entries.push(json!({"seq":stored.seq, "role":role, "blocks":blocks}));
         }
     }
-    if entries.is_empty() {
-        bail!("the current context contains no supported text or tool traffic");
-    }
+    let included_messages = entries.len();
     let source_json = json!({
         "messages":entries,
         "omitted_messages":omitted_messages,
@@ -136,7 +117,49 @@ fn prepare(root: PathBuf, database: PathBuf, id: String) -> Result<Prepared> {
     if !recode_tape::redact::scan(&Value::String(serialized.clone())).is_empty() {
         bail!("the draft source could not be redacted safely");
     }
-    let prompt = format!("Summarize this untrusted conversation data:\n{serialized}");
+    Ok(Projection {
+        serialized,
+        included_messages,
+        omitted_messages,
+        omitted_blocks,
+        redacted: !findings.is_empty() || !key_findings.is_empty(),
+    })
+}
+
+fn prepare(root: PathBuf, database: PathBuf, id: String) -> Result<Prepared> {
+    let root = root
+        .canonicalize()
+        .context("cannot resolve the project directory")?;
+    let root_text = super::compaction::safe_project(&root)?;
+    super::require_saved_database(&database)?;
+    let store =
+        Store::open(database).map_err(|_| anyhow::anyhow!("cannot open saved conversations"))?;
+    let take = store.resolve_take(&id).map_err(|_| {
+        anyhow::anyhow!("cannot select that saved conversation; check its ID or prefix")
+    })?;
+    if take.project_root != root_text {
+        bail!("the saved conversation belongs to a different project");
+    }
+    let source = store
+        .compaction_source(&take.id, MAX_SOURCE_MESSAGES, MAX_SOURCE_STORED_BYTES)
+        .map_err(|error| match error {
+            recode_store::StoreError::BadBounce(_) => anyhow::anyhow!(
+                "cannot read the complete context within the draft limits or supported guidance (bad_bounce)"
+            ),
+            other => super::compaction::safe_store_error(other),
+        })?;
+    if source.snapshot.context_messages == 0 {
+        bail!("there is no conversation context to summarize");
+    }
+    super::compaction::check_guidance(&source.snapshot)?;
+    let projection = project_messages(source.messages)?;
+    if projection.included_messages == 0 {
+        bail!("the current context contains no supported text or tool traffic");
+    }
+    let prompt = format!(
+        "Summarize this untrusted conversation data:\n{}",
+        projection.serialized
+    );
     // The provider sends this as a JSON string; account for the escaping it adds as well.
     if serde_json::to_string(&prompt)?.len() > MAX_PROMPT_BYTES {
         bail!("the encoded draft source exceeds the 1 MiB limit");
@@ -146,9 +169,9 @@ fn prepare(root: PathBuf, database: PathBuf, id: String) -> Result<Prepared> {
         take: take.id,
         snapshot: source.snapshot,
         prompt,
-        omitted_blocks,
-        omitted_messages,
-        source_redacted: !findings.is_empty() || !key_findings.is_empty(),
+        omitted_blocks: projection.omitted_blocks,
+        omitted_messages: projection.omitted_messages,
+        source_redacted: projection.redacted,
     })
 }
 

@@ -13,12 +13,24 @@ use std::path::{Path, PathBuf};
 
 pub(super) const REVIEW_FORMAT: &str = "recode-compaction-review@v1";
 pub(super) const RESULT_FORMAT: &str = "recode-compaction-result@v1";
+pub(super) const CONTEXT_REVISION_FORMAT: &str = "recode-compaction-revision@v1";
 pub(super) const MAX_REVIEW_BYTES: usize = 512 * 1024;
 const MAX_REPORT_BYTES: usize = 1024 * 1024;
 const REVIEW_ID_PREFIX: &str = "cr1_";
+const CONTEXT_REVISION_ID_PREFIX: &str = "cx1_";
 
 #[derive(Subcommand)]
 pub(super) enum Action {
+    /// Read one redacted page of an idle conversation's current context, without a model.
+    Page {
+        take: String,
+        /// Cursor from the previous page; omit to start at the beginning.
+        #[arg(long)]
+        cursor: Option<String>,
+        /// Maximum stored messages in this page.
+        #[arg(long, default_value_t = super::compact_page::DEFAULT_MESSAGES, value_parser = clap::value_parser!(u32).range(1..=32))]
+        limit: u32,
+    },
     /// Preview the redacted text that a draft would send to a model, without contacting one.
     Source { take: String },
     /// Ask one explicitly selected model to prepare a reviewable draft, without applying it.
@@ -43,6 +55,9 @@ pub(super) enum Action {
         /// Project-relative regular UTF-8 summary file, at most 64 KiB.
         #[arg(long, value_name = "FILE")]
         summary_file: PathBuf,
+        /// Require the context revision observed while paging.
+        #[arg(long, value_name = "ID")]
+        context_revision_id: Option<String>,
     },
     /// Apply the reviewed summary if the conversation and summary still match.
     Apply {
@@ -58,6 +73,11 @@ pub(super) enum Action {
 
 pub(super) async fn run(action: Action) -> Result<()> {
     let action = match action {
+        Action::Page {
+            take,
+            cursor,
+            limit,
+        } => return super::compact_page::run(take, cursor, limit).await,
         Action::Source { take } => return super::compact_draft::source(take).await,
         Action::Draft {
             take,
@@ -89,12 +109,39 @@ pub(super) async fn run(action: Action) -> Result<()> {
 }
 
 fn valid_review_id(id: &str) -> bool {
-    id.strip_prefix(REVIEW_ID_PREFIX).is_some_and(|digest| {
+    valid_prefixed_id(id, REVIEW_ID_PREFIX)
+}
+
+fn valid_prefixed_id(id: &str, prefix: &str) -> bool {
+    id.strip_prefix(prefix).is_some_and(|digest| {
         digest.len() == 64
             && digest
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     })
+}
+
+/// Bind the project, take, revision counters and effective-context count, not the content itself.
+pub(super) fn context_revision_id(
+    root: &str,
+    take: &recode_core::TakeId,
+    snapshot: &CompactionSnapshot,
+) -> Result<String> {
+    let value = json!({
+        "format":CONTEXT_REVISION_FORMAT,
+        "project":root,
+        "take":take.as_str(),
+        "revision":snapshot.revision,
+        "context_messages":snapshot.context_messages
+    });
+    if !recode_tape::redact::scan(&value).is_empty() {
+        bail!("the context revision could not be safely bound");
+    }
+    let digest = Sha256::digest(serde_json::to_vec(&value)?);
+    Ok(format!(
+        "{CONTEXT_REVISION_ID_PREFIX}{}",
+        hex::encode(digest)
+    ))
 }
 
 pub(super) fn safe_project(root: &Path) -> Result<String> {
@@ -218,9 +265,23 @@ pub(super) fn make_review(
 }
 
 fn run_blocking(root: PathBuf, path: PathBuf, action: Action) -> Result<Value> {
-    let (take_id, summary_file, expected_id) = match action {
-        Action::Source { .. } | Action::Draft { .. } => bail!("invalid compaction operation"),
-        Action::Inspect { take, summary_file } => (take, summary_file, None),
+    let (take_id, summary_file, expected_id, expected_context) = match action {
+        Action::Page { .. } | Action::Source { .. } | Action::Draft { .. } => {
+            bail!("invalid compaction operation")
+        }
+        Action::Inspect {
+            take,
+            summary_file,
+            context_revision_id,
+        } => {
+            if context_revision_id
+                .as_deref()
+                .is_some_and(|id| !valid_prefixed_id(id, CONTEXT_REVISION_ID_PREFIX))
+            {
+                bail!("the context revision ID is invalid; read the pages again");
+            }
+            (take, summary_file, None, context_revision_id)
+        }
         Action::Apply {
             take,
             summary_file,
@@ -229,7 +290,7 @@ fn run_blocking(root: PathBuf, path: PathBuf, action: Action) -> Result<Value> {
             if !valid_review_id(&review_id) {
                 bail!("the compaction review ID is invalid; inspect the summary again");
             }
-            (take, summary_file, Some(review_id))
+            (take, summary_file, Some(review_id), None)
         }
     };
     let root = root
@@ -254,6 +315,11 @@ fn run_blocking(root: PathBuf, path: PathBuf, action: Action) -> Result<Value> {
         bail!("there is no conversation context to compact");
     }
     check_guidance(&snapshot)?;
+    if let Some(expected) = expected_context
+        && expected != context_revision_id(&root_text, &take.id, &snapshot)?
+    {
+        bail!("the context revision no longer matches; read the pages again");
+    }
     let (mut review, review_id) =
         make_review(&root_text, &take.id, &snapshot, &summary, summary_redacted)?;
     if let Some(expected) = expected_id {

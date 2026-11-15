@@ -82,13 +82,14 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v22` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, history, reviewed compaction, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v23` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, history, reviewed compaction, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-take-context@v1` | `crates/recode/src/context_take.rs` | Redacted, bounded text snapshot of an explicitly named prior take; not an authenticated or complete transcript |
 | `recode-take-search@v1` | `crates/recode-agent/src/history.rs` | Project-path-scoped search results with bounded redacted index previews; not authenticated or complete |
 | `recode-take-playback@v1` | `crates/recode-agent/src/history.rs` | Separately enabled, bounded pages of visible same-project conversation text; not authenticated or complete |
 | `recode-compaction-review@v1`, `recode-compaction-result@v1` | `crates/recode/src/compaction.rs` | Offline review and checked application of a person's summary; neither authenticates the source or proves completeness |
 | `recode-compaction-draft@v1` | `crates/recode/src/compact_draft.rs` | A model-generated, redacted draft and review ID; no automatic application or assurance of quality |
 | `recode-compaction-source@v1` | `crates/recode/src/compact_draft.rs` | Offline preview and optional ID binding the redacted application-level draft input; not authentication |
+| `recode-compaction-page@v1`, `recode-compaction-cursor@v1`, `recode-compaction-revision@v1` | `crates/recode/src/compact_page.rs`, `compaction.rs` | Bounded pages and revision-bound continuation of effective context; no authentication or proof of review |
 | `recode-skill-inventory@v1` | `crates/recode/src/skill_inventory.rs` | Bounded project-only candidate paths and incomplete-scan status; not an inspection or selection |
 | `recode-skill-review@v1` | `crates/recode-agent/src/skills.rs` | Redacted snapshots and an optional ID binding selected skills to a project path; not authentication |
 | `recode-mcp-fingerprint@v2` | `crates/recode-mcp/src/config.rs` | Project MCP approval identity; version 1 approvals require renewed approval |
@@ -191,6 +192,11 @@ and its cost can be unknown even on failure. It does not automatically trigger w
 The offline source preview uses the same projection and redaction as the draft. Its optional ID
 binds that redacted application input, system instruction, project path and revision before a
 provider is constructed; it does not bind the provider, model, raw source or filesystem identity.
+For larger contexts, the store returns bounded effective-context pages in one read transaction
+per page. A cursor carries the observed revision and logical offset, so a supported append or new
+run invalidates later pages. The optional revision ID on summary inspection detects changes after
+paging. Neither a cursor nor a revision ID authenticates source content or proves all pages were
+read; a single oversized record is refused rather than skipped.
 
 ## Decisions that are settled
 

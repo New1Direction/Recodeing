@@ -24,6 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod compact_draft;
+mod compact_page;
 mod compaction;
 mod context_take;
 mod imorb;

@@ -58,6 +58,22 @@ pub struct CompactionSource {
     pub messages: Vec<StoredMessage>,
 }
 
+/// A bounded, ordered page of the effective context and its observed revision.
+///
+/// Messages and guidance are unredacted. The next offset is a position in model-context order,
+/// not a stored message sequence; a bounce summary can precede retained older messages.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompactionSourcePage {
+    /// The revision and effective guidance observed with this page.
+    pub snapshot: CompactionSnapshot,
+    /// The stored messages in this page, in effective-context order.
+    pub messages: Vec<StoredMessage>,
+    /// The logical offset requested for this page.
+    pub offset: u64,
+    /// The logical offset for the next page, or `None` at the end.
+    pub next_offset: Option<u64>,
+}
+
 fn snapshot_in(conn: &Connection, take: &TakeId) -> Result<CompactionSnapshot> {
     require_take_exists(conn, take)?;
     let revision: ContextRevision = conn.query_row(
@@ -307,6 +323,118 @@ impl Store {
                 return Err(StoreError::Corrupt("context count changed during inspection".into()));
             }
             Ok(CompactionSource { snapshot, messages })
+        })
+    }
+
+    /// Read a page of the effective context with an optional revision from a prior page.
+    ///
+    /// The page is ordered like [`Store::context`], including a bounce summary before any
+    /// retained tail. Complete stored JSON lengths are checked before loading. If the first
+    /// message cannot fit, the call fails rather than skipping it. `expected` detects supported
+    /// appends and runs but is not authentication. Returned messages and guidance are
+    /// unredacted. Callers must use practical bounds and redact before display or transmission;
+    /// SQLite work, internal memory and filesystem I/O are not bounded by these limits.
+    pub fn compaction_source_page(
+        &self,
+        take: &TakeId,
+        expected: Option<&ContextRevision>,
+        offset: u64,
+        max_messages: u32,
+        max_bytes: u64,
+    ) -> Result<CompactionSourcePage> {
+        if max_messages == 0 || max_bytes == 0 {
+            return Err(StoreError::BadBounce(
+                "source limits must be nonzero".into(),
+            ));
+        }
+        let sql_offset = i64::try_from(offset)
+            .map_err(|_| StoreError::BadBounce("source page offset is invalid".into()))?;
+        self.read(|conn| {
+            let snapshot = snapshot_in(conn, take)?;
+            if expected.is_some_and(|revision| *revision != snapshot.revision) {
+                return Err(StoreError::ContextChanged);
+            }
+            if offset > snapshot.context_messages {
+                return Err(StoreError::BadBounce("source page offset is outside the context".into()));
+            }
+            let latest: Option<(u64, u64)> = conn.query_row(
+                "SELECT from_seq, summary_seq FROM bounces WHERE take_id = ?1 ORDER BY n DESC LIMIT 1",
+                [take.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            ).optional()?;
+            if let Some((_, summary_seq)) = latest {
+                let exists: bool = conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM messages WHERE take_id = ?1 AND seq = ?2)",
+                    params![take.as_str(), summary_seq],
+                    |row| row.get(0),
+                )?;
+                if !exists {
+                    return Err(StoreError::Corrupt("the current bounce summary is missing".into()));
+                }
+            }
+            let mut chosen = Vec::new();
+            let mut remaining = max_bytes;
+            let limit = u64::from(max_messages) + 1;
+            let mut statement = if latest.is_some() {
+                conn.prepare(
+                    "SELECT seq, bytes FROM (\
+                     SELECT 0 AS ordering, seq, length(CAST(body AS BLOB)) AS bytes \
+                     FROM messages WHERE take_id = ?1 AND seq = ?3 \
+                     UNION ALL \
+                     SELECT 1 AS ordering, seq, length(CAST(body AS BLOB)) AS bytes \
+                     FROM messages WHERE take_id = ?1 AND seq >= ?2 \
+                     AND seq NOT IN (SELECT summary_seq FROM bounces WHERE take_id = ?1)) \
+                     ORDER BY ordering, seq LIMIT ?4 OFFSET ?5",
+                )?
+            } else {
+                conn.prepare(
+                    "SELECT seq, length(CAST(body AS BLOB)) FROM messages WHERE take_id = ?1 \
+                     ORDER BY seq LIMIT ?4 OFFSET ?5",
+                )?
+            };
+            let (from_seq, summary_seq) = latest.unwrap_or((0, 0));
+            let mut rows = statement.query(params![take.as_str(), from_seq, summary_seq, limit, sql_offset])?;
+            while let Some(row) = rows.next()? {
+                let seq: u64 = row.get(0)?;
+                let bytes: u64 = row.get(1)?;
+                if chosen.len() >= max_messages as usize || bytes > remaining {
+                    if chosen.is_empty() {
+                        return Err(StoreError::BadBounce("the next source message exceeds the page byte limit".into()));
+                    }
+                    break;
+                }
+                remaining -= bytes;
+                chosen.push(seq);
+            }
+            drop(rows);
+            drop(statement);
+            let mut messages = Vec::with_capacity(chosen.len());
+            for seq in chosen {
+                let found = query_messages(
+                    conn,
+                    take.as_str(),
+                    "SELECT seq, body FROM messages WHERE take_id = ?1 AND seq = ?2",
+                    params![take.as_str(), seq],
+                )?;
+                if found.len() != 1 {
+                    return Err(StoreError::Corrupt("a source page message is missing".into()));
+                }
+                messages.extend(found);
+            }
+            let count = u64::try_from(messages.len())
+                .map_err(|_| StoreError::Corrupt("source page count is too large".into()))?;
+            let end = offset.checked_add(count)
+                .ok_or_else(|| StoreError::Corrupt("source page offset overflowed".into()))?;
+            if end > snapshot.context_messages || (end < snapshot.context_messages && count == 0) {
+                return Err(StoreError::Corrupt("source page does not cover the context".into()));
+            }
+            let next_offset = (end < snapshot.context_messages).then_some(end);
+            Ok(CompactionSourcePage {
+                snapshot,
+                messages,
+                offset,
+                next_offset,
+            })
         })
     }
 

@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v22");
+    assert_eq!(report["format"], "recode-cli-capabilities@v23");
     assert_eq!(report["line_protocol"], "recode-line@v1");
     assert_eq!(report["json_input"]["flag"], "--stream-input");
     assert_eq!(report["json_input"]["max_total_bytes"], 256 * 1024);
@@ -213,6 +213,10 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
         "recode compact source"
     );
     assert_eq!(
+        report["manual_compaction"]["page"]["command"],
+        "recode compact page"
+    );
+    assert_eq!(
         report["manual_compaction"]["review_format"],
         "recode-compaction-review@v1"
     );
@@ -228,6 +232,41 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
         report["manual_compaction"]["source_format"],
         "recode-compaction-source@v1"
     );
+    assert_eq!(
+        report["manual_compaction"]["page"]["format"],
+        "recode-compaction-page@v1"
+    );
+    assert_eq!(
+        report["manual_compaction"]["page"]["context_revision_format"],
+        "recode-compaction-revision@v1"
+    );
+    assert_eq!(
+        report["manual_compaction"]["page"]["context_revision_id_flag"],
+        "--context-revision-id"
+    );
+    assert_eq!(report["manual_compaction"]["page"]["default_messages"], 16);
+    assert_eq!(report["manual_compaction"]["page"]["max_messages"], 32);
+    assert_eq!(
+        report["manual_compaction"]["page"]["max_stored_bytes"],
+        256 * 1024
+    );
+    assert_eq!(
+        report["manual_compaction"]["page"]["max_encoded_bytes"],
+        512 * 1024
+    );
+    assert_eq!(
+        report["manual_compaction"]["page"]["max_report_bytes"],
+        1024 * 1024
+    );
+    assert_eq!(
+        report["manual_compaction"]["page"]["max_cursor_bytes"],
+        1024
+    );
+    assert_eq!(
+        report["manual_compaction"]["page"]["source_is_serialized_text"],
+        true
+    );
+    assert_eq!(report["manual_compaction"]["page"]["calls_model"], false);
     assert_eq!(
         report["manual_compaction"]["source_review_id_flag"],
         "--source-review-id"

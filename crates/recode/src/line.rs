@@ -71,11 +71,26 @@ pub(super) fn print_capabilities() -> Result<()> {
         "booth_required_compatible": false,
         "server_processes_sandboxed": false
     });
+    let compact_page = serde_json::json!({
+        "command": "recode compact page",
+        "format": super::compact_page::FORMAT,
+        "context_revision_format": super::compaction::CONTEXT_REVISION_FORMAT,
+        "context_revision_id_flag": "--context-revision-id",
+        "default_messages": super::compact_page::DEFAULT_MESSAGES,
+        "max_messages": super::compact_page::MAX_MESSAGES,
+        "max_stored_bytes": super::compact_page::MAX_STORED_BYTES,
+        "max_encoded_bytes": super::compact_page::MAX_ENCODED_BYTES,
+        "max_report_bytes": super::compact_page::MAX_REPORT_BYTES,
+        "max_cursor_bytes": super::compact_page::MAX_CURSOR_BYTES,
+        "source_is_serialized_text": true,
+        "calls_model": false
+    });
     let manual_compaction = serde_json::json!({
         "inspect_command": "recode compact inspect",
         "apply_command": "recode compact apply",
         "draft_command": "recode compact draft",
         "source_command": "recode compact source",
+        "page": compact_page,
         "review_format": super::compaction::REVIEW_FORMAT,
         "result_format": super::compaction::RESULT_FORMAT,
         "draft_format": super::compact_draft::FORMAT,
@@ -108,7 +123,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         "original_history_preserved": true
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v22",
+        "format": "recode-cli-capabilities@v23",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
