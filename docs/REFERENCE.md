@@ -1738,8 +1738,11 @@ independent security audit. Guest RAM is limited to 256 MiB and runtime has a wa
 but there is no host cgroup or hard host CPU and memory cap. There is no guest network device or
 host mount, but this is defense in depth, not a guarantee against a hypervisor escape. A missing
 asset, failed verification, failed boot, or unknown result fails closed with no unconfined retry.
-The check command and its test inputs are visible to code running in the guest. No test room can
-make malicious code trustworthy.
+The check command and its test inputs are visible to code running in the guest. Project files are
+opened beneath a pinned directory without following links; hard-linked files and observed changes
+during the copy are refused before the VM starts. Directory identity is checked during and after
+the copy. This is not an atomic snapshot: mount changes, transient replacements and concurrent
+writes can still race the checks. No test room can make malicious code trustworthy.
 
 For an offline, scripted example, start in the Recodeing checkout after building the binary:
 

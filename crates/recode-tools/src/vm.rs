@@ -422,6 +422,55 @@ impl Cpio {
     }
 }
 
+fn same_project_directory(path: &Path, opened: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    fs::symlink_metadata(path).is_ok_and(|current| {
+        opened.is_dir()
+            && current.is_dir()
+            && !current.file_type().is_symlink()
+            && current.dev() == opened.dev()
+            && current.ino() == opened.ino()
+            && current.mode() == opened.mode()
+            && current.uid() == opened.uid()
+            && current.gid() == opened.gid()
+            && current.mtime() == opened.mtime()
+            && current.mtime_nsec() == opened.mtime_nsec()
+            && current.ctime() == opened.ctime()
+            && current.ctime_nsec() == opened.ctime_nsec()
+    })
+}
+
+fn same_project_file(first: &fs::Metadata, second: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    first.is_file()
+        && second.is_file()
+        && first.nlink() == 1
+        && second.nlink() == 1
+        && first.dev() == second.dev()
+        && first.ino() == second.ino()
+        && first.mode() == second.mode()
+        && first.uid() == second.uid()
+        && first.gid() == second.gid()
+        && first.len() == second.len()
+        && first.mtime() == second.mtime()
+        && first.mtime_nsec() == second.mtime_nsec()
+        && first.ctime() == second.ctime()
+        && first.ctime_nsec() == second.ctime_nsec()
+}
+
+fn open_project_directory(root: &File, relative: &Path) -> Result<File, VmError> {
+    let mut current = root.try_clone().map_err(|_| VmError::Project)?;
+    for part in relative.components() {
+        let Component::Normal(name) = part else {
+            return Err(VmError::Project);
+        };
+        current = recode_ffi::open_child_directory(&current, name).map_err(|_| VmError::Project)?;
+    }
+    Ok(current)
+}
+
 fn build_archive(
     root: &Path,
     busybox: &[u8],
@@ -429,7 +478,24 @@ fn build_archive(
     marker: &str,
     guest_files: &[(String, bool, Vec<u8>)],
 ) -> Result<Vec<u8>, VmError> {
-    use std::os::unix::fs::PermissionsExt;
+    build_archive_with_hooks(root, busybox, command, marker, guest_files, |_| {}, |_| {})
+}
+
+fn build_archive_with_hooks(
+    root: &Path,
+    busybox: &[u8],
+    command: &str,
+    marker: &str,
+    guest_files: &[(String, bool, Vec<u8>)],
+    mut before_open: impl FnMut(&Path),
+    mut after_metadata: impl FnMut(&Path),
+) -> Result<Vec<u8>, VmError> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let root_directory = recode_ffi::open_directory(root).map_err(|_| VmError::Project)?;
+    let root_metadata = root_directory.metadata().map_err(|_| VmError::Project)?;
+    if !same_project_directory(root, &root_metadata) {
+        return Err(VmError::Project);
+    }
     let mut archive = Cpio::new();
     for name in ["bin", "dev", "proc", "sys", "tmp", "etc"] {
         archive.add(name, 0o040755, 0, b"")?;
@@ -474,6 +540,7 @@ fn build_archive(
     let started = Instant::now();
     let mut entries = 0usize;
     let mut total = 0u64;
+    let mut observed_directories = Vec::new();
     let mut walk = WalkBuilder::new(root);
     walk.standard_filters(false)
         .follow_links(false)
@@ -508,18 +575,35 @@ fn build_archive(
         let guest = format!("work/{name}");
         let ty = entry.file_type().ok_or(VmError::Project)?;
         if ty.is_dir() {
-            archive.add(&guest, 0o040755, 1000, b"")?;
-        } else if ty.is_file() {
-            let file = File::open(entry.path()).map_err(|_| VmError::Project)?;
-            let metadata = file.metadata().map_err(|_| VmError::Project)?;
-            if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
+            let directory = open_project_directory(&root_directory, relative)?;
+            let metadata = directory.metadata().map_err(|_| VmError::Project)?;
+            if !same_project_directory(entry.path(), &metadata) {
                 return Err(VmError::Project);
             }
+            observed_directories.push((entry.path().to_path_buf(), metadata));
+            archive.add(&guest, 0o040755, 1000, b"")?;
+        } else if ty.is_file() {
+            before_open(relative);
+            let mut file = recode_ffi::open_regular_beneath(&root_directory, relative)
+                .map_err(|_| VmError::Project)?;
+            let metadata = file.metadata().map_err(|_| VmError::Project)?;
+            if !metadata.is_file() || metadata.nlink() != 1 || metadata.len() > MAX_FILE_BYTES {
+                return Err(VmError::Project);
+            }
+            after_metadata(relative);
             let mut bytes = Vec::new();
-            file.take(MAX_FILE_BYTES + 1)
+            (&mut file)
+                .take(MAX_FILE_BYTES + 1)
                 .read_to_end(&mut bytes)
                 .map_err(|_| VmError::Project)?;
-            if bytes.len() as u64 > MAX_FILE_BYTES {
+            let after = file.metadata().map_err(|_| VmError::Project)?;
+            let reopened = recode_ffi::open_regular_beneath(&root_directory, relative)
+                .map_err(|_| VmError::Project)?;
+            let current = reopened.metadata().map_err(|_| VmError::Project)?;
+            if bytes.len() as u64 != metadata.len()
+                || !same_project_file(&metadata, &after)
+                || !same_project_file(&metadata, &current)
+            {
                 return Err(VmError::Project);
             }
             total = total
@@ -536,6 +620,14 @@ fn build_archive(
                 &bytes,
             )?;
         } else {
+            return Err(VmError::Project);
+        }
+    }
+    if !same_project_directory(root, &root_metadata) {
+        return Err(VmError::Project);
+    }
+    for (path, metadata) in &observed_directories {
+        if started.elapsed() >= PACK_DEADLINE || !same_project_directory(path, metadata) {
             return Err(VmError::Project);
         }
     }
@@ -576,6 +668,176 @@ mod tests {
             build_archive(temp.path(), b"busybox", "true", "MARK", &[]),
             Err(VmError::Project)
         ));
+    }
+
+    #[test]
+    fn archive_refuses_hardlinked_project_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        fs::create_dir(&project).unwrap();
+        let outside = temp.path().join("outside");
+        fs::write(&outside, "outside data").unwrap();
+        fs::hard_link(&outside, project.join("file")).unwrap();
+        assert!(matches!(
+            build_archive(&project, b"busybox", "true", "MARK", &[]),
+            Err(VmError::Project)
+        ));
+        assert_eq!(fs::read_to_string(outside).unwrap(), "outside data");
+    }
+
+    #[test]
+    fn archive_refuses_a_file_swapped_for_a_symlink_before_opening() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        fs::create_dir(&project).unwrap();
+        fs::write(project.join("file"), "inside data").unwrap();
+        let outside = temp.path().join("outside");
+        fs::write(&outside, "outside data").unwrap();
+        let result = build_archive_with_hooks(
+            &project,
+            b"busybox",
+            "true",
+            "MARK",
+            &[],
+            |relative| {
+                if relative == Path::new("file") {
+                    fs::remove_file(project.join(relative)).unwrap();
+                    std::os::unix::fs::symlink(&outside, project.join(relative)).unwrap();
+                }
+            },
+            |_| {},
+        );
+        assert!(matches!(result, Err(VmError::Project)));
+        assert_eq!(fs::read_to_string(outside).unwrap(), "outside data");
+    }
+
+    #[test]
+    fn archive_refuses_a_directory_swapped_for_a_symlink_before_opening() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let outside = temp.path().join("outside");
+        fs::create_dir_all(project.join("dir")).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(project.join("dir/file"), "inside data").unwrap();
+        fs::write(outside.join("file"), "outside data").unwrap();
+        let result = build_archive_with_hooks(
+            &project,
+            b"busybox",
+            "true",
+            "MARK",
+            &[],
+            |relative| {
+                if relative == Path::new("dir/file") {
+                    fs::rename(project.join("dir"), temp.path().join("original-dir")).unwrap();
+                    std::os::unix::fs::symlink(&outside, project.join("dir")).unwrap();
+                }
+            },
+            |_| {},
+        );
+        assert!(matches!(result, Err(VmError::Project)));
+        assert_eq!(
+            fs::read_to_string(outside.join("file")).unwrap(),
+            "outside data"
+        );
+    }
+
+    #[test]
+    fn archive_refuses_a_file_changed_during_read() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("file"), "before").unwrap();
+        let result = build_archive_with_hooks(
+            temp.path(),
+            b"busybox",
+            "true",
+            "MARK",
+            &[],
+            |_| {},
+            |relative| {
+                if relative == Path::new("file") {
+                    fs::write(temp.path().join(relative), "changed data").unwrap();
+                }
+            },
+        );
+        assert!(matches!(result, Err(VmError::Project)));
+    }
+
+    #[test]
+    fn archive_refuses_a_project_root_swapped_during_the_copy() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let outside = temp.path().join("outside");
+        fs::create_dir(&project).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(project.join("file"), "inside data").unwrap();
+        fs::write(outside.join("file"), "outside data").unwrap();
+        let result = build_archive_with_hooks(
+            &project,
+            b"busybox",
+            "true",
+            "MARK",
+            &[],
+            |relative| {
+                if relative == Path::new("file") {
+                    fs::rename(&project, temp.path().join("original-project")).unwrap();
+                    std::os::unix::fs::symlink(&outside, &project).unwrap();
+                }
+            },
+            |_| {},
+        );
+        assert!(matches!(result, Err(VmError::Project)));
+        assert_eq!(
+            fs::read_to_string(outside.join("file")).unwrap(),
+            "outside data"
+        );
+    }
+
+    #[test]
+    fn archive_refuses_a_file_replaced_after_it_was_opened() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        fs::create_dir(&project).unwrap();
+        fs::write(project.join("file"), "same contents").unwrap();
+        let result = build_archive_with_hooks(
+            &project,
+            b"busybox",
+            "true",
+            "MARK",
+            &[],
+            |_| {},
+            |relative| {
+                if relative == Path::new("file") {
+                    fs::rename(project.join(relative), temp.path().join("original")).unwrap();
+                    fs::write(project.join(relative), "same contents").unwrap();
+                }
+            },
+        );
+        assert!(matches!(result, Err(VmError::Project)));
+    }
+
+    #[test]
+    fn archive_keeps_regular_binary_data_and_executable_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir(temp.path().join("nested")).unwrap();
+        let file = temp.path().join("nested/file");
+        let bytes = [0, 255, 66, 17];
+        fs::write(&file, bytes).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        let archive = build_archive(temp.path(), b"busybox", "true", "MARK", &[]).unwrap();
+        let name = b"work/nested/file\0";
+        let position = archive
+            .windows(name.len())
+            .position(|window| window == name)
+            .unwrap();
+        let header = position.checked_sub(110).unwrap();
+        let mode = u32::from_str_radix(
+            std::str::from_utf8(&archive[header + 14..header + 22]).unwrap(),
+            16,
+        )
+        .unwrap();
+        assert_eq!(mode, 0o100755);
+        assert!(archive.windows(bytes.len()).any(|window| window == bytes));
     }
 
     #[test]
