@@ -1174,6 +1174,8 @@ The initial copy opens source files relative to an opened project directory with
 links; files that cannot be opened safely count as unsupported. This is not an atomic view:
 ancestor links, mount changes, renames, concurrent writes and special-file replacement remain
 outside that check. Editable helpers, standalone swarms and local workers use the same initial reader.
+Diff generation and check-copy construction also open input files relative to directory handles;
+retained handoff planning and worker fingerprinting use separate checks that can race.
 The final report is limited to 16 KiB; omitted report text is not retained. Tool failures are counted, and claims
 need verification. The task and relevant file contents can reach your chosen model provider and
 incur charges. Temporary copies are normally deleted but may remain after interruption or a crash.

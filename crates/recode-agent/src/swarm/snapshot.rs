@@ -130,17 +130,22 @@ fn read_with_limit(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
     read_open_with_limit(file, max_bytes)
 }
 
-/// Read bytes and permissions from one project file opened relative to the directory handle.
-fn read_source_file(
+/// Open a regular, singly linked file relative to a directory handle without following links.
+fn open_file_beneath(root: &File, relative: &Path) -> Result<File, String> {
+    if safe_relative(relative).is_none() {
+        return Err("unsupported file path".into());
+    }
+    recode_ffi::open_regular_beneath(root, relative)
+        .map_err(|_| "cannot safely open a file beneath the directory".to_string())
+}
+
+/// Read bytes and permissions from one file opened relative to a directory handle.
+fn read_file_beneath(
     root: &File,
     relative: &Path,
     max_bytes: u64,
 ) -> Result<(Vec<u8>, fs::Permissions), String> {
-    if safe_relative(relative).is_none() {
-        return Err("unsupported project file path".into());
-    }
-    let file = recode_ffi::open_regular_beneath(root, relative)
-        .map_err(|_| "cannot safely open a project file".to_string())?;
+    let file = open_file_beneath(root, relative)?;
     let permissions = file
         .metadata()
         .map_err(|_| "cannot inspect project file permissions".to_string())?
@@ -445,14 +450,14 @@ fn create_with_limit(
             stats.protected_or_secret += 1;
             continue;
         }
-        let (bytes, permissions) = match read_source_file(&source_root, relative, limits.file_bytes)
-        {
-            Ok(file) => file,
-            Err(_) => {
-                stats.unsupported += 1;
-                continue;
-            }
-        };
+        let (bytes, permissions) =
+            match read_file_beneath(&source_root, relative, limits.file_bytes) {
+                Ok(file) => file,
+                Err(_) => {
+                    stats.unsupported += 1;
+                    continue;
+                }
+            };
         let Ok(content) = std::str::from_utf8(&bytes) else {
             stats.unsupported += 1;
             continue;
@@ -581,6 +586,8 @@ fn changes_between_with_limit(base: &Path, work: &Path, max_read: u64) -> Result
             return Err("a swarm copy is not a directory".into());
         }
     }
+    let base_root = recode_ffi::open_directory(base).map_err(|_| "cannot open a swarm copy")?;
+    let work_root = recode_ffi::open_directory(work).map_err(|_| "cannot open a swarm copy")?;
     let before = files(base)?;
     let after = files(work)?;
     let names: BTreeSet<_> = before.keys().chain(after.keys()).cloned().collect();
@@ -591,16 +598,17 @@ fn changes_between_with_limit(base: &Path, work: &Path, max_read: u64) -> Result
     };
     let mut read_bytes = 0u64;
     for name in names {
-        let old = before
-            .get(&name)
-            .map(|path| read_snapshot_file(path))
-            .transpose()?
-            .unwrap_or_default();
-        let new = after
-            .get(&name)
-            .map(|path| read_snapshot_file(path))
-            .transpose()?
-            .unwrap_or_default();
+        let relative = Path::new(&name);
+        let old = if before.contains_key(&name) {
+            read_file_beneath(&base_root, relative, MAX_FILE_BYTES)?.0
+        } else {
+            Vec::new()
+        };
+        let new = if after.contains_key(&name) {
+            read_file_beneath(&work_root, relative, MAX_FILE_BYTES)?.0
+        } else {
+            Vec::new()
+        };
         read_bytes = read_bytes
             .checked_add(old.len() as u64)
             .and_then(|total| total.checked_add(new.len() as u64))
@@ -750,30 +758,29 @@ pub(super) fn same_regular_files(left: &Path, right: &Path) -> Result<bool, Stri
             return Err("a swarm copy is not a directory".into());
         }
     }
+    let left_root = recode_ffi::open_directory(left).map_err(|_| "cannot open a swarm copy")?;
+    let right_root = recode_ffi::open_directory(right).map_err(|_| "cannot open a swarm copy")?;
     let left = files(left)?;
     let right = files(right)?;
     if left.keys().ne(right.keys()) {
         return Ok(false);
     }
     let mut total = 0u64;
-    for (name, left_path) in left {
-        let right_path = right.get(&name).ok_or("a swarm file disappeared")?;
-        let left_meta =
-            fs::symlink_metadata(&left_path).map_err(|_| "cannot inspect a swarm file")?;
-        let right_meta =
-            fs::symlink_metadata(right_path).map_err(|_| "cannot inspect a swarm file")?;
-        if !left_meta.is_file()
-            || !right_meta.is_file()
-            || left_meta.file_type().is_symlink()
-            || right_meta.file_type().is_symlink()
-        {
-            return Err("a swarm file is not regular".into());
-        }
+    for name in left.keys() {
+        let relative = Path::new(name);
+        let left_file = open_file_beneath(&left_root, relative)?;
+        let right_file = open_file_beneath(&right_root, relative)?;
+        let left_meta = left_file
+            .metadata()
+            .map_err(|_| "cannot inspect a swarm file")?;
+        let right_meta = right_file
+            .metadata()
+            .map_err(|_| "cannot inspect a swarm file")?;
         if left_meta.permissions().mode() & 0o7777 != right_meta.permissions().mode() & 0o7777 {
             return Ok(false);
         }
-        let left_bytes = read_snapshot_file(&left_path)?;
-        let right_bytes = read_snapshot_file(right_path)?;
+        let left_bytes = read_open_with_limit(left_file, MAX_FILE_BYTES)?;
+        let right_bytes = read_open_with_limit(right_file, MAX_FILE_BYTES)?;
         total = total
             .checked_add(left_bytes.len() as u64)
             .and_then(|n| n.checked_add(right_bytes.len() as u64))
@@ -810,25 +817,25 @@ pub(super) fn editable_sibling(snapshot: &Snapshot, index: usize) -> Result<Snap
 fn copy_work(snapshot: &Snapshot, name: &str) -> Result<PathBuf, String> {
     let destination = snapshot.root.join(name);
     fs::create_dir(&destination).map_err(|_| "cannot create the check copy")?;
+    let source_root =
+        recode_ffi::open_directory(&snapshot.work).map_err(|_| "cannot open the swarm copy")?;
     let source = files(&snapshot.work)?;
     let mut total = 0u64;
-    for (name, path) in source {
-        let bytes = read_snapshot_file(&path)?;
+    for name in source.keys() {
+        let (bytes, permissions) =
+            read_file_beneath(&source_root, Path::new(name), MAX_FILE_BYTES)?;
         total = total
             .checked_add(bytes.len() as u64)
             .ok_or("check copy size overflow")?;
         if total > MAX_TOTAL_BYTES {
             return Err("the check copy exceeds its 64 MiB limit".into());
         }
-        let target = destination.join(&name);
+        let target = destination.join(name);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)
                 .map_err(|_| "cannot create a directory in the check copy")?;
         }
         fs::write(&target, &bytes).map_err(|_| "cannot write a file in the check copy")?;
-        let permissions = fs::metadata(&path)
-            .map_err(|_| "cannot inspect check file permissions")?
-            .permissions();
         fs::set_permissions(&target, permissions)
             .map_err(|_| "cannot preserve check file permissions")?;
     }
@@ -853,7 +860,7 @@ mod tests {
         fs::write(&target, "project data").unwrap();
         fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
         let root = recode_ffi::open_directory(&project).unwrap();
-        let (bytes, permissions) = read_source_file(&root, Path::new("file.txt"), 100).unwrap();
+        let (bytes, permissions) = read_file_beneath(&root, Path::new("file.txt"), 100).unwrap();
         assert_eq!(bytes, b"project data");
         assert_eq!(permissions.mode() & 0o777, 0o640);
 
@@ -861,17 +868,17 @@ mod tests {
         assert!(fs::symlink_metadata(&target).unwrap().is_file());
         fs::remove_file(&target).unwrap();
         symlink(&outside, &target).unwrap();
-        assert!(read_source_file(&root, Path::new("file.txt"), 100).is_err());
+        assert!(read_file_beneath(&root, Path::new("file.txt"), 100).is_err());
         fs::remove_file(&target).unwrap();
         fs::hard_link(&outside, &target).unwrap();
-        assert!(read_source_file(&root, Path::new("file.txt"), 100).is_err());
-        assert!(read_source_file(&root, Path::new("../outside.txt"), 100).is_err());
+        assert!(read_file_beneath(&root, Path::new("file.txt"), 100).is_err());
+        assert!(read_file_beneath(&root, Path::new("../outside.txt"), 100).is_err());
 
         let outside_dir = temp.path().join("outside-dir");
         fs::create_dir(&outside_dir).unwrap();
         fs::write(outside_dir.join("nested.txt"), "outside data").unwrap();
         symlink(&outside_dir, project.join("linkdir")).unwrap();
-        assert!(read_source_file(&root, Path::new("linkdir/nested.txt"), 100).is_err());
+        assert!(read_file_beneath(&root, Path::new("linkdir/nested.txt"), 100).is_err());
 
         // Replacing the project pathname does not redirect the already-open root handle.
         fs::remove_file(&target).unwrap();
@@ -879,7 +886,7 @@ mod tests {
         fs::write(outside_dir.join("file.txt"), "outside replacement").unwrap();
         fs::rename(&project, temp.path().join("original-project")).unwrap();
         symlink(&outside_dir, &project).unwrap();
-        let (bytes, _) = read_source_file(&root, Path::new("file.txt"), 100).unwrap();
+        let (bytes, _) = read_file_beneath(&root, Path::new("file.txt"), 100).unwrap();
         assert_eq!(bytes, b"pinned data");
     }
 
@@ -918,6 +925,33 @@ mod tests {
             assert!(!copy.join("hard.txt").exists());
             assert!(!copy.join("link.txt").exists());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn retained_copy_reads_refuse_hardlinked_outside_files() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        fs::create_dir(&project).unwrap();
+        fs::write(project.join("file.txt"), "project data").unwrap();
+        fs::set_permissions(project.join("file.txt"), fs::Permissions::from_mode(0o600)).unwrap();
+        let outside = temp.path().join("outside.txt");
+        fs::write(&outside, "EXTERNAL_COPY_SENTINEL").unwrap();
+        fs::set_permissions(&outside, fs::Permissions::from_mode(0o600)).unwrap();
+        let snapshot = create(&project, temp.path(), temp.path(), None).unwrap();
+        fs::remove_file(snapshot.work.join("file.txt")).unwrap();
+        fs::hard_link(&outside, snapshot.work.join("file.txt")).unwrap();
+
+        assert!(changes(&snapshot).is_err());
+        assert!(same_regular_files(&snapshot.base, &snapshot.work).is_err());
+        assert!(check_copy(&snapshot).is_err());
+        assert!(!snapshot.root.join("check/file.txt").exists());
+        assert_eq!(
+            fs::read_to_string(outside).unwrap(),
+            "EXTERNAL_COPY_SENTINEL"
+        );
     }
 
     #[cfg(unix)]

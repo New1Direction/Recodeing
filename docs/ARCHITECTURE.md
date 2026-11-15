@@ -165,6 +165,9 @@ singly linked files beneath it without following path links. Their bytes and per
 the same open file; files that cannot be opened safely count as unsupported. The directory walk is
 not atomic, ancestor links may be followed when the root is opened, and mount changes, renames,
 special-file replacement during opening and concurrent writes remain outside this check.
+Diff generation, retained-file comparison and check-copy construction also open their input files
+relative to directory handles. The handoff planner and worker fingerprint reader use separate
+path checks and can still race filesystem changes; none of these operations is an OS sandbox.
 
 An explicit `--context-take` handoff checks the saved project's path and reads a recent message
 suffix in one database read transaction. Stored JSON byte lengths are checked before bodies are
