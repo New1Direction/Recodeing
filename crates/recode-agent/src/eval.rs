@@ -31,7 +31,7 @@ pub const FORMAT: &str = "recode-eval@v2";
 /// Version of the multi-file fixtures and their comparison report.
 pub const PROJECT_FORMAT: &str = "recode-project-eval@v3";
 /// Version of the behavioral C fixtures and their outcome classification.
-pub const CODE_FORMAT: &str = "recode-code-eval@v3";
+pub const CODE_FORMAT: &str = "recode-code-eval@v4";
 const CASES: [Case; 3] = [Case::Settings, Case::Summary, Case::Clamp];
 const PROJECT_CASES: [Case; 3] = [Case::ProjectRename, Case::ProjectPort, Case::ProjectSummary];
 const CODE_CASES: [Case; 3] = [Case::CClamp, Case::CFind, Case::CSaturate];
@@ -752,8 +752,9 @@ fn grade_code(case: Case, root: &Path, vm: &recode_tools::VmConfig) -> Result<bo
 
 fn code_check_command(case: Case) -> Option<String> {
     let code = code_test(case)?;
+    // The harness returns 42 after its checks; an ordinary zero exit can occur early.
     Some(format!(
-        "cat > /tmp/recode-test.c <<'RECODE_TEST_EOF' || exit 126\n{code}\nRECODE_TEST_EOF\ncommand -v tcc >/dev/null || exit 126\ntcc -I/work -run /tmp/recode-test.c"
+        "cat > /tmp/recode-test.c <<'RECODE_TEST_EOF' || exit 126\n{code}\nRECODE_TEST_EOF\ncommand -v tcc >/dev/null || exit 126\ntcc -I/work -run /tmp/recode-test.c\nrecode_test_exit=$?\ncase \"$recode_test_exit\" in 42) exit 0 ;; 0) exit 1 ;; *) exit \"$recode_test_exit\" ;; esac"
     ))
 }
 
@@ -773,7 +774,7 @@ int main(void) {
     unsigned count = sizeof(cases) / sizeof(cases[0]);
     for (unsigned i = 0; i < count; i++)
         if (clamp(cases[i][0], cases[i][1], cases[i][2]) != cases[i][3]) return 1;
-    return 0;
+    return 42;
 }"#,
         ),
         Case::CFind => Some(
@@ -783,12 +784,13 @@ int main(void) {
     int a[] = {4, 7, 4, -2};
     int b[] = {9, 4, 7, 4, 4};
     int c[] = {0, lo, hi, 0, lo};
-    return !(first_index(a, 4, 4) == 0 && first_index(a, 4, 7) == 1 &&
-             first_index(a, 4, -2) == 3 && first_index(a, 4, 3) == -1 &&
-             first_index(a, 0, 4) == -1 && first_index(b, 1, 4) == -1 &&
-             first_index(b, 2, 4) == 1 && first_index(b, 5, 4) == 1 &&
-             first_index(b, 5, 7) == 2 && first_index(c, 5, lo) == 1 &&
-             first_index(c, 5, hi) == 2 && first_index(c, 5, 0) == 0);
+    if (!(first_index(a, 4, 4) == 0 && first_index(a, 4, 7) == 1 &&
+          first_index(a, 4, -2) == 3 && first_index(a, 4, 3) == -1 &&
+          first_index(a, 0, 4) == -1 && first_index(b, 1, 4) == -1 &&
+          first_index(b, 2, 4) == 1 && first_index(b, 5, 4) == 1 &&
+          first_index(b, 5, 7) == 2 && first_index(c, 5, lo) == 1 &&
+          first_index(c, 5, hi) == 2 && first_index(c, 5, 0) == 0)) return 1;
+    return 42;
 }"#,
         ),
         Case::CSaturate => Some(
@@ -804,7 +806,7 @@ int main(void) {
             if (saturated_add(values[i], values[j]) != expected) return 1;
         }
     }
-    return 0;
+    return 42;
 }"#,
         ),
         _ => None,
@@ -822,6 +824,72 @@ fn grade_code_exit(exit: Option<i64>) -> Result<bool, String> {
 #[cfg(test)]
 mod code_tests {
     use super::*;
+
+    #[test]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn c_candidates_that_exit_zero_before_the_tests_finish_do_not_pass() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+
+        let fixtures = [
+            (
+                Case::CClamp,
+                "clamp.c",
+                "void exit(int); int clamp(int a,int b,int c){(void)a;(void)b;(void)c;exit(0);return 0;}",
+            ),
+            (
+                Case::CFind,
+                "find.c",
+                "void exit(int); int first_index(const int*a,unsigned n,int v){(void)a;(void)n;(void)v;exit(0);return 0;}",
+            ),
+            (
+                Case::CSaturate,
+                "add.c",
+                "void exit(int); int saturated_add(int a,int b){(void)a;(void)b;exit(0);return 0;}",
+            ),
+        ];
+        for (case, filename, source) in fixtures {
+            let temp = tempfile::tempdir().unwrap();
+            fs::create_dir(temp.path().join("src")).unwrap();
+            fs::create_dir(temp.path().join("bin")).unwrap();
+            fs::write(temp.path().join("src").join(filename), source).unwrap();
+            fs::write(temp.path().join("test.c"), code_test(case).unwrap()).unwrap();
+            let compiled = Command::new("cc")
+                .args([
+                    "-std=c11", "-O0", "-Wall", "-Wextra", "-Werror", "test.c", "-o", "test",
+                ])
+                .current_dir(temp.path())
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .output()
+                .unwrap();
+            assert!(
+                compiled.status.success(),
+                "{}",
+                String::from_utf8_lossy(&compiled.stderr)
+            );
+            let tcc = temp.path().join("bin/tcc");
+            fs::write(&tcc, "#!/bin/sh\nexec \"$RECODE_TEST_BINARY\"\n").unwrap();
+            fs::set_permissions(&tcc, fs::Permissions::from_mode(0o755)).unwrap();
+            let generated = temp.path().join("generated-test.c");
+            let quoted = format!("'{}'", generated.to_string_lossy().replace('\'', "'\\''"));
+            let command = code_check_command(case)
+                .unwrap()
+                .replace("/tmp/recode-test.c", &quoted);
+            let output = Command::new("/bin/sh")
+                .args(["-c", &command])
+                .current_dir(temp.path())
+                .env_clear()
+                .env(
+                    "PATH",
+                    format!("{}:/usr/bin:/bin", temp.path().join("bin").display()),
+                )
+                .env("RECODE_TEST_BINARY", temp.path().join("test"))
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1), "{}", case.id());
+        }
+    }
 
     #[test]
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -874,7 +942,12 @@ mod code_tests {
                     .env_clear()
                     .status()
                     .unwrap();
-                assert_eq!(status.success(), expected, "{}", case.id());
+                assert_eq!(
+                    status.code(),
+                    Some(if expected { 42 } else { 1 }),
+                    "{}",
+                    case.id()
+                );
             }
         }
     }
@@ -940,6 +1013,36 @@ mod code_tests {
             assert!(grade_code_exit(Some(code)).is_err(), "accepted {code}");
         }
         assert!(grade_code_exit(None).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn c_check_maps_harness_completion_without_hiding_other_exit_codes() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+
+        let temp = tempfile::tempdir().unwrap();
+        let bin = temp.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        let tcc = bin.join("tcc");
+        fs::write(&tcc, "#!/bin/sh\nexit \"$RECODE_TEST_EXIT\"\n").unwrap();
+        fs::set_permissions(&tcc, fs::Permissions::from_mode(0o755)).unwrap();
+        let source = temp.path().join("test.c");
+        let quoted = format!("'{}'", source.to_string_lossy().replace('\'', "'\\''"));
+        let command = code_check_command(Case::CClamp)
+            .unwrap()
+            .replace("/tmp/recode-test.c", &quoted);
+        for (reported, expected) in [("42", 0), ("0", 1), ("1", 1), ("7", 7), ("126", 126)] {
+            let output = Command::new("/bin/sh")
+                .args(["-c", &command])
+                .current_dir(temp.path())
+                .env_clear()
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .env("RECODE_TEST_EXIT", reported)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(expected), "reported {reported}");
+        }
     }
 
     #[cfg(unix)]

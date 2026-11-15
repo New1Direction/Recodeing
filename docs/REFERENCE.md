@@ -2008,16 +2008,18 @@ To run three different, behavioral C exercises instead, supply a VM configuratio
 ```
 
 This preflights the compiler before model calls, then compiles and runs candidate solutions and
-fixed tests in a fresh guest per attempt. The report format is `recode-code-eval@v3`. Exit code zero
-passes, exit code one reports a failed compile or test, and other or missing guest exit codes are
-unscored because their cause is uncertain. A VM or compiler preflight failure stops the evaluation,
-and failure to prepare the test file is unscored. An exit code of one can still reflect an unexpected
-compiler or environment failure; it is not proof of a code defect. Earlier code-suite reports use
-different outcome rules. The tests check observed behavior and cannot prove the absence of undefined
-behavior, including signed overflow. They are not secret from adversarial guest code. All three suites are
-small smoke comparisons, not evidence of general coding ability; none covers real repositories,
-C++, or Rust. Repeated attempts alternate which arm goes first; with one attempt the single arm
-runs first. The order is not randomized, and real models can vary between attempts.
+fixed tests in a fresh guest per attempt. The report format is `recode-code-eval@v4`. The harness
+returns a distinct success code after completing its checks; the wrapper maps that to a passing guest
+exit. An early ordinary zero exit is a failure. Exit code one reports a failed compile or test, and
+other or missing guest exit codes are unscored because their cause is uncertain. A VM or compiler
+preflight failure stops the evaluation; failure to prepare the test file is unscored. Exit code one
+can still reflect an unexpected compiler or environment failure; it is not proof of a code defect.
+Earlier code-suite reports use different outcome rules. The tests check observed behavior and cannot
+prove the absence of undefined behavior, including signed overflow. The success code and tests are
+public and can be spoofed by adversarial guest code. All three suites are small smoke comparisons, not
+evidence of general coding ability; none covers real repositories, C++, or Rust. Repeated attempts
+alternate which arm goes first; with one attempt the single arm runs first. The order is not
+randomized, and real models can vary between attempts.
 No live model was tested in this environment.
 
 ## Limits

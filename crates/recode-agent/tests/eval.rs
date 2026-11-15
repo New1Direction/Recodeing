@@ -183,7 +183,7 @@ async fn unexpected_guest_exit_is_unscored_in_the_code_suite() {
     let mut settings = options();
     settings.code_vm = Some(vm);
     let report = eval::run(provider, settings, |_, _, _| {}).await.unwrap();
-    assert_eq!(report.format, "recode-code-eval@v3");
+    assert_eq!(report.format, "recode-code-eval@v4");
     assert_eq!(report.attempts.len(), 6);
     assert!(report.attempts.iter().all(|row| {
         row.outcome == EvalOutcome::Errored && row.detail.as_deref() == Some("vm_check_unknown")
