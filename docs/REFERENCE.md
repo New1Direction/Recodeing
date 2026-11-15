@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v43` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v44` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -1819,8 +1819,28 @@ agents only in an environment whose permissions and sandbox you understand.
 ### Compare two agents' fixture results
 
 The offline comparison command regrades finished work in separate fixture directories and records
-the conditions and measurements you supply. It calls no model and starts no agent. Start with
-independent copies of the same fixture, and run each agent yourself:
+the conditions and measurements you supply. It calls no model and starts no agent. To prepare one
+fixture for two agents, run:
+
+```sh
+recode evaluate prepare project-config-rename --directory comparison-work \
+  --first-agent Recodeing --second-agent "Other agent"
+```
+
+This creates a new private `comparison-work` directory containing separate `first` and `second`
+fixtures and a `comparison.json` starter manifest. It prints the task but runs no agents or models.
+Each run starts as `not_run` with unknown measurements. Run and stop one agent in each folder.
+Then edit the manifest: set each finished run to `completed` and its `fixture_dir` to `first` or
+`second`. For an interrupted or errored run, use that state and leave `fixture_dir` null. Fill in
+measurements only when known. From inside `comparison-work`, run
+`recode evaluate compare comparison.json --text`.
+
+Preparation covers one case and one attempt; the comparison format supports more when a manifest
+and separate fixtures are prepared manually. The destination must not already exist and its parent
+must exist. A failure after creation can leave an incomplete directory. Parent path resolution can
+follow symlinks and creation can race concurrent filesystem changes; this is not a sandbox.
+
+To prepare the two copies manually instead:
 
 ```sh
 mkdir comparison-work

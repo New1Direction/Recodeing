@@ -32,6 +32,28 @@ fn command_text(root: &Path, manifest: &str) -> Output {
         .unwrap()
 }
 
+fn prepare(root: &Path, case: &str, directory: &str, first: &str, second: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_recode"))
+        .current_dir(root)
+        .env_clear()
+        .env("HOME", root)
+        .env("RECODE_HOME", root.join("unused-home"))
+        .env("PATH", "/usr/bin:/bin")
+        .args([
+            "evaluate",
+            "prepare",
+            case,
+            "--directory",
+            directory,
+            "--first-agent",
+            first,
+            "--second-agent",
+            second,
+        ])
+        .output()
+        .unwrap()
+}
+
 fn manifest(repetitions: u32) -> Value {
     json!({
         "format":"recode-fixture-comparison-input@v2",
@@ -60,6 +82,135 @@ fn create(root: &Path, name: &str, solved: bool) -> String {
         }
     }
     path.to_str().unwrap().to_owned()
+}
+
+#[test]
+fn prepare_creates_two_fixtures_and_a_not_run_manifest() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let output = prepare(root, CASE, "paired work", "Recodeing", "Other agent");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains(eval::project_fixture_prompt(CASE).unwrap()));
+    assert!(text.contains("First workspace (Recodeing):"));
+    assert!(text.contains("Second workspace (Other agent):"));
+    assert!(text.contains("No agents or models were run"));
+    let prepared = root.join("paired work");
+    assert_eq!(
+        fs::metadata(&prepared).unwrap().permissions().mode() & 0o077,
+        0
+    );
+    assert_eq!(
+        fs::metadata(prepared.join("comparison.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o077,
+        0
+    );
+    let first_source = fs::read(prepared.join("first/src/config.py")).unwrap();
+    let second_source = fs::read(prepared.join("second/src/config.py")).unwrap();
+    assert_eq!(first_source, second_source);
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(prepared.join("comparison.json")).unwrap()).unwrap();
+    assert_eq!(manifest["format"], "recode-fixture-comparison-input@v2");
+    assert_eq!(manifest["suite"], "recode-project-eval@v3");
+    assert_eq!(manifest["arms"][0]["agent"], "Recodeing");
+    assert_eq!(manifest["arms"][1]["agent"], "Other agent");
+    assert_eq!(manifest["runs"][0]["state"], "not_run");
+    assert!(manifest["runs"][0]["fixture_dir"].is_null());
+    assert!(manifest["runs"][0]["metrics"]["elapsed_ms"].is_null());
+    assert_eq!(manifest["runs"][1]["state"], "not_run");
+    let initial = command_text(&prepared, "comparison.json");
+    assert!(!initial.status.success());
+    assert!(String::from_utf8_lossy(&initial.stdout).contains("unscored (not run)"));
+
+    for arm in ["first", "second"] {
+        for name in ["src/config.py", "docs/config.md", "examples/config.txt"] {
+            let path = prepared.join(arm).join(name);
+            let contents = fs::read_to_string(&path).unwrap();
+            fs::write(path, contents.replace("MAX_RETRIES", "RETRY_LIMIT")).unwrap();
+        }
+    }
+    for run in manifest["runs"].as_array_mut().unwrap() {
+        let arm = run["arm"].as_str().unwrap().to_owned();
+        run["state"] = json!("completed");
+        run["fixture_dir"] = json!(arm);
+    }
+    fs::write(prepared.join("comparison.json"), manifest.to_string()).unwrap();
+    let result = command_text(&prepared, "comparison.json");
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(String::from_utf8_lossy(&result.stdout).contains("Both passed: 1"));
+    assert!(!root.join("unused-home").exists());
+
+    let defaults = Command::new(env!("CARGO_BIN_EXE_recode"))
+        .current_dir(root)
+        .env_clear()
+        .env("HOME", root)
+        .env("RECODE_HOME", root.join("unused-home"))
+        .env("PATH", "/usr/bin:/bin")
+        .args(["evaluate", "prepare", CASE, "--directory", "defaults"])
+        .output()
+        .unwrap();
+    assert!(defaults.status.success());
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(root.join("defaults/comparison.json")).unwrap()).unwrap();
+    assert_eq!(manifest["arms"][0]["agent"], "First agent");
+    assert_eq!(manifest["arms"][1]["agent"], "Second agent");
+}
+
+#[test]
+fn prepare_refuses_existing_paths_and_unsafe_inputs_before_writing() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("existing")).unwrap();
+    fs::write(root.join("existing/sentinel"), "keep").unwrap();
+    let existing = prepare(root, CASE, "existing", "First", "Second");
+    assert!(!existing.status.success());
+    assert!(existing.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&existing.stderr).contains("already exists"));
+    assert_eq!(
+        fs::read_to_string(root.join("existing/sentinel")).unwrap(),
+        "keep"
+    );
+    assert!(!root.join("existing/first").exists());
+    symlink(root.join("existing"), root.join("link")).unwrap();
+    let linked = prepare(root, CASE, "link", "First", "Second");
+    assert!(!linked.status.success());
+    assert_eq!(
+        fs::read_to_string(root.join("existing/sentinel")).unwrap(),
+        "keep"
+    );
+    let unknown = prepare(root, "not-a-fixture", "new", "First", "Second");
+    assert!(!unknown.status.success());
+    assert!(!root.join("new").exists());
+    let fake_secret = format!("ghp_{}", "a".repeat(36));
+    let unsafe_name = prepare(root, CASE, "new", &fake_secret, "Second");
+    assert!(!unsafe_name.status.success());
+    assert!(unsafe_name.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&unsafe_name.stderr).contains(&fake_secret));
+    assert!(!root.join("new").exists());
+    let unsafe_path = "direction-\u{202e}name";
+    let directional = prepare(root, CASE, unsafe_path, "First", "Second");
+    assert!(!directional.status.success());
+    assert!(directional.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&directional.stderr).contains('\u{202e}'));
+    assert!(!root.join(unsafe_path).exists());
+    let missing_parent = prepare(root, CASE, "missing/new", "First", "Second");
+    assert!(!missing_parent.status.success());
+    assert!(!root.join("missing").exists());
 }
 
 #[test]

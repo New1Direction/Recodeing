@@ -9,6 +9,8 @@ use recode_agent::eval;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(unix)]
+use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -22,6 +24,20 @@ const MAX_PATH_BYTES: usize = 4096;
 
 #[derive(Subcommand)]
 pub(super) enum Action {
+    /// Create two fixture copies and a starter comparison manifest without running agents.
+    Prepare {
+        /// Project fixture case ID, as listed by --fixture-list.
+        case: String,
+        /// New comparison directory; its parent must already exist.
+        #[arg(long)]
+        directory: PathBuf,
+        /// Name to use for the first agent in the manifest.
+        #[arg(long, default_value = "First agent")]
+        first_agent: String,
+        /// Name to use for the second agent in the manifest.
+        #[arg(long, default_value = "Second agent")]
+        second_agent: String,
+    },
     /// Regrade a planned two-agent comparison and report scored and unscored pairs.
     Compare {
         /// Project-relative JSON manifest, read without following links.
@@ -95,14 +111,21 @@ enum Outcome {
     Unscored,
 }
 
-fn safe_text(text: &str) -> bool {
-    !text.trim().is_empty()
-        && text.len() <= MAX_TEXT_BYTES
-        && !text.chars().any(|ch| {
+fn safe_display_text(text: &str) -> bool {
+    !text.chars().any(|ch| {
             ch.is_control()
                 || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
         })
         && recode_tape::redact::scan(&Value::String(text.to_owned())).is_empty()
+}
+
+fn safe_text(text: &str) -> bool {
+    !text.trim().is_empty() && text.len() <= MAX_TEXT_BYTES && safe_display_text(text)
+}
+
+#[cfg(unix)]
+fn safe_path_text(text: &str) -> bool {
+    !text.trim().is_empty() && text.len() <= MAX_PATH_BYTES && safe_display_text(text)
 }
 
 fn validate(manifest: &Manifest) -> Result<()> {
@@ -224,6 +247,127 @@ fn read_manifest(path: &Path) -> Result<Manifest> {
 #[cfg(not(unix))]
 fn read_manifest(_path: &Path) -> Result<Manifest> {
     bail!("offline fixture comparison is supported only on Unix")
+}
+
+#[cfg(unix)]
+fn prepare(case: &str, directory: &Path, first_agent: &str, second_agent: &str) -> Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+
+    let prompt = eval::project_fixture_prompt(case)
+        .map_err(|_| anyhow::anyhow!("unknown project fixture"))?;
+    if !safe_text(first_agent) || !safe_text(second_agent) {
+        bail!("agent names are empty, unsafe, or too long");
+    }
+    let raw_path = directory
+        .to_str()
+        .context("comparison directory path must be UTF-8")?;
+    if !safe_path_text(raw_path) {
+        bail!("comparison directory path is empty, unsafe, or too long");
+    }
+    let name = directory
+        .file_name()
+        .context("comparison directory needs a new name")?;
+    let parent = directory
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .canonicalize()
+        .context("cannot open the comparison directory parent")?;
+    let destination = parent.join(name);
+    let display_path = destination
+        .to_str()
+        .context("comparison directory path must be UTF-8")?;
+    if !safe_path_text(display_path) {
+        bail!("comparison directory path is empty, unsafe, or too long");
+    }
+    let empty_metrics = json!({
+        "elapsed_ms":null, "input_tokens":null, "output_tokens":null, "cost_micro_usd":null
+    });
+    let manifest = json!({
+        "format":INPUT_FORMAT, "suite":eval::PROJECT_FORMAT, "cases":[case], "repetitions":1,
+        "arms":[{"id":"first","agent":first_agent}, {"id":"second","agent":second_agent}],
+        "runs":[
+            {"case":case,"attempt":1,"arm":"first","state":"not_run", "fixture_dir":null, "metrics":empty_metrics},
+            {"case":case,"attempt":1,"arm":"second","state":"not_run", "fixture_dir":null, "metrics":empty_metrics}
+        ]
+    });
+    if !recode_tape::redact::scan(&manifest).is_empty() {
+        bail!("the starter manifest could not be safely prepared");
+    }
+    let parsed: Manifest = serde_json::from_value(manifest.clone())
+        .context("cannot prepare the comparison manifest")?;
+    validate(&parsed)?;
+    let mut bytes =
+        serde_json::to_vec_pretty(&manifest).context("cannot prepare the comparison manifest")?;
+    bytes.push(b'\n');
+    if bytes.len() > MAX_MANIFEST_BYTES {
+        bail!("the starter manifest exceeds its size limit");
+    }
+
+    let mut builder = fs::DirBuilder::new();
+    builder.mode(0o700);
+    builder.create(&destination).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            anyhow::anyhow!("comparison directory already exists; choose a new path")
+        } else {
+            anyhow::anyhow!("cannot create a new comparison directory")
+        }
+    })?;
+    for name in ["first", "second"] {
+        eval::create_project_fixture(case, &destination.join(name)).map_err(|_| {
+            anyhow::anyhow!(
+                "could not create a fixture; the new comparison directory may be incomplete"
+            )
+        })?;
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(destination.join("comparison.json"))
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "could not create the manifest; the new comparison directory may be incomplete"
+            )
+        })?;
+    file.write_all(&bytes).map_err(|_| {
+        anyhow::anyhow!(
+            "could not write the manifest; the new comparison directory may be incomplete"
+        )
+    })?;
+
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "Prepared comparison in: {display_path}")?;
+    writeln!(
+        stdout,
+        "First workspace ({first_agent}): {display_path}/first"
+    )?;
+    writeln!(
+        stdout,
+        "Second workspace ({second_agent}): {display_path}/second"
+    )?;
+    writeln!(stdout, "Task: {prompt}")?;
+    writeln!(
+        stdout,
+        "No agents or models were run. Run each agent in its own workspace."
+    )?;
+    writeln!(
+        stdout,
+        "In comparison.json, mark finished runs completed and set fixture_dir to first or second. Use errored or interrupted for other outcomes and leave their fixture_dir null."
+    )?;
+    writeln!(
+        stdout,
+        "Add measurements only when known. From the comparison directory, run: recode evaluate compare comparison.json --text"
+    )?;
+    stdout
+        .flush()
+        .context("cannot write the preparation summary")?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn prepare(_case: &str, _directory: &Path, _first_agent: &str, _second_agent: &str) -> Result<()> {
+    bail!("offline fixture preparation is supported only on Unix")
 }
 
 fn score(run: Option<&Run>) -> (Outcome, &'static str, Metrics) {
@@ -474,7 +618,15 @@ fn render_text(report: &Value) -> Result<String> {
 }
 
 pub(super) fn run(action: Action) -> Result<()> {
-    let Action::Compare { manifest, text } = action;
+    let (manifest, text) = match action {
+        Action::Prepare {
+            case,
+            directory,
+            first_agent,
+            second_agent,
+        } => return prepare(&case, &directory, &first_agent, &second_agent),
+        Action::Compare { manifest, text } => (manifest, text),
+    };
     let (report, complete) = compare(read_manifest(&manifest)?)?;
     let text = if text {
         render_text(&report)?
