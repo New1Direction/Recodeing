@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v27");
+    assert_eq!(report["format"], "recode-cli-capabilities@v28");
     assert_eq!(
         report["fixture_comparison"]["command"],
         "recode evaluate compare"
@@ -82,6 +82,22 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(report["live_json_input"]["max_queued_messages"], 16);
     assert_eq!(report["live_json_input"]["unsend"], true);
     assert_eq!(report["live_json_input"]["shutdown_when_idle"], true);
+    assert_eq!(
+        report["live_json_input"]["shutdown_after_turn_command"],
+        "shutdown_after_turn"
+    );
+    assert_eq!(
+        report["live_json_input"]["shutdown_after_turn_discards_queued"],
+        true
+    );
+    assert_eq!(
+        report["live_json_input"]["shutdown_after_turn_cancels_active"],
+        false
+    );
+    assert_eq!(
+        report["live_json_input"]["shutdown_after_turn_accepts_answers_and_cut"],
+        true
+    );
     assert_eq!(report["live_json_input"]["punch_in_while_running"], true);
     assert_eq!(
         report["live_json_input"]["punch_in_after_tool_results"],

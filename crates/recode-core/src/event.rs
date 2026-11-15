@@ -217,6 +217,8 @@ pub enum AgentCommand {
     Bounce,
     /// Stop after the current step and close the take.
     Shutdown,
+    /// Finish the current turn, discard queued user messages, then close the session.
+    ShutdownAfterTurn,
 }
 
 impl AgentCommand {
@@ -257,6 +259,15 @@ mod tests {
         );
         let cut: AgentCommand = serde_json::from_str(r#"{"type":"cut"}"#).unwrap();
         assert_eq!(cut, AgentCommand::Cut);
+        let shutdown = AgentCommand::ShutdownAfterTurn;
+        assert_eq!(
+            serde_json::to_string(&shutdown).unwrap(),
+            r#"{"type":"shutdown_after_turn"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<AgentCommand>(r#"{"type":"shutdown_after_turn"}"#).unwrap(),
+            shutdown
+        );
     }
 
     #[test]

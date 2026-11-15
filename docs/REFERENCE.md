@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v27` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v28` JSON object describing the built-in
 JSON input and output limits, questions, skills, and read-only delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -310,6 +310,12 @@ empty and the session is waiting for more input. Send `{"type":"shutdown"}` whil
 closing stdin lets the active turn and queued messages finish if no later choice needs an answer.
 While a turn is active, `{"type":"cut"}` requests cancellation and discards queued messages.
 
+To finish the current turn and then exit without waiting for stdin to close, send
+`{"type":"shutdown_after_turn"}`. The session discards undelivered queued messages and reports
+their count in a notice. It refuses further user messages but continues accepting answers and
+`cut`. If the turn succeeds, it writes the result and exits; a failed or cut turn is reported as
+an error. While idle, this command exits immediately.
+
 When the agent needs a choice, it emits a `system`/`ask` line with `question.kind` set to
 `choice` and an opaque `id`. Reply with `{"type":"answer","id":"<id from ask>","value":"SQLite"}`,
 using an offered option exactly (after trimming whitespace) or another single-line answer when
@@ -343,6 +349,15 @@ have effects beyond those visible in its input. There are no live token deltas. 
 may remain blocked in a detached thread until the process exits. An open question has no timeout and can wait
 until an answer, cut, input EOF or interruption. Common credential patterns in choice answers are
 redacted before model use or storage; other private information may remain.
+
+**Shutdown-after-turn limits:** This command does not cancel the active request or tools, and the
+turn can issue further model requests and tool calls before it ends. A question can still wait for
+an answer; input EOF leaves it unavailable as usual. A steering message already selected for
+delivery cannot be recalled by this command. Input processing can race with a turn ending, so only
+messages still queued when the shutdown command is processed are discarded. The notice confirms
+that the command was processed, not that the turn succeeded. The new `ShutdownAfterTurn` variants
+of `recode_core::AgentCommand` and `recode_line::InMessage` require exhaustive Rust matches to be
+updated.
 
 **Steering limits:** Steering does not cancel model requests or tool calls already in progress; use
 `cut` to request cancellation. A waiting choice or permission question still needs an answer. At

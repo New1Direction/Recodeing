@@ -118,15 +118,16 @@ match decoder.decode(&line) { Ok(Some(command)) => .., Ok(None) => .., Err(error
 | `decode_line(line, number, &options)` | The same without state. |
 | `parse_in_line(line, number) -> Result<Option<InMessage>, LineError>` | The typed message, not yet a command. |
 | `CommandReader::new(reader, options)` | Iterator of `Result<AgentCommand, LineError>` over any `BufRead`. Skips blank lines, carries on after a bad line, ends after `LineError::Read`. `with_max_line_bytes(n)` changes the limit (`DEFAULT_MAX_LINE_BYTES`, 32 MiB); a longer line is dropped without being held in memory. Blocks. |
-| `InMessage` | `User { content: Vec<InBlock>, delivery }`, `Cut`, `Answer { id, value }` (`None` dismisses), `Unsend { index }`, `Bounce`, `Shutdown`. `InBlock` is `Text`, `Image`, `Document`. |
+| `InMessage` | `User { content: Vec<InBlock>, delivery }`, `Cut`, `Answer { id, value }` (`None` dismisses), `Unsend { index }`, `Bounce`, `Shutdown`, `ShutdownAfterTurn`. `InBlock` is `Text`, `Image`, `Document`. |
 | `InMessage::from_value`, `to_value`, `into_command(default_delivery)`, `from_command(&AgentCommand)`, `text(..)` | Both directions. `from_command` fails with `Unsendable` for blocks a user cannot send and for `Answer::Unavailable`. |
 | `in_line(&InMessage) -> String` | One input line, for clients that drive the agent. |
 | `IN_TYPES` | The input `type` values. |
 
 Input mapping: `user` to `AgentCommand::Send`, `cut` to `Cut`, `answer` to `Answer` (`value` is
 `Answer::Chose`, `dismissed: true` is `Answer::Dismissed`), `unsend` to `Unsend`, `bounce` to
-`Bounce`, `shutdown` to `Shutdown`. `steer: true|false` is accepted as another spelling of
-`delivery`.
+`Bounce`, `shutdown` to `Shutdown`, and `shutdown_after_turn` to `ShutdownAfterTurn`.
+`steer: true|false` is accepted as another spelling of `delivery`. The new input and core-command
+variants require updates to exhaustive Rust matches.
 
 ## Errors
 

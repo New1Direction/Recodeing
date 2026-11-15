@@ -148,6 +148,10 @@ fn cut_bounce_shutdown_unsend() {
     assert_eq!(command(r#"{"type":"bounce"}"#), AgentCommand::Bounce);
     assert_eq!(command(r#"{"type":"shutdown"}"#), AgentCommand::Shutdown);
     assert_eq!(
+        command(r#"{"type":"shutdown_after_turn"}"#),
+        AgentCommand::ShutdownAfterTurn
+    );
+    assert_eq!(
         command(r#"{"type":"unsend","index":2}"#),
         AgentCommand::Unsend { index: 2 }
     );
@@ -587,6 +591,7 @@ fn commands_survive_a_trip_over_the_wire() {
         },
         AgentCommand::Bounce,
         AgentCommand::Shutdown,
+        AgentCommand::ShutdownAfterTurn,
     ];
     // The reader's default must not matter: the writer always spells the delivery out.
     for default_delivery in [Delivery::LineUp, Delivery::PunchIn] {
@@ -649,6 +654,7 @@ fn typed_messages_have_the_documented_shape() {
         InMessage::Cut,
         InMessage::Bounce,
         InMessage::Shutdown,
+        InMessage::ShutdownAfterTurn,
         InMessage::Unsend { index: 1 },
     ] {
         assert!(recode_line::IN_TYPES.contains(&message.type_name()));

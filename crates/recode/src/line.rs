@@ -159,7 +159,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         .context("invalid compaction capability object")?
         .insert("paged_draft".into(), paged_draft);
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v27",
+        "format": "recode-cli-capabilities@v28",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -199,6 +199,10 @@ pub(super) fn print_capabilities() -> Result<()> {
             "additional_prompts": true,
             "unsend": true,
             "shutdown_when_idle": true,
+            "shutdown_after_turn_command": "shutdown_after_turn",
+            "shutdown_after_turn_discards_queued": true,
+            "shutdown_after_turn_cancels_active": false,
+            "shutdown_after_turn_accepts_answers_and_cut": true,
             "punch_in_while_running": true,
             "punch_in_after_tool_results": true,
             "punch_in_cancels_running_tools": false,
@@ -637,6 +641,7 @@ fn handle_live(
     pending: &mut VecDeque<(String, Delivery)>,
     question: &mut Option<PendingQuestion>,
     running: bool,
+    shutdown_after_turn: &mut bool,
 ) -> bool {
     match event {
         Some(LiveEvent::Line { number, bytes }) => match parse_command(&bytes, number) {
@@ -660,6 +665,14 @@ fn handle_live(
                     line: number,
                     field: "type".into(),
                     problem: "cannot cut while no turn is running".into(),
+                });
+                true
+            }
+            Ok(Some(AgentCommand::Send { .. })) if *shutdown_after_turn => {
+                emitter.input_error(recode_line::LineError::BadField {
+                    line: number,
+                    field: "type".into(),
+                    problem: "new messages are unavailable after shutdown was requested".into(),
                 });
                 true
             }
@@ -743,6 +756,27 @@ fn handle_live(
                         line: number,
                         field: "id".into(),
                         problem: "no longer accepts an answer".into(),
+                    });
+                }
+                true
+            }
+            Ok(Some(AgentCommand::ShutdownAfterTurn)) if !running => false,
+            Ok(Some(AgentCommand::ShutdownAfterTurn)) => {
+                if !*shutdown_after_turn {
+                    *shutdown_after_turn = true;
+                    let discarded = pending.len();
+                    pending.clear();
+                    emitter.event(AgentEvent::Pending { count: 0 });
+                    let text = if discarded == 0 {
+                        "Shutdown requested; finishing the current turn.".to_owned()
+                    } else {
+                        format!(
+                            "Shutdown requested; finishing the current turn. {discarded} queued messages were not run."
+                        )
+                    };
+                    emitter.event(AgentEvent::Notice {
+                        level: NoticeLevel::Info,
+                        text,
                     });
                 }
                 true
@@ -891,6 +925,7 @@ pub(super) async fn run(
     let mut pending_question = None;
     let mut next_question = 0u64;
     let mut idle_announced = false;
+    let mut shutdown_after_turn = false;
     let mut run = RunId::new();
     let mut result = Ok(());
     loop {
@@ -906,7 +941,7 @@ pub(super) async fn run(
                 }
                 tokio::select! {
                     event = input.next() => {
-                        if !handle_live(event, &mut emitter.borrow_mut(), &cancel, &mut pending.borrow_mut(), &mut pending_question, false) {
+                        if !handle_live(event, &mut emitter.borrow_mut(), &cancel, &mut pending.borrow_mut(), &mut pending_question, false, &mut shutdown_after_turn) {
                             live_input = None;
                         }
                     }
@@ -1089,7 +1124,7 @@ pub(super) async fn run(
                         None => std::future::pending().await,
                     }
                 }, if input_available => {
-                    if !handle_live(event, &mut emitter.borrow_mut(), &cancel, &mut pending.borrow_mut(), &mut pending_question, true) {
+                    if !handle_live(event, &mut emitter.borrow_mut(), &cancel, &mut pending.borrow_mut(), &mut pending_question, true, &mut shutdown_after_turn) {
                         live_input = None;
                     }
                 }
@@ -1122,6 +1157,9 @@ pub(super) async fn run(
             run: run.clone(),
             stop: StopReason::EndTurn,
         });
+        if shutdown_after_turn {
+            break;
+        }
     }
     *interrupts
         .active
@@ -1281,6 +1319,7 @@ mod tests {
         emitter.send(init);
         let mut pending = VecDeque::new();
         let mut question = None;
+        let mut shutdown_after_turn = false;
         assert!(!handle_live(
             Some(LiveEvent::ReadError { number: 2 }),
             &mut emitter,
@@ -1288,6 +1327,7 @@ mod tests {
             &mut pending,
             &mut question,
             true,
+            &mut shutdown_after_turn,
         ));
         assert!(cancel.is_cancelled());
         let _init = receiver.try_recv().unwrap();

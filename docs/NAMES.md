@@ -65,8 +65,8 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Status line, cost, context | **Meter** | Shared model-call limits and per-request JSON usage; warns near a known context limit, while missing counts and dollar cost remain unknown. | partial |
 | Saved prompts, custom commands | **Presets** | Reusable prompts stored as Markdown files. | planned |
 | Execute mode (`-x`) | **One-shot** (`recode -x`) | Run one prompt with no UI and print the answer; approval questions are unavailable. | partial |
-| Stream JSON | **Line out** (`recode-line@v1`) | One JSON object per line for scripts. | Partial: queued and live text input with cut and unsend, and JSON output; live deltas planned |
-| Capability discovery | **Capabilities** (`recode-cli-capabilities@v27`) | Describe built-in integration modes without a model call. | available |
+| Stream JSON | **Line out** (`recode-line@v1`) | One JSON object per line for scripts. | Partial: live text input supports steering, cut, unsend and shutdown after a turn; live deltas planned |
+| Capability discovery | **Capabilities** (`recode-cli-capabilities@v28`) | Describe built-in integration modes without a model call. | available |
 | SDK (TypeScript, Python) | **librecode** | A C header and a Rust crate that drive `recode` over line out. | planned |
 | IDE connect | **Tether** | The editor tells the agent which file and selection you are on. | not planned |
 

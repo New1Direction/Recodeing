@@ -1425,6 +1425,301 @@ fn live_shutdown_and_invalid_unsend_are_rejected_during_a_turn() {
 }
 
 #[test]
+fn shutdown_after_turn_discards_queued_messages_and_finishes_without_eof() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1","steps":[
+            {"text":"Finished.","delay_ms":1200}, {"text":"Must not run."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Start\"}}\n",
+    );
+    first(&receiver);
+    wait_for_user(&receiver);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Queued\"}}\n{\"type\":\"user\",\"delivery\":\"punch_in\",\"message\":{\"content\":\"Steer\"}}\n",
+    );
+    let mut events = until_pending(&mut child, &receiver, 2);
+    send(&mut child, "{\"type\":\"shutdown_after_turn\"}\n");
+    events.extend(until_matching(&mut child, &receiver, |v| {
+        v["subtype"] == "notice"
+            && v["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("2 queued messages were not run"))
+    }));
+    send(
+        &mut child,
+        "{\"type\":\"shutdown_after_turn\"}\n{\"type\":\"user\",\"message\":{\"content\":\"PRIVATE_REJECTED\"}}\n",
+    );
+    events.extend(until(&mut child, &receiver, "input_error"));
+    let (status, rest) = finish(child, receiver, reader);
+    events.extend(rest);
+    assert!(status.success());
+    let output = serde_json::to_string(&events).unwrap();
+    for text in ["Queued", "Steer", "PRIVATE_REJECTED", "Must not run."] {
+        assert!(!output.contains(text));
+    }
+    assert_eq!(events.last().unwrap()["result"], "Finished.");
+    assert_eq!(events.last().unwrap()["num_turns"], 1);
+    assert!(!events.iter().any(|v| v["subtype"] == "idle"));
+}
+
+#[test]
+fn shutdown_after_turn_still_accepts_a_pending_choice_answer() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(&script, json!({"format":"recode-mock@v1","steps":[
+        {"tool_calls":[{"name":"ask_choice","input":{"question":"Choose", "options":["A","B"]}}]},
+        {"text":"Answered."}
+    ]}).to_string()).unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Start\"}}\n",
+    );
+    first(&receiver);
+    let ask = until(&mut child, &receiver, "ask").pop().unwrap();
+    send(&mut child, "{\"type\":\"shutdown_after_turn\"}\n");
+    let mut events = until_matching(&mut child, &receiver, |v| {
+        v["subtype"] == "notice"
+            && v["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Shutdown requested"))
+    });
+    send(
+        &mut child,
+        &format!(
+            "{}\n",
+            json!({"type":"answer", "id":ask["id"], "value":"A"})
+        ),
+    );
+    let (status, rest) = finish(child, receiver, reader);
+    events.extend(rest);
+    assert!(status.success());
+    assert!(
+        events
+            .iter()
+            .any(|event| event["subtype"] == "ask_closed" && event["id"] == ask["id"])
+    );
+    assert_eq!(events.last().unwrap()["result"], "Answered.");
+}
+
+#[test]
+fn shutdown_after_turn_does_not_approve_a_pending_permission() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1","steps":[
+            {"tool_calls":[{"name":"write_file","input":{"path":"blocked.txt","content":"no"}}]},
+            {"text":"Done."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) =
+        start_extra(temp.path(), &script, false, &["--gate", "ask"]);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Start\"}}\n",
+    );
+    first(&receiver);
+    let ask = until(&mut child, &receiver, "ask").pop().unwrap();
+    send(&mut child, "{\"type\":\"shutdown_after_turn\"}\n");
+    let mut events = until_matching(&mut child, &receiver, |v| {
+        v["subtype"] == "notice"
+            && v["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Shutdown requested"))
+    });
+    assert!(!temp.path().join("blocked.txt").exists());
+    drop(child.stdin.take());
+    let (status, rest) = finish(child, receiver, reader);
+    events.extend(rest);
+    assert!(status.success());
+    assert!(!temp.path().join("blocked.txt").exists());
+    assert!(
+        events
+            .iter()
+            .any(|v| v["subtype"] == "ask_closed" && v["id"] == ask["id"])
+    );
+    assert!(
+        events
+            .iter()
+            .any(|v| v["subtype"] == "gate" && v["verdict"] == "blocked")
+    );
+}
+
+#[test]
+fn shutdown_after_turn_accepts_an_explicit_permission_answer() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1","steps":[
+            {"tool_calls":[{"name":"write_file","input":{"path":"allowed.txt","content":"yes"}}]},
+            {"text":"Done."}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) =
+        start_extra(temp.path(), &script, false, &["--gate", "ask"]);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Start\"}}\n",
+    );
+    first(&receiver);
+    let ask = until(&mut child, &receiver, "ask").pop().unwrap();
+    send(&mut child, "{\"type\":\"shutdown_after_turn\"}\n");
+    until_matching(&mut child, &receiver, |v| {
+        v["subtype"] == "notice"
+            && v["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Shutdown requested"))
+    });
+    assert!(!temp.path().join("allowed.txt").exists());
+    send(
+        &mut child,
+        &format!(
+            "{}\n",
+            json!({"type":"answer","id":ask["id"],"value":"Allow once"})
+        ),
+    );
+    let (status, events) = finish(child, receiver, reader);
+    assert!(status.success());
+    assert_eq!(
+        fs::read_to_string(temp.path().join("allowed.txt")).unwrap(),
+        "yes"
+    );
+    assert_eq!(events.last().unwrap()["result"], "Done.");
+}
+
+#[test]
+fn shutdown_after_turn_reports_a_failed_model_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1","steps":[
+            {"error":{"code":"outcome_unknown"},"delay_ms":800}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Start\"}}\n",
+    );
+    first(&receiver);
+    wait_for_user(&receiver);
+    send(&mut child, "{\"type\":\"shutdown_after_turn\"}\n");
+    until_matching(&mut child, &receiver, |v| {
+        v["subtype"] == "notice"
+            && v["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Shutdown requested"))
+    });
+    let (status, events) = finish(child, receiver, reader);
+    assert!(!status.success());
+    assert_eq!(events.last().unwrap()["subtype"], "error_during_execution");
+    assert_eq!(events.last().unwrap()["error_code"], "outcome_unknown");
+}
+
+#[test]
+fn shutdown_after_turn_can_still_be_cut() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1","steps":[{"text":"Too late.","delay_ms":10000}]})
+            .to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Start\"}}\n",
+    );
+    first(&receiver);
+    wait_for_user(&receiver);
+    send(&mut child, "{\"type\":\"shutdown_after_turn\"}\n");
+    until_matching(&mut child, &receiver, |v| {
+        v["subtype"] == "notice"
+            && v["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Shutdown requested"))
+    });
+    send(&mut child, "{\"type\":\"cut\"}\n");
+    let (status, events) = finish(child, receiver, reader);
+    assert!(!status.success());
+    assert_eq!(events.last().unwrap()["subtype"], "error_cancelled");
+}
+
+#[test]
+fn shutdown_after_turn_while_idle_closes_the_session() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(
+        &script,
+        json!({"format":"recode-mock@v1","steps":[{"text":"Finished."}]}).to_string(),
+    )
+    .unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Start\"}}\n",
+    );
+    first(&receiver);
+    until(&mut child, &receiver, "idle");
+    send(&mut child, "{\"type\":\"shutdown_after_turn\"}\n");
+    let (status, events) = finish(child, receiver, reader);
+    assert!(status.success());
+    assert_eq!(events.last().unwrap()["result"], "Finished.");
+}
+
+#[test]
+fn shutdown_after_turn_allows_the_active_turn_to_complete_its_tool_calls() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(&script, json!({"format":"recode-mock@v1","steps":[
+        {"delay_ms":800,"tool_calls":[{"name":"write_file","input":{"path":"created.txt","content":"done"}}]},
+        {"text":"Done."}
+    ]}).to_string()).unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Start\"}}\n",
+    );
+    first(&receiver);
+    wait_for_user(&receiver);
+    send(&mut child, "{\"type\":\"shutdown_after_turn\"}\n");
+    until_matching(&mut child, &receiver, |v| {
+        v["subtype"] == "notice"
+            && v["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Shutdown requested"))
+    });
+    let (status, events) = finish(child, receiver, reader);
+    assert!(status.success());
+    assert_eq!(
+        fs::read_to_string(temp.path().join("created.txt")).unwrap(),
+        "done"
+    );
+    assert_eq!(events.last().unwrap()["result"], "Done.");
+    assert_eq!(events.last().unwrap()["num_turns"], 2);
+}
+
+#[test]
 fn a_failed_live_turn_discards_queued_messages_without_retrying() {
     let temp = tempfile::tempdir().unwrap();
     let script = temp.path().join("script.json");

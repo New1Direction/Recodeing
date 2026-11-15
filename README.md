@@ -88,8 +88,7 @@ bounded multi-request draft for review. See
 For scripts, a one-shot run can emit [JSON lines](docs/REFERENCE.md#json-output-for-scripts).
 The [Python live-session example](docs/REFERENCE.md#python-live-session-example) shows how a
 client can display questions and request single-call approval without hand-writing JSON.
-Live JSON sessions can also [steer a running turn](docs/REFERENCE.md#json-output-for-scripts)
-after the current model reply and its tool results.
+Live JSON sessions can also [steer a running turn or finish it before shutdown](docs/REFERENCE.md#json-output-for-scripts).
 For small, repeatable checks, [compare two agents' fixture results](docs/REFERENCE.md#compare-two-agents-fixture-results)
 with an offline report of the supplied run conditions and separately graded work.
 Use [`recode mcp list` and `recode mcp inspect`](docs/REFERENCE.md#inspect-mcp-configuration)

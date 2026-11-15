@@ -17,7 +17,15 @@ use std::collections::HashSet;
 use std::fmt;
 
 /// Every `type` this build accepts as input.
-pub const IN_TYPES: [&str; 6] = ["user", "cut", "answer", "unsend", "bounce", "shutdown"];
+pub const IN_TYPES: [&str; 7] = [
+    "user",
+    "cut",
+    "answer",
+    "unsend",
+    "bounce",
+    "shutdown",
+    "shutdown_after_turn",
+];
 
 /// One line of input.
 #[derive(Clone, Debug, PartialEq)]
@@ -43,6 +51,8 @@ pub enum InMessage {
     Bounce,
     /// Stop after the current step and close the take.
     Shutdown,
+    /// Finish the current turn, discard queued user messages, then close the session.
+    ShutdownAfterTurn,
 }
 
 /// One block of a user message.
@@ -127,6 +137,7 @@ impl InMessage {
             InMessage::Unsend { .. } => "unsend",
             InMessage::Bounce => "bounce",
             InMessage::Shutdown => "shutdown",
+            InMessage::ShutdownAfterTurn => "shutdown_after_turn",
         }
     }
 
@@ -154,6 +165,7 @@ impl InMessage {
             InMessage::Unsend { index } => json!({"type": "unsend", "index": index}),
             InMessage::Bounce => json!({"type": "bounce"}),
             InMessage::Shutdown => json!({"type": "shutdown"}),
+            InMessage::ShutdownAfterTurn => json!({"type": "shutdown_after_turn"}),
         }
     }
 
@@ -176,6 +188,7 @@ impl InMessage {
             InMessage::Unsend { index } => AgentCommand::Unsend { index },
             InMessage::Bounce => AgentCommand::Bounce,
             InMessage::Shutdown => AgentCommand::Shutdown,
+            InMessage::ShutdownAfterTurn => AgentCommand::ShutdownAfterTurn,
         }
     }
 
@@ -236,6 +249,7 @@ impl InMessage {
             },
             AgentCommand::Bounce => Ok(InMessage::Bounce),
             AgentCommand::Shutdown => Ok(InMessage::Shutdown),
+            AgentCommand::ShutdownAfterTurn => Ok(InMessage::ShutdownAfterTurn),
         }
     }
 
@@ -250,6 +264,7 @@ impl InMessage {
             "cut" => Ok(InMessage::Cut),
             "bounce" => Ok(InMessage::Bounce),
             "shutdown" => Ok(InMessage::Shutdown),
+            "shutdown_after_turn" => Ok(InMessage::ShutdownAfterTurn),
             "unsend" => {
                 let index = match object.get("index") {
                     None => return Err(cx.missing("index")),

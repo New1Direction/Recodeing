@@ -552,25 +552,33 @@ answering. Not both.
 {"type":"answer","id":"ask_1","dismissed":true}
 ```
 
-### `unsend`, `bounce`, `shutdown`
+### `unsend`, `bounce`, `shutdown`, `shutdown_after_turn`
 
 | Message | Fields | Meaning |
 | --- | --- | --- |
 | `unsend` | `index`: integer | Take back a message that has not been delivered yet. `index` counts the waiting messages from 0, oldest first. |
 | `bounce` | | Mix the conversation down to a summary now. |
 | `shutdown` | | Stop after the step in progress and close the take. |
+| `shutdown_after_turn` | | **ext** Discard queued user messages, finish the active turn, then close the session; answers and cut remain available. |
 
 ```json
 {"type":"unsend","index":0}
 {"type":"bounce"}
 {"type":"shutdown"}
+{"type":"shutdown_after_turn"}
 ```
+
+The current CLI implements `shutdown` only when idle. Its `shutdown_after_turn` may finish further
+model requests and tool calls in the current turn; it reports an error if the turn fails or is cut.
+An already selected steering message may still be delivered. A notice reports when the command was
+processed and how many queued messages were discarded; it does not promise a successful turn.
 
 ### End of input
 
 When stdin ends, the agent finishes the turn in progress and every message still lined up, waits
-for background overdubs, then writes `result` and exits. A driver that wants several turns keeps
-stdin open and watches for `idle`.
+for background overdubs, then writes `result` and exits. Messages already discarded by
+`shutdown_after_turn` are not run. A driver that wants several turns keeps stdin open and watches
+for `idle`.
 
 ### Input errors
 
