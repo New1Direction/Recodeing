@@ -188,7 +188,10 @@ rce_status rce_files(const rce_walk_opts *walk, int32_t sort, uint32_t limit, ui
                      const rce_cancel *cancel, rce_buf *out, rce_buf *err);
 
 /* Rank candidates against a fuzzy query (fzf v2 scoring, path scheme, integer scores, smart case:
- * case-insensitive unless the query contains an uppercase letter). candidates is a list of paths
+ * case-insensitive unless the query contains a recognized uppercase letter). Uppercase detection and
+ * folding cover ASCII, most Latin-1 and Latin Extended-A, and parts of Greek and Cyrillic; full
+ * Unicode case mapping is not implemented. U+0130 is recognized as uppercase but remains exact.
+ * candidates is a list of paths
  * separated by "\n". out receives JSON, best first, ties by shorter path then byte order:
  *   {"results":[{"index":3,"path":"src/agent/loop.rs","score":142,"positions":[4,5,10]}]}
  * index is the 0-based position of the candidate in the input; positions are byte offsets of the

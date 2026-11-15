@@ -304,6 +304,16 @@ void test_non_ascii() {
   CHECK(where("\xC4\xB0i", "i") == Positions({2}));
   CHECK(where("x\xC4\xB0", "\xC4\xB0") == Positions({1}));
   CHECK_EQ(raw("a\xC4\xB0", "\xC4\xB0"), kMatch + kCamel * 2);  // still a capital after a small letter
+  // As a query capital, İ also makes every other character case-sensitive.
+  CHECK(where("x\xC4\xB0" "foo", "\xC4\xB0" "f") == Positions({1, 3}));
+  CHECK_EQ(raw("x\xC4\xB0" "Foo", "\xC4\xB0" "f"), -1);
+  const Views dotted = {"\xC4\xB0" "foo", "\xC4\xB0" "Foo"};
+  const auto dotted_hits = rce::fuzzy_rank(dotted, "\xC4\xB0" "f", 0);
+  CHECK_EQ(dotted_hits.size(), size_t{1});
+  if (!dotted_hits.empty()) CHECK_EQ(dotted_hits[0].index, 0u);
+  const std::string dotted_json = rank_json("\xC4\xB0" "foo\n\xC4\xB0" "Foo", "\xC4\xB0" "f", 0);
+  CHECK(dotted_json.find("\xC4\xB0" "foo") != std::string::npos);
+  CHECK(dotted_json.find("\xC4\xB0" "Foo") == std::string::npos);
 }
 
 void test_invalid_utf8() {

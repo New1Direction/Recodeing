@@ -129,15 +129,19 @@ bool is_punctuation_wide(char32_t c) noexcept {
   return (c >= 0x2010 && c <= 0x206F) || (c >= 0x3001 && c <= 0x303F);
 }
 
+bool is_upper(char32_t c) noexcept {
+  if (c < 0x80) return c >= 'A' && c <= 'Z';
+  // U+0130 is uppercase even though this engine deliberately does not fold it to ASCII.
+  return c == 0x130 || lower_wide(c) != c;
+}
+
 CharClass wide_class(char32_t c) noexcept {
-  if (lower_wide(c) != c || c == 0x130) return kUpper;  // U+0130 is a capital that does not fold
+  if (is_upper(c)) return kUpper;
   if (is_space_wide(c)) return kWhite;
   if (is_number_wide(c)) return kNumber;
   if (is_punctuation_wide(c)) return kNonWord;
   return is_small_wide(c) ? kLower : kLetter;
 }
-
-bool is_upper(char32_t c) noexcept { return c < 0x80 ? c >= 'A' && c <= 'Z' : lower_wide(c) != c; }
 
 // ---- query and scratch space ----------------------------------------------------------------
 
