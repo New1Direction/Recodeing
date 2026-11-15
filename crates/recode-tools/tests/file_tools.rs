@@ -134,6 +134,112 @@ fn reading_a_named_pipe_fails_without_waiting_for_a_writer() {
 
 #[cfg(unix)]
 #[test]
+fn listing_escapes_and_filters_untrusted_names_and_protected_entries() {
+    use recode_core::ToolCall;
+    use recode_tools::ExecutionOptions;
+    use serde_json::json;
+    use std::os::unix::ffi::OsStringExt;
+    use std::sync::Arc;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    for name in [
+        "normal",
+        "spoof\nINJECT",
+        "escape\u{1b}[31m",
+        "bidi\u{202e}name",
+        "quote\"backslash\\",
+        "protected",
+        "[fake notice]",
+    ] {
+        std::fs::write(root.join(name), "").unwrap();
+    }
+    let fake_token = format!("ghp_{}", "a".repeat(36));
+    std::fs::write(root.join(&fake_token), "").unwrap();
+    let non_utf8 = std::ffi::OsString::from_vec(vec![b'b', b'a', b'd', 0xff]);
+    std::fs::write(root.join(non_utf8), "").unwrap();
+    let call = ToolCall {
+        id: "list".into(),
+        name: "list_files".into(),
+        input: json!({}),
+    };
+    let options = ExecutionOptions {
+        read_allowed: Some(Arc::new(|path| !path.ends_with("protected"))),
+        ..ExecutionOptions::default()
+    };
+    let result = recode_tools::prepare(&call, &root)
+        .unwrap()
+        .run_with(&root, &options);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(result.text().contains("normal"));
+    assert!(
+        result
+            .text()
+            .lines()
+            .any(|line| line == "\"[fake notice]\"")
+    );
+    assert!(result.text().contains("spoof\\nINJECT"));
+    assert!(!result.text().contains("spoof\nINJECT"));
+    assert!(!result.text().contains('\u{1b}'));
+    assert!(!result.text().contains('\u{202e}'));
+    assert!(result.text().contains("bidi\\u202ename"));
+    let decoded: Vec<String> = result
+        .text()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    assert!(decoded.iter().any(|name| name == "quote\"backslash\\"));
+    assert!(decoded.iter().any(|name| name == "bidi\u{202e}name"));
+    assert!(!result.text().contains(&fake_token));
+    assert!(!result.text().contains("protected"));
+    assert!(!result.text().contains('\u{fffd}'));
+    assert!(result.text().contains("entries skipped"));
+
+    std::fs::create_dir(root.join("policy-only")).unwrap();
+    std::fs::write(root.join("policy-only/protected"), "").unwrap();
+    let call = ToolCall {
+        id: "list".into(),
+        name: "list_files".into(),
+        input: json!({"path":"policy-only"}),
+    };
+    let result = recode_tools::prepare(&call, &root)
+        .unwrap()
+        .run_with(&root, &options);
+    assert!(!result.is_error, "{}", result.text());
+    assert_eq!(result.text(), "[no visible entries]");
+}
+
+#[test]
+fn listing_limits_output_without_splitting_names() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    for index in 0..300 {
+        let name = format!("{index:04}-{}", "x".repeat(100));
+        std::fs::write(root.join(name), "").unwrap();
+    }
+    let call = ToolCall {
+        id: "list".into(),
+        name: "list_files".into(),
+        input: json!({}),
+    };
+    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert!(result.text().len() <= 24 * 1024);
+    assert!(result.text().contains("24 KiB output limit"));
+    assert!(
+        result
+            .text()
+            .lines()
+            .filter(|line| !line.starts_with('['))
+            .all(|line| line.len() == 107)
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn listing_refuses_a_project_root_replaced_by_a_symlink() {
     use recode_core::ToolCall;
     use serde_json::json;
@@ -182,7 +288,7 @@ fn listing_nested_directories_marks_links_and_truncates_large_results() {
         .run(&root);
     assert!(!result.is_error, "{}", result.text());
     assert!(result.text().contains("inside.txt"));
-    assert!(result.text().contains("link (symlink)"));
+    assert!(result.text().contains("\"link\" (symlink)"));
 
     std::fs::create_dir(root.join("many")).unwrap();
     for index in 0..1001 {

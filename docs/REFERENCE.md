@@ -1835,8 +1835,10 @@ No live model was tested in this environment.
   would change line numbers. `read_file` and `edit_file` reads open files relative to the project
   directory without following links; hard-linked files and paths beyond 32 components or 4,096 bytes
   are refused. `list_files` opens directory components without following links and returns at most
-  1,000 entries with a truncation notice. Its directory paths have the same 32-component,
-  4,096-byte and 255-byte-per-component limits, and entry types can change after observation. The
+  1,000 entries and 24 KiB with a truncation notice. It returns names as JSON strings, escapes control and bidirectional formatting
+  characters, omits non-UTF-8 and credential-like names with a notice, and applies the read policy
+  to each entry. The scanner does not recognize every secret. Its directory paths have the same
+  32-component, 4,096-byte and 255-byte-per-component limits, and entry types can change after observation. The
   subsequent edit write, other file-tool path checks, and concurrent changes to an opened file or
   its mount can still race; these checks are not an OS sandbox.
 - Search uses the native regex engine with ignore-aware walking. Recognized secrets are redacted
