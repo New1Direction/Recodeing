@@ -117,10 +117,6 @@ pub(super) fn sensitive_name(name: &std::ffi::OsStr) -> bool {
             .any(|suffix| name.ends_with(suffix))
 }
 
-pub(super) fn read_snapshot_file(path: &Path) -> Result<Vec<u8>, String> {
-    read_with_limit(path, MAX_FILE_BYTES)
-}
-
 pub(super) fn read_worker_file(path: &Path) -> Result<Vec<u8>, String> {
     read_with_limit(path, MAX_WORKER_FILE_BYTES)
 }
@@ -140,7 +136,7 @@ fn open_file_beneath(root: &File, relative: &Path) -> Result<File, String> {
 }
 
 /// Read bytes and permissions from one file opened relative to a directory handle.
-fn read_file_beneath(
+pub(super) fn read_file_beneath(
     root: &File,
     relative: &Path,
     max_bytes: u64,

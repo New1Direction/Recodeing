@@ -351,6 +351,10 @@ pub fn plan(
             return Err(invalid("a retained copy is not a directory"));
         }
     }
+    let base_root = recode_ffi::open_directory(&base)
+        .map_err(|_| invalid("cannot open the retained baseline"))?;
+    let work_root = recode_ffi::open_directory(&work)
+        .map_err(|_| invalid("cannot open the retained proposal"))?;
     let before = snapshot::files(&base).map_err(invalid)?;
     let after = snapshot::files(&work).map_err(invalid)?;
     let names: BTreeSet<_> = before.keys().chain(after.keys()).cloned().collect();
@@ -359,39 +363,37 @@ pub fn plan(
     let mut diff = String::new();
     let mut diff_truncated = false;
     for name in names {
-        if let (Some(before_path), Some(after_path)) = (before.get(&name), after.get(&name)) {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let old_meta = fs::symlink_metadata(before_path)
-                    .map_err(|_| invalid("cannot inspect a retained file"))?;
-                let new_meta = fs::symlink_metadata(after_path)
-                    .map_err(|_| invalid("cannot inspect a proposed file"))?;
-                if !old_meta.is_file()
-                    || !new_meta.is_file()
-                    || old_meta.file_type().is_symlink()
-                    || new_meta.file_type().is_symlink()
-                {
-                    return Err(invalid("a retained file is not regular"));
-                }
-                if old_meta.permissions().mode() & 0o7777 != new_meta.permissions().mode() & 0o7777
-                {
-                    return Err(invalid(
-                        "permission changes for existing files are unsupported",
-                    ));
-                }
+        let relative = Path::new(&name);
+        let old_entry = if before.contains_key(&name) {
+            Some(
+                snapshot::read_file_beneath(&base_root, relative, MAX_FILE_BYTES)
+                    .map_err(invalid)?,
+            )
+        } else {
+            None
+        };
+        let new_entry = if after.contains_key(&name) {
+            Some(
+                snapshot::read_file_beneath(&work_root, relative, MAX_FILE_BYTES)
+                    .map_err(invalid)?,
+            )
+        } else {
+            None
+        };
+        #[cfg(unix)]
+        if let (Some((_, old_permissions)), Some((_, new_permissions))) = (&old_entry, &new_entry) {
+            use std::os::unix::fs::PermissionsExt;
+            if old_permissions.mode() & 0o7777 != new_permissions.mode() & 0o7777 {
+                return Err(invalid(
+                    "permission changes for existing files are unsupported",
+                ));
             }
         }
-        let old = before
-            .get(&name)
-            .map(|path| snapshot::read_snapshot_file(path))
-            .transpose()
-            .map_err(invalid)?;
-        let new = after
-            .get(&name)
-            .map(|path| snapshot::read_snapshot_file(path))
-            .transpose()
-            .map_err(invalid)?;
+        let old = old_entry.map(|(bytes, _)| bytes);
+        let (new, new_permissions) = match new_entry {
+            Some((bytes, permissions)) => (Some(bytes), Some(permissions)),
+            None => (None, None),
+        };
         total = total
             .checked_add(old.as_ref().map_or(0, Vec::len))
             .and_then(|n| n.checked_add(new.as_ref().map_or(0, Vec::len)))
@@ -410,7 +412,6 @@ pub fn plan(
         if changes.len() == MAX_CHANGES {
             return Err(invalid("more than 200 files changed"));
         }
-        let relative = Path::new(&name);
         if snapshot::safe_relative(relative).as_deref() != Some(name.as_str())
             || restricted_path(relative)
         {
@@ -426,21 +427,15 @@ pub fn plan(
             clean_text_bytes(old)?;
         }
         clean_text_bytes(&new)?;
-        let path = after
-            .get(&name)
-            .ok_or_else(|| invalid("a proposed file is missing"))?;
-        let meta =
-            fs::symlink_metadata(path).map_err(|_| invalid("cannot inspect a proposed file"))?;
-        if !meta.is_file() || meta.file_type().is_symlink() {
-            return Err(invalid("a proposed file is not regular"));
-        }
         #[cfg(unix)]
         let new_mode = {
             use std::os::unix::fs::PermissionsExt;
-            if meta.permissions().mode() & 0o7000 != 0 {
+            let permissions =
+                new_permissions.ok_or_else(|| invalid("a proposed file is missing"))?;
+            if permissions.mode() & 0o7000 != 0 {
                 return Err(invalid("special permission bits are unsupported"));
             }
-            meta.permissions().mode() & 0o777
+            permissions.mode() & 0o777
         };
         #[cfg(not(unix))]
         return Err(invalid("handoff requires Unix-style permissions"));
@@ -1382,6 +1377,27 @@ mod tests {
         ));
         assert_eq!(fs::read_to_string(f.project.join("file")).unwrap(), "old");
         assert_eq!(fs::read_to_string(f.project.join("alias")).unwrap(), "old");
+    }
+
+    #[test]
+    fn hard_linked_retained_files_are_refused_without_reading_them_into_a_plan() {
+        for directory in ["base", "work"] {
+            let f = Fixture::new(None);
+            f.put("base", "file", "old");
+            f.put("work", "file", "new");
+            f.put("project", "file", "old");
+            let outside = f.temp.path().join("outside.txt");
+            let value = if directory == "base" { "old" } else { "new" };
+            fs::write(&outside, value).unwrap();
+            let linked = f.workspace.join(directory).join("file");
+            fs::remove_file(&linked).unwrap();
+            fs::hard_link(&outside, &linked).unwrap();
+
+            assert!(matches!(f.plan(), Err(HandoffError::Invalid(_))));
+            assert!(!f.workspace.join("apply.jsonl").exists());
+            assert_eq!(fs::read_to_string(f.project.join("file")).unwrap(), "old");
+            assert_eq!(fs::read_to_string(outside).unwrap(), value);
+        }
     }
 
     #[test]

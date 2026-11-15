@@ -1174,8 +1174,9 @@ The initial copy opens source files relative to an opened project directory with
 links; files that cannot be opened safely count as unsupported. This is not an atomic view:
 ancestor links, mount changes, renames, concurrent writes and special-file replacement remain
 outside that check. Editable helpers, standalone swarms and local workers use the same initial reader.
-Diff generation and check-copy construction also open input files relative to directory handles;
-retained handoff planning and worker fingerprinting use separate checks that can race.
+Diff generation, check-copy construction and retained handoff planning also open input files
+relative to directory handles; handoff target checks and worker fingerprinting use separate checks
+that can race.
 The final report is limited to 16 KiB; omitted report text is not retained. Tool failures are counted, and claims
 need verification. The task and relevant file contents can reach your chosen model provider and
 incur charges. Temporary copies are normally deleted but may remain after interruption or a crash.
@@ -1433,7 +1434,9 @@ recode --swarm-plan /path/to/swarm-workspace
 The plan lists created and updated files, shows a bounded diff, and prints a plan ID. It checks
 each affected project file against the swarm's starting copy. A file changed in the project, an
 already occupied new-file destination, or a symlink in an affected path is a conflict. If the
-diff is truncated or control characters are replaced, inspect the actual files in the workspace
+retained baseline or proposal contains a hard-linked file, planning is refused. It reads retained
+contents and permissions from the same file opened relative to a directory handle.
+If the diff is truncated or control characters are replaced, inspect the actual files in the workspace
 before deciding. A failed requested check or an incomplete swarm run prevents a plan. For a host
 check with a retained input reference, the plan compares that reference's regular-file contents
 and modes with the current proposal. Older runs and VM checks report the comparison as unknown.
