@@ -151,6 +151,10 @@ Removing a personal server from your settings prevents it being selected in a fu
 - Tool output and descriptions are external data. A server can change behavior without notice,
   and a call that was already sent may have an unknown outcome. Recodeing does not automatically
   retry it. Redaction is limited and may miss secrets or encoded values.
+- A tool list is refused if a raw tool name, title, description, or schema key matches a known
+  credential pattern, even if the tool is excluded by `include_tools`. After a refused refresh,
+  server status reports the error and calls stay blocked until a clean list is received. This
+  check can flag non-secrets and cannot find every secret.
 - The CLI has no MCP OAuth login command. Review IDs do not verify server binaries, files, or
   environment values. Inspection is offline and cannot prove that a server will connect or is safe.
 

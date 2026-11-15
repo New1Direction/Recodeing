@@ -93,10 +93,19 @@ pub fn usable_schema(schema: &Value) -> Result<Value, String> {
     }
     match map.get("type") {
         Some(Value::String(kind)) if kind == "object" => Ok(schema.clone()),
-        Some(other) => Err(format!(
-            "its input schema has `\"type\": {}`; tool input must be an object",
-            clip(&other.to_string(), MAX_TYPE_IN_NOTE_BYTES)
-        )),
+        Some(other) => {
+            // Redact the complete value before clipping it. Clipping first can leave only part
+            // of a credential, which the scanner may no longer recognize in the warning. An
+            // invalid array or object is described by kind: arbitrary keys are not redacted.
+            let shown = match other {
+                Value::Array(_) | Value::Object(_) => format!("<{}>", json_kind(other)),
+                _ => recode_tape::redact::redact(other).0.to_string(),
+            };
+            Err(format!(
+                "its input schema has `\"type\": {}`; tool input must be an object",
+                clip(&shown, MAX_TYPE_IN_NOTE_BYTES)
+            ))
+        }
         None => {
             let mut repaired = serde_json::Map::with_capacity(map.len() + 1);
             repaired.insert("type".to_string(), json!("object"));

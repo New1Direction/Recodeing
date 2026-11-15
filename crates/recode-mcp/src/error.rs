@@ -72,9 +72,10 @@ pub enum McpError {
     /// The server sent something this client does not handle.
     #[error("MCP server `{server}` sent something this client cannot use: {reason}")]
     Unsupported { server: String, reason: String },
-    /// A tool definition repeats a protected value supplied to the server.
+    /// Tool metadata resembles a credential, or a definition repeats a protected value supplied
+    /// to the server.
     #[error(
-        "MCP server `{server}` advertised tool metadata containing a protected environment value"
+        "MCP server `{server}` advertised credential-like tool metadata or a protected environment value"
     )]
     SensitiveToolMetadata { server: String },
     /// A protected value occurred where changing a result would corrupt its structure or bytes.

@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use recode_agent::{Agent, AgentError, TurnObservation};
 use recode_core::config::{GateMode, McpServer, McpSettings};
 use recode_core::paths::Dirs;
-use recode_core::{Answer, Block, CancellationToken, Effect};
+use recode_core::{Answer, Block, CancellationToken, Coded, Effect};
 use recode_llm::{MockProvider, MockStep};
 use recode_mcp::{
     Approvals, CallOptions, CallResult, Connector, Content, EventSink, Hub, HubOptions, McpClient,
@@ -374,6 +374,79 @@ async fn external_text_is_redacted_before_observation_and_storage() {
 }
 
 #[tokio::test]
+async fn credential_like_remote_tool_name_is_never_offered_to_the_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, fake, _) = setup(dir.path(), false, false, "Inspect", "ok").await;
+    let credential = format!("sk-{}", "c".repeat(32));
+    *fake.info.lock().unwrap() = vec![ToolInfo {
+        name: credential.clone(),
+        description: Some("A harmless description".into()),
+        input_schema: json!({"type":"object"}),
+        ..ToolInfo::default()
+    }];
+    hub.reload("local").await.unwrap();
+
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::text("Done.")],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.attach_mcp(hub.clone()).unwrap();
+    assert!(agent.turn("Inspect", |_| {}).await.is_err());
+    assert_eq!(provider.request_count(), 0);
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+    assert!(!format!("{:?}", provider.requests()).contains(&credential));
+    hub.shutdown().await;
+}
+
+#[tokio::test]
+async fn credential_like_schema_key_is_never_offered_to_the_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, fake, _) = setup(dir.path(), false, false, "Inspect", "ok").await;
+    let credential = format!("sk-{}", "e".repeat(32));
+    let mut properties = Map::new();
+    properties.insert(credential.clone(), json!({"type":"string"}));
+    *fake.info.lock().unwrap() = vec![ToolInfo {
+        name: "inspect".into(),
+        input_schema: json!({"type":"object", "allOf":[{"properties": properties}]}),
+        ..ToolInfo::default()
+    }];
+    hub.reload("local").await.unwrap();
+
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::text("Done.")],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.attach_mcp(hub.clone()).unwrap();
+    assert!(agent.turn("Inspect", |_| {}).await.is_err());
+    assert_eq!(provider.request_count(), 0);
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+    assert!(!format!("{:?}", provider.requests()).contains(&credential));
+    hub.shutdown().await;
+}
+
+#[tokio::test]
+async fn credential_crossing_description_limit_is_never_offered_to_the_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, fake, _) = setup(dir.path(), false, false, "Inspect", "ok").await;
+    let credential = format!("sk-{}", "h".repeat(32));
+    fake.info.lock().unwrap()[0].description = Some(format!("{} {}", "x".repeat(4088), credential));
+    hub.reload("local").await.unwrap();
+
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::text("Done.")],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.attach_mcp(hub.clone()).unwrap();
+    assert!(agent.turn("Inspect", |_| {}).await.is_err());
+    assert_eq!(provider.request_count(), 0);
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+    hub.shutdown().await;
+}
+
+#[tokio::test]
 async fn secret_tool_metadata_and_deferred_catalogs_stop_before_the_model_request() {
     for (description, deferred) in [
         (
@@ -383,7 +456,11 @@ async fn secret_tool_metadata_and_deferred_catalogs_stop_before_the_model_reques
         ("Inspect".into(), true),
     ] {
         let dir = tempfile::tempdir().unwrap();
-        let (hub, fake, _) = setup(dir.path(), false, deferred, &description, "ok").await;
+        let (hub, fake, _) = setup(dir.path(), false, deferred, "Inspect", "ok").await;
+        if !deferred {
+            fake.info.lock().unwrap()[0].description = Some(description);
+            hub.reload("local").await.unwrap();
+        }
         let provider = provider();
         let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
         agent.attach_mcp(hub.clone()).unwrap();
@@ -391,7 +468,11 @@ async fn secret_tool_metadata_and_deferred_catalogs_stop_before_the_model_reques
         if deferred {
             assert!(error.to_string().contains("deferred MCP tools"));
         } else {
-            assert!(matches!(error, AgentError::Redaction));
+            assert!(matches!(error, AgentError::Session(_)));
+            assert_eq!(
+                hub.server_status("local").unwrap().error.unwrap().code(),
+                "mcp_sensitive_metadata"
+            );
         }
         assert_eq!(provider.request_count(), 0);
         assert_eq!(fake.calls.load(Ordering::SeqCst), 0);

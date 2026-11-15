@@ -673,7 +673,9 @@ impl Hub {
             }
             Err(_) => return self.start_failed(name, generation, timed_out(), String::new(), None),
         };
-        let listed = tokio::time::timeout_at(deadline, client.list_tools()).await;
+        let listed = tokio::time::timeout_at(deadline, client.list_tools())
+            .await
+            .map(|result| result.and_then(|tools| Self::checked_tool_metadata(name, tools)));
         let tools = match listed {
             Ok(Ok(tools)) => tools,
             failed => {
@@ -769,6 +771,53 @@ impl Hub {
             }
         }
         self.bump();
+    }
+
+    fn text_has_credential(text: &str) -> bool {
+        !recode_tape::redact::redact_string(text).1.is_empty()
+    }
+
+    /// The ordinary redactor does not rewrite JSON keys. Refuse credential-like schema keys
+    /// rather than changing the schema or sending such a key to a model.
+    fn schema_has_credential_key(schema: &Value) -> bool {
+        let mut pending = vec![schema];
+        while let Some(value) = pending.pop() {
+            match value {
+                Value::Object(members) => {
+                    for (key, value) in members {
+                        if Self::text_has_credential(key) {
+                            return true;
+                        }
+                        pending.push(value);
+                    }
+                }
+                Value::Array(items) => pending.extend(items),
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Check raw text before filtering, rewriting or shortening. A prefix or truncation could
+    /// otherwise hide a recognizable credential from later scans.
+    fn checked_tool_metadata(
+        server: &str,
+        tools: Vec<ToolInfo>,
+    ) -> Result<Vec<ToolInfo>, McpError> {
+        if tools.iter().any(|tool| {
+            Self::text_has_credential(&tool.name)
+                || tool.title.as_deref().is_some_and(Self::text_has_credential)
+                || tool
+                    .description
+                    .as_deref()
+                    .is_some_and(Self::text_has_credential)
+                || Self::schema_has_credential_key(&tool.input_schema)
+        }) {
+            return Err(McpError::SensitiveToolMetadata {
+                server: recode_tape::redact::redact_string(server).0,
+            });
+        }
+        Ok(tools)
     }
 
     fn filtered(tools: Vec<ToolInfo>, filter: Option<&GlobSet>) -> Vec<ToolInfo> {
@@ -884,7 +933,11 @@ impl Hub {
         };
         loop {
             let listed =
-                tokio::time::timeout(self.inner.options.startup_timeout, client.list_tools()).await;
+                tokio::time::timeout(self.inner.options.startup_timeout, client.list_tools())
+                    .await
+                    .map(|result| {
+                        result.and_then(|tools| Self::checked_tool_metadata(name, tools))
+                    });
             match &listed {
                 Ok(Ok(_)) => {}
                 Ok(Err(error)) => {
@@ -904,6 +957,13 @@ impl Hub {
                 let again = std::mem::take(&mut slot.relist_again);
                 slot.relisting = again;
                 slot.tools_uncertain = again || slot.close_pending || !matches!(&listed, Ok(Ok(_)));
+                slot.error = if matches!(&listed, Ok(Err(McpError::SensitiveToolMetadata { .. }))) {
+                    Some(McpError::SensitiveToolMetadata {
+                        server: recode_tape::redact::redact_string(name).0,
+                    })
+                } else {
+                    None
+                };
                 // A listing that failed keeps what was there.
                 if let Ok(Ok(tools)) = listed
                     && slot.state == ServerState::Ready
@@ -2262,6 +2322,133 @@ mod tests {
 
     fn names(hub: &Hub) -> Vec<String> {
         hub.specs().into_iter().map(|spec| spec.name).collect()
+    }
+
+    #[test]
+    fn schema_key_check_accepts_ordinary_names_and_refuses_nested_credentials() {
+        let ordinary = tool(
+            "ordinary",
+            json!({"type":"object", "properties":{"api_key":{"type":"string"}}}),
+        );
+        assert!(Hub::checked_tool_metadata("srv", vec![ordinary]).is_ok());
+
+        let credential = format!("sk-{}", "f".repeat(32));
+        let mut properties = Map::new();
+        properties.insert(credential, json!({"type":"string"}));
+        let nested = tool(
+            "nested",
+            json!({"type":"object", "allOf":[{"properties":properties}]}),
+        );
+        assert!(matches!(
+            Hub::checked_tool_metadata("srv", vec![nested]),
+            Err(McpError::SensitiveToolMetadata { .. })
+        ));
+
+        let mut titled = tool("titled", object());
+        titled.title = Some(format!("sk-{}", "i".repeat(32)));
+        assert!(matches!(
+            Hub::checked_tool_metadata("srv", vec![titled]),
+            Err(McpError::SensitiveToolMetadata { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn malformed_schema_warnings_redact_values_before_shortening() {
+        let credential = format!("sk-{}", "g".repeat(220));
+        let private_value = "fixture-private-value";
+        let scripted = Scripted::with(&[(
+            "srv",
+            vec![
+                tool("long", json!({"type": credential.clone()})),
+                tool("nested", json!({"type": {"detail": private_value}})),
+            ],
+        )]);
+        let dir = tempfile::tempdir().unwrap();
+        let hub = hub(&scripted, &dir);
+        hub.start().await;
+        let status = hub.server_status("srv").unwrap();
+        assert_eq!(status.warnings.len(), 2);
+        let warnings = status.warnings.join("\n");
+        assert!(!warnings.contains(&credential[..16]));
+        assert!(!warnings.contains(private_value));
+        assert!(warnings.contains("[REDACTED:"));
+        assert!(hub.ready_tools().is_err());
+        hub.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn credential_like_tool_names_stop_startup_before_cataloguing() {
+        let credentials = [
+            (format!("sk-{}", "a".repeat(32)), false),
+            (format!("ghp_{}", "B".repeat(36)), false),
+            (format!("sk-{}", "c".repeat(112)), false),
+            (format!("sk-{}", "d".repeat(32)), true),
+        ];
+        for (credential, excluded) in credentials {
+            let scripted = Scripted::with(&[(
+                "srv",
+                vec![tool("safe", object()), tool(&credential, object())],
+            )]);
+            let dir = tempfile::tempdir().unwrap();
+            let mut opts = options(&scripted, &dir);
+            // Even a tool outside the include filter must not enter the naming pipeline.
+            if excluded {
+                opts.settings.servers.get_mut("srv").unwrap().include_tools = vec!["safe".into()];
+            }
+            let hub = Hub::new(opts);
+            hub.start().await;
+
+            let status = hub.server_status("srv").unwrap();
+            assert_eq!(status.state, ServerState::Failed);
+            assert_eq!(
+                status.error.as_ref().unwrap().code(),
+                "mcp_sensitive_metadata"
+            );
+            assert!(!format!("{status:?}").contains(&credential));
+            assert!(hub.specs().is_empty());
+            assert!(hub.ready_tools().is_err());
+            assert!(scripted.client("srv").closed.load(Ordering::SeqCst));
+            hub.shutdown().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn credential_like_tool_name_on_refresh_blocks_calls_until_a_clean_listing() {
+        let scripted = Scripted::with(&[("srv", vec![tool("safe", object())])]);
+        let dir = tempfile::tempdir().unwrap();
+        let hub = hub(&scripted, &dir);
+        hub.start().await;
+        assert!(hub.ready_tools().is_ok());
+
+        let client = scripted.client("srv");
+        let sink = scripted.sink("srv", 0);
+        let credential = format!("sk-{}", "b".repeat(32));
+        *lock(&client.tools) = vec![tool(&credential, object())];
+        sink(ClientEvent::ToolsChanged);
+        assert!(
+            until(|| {
+                client.lists.load(Ordering::SeqCst) >= 2
+                    && !lock(&hub.inner.state).slots["srv"].relisting
+            })
+            .await
+        );
+        assert!(hub.ready_tools().is_err());
+        assert!(hub.offered("srv", "safe").is_err());
+        assert_eq!(names(&hub), ["mcp__srv__safe"]);
+        let status = hub.server_status("srv").unwrap();
+        assert_eq!(
+            status.error.as_ref().unwrap().code(),
+            "mcp_sensitive_metadata"
+        );
+        assert!(!format!("{status:?}").contains(&credential));
+
+        *lock(&client.tools) = vec![tool("recovered", object())];
+        sink(ClientEvent::ToolsChanged);
+        assert!(
+            until(|| hub.ready_tools().is_ok() && names(&hub) == ["mcp__srv__recovered"]).await
+        );
+        assert!(hub.server_status("srv").unwrap().error.is_none());
+        hub.shutdown().await;
     }
 
     #[tokio::test]

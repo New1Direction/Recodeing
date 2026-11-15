@@ -1015,9 +1015,18 @@ warnings; fragments and encoded values may remain. A tool list is
 refused before a model request if a tool name, title, description or schema contains an exact
 configured `env` or `headers` reference value of at least eight bytes, or a well-formed inherited
 proxy URL containing a username or password. This can also refuse a non-secret value, such as a
-path; inspect the server configuration and metadata to resolve it. Tool results, other inherited
-values, OAuth tokens and some logs are outside the tool-metadata check. For an agent-facing tool
-call, these protected values are also redacted from text and displayed structured values before
+path; inspect the server configuration and metadata to resolve it. The hub also refuses a listing
+when a raw tool name, title, description, or schema object key matches a known credential pattern.
+This check runs before filtering, shortening or naming, and includes tools excluded by
+`include_tools`. If a refresh is refused, the server status shows `mcp_sensitive_metadata` and
+the previous list stays unavailable for calls until a clean refresh succeeds. Pattern matching can
+flag non-secret text, cannot recognize every secret, and does not inspect encoded values. Tool
+results, other inherited values, OAuth tokens and some logs are outside the tool-metadata check.
+The agent's separate metadata scan can also reject schemas that merely define fields with names
+such as `api_key`, even when the schema contains no credential value.
+When an unusable schema is reported, a scalar type value is redacted before the warning is
+shortened; arrays and objects are described by kind without printing their contents.
+For an agent-facing tool call, these protected values are also redacted from text and displayed structured values before
 output is shortened or recorded. If one appears in a structured key or encoded image payload, the
 result is withheld and its effects are treated as unknown; review before retrying. Other inherited
 values, partial or encoded secrets, decoded image contents and OAuth tokens are not covered.
