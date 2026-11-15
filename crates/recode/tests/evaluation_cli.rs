@@ -170,6 +170,14 @@ fn metric_differences_preserve_missing_values_and_large_counts() {
     ] {
         assert!(report["pairs"][1]["metric_differences"][name].is_null());
     }
+    let text = command_text(root, "comparison.json");
+    assert!(!text.status.success());
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains(&format!("output {} tokens", u64::MAX)));
+    assert!(text.contains(&format!(
+        "Output tokens: first higher by {} tokens",
+        u64::MAX
+    )));
 }
 
 #[test]
@@ -198,6 +206,10 @@ fn text_comparison_explains_outcomes_and_available_differences() {
     assert!(text.contains("project-config-rename - attempt 1"));
     assert!(text.contains("first: passed"));
     assert!(text.contains("second: failed (fixture did not match)"));
+    assert!(
+        text.contains("Reported: time 100 ms, input 0 tokens, output 2 tokens, cost 7 micro-USD")
+    );
+    assert!(text.contains("Reported: time 60 ms, input 20 tokens, output 2 tokens, cost unknown"));
     assert!(text.contains("Time: first higher by 40 ms"));
     assert!(text.contains("Input tokens: first lower by 20 tokens"));
     assert!(text.contains("Output tokens: equal"));
@@ -228,6 +240,9 @@ fn text_comparison_reports_unscored_pairs_and_returns_failure() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("first: unscored (run interrupted)"));
     assert!(text.contains("second: passed"));
+    assert!(text.contains(
+        "Reported (possibly partial): time 5 ms, input unknown, output unknown, cost unknown"
+    ));
     assert!(text.contains("Time: unknown"));
     assert!(text.contains("first: unscored (run errored)"));
     assert!(text.contains("second: unscored (not run)"));

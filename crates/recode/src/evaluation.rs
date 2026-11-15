@@ -354,6 +354,35 @@ fn text_outcome(row: &Value) -> Result<&'static str> {
     }
 }
 
+fn text_metric(metrics: &Value, key: &str, unit: &str) -> Result<String> {
+    let value = metrics
+        .get(key)
+        .context("cannot render comparison report")?;
+    if value.is_null() {
+        return Ok("unknown".into());
+    }
+    let amount = value.as_u64().context("cannot render comparison report")?;
+    Ok(format!("{amount} {unit}"))
+}
+
+fn text_reported_metrics(row: &Value) -> Result<String> {
+    let metrics = row
+        .get("metrics")
+        .context("cannot render comparison report")?;
+    let label = if text_field(row, "outcome")? == "unscored" {
+        "Reported (possibly partial)"
+    } else {
+        "Reported"
+    };
+    Ok(format!(
+        "    {label}: time {}, input {}, output {}, cost {}\n",
+        text_metric(metrics, "elapsed_ms", "ms")?,
+        text_metric(metrics, "input_tokens", "tokens")?,
+        text_metric(metrics, "output_tokens", "tokens")?,
+        text_metric(metrics, "cost_micro_usd", "micro-USD")?,
+    ))
+}
+
 fn text_difference(value: &Value, unit: &str) -> Result<String> {
     if value.is_null() {
         return Ok("unknown".into());
@@ -399,14 +428,18 @@ fn render_text(report: &Value) -> Result<String> {
             bail!("cannot render comparison report");
         };
         text.push_str(&format!(
-            "\n{} - attempt {}\n  {}: {}\n  {}: {}\n",
+            "\n{} - attempt {}\n",
             text_field(pair, "case")?,
             text_count(pair, "attempt")?,
-            text_field(first, "arm")?,
-            text_outcome(first)?,
-            text_field(second, "arm")?,
-            text_outcome(second)?,
         ));
+        for row in [first, second] {
+            text.push_str(&format!(
+                "  {}: {}\n",
+                text_field(row, "arm")?,
+                text_outcome(row)?,
+            ));
+            text.push_str(&text_reported_metrics(row)?);
+        }
         let differences = pair
             .get("metric_differences")
             .context("cannot render comparison report")?;

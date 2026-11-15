@@ -1860,9 +1860,11 @@ For a terminal summary of the same results, use:
 recode evaluate compare comparison.json --text
 ```
 
-The text view lists each pair's outcomes and available metric differences, followed by the totals.
-It omits fixture paths and file contents. It uses the same checks as JSON and exits unsuccessfully
-after printing the summary if any pair is unscored. The text is for people; use JSON for scripts.
+The text view lists each run's outcome and reported values, each pair's available metric
+differences, and the totals. Measurements from unscored runs are labeled as possibly partial; their
+pair differences remain unknown. The view omits fixture paths and file contents. It uses the same
+checks as JSON and exits unsuccessfully after printing the summary if any pair is unscored. The text
+is for people; use JSON for scripts.
 
 The input and report use `recode-fixture-comparison-input@v2` and
 `recode-fixture-comparison@v3`. Manifests using an older project suite need their suite updated to
