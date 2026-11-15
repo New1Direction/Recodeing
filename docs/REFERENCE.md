@@ -1654,9 +1654,13 @@ snapshot is refused without running that tool. The report keeps successful and u
 separate and preserves input order. The command exits unsuccessfully if any call was not completed.
 
 The dispatcher limits a batch to 16 calls, four concurrent calls overall and two per worker; the
-default overall limit is two. A call's timeout includes its time in the queue. Expiry after
-dispatch is reported as an unknown outcome and is not retried. A timed-out call keeps its worker
-slot until it actually finishes. Cancelling a batch abandons calls still queued; calls already
+default overall limit is two. A call's timeout includes its time in the queue. The dispatcher
+checks the deadline before starting the worker, including when a spawned task first runs. If its
+wait expires before the worker task can report whether it started, the outcome remains unknown.
+These checks are not a hard real-time guarantee; scheduling can pause between a check and work.
+An observed timeout after dispatch is reported as an unknown outcome and is not retried. A blocked
+runtime can delay the timeout and return a result after the deadline. A timed-out call keeps its
+worker slot until it actually finishes. Cancelling a batch abandons calls still queued; calls already
 dispatched may continue. Results are redacted before they are returned, then cut at 8 KiB
 per call; a raw result above 2 MiB is refused. Snapshot omission counts are included in the report.
 Each dispatcher reserves call IDs for its lifetime, including after cancellation or a

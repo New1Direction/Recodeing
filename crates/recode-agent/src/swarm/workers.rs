@@ -587,12 +587,22 @@ async fn dispatch_one(
             code: "worker_identity_changed".into(),
         };
     }
+    // A semaphore can be ready even when timeout_at's deadline has already passed.
+    if tokio::time::Instant::now() >= deadline {
+        return Outcome::NotDispatched {
+            code: "queue_deadline".into(),
+        };
+    }
     // A timed-out blocking call can keep running. Keep both permits in the detached task until
     // the worker actually returns, so a timeout cannot silently defeat the concurrency limits.
     let worker = entry.worker.clone();
     let mut task = tokio::spawn(async move {
         let _global_permit = global_permit;
         let _worker_permit = worker_permit;
+        // The task can wait to be polled after it was spawned. Do not start stale work.
+        if tokio::time::Instant::now() >= deadline {
+            return WorkerReply::NotDispatched("queue_deadline");
+        }
         worker.call(&call.id, &call.target, call.operation).await
     });
     match tokio::time::timeout_at(deadline, &mut task).await {
@@ -1517,6 +1527,56 @@ mod tests {
             .unwrap();
         assert!(third[0].outcome.is_success());
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn already_expired_call_does_not_reach_a_worker_with_free_slots() {
+        let info = fake_info("local-a", 'a', 'a', 1);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let dispatcher =
+            Dispatcher::new(vec![Arc::new(fake(info.clone(), calls.clone(), "ok"))], 1).unwrap();
+        let expired = tokio::time::Instant::now() - Duration::from_millis(100);
+        let outcome = dispatch_one(
+            request("expired", &info, 1),
+            dispatcher.workers.get("local-a").cloned(),
+            dispatcher.permits.clone(),
+            expired,
+        )
+        .await;
+        tokio::task::yield_now().await;
+        assert!(matches!(&outcome, Outcome::NotDispatched {code} if code == "queue_deadline"));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_spawned_call_that_starts_after_its_deadline_does_not_invoke_the_worker() {
+        use std::future::Future;
+        use std::task::Context;
+
+        let info = fake_info("local-a", 'a', 'a', 1);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let dispatcher =
+            Dispatcher::new(vec![Arc::new(fake(info.clone(), calls.clone(), "ok"))], 1).unwrap();
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(250);
+        let mut dispatch = Box::pin(dispatch_one(
+            request("late", &info, 250),
+            dispatcher.workers.get("local-a").cloned(),
+            dispatcher.permits.clone(),
+            deadline,
+        ));
+        let mut context = Context::from_waker(futures_util::task::noop_waker_ref());
+        assert!(dispatch.as_mut().poll(&mut context).is_pending());
+        // Advance the clock before the spawned task gets a chance to run.
+        tokio::time::advance(Duration::from_millis(300)).await;
+        let outcome = dispatch.await;
+        // A timed-out spawned task retains the permit until it decides whether to call.
+        let permit = dispatcher.permits.acquire().await.unwrap();
+        drop(permit);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(matches!(
+            outcome,
+            Outcome::NotDispatched { .. } | Outcome::OutcomeUnknown { .. }
+        ));
     }
 
     #[tokio::test]
