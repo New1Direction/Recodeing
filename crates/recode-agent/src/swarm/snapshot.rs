@@ -109,30 +109,7 @@ pub(super) fn excluded_directory(name: &std::ffi::OsStr) -> bool {
 }
 
 pub(super) fn sensitive_name(name: &std::ffi::OsStr) -> bool {
-    let Some(name) = name.to_str() else {
-        return true;
-    };
-    let name = name.to_ascii_lowercase();
-    matches!(
-        name.as_str(),
-        ".env"
-            | ".envrc"
-            | ".npmrc"
-            | ".pypirc"
-            | ".netrc"
-            | ".htpasswd"
-            | ".dockercfg"
-            | ".git-credentials"
-            | "credentials.json"
-            | "secrets.json"
-            | "id_rsa"
-            | "id_dsa"
-            | "id_ecdsa"
-            | "id_ed25519"
-    ) || name.starts_with(".env.")
-        || [".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"]
-            .iter()
-            .any(|suffix| name.ends_with(suffix))
+    recode_core::paths::sensitive_project_component(name)
 }
 
 pub(super) fn read_worker_file(
@@ -968,6 +945,11 @@ fn copy_work(snapshot: &Snapshot, name: &str) -> Result<PathBuf, String> {
     let source = files(&snapshot.work)?;
     let mut total = 0u64;
     for name in source.keys() {
+        if Path::new(name).components().any(|component| {
+            matches!(component, Component::Normal(part) if recode_core::paths::sensitive_project_component(part))
+        }) {
+            return Err("the retained copy contains a sensitive path".into());
+        }
         let (bytes, permissions) =
             read_file_beneath(&source_root, Path::new(name), MAX_FILE_BYTES)?;
         total = total
@@ -1021,6 +1003,18 @@ mod tests {
         assert!(error.contains("credential-like"));
         assert!(!error.contains(&fake_secret));
         assert!(!snapshot.root.join("check/file").exists());
+    }
+
+    #[test]
+    fn check_copy_refuses_sensitive_paths_without_recognized_credentials() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        fs::create_dir(&project).unwrap();
+        let snapshot = create(&project, temp.path(), temp.path(), None).unwrap();
+        fs::write(snapshot.work.join(".env"), "short value").unwrap();
+        let error = check_copy(&snapshot).unwrap_err();
+        assert!(error.contains("sensitive"));
+        assert!(!snapshot.root.join("check/.env").exists());
     }
 
     #[cfg(unix)]

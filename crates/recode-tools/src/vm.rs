@@ -73,7 +73,9 @@ pub enum VmError {
     Digest,
     #[error("the VM project copy contains unsupported paths, files, or exceeds its limits")]
     Project,
-    #[error("the VM input contains credential-like text; the check was not started")]
+    #[error(
+        "the VM input contains a sensitive path or credential-like text; the check was not started"
+    )]
     SensitiveInput,
     #[error("secure randomness is unavailable for the VM result protocol")]
     Random,
@@ -579,6 +581,11 @@ fn build_archive_with_hooks(
         {
             return Err(VmError::Project);
         }
+        if relative.components().any(|part| {
+            matches!(part, Component::Normal(name) if recode_core::paths::sensitive_project_component(name))
+        }) {
+            return Err(VmError::SensitiveInput);
+        }
         let name = relative.to_str().ok_or(VmError::Project)?;
         if name.chars().any(char::is_control) || name.len() > 1024 {
             return Err(VmError::Project);
@@ -841,6 +848,7 @@ mod tests {
         let bytes = [0, 255, 66, 17];
         fs::write(&file, bytes).unwrap();
         fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(temp.path().join("public.crt"), "public certificate fixture").unwrap();
         let archive = build_archive(temp.path(), b"busybox", "true", "MARK", &[]).unwrap();
         let name = b"work/nested/file\0";
         let position = archive
@@ -855,6 +863,11 @@ mod tests {
         .unwrap();
         assert_eq!(mode, 0o100755);
         assert!(archive.windows(bytes.len()).any(|window| window == bytes));
+        assert!(
+            archive
+                .windows(b"work/public.crt\0".len())
+                .any(|window| window == b"work/public.crt\0")
+        );
     }
 
     #[test]
@@ -894,6 +907,31 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn archive_refuses_known_sensitive_paths_without_recognized_credentials() {
+        for name in [
+            ".env",
+            ".ENV.local",
+            ".env.example",
+            "credentials.json",
+            "keys/service.key",
+            ".ssh/config",
+            ".aws/config",
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "short value").unwrap();
+            assert!(
+                matches!(
+                    build_archive(temp.path(), b"busybox", "true", "MARK", &[]),
+                    Err(VmError::SensitiveInput)
+                ),
+                "accepted {name}"
+            );
+        }
+    }
+
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[test]
     fn credential_like_project_content_stops_before_qemu_starts() {
@@ -930,6 +968,13 @@ mod tests {
         assert_eq!(result.data["outcome_unknown"], false);
         assert!(result.text().contains("credential-like"));
         assert!(!result.text().contains(&fake_secret));
+        assert!(!sentinel.exists());
+        fs::remove_file(project.join("file")).unwrap();
+        fs::write(project.join(".env"), "short value").unwrap();
+        let sensitive_path = run_vm_check(&config, &project, "true", 1000);
+        assert!(sensitive_path.is_error);
+        assert_eq!(sensitive_path.data["outcome_unknown"], false);
+        assert!(sensitive_path.text().contains("sensitive path"));
         assert!(!sentinel.exists());
     }
 

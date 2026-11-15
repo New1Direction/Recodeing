@@ -12,6 +12,7 @@
 use crate::error::CoreError;
 use crate::ids::TakeId;
 use crate::names::{PROJECT_DIR, SETTINGS_FILE, USER_DIR};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 /// The per-user directories.
@@ -129,6 +130,42 @@ pub fn project_settings_file(root: &Path) -> PathBuf {
     project_dir(root).join(SETTINGS_FILE)
 }
 
+/// Recognize project path components that commonly contain private configuration or keys.
+/// This is a conservative name check, not proof that other paths contain no secrets.
+/// Non-UTF-8 components are treated as sensitive because their names cannot be classified here.
+pub fn sensitive_project_component(name: &OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return true;
+    };
+    let name = name.to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        ".env"
+            | ".envrc"
+            | ".npmrc"
+            | ".pypirc"
+            | ".netrc"
+            | ".htpasswd"
+            | ".dockercfg"
+            | ".git-credentials"
+            | "credentials.json"
+            | "secrets.json"
+            | "id_rsa"
+            | "id_dsa"
+            | "id_ecdsa"
+            | "id_ed25519"
+            | ".ssh"
+            | ".gnupg"
+            | ".aws"
+            | ".kube"
+            | ".azure"
+            | ".recode"
+    ) || name.starts_with(".env.")
+        || [".pem", ".key", ".p12", ".pfx", ".jks", ".keystore"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+}
+
 /// Walk up from `start` to the nearest directory holding `.git` or `.recode`. Falls back to
 /// `start` itself. `exists` is injected so the function stays pure.
 pub fn find_project_root(start: &Path, exists: impl Fn(&Path) -> bool) -> PathBuf {
@@ -146,6 +183,40 @@ pub fn find_project_root(start: &Path, exists: impl Fn(&Path) -> bool) -> PathBu
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn sensitive_project_components_are_conservative_and_case_insensitive() {
+        for name in [
+            ".env",
+            ".ENV.local",
+            ".env.example",
+            "credentials.json",
+            "service.KEY",
+            ".SSH",
+            ".aws",
+            ".recode",
+        ] {
+            assert!(
+                sensitive_project_component(OsStr::new(name)),
+                "accepted {name}"
+            );
+        }
+        for name in ["src", "example.txt", "key.rs", "environment", "public.crt"] {
+            assert!(
+                !sensitive_project_component(OsStr::new(name)),
+                "refused {name}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_project_component_is_sensitive() {
+        use std::os::unix::ffi::OsStrExt;
+        assert!(sensitive_project_component(OsStr::from_bytes(
+            b"bad\xffname"
+        )));
+    }
 
     fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
         let map: HashMap<String, String> = pairs

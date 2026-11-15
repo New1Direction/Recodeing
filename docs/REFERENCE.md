@@ -1357,10 +1357,12 @@ sandbox cannot protect paths inside `/tmp` or `/dev/shm`, so checks are refused 
 swarm copies are there. Use a project and an existing `--swarm-dir` outside those locations if the
 host supports the sandbox.
 
-When building a check, review checkpoint or editable sibling copy, Recodeing scans each file for
-recognized credential-like text before writing it. It stops if it finds any; a partial copy of earlier
-files can remain, and the original work copy is not erased. Detection is incomplete and may also
-reject examples that resemble credentials.
+When building a check, review checkpoint or editable sibling copy, Recodeing refuses common sensitive
+path names and scans each file for recognized credential-like text before writing it. It stops if it
+finds either; a partial copy of earlier files can remain, and the original work copy is not erased.
+The ASCII case-insensitive name check covers `.env` and `.env.*` (including `.env.example`), common
+credential files, private-key suffixes, and directories such as `.ssh` and `.aws`.
+Detection is incomplete and may also reject examples that resemble credentials.
 
 Add `--swarm-review-repair` to have the builder consider the first review and then have the
 reviewer inspect the result again. The original diff, final diff, and diff since the first review
@@ -1747,10 +1749,11 @@ The check command and its test inputs are visible to code running in the guest. 
 opened beneath a pinned directory without following links; hard-linked files and observed changes
 during the copy are refused before the VM starts. Directory identity is checked during and after
 the copy. This is not an atomic snapshot: mount changes, transient replacements and concurrent
-writes can still race the checks. Before writing the guest image, Recodeing refuses recognized
-credential-like text in the command, relative file paths or project contents; binary files are
-scanned through a lossy text view. Detection is incomplete and can reject example strings, so use
-an appropriately filtered project copy. No test room can make malicious code trustworthy.
+writes can still race the checks. Before writing the guest image, Recodeing refuses common sensitive
+path names and recognized credential-like text in the command, relative file paths or project
+contents; binary files are scanned through a lossy text view. Detection is incomplete and can reject
+example files or strings, so use an appropriately filtered project copy. No test room can make
+malicious code trustworthy.
 
 For an offline, scripted example, start in the Recodeing checkout after building the binary:
 

@@ -33,12 +33,16 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `recode-gate` | The pipeline every tool call crosses | core |
 | `recode-ext` | Settings files, charts, riffs, presets, pedals | core |
 | `recode-mcp` | MCP client behind one small trait | core |
-| `recode-tools` | The built-in tools (`docs/TOOLS.md`) and rack tools | core, ffi, ext |
+| `recode-tools` | The built-in tools (`docs/TOOLS.md`) and rack tools | core, ffi, ext, tape |
 | `recode-agent` | The loop: turns, dispatch, punch-in, bounce, overdubs, players | all of the above |
 | `recode-line` | Line out (`recode-line@v1`) | core |
 | `recode-tui` | The terminal UI | core, ffi |
 | `recode-server` | Control Room, decks, the sequencer | core, store |
 | `recode` | The binary: argument parsing and wiring | everything |
+
+`recode-core::paths::sensitive_project_component` supplies a conservative shared name check for
+swarm copies and VM packaging. It is not an exhaustive secret detector; both paths also scan file
+contents for recognized credentials before writing their copies.
 
 ## One turn
 
