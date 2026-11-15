@@ -2009,8 +2009,10 @@ To run three different, behavioral C exercises instead, supply a VM configuratio
   --mock examples/mock-code-eval.json --model offline
 ```
 
-This preflights the compiler before model calls, then compiles and runs candidate solutions and
-fixed tests in a fresh guest per attempt. The report format is `recode-code-eval@v4`. The harness
+Before model calls, this checks that the compiler can run a program with a four-byte `int` and
+return the harness's success status. It then compiles and runs candidate solutions and fixed tests
+in a fresh guest per attempt. This preflight does not prove that the compiler is trustworthy. The
+report format is `recode-code-eval@v4`. The harness
 returns a distinct success code after completing its checks; the wrapper maps that to a passing guest
 exit. An early ordinary zero exit is a failure. Exit code one reports a failed compile or test, and
 other or missing guest exit codes are unscored because their cause is uncertain. A VM or compiler

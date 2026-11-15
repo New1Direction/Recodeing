@@ -191,6 +191,74 @@ async fn unexpected_guest_exit_is_unscored_in_the_code_suite() {
     assert_eq!(report.paired_summary().unscored, 3);
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[tokio::test]
+async fn compiler_that_discards_program_exit_status_stops_before_model_requests() {
+    use serde_json::json;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let qemu = temp.path().join("fake-qemu");
+    // Execute the actual preflight shell from the guest archive with a fake compiler that
+    // always returns zero, without launching a guest or running any model-written code.
+    fs::write(
+        &qemu,
+        r#"#!/usr/bin/python3
+import os, re, subprocess, sys
+data = open(sys.argv[sys.argv.index('-initrd') + 1], 'rb').read()
+marker = re.search(rb'RECODE_VM_RESULT_[0-9a-f]{32}', data).group().decode()
+offset = 0
+check = None
+while data[offset:offset+6] == b'070701':
+    size = int(data[offset+54:offset+62], 16)
+    name_size = int(data[offset+94:offset+102], 16)
+    name = data[offset+110:offset+110+name_size-1]
+    offset = (offset + 110 + name_size + 3) & ~3
+    contents = data[offset:offset+size]
+    offset = (offset + size + 3) & ~3
+    if name == b'check':
+        check = contents.decode()
+        break
+root = os.path.dirname(os.path.realpath(__file__))
+if check is None or '/tmp/smoke.c' not in check:
+    status = 1
+else:
+    check = check.replace('/tmp/smoke.c', root + '/smoke.c')
+    status = subprocess.run(['/bin/sh', '-c', check],
+        env={'PATH': root + ':/usr/bin:/bin', 'HOME': root},
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+print(marker + ':' + str(status))
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&qemu, fs::Permissions::from_mode(0o755)).unwrap();
+    let tcc = temp.path().join("tcc");
+    fs::write(&tcc, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&tcc, fs::Permissions::from_mode(0o755)).unwrap();
+    let dummy = temp.path().join("dummy");
+    fs::write(&dummy, b"test-only asset").unwrap();
+    let asset = |path: &Path| json!({"path":path, "sha256":hex::encode(recode_ffi::sha256(&fs::read(path).unwrap()))});
+    let config = temp.path().join("vm.json");
+    fs::write(
+        &config,
+        serde_json::to_vec(&json!({"format":"recode-vm@v1", "qemu":asset(&qemu),
+        "kernel":asset(&dummy), "busybox":asset(&dummy), "bios":asset(&dummy),
+        "linuxboot_dma":asset(&dummy), "kvmvapic":asset(&dummy)}))
+        .unwrap(),
+    )
+    .unwrap();
+    let provider = Arc::new(MockProvider::with_steps("mock", vec![]));
+    let vm = Arc::new(recode_tools::VmConfig::from_file(&config).unwrap());
+    let mut settings = options();
+    settings.code_vm = Some(vm);
+    assert!(matches!(
+        eval::run(provider.clone(), settings, |_, _, _| {}).await,
+        Err(eval::EvalError::Infrastructure)
+    ));
+    assert!(provider.requests().is_empty());
+}
+
 #[tokio::test]
 async fn missing_vm_compiler_stops_before_any_model_request() {
     use serde_json::json;

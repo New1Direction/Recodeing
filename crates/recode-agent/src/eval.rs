@@ -38,6 +38,8 @@ const CODE_CASES: [Case; 3] = [Case::CClamp, Case::CFind, Case::CSaturate];
 const MAX_FILES: usize = 32;
 const MAX_DEPTH: usize = 8;
 const MAX_BYTES: u64 = 256 * 1024;
+// Verify that the guest compiler can run a program and propagate the harness success status.
+const CODE_PREFLIGHT_COMMAND: &str = "printf 'int main(void){return sizeof(int)==4 ? 42 : 1;}\\n' > /tmp/smoke.c && command -v tcc >/dev/null || exit 126\ntcc -run /tmp/smoke.c\n[ \"$?\" -eq 42 ]";
 
 #[derive(Clone, Copy)]
 enum Case {
@@ -629,8 +631,11 @@ pub async fn run(
     if let Some(vm) = &options.code_vm {
         let vm = vm.clone();
         let root = parent.clone();
-        let preflight = tokio::task::spawn_blocking(move || recode_tools::run_vm_check(&vm, &root,
-            "printf 'int main(void){return 0;}\\n' > /tmp/smoke.c && command -v tcc >/dev/null && tcc -run /tmp/smoke.c", 120_000)).await.map_err(|_| EvalError::Infrastructure)?;
+        let preflight = tokio::task::spawn_blocking(move || {
+            recode_tools::run_vm_check(&vm, &root, CODE_PREFLIGHT_COMMAND, 120_000)
+        })
+        .await
+        .map_err(|_| EvalError::Infrastructure)?;
         if preflight.is_error {
             return Err(EvalError::Infrastructure);
         }
@@ -1091,6 +1096,39 @@ mod code_tests {
             assert!(grade_code_exit(Some(code)).is_err(), "accepted {code}");
         }
         assert!(grade_code_exit(None).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn compiler_preflight_requires_the_programs_completion_status() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+
+        let temp = tempfile::tempdir().unwrap();
+        let tcc = temp.path().join("tcc");
+        fs::write(&tcc, "#!/bin/sh\nexit \"$RECODE_TEST_EXIT\"\n").unwrap();
+        fs::set_permissions(&tcc, fs::Permissions::from_mode(0o755)).unwrap();
+        let source = temp.path().join("smoke.c");
+        let quoted = format!("'{}'", source.to_string_lossy().replace('\'', "'\\''"));
+        let command = CODE_PREFLIGHT_COMMAND.replace("/tmp/smoke.c", &quoted);
+        for (reported, expected) in [("42", 0), ("0", 1), ("1", 1), ("126", 1)] {
+            let output = Command::new("/bin/sh")
+                .args(["-c", &command])
+                .env_clear()
+                .env("PATH", temp.path())
+                .env("RECODE_TEST_EXIT", reported)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(expected), "reported {reported}");
+        }
+        fs::remove_file(&tcc).unwrap();
+        let output = Command::new("/bin/sh")
+            .args(["-c", &command])
+            .env_clear()
+            .env("PATH", temp.path())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(126));
     }
 
     #[cfg(unix)]
