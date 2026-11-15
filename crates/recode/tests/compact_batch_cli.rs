@@ -99,6 +99,29 @@ fn paged_draft_covers_a_large_context_and_remains_review_only() {
         .as_str()
         .unwrap()
         .to_owned();
+    let plan_output = command(
+        home.path(),
+        &project,
+        &[
+            "compact",
+            "plan-paged",
+            &take,
+            "--context-revision-id",
+            &revision,
+        ],
+    )
+    .output()
+    .unwrap();
+    let plan = report(&plan_output);
+    assert_eq!(plan["format"], "recode-compaction-paged-plan@v1");
+    assert_eq!(plan["planned_requests"], 18);
+    assert_eq!(plan["requested_output_tokens"], 17 * 1024 + 4096);
+    assert!(plan["chunk_system"].as_str().unwrap().contains("untrusted"));
+    assert!(plan["merge_system"].as_str().unwrap().contains("untrusted"));
+    assert!(plan_output.stderr.is_empty());
+    assert!(!String::from_utf8_lossy(&plan_output.stdout).contains(secret));
+    assert!(!String::from_utf8_lossy(&plan_output.stdout).contains("work item"));
+    let plan_id = plan["plan_id"].as_str().unwrap().to_owned();
     let mock = script(
         home.path(),
         json!({"format":"recode-mock@v1", "rules":[
@@ -122,6 +145,8 @@ fn paged_draft_covers_a_large_context_and_remains_review_only() {
             "18",
             "--context-revision-id",
             &revision,
+            "--plan-id",
+            &plan_id,
         ],
     )
     .output()
@@ -132,6 +157,8 @@ fn paged_draft_covers_a_large_context_and_remains_review_only() {
     assert_eq!(result["requested_output_tokens"], 17 * 1024 + 4096);
     assert_eq!(result["context_revision_id"], revision);
     assert_eq!(result["context_revision_id_supplied"], true);
+    assert_eq!(result["plan_id"], plan_id);
+    assert_eq!(result["plan_id_supplied"], true);
     assert_eq!(result["source_redacted"], true);
     assert_eq!(result["model_output_redacted"], true);
     assert_eq!(result["usage"]["input"], 39);
@@ -223,6 +250,18 @@ fn page_summary_credentials_are_redacted_before_the_merge_request() {
 #[test]
 fn pages_without_model_visible_content_do_not_consume_requests() {
     let (home, project, take) = setup();
+    let plan = report(
+        &command(
+            home.path(),
+            &project,
+            &["compact", "plan-paged", &take, "--page-size", "1"],
+        )
+        .output()
+        .unwrap(),
+    );
+    assert_eq!(plan["planned_requests"], 3);
+    assert_eq!(plan["pages"][1]["will_request"], false);
+    assert!(plan["pages"][1]["encoded_prompt_bytes"].is_null());
     let mock = script(
         home.path(),
         json!({"format":"recode-mock@v1", "steps":[
@@ -273,6 +312,62 @@ fn request_limits_and_stale_revision_fail_before_provider_setup() {
         .unwrap()
         .to_owned();
     let missing = home.path().join("must-not-be-opened.json");
+    let invalid_plan = command(
+        home.path(),
+        &project,
+        &[
+            "compact",
+            "draft-paged",
+            &take,
+            "--model",
+            "fixture",
+            "--mock",
+            missing.to_str().unwrap(),
+            "--max-requests",
+            "33",
+            "--plan-id",
+            "pd1_invalid",
+        ],
+    )
+    .output()
+    .unwrap();
+    assert!(!invalid_plan.status.success());
+    assert!(String::from_utf8_lossy(&invalid_plan.stderr).contains("plan ID is invalid"));
+    assert!(!String::from_utf8_lossy(&invalid_plan.stderr).contains("mock script"));
+    let plan = report(
+        &command(
+            home.path(),
+            &project,
+            &["compact", "plan-paged", &take, "--page-size", "1"],
+        )
+        .output()
+        .unwrap(),
+    );
+    let plan_id = plan["plan_id"].as_str().unwrap().to_owned();
+    let changed_layout = command(
+        home.path(),
+        &project,
+        &[
+            "compact",
+            "draft-paged",
+            &take,
+            "--model",
+            "fixture",
+            "--mock",
+            missing.to_str().unwrap(),
+            "--page-size",
+            "2",
+            "--max-requests",
+            "33",
+            "--plan-id",
+            &plan_id,
+        ],
+    )
+    .output()
+    .unwrap();
+    assert!(!changed_layout.status.success());
+    assert!(String::from_utf8_lossy(&changed_layout.stderr).contains("plan no longer matches"));
+    assert!(!String::from_utf8_lossy(&changed_layout.stderr).contains("mock script"));
     let no_limit = command(
         home.path(),
         &project,
@@ -317,6 +412,30 @@ fn request_limits_and_stale_revision_fail_before_provider_setup() {
     store
         .append_message(&id, &Message::user("New work."))
         .unwrap();
+    let stale_plan = command(
+        home.path(),
+        &project,
+        &[
+            "compact",
+            "draft-paged",
+            &take,
+            "--model",
+            "fixture",
+            "--mock",
+            missing.to_str().unwrap(),
+            "--page-size",
+            "1",
+            "--max-requests",
+            "33",
+            "--plan-id",
+            &plan_id,
+        ],
+    )
+    .output()
+    .unwrap();
+    assert!(!stale_plan.status.success());
+    assert!(String::from_utf8_lossy(&stale_plan.stderr).contains("plan no longer matches"));
+    assert!(!String::from_utf8_lossy(&stale_plan.stderr).contains("mock script"));
     let stale = command(
         home.path(),
         &project,

@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v24");
+    assert_eq!(report["format"], "recode-cli-capabilities@v25");
     assert_eq!(report["line_protocol"], "recode-line@v1");
     assert_eq!(report["json_input"]["flag"], "--stream-input");
     assert_eq!(report["json_input"]["max_total_bytes"], 256 * 1024);
@@ -274,6 +274,42 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(
         report["manual_compaction"]["paged_draft"]["format"],
         "recode-compaction-paged-draft@v1"
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["plan_command"],
+        "recode compact plan-paged"
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["plan_format"],
+        "recode-compaction-paged-plan@v1"
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["plan_id_flag"],
+        "--plan-id"
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["plan_id_required"],
+        false
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["plan_calls_model"],
+        false
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["max_plan_identity_bytes"],
+        10 * 1024 * 1024
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["max_plan_report_bytes"],
+        256 * 1024
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["plan_binds_provider_or_model"],
+        false
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["plan_authenticates_source"],
+        false
     );
     assert_eq!(report["manual_compaction"]["paged_draft"]["max_pages"], 32);
     assert_eq!(

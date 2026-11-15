@@ -82,7 +82,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v24` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, history, reviewed compaction, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v25` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, history, reviewed compaction, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-take-context@v1` | `crates/recode/src/context_take.rs` | Redacted, bounded text snapshot of an explicitly named prior take; not an authenticated or complete transcript |
 | `recode-take-search@v1` | `crates/recode-agent/src/history.rs` | Project-path-scoped search results with bounded redacted index previews; not authenticated or complete |
 | `recode-take-playback@v1` | `crates/recode-agent/src/history.rs` | Separately enabled, bounded pages of visible same-project conversation text; not authenticated or complete |
@@ -91,6 +91,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `recode-compaction-source@v1` | `crates/recode/src/compact_draft.rs` | Offline preview and optional ID binding the redacted application-level draft input; not authentication |
 | `recode-compaction-page@v1`, `recode-compaction-cursor@v1`, `recode-compaction-revision@v1` | `crates/recode/src/compact_page.rs`, `compaction.rs` | Bounded pages and revision-bound continuation of effective context; no authentication or proof of review |
 | `recode-compaction-paged-draft@v1` | `crates/recode/src/compact_batch.rs` | Explicitly bounded page summaries and merge, followed by a reviewable summary; not automatic compaction or proof of quality |
+| `recode-compaction-paged-plan@v1`, `recode-compaction-paged-plan-identity@v1` | `crates/recode/src/compact_batch.rs` | Offline request count and optional redacted-input plan binding; no model call, authentication or actual-cost estimate |
 | `recode-skill-inventory@v1` | `crates/recode/src/skill_inventory.rs` | Bounded project-only candidate paths and incomplete-scan status; not an inspection or selection |
 | `recode-skill-review@v1` | `crates/recode-agent/src/skills.rs` | Redacted snapshots and an optional ID binding selected skills to a project path; not authentication |
 | `recode-mcp-fingerprint@v2` | `crates/recode-mcp/src/config.rs` | Project MCP approval identity; version 1 approvals require renewed approval |
@@ -204,6 +205,11 @@ redacted text, and checks the revision before each stage and after the merge. Th
 the page summaries for review; no summary is applied automatically. The requests are not in the
 take's run journal, and a failure can still incur unknown cost. Page and merge models can omit,
 invent or misinterpret evidence, especially across page boundaries.
+An offline paged plan uses the same bounded source projection as execution. Its optional plan ID
+binds redacted page prompts, layout, system instructions, planned call count, output-token caps
+and revision before a provider is constructed. It does not bind the provider, model, user-supplied
+request limit, generated merge input, raw source or filesystem identity; it is not authentication.
+The plan report contains metadata, not source text or a dollar-cost estimate.
 
 ## Decisions that are settled
 

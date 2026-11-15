@@ -88,6 +88,15 @@ pub(super) fn print_capabilities() -> Result<()> {
     let paged_draft = serde_json::json!({
         "command": "recode compact draft-paged",
         "format": super::compact_batch::FORMAT,
+        "plan_command": "recode compact plan-paged",
+        "plan_format": super::compact_batch::PLAN_FORMAT,
+        "plan_id_flag": "--plan-id",
+        "plan_id_required": false,
+        "plan_calls_model": false,
+        "max_plan_identity_bytes": super::compact_batch::MAX_PLAN_IDENTITY_BYTES,
+        "max_plan_report_bytes": super::compact_batch::MAX_PLAN_REPORT_BYTES,
+        "plan_binds_provider_or_model": false,
+        "plan_authenticates_source": false,
         "max_pages": super::compact_batch::MAX_PAGES,
         "default_page_size": super::compact_page::MAX_MESSAGES,
         "max_page_size": super::compact_page::MAX_MESSAGES,
@@ -150,7 +159,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         .context("invalid compaction capability object")?
         .insert("paged_draft".into(), paged_draft);
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v24",
+        "format": "recode-cli-capabilities@v25",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {

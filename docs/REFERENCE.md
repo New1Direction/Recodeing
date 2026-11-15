@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v24` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v25` JSON object describing the built-in
 JSON input and output limits, questions, skills, and read-only delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -217,7 +217,7 @@ The discovery object's fields are:
 | `questions` | The choice tool, option limits, terminal availability, and what happens when an answer is unavailable. |
 | `skills` | The explicit selection flag, file and total size limits, and discovery, resume and program-start behavior. |
 | `conversation_handoff`, `history_search`, `history_read` | The scoped handoff and opt-in history tools, their limits and availability. |
-| `manual_compaction` | Paged and full source review, summary review, apply and single- or multi-request model-draft commands, their limits, and whether history is preserved or authenticated. |
+| `manual_compaction` | Paged and full source review, offline draft planning, summary review, apply and model-draft commands, their limits, and whether history is preserved or authenticated. |
 | `mcp` | Offline inventory and inspection, local approval and revocation, their limits, and whether they start servers or integrate tools into the agent. |
 
 A one-shot run can write [`recode-line@v1`](../spec/recode-line-v1.md) JSON lines to stdout,
@@ -502,19 +502,28 @@ so treat page files as private. Paging does not call a model or automatically ma
 
 #### Draft from pages with a model
 
-For a context too large for one draft, you can ask a model to summarize bounded pages and merge
-the results. Supply the maximum number of model requests you want to allow; this includes the
-final merge. You can also bind the request to a revision ID from offline page inspection:
+For a context too large for one draft, you can first inspect an offline plan, then ask a model to
+summarize bounded pages and merge the results. The plan shows the call count and requested output
+token caps; it does not call a model or estimate cost. Supply a maximum request count that includes
+the final merge. The optional plan ID binds the later draft to the planned inputs and page layout:
 
 ```sh
-recode compact draft-paged TAKE_ID --provider openai --model YOUR_OPENAI_MODEL --max-requests 20 --context-revision-id CONTEXT_REVISION_ID > paged-draft.json
+recode compact plan-paged TAKE_ID --context-revision-id CONTEXT_REVISION_ID > plan.json
+# Read plan.json and copy its plan_id; choose a limit at least as large as planned_requests.
+recode compact draft-paged TAKE_ID --provider openai --model YOUR_OPENAI_MODEL --max-requests 20 --plan-id PLAN_ID > paged-draft.json
 # Review paged-draft.json, its page summaries, and the original evidence.
 python3 -c 'import json, sys; sys.stdout.write(json.load(sys.stdin)["review"]["summary"])' < paged-draft.json > summary.md
 # Copy review.review_id from paged-draft.json after review.
 recode compact apply TAKE_ID --summary-file summary.md --review-id REVIEW_ID
 ```
 
-The command checks the complete page plan before setting up the provider. If it needs more than
+The plan reports page offsets, omission counts, which pages need model calls, their encoded prompt
+sizes, the system instructions, total call count and requested output-token caps. It does not show
+the source text; use `compact page` to review that separately. Supplying `--plan-id` is optional. When supplied, a
+mismatch stops the draft before provider setup. The draft report always includes the computed
+plan ID and says whether one was supplied; that does not prove a person reviewed it.
+
+The draft command checks the complete page plan before setting up the provider. If it needs more than
 the supplied request limit, it stops and reports the required number without calling a model.
 Pages with no supported text or tool data are recorded but do not consume a model request. The
 report includes each page summary and omission counts, the merged draft, its review ID, request
@@ -544,6 +553,15 @@ If the provider reports a different model, the draft stops; an adapter may also 
 alias as a model change. The request can still incur charges.
 SQLite and provider internals are not bounded by these limits. Mock tests do not establish real
 provider behavior or summary quality.
+
+**Plan limits:** The plan ID binds the redacted application-level page prompts, page boundaries,
+system instructions, planned call count, requested output-token caps, project path, take and
+revision. It does not bind the chosen provider or model, the user-supplied maximum request count,
+generated page summaries sent to the merge request, raw credential values, filesystem identity,
+or actual cost. It is not authentication or proof of human review. Different
+recognized credentials that redact identically can produce the same ID. Plan identity data is
+capped at 10 MiB before hashing and the displayed report at 256 KiB. The report can include private
+paths and metadata. Planning opens the database normally and may migrate it, but calls no model.
 
 #### Draft a summary with a model
 

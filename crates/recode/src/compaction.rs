@@ -31,6 +31,17 @@ pub(super) enum Action {
         #[arg(long, default_value_t = super::compact_page::DEFAULT_MESSAGES, value_parser = clap::value_parser!(u32).range(1..=32))]
         limit: u32,
     },
+    /// Plan a paged draft offline, including its request count and requested token caps.
+    #[command(name = "plan-paged")]
+    PlanPaged {
+        take: String,
+        /// Maximum stored messages per source page.
+        #[arg(long, default_value_t = super::compact_page::MAX_MESSAGES, value_parser = clap::value_parser!(u32).range(1..=32))]
+        page_size: u32,
+        /// Require the revision observed during offline page inspection.
+        #[arg(long, value_name = "ID")]
+        context_revision_id: Option<String>,
+    },
     /// Prepare a reviewable draft across bounded pages using an explicit request limit.
     #[command(name = "draft-paged")]
     DraftPaged {
@@ -53,6 +64,9 @@ pub(super) enum Action {
         /// Require the revision observed during offline page inspection.
         #[arg(long, value_name = "ID")]
         context_revision_id: Option<String>,
+        /// Require the inputs and page plan to match a previously inspected plan.
+        #[arg(long, value_name = "ID")]
+        plan_id: Option<String>,
     },
     /// Preview the redacted text that a draft would send to a model, without contacting one.
     Source { take: String },
@@ -101,6 +115,13 @@ pub(super) async fn run(action: Action) -> Result<()> {
             cursor,
             limit,
         } => return super::compact_page::run(take, cursor, limit).await,
+        Action::PlanPaged {
+            take,
+            page_size,
+            context_revision_id,
+        } => {
+            return super::compact_batch::plan(take, page_size, context_revision_id).await;
+        }
         Action::DraftPaged {
             take,
             model,
@@ -109,8 +130,9 @@ pub(super) async fn run(action: Action) -> Result<()> {
             page_size,
             max_requests,
             context_revision_id,
+            plan_id,
         } => {
-            return super::compact_batch::run(
+            return super::compact_batch::run(super::compact_batch::DraftOptions {
                 take,
                 model,
                 provider,
@@ -118,7 +140,8 @@ pub(super) async fn run(action: Action) -> Result<()> {
                 page_size,
                 max_requests,
                 context_revision_id,
-            )
+                plan_id,
+            })
             .await;
         }
         Action::Source { take } => return super::compact_draft::source(take).await,
@@ -314,6 +337,7 @@ pub(super) fn make_review(
 fn run_blocking(root: PathBuf, path: PathBuf, action: Action) -> Result<Value> {
     let (take_id, summary_file, expected_id, expected_context) = match action {
         Action::Page { .. }
+        | Action::PlanPaged { .. }
         | Action::Source { .. }
         | Action::Draft { .. }
         | Action::DraftPaged { .. } => {

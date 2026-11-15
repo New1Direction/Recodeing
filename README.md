@@ -82,7 +82,8 @@ let it read bounded pages of visible conversations it finds.
 For a long saved conversation, you can review and apply your own summary or ask a model to draft
 one while keeping the original history. Preview what a draft would send with
 `recode compact source TAKE_ID`, or inspect a longer context with `recode compact page TAKE_ID`;
-`recode compact draft-paged` can prepare a bounded multi-request draft for review. See
+`recode compact plan-paged TAKE_ID` shows the request plan before `draft-paged` prepares a
+bounded multi-request draft for review. See
 [manual compaction](docs/REFERENCE.md#manually-compact-a-saved-conversation).
 For scripts, a one-shot run can emit [JSON lines](docs/REFERENCE.md#json-output-for-scripts).
 The [Python live-session example](docs/REFERENCE.md#python-live-session-example) shows how a
