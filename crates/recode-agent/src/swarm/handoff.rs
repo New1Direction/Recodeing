@@ -2793,6 +2793,29 @@ mod tests {
     }
 
     #[test]
+    fn repair_without_a_followup_review_cannot_be_planned() {
+        let f = Fixture::new(None);
+        f.put("base", "file", "old");
+        f.put("work", "file", "new");
+        f.put("project", "file", "old");
+        fs::remove_file(f.workspace.join("progress.jsonl")).unwrap();
+        let mut journal = progress::Writer::create(&f.workspace).unwrap();
+        for phase in [
+            progress::Phase::Build,
+            progress::Phase::Review,
+            progress::Phase::Repair,
+        ] {
+            journal.record(phase, progress::Status::Started).unwrap();
+            journal.record(phase, progress::Status::Finished).unwrap();
+        }
+        journal
+            .record(progress::Phase::Run, progress::Status::Complete)
+            .unwrap();
+        assert!(matches!(f.plan(), Err(HandoffError::Incomplete)));
+        assert_eq!(fs::read_to_string(f.project.join("file")).unwrap(), "old");
+    }
+
+    #[test]
     fn failed_checks_symlinks_and_protected_files_are_refused() {
         let failed = Fixture::new(Some(false));
         assert!(matches!(failed.plan(), Err(HandoffError::CheckFailed)));

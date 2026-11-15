@@ -2272,6 +2272,52 @@ fn inspecting_interrupted_swarm_does_not_require_a_provider() {
 }
 
 #[test]
+fn swarm_inspection_refuses_a_completion_without_a_review_after_repair() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let workspace = temp.path().join("swarm");
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(&workspace).unwrap();
+    fs::create_dir(workspace.join("base")).unwrap();
+    fs::create_dir(workspace.join("work")).unwrap();
+    fs::write(project.join("file"), "old").unwrap();
+    fs::write(workspace.join("base/file"), "old").unwrap();
+    fs::write(workspace.join("work/file"), "new").unwrap();
+    let mut journal = String::new();
+    for phase in ["build", "review", "repair"] {
+        for status in ["started", "finished"] {
+            journal.push_str(
+                &serde_json::json!({
+                    "format":"recode-swarm-progress@v1", "phase":phase, "status":status
+                })
+                .to_string(),
+            );
+            journal.push('\n');
+        }
+    }
+    journal.push_str(
+        &serde_json::json!({
+            "format":"recode-swarm-progress@v1", "phase":"run", "status":"complete"
+        })
+        .to_string(),
+    );
+    journal.push('\n');
+    fs::write(workspace.join("progress.jsonl"), journal).unwrap();
+    let workspace = workspace.to_str().unwrap();
+    let inspection = run(
+        temp.path(),
+        &project,
+        &["--swarm-inspect", workspace, "--swarm-inspect-json"],
+    );
+    assert!(!inspection.status.success());
+    assert!(inspection.stdout.is_empty());
+    let plan = run(temp.path(), &project, &["--swarm-plan", workspace]);
+    assert!(!plan.status.success());
+    assert!(plan.stdout.is_empty());
+    assert_eq!(fs::read_to_string(project.join("file")).unwrap(), "old");
+}
+
+#[test]
 fn inspecting_a_completed_swarm_does_not_guess_missing_or_bad_counts() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");

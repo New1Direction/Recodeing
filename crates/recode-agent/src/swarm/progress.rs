@@ -326,18 +326,33 @@ pub fn inspect(workspace: &Path) -> Result<Summary, ProgressError> {
     let mut active = None;
     let mut complete = false;
     let mut terminal_failure = false;
+    let mut built = false;
+    let mut reviewed_after_change = false;
     for line in text.lines() {
         let record: Record = serde_json::from_str(line).map_err(|_| ProgressError::Invalid)?;
         if record.format != FORMAT || complete {
             return Err(ProgressError::Invalid);
         }
         match (record.phase, record.status) {
-            (Phase::Run, Status::Complete) if active.is_none() && !terminal_failure => {
+            (Phase::Run, Status::Complete)
+                if active.is_none() && !terminal_failure && built && reviewed_after_change =>
+            {
                 complete = true;
             }
             (Phase::Run, _) | (_, Status::Complete) => return Err(ProgressError::Invalid),
             (phase, Status::Started) if active.is_none() => active = Some(phase),
-            (phase, Status::Finished) if active == Some(phase) => active = None,
+            (phase, Status::Finished) if active == Some(phase) => {
+                active = None;
+                match phase {
+                    Phase::Build => {
+                        built = true;
+                        reviewed_after_change = false;
+                    }
+                    Phase::Repair => reviewed_after_change = false,
+                    Phase::Review if built => reviewed_after_change = true,
+                    _ => {}
+                }
+            }
             (phase, Status::Failed) if active == Some(phase) => {
                 active = None;
                 // Checks may fail and still be reviewed or repaired; other failed phases stop the run.
@@ -367,6 +382,11 @@ mod tests {
             worker_statuses_observed: 3,
             worker_statuses_omitted: 1,
         }
+    }
+
+    fn finish(journal: &mut Writer, phase: Phase) {
+        journal.record(phase, Status::Started).unwrap();
+        journal.record(phase, Status::Finished).unwrap();
     }
 
     #[test]
@@ -490,7 +510,10 @@ mod tests {
     fn hardlinked_progress_is_not_treated_as_completed_run_evidence() {
         let temp = tempfile::tempdir().unwrap();
         let mut journal = Writer::create(temp.path()).unwrap();
+        finish(&mut journal, Phase::Build);
+        finish(&mut journal, Phase::Review);
         journal.record(Phase::Run, Status::Complete).unwrap();
+        assert!(inspect(temp.path()).unwrap().complete);
         fs::hard_link(
             temp.path().join("progress.jsonl"),
             temp.path().join("alias"),
@@ -506,6 +529,8 @@ mod tests {
         let workspace = temp.path().join("workspace");
         fs::create_dir(&workspace).unwrap();
         let mut journal = Writer::create(&workspace).unwrap();
+        finish(&mut journal, Phase::Build);
+        finish(&mut journal, Phase::Review);
         journal.record(Phase::Run, Status::Complete).unwrap();
         let alias = temp.path().join("workspace-link");
         std::os::unix::fs::symlink(&workspace, &alias).unwrap();
@@ -570,11 +595,34 @@ mod tests {
     }
 
     #[test]
+    fn completion_requires_a_build_and_a_review_after_the_last_change() {
+        let sequences: &[&[Phase]] = &[
+            &[],
+            &[Phase::Build],
+            &[Phase::Review, Phase::Build],
+            &[Phase::Build, Phase::Review, Phase::Repair],
+            &[Phase::Build, Phase::Review, Phase::Build],
+        ];
+        for phases in sequences {
+            let temp = tempfile::tempdir().unwrap();
+            let mut journal = Writer::create(temp.path()).unwrap();
+            for phase in *phases {
+                journal.record(*phase, Status::Started).unwrap();
+                journal.record(*phase, Status::Finished).unwrap();
+            }
+            journal.record(Phase::Run, Status::Complete).unwrap();
+            assert!(matches!(inspect(temp.path()), Err(ProgressError::Invalid)));
+        }
+    }
+
+    #[test]
     fn a_failed_check_can_be_recorded_in_a_completed_run() {
         let temp = tempfile::tempdir().unwrap();
         let mut journal = Writer::create(temp.path()).unwrap();
+        finish(&mut journal, Phase::Build);
         journal.record(Phase::Check, Status::Started).unwrap();
         journal.record(Phase::Check, Status::Failed).unwrap();
+        finish(&mut journal, Phase::Review);
         journal.record(Phase::Run, Status::Complete).unwrap();
         assert!(inspect(temp.path()).unwrap().complete);
     }
@@ -583,10 +631,13 @@ mod tests {
     fn a_failed_check_can_be_followed_by_a_successful_recheck() {
         let temp = tempfile::tempdir().unwrap();
         let mut journal = Writer::create(temp.path()).unwrap();
-        for status in [Status::Failed, Status::Finished] {
-            journal.record(Phase::Check, Status::Started).unwrap();
-            journal.record(Phase::Check, status).unwrap();
-        }
+        finish(&mut journal, Phase::Build);
+        journal.record(Phase::Check, Status::Started).unwrap();
+        journal.record(Phase::Check, Status::Failed).unwrap();
+        finish(&mut journal, Phase::Review);
+        finish(&mut journal, Phase::Repair);
+        finish(&mut journal, Phase::Check);
+        finish(&mut journal, Phase::Review);
         journal.record(Phase::Run, Status::Complete).unwrap();
         assert!(inspect(temp.path()).unwrap().complete);
     }
