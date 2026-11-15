@@ -72,7 +72,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         "server_processes_sandboxed": false
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v17",
+        "format": "recode-cli-capabilities@v18",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -190,6 +190,28 @@ pub(super) fn print_capabilities() -> Result<()> {
             "tool_result_index_rows_included": false,
             "source_authenticated": false,
             "requires_existing_database": true,
+            "save_new_take_required": false,
+            "gate_receives_database_path": false,
+            "supports_resume": true,
+            "supports_swarm": false
+        },
+        "history_read": {
+            "flag": "--allow-history-read",
+            "requires_flag": "--allow-history-search",
+            "tool": "playback_take",
+            "format": recode_agent::HISTORY_READ_FORMAT,
+            "project_scope": "exact_stored_project_path",
+            "default_enabled": false,
+            "default_messages": recode_agent::HISTORY_READ_DEFAULT_MESSAGES,
+            "max_messages": recode_agent::HISTORY_READ_MAX_MESSAGES,
+            "max_stored_bytes": recode_agent::HISTORY_READ_MAX_STORED_BYTES,
+            "max_output_bytes": recode_agent::HISTORY_READ_MAX_OUTPUT_BYTES,
+            "full_take_id_required": true,
+            "pagination": true,
+            "hidden_takes_included": false,
+            "guidance_records_included": false,
+            "tool_traffic_blocks_included": false,
+            "source_authenticated": false,
             "save_new_take_required": false,
             "gate_receives_database_path": false,
             "supports_resume": true,

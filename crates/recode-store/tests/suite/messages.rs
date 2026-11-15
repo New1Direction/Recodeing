@@ -2,10 +2,10 @@
 
 use crate::common::*;
 use recode_core::{
-    Block, Coded, ImageSource, Message, MessageId, MessageKind, Origin, Part, StopReason, TakeId,
-    Usage,
+    Block, Coded, Gain, ImageSource, Message, MessageId, MessageKind, Origin, Part, StopReason,
+    TakeId, Usage,
 };
-use recode_store::{BouncePoint, Store, StoreError};
+use recode_store::{BouncePoint, Hold, NewTake, Store, StoreError, TakeKind};
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::sync::Barrier;
@@ -105,6 +105,132 @@ fn recent_bounded_messages_respect_serialized_utf8_byte_budget() {
         .unwrap();
     assert_eq!(all, vec![first, second]);
     assert!(!truncated);
+}
+
+#[test]
+fn project_message_pages_are_scoped_and_paginated_in_order() {
+    let store = memory();
+    let create = |root: &str| {
+        store
+            .create_take(&NewTake::new(root, root, Gain::Warm, model()))
+            .unwrap()
+            .id
+    };
+    let local = create("/work/project");
+    let hidden = create("/work/project");
+    let held = create("/work/project");
+    let overdub = store
+        .create_take(
+            &NewTake::new("/work/project", "/work/project", Gain::Warm, model()).child_of(
+                TakeKind::Overdub,
+                local.clone(),
+                None,
+            ),
+        )
+        .unwrap()
+        .id;
+    store.set_shelved(&hidden, true).unwrap();
+    store.set_hold(&held, Some(Hold::Activity)).unwrap();
+    let first = store.append_message(&local, &user("first")).unwrap();
+    let second = store
+        .append_message(&local, &Message::harness("guidance"))
+        .unwrap();
+    let third = store.append_message(&local, &assistant("third")).unwrap();
+    let (page, more) = store
+        .project_messages_after_bounded(&local, "/work/project", 0, 2, 64 * 1024)
+        .unwrap()
+        .unwrap();
+    assert_eq!(page, vec![first, second]);
+    assert!(more);
+    let (last, more) = store
+        .project_messages_after_bounded(&local, "/work/project", 2, 2, 64 * 1024)
+        .unwrap()
+        .unwrap();
+    assert_eq!(last, vec![third]);
+    assert!(!more);
+    for (take, root) in [
+        (&local, "/other/work/project"),
+        (&local, "/work/Project"),
+        (&hidden, "/work/project"),
+        (&held, "/work/project"),
+        (&overdub, "/work/project"),
+    ] {
+        assert!(
+            store
+                .project_messages_after_bounded(take, root, 0, 2, 64 * 1024)
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert!(
+        store
+            .project_messages_after_bounded(&TakeId::new(), "/work/project", 0, 2, 1024)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn project_message_pages_stop_at_the_byte_limit_without_skipping_a_large_message() {
+    let store = memory();
+    let root = "/work/project";
+    let take = store
+        .create_take(&NewTake::new(root, root, Gain::Warm, model()))
+        .unwrap()
+        .id;
+    let first = store.append_message(&take, &user("first 🎵")).unwrap();
+    let second = store.append_message(&take, &user("second")).unwrap();
+    let bytes = serde_json::to_vec(&first.message).unwrap().len() as u64;
+    let (page, more) = store
+        .project_messages_after_bounded(&take, root, 0, 8, bytes)
+        .unwrap()
+        .unwrap();
+    assert_eq!(page, vec![first]);
+    assert!(more);
+    let (none, more) = store
+        .project_messages_after_bounded(&take, root, 0, 8, bytes - 1)
+        .unwrap()
+        .unwrap();
+    assert!(none.is_empty());
+    assert!(more);
+    let (last, more) = store
+        .project_messages_after_bounded(&take, root, 1, 8, 64 * 1024)
+        .unwrap()
+        .unwrap();
+    assert_eq!(last, vec![second]);
+    assert!(!more);
+}
+
+#[test]
+fn project_message_pages_hide_timed_holds_until_they_expire() {
+    let (store, clock) = memory_at();
+    let root = "/work/project";
+    let take = store
+        .create_take(&NewTake::new(root, root, Gain::Warm, model()))
+        .unwrap()
+        .id;
+    store.append_message(&take, &user("visible later")).unwrap();
+    store
+        .set_hold(
+            &take,
+            Some(Hold::Time {
+                ms: clock.now() + SECOND,
+            }),
+        )
+        .unwrap();
+    assert!(
+        store
+            .project_messages_after_bounded(&take, root, 0, 8, 1024)
+            .unwrap()
+            .is_none()
+    );
+    clock.advance(SECOND);
+    let (page, more) = store
+        .project_messages_after_bounded(&take, root, 0, 8, 1024)
+        .unwrap()
+        .unwrap();
+    assert_eq!(page.len(), 1);
+    assert!(!more);
 }
 
 #[test]

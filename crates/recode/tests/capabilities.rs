@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v17");
+    assert_eq!(report["format"], "recode-cli-capabilities@v18");
     assert_eq!(report["line_protocol"], "recode-line@v1");
     assert_eq!(report["json_input"]["flag"], "--stream-input");
     assert_eq!(report["json_input"]["max_total_bytes"], 256 * 1024);
@@ -160,6 +160,35 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     );
     assert_eq!(report["history_search"]["supports_resume"], true);
     assert_eq!(report["history_search"]["supports_swarm"], false);
+    assert_eq!(report["history_read"]["flag"], "--allow-history-read");
+    assert_eq!(
+        report["history_read"]["requires_flag"],
+        "--allow-history-search"
+    );
+    assert_eq!(report["history_read"]["tool"], "playback_take");
+    assert_eq!(report["history_read"]["format"], "recode-take-playback@v1");
+    assert_eq!(
+        report["history_read"]["project_scope"],
+        "exact_stored_project_path"
+    );
+    assert_eq!(report["history_read"]["default_enabled"], false);
+    assert_eq!(report["history_read"]["default_messages"], 8);
+    assert_eq!(report["history_read"]["max_messages"], 16);
+    assert_eq!(report["history_read"]["max_stored_bytes"], 64 * 1024);
+    assert_eq!(report["history_read"]["max_output_bytes"], 64 * 1024);
+    assert_eq!(report["history_read"]["full_take_id_required"], true);
+    assert_eq!(report["history_read"]["pagination"], true);
+    assert_eq!(report["history_read"]["hidden_takes_included"], false);
+    assert_eq!(report["history_read"]["guidance_records_included"], false);
+    assert_eq!(
+        report["history_read"]["tool_traffic_blocks_included"],
+        false
+    );
+    assert_eq!(report["history_read"]["source_authenticated"], false);
+    assert_eq!(report["history_read"]["save_new_take_required"], false);
+    assert_eq!(report["history_read"]["gate_receives_database_path"], false);
+    assert_eq!(report["history_read"]["supports_resume"], true);
+    assert_eq!(report["history_read"]["supports_swarm"], false);
     assert_eq!(report["mcp"]["inventory_command"], "recode mcp list");
     assert_eq!(report["mcp"]["inspection_command"], "recode mcp inspect");
     assert_eq!(report["mcp"]["approval_command"], "recode mcp approve");

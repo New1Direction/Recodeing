@@ -66,6 +66,7 @@ gaps, allocated inside the INSERT under `BEGIN IMMEDIATE`.
 | `append_messages(&take, &[Message])` | `Vec<StoredMessage>`, all or none |
 | `messages(&take)` | The whole history |
 | `recent_messages_bounded(&take, max_messages, max_bytes)` | A contiguous recent suffix, oldest first, plus an omission flag. Stored JSON byte lengths are checked before bodies are loaded; caller chooses practical bounds. |
+| `project_messages_after_bounded(&take, root, after_seq, max_messages, max_bytes)` | A forward page from an exactly matching visible project take, with a continuation flag. Visibility and message reads share one transaction; callers redact and filter message kinds. |
 | `messages_after(&take, after_seq, limit)`, `message(&take, &id)`, `last_message(&take)` | |
 | `context(&take)` | What the model should see: the latest bounce summary first, then every message from its `from_seq` on **except the summaries of earlier bounces**; the whole history if there is no bounce |
 | `bounce(&take, &summary, keep_from_seq, before_tokens, after_tokens)` | `BouncePoint { n, from_seq, summary_seq, created_ms, .. }`. Stores the summary (kind must be `BounceSummary`, not indexed) and the point in one transaction |

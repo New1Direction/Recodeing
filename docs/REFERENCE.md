@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v17` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v18` JSON object describing the built-in
 JSON input and output limits, questions, skills, and read-only delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -490,6 +490,39 @@ identity. Ranking uses the database-wide full-text index, and database work and 
 not bounded by the result limits. An
 in-progress SQLite search is not interrupted and can delay cancellation until it returns. This
 opt-in is unavailable to swarm roles.
+
+### Agent history reading
+
+To let the agent read bounded pages of visible saved conversations as well as search previews,
+enable both permissions:
+
+```sh
+recode --allow-history-search --allow-history-read --gate ask \
+  -x "Find the earlier retry work and explain what changed"
+```
+
+The agent can call `playback_take` with a full take ID. It starts at sequence zero by default;
+the result provides `next_after_seq` and `has_more` so the agent can request another page. A
+`message_seq` from a search result can be used to start just before the matching message. Each
+page contains redacted user and assistant text and saved summary text as untrusted data. Guidance
+records, tool input and result blocks, reasoning blocks and attachments are omitted, though visible
+text may quote them.
+
+**History reading limits:** This is a separate opt-in because reading pages can send more private
+content to the model than searching previews. The gate treats it as read-only without a database
+path in its read facts; `--gate ask` does not normally prompt for each read. The current take,
+other stored project paths, shelved or held takes, and helper overdubs are unavailable. Each page
+examines at most 16 stored messages (eight by default), 64 KiB of complete stored JSON and 64 KiB
+of encoded tool-result JSON before protocol wrapping. Skipped message kinds count toward the page
+limit and advance the cursor, so a page may contain no visible text even when more records remain.
+A message that cannot fit is not
+silently skipped; an oversized encoded page is refused. Repeated calls can expose multiple pages
+and consume additional model context and requests. The database read checks visibility and loads
+the page in one transaction, but a take can change after that snapshot and may be incomplete.
+The project-path check is not authentication. Redaction cannot detect every secret. The existing
+database can be migrated even with `--no-save`, and SQLite work and memory are not bounded by the
+page limits. Cancellation waits for an in-progress read to return. The flags must be supplied
+again on resume and are unavailable to swarm roles.
 
 In a normal terminal session or swarm run, Ctrl-C requests cancellation of active model calls and
 commands and waits for running command process groups to stop before exiting. A request may already

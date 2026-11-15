@@ -77,7 +77,8 @@ The agent receives a bounded, text-only snapshot; see the
 [handoff limits](docs/REFERENCE.md#conversation-handoff).
 You can also allow the agent to search bounded previews of saved work in this project with
 `recode --allow-history-search -x "Find earlier work on this problem"`; see the
-[history search limits](docs/REFERENCE.md#agent-history-search).
+[history search limits](docs/REFERENCE.md#agent-history-search). Add `--allow-history-read` to
+let it read bounded pages of visible conversations it finds.
 For scripts, a one-shot run can emit [JSON lines](docs/REFERENCE.md#json-output-for-scripts).
 The [Python live-session example](docs/REFERENCE.md#python-live-session-example) shows how a
 client can display questions and request single-call approval without hand-writing JSON.

@@ -418,6 +418,80 @@ impl Store {
         })
     }
 
+    /// Read a bounded forward page of a visible take in an exact project path.
+    ///
+    /// `None` means the take is missing, belongs to another stored project path, is shelved or
+    /// held, or is an overdub. The visibility check and both message queries share a read
+    /// transaction. The returned flag says that more stored messages exist; an empty page with
+    /// that flag means the next message did not fit the caller's limit. Byte limits count each
+    /// complete stored JSON message before bodies are loaded into Rust. Callers must choose
+    /// practical bounds, redact text, and handle omitted data. This does not authenticate a path,
+    /// hide specific message kinds, or bound SQLite's internal memory and I/O.
+    pub fn project_messages_after_bounded(
+        &self,
+        take: &TakeId,
+        project_root: &str,
+        after_seq: u64,
+        max_messages: u32,
+        max_bytes: u64,
+    ) -> Result<Option<(Vec<StoredMessage>, bool)>> {
+        let now = i64::try_from(self.now_ms()).unwrap_or(i64::MAX);
+        self.read(|conn| {
+            let visible: Option<i64> = conn
+                .query_row(
+                    "SELECT 1 FROM takes WHERE id = ?1 AND project_root = ?2 COLLATE BINARY \
+                     AND shelved = 0 AND kind != 'overdub' AND \
+                     (hold_kind IS NULL OR (hold_kind = 'time' AND hold_until_ms <= ?3))",
+                    params![take.as_str(), project_root, now],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if visible.is_none() {
+                return Ok(None);
+            }
+            let mut statement = conn.prepare(
+                "SELECT seq, length(CAST(body AS BLOB)) FROM messages \
+                 WHERE take_id = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3",
+            )?;
+            let mut rows = statement.query(params![
+                take.as_str(),
+                after_seq,
+                u64::from(max_messages) + 1
+            ])?;
+            let mut chosen = Vec::new();
+            let mut remaining = max_bytes;
+            let mut more = false;
+            while let Some(row) = rows.next()? {
+                let seq: u64 = row.get(0)?;
+                let bytes: u64 = row.get(1)?;
+                if chosen.len() >= max_messages as usize || bytes > remaining {
+                    more = true;
+                    break;
+                }
+                remaining -= bytes;
+                chosen.push(seq);
+            }
+            drop(rows);
+            drop(statement);
+            let (Some(&first), Some(&last)) = (chosen.first(), chosen.last()) else {
+                return Ok(Some((Vec::new(), more)));
+            };
+            let messages = query_messages(
+                conn,
+                take.as_str(),
+                "SELECT seq, body FROM messages WHERE take_id = ?1 AND seq >= ?2 AND seq <= ?3 \
+                 ORDER BY seq",
+                params![take.as_str(), first, last],
+            )?;
+            if messages.len() != chosen.len() {
+                return Err(StoreError::Corrupt(
+                    "the bounded message page changed during the read".into(),
+                ));
+            }
+            Ok(Some((messages, more)))
+        })
+    }
+
     /// One message by id. Fails with [`StoreError::NoSuchMessage`] if the take does not hold it.
     pub fn message(&self, take: &TakeId, id: &MessageId) -> Result<StoredMessage> {
         self.read(|conn| {

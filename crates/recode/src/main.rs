@@ -86,6 +86,9 @@ struct Args {
     /// Allow the agent to search saved conversation text in this project.
     #[arg(long, conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
     allow_history_search: bool,
+    /// Also allow the agent to read bounded pages of visible conversations in this project.
+    #[arg(long, requires = "allow_history_search")]
+    allow_history_read: bool,
     /// Resume a completed saved conversation by its take ID or unique prefix.
     #[arg(long, value_name = "TAKE_ID", conflicts_with = "no_save")]
     resume: Option<String>,
@@ -1120,6 +1123,12 @@ async fn run_cli() -> Result<()> {
         let store = Arc::new(store);
         agent.enable_history_search(store.clone())?;
         eprintln!("[project history search enabled; indexed previews may contain private text]");
+        if args.allow_history_read {
+            agent.enable_history_read()?;
+            eprintln!(
+                "[project history reading enabled; conversation text may be sent to the model]"
+            );
+        }
         Some(store)
     } else {
         None

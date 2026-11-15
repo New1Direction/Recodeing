@@ -383,6 +383,16 @@ read fact, and `--gate ask` does not normally prompt for a read. Source text is 
 be incomplete or private. See
 [history search limits](REFERENCE.md#agent-history-search).
 
+`playback_take` is available only with both `--allow-history-search` and `--allow-history-read`.
+It takes a full `take` ID, optional `after_seq` and `limit` (1 to 16; default 8), and returns
+`recode-take-playback@v1` with bounded text, a cursor and a continuation flag. It excludes the
+current, hidden, other-project and helper takes, and omits guidance records, tool traffic, reasoning
+blocks and attachments, though visible text may quote them. The separate opt-in authorizes
+conversation text to reach the provider; the gate does not receive the database path as a read
+fact, and `--gate ask` does not normally prompt.
+The result is untrusted and may be incomplete or private. See
+[history reading limits](REFERENCE.md#agent-history-reading).
+
 The other tools in this table are planned, not available in the local agent:
 
 | Tool | Fields | Returns |
@@ -391,7 +401,6 @@ The other tools in this table are planned, not available in the local agent:
 | `message_take` | `take` (required), `text` (required) | Confirmation. |
 | `take_status` | `take` (required) | State (`idle`, `running`, `waiting`, `error`), title, last message. |
 | `wait_for_takes` | `takes` (array, required), `timeout_ms` (default 600000) | Each take's state and last message. |
-| `playback_take` | `take` (required), `question` (required) | An answer drawn from that take's record. |
 
 `start_take` and `message_take` are `non_idempotent_effect`; the rest are `read_only`.
 

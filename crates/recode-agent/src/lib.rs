@@ -123,6 +123,16 @@ pub const HISTORY_SEARCH_MAX_RESULTS: u32 = history::MAX_RESULTS;
 pub const HISTORY_SEARCH_MAX_DOCUMENT_BYTES: u64 = history::MAX_DOCUMENT_BYTES;
 /// Maximum UTF-8 bytes in one redacted preview.
 pub const HISTORY_SEARCH_MAX_PREVIEW_BYTES: usize = history::MAX_PREVIEW_BYTES;
+/// Version of a bounded, opt-in history read result.
+pub const HISTORY_READ_FORMAT: &str = history::READ_FORMAT;
+/// Default number of stored messages examined per history read.
+pub const HISTORY_READ_DEFAULT_MESSAGES: u32 = history::DEFAULT_READ_MESSAGES;
+/// Maximum number of stored messages examined per history read.
+pub const HISTORY_READ_MAX_MESSAGES: u32 = history::MAX_READ_MESSAGES;
+/// Maximum stored JSON bytes examined per history read.
+pub const HISTORY_READ_MAX_STORED_BYTES: u64 = history::MAX_READ_STORED_BYTES;
+/// Maximum UTF-8 bytes returned by a history read.
+pub const HISTORY_READ_MAX_OUTPUT_BYTES: usize = history::MAX_READ_OUTPUT_BYTES;
 
 /// Inspect explicitly named project-relative skills without starting an agent or a program.
 /// The ID binds the canonical project path and redacted snapshots, not raw bytes or authenticity.
@@ -225,6 +235,7 @@ pub struct Agent {
     mcp: Option<recode_mcp::Hub>,
     skills: skills::Skills,
     history_store: Option<Arc<Store>>,
+    history_read_enabled: bool,
     memory_take: TakeId,
 }
 
@@ -346,6 +357,7 @@ impl Agent {
             execution: recode_tools::ExecutionOptions::default(),
             session: None,
             history_store: None,
+            history_read_enabled: false,
             guidance_checked: false,
             pending_guidance: None,
             profile: AgentProfile::Normal,
@@ -847,6 +859,9 @@ impl Agent {
             }
             if self.history_store.is_some() {
                 tools.push(history::spec());
+                if self.history_read_enabled {
+                    tools.push(history::read_spec());
+                }
             }
         }
         tools
@@ -1416,7 +1431,7 @@ impl Agent {
         if call.name == "load_riff" {
             return Ok(self.skills.load(call));
         }
-        if call.name == "find_takes" {
+        if matches!(call.name.as_str(), "find_takes" | "playback_take") {
             let prepared = match history::prepare(call) {
                 Ok(prepared) => prepared,
                 Err(message) => return Ok(ToolOutput::error(message)),
@@ -1434,13 +1449,16 @@ impl Agent {
                 .resolve_gate(outcome.decision, call, ask, approvals, cancel)
                 .await;
             return match decision {
-                Decision::Allow => self.find_takes(prepared, cancel).await,
+                Decision::Allow => match prepared {
+                    history::PreparedCall::Search(search) => self.find_takes(*search, cancel).await,
+                    history::PreparedCall::Read(read) => self.playback_take(read, cancel).await,
+                },
                 Decision::Block { code, message, by } => {
                     Ok(gate_blocked(code.as_str(), &message, &by))
                 }
                 Decision::Ask { .. } => Ok(ToolOutput::error("approval is not available")),
                 Decision::AllowModified { .. } => Ok(ToolOutput::error(
-                    "modified history searches are not supported",
+                    "modified history calls are not supported",
                 )),
             };
         }

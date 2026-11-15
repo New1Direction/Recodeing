@@ -82,9 +82,10 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v17` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, history, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v18` | `crates/recode/src/line.rs` | Built-in JSON, questions, skills, history, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-take-context@v1` | `crates/recode/src/context_take.rs` | Redacted, bounded text snapshot of an explicitly named prior take; not an authenticated or complete transcript |
 | `recode-take-search@v1` | `crates/recode-agent/src/history.rs` | Project-path-scoped search results with bounded redacted index previews; not authenticated or complete |
+| `recode-take-playback@v1` | `crates/recode-agent/src/history.rs` | Separately enabled, bounded pages of visible same-project conversation text; not authenticated or complete |
 | `recode-skill-inventory@v1` | `crates/recode/src/skill_inventory.rs` | Bounded project-only candidate paths and incomplete-scan status; not an inspection or selection |
 | `recode-skill-review@v1` | `crates/recode-agent/src/skills.rs` | Redacted snapshots and an optional ID binding selected skills to a project path; not authentication |
 | `recode-mcp-fingerprint@v2` | `crates/recode-mcp/src/config.rs` | Project MCP approval identity; version 1 approvals require renewed approval |
@@ -156,6 +157,10 @@ indexed text may differ from its message. Full indexed documents are bounded bef
 before previews are shortened. The tool crosses the gate as a read-only operation with no database
 path in its read facts; explicit opt-in authorizes this separate scoped access. Its results are
 untrusted and may contain private information the redactor does not recognize.
+Separately enabled `playback_take` reads forward pages after checking take visibility and exact
+project path in the same transaction. Stored JSON and encoded output are bounded, and only
+redacted user, assistant and summary text is returned, though that text may quote omitted records.
+It has the same gate-path and authentication limits as history search.
 
 ## Decisions that are settled
 
