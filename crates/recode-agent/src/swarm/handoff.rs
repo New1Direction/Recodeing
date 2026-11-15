@@ -449,10 +449,13 @@ fn compare_context_file_inner(
     }
     *remaining -= needed;
     after_metadata();
-    let Ok(before) = snapshot::read_open_with_limit(before, before_meta.len()) else {
+    let Ok((before, before_read_meta)) =
+        snapshot::read_open_with_metadata(before, before_meta.len())
+    else {
         return ContextFile::Unknown;
     };
     if before.len() as u64 != before_meta.len()
+        || !snapshot::unchanged_read_metadata(&before_meta, &before_read_meta)
         || clean_text_bytes(&before).is_err()
         || hex::encode(recode_ffi::sha256(&before)) != *expected_digest
     {
@@ -464,10 +467,14 @@ fn compare_context_file_inner(
     let (Some(current), Some(current_meta)) = (current, current_meta) else {
         return ContextFile::Unknown;
     };
-    let Ok(current) = snapshot::read_open_with_limit(current, current_meta.len()) else {
+    let Ok((current, current_read_meta)) =
+        snapshot::read_open_with_metadata(current, current_meta.len())
+    else {
         return ContextFile::Unknown;
     };
-    if current.len() as u64 != current_meta.len() {
+    if current.len() as u64 != current_meta.len()
+        || !snapshot::unchanged_read_metadata(&current_meta, &current_read_meta)
+    {
         return ContextFile::Unknown;
     }
     if before == current {
@@ -1770,6 +1777,39 @@ mod tests {
             compare_context_file_inner(&baseline, &project, &entry, &mut remaining, || {
                 fs::write(baseline_path.join("file"), "").unwrap();
                 fs::write(project_path.join("file"), "").unwrap();
+            });
+        assert_eq!(result, ContextFile::Unknown);
+    }
+
+    #[test]
+    fn copied_context_reports_unknown_if_target_changes_after_inspection() {
+        let temp = tempfile::tempdir().unwrap();
+        let baseline_path = temp.path().join("base");
+        let project_path = temp.path().join("project");
+        fs::create_dir(&baseline_path).unwrap();
+        fs::create_dir(&project_path).unwrap();
+        fs::write(baseline_path.join("file"), "original").unwrap();
+        fs::write(project_path.join("file"), "modified").unwrap();
+        let baseline = recode_ffi::open_directory(&baseline_path).unwrap();
+        let project = recode_ffi::open_directory(&project_path).unwrap();
+        let entry = CopiedContextFile {
+            path: "file".to_string(),
+            before_sha256: Some(hex::encode(recode_ffi::sha256(b"original"))),
+            mode: fs::metadata(baseline_path.join("file"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777,
+        };
+        let mut remaining = 100;
+        let result =
+            compare_context_file_inner(&baseline, &project, &entry, &mut remaining, || {
+                let path = project_path.join("file");
+                fs::write(&path, "original").unwrap();
+                File::open(&path)
+                    .unwrap()
+                    .set_times(fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH))
+                    .unwrap();
             });
         assert_eq!(result, ContextFile::Unknown);
     }

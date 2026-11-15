@@ -1247,7 +1247,9 @@ result and `byte_limit`, `time_limit`, or `unavailable` for an unknown result. T
 `listed_changed_paths`, and `comparison_authenticated` is always `false`.
 The comparison reads at most 8 MiB per proposal, including one growth-check byte per file, and
 checks its five-second limit between paths, not as an OS I/O timeout. A symlink, hard-linked,
-special or unavailable file, or an exceeded limit results in `unknown`. Files are opened relative
+special or unavailable file, an observed change while inspecting or reading a file, or an exceeded
+limit results in `unknown`. On Unix, bounded reads compare observed size, mode, link count and
+modification and change times, but cannot detect every concurrent modification. Files are opened relative
 to directory handles without following links beneath them; opening a root can follow ancestor links.
 Concurrent writes, renames and replacements, mount changes, and replacement of special files during
 opening are not prevented. It compares bytes in memory without
@@ -1467,7 +1469,8 @@ captured in the plan also matches that input. It is `false` if an observed compa
 `null` when the comparison is unavailable. By default, a mismatch is reported but does not itself
 block apply.
 Both checks read files relative to the same opened reference directory, and the planned-file
-comparison uses the bytes and modes captured for the plan. These reads are not atomic. The
+comparison uses the bytes and modes captured for the plan. Observed file changes during these
+bounded reads make the comparison unavailable. These reads are not atomic. The
 comparison does not cover directory state, the test environment, later changes in the target
 project, or whether the check actually tested the changed behavior. It is not a tamper-proof
 receipt; concurrent filesystem changes can race the comparison. The retained reference is another

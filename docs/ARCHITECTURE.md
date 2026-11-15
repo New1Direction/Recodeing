@@ -163,7 +163,11 @@ Discovery does not establish that any skill was individually reviewed.
 
 Initial helper, swarm and worker snapshots open the project directory, then open regular,
 singly linked files beneath it without following path links. Their bytes and permissions come from
-the same open file; files that cannot be opened safely count as unsupported. The directory walk is
+the same open file; files that cannot be opened safely count as unsupported. On Unix, bounded
+reads check the observed length, mode, link count, modification time and change time around the
+read. Helper and retained-check comparisons also check those observations against their earlier
+file inspection; an observed change makes the result unavailable. These checks cannot detect every
+concurrent modification. The directory walk is
 not atomic, ancestor links may be followed when the root is opened, and mount changes, renames,
 special-file replacement during opening and concurrent writes remain outside this check.
 Diff generation, retained-file comparison, check-copy construction and handoff planning also open

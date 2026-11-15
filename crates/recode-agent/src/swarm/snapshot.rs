@@ -140,29 +140,89 @@ pub(super) fn read_file_beneath(
     max_bytes: u64,
 ) -> Result<(Vec<u8>, fs::Permissions), String> {
     let file = open_file_beneath(root, relative)?;
-    let permissions = file
-        .metadata()
-        .map_err(|_| "cannot inspect project file permissions".to_string())?
-        .permissions();
-    let bytes = read_open_with_limit(file, max_bytes)?;
-    Ok((bytes, permissions))
+    read_open_with_limit_inner(file, max_bytes, || {})
+        .map(|(bytes, metadata)| (bytes, metadata.permissions()))
 }
 
-pub(super) fn read_open_with_limit(file: File, max_bytes: u64) -> Result<Vec<u8>, String> {
+pub(super) fn read_open_with_metadata(
+    file: File,
+    max_bytes: u64,
+) -> Result<(Vec<u8>, fs::Metadata), String> {
+    read_open_with_limit_inner(file, max_bytes, || {})
+}
+
+fn read_open_with_limit_inner(
+    mut file: File,
+    max_bytes: u64,
+    after_metadata: impl FnOnce(),
+) -> Result<(Vec<u8>, fs::Metadata), String> {
     let metadata = file
         .metadata()
         .map_err(|_| "could not inspect a project file".to_string())?;
-    if !metadata.is_file() || metadata.len() > max_bytes {
-        return Err("project file is not regular or exceeds the size limit".into());
+    if !acceptable_read_metadata(&metadata) || metadata.len() > max_bytes {
+        return Err(
+            "project file is not a singly linked regular file or exceeds the size limit".into(),
+        );
     }
+    after_metadata();
     let mut bytes = Vec::new();
-    file.take(max_bytes + 1)
+    (&mut file)
+        .take(max_bytes.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|_| "could not read a project file".to_string())?;
     if bytes.len() as u64 > max_bytes {
         return Err("project file grew past the size limit".into());
     }
-    Ok(bytes)
+    let after = file
+        .metadata()
+        .map_err(|_| "could not recheck a project file".to_string())?;
+    if bytes.len() as u64 != metadata.len()
+        || after.len() != metadata.len()
+        || !unchanged_read_metadata(&metadata, &after)
+    {
+        return Err("project file changed while it was being read".into());
+    }
+    Ok((bytes, metadata))
+}
+
+#[cfg(unix)]
+fn acceptable_read_metadata(metadata: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    metadata.is_file() && metadata.nlink() == 1
+}
+
+#[cfg(not(unix))]
+fn acceptable_read_metadata(metadata: &fs::Metadata) -> bool {
+    metadata.is_file()
+}
+
+#[cfg(unix)]
+pub(super) fn unchanged_read_metadata(before: &fs::Metadata, after: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    before.is_file()
+        && after.is_file()
+        && before.len() == after.len()
+        && before.mode() == after.mode()
+        && before.nlink() == after.nlink()
+        && before.mtime() == after.mtime()
+        && before.mtime_nsec() == after.mtime_nsec()
+        && before.ctime() == after.ctime()
+        && before.ctime_nsec() == after.ctime_nsec()
+}
+
+#[cfg(not(unix))]
+pub(super) fn unchanged_read_metadata(before: &fs::Metadata, after: &fs::Metadata) -> bool {
+    before.is_file()
+        && after.is_file()
+        && before.len() == after.len()
+        && before.permissions().readonly() == after.permissions().readonly()
+        && before
+            .modified()
+            .ok()
+            .zip(after.modified().ok())
+            .is_some_and(|(before, after)| before == after)
 }
 
 /// Result of a bounded local comparison of final helper file contents.
@@ -183,7 +243,7 @@ pub(super) enum ComparisonUnknown {
 }
 
 /// Open one relative path without following links. Unavailable and non-regular files are unknown.
-fn comparison_file(root: &Path, relative: &str) -> Result<Option<(File, u64)>, ()> {
+fn comparison_file(root: &Path, relative: &str) -> Result<Option<(File, fs::Metadata)>, ()> {
     let relative = Path::new(relative);
     if safe_relative(relative).is_none() {
         return Err(());
@@ -204,7 +264,7 @@ fn comparison_file(root: &Path, relative: &str) -> Result<Option<(File, u64)>, (
     if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
         return Err(());
     }
-    Ok(Some((file, metadata.len())))
+    Ok(Some((file, metadata)))
 }
 
 /// Compare bytes directly without hashing or retaining contents. The allowance reserves one extra
@@ -213,6 +273,15 @@ pub(super) fn compare_helper_contents(
     roots: &[&Path],
     relative: &str,
     remaining: &mut u64,
+) -> (ContentComparison, Option<ComparisonUnknown>) {
+    compare_helper_contents_inner(roots, relative, remaining, || {})
+}
+
+fn compare_helper_contents_inner(
+    roots: &[&Path],
+    relative: &str,
+    remaining: &mut u64,
+    after_inspection: impl FnOnce(),
 ) -> (ContentComparison, Option<ComparisonUnknown>) {
     if roots.len() < 2 {
         return (
@@ -238,9 +307,9 @@ pub(super) fn compare_helper_contents(
         return (ContentComparison::Different, None);
     }
     let files: Vec<_> = inspected.into_iter().flatten().collect();
-    let needed = files
-        .iter()
-        .try_fold(0u64, |sum, (_, size)| sum.checked_add(size.checked_add(1)?));
+    let needed = files.iter().try_fold(0u64, |sum, (_, metadata)| {
+        sum.checked_add(metadata.len().checked_add(1)?)
+    });
     let Some(needed) = needed else {
         return (
             ContentComparison::Unknown,
@@ -254,14 +323,24 @@ pub(super) fn compare_helper_contents(
         );
     }
     *remaining -= needed;
+    after_inspection();
     let mut first: Option<Vec<u8>> = None;
-    for (file, size) in files {
-        let Ok(bytes) = read_open_with_limit(file, size) else {
+    for (file, metadata) in files {
+        let Ok((bytes, read_metadata)) = read_open_with_limit_inner(file, metadata.len(), || {})
+        else {
             return (
                 ContentComparison::Unknown,
                 Some(ComparisonUnknown::Unavailable),
             );
         };
+        if bytes.len() as u64 != metadata.len()
+            || !unchanged_read_metadata(&metadata, &read_metadata)
+        {
+            return (
+                ContentComparison::Unknown,
+                Some(ComparisonUnknown::Unavailable),
+            );
+        }
         if let Some(original) = &first {
             if original != &bytes {
                 return (ContentComparison::Different, None);
@@ -749,6 +828,16 @@ pub(super) fn same_regular_files_with_reference(
     right: &Path,
     right_root: &File,
 ) -> Result<bool, String> {
+    same_regular_files_with_reference_inner(left, right, right_root, || {})
+}
+
+#[cfg(unix)]
+fn same_regular_files_with_reference_inner(
+    left: &Path,
+    right: &Path,
+    right_root: &File,
+    mut after_metadata: impl FnMut(),
+) -> Result<bool, String> {
     use std::os::unix::fs::PermissionsExt;
 
     for root in [left, right] {
@@ -784,8 +873,21 @@ pub(super) fn same_regular_files_with_reference(
         if left_meta.permissions().mode() & 0o7777 != right_meta.permissions().mode() & 0o7777 {
             return Ok(false);
         }
-        let left_bytes = read_open_with_limit(left_file, MAX_FILE_BYTES)?;
-        let right_bytes = read_open_with_limit(right_file, MAX_FILE_BYTES)?;
+        after_metadata();
+        if left_meta.len() > MAX_FILE_BYTES || right_meta.len() > MAX_FILE_BYTES {
+            return Err("a swarm file exceeds the comparison limit".into());
+        }
+        let (left_bytes, left_read_metadata) =
+            read_open_with_limit_inner(left_file, left_meta.len(), || {})?;
+        let (right_bytes, right_read_metadata) =
+            read_open_with_limit_inner(right_file, right_meta.len(), || {})?;
+        if left_bytes.len() as u64 != left_meta.len()
+            || right_bytes.len() as u64 != right_meta.len()
+            || !unchanged_read_metadata(&left_meta, &left_read_metadata)
+            || !unchanged_read_metadata(&right_meta, &right_read_metadata)
+        {
+            return Err("a swarm file changed during comparison".into());
+        }
         total = total
             .checked_add(left_bytes.len() as u64)
             .and_then(|n| n.checked_add(right_bytes.len() as u64))
@@ -860,6 +962,123 @@ fn copy_work(snapshot: &Snapshot, name: &str) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn bounded_open_read_refuses_a_link_added_after_open() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("file");
+        fs::write(&path, "data").unwrap();
+        let root = recode_ffi::open_directory(temp.path()).unwrap();
+        let file = open_file_beneath(&root, Path::new("file")).unwrap();
+        fs::hard_link(&path, temp.path().join("alias")).unwrap();
+        assert!(read_open_with_metadata(file, 100).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bounded_open_read_refuses_observed_changes_after_inspection() {
+        use std::os::unix::fs::PermissionsExt;
+
+        for change in ["shrink", "grow", "same_size", "mode", "link"] {
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().join("file");
+            fs::write(&path, "original").unwrap();
+            let file = File::open(&path).unwrap();
+            let result = read_open_with_limit_inner(file, 100, || match change {
+                "shrink" => fs::write(&path, "x").unwrap(),
+                "grow" => fs::write(&path, "original and more").unwrap(),
+                "same_size" => {
+                    fs::write(&path, "modified").unwrap();
+                    File::open(&path)
+                        .unwrap()
+                        .set_times(fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH))
+                        .unwrap();
+                }
+                "mode" => {
+                    let mode = fs::metadata(&path).unwrap().permissions().mode();
+                    fs::set_permissions(&path, fs::Permissions::from_mode(mode ^ 0o100)).unwrap();
+                }
+                "link" => fs::hard_link(&path, temp.path().join("alias")).unwrap(),
+                _ => unreachable!(),
+            });
+            assert!(result.is_err(), "accepted {change}");
+        }
+    }
+
+    #[test]
+    fn helper_comparison_reports_unknown_if_files_change_after_inspection() {
+        for change in ["shrink", "same_size"] {
+            let temp = tempfile::tempdir().unwrap();
+            let first = temp.path().join("first");
+            let second = temp.path().join("second");
+            fs::create_dir(&first).unwrap();
+            fs::create_dir(&second).unwrap();
+            fs::write(first.join("file"), "original").unwrap();
+            fs::write(second.join("file"), "original").unwrap();
+            let mut remaining = 100;
+            let result =
+                compare_helper_contents_inner(&[&first, &second], "file", &mut remaining, || {
+                    for path in [first.join("file"), second.join("file")] {
+                        fs::write(&path, if change == "shrink" { "" } else { "modified" }).unwrap();
+                        if change == "same_size" {
+                            File::open(&path)
+                                .unwrap()
+                                .set_times(fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH))
+                                .unwrap();
+                        }
+                    }
+                });
+            assert!(matches!(
+                result,
+                (
+                    ContentComparison::Unknown,
+                    Some(ComparisonUnknown::Unavailable)
+                )
+            ));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn retained_check_comparison_refuses_files_changed_after_inspection() {
+        use std::os::unix::fs::PermissionsExt;
+
+        for change in ["shrink", "same_size", "mode"] {
+            let temp = tempfile::tempdir().unwrap();
+            let left = temp.path().join("left");
+            let right = temp.path().join("right");
+            fs::create_dir(&left).unwrap();
+            fs::create_dir(&right).unwrap();
+            fs::write(left.join("file"), "original").unwrap();
+            fs::write(right.join("file"), "original").unwrap();
+            let right_root = recode_ffi::open_directory(&right).unwrap();
+            let result =
+                same_regular_files_with_reference_inner(&left, &right, &right_root, || {
+                    for path in [left.join("file"), right.join("file")] {
+                        match change {
+                            "shrink" => fs::write(path, "").unwrap(),
+                            "same_size" => {
+                                fs::write(&path, "modified").unwrap();
+                                File::open(&path)
+                                    .unwrap()
+                                    .set_times(
+                                        fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH),
+                                    )
+                                    .unwrap();
+                            }
+                            "mode" => {
+                                let mode = fs::metadata(&path).unwrap().permissions().mode();
+                                fs::set_permissions(path, fs::Permissions::from_mode(mode ^ 0o100))
+                                    .unwrap();
+                            }
+                            _ => unreachable!(),
+                        }
+                    }
+                });
+            assert!(result.is_err(), "accepted {change}");
+        }
+    }
 
     #[cfg(unix)]
     #[test]
