@@ -31,6 +31,29 @@ pub(super) enum Action {
         #[arg(long, default_value_t = super::compact_page::DEFAULT_MESSAGES, value_parser = clap::value_parser!(u32).range(1..=32))]
         limit: u32,
     },
+    /// Prepare a reviewable draft across bounded pages using an explicit request limit.
+    #[command(name = "draft-paged")]
+    DraftPaged {
+        take: String,
+        /// Model ID to use for each draft request.
+        #[arg(long)]
+        model: String,
+        /// Provider to use for the draft.
+        #[arg(long, value_enum, default_value = "anthropic")]
+        provider: super::ProviderArg,
+        /// Use a local mock script instead of contacting a provider.
+        #[arg(long, value_name = "FILE")]
+        mock: Option<PathBuf>,
+        /// Maximum stored messages per source page.
+        #[arg(long, default_value_t = super::compact_page::MAX_MESSAGES, value_parser = clap::value_parser!(u32).range(1..=32))]
+        page_size: u32,
+        /// Maximum model requests, including the final merge (2 to 33).
+        #[arg(long, value_parser = clap::value_parser!(u32).range(2..=33))]
+        max_requests: u32,
+        /// Require the revision observed during offline page inspection.
+        #[arg(long, value_name = "ID")]
+        context_revision_id: Option<String>,
+    },
     /// Preview the redacted text that a draft would send to a model, without contacting one.
     Source { take: String },
     /// Ask one explicitly selected model to prepare a reviewable draft, without applying it.
@@ -78,6 +101,26 @@ pub(super) async fn run(action: Action) -> Result<()> {
             cursor,
             limit,
         } => return super::compact_page::run(take, cursor, limit).await,
+        Action::DraftPaged {
+            take,
+            model,
+            provider,
+            mock,
+            page_size,
+            max_requests,
+            context_revision_id,
+        } => {
+            return super::compact_batch::run(
+                take,
+                model,
+                provider,
+                mock,
+                page_size,
+                max_requests,
+                context_revision_id,
+            )
+            .await;
+        }
         Action::Source { take } => return super::compact_draft::source(take).await,
         Action::Draft {
             take,
@@ -119,6 +162,10 @@ fn valid_prefixed_id(id: &str, prefix: &str) -> bool {
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     })
+}
+
+pub(super) fn valid_context_revision_id(id: &str) -> bool {
+    valid_prefixed_id(id, CONTEXT_REVISION_ID_PREFIX)
 }
 
 /// Bind the project, take, revision counters and effective-context count, not the content itself.
@@ -266,7 +313,10 @@ pub(super) fn make_review(
 
 fn run_blocking(root: PathBuf, path: PathBuf, action: Action) -> Result<Value> {
     let (take_id, summary_file, expected_id, expected_context) = match action {
-        Action::Page { .. } | Action::Source { .. } | Action::Draft { .. } => {
+        Action::Page { .. }
+        | Action::Source { .. }
+        | Action::Draft { .. }
+        | Action::DraftPaged { .. } => {
             bail!("invalid compaction operation")
         }
         Action::Inspect {
@@ -276,7 +326,7 @@ fn run_blocking(root: PathBuf, path: PathBuf, action: Action) -> Result<Value> {
         } => {
             if context_revision_id
                 .as_deref()
-                .is_some_and(|id| !valid_prefixed_id(id, CONTEXT_REVISION_ID_PREFIX))
+                .is_some_and(|id| !valid_context_revision_id(id))
             {
                 bail!("the context revision ID is invalid; read the pages again");
             }

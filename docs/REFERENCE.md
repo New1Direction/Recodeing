@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v23` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v24` JSON object describing the built-in
 JSON input and output limits, questions, skills, and read-only delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -217,7 +217,7 @@ The discovery object's fields are:
 | `questions` | The choice tool, option limits, terminal availability, and what happens when an answer is unavailable. |
 | `skills` | The explicit selection flag, file and total size limits, and discovery, resume and program-start behavior. |
 | `conversation_handoff`, `history_search`, `history_read` | The scoped handoff and opt-in history tools, their limits and availability. |
-| `manual_compaction` | Paged and full source review, summary review, apply and model-draft commands, their limits, and whether history is preserved or authenticated. |
+| `manual_compaction` | Paged and full source review, summary review, apply and single- or multi-request model-draft commands, their limits, and whether history is preserved or authenticated. |
 | `mcp` | Offline inventory and inspection, local approval and revocation, their limits, and whether they start servers or integrate tools into the agent. |
 
 A one-shot run can write [`recode-line@v1`](../spec/recode-line-v1.md) JSON lines to stdout,
@@ -500,6 +500,51 @@ was read or accurately summarized. Path equality is not authentication. Opening 
 migrate it; SQLite I/O is not bounded by the page limits. Redaction can miss private information,
 so treat page files as private. Paging does not call a model or automatically make a summary.
 
+#### Draft from pages with a model
+
+For a context too large for one draft, you can ask a model to summarize bounded pages and merge
+the results. Supply the maximum number of model requests you want to allow; this includes the
+final merge. You can also bind the request to a revision ID from offline page inspection:
+
+```sh
+recode compact draft-paged TAKE_ID --provider openai --model YOUR_OPENAI_MODEL --max-requests 20 --context-revision-id CONTEXT_REVISION_ID > paged-draft.json
+# Review paged-draft.json, its page summaries, and the original evidence.
+python3 -c 'import json, sys; sys.stdout.write(json.load(sys.stdin)["review"]["summary"])' < paged-draft.json > summary.md
+# Copy review.review_id from paged-draft.json after review.
+recode compact apply TAKE_ID --summary-file summary.md --review-id REVIEW_ID
+```
+
+The command checks the complete page plan before setting up the provider. If it needs more than
+the supplied request limit, it stops and reports the required number without calling a model.
+Pages with no supported text or tool data are recorded but do not consume a model request. The
+report includes each page summary and omission counts, the merged draft, its review ID, request
+count, requested output-token caps and observed usage. The draft does not change the conversation. Its context revision ID
+is checked before each stage and after the merge; a concurrent change discards the draft.
+
+**Paged draft limits:** This explicitly sends redacted conversation text, tool inputs and text
+results to the chosen provider, and multiple requests can incur charges. Redaction cannot detect
+every secret. The model gets no tools, but it can follow malicious source text or invent or omit
+details; errors in page summaries can carry into the merge. Review the pages, the draft and
+original evidence. Guidance, reasoning, attachments and provider-specific blocks are omitted,
+although visible text can quote them. The source revision ID is optional and binds counters and
+project path, not authenticated source contents or proof of human review.
+
+The limit is 32 pages, each with at most 32 messages and 256 KiB of complete stored JSON: at most
+1,024 messages, and fewer when the byte limit is reached. An oversized message is not skipped.
+The default page size is 32 and `--page-size` can lower it; use
+the same size as offline page inspection to make the page offsets easier to compare.
+Each encoded page prompt is capped at 512 KiB and their total at 8 MiB. Each page summary is
+capped at 8 KiB encoded, the merge prompt at 1 MiB, and the final report at 2 MiB. The command
+requests at most 1,024 output tokens per page and 4,096 for the merge; provider behavior and
+actual charges can differ. `--max-requests` must be between 2 and 33. Usage fields are unknown
+if any request omitted them or their sum overflowed; actual cost is unknown. The requests are
+not recorded in the take's run journal. Failed or interrupted calls may have incurred charges,
+and unknown outcomes are not automatically retried. No partial draft is saved for resume.
+If the provider reports a different model, the draft stops; an adapter may also report a differing
+alias as a model change. The request can still incur charges.
+SQLite and provider internals are not bounded by these limits. Mock tests do not establish real
+provider behavior or summary quality.
+
 #### Draft a summary with a model
 
 You can first inspect the redacted application-level input offline, then bind the draft request to
@@ -530,7 +575,8 @@ apply. Models can omit or invent details, so compare the draft with the history 
 **Draft limits:** This explicitly sends conversation text, tool inputs and text tool results to
 the selected provider and can incur charges. Recognized credentials are redacted first, but other
 private information may still be sent. The command offers no tools and refuses a tool request or
-incomplete model reply. Guidance records, reasoning blocks, attachments and provider-specific
+incomplete model reply. It also stops if the provider reports a different model, including an alias
+the adapter treats as different; the request can still incur charges. Guidance records, reasoning blocks, attachments and provider-specific
 blocks are omitted and counted in the report; text and tool data can still quote them. A previous
 compaction's summary stands in for the earlier model context. The model is instructed to treat all
 source content as untrusted, but it may still follow malicious text. The JSON report contains the

@@ -175,7 +175,7 @@ fn prepare(root: PathBuf, database: PathBuf, id: String) -> Result<Prepared> {
     })
 }
 
-fn valid_model(model: &str) -> bool {
+pub(super) fn valid_model(model: &str) -> bool {
     !model.trim().is_empty()
         && model.len() <= 256
         && !model.chars().any(char::is_control)
@@ -238,7 +238,7 @@ pub(super) async fn source(take: String) -> Result<()> {
     Ok(())
 }
 
-async fn complete(
+pub(super) async fn complete(
     provider: std::sync::Arc<dyn recode_core::Provider>,
     request: ModelRequest,
 ) -> Result<Completion> {
@@ -279,13 +279,22 @@ async fn complete(
             bail!("the draft response exceeded its limits; the request may have incurred charges");
         }
         if let StreamEvent::Done { completion } = event {
-            return Ok(*completion);
+            return require_selected_model(*completion);
         }
     }
     bail!("the draft response ended without completion; the request may have incurred charges")
 }
 
-fn clean_summary(completion: &Completion) -> Result<(String, bool)> {
+fn require_selected_model(completion: Completion) -> Result<Completion> {
+    if completion.served_by.is_some() {
+        bail!(
+            "the provider reported a different model; the draft was discarded and the request may have incurred charges"
+        );
+    }
+    Ok(completion)
+}
+
+pub(super) fn clean_summary(completion: &Completion) -> Result<(String, bool)> {
     if completion.stop != StopReason::EndTurn || completion.message.role != Role::Assistant {
         bail!("the model did not finish a text draft; the request may have incurred charges");
     }
@@ -540,6 +549,24 @@ mod tests {
             let result = complete(provider, request).await.unwrap();
             assert!(clean_summary(&result).is_err());
         }
+    }
+
+    #[tokio::test]
+    async fn a_provider_reported_model_change_is_not_silently_accepted() {
+        let provider = Arc::new(MockProvider::with_steps(
+            "mock",
+            vec![MockStep::text("Draft.")],
+        ));
+        let request = ModelRequest::simple(
+            "fixture",
+            Channel::Bounce,
+            SYSTEM,
+            vec![Message::user("data")],
+        );
+        let mut completion = complete(provider, request).await.unwrap();
+        completion.served_by = Some("different-model".into());
+        let error = require_selected_model(completion).unwrap_err();
+        assert!(error.to_string().contains("different model"));
     }
 
     #[test]

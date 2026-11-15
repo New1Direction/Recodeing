@@ -85,7 +85,30 @@ pub(super) fn print_capabilities() -> Result<()> {
         "source_is_serialized_text": true,
         "calls_model": false
     });
-    let manual_compaction = serde_json::json!({
+    let paged_draft = serde_json::json!({
+        "command": "recode compact draft-paged",
+        "format": super::compact_batch::FORMAT,
+        "max_pages": super::compact_batch::MAX_PAGES,
+        "default_page_size": super::compact_page::MAX_MESSAGES,
+        "max_page_size": super::compact_page::MAX_MESSAGES,
+        "max_page_stored_bytes": super::compact_page::MAX_STORED_BYTES,
+        "max_total_prompt_bytes": super::compact_batch::MAX_TOTAL_PROMPT_BYTES,
+        "max_page_prompt_bytes": super::compact_batch::MAX_PAGE_PROMPT_BYTES,
+        "max_chunk_summary_encoded_bytes": super::compact_batch::MAX_CHUNK_SUMMARY_BYTES,
+        "max_merge_prompt_bytes": super::compact_batch::MAX_MERGE_PROMPT_BYTES,
+        "max_report_bytes": super::compact_batch::MAX_REPORT_BYTES,
+        "chunk_max_requested_output_tokens": super::compact_batch::CHUNK_OUTPUT_TOKENS,
+        "merge_max_requested_output_tokens": super::compact_batch::MERGE_OUTPUT_TOKENS,
+        "max_requests_required": true,
+        "min_requests": 2,
+        "max_requests": 33,
+        "context_revision_id_flag": "--context-revision-id",
+        "context_revision_id_required": false,
+        "provider_reported_model_change_accepted": false,
+        "modifies_history": false,
+        "request_journaled": false
+    });
+    let mut manual_compaction = serde_json::json!({
         "inspect_command": "recode compact inspect",
         "apply_command": "recode compact apply",
         "draft_command": "recode compact draft",
@@ -122,8 +145,12 @@ pub(super) fn print_capabilities() -> Result<()> {
         "source_history_authenticated": false,
         "original_history_preserved": true
     });
+    manual_compaction
+        .as_object_mut()
+        .context("invalid compaction capability object")?
+        .insert("paged_draft".into(), paged_draft);
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v23",
+        "format": "recode-cli-capabilities@v24",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {

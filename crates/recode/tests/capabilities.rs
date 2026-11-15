@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v23");
+    assert_eq!(report["format"], "recode-cli-capabilities@v24");
     assert_eq!(report["line_protocol"], "recode-line@v1");
     assert_eq!(report["json_input"]["flag"], "--stream-input");
     assert_eq!(report["json_input"]["max_total_bytes"], 256 * 1024);
@@ -267,6 +267,87 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
         true
     );
     assert_eq!(report["manual_compaction"]["page"]["calls_model"], false);
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["command"],
+        "recode compact draft-paged"
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["format"],
+        "recode-compaction-paged-draft@v1"
+    );
+    assert_eq!(report["manual_compaction"]["paged_draft"]["max_pages"], 32);
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["default_page_size"],
+        32
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["max_page_size"],
+        32
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["max_page_stored_bytes"],
+        256 * 1024
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["max_total_prompt_bytes"],
+        8 * 1024 * 1024
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["max_page_prompt_bytes"],
+        512 * 1024
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["max_chunk_summary_encoded_bytes"],
+        8 * 1024
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["max_merge_prompt_bytes"],
+        1024 * 1024
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["chunk_max_requested_output_tokens"],
+        1024
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["merge_max_requested_output_tokens"],
+        4096
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["max_requests_required"],
+        true
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["min_requests"],
+        2
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["max_requests"],
+        33
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["context_revision_id_flag"],
+        "--context-revision-id"
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["context_revision_id_required"],
+        false
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["provider_reported_model_change_accepted"],
+        false
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["max_report_bytes"],
+        2 * 1024 * 1024
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["modifies_history"],
+        false
+    );
+    assert_eq!(
+        report["manual_compaction"]["paged_draft"]["request_journaled"],
+        false
+    );
     assert_eq!(
         report["manual_compaction"]["source_review_id_flag"],
         "--source-review-id"
