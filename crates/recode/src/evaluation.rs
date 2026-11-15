@@ -1,0 +1,303 @@
+//! Offline comparison of explicitly prepared project fixtures.
+//!
+//! The manifest and measurements are operator-supplied, not authenticated. This command does
+//! not run agents or verify the conditions under which their fixture directories were produced.
+
+use anyhow::{Context, Result, bail};
+use clap::Subcommand;
+use recode_agent::eval;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+pub(super) const INPUT_FORMAT: &str = "recode-fixture-comparison-input@v1";
+pub(super) const REPORT_FORMAT: &str = "recode-fixture-comparison@v1";
+pub(super) const MAX_MANIFEST_BYTES: usize = 128 * 1024;
+pub(super) const MAX_REPORT_BYTES: usize = 256 * 1024;
+const MAX_REPETITIONS: u32 = 5;
+const MAX_TEXT_BYTES: usize = 256;
+const MAX_PATH_BYTES: usize = 4096;
+
+#[derive(Subcommand)]
+pub(super) enum Action {
+    /// Regrade a planned two-agent comparison and report scored and unscored pairs.
+    Compare {
+        /// Project-relative JSON manifest, read without following links.
+        manifest: PathBuf,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    format: String,
+    suite: String,
+    cases: Vec<String>,
+    repetitions: u32,
+    arms: Vec<Arm>,
+    runs: Vec<Run>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Arm {
+    id: String,
+    agent: String,
+    version: Option<String>,
+    provider: Option<String>,
+    model: Option<String>,
+    guidance: Option<String>,
+    tools: Option<String>,
+    sandbox: Option<String>,
+    budget: Option<String>,
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct Metrics {
+    elapsed_ms: Option<u64>,
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+    cost_micro_usd: Option<u64>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RunState {
+    Completed,
+    Errored,
+    Interrupted,
+    NotRun,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Run {
+    case: String,
+    attempt: u32,
+    arm: String,
+    state: RunState,
+    fixture_dir: Option<PathBuf>,
+    #[serde(default)]
+    metrics: Metrics,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Outcome {
+    Passed,
+    Failed,
+    Unscored,
+}
+
+fn safe_text(text: &str) -> bool {
+    !text.trim().is_empty()
+        && text.len() <= MAX_TEXT_BYTES
+        && !text.chars().any(|ch| {
+            ch.is_control()
+                || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+        && recode_tape::redact::scan(&Value::String(text.to_owned())).is_empty()
+}
+
+fn validate(manifest: &Manifest) -> Result<()> {
+    if manifest.format != INPUT_FORMAT || manifest.suite != eval::PROJECT_FORMAT {
+        bail!("the comparison manifest has an unsupported format or fixture suite");
+    }
+    if manifest.arms.len() != 2
+        || manifest.cases.is_empty()
+        || manifest.cases.len() > 3
+        || !(1..=MAX_REPETITIONS).contains(&manifest.repetitions)
+    {
+        bail!("the comparison needs two arms, one to three cases, and one to five repetitions");
+    }
+    let mut arms = BTreeSet::new();
+    for arm in &manifest.arms {
+        if arm.id.is_empty()
+            || arm.id.len() > 48
+            || !arm
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            || !safe_text(&arm.id)
+            || !safe_text(&arm.agent)
+            || !arms.insert(arm.id.as_str())
+        {
+            bail!("comparison arm IDs must be distinct; IDs and agent descriptions must be safe");
+        }
+        for text in [
+            &arm.version,
+            &arm.provider,
+            &arm.model,
+            &arm.guidance,
+            &arm.tools,
+            &arm.sandbox,
+            &arm.budget,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !safe_text(text) {
+                bail!("comparison arm metadata is empty, unsafe, or too long");
+            }
+        }
+    }
+    let mut cases = BTreeSet::new();
+    for case in &manifest.cases {
+        if eval::project_fixture_prompt(case).is_err() || !cases.insert(case.as_str()) {
+            bail!("comparison cases must be distinct fixtures in the selected suite");
+        }
+    }
+    let max_runs = manifest.cases.len() * manifest.repetitions as usize * 2;
+    if manifest.runs.len() > max_runs {
+        bail!("the comparison has too many runs for its planned matrix");
+    }
+    let mut seen = BTreeSet::new();
+    let mut roots = BTreeSet::new();
+    for run in &manifest.runs {
+        if !cases.contains(run.case.as_str())
+            || !arms.contains(run.arm.as_str())
+            || !(1..=manifest.repetitions).contains(&run.attempt)
+            || !seen.insert((&run.case, run.attempt, &run.arm))
+        {
+            bail!("a comparison run is outside the planned matrix or appears more than once");
+        }
+        match (run.state, &run.fixture_dir) {
+            (RunState::Completed, Some(path)) => {
+                let Some(text) = path.to_str() else {
+                    bail!("fixture directory paths must be UTF-8");
+                };
+                if text.trim().is_empty()
+                    || text.len() > MAX_PATH_BYTES
+                    || text.chars().any(char::is_control)
+                {
+                    bail!("a fixture directory path is empty, unsafe, or too long");
+                }
+                // Only use canonical paths to detect two references to one workspace. The grader
+                // still receives the original path and rejects a symlink at its root.
+                if let Ok(root) = path.canonicalize()
+                    && !roots.insert(root)
+                {
+                    bail!("each completed comparison run needs a distinct fixture directory");
+                }
+            }
+            (RunState::Completed, None) => bail!("a completed run needs a fixture directory"),
+            (_, Some(_)) => bail!("only completed runs may name a fixture directory"),
+            (_, None) => {}
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn read_manifest(path: &Path) -> Result<Manifest> {
+    let root = std::env::current_dir().context("cannot locate the working directory")?;
+    let directory = recode_ffi::open_directory(&root)
+        .map_err(|_| anyhow::anyhow!("cannot open the working directory"))?;
+    let file = recode_ffi::open_regular_beneath(&directory, path).map_err(|_| {
+        anyhow::anyhow!(
+            "the manifest must be a working-directory-relative regular file without links"
+        )
+    })?;
+    let mut bytes = Vec::new();
+    file.take((MAX_MANIFEST_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .context("cannot read the comparison manifest")?;
+    if bytes.len() > MAX_MANIFEST_BYTES {
+        bail!("the comparison manifest exceeds 128 KiB");
+    }
+    // Do not include parser details: an invalid document may contain private text.
+    serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("invalid comparison manifest JSON"))
+}
+
+#[cfg(not(unix))]
+fn read_manifest(_path: &Path) -> Result<Manifest> {
+    bail!("offline fixture comparison is supported only on Unix")
+}
+
+fn score(run: Option<&Run>) -> (Outcome, &'static str, Metrics) {
+    let Some(run) = run else {
+        return (Outcome::Unscored, "missing_run", Metrics::default());
+    };
+    let metrics = run.metrics.clone();
+    match run.state {
+        RunState::Errored => (Outcome::Unscored, "run_errored", metrics),
+        RunState::Interrupted => (Outcome::Unscored, "run_interrupted", metrics),
+        RunState::NotRun => (Outcome::Unscored, "not_run", metrics),
+        RunState::Completed => match run.fixture_dir.as_deref() {
+            Some(path) => match eval::grade_project_fixture(&run.case, path) {
+                Ok(true) => (Outcome::Passed, "fixture_matched", metrics),
+                Ok(false) => (Outcome::Failed, "fixture_did_not_match", metrics),
+                Err(_) => (Outcome::Unscored, "fixture_unavailable", metrics),
+            },
+            None => (Outcome::Unscored, "fixture_unavailable", metrics),
+        },
+    }
+}
+
+fn compare(manifest: Manifest) -> Result<(Value, bool)> {
+    validate(&manifest)?;
+    let runs: BTreeMap<_, _> = manifest
+        .runs
+        .iter()
+        .map(|run| ((run.case.as_str(), run.attempt, run.arm.as_str()), run))
+        .collect();
+    let mut pairs = Vec::new();
+    let (mut both, mut first, mut second, mut neither, mut unscored) = (0, 0, 0, 0, 0);
+    for case in &manifest.cases {
+        for attempt in 1..=manifest.repetitions {
+            let mut outcomes = Vec::new();
+            let mut rows = Vec::new();
+            for arm in &manifest.arms {
+                let (outcome, reason, metrics) = score(
+                    runs.get(&(case.as_str(), attempt, arm.id.as_str()))
+                        .copied(),
+                );
+                outcomes.push(outcome);
+                rows.push(
+                    json!({"arm":arm.id,"outcome":outcome,"reason":reason,"metrics":metrics}),
+                );
+            }
+            match (outcomes[0], outcomes[1]) {
+                (Outcome::Passed, Outcome::Passed) => both += 1,
+                (Outcome::Passed, Outcome::Failed) => first += 1,
+                (Outcome::Failed, Outcome::Passed) => second += 1,
+                (Outcome::Failed, Outcome::Failed) => neither += 1,
+                _ => unscored += 1,
+            }
+            pairs.push(json!({"case":case,"attempt":attempt,"results":rows}));
+        }
+    }
+    let report = json!({
+        "format":REPORT_FORMAT,"suite":eval::PROJECT_FORMAT,"grader_version":env!("CARGO_PKG_VERSION"),
+        "cases":manifest.cases,"repetitions":manifest.repetitions,"arms":manifest.arms,
+        "pairs":pairs,
+        "summary":{"both_passed":both,"first_only":first,"second_only":second,
+            "neither_passed":neither,"unscored":unscored},
+        "notice":"Measurements and conditions are supplied by the operator. These small fixtures do not establish general agent quality or comparable execution conditions."
+    });
+    if !recode_tape::redact::scan(&report).is_empty() {
+        bail!("the comparison report could not be safely redacted");
+    }
+    Ok((report, unscored == 0))
+}
+
+pub(super) fn run(action: Action) -> Result<()> {
+    let Action::Compare { manifest } = action;
+    let (report, complete) = compare(read_manifest(&manifest)?)?;
+    let text = super::json_terminal_safe(&serde_json::to_string_pretty(&report)?);
+    if text.len() > MAX_REPORT_BYTES {
+        bail!("the comparison report exceeds 256 KiB");
+    }
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "{text}").context("cannot write the comparison report")?;
+    stdout
+        .flush()
+        .context("cannot write the comparison report")?;
+    if !complete {
+        bail!("the comparison has unscored pairs; see the report");
+    }
+    Ok(())
+}

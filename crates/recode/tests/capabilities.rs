@@ -21,7 +21,42 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v25");
+    assert_eq!(report["format"], "recode-cli-capabilities@v26");
+    assert_eq!(
+        report["fixture_comparison"]["command"],
+        "recode evaluate compare"
+    );
+    assert_eq!(
+        report["fixture_comparison"]["input_format"],
+        "recode-fixture-comparison-input@v1"
+    );
+    assert_eq!(
+        report["fixture_comparison"]["report_format"],
+        "recode-fixture-comparison@v1"
+    );
+    assert_eq!(
+        report["fixture_comparison"]["fixture_suite"],
+        "recode-project-eval@v1"
+    );
+    assert_eq!(
+        report["fixture_comparison"]["max_manifest_bytes"],
+        128 * 1024
+    );
+    assert_eq!(report["fixture_comparison"]["max_report_bytes"], 256 * 1024);
+    assert_eq!(report["fixture_comparison"]["arms"], 2);
+    assert_eq!(report["fixture_comparison"]["max_cases"], 3);
+    assert_eq!(report["fixture_comparison"]["max_repetitions"], 5);
+    assert_eq!(report["fixture_comparison"]["calls_model"], false);
+    assert_eq!(report["fixture_comparison"]["runs_agents"], false);
+    assert_eq!(
+        report["fixture_comparison"]["regrades_completed_fixtures"],
+        true
+    );
+    assert_eq!(
+        report["fixture_comparison"]["authenticates_run_conditions"],
+        false
+    );
+    assert_eq!(report["fixture_comparison"]["unix_only"], true);
     assert_eq!(report["line_protocol"], "recode-line@v1");
     assert_eq!(report["json_input"]["flag"], "--stream-input");
     assert_eq!(report["json_input"]["max_total_bytes"], 256 * 1024);

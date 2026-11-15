@@ -159,7 +159,7 @@ pub(super) fn print_capabilities() -> Result<()> {
         .context("invalid compaction capability object")?
         .insert("paged_draft".into(), paged_draft);
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v25",
+        "format": "recode-cli-capabilities@v26",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "json_input": {
@@ -309,6 +309,22 @@ pub(super) fn print_capabilities() -> Result<()> {
             "supports_swarm": false
         },
         "manual_compaction": manual_compaction,
+        "fixture_comparison": {
+            "command": "recode evaluate compare",
+            "input_format": super::evaluation::INPUT_FORMAT,
+            "report_format": super::evaluation::REPORT_FORMAT,
+            "fixture_suite": recode_agent::eval::PROJECT_FORMAT,
+            "max_manifest_bytes": super::evaluation::MAX_MANIFEST_BYTES,
+            "max_report_bytes": super::evaluation::MAX_REPORT_BYTES,
+            "arms": 2,
+            "max_cases": 3,
+            "max_repetitions": 5,
+            "calls_model": false,
+            "runs_agents": false,
+            "regrades_completed_fixtures": true,
+            "authenticates_run_conditions": false,
+            "unix_only": true
+        },
         "mcp": mcp
     });
     let mut stdout = std::io::stdout().lock();

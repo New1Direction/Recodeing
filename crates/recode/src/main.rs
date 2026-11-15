@@ -28,6 +28,7 @@ mod compact_draft;
 mod compact_page;
 mod compaction;
 mod context_take;
+mod evaluation;
 mod imorb;
 mod line;
 mod live_input;
@@ -227,6 +228,11 @@ enum Command {
         #[command(subcommand)]
         action: compaction::Action,
     },
+    /// Compare completed project fixtures without running an agent or model.
+    Evaluate {
+        #[command(subcommand)]
+        action: evaluation::Action,
+    },
     /// Inspect configured MCP servers without starting them.
     Mcp {
         #[command(subcommand)]
@@ -352,6 +358,7 @@ async fn run_cli() -> Result<()> {
         return match command {
             Command::Capabilities => line::print_capabilities(),
             Command::Compact { action } => compaction::run(action).await,
+            Command::Evaluate { action } => evaluation::run(action),
             Command::Mcp { action } => mcp::run(action).await,
             Command::Skills { action } => skill_review::run(action).await,
             Command::Imorb { action } => imorb::run(action),

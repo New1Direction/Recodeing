@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v25` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v26` JSON object describing the built-in
 JSON input and output limits, questions, skills, and read-only delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -218,6 +218,7 @@ The discovery object's fields are:
 | `skills` | The explicit selection flag, file and total size limits, and discovery, resume and program-start behavior. |
 | `conversation_handoff`, `history_search`, `history_read` | The scoped handoff and opt-in history tools, their limits and availability. |
 | `manual_compaction` | Paged and full source review, offline draft planning, summary review, apply and model-draft commands, their limits, and whether history is preserved or authenticated. |
+| `fixture_comparison` | The offline two-agent fixture comparison command, its formats and limits, and what it verifies. |
 | `mcp` | Offline inventory and inspection, local approval and revocation, their limits, and whether they start servers or integrate tools into the agent. |
 
 A one-shot run can write [`recode-line@v1`](../spec/recode-line-v1.md) JSON lines to stdout,
@@ -1475,6 +1476,73 @@ root is rejected. Grading does not protect against concurrent filesystem changes
 process changing the directory. Stop the agent before grading. A
 failed creation can leave a partially populated directory for you to inspect or remove. Run other
 agents only in an environment whose permissions and sandbox you understand.
+
+### Compare two agents' fixture results
+
+The offline comparison command regrades finished work in separate fixture directories and records
+the conditions and measurements you supply. It calls no model and starts no agent. Start with
+independent copies of the same fixture, and run each agent yourself:
+
+```sh
+mkdir comparison-work
+cd comparison-work
+recode --fixture-create project-config-rename --fixture-dir first
+recode --fixture-create project-config-rename --fixture-dir second
+# Run and stop one agent in each directory, using the printed task.
+```
+
+After the runs, save a working-directory-relative regular file named `comparison.json`. Replace
+the illustrative descriptions and measurements with your own; use `null` for anything unknown:
+
+```json
+{
+  "format": "recode-fixture-comparison-input@v1",
+  "suite": "recode-project-eval@v1",
+  "cases": ["project-config-rename"],
+  "repetitions": 1,
+  "arms": [
+    {"id": "first", "agent": "Recodeing", "version": "your build", "model": "your model", "budget": "your limit"},
+    {"id": "second", "agent": "other agent", "version": "its build", "model": "its model", "budget": "its limit"}
+  ],
+  "runs": [
+    {"case": "project-config-rename", "attempt": 1, "arm": "first", "state": "completed", "fixture_dir": "first", "metrics": {"elapsed_ms": null, "input_tokens": null, "output_tokens": null, "cost_micro_usd": null}},
+    {"case": "project-config-rename", "attempt": 1, "arm": "second", "state": "completed", "fixture_dir": "second", "metrics": {"elapsed_ms": null, "input_tokens": null, "output_tokens": null, "cost_micro_usd": null}}
+  ]
+}
+```
+
+```sh
+recode evaluate compare comparison.json > comparison-report.json
+```
+
+The report contains one result for each arm, case and attempt, plus counts of both passing, only
+the first passing, only the second passing, neither passing, and unscored pairs. A `completed` run
+is scored from its fixture directory with the existing project fixture grader. `errored`,
+`interrupted`, `not_run`, missing runs and unreadable fixtures are unscored. The command prints
+the report and exits unsuccessfully when a pair is unscored; a fully scored comparison exits
+successfully even if a fixture failed. The report does not include directory paths or file content.
+It includes the grader's package version and fixture-suite version; record its exact build or commit
+separately because a package version can cover multiple builds.
+
+Choose one to three distinct project cases and one to five repetitions; each completed run needs a
+distinct directory. Attempts are numbered from one for each case. The two arm IDs must be distinct.
+Arm descriptions may include `version`, `provider`, `model`, `guidance`, `tools`, `sandbox`, and
+`budget`; they apply to all attempts for that arm. Omit a field or set it to `null` when unknown.
+Run metrics are optional non-negative integers; costs are in millionths of a US dollar. Missing
+values remain `null`. A run that is not
+`completed` must omit its fixture directory. Duplicate or unplanned runs, unknown cases, a different
+suite version, and reused completed directories are rejected.
+
+**Comparison limits:** Conditions and measurements are self-reported, not verified. Different
+models, permissions, prompts, budgets, ordering, timing or environments can make results
+incomparable. These public fixed fixtures are small and can be overfit; their grades are not an
+independent benchmark or a measure of general coding ability. No process isolation or randomization
+is provided, and the grader does not protect against a concurrent process changing files. The
+manifest is limited to 128 KiB and must be a singly linked regular file beneath the working
+directory without symlinks; fixture paths can be absolute or relative to that directory. Arm
+metadata fields are limited to 256 bytes, arm IDs to 48 bytes, and fixture paths to 4,096 bytes.
+Keep secrets out of metadata: the safety scan recognizes only some credential patterns. Reports may
+contain private descriptions and measurements, so review them before sharing.
 
 To run three different, behavioral C exercises instead, supply a VM configuration with TinyCC:
 

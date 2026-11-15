@@ -1,0 +1,237 @@
+#![cfg(unix)]
+
+use recode_agent::eval;
+use serde_json::{Value, json};
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+const CASE: &str = "project-config-rename";
+
+fn command(root: &Path, manifest: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_recode"))
+        .current_dir(root)
+        .env_clear()
+        .env("HOME", root)
+        .env("RECODE_HOME", root.join("unused-home"))
+        .env("PATH", "/usr/bin:/bin")
+        .args(["evaluate", "compare", manifest])
+        .output()
+        .unwrap()
+}
+
+fn manifest(repetitions: u32) -> Value {
+    json!({
+        "format":"recode-fixture-comparison-input@v1",
+        "suite":"recode-project-eval@v1",
+        "cases":[CASE], "repetitions":repetitions,
+        "arms":[
+            {"id":"first","agent":"Recodeing","version":"local build","model":"model-a","budget":"10 calls"},
+            {"id":"second","agent":"Other","model":"model-b","sandbox":"separate workspace"}
+        ],
+        "runs":[]
+    })
+}
+
+fn save(root: &Path, value: &Value) {
+    fs::write(root.join("comparison.json"), value.to_string()).unwrap();
+}
+
+fn create(root: &Path, name: &str, solved: bool) -> String {
+    let path = root.join(name);
+    eval::create_project_fixture(CASE, &path).unwrap();
+    if solved {
+        for file in ["src/config.py", "docs/config.md", "examples/config.txt"] {
+            let path = path.join(file);
+            let text = fs::read_to_string(&path).unwrap();
+            fs::write(path, text.replace("MAX_RETRIES", "RETRY_LIMIT")).unwrap();
+        }
+    }
+    path.to_str().unwrap().to_owned()
+}
+
+#[test]
+fn comparison_regrades_each_pair_and_keeps_unknowns_separate() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut input = manifest(5);
+    let mut runs = Vec::new();
+    for (attempt, first, second) in [
+        (1, true, true),
+        (2, true, false),
+        (3, false, true),
+        (4, false, false),
+    ] {
+        for (arm, solved) in [("first", first), ("second", second)] {
+            let path = create(root, &format!("private-fixture-{attempt}-{arm}"), solved);
+            runs.push(json!({
+                "case":CASE,"attempt":attempt,"arm":arm,"state":"completed","fixture_dir":path,
+                "metrics":{"elapsed_ms":200,"input_tokens":null,"output_tokens":0,"cost_micro_usd":null}
+            }));
+        }
+    }
+    runs.push(json!({"case":CASE,"attempt":5,"arm":"first","state":"errored"}));
+    runs.push(
+        json!({"case":CASE,"attempt":5,"arm":"second","state":"completed","fixture_dir":"missing"}),
+    );
+    input["runs"] = json!(runs);
+    save(root, &input);
+    let output = command(root, "comparison.json");
+    assert!(!output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["format"], "recode-fixture-comparison@v1");
+    assert_eq!(report["grader_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        report["summary"],
+        json!({
+            "both_passed":1,"first_only":1,"second_only":1,"neither_passed":1,"unscored":1
+        })
+    );
+    assert_eq!(report["pairs"][4]["results"][0]["reason"], "run_errored");
+    assert_eq!(
+        report["pairs"][4]["results"][1]["reason"],
+        "fixture_unavailable"
+    );
+    assert_eq!(
+        report["pairs"][0]["results"][0]["metrics"]["output_tokens"],
+        0
+    );
+    assert!(report["pairs"][0]["results"][0]["metrics"]["input_tokens"].is_null());
+    assert!(report["pairs"][0]["results"][0]["metrics"]["cost_micro_usd"].is_null());
+    assert!(report["arms"][1]["version"].is_null());
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("private-fixture"));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("fixture_dir"));
+    assert!(!root.join("unused-home").exists());
+}
+
+#[test]
+fn all_scored_pairs_succeed_even_if_a_fixture_fails() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut input = manifest(1);
+    input["runs"] = json!([
+        {"case":CASE,"attempt":1,"arm":"first","state":"completed","fixture_dir":create(root,"solved",true)},
+        {"case":CASE,"attempt":1,"arm":"second","state":"completed","fixture_dir":create(root,"unsolved",false)}
+    ]);
+    save(root, &input);
+    let output = command(root, "comparison.json");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["summary"]["first_only"], 1);
+    assert_eq!(report["summary"]["unscored"], 0);
+    assert_eq!(report["pairs"][0]["results"][1]["outcome"], "failed");
+}
+
+#[test]
+fn missing_interrupted_and_not_run_are_unscored() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut input = manifest(2);
+    input["runs"] = json!([
+        {"case":CASE,"attempt":1,"arm":"first","state":"interrupted"},
+        {"case":CASE,"attempt":1,"arm":"second","state":"not_run"}
+    ]);
+    save(root, &input);
+    let output = command(root, "comparison.json");
+    assert!(!output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["summary"]["unscored"], 2);
+    assert_eq!(
+        report["pairs"][0]["results"][0]["reason"],
+        "run_interrupted"
+    );
+    assert_eq!(report["pairs"][0]["results"][1]["reason"], "not_run");
+    assert_eq!(report["pairs"][1]["results"][0]["reason"], "missing_run");
+}
+
+#[test]
+fn each_case_is_graded_with_its_own_fixture_rules() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let port = root.join("port");
+    eval::create_project_fixture("project-port-update", &port).unwrap();
+    for name in ["config/server.json", "docs/quickstart.md"] {
+        let path = port.join(name);
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(path, text.replace("8080", "8443")).unwrap();
+    }
+    let mut input = manifest(1);
+    input["cases"] = json!([CASE, "project-port-update"]);
+    input["runs"] = json!([
+        {"case":CASE,"attempt":1,"arm":"first","state":"completed","fixture_dir":create(root,"rename",true)},
+        {"case":"project-port-update","attempt":1,"arm":"second","state":"completed","fixture_dir":port}
+    ]);
+    save(root, &input);
+    let output = command(root, "comparison.json");
+    assert!(!output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["pairs"][0]["results"][0]["outcome"], "passed");
+    assert_eq!(report["pairs"][0]["results"][1]["reason"], "missing_run");
+    assert_eq!(report["pairs"][1]["results"][0]["reason"], "missing_run");
+    assert_eq!(report["pairs"][1]["results"][1]["outcome"], "passed");
+    assert_eq!(report["summary"]["unscored"], 2);
+}
+
+#[test]
+fn invalid_or_reused_inputs_are_rejected_before_a_report() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let shared = create(root, "same", true);
+    let mut input = manifest(1);
+    input["runs"] = json!([
+        {"case":CASE,"attempt":1,"arm":"first","state":"completed","fixture_dir":shared},
+        {"case":CASE,"attempt":1,"arm":"second","state":"completed","fixture_dir":"same/."}
+    ]);
+    save(root, &input);
+    let output = command(root, "comparison.json");
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("distinct fixture"));
+
+    input["runs"][1]["arm"] = json!("first");
+    save(root, &input);
+    let output = command(root, "comparison.json");
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("appears more than once"));
+
+    input["runs"] = json!([]);
+    input["suite"] = json!("some-other-version");
+    save(root, &input);
+    assert!(!command(root, "comparison.json").status.success());
+
+    input["suite"] = json!("recode-project-eval@v1");
+    let secret = "sk-abcdefghijklmnopqrstuvwxyz0123456789";
+    input["arms"][0]["agent"] = json!(secret);
+    save(root, &input);
+    let output = command(root, "comparison.json");
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&output.stderr).contains(secret));
+}
+
+#[test]
+fn manifest_reading_is_bounded_and_does_not_follow_links() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    save(root, &manifest(1));
+    symlink(root.join("comparison.json"), root.join("link.json")).unwrap();
+    for name in ["link.json", "../comparison.json"] {
+        let output = command(root, name);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+    }
+    fs::write(root.join("large.json"), vec![b'x'; 128 * 1024 + 1]).unwrap();
+    let output = command(root, "large.json");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("128 KiB"));
+    fs::write(root.join("invalid.json"), "private malformed content").unwrap();
+    let output = command(root, "invalid.json");
+    assert!(!output.status.success());
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("private malformed content"));
+}

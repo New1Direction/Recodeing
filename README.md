@@ -88,6 +88,8 @@ bounded multi-request draft for review. See
 For scripts, a one-shot run can emit [JSON lines](docs/REFERENCE.md#json-output-for-scripts).
 The [Python live-session example](docs/REFERENCE.md#python-live-session-example) shows how a
 client can display questions and request single-call approval without hand-writing JSON.
+For small, repeatable checks, [compare two agents' fixture results](docs/REFERENCE.md#compare-two-agents-fixture-results)
+with an offline report of the supplied run conditions and separately graded work.
 Use [`recode mcp list` and `recode mcp inspect`](docs/REFERENCE.md#inspect-mcp-configuration)
 to review configured MCP servers and manage project approvals without connecting. To use a
 personal server, list them with `recode mcp list --personal`, review one with

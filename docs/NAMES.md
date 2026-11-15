@@ -66,7 +66,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Saved prompts, custom commands | **Presets** | Reusable prompts stored as Markdown files. | planned |
 | Execute mode (`-x`) | **One-shot** (`recode -x`) | Run one prompt with no UI and print the answer; approval questions are unavailable. | partial |
 | Stream JSON | **Line out** (`recode-line@v1`) | One JSON object per line for scripts. | Partial: queued and live text input with cut and unsend, and JSON output; live deltas planned |
-| Capability discovery | **Capabilities** (`recode-cli-capabilities@v25`) | Describe built-in integration modes without a model call. | available |
+| Capability discovery | **Capabilities** (`recode-cli-capabilities@v26`) | Describe built-in integration modes without a model call. | available |
 | SDK (TypeScript, Python) | **librecode** | A C header and a Rust crate that drive `recode` over line out. | planned |
 | IDE connect | **Tether** | The editor tells the agent which file and selection you are on. | not planned |
 
@@ -76,7 +76,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | --- | --- | --- | --- |
 | Task (subagent) | **Overdub** | Opt-in read-only helpers investigate code, tests, or a review in separate contexts; a bounded batch can run in parallel. Editable and background helpers are not wired. | partial |
 | — | **Swarm** (`recode --swarm`) | Investigators, a builder and a reviewer work on a separate copy, with optional repair, a phase journal and reviewed handoff; see README for limits. | partial |
-| — | **Evaluation** (`recode --eval`) | Compare one builder and the swarm on small fixtures, or create and grade project fixtures for manual comparisons with other agents. | partial |
+| — | **Evaluation** (`recode --eval`, `recode evaluate compare`) | Compare one builder and the swarm, or regrade manually prepared project fixtures from two agents with self-reported run conditions. | partial |
 | — | **Worker batch** (`recode --worker-batch`, `--local-workers`) | Run bounded local snapshot reads explicitly or let an agent or swarm role request them; remote workers are not wired. | partial |
 | Async Task | **Background overdub** | The same, without waiting for it. | planned |
 | Custom agents, agent modes | **Players** | Named agent definitions: a model, instructions and a tool list. | planned |
