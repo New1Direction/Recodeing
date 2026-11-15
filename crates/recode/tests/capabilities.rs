@@ -21,7 +21,23 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v37");
+    assert_eq!(report["format"], "recode-cli-capabilities@v38");
+    assert_eq!(
+        report["swarm_handoff"]["require_context_match_flag"],
+        "--swarm-require-context-match"
+    );
+    assert_eq!(
+        report["swarm_handoff"]["context_match_required_by_default"],
+        false
+    );
+    assert_eq!(
+        report["swarm_handoff"]["context_rechecked_before_apply"],
+        true
+    );
+    assert_eq!(
+        report["swarm_handoff"]["unknown_or_empty_context_refused"],
+        true
+    );
     assert_eq!(
         report["swarm_handoff"]["compare_context_flag"],
         "--swarm-compare-context"

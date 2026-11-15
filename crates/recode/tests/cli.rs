@@ -2686,7 +2686,11 @@ fn swarm_json_handoff_requires_a_plan() {
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr).contains("--swarm-apply"));
-    for flag in ["--swarm-compare-context", "--swarm-context-json"] {
+    for flag in [
+        "--swarm-compare-context",
+        "--swarm-context-json",
+        "--swarm-require-context-match",
+    ] {
         let output = run(temp.path(), temp.path(), &[flag]);
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
@@ -2832,6 +2836,27 @@ fn strict_swarm_apply_rechecks_synthetic_check_evidence_end_to_end() {
     assert_eq!(drift["plan_id"], id);
     assert_eq!(drift["status"], "different");
     assert_eq!(drift["different"], 1);
+    let blocked = run(
+        temp.path(),
+        &project,
+        &[
+            "--swarm-apply",
+            workspace_arg,
+            "--swarm-plan-id",
+            id,
+            "--swarm-require-context-match",
+        ],
+    );
+    assert!(!blocked.status.success());
+    assert!(
+        String::from_utf8_lossy(&blocked.stderr)
+            .contains("copied unchanged project context differs")
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("file.txt")).unwrap(),
+        "before\n"
+    );
+    assert!(!workspace.join("apply.jsonl").exists());
     fs::write(project.join("context.txt"), "shared context\n").unwrap();
     let apply_args = [
         "--swarm-apply",
@@ -2839,6 +2864,7 @@ fn strict_swarm_apply_rechecks_synthetic_check_evidence_end_to_end() {
         "--swarm-plan-id",
         id,
         "--swarm-require-check-match",
+        "--swarm-require-context-match",
     ];
 
     fs::write(

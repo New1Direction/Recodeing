@@ -223,6 +223,9 @@ struct Args {
     /// Require the passed host check to match the plan before applying it.
     #[arg(long, requires = "swarm_apply")]
     swarm_require_check_match: bool,
+    /// Require copied, unchanged baseline files to match the current project before applying.
+    #[arg(long, requires = "swarm_apply")]
+    swarm_require_context_match: bool,
     /// Run a bounded read-only JSON batch against two local snapshot workers, without a model.
     #[arg(long, value_name = "FILE", conflicts_with_all = ["prompt", "resume", "list_takes", "swarm", "eval", "swarm_inspect", "swarm_plan", "swarm_apply", "doctor"])]
     worker_batch: Option<PathBuf>,
@@ -708,11 +711,16 @@ async fn run_cli() -> Result<()> {
         let dirs = Dirs::from_env().ok();
         let plan = swarm::handoff::plan(workspace, &project, &home, dirs.as_ref())?;
         if let Some(id) = &args.swarm_plan_id {
-            let count = if args.swarm_require_check_match {
-                swarm::handoff::apply_with_matching_check(plan, id)?
-            } else {
-                swarm::handoff::apply(plan, id)?
-            };
+            let count = swarm::handoff::apply_with_requirements(
+                plan,
+                id,
+                &home,
+                dirs.as_ref(),
+                swarm::handoff::ApplyRequirements {
+                    check_match: args.swarm_require_check_match,
+                    context_match: args.swarm_require_context_match,
+                },
+            )?;
             println!(
                 "Applied {count} file(s). Application journal: {}",
                 terminal_safe(&workspace.join("apply.jsonl").to_string_lossy())

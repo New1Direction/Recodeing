@@ -83,7 +83,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v37` | `crates/recode/src/line.rs` | Built-in JSON, steering, shutdown, questions, skills, history, reviewed compaction, fixture comparison, delegation, handoff safeguards and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v38` | `crates/recode/src/line.rs` | Built-in JSON, steering, shutdown, questions, skills, history, reviewed compaction, fixture comparison, delegation, handoff safeguards and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-take-context@v1` | `crates/recode/src/context_take.rs` | Redacted, bounded text snapshot of an explicitly named prior take; not an authenticated or complete transcript |
 | `recode-take-search@v1` | `crates/recode-agent/src/history.rs` | Project-path-scoped search results with bounded redacted index previews; not authenticated or complete |
 | `recode-take-playback@v1` | `crates/recode-agent/src/history.rs` | Separately enabled, bounded pages of visible same-project conversation text; not authenticated or complete |

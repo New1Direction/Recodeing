@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v37` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v38` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -1502,7 +1502,7 @@ report excludes files omitted from the original snapshot, later additions, direc
 test environment; it is unauthenticated and non-atomic. On Unix, the opened baseline and project
 roots are checked against their paths before and after comparison, but intermediate replacements,
 root replacement and restoration, mount changes and concurrent writes can still race. The report
-does not block or authorize an apply.
+alone does not block or authorize an apply.
 
 After reviewing the plan, stop other processes that might edit the project and run the command
 it prints, with its exact ID:
@@ -1516,6 +1516,14 @@ To require a passed host check whose retained input matches the reviewed plan, a
 the comparison differs, or the evidence is unavailable; it refreshes the comparison before
 applying. Older runs and VM checks without a retained host-check input cannot satisfy this flag.
 This is an opt-in policy; without it the existing apply behavior is unchanged.
+
+To also require the copied unchanged context to match, add `--swarm-require-context-match`. Before
+writing, the command repeats the bounded context comparison and refuses differences, unknown or
+unexamined files, and a report with no copied unchanged files. It can be combined with
+`--swarm-require-check-match`, or used on its own. This does not check files omitted from the
+snapshot, later additions, ownership, ACLs, extended attributes, timestamps or the test environment,
+and it cannot prevent concurrent filesystem races. A large project may exceed the comparison
+limits and be refused as unverified.
 
 The ID binds the target directory, workspace, affected file paths and contents, new-file modes, and
 the recorded check-comparison result. This version uses a new plan-ID format; regenerate and review

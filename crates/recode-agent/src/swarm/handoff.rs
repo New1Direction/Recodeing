@@ -47,6 +47,14 @@ pub enum HandoffError {
     CheckMismatch,
     #[error("the check input could not be verified against this plan; review the evidence again")]
     CheckUnverified,
+    #[error(
+        "copied unchanged project context differs from the retained baseline; review it before applying"
+    )]
+    ContextMismatch,
+    #[error(
+        "copied unchanged project context could not be fully verified; review the comparison before applying"
+    )]
+    ContextUnverified,
     #[error("cannot prepare the handoff: {0}")]
     Invalid(String),
     #[error("project conflict at {path}: {reason}")]
@@ -73,6 +81,8 @@ impl Coded for HandoffError {
             Self::CheckRequired => "handoff_check_required",
             Self::CheckMismatch => "handoff_check_mismatch",
             Self::CheckUnverified => "handoff_check_unverified",
+            Self::ContextMismatch => "handoff_context_mismatch",
+            Self::ContextUnverified => "handoff_context_unverified",
             Self::Invalid(_) => "handoff_invalid",
             Self::Conflict { .. } => "handoff_conflict",
             Self::PlanChanged => "handoff_plan_changed",
@@ -1066,13 +1076,49 @@ fn record(
 
 /// Explicitly apply an already reviewed plan. The ID must match a previously displayed plan.
 pub fn apply(plan: Plan, expected_id: &str) -> Result<usize, HandoffError> {
-    apply_inner(plan, expected_id, false, |_| Ok(()))
+    apply_inner(
+        plan,
+        expected_id,
+        ApplyRequirements::default(),
+        None,
+        |_| Ok(()),
+    )
 }
 
 /// Apply only if a passed check was observed to match the plan and still matches on recheck.
 /// This is local, unauthenticated evidence, not an atomic guarantee or proof of test coverage.
 pub fn apply_with_matching_check(plan: Plan, expected_id: &str) -> Result<usize, HandoffError> {
-    apply_inner(plan, expected_id, true, |_| Ok(()))
+    apply_inner(
+        plan,
+        expected_id,
+        ApplyRequirements {
+            check_match: true,
+            context_match: false,
+        },
+        None,
+        |_| Ok(()),
+    )
+}
+
+/// Optional preconditions checked before creating the application journal or writing the project.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ApplyRequirements {
+    pub check_match: bool,
+    pub context_match: bool,
+}
+
+/// Apply with explicit check and copied-context requirements. These are unauthenticated,
+/// non-atomic observations; copied-context matching does not cover omitted or newly added files.
+pub fn apply_with_requirements(
+    plan: Plan,
+    expected_id: &str,
+    home: &Path,
+    dirs: Option<&Dirs>,
+    requirements: ApplyRequirements,
+) -> Result<usize, HandoffError> {
+    apply_inner(plan, expected_id, requirements, Some((home, dirs)), |_| {
+        Ok(())
+    })
 }
 
 fn require_matching_check(plan: &Plan) -> Result<(), HandoffError> {
@@ -1099,7 +1145,8 @@ fn require_matching_check(plan: &Plan) -> Result<(), HandoffError> {
 fn apply_inner(
     plan: Plan,
     expected_id: &str,
-    require_check_match: bool,
+    requirements: ApplyRequirements,
+    context: Option<(&Path, Option<&Dirs>)>,
     mut after_write: impl FnMut(usize) -> Result<(), String>,
 ) -> Result<usize, HandoffError> {
     if plan.id != expected_id {
@@ -1111,8 +1158,18 @@ fn apply_inner(
     if fs::symlink_metadata(plan.workspace.join(JOURNAL_NAME)).is_ok() {
         return Err(HandoffError::AlreadyAttempted);
     }
-    if require_check_match {
+    if requirements.check_match {
         require_matching_check(&plan)?;
+    }
+    if requirements.context_match {
+        let (home, dirs) = context.ok_or(HandoffError::ContextUnverified)?;
+        let report = compare_copied_context(&plan, home, dirs)
+            .map_err(|_| HandoffError::ContextUnverified)?;
+        match report.status {
+            ContextStatus::Identical if report.copied_unchanged_files > 0 => {}
+            ContextStatus::Different => return Err(HandoffError::ContextMismatch),
+            _ => return Err(HandoffError::ContextUnverified),
+        }
     }
     // No project write begins until every target has been checked a second time.
     for change in &plan.changes {
@@ -1734,6 +1791,109 @@ mod tests {
     }
 
     #[test]
+    fn context_requirement_refuses_drift_or_unknown_without_writing() {
+        let requirements = ApplyRequirements {
+            check_match: true,
+            context_match: true,
+        };
+        let f = checked_fixture();
+        for directory in ["base", "work", "check-reference", "project"] {
+            f.put(directory, "context.txt", "same\n");
+        }
+        let plan = f.plan().unwrap();
+        let id = plan.id().to_owned();
+        f.put("project", "context.txt", "drift\n");
+        let error =
+            apply_with_requirements(plan, &id, f.temp.path(), None, requirements).unwrap_err();
+        assert_eq!(error.code(), "handoff_context_mismatch");
+        assert_eq!(
+            fs::read_to_string(f.project.join("file.c")).unwrap(),
+            "old\n"
+        );
+        assert!(!f.workspace.join("apply.jsonl").exists());
+
+        let f = checked_fixture();
+        for directory in ["base", "work", "check-reference", "project"] {
+            f.put(directory, "context.txt", "same\n");
+        }
+        let plan = f.plan().unwrap();
+        let id = plan.id().to_owned();
+        let outside = f.temp.path().join("outside");
+        fs::write(&outside, "same\n").unwrap();
+        fs::remove_file(f.project.join("context.txt")).unwrap();
+        fs::hard_link(outside, f.project.join("context.txt")).unwrap();
+        let error =
+            apply_with_requirements(plan, &id, f.temp.path(), None, requirements).unwrap_err();
+        assert_eq!(error.code(), "handoff_context_unverified");
+        assert_eq!(
+            fs::read_to_string(f.project.join("file.c")).unwrap(),
+            "old\n"
+        );
+        assert!(!f.workspace.join("apply.jsonl").exists());
+
+        let f = checked_fixture();
+        let plan = f.plan().unwrap();
+        let id = plan.id().to_owned();
+        let error =
+            apply_with_requirements(plan, &id, f.temp.path(), None, requirements).unwrap_err();
+        assert_eq!(error.code(), "handoff_context_unverified");
+        assert_eq!(
+            fs::read_to_string(f.project.join("file.c")).unwrap(),
+            "old\n"
+        );
+        assert!(!f.workspace.join("apply.jsonl").exists());
+    }
+
+    #[test]
+    fn matching_check_and_copied_context_allow_apply_together() {
+        let f = checked_fixture();
+        for directory in ["base", "work", "check-reference", "project"] {
+            f.put(directory, "context.txt", "same\n");
+        }
+        let plan = f.plan().unwrap();
+        let id = plan.id().to_owned();
+        let requirements = ApplyRequirements {
+            check_match: true,
+            context_match: true,
+        };
+        assert_eq!(
+            apply_with_requirements(plan, &id, f.temp.path(), None, requirements).unwrap(),
+            1
+        );
+        assert_eq!(
+            fs::read_to_string(f.project.join("file.c")).unwrap(),
+            "checked\n"
+        );
+        assert_eq!(
+            fs::read_to_string(f.project.join("context.txt")).unwrap(),
+            "same\n"
+        );
+        assert!(inspect(&f.workspace).unwrap().unwrap().complete);
+
+        let f = Fixture::new(None);
+        f.put("base", "file.c", "old\n");
+        f.put("work", "file.c", "new\n");
+        f.put("project", "file.c", "old\n");
+        for directory in ["base", "work", "project"] {
+            f.put(directory, "context.txt", "same\n");
+        }
+        let plan = f.plan().unwrap();
+        let id = plan.id().to_owned();
+        let requirements = ApplyRequirements {
+            check_match: false,
+            context_match: true,
+        };
+        assert_eq!(
+            apply_with_requirements(plan, &id, f.temp.path(), None, requirements).unwrap(),
+            1
+        );
+        assert_eq!(
+            fs::read_to_string(f.project.join("file.c")).unwrap(),
+            "new\n"
+        );
+    }
+
+    #[test]
     fn review_then_apply_updates_existing_and_creates_new_files() {
         let f = Fixture::new(Some(true));
         f.put("base", "file.c", "old\n");
@@ -2077,7 +2237,9 @@ mod tests {
         let second = f.plan().unwrap();
         let id = first.id().to_owned();
         assert!(matches!(
-            apply_inner(first, &id, false, |_| Err("simulated interruption".into())),
+            apply_inner(first, &id, ApplyRequirements::default(), None, |_| Err(
+                "simulated interruption".into()
+            )),
             Err(HandoffError::Interrupted { .. })
         ));
         let state = inspect(&f.workspace).unwrap().unwrap();
@@ -2154,7 +2316,7 @@ mod tests {
         }
         let plan = f.plan().unwrap();
         let id = plan.id().to_owned();
-        let result = apply_inner(plan, &id, false, |index| {
+        let result = apply_inner(plan, &id, ApplyRequirements::default(), None, |index| {
             if index == 1 {
                 Err("simulated interruption".into())
             } else {

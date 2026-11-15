@@ -92,6 +92,10 @@ Add `--swarm-require-check-match` to refuse the apply unless a passed host check
 still matches the reviewed plan. This policy does not run a check or authenticate its evidence;
 VM checks and older runs without the retained input cannot satisfy it.
 
+Add `--swarm-require-context-match` to also require a complete match for copied unchanged files.
+It refuses unknown, incomplete, or empty comparisons. Files omitted from the copy and later
+additions remain outside that check; it is not a whole-project or environment guarantee.
+
 The ID binds the plan to its target and proposed changes. Application across multiple files is
 not atomic; if it is interrupted, inspect the application journal and affected files before
 acting again. You can instead inspect and apply the changes yourself. The [full handoff
