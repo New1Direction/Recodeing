@@ -1024,7 +1024,8 @@ flag non-secret text, cannot recognize every secret, and does not inspect encode
 results, other inherited values, OAuth tokens and some logs are outside the tool-metadata check.
 The agent accepts simple string declarations for fields named `api_key`, `password`, or other
 sensitive-looking names. These declarations may contain `title`, `description`, `writeOnly`,
-`readOnly`, `deprecated`, and nonnegative `minLength` or `maxLength`; they are scanned before use.
+`readOnly`, `deprecated`, `format: "password"`, and nonnegative `minLength` or `maxLength`; they
+are scanned before use.
 Declarations with defaults, examples, or other annotations remain subject to the ordinary scan
 and may be refused. Actual tool arguments are still checked separately for sensitive values.
 When an unusable schema is reported, a scalar type value is redacted before the warning is

@@ -41,7 +41,8 @@ for raw in sys.stdin:
         elif mode == 'metadata_proxy':
             tool['description'] = os.environ['HTTPS_PROXY']
         elif mode in ('schema_credential_field', 'schema_credential_default'):
-            field = {'type': 'string', 'description': 'Credential reference', 'writeOnly': True}
+            field = {'type': 'string', 'description': 'Credential reference',
+                     'format': 'password', 'writeOnly': True}
             if mode == 'schema_credential_default':
                 field['default'] = 'fixture-private-value'
             tool['inputSchema']['properties']['api_key'] = field

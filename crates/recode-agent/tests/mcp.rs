@@ -380,7 +380,7 @@ async fn simple_sensitive_field_declarations_can_be_offered_without_changing_the
     let schema = json!({"type":"object", "properties": {
         "api_key":{"type":"string", "description":"Credential reference", "writeOnly":true},
         "nested":{"type":"object", "properties":{"access_token":{"type":"string"}}}
-    }, "allOf":[{"properties":{"password":{"type":"string"}}}]});
+    }, "allOf":[{"properties":{"password":{"type":"string", "format":"password"}}}]});
     fake.info.lock().unwrap()[0].input_schema = schema.clone();
     hub.reload("local").await.unwrap();
 
@@ -407,8 +407,8 @@ async fn simple_sensitive_field_declarations_can_be_offered_without_changing_the
 }
 
 #[tokio::test]
-async fn sensitive_field_declarations_with_example_values_are_not_offered() {
-    for key in ["default", "const", "enum", "examples"] {
+async fn sensitive_field_declarations_with_literal_or_unknown_annotations_are_not_offered() {
+    for key in ["default", "const", "enum", "examples", "format"] {
         let dir = tempfile::tempdir().unwrap();
         let (hub, fake, _) = setup(dir.path(), false, false, "Inspect", "ok").await;
         let mut field = Map::new();

@@ -26,6 +26,7 @@ fn simple_sensitive_field(value: &Value) -> bool {
         && fields.iter().all(|(key, value)| match key.as_str() {
             "type" => value.as_str() == Some("string"),
             "title" | "description" => value.is_string(),
+            "format" => value.as_str() == Some("password"),
             "writeOnly" | "readOnly" | "deprecated" => value.is_boolean(),
             "minLength" | "maxLength" => value.as_u64().is_some(),
             _ => false,
