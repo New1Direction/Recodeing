@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v38");
+    assert_eq!(report["format"], "recode-cli-capabilities@v39");
     assert_eq!(
         report["swarm_handoff"]["require_context_match_flag"],
         "--swarm-require-context-match"
@@ -48,7 +48,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     );
     assert_eq!(
         report["swarm_handoff"]["context_format"],
-        "recode-swarm-context@v1"
+        "recode-swarm-context@v2"
     );
     assert_eq!(report["swarm_handoff"]["context_max_files"], 2000);
     assert_eq!(
@@ -63,6 +63,14 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(report["swarm_handoff"]["context_authentication"], false);
     assert_eq!(
         report["swarm_handoff"]["context_includes_files_omitted_from_snapshot"],
+        false
+    );
+    assert_eq!(
+        report["swarm_handoff"]["plan_id_binds_copied_context_scope"],
+        true
+    );
+    assert_eq!(
+        report["swarm_handoff"]["plan_id_binds_copied_context_contents"],
         false
     );
     assert_eq!(report["swarm_handoff"]["plan_flag"], "--swarm-plan");

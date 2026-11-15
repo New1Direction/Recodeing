@@ -2791,9 +2791,11 @@ fn strict_swarm_apply_rechecks_synthetic_check_evidence_end_to_end() {
     );
     assert!(!String::from_utf8_lossy(&context.stdout).contains("shared context"));
     let context: serde_json::Value = serde_json::from_slice(&context.stdout).unwrap();
-    assert_eq!(context["format"], "recode-swarm-context@v1");
+    assert_eq!(context["format"], "recode-swarm-context@v2");
     assert_eq!(context["plan_id"], id);
     assert_eq!(context["scope"], "copied_unchanged_regular_files");
+    assert_eq!(context["plan_id_binds_scope"], true);
+    assert_eq!(context["plan_id_binds_context_contents"], false);
     assert_eq!(
         context["compared_attributes"],
         "contents_and_unix_mode_bits"
@@ -2824,6 +2826,30 @@ fn strict_swarm_apply_rechecks_synthetic_check_evidence_end_to_end() {
     let human = String::from_utf8(human.stdout).unwrap();
     assert!(human.contains("Copied unchanged context: identical"));
     assert!(!human.contains("shared context"));
+
+    for directory in ["base", "work", "check-reference"] {
+        fs::remove_file(workspace.join(directory).join("context.txt")).unwrap();
+    }
+    let shrunken = run(
+        temp.path(),
+        &project,
+        &["--swarm-plan", workspace_arg, "--swarm-plan-json"],
+    );
+    assert!(
+        shrunken.status.success(),
+        "{}",
+        String::from_utf8_lossy(&shrunken.stderr)
+    );
+    let shrunken: serde_json::Value = serde_json::from_slice(&shrunken.stdout).unwrap();
+    assert_eq!(shrunken["check"]["matches_current_proposal"], true);
+    assert_ne!(shrunken["plan_id"], id);
+    for directory in ["base", "work", "check-reference"] {
+        fs::write(
+            workspace.join(directory).join("context.txt"),
+            "shared context\n",
+        )
+        .unwrap();
+    }
 
     fs::write(project.join("context.txt"), "changed context\n").unwrap();
     let drift = run(temp.path(), &project, &context_args);

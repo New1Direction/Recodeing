@@ -19,7 +19,7 @@ use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
-const PLAN_FORMAT: &str = "recode-swarm-plan@v2";
+const PLAN_FORMAT: &str = "recode-swarm-plan@v3";
 /// The versioned, machine-readable view of a reviewed plan.
 pub const HANDOFF_FORMAT: &str = "recode-swarm-handoff@v1";
 const JOURNAL_FORMAT: &str = "recode-swarm-apply@v1";
@@ -30,7 +30,7 @@ const MAX_CHANGES: usize = 200;
 const MAX_DIFF: usize = 128 * 1024;
 const MAX_FILE_BYTES: u64 = snapshot::MAX_FILE_BYTES;
 /// Format of the optional, local copied-context comparison.
-pub const CONTEXT_FORMAT: &str = "recode-swarm-context@v1";
+pub const CONTEXT_FORMAT: &str = "recode-swarm-context@v2";
 pub const CONTEXT_MAX_FILES: usize = 2_000;
 pub const CONTEXT_MAX_BYTES: u64 = 16 * 1024 * 1024;
 pub const CONTEXT_MAX_SECONDS: u64 = 5;
@@ -124,6 +124,7 @@ pub struct Plan {
     check: CheckState,
     check_matches_current_proposal: Option<bool>,
     changes: Vec<Change>,
+    copied_context_paths: Vec<String>,
     diff: String,
     diff_truncated: bool,
 }
@@ -168,6 +169,8 @@ pub struct ContextReport<'a> {
     pub plan_id: &'a str,
     pub scope: &'static str,
     pub compared_attributes: &'static str,
+    pub plan_id_binds_scope: bool,
+    pub plan_id_binds_context_contents: bool,
     pub plan_id_binds_context: bool,
     pub includes_omitted_files: bool,
     pub includes_project_additions: bool,
@@ -261,12 +264,24 @@ fn compare_copied_context_with_limits<'a>(
         .keys()
         .filter(|name| !changed.contains(name.as_str()))
         .collect();
-    let total = candidates.len();
+    if candidates.len() != plan.copied_context_paths.len()
+        || candidates
+            .iter()
+            .map(|name| name.as_str())
+            .ne(plan.copied_context_paths.iter().map(String::as_str))
+    {
+        return Err(invalid(
+            "the retained copied-context scope changed; review a fresh plan",
+        ));
+    }
+    let total = plan.copied_context_paths.len();
     let mut report = ContextReport {
         format: CONTEXT_FORMAT,
         plan_id: plan.id(),
         scope: "copied_unchanged_regular_files",
         compared_attributes: "contents_and_unix_mode_bits",
+        plan_id_binds_scope: true,
+        plan_id_binds_context_contents: false,
         plan_id_binds_context: false,
         includes_omitted_files: false,
         includes_project_additions: false,
@@ -288,7 +303,7 @@ fn compare_copied_context_with_limits<'a>(
     };
     let start = Instant::now();
     let mut remaining = max_bytes;
-    for name in candidates {
+    for name in &plan.copied_context_paths {
         if report.examined == max_files {
             report.stopped_at = Some(ContextStop::FileLimit);
             break;
@@ -507,6 +522,7 @@ struct Seal<'a> {
     project: &'a str,
     check: CheckState,
     check_matches_current_proposal: Option<bool>,
+    copied_context_paths: &'a [String],
     changes: Vec<SealChange<'a>>,
 }
 
@@ -720,6 +736,7 @@ fn plan_inner(
     let names: BTreeSet<_> = before.keys().chain(after.keys()).cloned().collect();
     let mut total = 0usize;
     let mut changes = Vec::new();
+    let mut copied_context_paths = Vec::new();
     let mut diff = String::new();
     let mut diff_truncated = false;
     for name in names {
@@ -762,6 +779,9 @@ fn plan_inner(
             return Err(invalid("retained copies exceed the read limit"));
         }
         if old == new {
+            if old.is_some() {
+                copied_context_paths.push(name);
+            }
             continue;
         }
         snapshot::check_large_diff_lines(
@@ -846,6 +866,7 @@ fn plan_inner(
         project: clean_path(&project)?,
         check,
         check_matches_current_proposal,
+        copied_context_paths: &copied_context_paths,
         changes: changes
             .iter()
             .map(|change| SealChange {
@@ -871,6 +892,7 @@ fn plan_inner(
         check,
         check_matches_current_proposal,
         changes,
+        copied_context_paths,
         diff,
         diff_truncated,
     })
@@ -1842,6 +1864,54 @@ mod tests {
             "old\n"
         );
         assert!(!f.workspace.join("apply.jsonl").exists());
+    }
+
+    #[test]
+    fn context_requirement_refuses_a_shrunken_retained_scope() {
+        let f = Fixture::new(None);
+        f.put("base", "file.c", "old\n");
+        f.put("work", "file.c", "new\n");
+        f.put("project", "file.c", "old\n");
+        for directory in ["base", "work", "project"] {
+            f.put(directory, "a-context.txt", "same\n");
+            f.put(directory, "b-context.txt", "same\n");
+        }
+        let plan = f.plan().unwrap();
+        let id = plan.id().to_owned();
+        fs::remove_file(f.workspace.join("base/b-context.txt")).unwrap();
+        fs::remove_file(f.workspace.join("work/b-context.txt")).unwrap();
+        f.put("project", "b-context.txt", "changed\n");
+        let requirements = ApplyRequirements {
+            check_match: false,
+            context_match: true,
+        };
+        assert!(matches!(
+            apply_with_requirements(plan, &id, f.temp.path(), None, requirements),
+            Err(HandoffError::ContextUnverified)
+        ));
+        assert_eq!(
+            fs::read_to_string(f.project.join("file.c")).unwrap(),
+            "old\n"
+        );
+        assert!(!f.workspace.join("apply.jsonl").exists());
+    }
+
+    #[test]
+    fn plan_id_changes_when_copied_unchanged_scope_shrinks() {
+        let f = Fixture::new(None);
+        f.put("base", "file.c", "old\n");
+        f.put("work", "file.c", "new\n");
+        f.put("project", "file.c", "old\n");
+        for directory in ["base", "work", "project"] {
+            f.put(directory, "a-context.txt", "same\n");
+            f.put(directory, "b-context.txt", "same\n");
+        }
+        let original = f.plan().unwrap().id().to_owned();
+        fs::remove_file(f.workspace.join("base/b-context.txt")).unwrap();
+        fs::remove_file(f.workspace.join("work/b-context.txt")).unwrap();
+        f.put("project", "b-context.txt", "changed\n");
+        let revised = f.plan().unwrap().id().to_owned();
+        assert_ne!(original, revised);
     }
 
     #[test]
