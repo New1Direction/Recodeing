@@ -1175,8 +1175,8 @@ links; files that cannot be opened safely count as unsupported. This is not an a
 ancestor links, mount changes, renames, concurrent writes and special-file replacement remain
 outside that check. Editable helpers, standalone swarms and local workers use the same initial reader.
 Diff generation, check-copy construction and retained handoff planning also open input files
-relative to directory handles; handoff target checks and worker fingerprinting use separate checks
-that can race.
+relative to directory handles. Handoff target reads use the same approach, but target path checks,
+later writes and worker fingerprinting use separate operations that can race.
 The final report is limited to 16 KiB; omitted report text is not retained. Tool failures are counted, and claims
 need verification. The task and relevant file contents can reach your chosen model provider and
 incur charges. Temporary copies are normally deleted but may remain after interruption or a crash.
@@ -1482,6 +1482,9 @@ before writing the first one and rechecks each destination before replacing it. 
 intentionally overwrite an existing path. The workspace gets an append-only `apply.jsonl` with a
 record before and after each file. Use `recode --swarm-inspect WORKSPACE` to inspect an interrupted
 attempt; an existing application journal blocks automatic retries. Review and test the result.
+Existing targets are opened relative to the project directory without following links, and the
+opened file's metadata is compared with the earlier observation. This does not make the surrounding
+path checks or writes atomic.
 
 **Limits:** Handoff currently requires Linux. Changed files may be up to 8 MiB; files over 256 KiB
 are limited to 100,000 lines before and after the change. File deletions, changes to existing file permissions,

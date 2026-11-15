@@ -524,6 +524,16 @@ struct ExistingMetadata {
     inode: u64,
 }
 
+/// Open an existing target beneath the project without following path links.
+fn open_target_file(project: &Path, change: &Change) -> Result<File, HandoffError> {
+    let unavailable = || HandoffError::Conflict {
+        path: change.path.clone(),
+        reason: "cannot read the original file",
+    };
+    let directory = recode_ffi::open_directory(project).map_err(|_| unavailable())?;
+    recode_ffi::open_regular_beneath(&directory, Path::new(&change.path)).map_err(|_| unavailable())
+}
+
 fn check_target(project: &Path, change: &Change) -> Result<Option<ExistingMetadata>, HandoffError> {
     let relative = Path::new(&change.path);
     let parts: Vec<_> = relative.components().collect();
@@ -597,10 +607,7 @@ fn check_target(project: &Path, change: &Change) -> Result<Option<ExistingMetada
                 });
             }
         }
-        let file = File::open(&path).map_err(|_| HandoffError::Conflict {
-            path: change.path.clone(),
-            reason: "cannot read the original file",
-        })?;
+        let file = open_target_file(project, change)?;
         let opened = file.metadata().map_err(|_| HandoffError::Conflict {
             path: change.path.clone(),
             reason: "cannot inspect the original file",
@@ -1377,6 +1384,44 @@ mod tests {
         ));
         assert_eq!(fs::read_to_string(f.project.join("file")).unwrap(), "old");
         assert_eq!(fs::read_to_string(f.project.join("alias")).unwrap(), "old");
+    }
+
+    #[test]
+    fn target_open_refuses_links_swapped_in_after_inspection() {
+        use std::os::unix::fs::symlink;
+
+        let f = Fixture::new(None);
+        f.put("project", "file", "original");
+        let change = Change {
+            path: "file".into(),
+            kind: ChangeKind::Update,
+            before: Some(b"original".to_vec()),
+            after: b"proposed".to_vec(),
+            new_mode: 0o600,
+        };
+        let mut file = open_target_file(&f.project, &change).unwrap();
+        let mut contents = String::new();
+        file.read_to_string(&mut contents).unwrap();
+        assert_eq!(contents, "original");
+        drop(file);
+
+        let target = f.project.join("file");
+        let outside = f.temp.path().join("outside.txt");
+        fs::write(&outside, "outside data").unwrap();
+        assert!(fs::symlink_metadata(&target).unwrap().is_file());
+        fs::remove_file(&target).unwrap();
+        symlink(&outside, &target).unwrap();
+        assert!(matches!(
+            open_target_file(&f.project, &change),
+            Err(HandoffError::Conflict { .. })
+        ));
+        fs::remove_file(&target).unwrap();
+        fs::hard_link(&outside, &target).unwrap();
+        assert!(matches!(
+            open_target_file(&f.project, &change),
+            Err(HandoffError::Conflict { .. })
+        ));
+        assert_eq!(fs::read_to_string(outside).unwrap(), "outside data");
     }
 
     #[test]
