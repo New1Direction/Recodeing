@@ -30,6 +30,7 @@ MAX_PROPOSAL_PREVIEW_BYTES = 8 * 1024
 MAX_PROPOSAL_DIFF_BYTES = 32 * 1024
 MAX_PROPOSAL_SUMMARY_BYTES = 16 * 1024
 MAX_PROPOSAL_PATHS = 64
+USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens")
 
 
 def safe_text(text, limit=MAX_COMMAND_BYTES):
@@ -109,7 +110,7 @@ def parse_edit_proposal(event):
     except (ValueError, RecursionError, InvalidStream) as exc:
         raise ClientError("The editable helper result is invalid JSON.") from exc
     if not isinstance(proposal, dict) or proposal.get("format") not in (
-        "recode-edit-proposal@v1", "recode-edit-proposal@v2"
+        "recode-edit-proposal@v1", "recode-edit-proposal@v2", "recode-edit-proposal@v3"
     ):
         raise ClientError("The editable helper result has an unsupported format.")
     count = proposal.get("changed_path_count")
@@ -120,6 +121,7 @@ def parse_edit_proposal(event):
     omitted_diff = proposal.get("diff_omitted_bytes")
     snapshot = proposal.get("snapshot")
     requests = proposal.get("model_requests")
+    usage = proposal.get("model_usage")
     if (
         not nonnegative_integer(count) or count > 200
         or not nonnegative_integer(errors) or not nonnegative_integer(proposal.get("write_attempts"))
@@ -148,11 +150,17 @@ def parse_edit_proposal(event):
         or proposal.get("diff_is_applicable_patch") is not False
         or proposal.get("tests_run") is not False
         or proposal.get("authenticated") is not False
-        or (proposal["format"] == "recode-edit-proposal@v2" and (
+        or (proposal["format"] in ("recode-edit-proposal@v2", "recode-edit-proposal@v3") and (
             not isinstance(requests, dict) or not nonnegative_integer(requests.get("started"))
             or not 1 <= requests["started"] <= 8
             or not nonnegative_integer(requests.get("completed"))
             or requests["completed"] != requests["started"]
+        ))
+        or (proposal["format"] == "recode-edit-proposal@v3" and (
+            not isinstance(usage, dict) or not all(field in usage and (
+                usage[field] is None or nonnegative_integer(usage[field])
+            ) for field in USAGE_FIELDS)
+            or "cost_micro_usd" not in usage or usage["cost_micro_usd"] is not None
         ))
     ):
         raise ClientError("The editable helper result is incomplete.")
@@ -164,6 +172,9 @@ def parse_edit_proposal(event):
         "summary":proposal["summary"], "summary_omitted_bytes":proposal["summary_omitted_bytes"],
         "model_requests":None if proposal["format"] == "recode-edit-proposal@v1" else {
             "started":requests["started"], "completed":requests["completed"]
+        },
+        "model_usage":None if proposal["format"] != "recode-edit-proposal@v3" else {
+            field:usage[field] for field in USAGE_FIELDS
         },
         "snapshot":{field:snapshot[field] for field in (
             "files_copied", "omitted_by_policy", "unsupported", "excluded_entries", "depth_limited"
@@ -281,6 +292,13 @@ class Console:
             print(f"[Last proposal: {proposal['changed_path_count']} changed file(s); "
                   f"{proposal['tool_errors']} tool error(s); {proposal['write_attempts']} write attempt(s); "
                   f"{completed} completed helper model request(s).]", flush=True)
+            usage = proposal["model_usage"]
+            def shown(field):
+                value = None if usage is None else usage[field]
+                return "unknown" if value is None else str(value)
+            print(f"[Provider-reported helper tokens: fresh input {shown('input_tokens')}, output {shown('output_tokens')}, "
+                  f"cache read {shown('cache_read_tokens')}, cache write {shown('cache_write_tokens')}, "
+                  f"reasoning {shown('reasoning_tokens')}; actual cost unknown.]", flush=True)
             print(f"[Snapshot: {snapshot['files_copied']} copied; {snapshot['omitted_by_policy']} "
                   f"protected or secret, {snapshot['unsupported']} unsupported, "
                   f"{snapshot['excluded_entries']} excluded; depth limited: {snapshot['depth_limited']}.]", flush=True)

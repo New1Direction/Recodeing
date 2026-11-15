@@ -2243,6 +2243,18 @@ fn print_edit_proposal(text: &str) {
     eprintln!(
         "[editable helper proposed {count} changed file(s); tool errors: {errors}; completed model requests: {requests}; source was not changed by the helper]"
     );
+    let tokens = |name: &str| {
+        proposal
+            .get("model_usage")
+            .and_then(|value| value.get(name))
+            .and_then(serde_json::Value::as_u64)
+            .map_or_else(|| "unknown".into(), |value| value.to_string())
+    };
+    eprintln!(
+        "[provider-reported helper tokens: fresh input {}, output {}; actual cost unknown]",
+        tokens("input_tokens"),
+        tokens("output_tokens")
+    );
     if let Some(diff) = proposal.get("diff").and_then(serde_json::Value::as_str) {
         let safe = terminal_safe(diff);
         let mut end = safe.len().min(8 * 1024);

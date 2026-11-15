@@ -73,20 +73,20 @@ struct State {
 }
 
 #[derive(Default)]
-struct Count {
+pub(crate) struct Count {
     total: Option<u64>,
     missing: bool,
 }
 
 impl Count {
-    fn observe(&mut self, value: Option<u64>) {
+    pub(crate) fn observe(&mut self, value: Option<u64>) {
         match value.and_then(|value| self.total.unwrap_or(0).checked_add(value)) {
             Some(total) => self.total = Some(total),
             None => self.missing = true,
         }
     }
 
-    fn reported(&self, all_complete: bool) -> Option<u64> {
+    pub(crate) fn reported(&self, all_complete: bool) -> Option<u64> {
         (all_complete && !self.missing)
             .then_some(self.total)
             .flatten()

@@ -2,7 +2,7 @@ use recode_agent::budget::{RunBudget, RunLimits};
 use recode_agent::{Agent, Update};
 use recode_core::config::GateMode;
 use recode_core::paths::Dirs;
-use recode_core::{Answer, Effect};
+use recode_core::{Answer, Effect, Usage};
 use recode_llm::{MockError, MockProvider, MockStep};
 use serde_json::{Value, json};
 use std::fs;
@@ -78,7 +78,9 @@ async fn editable_helper_returns_a_diff_without_changing_the_original() {
     assert_eq!(outputs.len(), 1);
     assert!(!outputs[0].0, "{}", outputs[0].1);
     let result = proposal(&outputs[0].1);
-    assert_eq!(result["format"], "recode-edit-proposal@v2");
+    assert_eq!(result["format"], "recode-edit-proposal@v3");
+    assert!(result["model_usage"]["input_tokens"].is_null());
+    assert!(result["model_usage"]["cost_micro_usd"].is_null());
     assert_eq!(result["model_requests"], json!({"started":3,"completed":3}));
     assert_eq!(
         outputs[0].2["model_requests"],
@@ -151,13 +153,23 @@ async fn helper_request_counts_exclude_another_agent_sharing_its_budget() {
         "mock",
         vec![
             MockStep::tool("delegate_edit", json!({"task":"Review in the copy"})),
-            MockStep::text("No changes needed.").after_ms(250),
+            MockStep::text("No changes needed.")
+                .with_usage(Usage {
+                    input: Some(10),
+                    ..Usage::default()
+                })
+                .after_ms(250),
             MockStep::text("Done."),
         ],
     ));
     let other_provider = Arc::new(MockProvider::with_steps(
         "mock",
-        vec![MockStep::text("Independent work completed.")],
+        vec![
+            MockStep::text("Independent work completed.").with_usage(Usage {
+                input: Some(500),
+                ..Usage::default()
+            }),
+        ],
     ));
     let shared = budget(8);
     let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
@@ -187,7 +199,99 @@ async fn helper_request_counts_exclude_another_agent_sharing_its_budget() {
         outputs[0]["model_requests"],
         json!({"started":1,"completed":1})
     );
+    assert_eq!(outputs[0]["model_usage"]["input_tokens"], 10);
     assert_eq!(shared.usage().unwrap().admitted_requests, 4);
+}
+
+#[tokio::test]
+async fn helper_usage_preserves_missing_counts_zero_and_overflow() {
+    let cases = [
+        (
+            Usage {
+                input: Some(10),
+                output: Some(4),
+                cache_read: Some(5),
+                cache_write: Some(1),
+                reasoning: Some(2),
+            },
+            Usage {
+                input: Some(20),
+                output: Some(6),
+                cache_read: Some(7),
+                cache_write: Some(2),
+                reasoning: Some(3),
+            },
+            json!({"input_tokens":30,"output_tokens":10,"cache_read_tokens":12,
+                   "cache_write_tokens":3,"reasoning_tokens":5,"cost_micro_usd":null}),
+        ),
+        (
+            Usage {
+                input: Some(10),
+                output: Some(0),
+                cache_read: Some(0),
+                cache_write: Some(1),
+                reasoning: Some(0),
+            },
+            Usage {
+                input: None,
+                output: Some(0),
+                cache_read: Some(0),
+                cache_write: None,
+                reasoning: Some(0),
+            },
+            json!({"input_tokens":null,"output_tokens":0,"cache_read_tokens":0,
+                   "cache_write_tokens":null,"reasoning_tokens":0,"cost_micro_usd":null}),
+        ),
+        (
+            Usage {
+                input: Some(u64::MAX),
+                ..Usage::default()
+            },
+            Usage {
+                input: Some(1),
+                ..Usage::default()
+            },
+            json!({"input_tokens":null,"output_tokens":null,"cache_read_tokens":null,
+                   "cache_write_tokens":null,"reasoning_tokens":null,"cost_micro_usd":null}),
+        ),
+    ];
+    for (first, second, expected) in cases {
+        let (_temp, root, home, dirs) = setup();
+        fs::write(root.join("hello.txt"), "before\n").unwrap();
+        let parent = Usage {
+            input: Some(1000),
+            output: Some(900),
+            ..Usage::default()
+        };
+        let provider = Arc::new(MockProvider::with_steps(
+            "mock",
+            vec![
+                MockStep::tool("delegate_edit", json!({"task":"Read hello.txt"}))
+                    .with_usage(parent),
+                MockStep::tool("read_file", json!({"path":"hello.txt"})).with_usage(first),
+                MockStep::text("Reviewed the copy.").with_usage(second),
+                MockStep::text("Done.").with_usage(parent),
+            ],
+        ));
+        let mut agent = Agent::new(provider, "mock", &root, &home).unwrap();
+        agent.set_budget(budget(8));
+        agent.enable_edit_delegation(dirs);
+        let mut outputs = Vec::new();
+        agent
+            .turn("Propose", |event| {
+                if let Update::ToolResult(output) = event {
+                    outputs.push((proposal(&output.text()), output.data.clone()));
+                }
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            outputs[0].0["model_requests"],
+            json!({"started":2,"completed":2})
+        );
+        assert_eq!(outputs[0].0["model_usage"], expected);
+        assert_eq!(outputs[0].1["model_usage"], expected);
+    }
 }
 
 #[tokio::test]

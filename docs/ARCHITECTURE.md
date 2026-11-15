@@ -83,7 +83,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v30` | `crates/recode/src/line.rs` | Built-in JSON, steering, shutdown, questions, skills, history, reviewed compaction, fixture comparison, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v31` | `crates/recode/src/line.rs` | Built-in JSON, steering, shutdown, questions, skills, history, reviewed compaction, fixture comparison, delegation and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-take-context@v1` | `crates/recode/src/context_take.rs` | Redacted, bounded text snapshot of an explicitly named prior take; not an authenticated or complete transcript |
 | `recode-take-search@v1` | `crates/recode-agent/src/history.rs` | Project-path-scoped search results with bounded redacted index previews; not authenticated or complete |
 | `recode-take-playback@v1` | `crates/recode-agent/src/history.rs` | Separately enabled, bounded pages of visible same-project conversation text; not authenticated or complete |
@@ -116,7 +116,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `recode-swarm-handoff@v1` | `crates/recode-agent/src/swarm/handoff.rs` | JSON view of a reviewed local plan, file hashes, check status, and bounded diff; not authenticated |
 | `recode-swarm-inspection@v1` | `crates/recode/src/main.rs` | JSON view of local phase and application journals, summary availability, and a redacted preview; not authenticated |
 | `recode-helper-batch@v1` | `crates/recode-agent/src/delegate.rs` | Ordered reports from a bounded batch of read-only helpers sharing a filtered local snapshot |
-| `recode-edit-proposal@v2` | `crates/recode-agent/src/delegate.rs` | Bounded untrusted helper diff from a temporary copy with per-helper request counts; no automatic source application or authentication |
+| `recode-edit-proposal@v3` | `crates/recode-agent/src/delegate.rs` | Bounded untrusted helper diff with per-helper request and provider-reported token counts; no automatic source application or authentication |
 | Native ABI v1 | `native/include/recode_native.h` | Rust to C |
 | Engine ABI v1 | `engine/include/recode_engine.h` | Rust to C++ |
 

@@ -340,6 +340,44 @@ pub(crate) async fn run_role(
 pub(crate) struct RoleRequests {
     pub started: u32,
     pub completed: u32,
+    input: crate::budget::Count,
+    output: crate::budget::Count,
+    cache_read: crate::budget::Count,
+    cache_write: crate::budget::Count,
+    reasoning: crate::budget::Count,
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct RoleUsage {
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+    cache_read_tokens: Option<u64>,
+    cache_write_tokens: Option<u64>,
+    reasoning_tokens: Option<u64>,
+    cost_micro_usd: Option<u64>,
+}
+
+impl RoleRequests {
+    fn observe_completion(&mut self, usage: recode_core::Usage) {
+        self.completed += 1;
+        self.input.observe(usage.input);
+        self.output.observe(usage.output);
+        self.cache_read.observe(usage.cache_read);
+        self.cache_write.observe(usage.cache_write);
+        self.reasoning.observe(usage.reasoning);
+    }
+
+    pub(crate) fn usage(&self) -> RoleUsage {
+        let complete = self.started > 0 && self.started == self.completed;
+        RoleUsage {
+            input_tokens: self.input.reported(complete),
+            output_tokens: self.output.reported(complete),
+            cache_read_tokens: self.cache_read.reported(complete),
+            cache_write_tokens: self.cache_write.reported(complete),
+            reasoning_tokens: self.reasoning.reported(complete),
+            cost_micro_usd: None,
+        }
+    }
 }
 
 pub(crate) async fn run_role_measured(
@@ -393,7 +431,7 @@ pub(crate) async fn run_role_measured(
             },
             |observation| match observation {
                 TurnObservation::RequestStarted { .. } => requests.started += 1,
-                TurnObservation::ModelCompleted { .. } => requests.completed += 1,
+                TurnObservation::ModelCompleted { usage, .. } => requests.observe_completion(usage),
                 _ => {}
             },
             false,

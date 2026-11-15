@@ -196,7 +196,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v30` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v31` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -425,7 +425,7 @@ See [Editable helper proposals](#editable-helper-proposals) for the copy and rep
 | `/steer TEXT` | Add an instruction after the active model reply and its tool results. |
 | `/unsend N` | Remove the queued message at zero-based index `N`, if it is still waiting. |
 | `/answer N`, `/answer TEXT`, `/dismiss` | Answer the displayed question or decline it. Text answers work only when a choice offers them; permission questions require a displayed number. |
-| `/proposal` | Show the latest editable helper proposal's counts, completed model requests, and snapshot omissions. |
+| `/proposal` | Show the latest editable helper proposal's counts, model requests, reported usage, and snapshot omissions. |
 | `/proposal paths`, `/proposal diff [PAGE]`, `/proposal summary [PAGE]` | Review its returned paths, diff, or summary. Pages start at 1. |
 | `/proposal clear` | Remove the latest proposal from console memory. |
 | `/cut` | Request cancellation of the current turn. |
@@ -1178,10 +1178,10 @@ calls already made can still incur charges. A helper's own transcript is not sav
 
 To allow the normal agent to ask one helper for a proposed edit, add `--delegate-edit` and an
 explicit shared model-call limit. The helper works in a filtered temporary copy and returns a
-`recode-edit-proposal@v2` report with changed paths, a bounded diff, tool-error counts, model
-request counts for that helper, and snapshot omissions. It does not apply the proposal to the
-original project. The normal agent still has its own tools and can propose or make subsequent
-changes under the permission mode you selected.
+`recode-edit-proposal@v3` report with changed paths, a bounded diff, tool-error counts, model
+request and reported token counts for that helper, and snapshot omissions. It does not apply the
+proposal to the original project. The normal agent still has its own tools and can propose or
+make subsequent changes under the permission mode you selected.
 
 Try the plumbing without an AI account:
 
@@ -1216,12 +1216,18 @@ that the source remained unchanged. Model claims and reported tool errors are no
 correctness. The copy is normally removed after use, but can remain after a crash or failed cleanup.
 The parent turn stops on an unknown helper outcome without retrying. Project data can reach the
 provider and requests can incur charges even if they fail. Redaction does not identify every secret.
-The request counts cover only that helper, even when its budget is shared. A started request was
-about to be dispatched, not necessarily received by the provider; a completed request produced a
-finished response. These are agent-level calls, not a count of HTTP attempts; a provider adapter
-can retry certain failures before a response. Counts are available only when a proposal returns and
-do not establish cost or provider billing. The included console also accepts older v1 reports and
-shows their count as unknown.
+The `model_requests` object's `started` and `completed` counts cover only that helper, even when
+its budget is shared. A started request was about to be dispatched, not necessarily received by
+the provider; a completed request produced a finished response. These are agent-level calls, not a
+count of HTTP attempts; a provider adapter can retry certain failures before a response.
+
+The `model_usage` object gives `input_tokens`, `output_tokens`, `cache_read_tokens`,
+`cache_write_tokens`, and `reasoning_tokens`. A total is `null` if any helper request omitted that
+field or the total overflowed; a reported zero remains zero. Input excludes separately reported cache
+tokens, and reasoning may already be included in output. Providers report these counts, which do not
+establish cost or billing; `cost_micro_usd` is always `null`. Counts are available only when a
+proposal returns. The console also accepts older v1 and v2 reports and shows unavailable counts as
+unknown.
 
 ## Local swarm
 
