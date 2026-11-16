@@ -10,10 +10,11 @@ results, and unresolved problems alongside the release you plan to publish.
       that should not be shared before changing visibility.
 - [ ] Inspect the bundled evidence archives and generated assets for private project data,
       credentials, and usage rights. Automated secret scans do not establish that they are safe.
-- [ ] Confirm the rights and attribution for the combined Recodeing and ImOrb sources, choose and
-      include appropriate root license texts, and review third-party notices. Workspace package
-      metadata currently declares `MIT OR Apache-2.0`; the checkout does not include root license
-      texts and the bundled runtime has its own metadata and attribution.
+- [ ] Confirm the rights and attribution for all Recodeing sources, including the workspace
+      runtime's [imported history](MERGE_NOTES.md), and review third-party notices. Choose and
+      include appropriate root license texts. Workspace package metadata currently declares
+      `MIT OR Apache-2.0`; the checkout does not include root license texts and the workspace
+      runtime has its own metadata and attribution.
 - [ ] Choose a private security-reporting channel and make sure the instructions in
       [SECURITY.md](../SECURITY.md) work for people outside the project.
 - [ ] Decide what will be distributed. The documented first run currently builds from source;

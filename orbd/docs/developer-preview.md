@@ -4,7 +4,7 @@
 `v0.1.0-preview.1`. Do not create the tag or describe the release as qualified
 until the checks below pass on the same source commit.
 
-This preview is for developers trying ImOrb on a dedicated Linux/Docker machine
+This preview is for developers trying Recodeing's workspace runtime on a dedicated Linux/Docker machine
 with trusted repositories. It is a source release of the first-party `orbd`
 engine. It is not a hosted service, native desktop app, or production platform.
 

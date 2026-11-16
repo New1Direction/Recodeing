@@ -20,6 +20,6 @@ the diagrams and their adjacent explanations together.
 
 The visuals simplify the implementation. In particular, a project copy is not an operating-system
 sandbox, the local swarm's workers run on one machine, and a model review does not guarantee
-correctness. ImOrb includes a separate optional remote runner; the `recode imorb` goal workflow
+correctness. Recodeing includes an optional remote runner; the `recode imorb` goal workflow
 does not currently dispatch steps to it.
 See [safety and boundaries](../SAFETY.md) and the [CLI reference](../REFERENCE.md).

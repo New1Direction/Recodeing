@@ -76,7 +76,7 @@ npm run build
 ```
 
 The documentation job in the GitHub workflow runs these commands separately from the Rust and
-ImOrb checks. It does not publish the site.
+workspace runtime checks. It does not publish the site.
 
 The fast check runs the VS Code launcher tests and, when Neovim 0.11 or newer is installed, a
 headless Neovim launcher test. An optional browser test exercises the dashboard with local mock

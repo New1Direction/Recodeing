@@ -160,7 +160,7 @@ Removing a personal server from your settings prevents it being selected in a fu
 
 ## Limits
 
-- MCP tools are currently available to the normal agent, not local swarm roles or ImOrb agents.
+- MCP tools are currently available to the normal agent, not local swarm roles or durable-goal workers.
   Select up to eight personal servers or eight project servers; do not mix both kinds in one run.
 - `--booth required` cannot be combined with MCP server selection: the command booth cannot
   confine the server. The permission gate applies to tool calls, not server startup.

@@ -3,7 +3,7 @@ import Link from 'next/link';
 const paths = [
   { number: '01', title: 'Meet Recodeing', description: 'Understand the coding team and its workspaces in plain language.', href: '/docs/explained', label: 'Read the explainer' },
   { number: '02', title: 'Try it for yourself', description: 'Build the CLI and run a scripted demo without an AI account.', href: '/docs/getting-started', label: 'Get started' },
-  { number: '03', title: 'Work with goals', description: 'Set up durable ImOrb workspaces, checks, and budgets.', href: '/docs/workspaces', label: 'Explore workspaces' },
+  { number: '03', title: 'Work with goals', description: 'Set up durable workspaces, checks, and budgets.', href: '/docs/workspaces', label: 'Explore workspaces' },
   { number: '04', title: 'Know the boundaries', description: 'Understand what is copied, what is sent, and what you control.', href: '/docs/safety', label: 'Read the safety guide' },
 ];
 
@@ -28,7 +28,7 @@ export default function HomePage() {
           <div className="hero-content">
             <p className="eyebrow"><span className="accent-dot">●</span> THE RECODEING FIELD GUIDE <span className="eyebrow-sep">/</span> 01</p>
             <h1 id="hero-title">A coding team,<br /><em>room to work.</em></h1>
-            <p className="hero-description">Recodeing brings a coding swarm and ImOrb workspaces together. Explore a task, follow the work, and inspect the result.</p>
+            <p className="hero-description">Recodeing gives your coding team a place to work. Explore a task, follow the work, and inspect the result.</p>
             <div className="hero-actions">
               <Link className="primary-action" href="/docs/getting-started">Start building <Arrow /></Link>
               <a className="secondary-action" href="/field-guide.html">Explore the workflow <span aria-hidden="true">→</span></a>

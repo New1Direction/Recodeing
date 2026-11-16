@@ -1,12 +1,12 @@
-# ImOrb
+# Recodeing: durable workspaces
 
 ### Durable workspaces for AI coding. Evidence before “done.”
 
 ![Conceptual illustration of a coding workspace carried through an interruption, with reusable snapshots and verification receipts](docs/images/imorb-hero.jpg)
 
-**ImOrb gives coding agents a persistent workspace, bounded authority, and a result you can inspect.**
+**Recodeing gives coding agents a persistent workspace, bounded authority, and a result you can inspect.**
 Prepare a repository once, run a bounded task, and review the diff alongside independently
-executed checks—not just the agent's summary. If a process crashes, ImOrb consults its durable
+executed checks—not just the agent's summary. If a process crashes, the workspace host consults its durable
 records. When the outcome is uncertain, it pauses instead of blindly repeating work or spending.
 
 [Get started](docs/getting-started.md) · [Documentation](docs/README.md) ·
@@ -16,18 +16,18 @@ The next release is a [Linux developer-preview candidate](docs/developer-preview
 Its release gates, upgrade steps and unsupported features are listed there;
 the tag is not published until those gates pass.
 
-> **Developer preview.** ImOrb is a CLI-first, single-host Linux/Docker system, not a hosted
+> **Developer preview.** Recodeing's workspace runtime is a CLI-first, single-host Linux/Docker system, not a hosted
 > service or production-ready multi-tenant platform. Start on a disposable development host
 > with trusted repositories. Containers are not VMs. The external Claude Code engine is
 > currently disabled; use the first-party `orbd` engine. The image above is conceptual artwork,
 > not a product screenshot or evidence of correctness.
 
-## Why ImOrb?
+## Why durable workspaces?
 
 The hard part of delegating code is not asking for a patch. It is knowing **what actually
 happened**, **what happens after an interruption**, and **what evidence supports the result**.
 
-| When you need… | ImOrb provides… | Why it matters |
+| When you need… | Recodeing provides… | Why it matters |
 |---|---|---|
 | A prepared place to work | A Docker workspace per orb, setup hooks and reusable snapshots | Start from a recorded environment; runtime changes stay in that orb |
 | Work that survives a process crash | SQLite journals, fenced tasks and recorded outcomes | Reconnect to completed work; stop for a decision when replay would be unsafe |
@@ -182,5 +182,6 @@ Published-head CI must pass before treating a revision as independently validate
 | Build, test or contribute | [Development guide](docs/development.md) |
 | Find every reference and evidence record | [Documentation index](docs/README.md) |
 
-**Naming:** ImOrb is the project; `orbd` is the command; an **orb** is a managed project
-workspace. ImOrb's runtime does not require Amp. See [independence](docs/independence.md).
+**Naming:** Recodeing is the project; `orbd` is the workspace host command; an **orb** is a
+managed project workspace. Some existing commands, files and historical references retain the
+earlier ImOrb name. The workspace runtime does not require Amp. See [independence](docs/independence.md).

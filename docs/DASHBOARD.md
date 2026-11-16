@@ -154,8 +154,9 @@ do not share it or publish the launching terminal's output. These measures reduc
 cross-site access; they do not protect against malicious software or browser extensions running
 as the same user. Do not expose or proxy the listener to a network.
 
-There is one live agent, not a local swarm or an ImOrb goal. Conversations are not saved or
-resumed by this dashboard, and it has no attachments, nested-agent views, or automatic recovery.
+There is one live agent; the dashboard does not display local swarms or durable goals.
+Conversations are not saved or resumed by this dashboard, and it has no attachments, nested-agent
+views, or automatic recovery.
 The page holds up to 400 displayed timeline entries, shortens long tool output for display, and
 keeps permission details in full within the CLI's 16 KiB review limit. The bridge accepts input
 lines up to 16 KiB and at most 256 KiB per session, retaining room for a stop request; output lines

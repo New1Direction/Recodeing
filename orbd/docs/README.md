@@ -1,9 +1,10 @@
-# ImOrb documentation
+# Recodeing workspace documentation
 
 **Start with a workspace. Add a bounded coding task. Review evidence before accepting it.**
 
-ImOrb is a Linux/Docker developer preview. The CLI is `orbd`. You do not need a model API
-key to explore workspaces, snapshots or lifecycle behavior.
+Recodeing's workspace runtime is a Linux/Docker developer preview. The host CLI is `orbd`. You do
+not need a model API key to explore workspaces, snapshots or lifecycle behavior. Some commands,
+files, and historical references retain the earlier ImOrb name.
 
 ## Start here
 
@@ -55,7 +56,7 @@ Before using a real repository, read [security limitations](security-limitations
   the single-host goal slice and dependency-ordered qualification gates.
 - [Infrastructure adoption audit](research/infrastructure-audit.md): pinned source review of
   13 projects, KEEP/REUSE/IMPROVE/REJECT decisions and acceptance gates before integrations.
-- [Behavioral research](research/amp-behavior.md): reference material, not an ImOrb runtime dependency.
+- [Behavioral research](research/amp-behavior.md): reference material, not a workspace runtime dependency.
 
 ## How to read these docs
 

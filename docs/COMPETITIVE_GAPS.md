@@ -1,6 +1,6 @@
 # Competitive roadmap
 
-Recodeing is an early combined terminal assistant and workspace runtime. It is not yet at
+Recodeing is an early coding assistant with a workspace runtime. It is not yet at
 feature parity with Amp or Reason, and it has not been shown to outperform either product. This
 page records a practical starting point for closing the gap; it is not an exhaustive inventory.
 The [product direction](PRODUCT_DIRECTION.md) sets the intended everyday experience for beginners
@@ -19,7 +19,7 @@ The links below describe the products as reviewed on 14 November 2026. Their fea
 | Scripted use | [Amp execute mode](https://ampcode.com/docs/cli/execute-mode) documents one-shot use and streaming integrations. | Bounded text batches and live sessions with queued messages, mid-turn steering, unsend, cut and shutdown after the current turn produce completed-message `recode-line@v1` JSON, including per-request usage and known context-window meters. Content-free notices report response activity when available; live token deltas and other controls are not wired. Local swarm inspection and reviewed handoffs also have JSON output. |
 | User interface and editors | [Amp's documentation](https://ampcode.com/docs) describes browser and editor workflows. | A loopback-only dashboard shows one live normal-agent session with questions, approvals and a partial event-based receipt. VS Code and Neovim launchers provide a scripted demo and open the dashboard or a guarded terminal. VS Code can offer a selected excerpt for review before sending. Inline diffs, saved sessions, a swarm view and a deployed extension are not yet provided. |
 | Conversation continuity | [Amp's documentation](https://ampcode.com/docs) describes finding and referencing earlier threads. | A person can carry a bounded text snapshot into a new conversation or swarm, or review and apply a written or model-drafted summary to a saved conversation. Bounded multi-request drafts cover larger contexts. An opted-in normal agent can search project-local previews and, with separate permission, read bounded pages. Automatic compaction, generated handoff summaries, and swarm-role history access are not wired. |
-| Long-running work | [Amp's introduction](https://ampcode.com/docs) and [Reason Agent](https://github.com/reason-machines/reason-agent) describe managed sessions and remote access. | ImOrb has durable goals and workspaces on a configured host. The bridge does not dispatch its goal steps to ImOrb's optional remote runner. |
+| Long-running work | [Amp's introduction](https://ampcode.com/docs) and [Reason Agent](https://github.com/reason-machines/reason-agent) describe managed sessions and remote access. | Recodeing has durable goals and workspaces on a configured host. The goal workflow does not dispatch its steps to the optional remote runner. |
 | Evidence for changes | [Reason Agent](https://github.com/reason-machines/reason-agent) describes pull requests with supporting evidence. | Local swarms provide a bounded diff, optional check, reviewer report, and a plan with a content-bound ID. Optional apply policies require a fresh match to the host-check input and/or copied unchanged target context. The comparisons are bounded and unauthenticated and do not prove test coverage or whole-project equality. |
 | Agent-to-agent communication | [Reason Network](https://github.com/reason-machines/reason-network) describes peer-to-peer communication for agents. | The local worker batch uses filtered copies on one machine. It is not a peer network and does not provide end-to-end encrypted agent messaging. |
 | Integrations and customization | [Amp's documentation](https://ampcode.com/docs) lists skills, plugins, MCP, and apps. | The CLI can list and inspect project skills, select them by path or opt in to bounded project discovery, and use personal MCP servers or project servers with scoped trust and individual approval. Default or personal skill discovery, OAuth login, and other pieces are not wired. See [names and status](NAMES.md). |
@@ -57,7 +57,7 @@ of its quality or security.
 3. **General-purpose delegation.** Build on the opt-in read-only helper batch with safely bounded
    editable and background helpers, explicit permissions, shared budgets, cancellation, and
    attributable results. Test concurrent calls, partial failures, and hostile project content.
-4. **Durable execution.** Exercise complete ImOrb goals on a disposable Docker host, including
+4. **Durable execution.** Exercise complete durable goals on a disposable Docker host, including
    supervisor restart, provider errors, budget exhaustion, and recovery. Only add remote
    dispatch after defining authentication, permissions, replay handling, and failure semantics.
 5. **Integrations people can control.** Expand selected skills and approved MCP servers with clear

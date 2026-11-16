@@ -1,8 +1,8 @@
 # Recodeing documentation
 
-**Start with the idea, try it safely, then go as deep as you need.** Recodeing is an early
-terminal coding assistant with an included durable workspace runtime. Its swarm coordinates a
-small team and leaves the decision to apply a proposal with you.
+**Start with the idea, try it safely, then go as deep as you need.** Recodeing is an early coding
+assistant with a local dashboard, swarm, and durable workspaces. Its swarm coordinates a small
+team and leaves the decision to apply a proposal with you.
 
 ![A task moves from parallel scouts to a builder, an optional check, a reviewer, and your decision.](assets/orb-workflow.svg)
 
@@ -10,13 +10,13 @@ small team and leaves the decision to apply a proposal with you.
 
 | I want to… | Start here |
 | --- | --- |
-| Understand the combined project in plain English | [Recodeing, explained](EXPLAINED.md) |
+| Understand Recodeing in plain English | [Recodeing, explained](EXPLAINED.md) |
 | Understand the intended everyday experience | [Product direction](PRODUCT_DIRECTION.md) |
 | Explore the original local swarm | [Overview](OVERVIEW.md) |
 | Build it and run an offline demo | [Getting started](GETTING_STARTED.md) |
 | Follow a task through the swarm | [Swarm guide](SWARM_GUIDE.md) |
 | Follow a normal agent live or start it from an editor | [Live dashboard and editor launchers](DASHBOARD.md) |
-| Use durable ImOrb workspaces and goals | [Workspace guide](IMORB.md) |
+| Use durable workspaces and goals | [Workspace guide](IMORB.md) |
 | Connect tools from another program or service | [MCP guide](MCP_GUIDE.md) |
 | Understand permissions and where data goes | [Safety and boundaries](SAFETY.md) |
 | Get quick answers | [Frequently asked questions](FAQ.md) |
@@ -49,7 +49,7 @@ This uses only your local loopback connection; the page does not contact a model
 4. You inspect the result and choose whether to apply it. The Linux plan/apply flow is explicit.
 
 The workers available through `--local-workers` are two filtered snapshots on the **same
-machine**. The included ImOrb runtime has a separate optional runner; the `recode imorb` workflow
+machine**. The workspace runtime has an optional remote runner; the `recode imorb` workflow
 does not yet dispatch runner jobs. The model provider still receives relevant project information.
 
 ## Limits

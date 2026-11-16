@@ -14,7 +14,7 @@ RECODE_CHECKOUT="$PWD"
 "$RECODE_BIN" --doctor
 ```
 
-This builds the terminal and the bundled workspace runtime. Cargo may download dependencies.
+This builds Recodeing's terminal and workspace components. Cargo may download dependencies.
 `--doctor` reports local configuration and native sandbox
 capabilities without contacting a provider; it cannot confirm that an API key or model is valid.
 Keep `RECODE_BIN` and `RECODE_CHECKOUT` in the same shell for the examples below.

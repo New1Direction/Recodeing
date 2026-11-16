@@ -59,8 +59,8 @@ Recodeing should compete on the **whole journey**, not only on how many agents i
    action understandable. Support reviewing, continuing, and stopping; offer undo or restoration
    only when a verified mechanism exists. Unknown cost stays unknown.
 
-The swarm, local execution, and ImOrb are ways to support these outcomes. More agents, a prettier
-dashboard, or a faster-looking answer do not establish a better result on their own.
+The swarm, local execution, and durable workspaces are ways to support these outcomes. More agents,
+a prettier dashboard, or a faster-looking answer do not establish a better result on their own.
 
 ## Where to invest first
 

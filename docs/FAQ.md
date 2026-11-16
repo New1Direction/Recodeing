@@ -2,9 +2,9 @@
 
 ## What is Recodeing?
 
-It is an early terminal coding assistant with an included durable workspace runtime. In normal
-mode it can read and edit files and run foreground commands. Its swarm divides a task among two
-read-only investigators, a builder, and a reviewer.
+It is an early coding assistant with a terminal, local dashboard, swarm, and durable workspaces.
+In normal mode it can read and edit files and run foreground commands. Its swarm divides a task
+among two read-only investigators, a builder, and a reviewer.
 
 ## Why use the swarm?
 
@@ -29,7 +29,7 @@ project and environment.
 
 ## Does it control several machines?
 
-The local worker batch uses two filtered snapshots on one machine. The included ImOrb runtime
+The local worker batch uses two filtered snapshots on one machine. The workspace runtime
 also has an optional remote runner for supported jobs, but `recode imorb` goals do not currently
 dispatch runner jobs. A missing file in a worker snapshot does not prove it is missing from the
 original project.
@@ -43,13 +43,13 @@ file changes and commands without asking. See [safety and boundaries](SAFETY.md)
 ## Does it run tests automatically?
 
 For the local swarm, add `--swarm-check "YOUR_TEST_COMMAND"` when you want a check. It runs in a
-separate copy and requires an OS sandbox or a configured VM. ImOrb-backed goals run the checks
+separate copy and requires an OS sandbox or a configured VM. Durable goals run the checks
 declared in their approved plan. A review or passing check does not guarantee correctness.
 
 ## Does it modify my operating-system kernel?
 
 No. Recodeing uses operating-system interfaces from a normal program. Its local C layer handles
-system work and its C++ engine handles text operations; the imported ImOrb runtime also retains
+system work and its C++ engine handles text operations; the workspace runtime also retains
 existing Rust OS calls. The experimental VM uses a guest kernel as a trusted input; it does not
 replace the host kernel.
 
@@ -58,7 +58,7 @@ replace the host kernel.
 Ctrl-C requests cancellation during a normal turn or swarm run. In-flight work may already have
 happened, and no action is automatically retried or rolled back. For a swarm, use
 `recode --swarm-inspect WORKSPACE` to examine the retained journal and copies. A local swarm cannot
-be automatically resumed. ImOrb goals use their own durable scheduler and explicit controls.
+be automatically resumed. Durable goals use the workspace scheduler and explicit controls.
 
 ## Where are the files?
 

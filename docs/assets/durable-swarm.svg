@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="560" viewBox="0 0 1600 560" role="img" aria-labelledby="title description">
   <title id="title">A durable swarm goal</title>
-  <desc id="description">A person reviews a task and budget. In ImOrb, two scouts investigate in parallel and share reports with a builder. The builder's diff goes to a reviewer, then the person inspects the findings and proof.</desc>
+  <desc id="description">A person reviews a task and budget. In Recodeing, two scouts investigate in parallel and share reports with a builder. The builder's diff goes to a reviewer, then the person inspects the findings and proof.</desc>
   <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#c9f13c"/></marker></defs>
   <rect width="1600" height="560" fill="#101114"/>
   <text x="48" y="60" fill="#c9f13c" font-family="Arial,sans-serif" font-size="18" font-weight="700" letter-spacing="3">RECODEING / DURABLE GOALS</text>
   <text x="48" y="101" fill="#f3f0e6" font-family="Arial,sans-serif" font-size="25">One reviewed goal. Four roles. Evidence you can inspect.</text>
   <rect x="270" y="140" width="1035" height="292" rx="12" fill="none" stroke="#646a70" stroke-dasharray="7 8"/>
-  <text x="292" y="170" fill="#aeb3b2" font-family="Arial,sans-serif" font-size="15" font-weight="700" letter-spacing="2">IMORB / DURABLE WORKSPACES</text>
+  <text x="292" y="170" fill="#aeb3b2" font-family="Arial,sans-serif" font-size="15" font-weight="700" letter-spacing="2">RECODEING / DURABLE WORKSPACES</text>
   <g fill="none" stroke="#c9f13c" stroke-width="3">
     <path d="M226 287H257V238H303" marker-end="url(#arrow)"/>
     <path d="M257 287V348H303" marker-end="url(#arrow)"/>

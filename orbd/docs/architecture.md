@@ -1,4 +1,4 @@
-# How ImOrb works
+# How Recodeing workspaces work
 
 **The model proposes work; the Rust host decides what may run and whether the result verifies.**
 The workspace and its worker can restart without making the model's memory the source of truth.
@@ -97,7 +97,7 @@ Read the [complete security limitations](security-limitations.md).
 
 | Term | Meaning |
 |---|---|
-| ImOrb / `orbd` | Project name / executable name |
+| Recodeing / `orbd` | Project name / workspace-host executable name |
 | Orb | A managed project container, its workspace and durable per-orb state |
 | Run | One bounded agent task with a model, goal, limits and recorded history |
 | Task | A lower-level fenced worker execution, such as running a test command |

@@ -1,6 +1,6 @@
 # Run a bounded coding task
 
-**You define the job and its limits. ImOrb runs it in an orb and checks the proposed result.**
+**You define the job and its limits. Recodeing runs it in an orb and checks the proposed result.**
 Start with the [no-key walkthrough](getting-started.md). This guide reuses its `tutorial` orb
 and tiny Bun project. Substitute your own project only after reviewing its hooks and checks.
 

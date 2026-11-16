@@ -4,9 +4,9 @@
 
 **Build software with a coding assistant you can follow.**
 
-Recodeing is an early-stage coding assistant you run from your terminal. Give it a task and
-its agents can investigate, build a proposal, and review it. The included ImOrb runtime adds
-durable workspaces and budgeted goals for work you want to follow over time.
+Recodeing is an early-stage coding assistant with a terminal, a local dashboard, and a team of
+agents. Give it a task and its agents can investigate, build a proposal, and review it. Recodeing
+also supports durable workspaces and budgeted goals for work you want to follow over time.
 
 Our goal is to make it easier for beginners and experienced developers to describe a task,
 understand what happened, and choose what to do next. Read the [product direction](docs/PRODUCT_DIRECTION.md)
@@ -49,15 +49,15 @@ project and provider. Requests to a real model may include project content and c
 | --- | --- | --- |
 | **Coding assistant** | Talk to one agent in your terminal. | Understand a project or work on a focused task. |
 | **Local swarm** | Two scouts investigate in parallel; a builder works in a copy and a reviewer examines the proposal. | Explore a change with several roles and inspect the result. |
-| **Durable goal** | ImOrb's own agents work in separate containerized workspaces, with recorded state, checks, and budgets. | Follow a longer task through a managed host. |
+| **Durable goal** | Goal workers use separate containerized workspaces, with recorded state, checks, and budgets. | Follow a longer task through a managed host. |
 
 For a live browser view of a normal conversation, run `recode dashboard` and open its private
 local link. After building, try `./target/debug/recode dashboard --demo` without an AI account.
 The [dashboard and editor guide](docs/DASHBOARD.md) covers the controls, VS Code and Neovim
-launchers, and their limits. The dashboard does not yet display swarm or ImOrb goals.
+launchers, and their limits. The dashboard does not yet display swarm runs or durable goals.
 
-The local swarm and durable goals are separate workflows in the same project. The latter uses
-ImOrb's first-party agents, not the local agents running inside an orb.
+The local swarm and durable goals are two workflows in Recodeing. Durable goals use the workspace
+host's goal workers; they do not run the local swarm's agents inside those workspaces.
 For a normal conversation, you can also opt into bounded [read-only helpers](docs/REFERENCE.md#read-only-delegated-investigations)
 that can run in parallel with a shared request limit.
 The normal agent and swarm builder can preview and make bounded exact edits in several places
@@ -226,8 +226,8 @@ handoff with file hashes and a bounded diff.
 
 ## Work with durable goals
 
-The included ImOrb runtime can run a four-role goal with separate workspaces and explicit
-spending limits. To prepare it you need an ImOrb host, a supervisor, four distinct orbs for the
+Recodeing can run a four-role goal with separate workspaces and explicit
+spending limits. To prepare it you need a workspace host, a supervisor, four distinct orbs for the
 same project, real model IDs, budgets, and meaningful project checks. Its host setup requires
 Linux and Docker.
 
@@ -250,7 +250,7 @@ evidence, and limitations.
 | [Recodeing, explained](docs/EXPLAINED.md) | The whole project, in plain language |
 | [Getting started](docs/GETTING_STARTED.md) | Build, try the offline demo, and configure permissions |
 | [Swarm guide](docs/SWARM_GUIDE.md) | Follow a local task from investigation to handoff |
-| [Workspace guide](docs/IMORB.md) | Set up and follow durable ImOrb goals |
+| [Workspace guide](docs/IMORB.md) | Set up and follow durable goals |
 | [Live dashboard and editors](docs/DASHBOARD.md) | Run the local dashboard and launch it from VS Code or Neovim |
 | [Product direction](docs/PRODUCT_DIRECTION.md) | The everyday experience we are aiming for and how to measure it |
 | [Safety and boundaries](docs/SAFETY.md) | Permissions, copies, model providers, and data |
@@ -281,7 +281,7 @@ offline after cloning the repository. It is a simulation, not a live agent dashb
   redaction cannot identify every secret.
 - **Evidence needs judgment.** Reports and generated diffs may be incomplete or misleading; checks
   and model reviews cannot guarantee correctness.
-- **The local swarm is local.** ImOrb has a separate optional remote runner, but `recode imorb`
+- **The local swarm is local.** Recodeing has an optional remote runner, but `recode imorb`
   does not currently dispatch its goal steps to that runner.
 
 See the [full safety guide](docs/SAFETY.md), [workspace limits](docs/IMORB.md#limits), and

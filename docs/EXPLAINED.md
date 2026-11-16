@@ -6,20 +6,18 @@
 
 ## What is it?
 
-Recodeing is a coding assistant you use from a terminal. You give it a task in a software project,
-and it can read files, propose changes, and help you inspect the result. It connects to an AI model
-you choose; Recodeing itself is not a model.
+Recodeing is a coding assistant you use from a terminal or local dashboard. You give it a task in
+a software project, and it can read files, propose changes, and help you inspect the result. It
+connects to an AI model you choose; Recodeing itself is not a model.
 
-This repository combines two pieces:
+Recodeing brings these capabilities into one project:
 
-- **Recodeing** is the terminal assistant. It includes a local swarm: several roles working on a
-  task in a coordinated sequence.
-- **ImOrb** is the included workspace runtime. It can manage containerized workspaces, recorded
-  goals, checks, and spending limits. The `recode imorb` command prepares and controls a
-  four-role goal using ImOrb's own agents.
+- **A coding assistant** works with you in the terminal or local dashboard.
+- **A local swarm** coordinates several roles on one task and leaves a proposal to review.
+- **Durable workspaces and goals** track longer work, checks, and spending limits on a configured
+  host. The existing command for this Recodeing workflow is `recode imorb`.
 
-Think of the first as the team you ask for help, and the second as a managed place to run and
-follow a job. You can use the local assistant without setting up ImOrb.
+You can use the assistant and local swarm without setting up the workspace host.
 
 ## How does a local swarm work?
 
@@ -39,23 +37,23 @@ Imagine asking it to fix a login bug:
 This is a way to organize work, not a promise the answer is right. The check only runs when you
 ask for it. A passing check or a model review cannot prove the change is correct.
 
-## What changes with an ImOrb goal?
+## How does a durable goal work?
 
 A durable goal is useful when you want work to have a stored plan and a state you can return to.
 It is a separate workflow from the local swarm:
 
-1. Prepare an ImOrb host and **four distinct orbs** for the same project and base.
+1. Prepare a workspace host and **four distinct orbs** for the same project and base.
 2. Describe the goal, select actual models, set per-role budgets, and choose project checks.
 3. Inspect the plan and create a draft. Starting it requires explicit spending confirmation and
-   a running ImOrb supervisor.
+   a running workspace supervisor.
 4. Follow the goal's state, reports, checks, costs, and proposal. You can request a pause or
    cancellation; already admitted work may still have effects.
 5. Inspect the result and decide what to do with it.
 
-An **orb** here is a containerized workspace managed by ImOrb. The goal uses ImOrb's first-party
-agents as the two scouts, builder, and reviewer; it does not put Recodeing's local agents inside
-those workspaces. The host records goal state, and recovery stops on uncertain outcomes instead
-of assuming an action is safe to repeat.
+An **orb** here is a containerized workspace managed by Recodeing's workspace host. A durable
+goal uses that host's workers as the two scouts, builder, and reviewer; it does not put the local
+swarm's agents inside those workspaces. The host records goal state, and recovery stops on uncertain
+outcomes instead of assuming an action is safe to repeat.
 
 The reviewer receives the proposed diff and reports findings. Its baseline checks run against the
 original workspace, and its semantic review is not an automatic blocking approval gate. A receipt
@@ -70,7 +68,7 @@ evidence and proposal yourself.
 | --- | --- | --- |
 | Ask about a codebase or do a focused task | The terminal assistant | A model conversation with file and command tools, subject to your permission settings. |
 | Get several perspectives on one change | The local swarm | Parallel scouts, a builder's copy, an optional check, and a review. |
-| Track a budgeted job through separate workspaces | An ImOrb goal | A stored plan, containerized workspaces, checks, reports, and recorded goal state. |
+| Track a budgeted job through separate workspaces | A durable goal | A stored plan, containerized workspaces, checks, reports, and recorded goal state. |
 | See the idea without a model account | The offline demo or [interactive guide](explorer.html) | Fixed responses or a visual simulation. Neither measures AI quality. |
 
 ## Try it without an AI account
@@ -87,7 +85,7 @@ You need Rust 1.92 or newer, Cargo, and a C/C++ toolchain. Build dependencies ma
 access; `--doctor` does not contact a model. Follow the
 [offline demo](../README.md#offline-demo) to see a scripted swarm leave the original file alone.
 
-To preview the shape of an ImOrb goal without contacting a model, run this from the repository
+To preview the shape of a durable goal without contacting a model, run this from the repository
 root after building:
 
 ```sh
@@ -95,7 +93,7 @@ root after building:
 ```
 
 That example contains placeholders, so it is a plan to inspect, not a ready-to-run goal. A real
-goal needs Linux, Docker, a configured ImOrb host and supervisor, four workspaces, credentials,
+goal needs Linux, Docker, a configured workspace host and supervisor, four workspaces, credentials,
 models, budgets, and suitable project checks. Follow the [workspace guide](IMORB.md).
 
 ## What should I know before using it?
@@ -106,11 +104,11 @@ models, budgets, and suitable project checks. Follow the [workspace guide](IMORB
   without asking. Interactive `--gate ask` requests approval for changes; see
   [safety and boundaries](SAFETY.md).
 - **A copy is not a full security boundary.** Local swarm copies are filtered and may omit files;
-  they are not operating-system sandboxes. Containerized ImOrb workspaces have their own
+  they are not operating-system sandboxes. Containerized durable workspaces have their own
   [security limitations](../orbd/docs/security-limitations.md).
 - **The roles do not replace your judgment.** Reports, diffs, and checks can be incomplete or
   misleading. Test the change and inspect the original project and the proposed result.
-- **Remote execution has a specific scope.** The local swarm runs on one machine. ImOrb includes
+- **Remote execution has a specific scope.** The local swarm runs on one machine. Recodeing includes
   a separate optional remote runner, but `recode imorb` does not currently dispatch goal steps to it.
 
 Go next to [getting started](GETTING_STARTED.md), the [local swarm walkthrough](SWARM_GUIDE.md),

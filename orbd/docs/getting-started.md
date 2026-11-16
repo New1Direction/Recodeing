@@ -4,8 +4,9 @@
 native Debian/Ubuntu package, application-menu launcher and explicitly authorized
 host preparation. It needs no terminal or Rust toolchain on the user's machine.
 
-**Want the browser-only coding journey?** On a host with ImOrb and its prerequisites
-already installed, open `ImOrb.desktop`: connect an API provider, create a workspace,
+**Want the browser-only coding journey?** On a host with Recodeing's workspace runtime and its
+prerequisites already installed, open `ImOrb.desktop` (the existing launcher name): connect an
+API provider, create a workspace,
 describe a task and approve its dollar cap. See [Beginner workbench setup](workbench.md#beginner-journey-configured-linux-host).
 You do not need a terminal for that daily workflow. Host installation is still an
 administrator step; the launcher is not an OS installer.
@@ -44,15 +45,15 @@ cat /proc/sys/net/bridge/bridge-nf-call-iptables
 
 The last command must print `1`, and nftables must be usable noninteractively. If the bridge
 sysctl is absent or `0`, have the host administrator configure `br_netfilter` and
-`net.bridge.bridge-nf-call-iptables=1` for this dedicated host. ImOrb checks but does not
-silently change that sysctl. Do not disable Docker's firewall or flush the host ruleset to
+`net.bridge.bridge-nf-call-iptables=1` for this dedicated host. The workspace host checks but
+does not silently change that sysctl. Do not disable Docker's firewall or flush the host ruleset to
 make an error disappear.
 
 **Not a turnkey macOS/Windows host install.** The control host uses Linux-specific process,
 network and locking features. A Mac is a separate optional runner, not a substitute for
 this host. Read [security limits](security-limitations.md) before continuing.
 
-## 2. Build ImOrb
+## 2. Build the workspace runtime
 
 ```bash
 # From the root of the combined Recodeing checkout:
@@ -92,12 +93,12 @@ test("clamp handles both bounds and interior values", () => {
 EOF
 git -C "$DEMO_REPO" init -b main
 git -C "$DEMO_REPO" add math.ts math.test.ts
-git -C "$DEMO_REPO" -c user.name='ImOrb Demo' -c user.email='demo@example.invalid' \
+git -C "$DEMO_REPO" -c user.name='Recodeing Demo' -c user.email='demo@example.invalid' \
   commit -m 'Create no-key demonstration project'
 ```
 
-ImOrb copies **committed HEAD**, not uncommitted host edits. This temporary repository is
-independent of the ImOrb source checkout.
+The workspace host copies **committed HEAD**, not uncommitted host edits. This temporary repository
+is independent of the Recodeing source checkout.
 
 ## 4. Initialize and create
 
@@ -120,7 +121,7 @@ recorded as skipped, not treated as failures. No agent daemon or provider key is
 
 ```bash
 orbd host submit tutorial \
-  '{"steps":[{"op":"write","name":"hello.txt","content":"Hello from ImOrb"}]}'
+  '{"steps":[{"op":"write","name":"hello.txt","content":"Hello from Recodeing"}]}'
 orbd host status tutorial
 ```
 

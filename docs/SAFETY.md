@@ -15,7 +15,7 @@ the result before relying on it.
 | Optional check copy | Receives a copy of the proposal and runs your explicit command with a required OS sandbox or configured VM. |
 | Retained host-check reference | Holds another private copy of regular files from before a host check, so a later plan can compare them. It is not an authenticated receipt. |
 | Local conversation store | Saves conversations by default. `--no-save` disables conversation storage, but does not remove swarm workspaces. |
-| ImOrb host and orbs | Store goal state and evidence on the host and run work in configured containers. Model providers can receive relevant project data and scout reports. |
+| Workspace host and orbs | Store goal state and evidence on the host and run work in configured containers. Model providers can receive relevant project data and scout reports. |
 
 ## Permissions are separate from isolation
 
@@ -45,7 +45,7 @@ in a check copy with the required OS sandbox or a configured VM. A VM adds a dif
 but its QEMU, kernel, and other components are trusted; it is not independently audited and has no
 hard host CPU or memory cap. Read the [VM limits](REFERENCE.md#disposable-vm-checks).
 
-ImOrb-backed goals use a separate host, container and verification model. Read the
+Durable goals use a workspace host, containers and a different verification model. Read the
 [workspace guide](IMORB.md) and [runtime security limits](../orbd/docs/security-limitations.md)
 before using it; a container and passing checks are not guarantees of safety or correctness.
 

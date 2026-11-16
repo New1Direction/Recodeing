@@ -64,7 +64,7 @@ flowchart TD
 
 In the local agent, Rust brings the pieces together. C handles operating-system work such as
 process management and sandbox interfaces. C++ provides text-processing components, including
-search and diffs. The included ImOrb runtime retains existing Rust operating-system calls; see
+search and diffs. The workspace runtime retains existing Rust operating-system calls; see
 the [merge notes](MERGE_NOTES.md). The project uses operating-system features from a normal
 program; it does not require modifying your kernel.
 
@@ -82,10 +82,10 @@ flowchart TD
 ```
 
 Today both local workers run on the same machine, using separate copies of the same filtered
-project snapshot. A normal conversation or swarm can opt in with `--local-workers`. The included
-ImOrb runtime also has an optional remote runner; the `recode imorb` goal workflow does not yet
+project snapshot. A normal conversation or swarm can opt in with `--local-workers`. The workspace
+runtime also has an optional remote runner; the `recode imorb` goal workflow does not yet
 dispatch runner jobs. [Explore example worker outcomes](explorer.html#workers) in the interactive
-field guide; it is a simulation, not a live search. See the [workspace guide](IMORB.md) for ImOrb.
+field guide; it is a simulation, not a live search. See the [workspace guide](IMORB.md).
 
 ## Try the swarm without an AI account
 

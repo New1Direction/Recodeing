@@ -1481,8 +1481,8 @@ their temporary copies can remain after a crash or failed cleanup.
 
 ## Local swarm
 
-For the ImOrb-backed workflow and its `recode imorb` commands, see the
-[workspace guide](IMORB.md). That workflow runs ImOrb's own agents.
+For the durable workspace workflow and its `recode imorb` commands, see the
+[workspace guide](IMORB.md). That workflow runs the workspace host's goal workers.
 
 Run a one-shot task with `--swarm` to create a private, separate project copy. Two read-only
 agents investigate code and tests in parallel, a builder makes changes in the copy, and a

@@ -11,4 +11,4 @@ commitment at this early stage.
 
 Recodeing can send project content to a model provider, and redaction does not catch every secret.
 Normal terminal mode also has permissive defaults. Read [safety and boundaries](docs/SAFETY.md)
-for permissions, sandbox limitations, data handling, and the included ImOrb runtime.
+for permissions, sandbox limitations, data handling, and the workspace runtime.

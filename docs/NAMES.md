@@ -1,7 +1,7 @@
 # Names
 
-This map describes the original `recode` CLI. The included ImOrb runtime has its own names and
-features, including orbs, receipts, and optional remote runners; a status here does not describe
+This map describes the local `recode` CLI. Recodeing's workspace runtime also has names and
+features, including orbs, receipts, and an optional remote runner; a status here does not describe
 that runtime. See [Recodeing, explained](EXPLAINED.md) and the [workspace guide](IMORB.md).
 
 Recodeing is the project. `recode` is the command. A **take** is one recorded conversation with the agent.
@@ -187,5 +187,5 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 ## Names we deliberately did not use
 
 `orb`, `portal`, `puck`, `pilot`, `recall`, `receipt`, `seal`, `rewind`, `anchor`, `genome`, `campaign`,
-`arena` already mean something in korg, korgex, ImOrb or another repo of ours, or are Amp's own words.
+`arena` already mean something in korg, korgex, the workspace runtime or another repo, or are Amp's own words.
 `patch` was rejected for port forwarding because in a coding tool it already means a diff.

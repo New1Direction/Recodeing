@@ -1,6 +1,6 @@
 # Persistent goals
 
-A goal owns an approved plan, not just a conversation. ImOrb stores the plan,
+A goal owns an approved plan, not just a conversation. Recodeing stores the plan,
 admits bounded steps in parallel, checks each result independently, and recovers
 from its journal after the supervisor stops.
 
