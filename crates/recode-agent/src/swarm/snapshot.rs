@@ -235,6 +235,21 @@ pub(super) enum ComparisonUnknown {
     ByteLimit,
     TimeLimit,
     Unavailable,
+    #[cfg(not(unix))]
+    Unsupported,
+}
+
+/// Result of an independent comparison of the source and baseline permission bits.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ModeComparison {
+    #[cfg(unix)]
+    Identical,
+    #[cfg(unix)]
+    Different,
+    #[cfg(unix)]
+    NotApplicable,
+    Unknown,
 }
 
 /// Open one relative path without following links. Unavailable and non-regular files are unknown.
@@ -260,6 +275,81 @@ fn comparison_file(root: &Path, relative: &str) -> Result<Option<(File, fs::Meta
         return Err(());
     }
     Ok(Some((file, metadata)))
+}
+
+/// Compare permission bits without reading contents. The result is separate from the content
+/// check and neither comparison is atomic with the other or with later changes.
+#[cfg(unix)]
+pub(super) fn compare_helper_modes(
+    roots: &[&Path],
+    relative: &str,
+) -> (ModeComparison, Option<ComparisonUnknown>) {
+    compare_helper_modes_inner(roots, relative, || {})
+}
+
+#[cfg(unix)]
+fn compare_helper_modes_inner(
+    roots: &[&Path],
+    relative: &str,
+    after_inspection: impl FnOnce(),
+) -> (ModeComparison, Option<ComparisonUnknown>) {
+    use std::os::unix::fs::MetadataExt;
+
+    if roots.len() != 2 {
+        return (
+            ModeComparison::Unknown,
+            Some(ComparisonUnknown::Unavailable),
+        );
+    }
+    let inspected: Result<Vec<_>, _> = roots
+        .iter()
+        .map(|root| comparison_file(root, relative))
+        .collect();
+    let Ok(inspected) = inspected else {
+        return (
+            ModeComparison::Unknown,
+            Some(ComparisonUnknown::Unavailable),
+        );
+    };
+    if inspected.iter().any(Option::is_none) {
+        return (ModeComparison::NotApplicable, None);
+    }
+    after_inspection();
+    let mut modes = Vec::with_capacity(2);
+    for (file, before) in inspected.into_iter().flatten() {
+        let Ok(after) = file.metadata() else {
+            return (
+                ModeComparison::Unknown,
+                Some(ComparisonUnknown::Unavailable),
+            );
+        };
+        if !acceptable_read_metadata(&after) || !unchanged_read_metadata(&before, &after) {
+            return (
+                ModeComparison::Unknown,
+                Some(ComparisonUnknown::Unavailable),
+            );
+        }
+        modes.push(after.mode() & 0o7777);
+    }
+    match modes.as_slice() {
+        [first, second] if first == second => (ModeComparison::Identical, None),
+        [_, _] => (ModeComparison::Different, None),
+        _ => (
+            ModeComparison::Unknown,
+            Some(ComparisonUnknown::Unavailable),
+        ),
+    }
+}
+
+#[cfg(not(unix))]
+pub(super) fn compare_helper_modes(
+    _roots: &[&Path],
+    _relative: &str,
+) -> (ModeComparison, Option<ComparisonUnknown>) {
+    (
+        ModeComparison::Unknown,
+        Some(ComparisonUnknown::Unsupported),
+    )
 }
 
 /// Compare bytes directly without hashing or retaining contents. The allowance reserves one extra
@@ -979,6 +1069,32 @@ fn copy_work(snapshot: &Snapshot, name: &str) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_mode_change_during_comparison_is_unknown() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        fs::create_dir(&first).unwrap();
+        fs::create_dir(&second).unwrap();
+        for root in [&first, &second] {
+            fs::write(root.join("a"), "contents").unwrap();
+            fs::set_permissions(root.join("a"), fs::Permissions::from_mode(0o640)).unwrap();
+        }
+        let result = compare_helper_modes_inner(&[&first, &second], "a", || {
+            fs::set_permissions(second.join("a"), fs::Permissions::from_mode(0o600)).unwrap();
+        });
+        assert!(matches!(
+            result,
+            (
+                ModeComparison::Unknown,
+                Some(ComparisonUnknown::Unavailable)
+            )
+        ));
+    }
 
     #[cfg(unix)]
     #[test]

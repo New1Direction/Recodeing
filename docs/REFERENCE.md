@@ -306,7 +306,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v53` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v54` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -1336,7 +1336,7 @@ calls already made can still incur charges. A helper's own transcript is not sav
 
 To allow the normal agent to ask one helper for a proposed edit, add `--delegate-edit` and an
 explicit shared model-call limit. The helper works in a filtered temporary copy and returns a
-`recode-edit-proposal@v4` report with changed paths, a bounded diff, tool-error counts, model
+`recode-edit-proposal@v5` report with changed paths, a bounded diff, tool-error counts, model
 request and reported token counts, a bounded source comparison, and snapshot omissions. It does not apply the
 proposal to the original project. The normal agent still has its own tools and can propose or
 make subsequent changes under the permission mode you selected.
@@ -1385,6 +1385,13 @@ order to `changed_paths`; paths counted by `paths_omitted` are not checked. A li
 Each entry contains `content_comparison` and `unknown_reason`: the latter is `null` for a known
 result and `byte_limit`, `time_limit`, or `unavailable` for an unknown result. The scope is
 `listed_changed_paths`, and `comparison_authenticated` is always `false`.
+Each entry also has a separate `mode_comparison` for Unix permission and special mode bits:
+`identical`, `different`, `not_applicable` when both paths were inspected and either file is
+absent, or `unknown` with
+`mode_unknown_reason` of `time_limit`, `unavailable`, or `unsupported`. On non-Unix platforms it
+is `unknown` with reason `unsupported`. A mode result can be known even when the content check
+hits its byte limit. Content and mode are checked separately, not as one atomic snapshot. Mode
+comparison does not compare owners, ACLs, or extended attributes.
 The comparison reads at most 8 MiB per proposal, including one growth-check byte per file, and
 checks its five-second limit between paths, not as an OS I/O timeout. A symlink, hard-linked,
 special or unavailable file, an observed change while inspecting or reading a file, or an exceeded
@@ -1410,8 +1417,8 @@ source comparisons as unknown.
 Add `--delegate-edit-parallel` alongside `--delegate-edit` and `--max-requests` to let the normal
 agent ask two or three editable helpers to work concurrently. Each receives a separate writable
 copy of one filtered starting snapshot. The helpers do not see one another's edits. Their proposals
-are returned separately in request order as `recode-edit-batch@v4`, each containing a
-`recode-edit-proposal@v4` report. No proposal is merged or applied automatically; inspect the source
+are returned separately in request order as `recode-edit-batch@v5`, each containing a
+`recode-edit-proposal@v5` report. No proposal is merged or applied automatically; inspect the source
 and any overlapping edits before acting. In interactive `--gate ask` mode, one permission decision
 covers the whole batch. A one-shot run cannot answer permission questions.
 

@@ -114,11 +114,13 @@ async fn editable_helper_returns_a_diff_without_changing_the_original() {
     assert_eq!(outputs.len(), 1);
     assert!(!outputs[0].0, "{}", outputs[0].1);
     let result = proposal(&outputs[0].1);
-    assert_eq!(result["format"], "recode-edit-proposal@v4");
+    assert_eq!(result["format"], "recode-edit-proposal@v5");
+    let mode = if cfg!(unix) { "identical" } else { "unknown" };
+    let mode_reason = (!cfg!(unix)).then_some("unsupported");
     assert_eq!(
         result["source_check"]["comparisons"],
         json!([
-            {"content_comparison":"identical","unknown_reason":null}
+            {"content_comparison":"identical","unknown_reason":null,"mode_comparison":mode,"mode_unknown_reason":mode_reason}
         ])
     );
     assert_eq!(outputs[0].2["source_check"], result["source_check"]);
@@ -232,15 +234,85 @@ async fn editable_helper_reports_when_the_source_changes_during_its_work() {
     result.unwrap();
     assert_eq!(outputs.len(), 1);
     assert_eq!(outputs[0]["changed_paths"], json!(["hello.txt"]));
+    let mode = if cfg!(unix) { "identical" } else { "unknown" };
+    let mode_reason = (!cfg!(unix)).then_some("unsupported");
     assert_eq!(
         outputs[0]["source_check"]["comparisons"],
         json!([
-            {"content_comparison":"different","unknown_reason":null}
+            {"content_comparison":"different","unknown_reason":null,"mode_comparison":mode,"mode_unknown_reason":mode_reason}
         ])
     );
     assert_eq!(
         fs::read_to_string(root.join("hello.txt")).unwrap(),
         "user change\n"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn editable_helper_reports_source_permission_changes_without_mistaking_them_for_content_changes()
+ {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_temp, root, home, dirs) = setup();
+    fs::write(root.join("hello.txt"), "before\n").unwrap();
+    fs::set_permissions(root.join("hello.txt"), fs::Permissions::from_mode(0o640)).unwrap();
+    let gate = Arc::new(Barrier::new(2));
+    let provider = Arc::new(SourceChangeProvider {
+        inner: MockProvider::with_steps(
+            "mock",
+            vec![
+                MockStep::tool("delegate_edit", json!({"task":"Update hello.txt"})),
+                MockStep::tool(
+                    "write_file",
+                    json!({"path":"hello.txt","content":"helper\n"}),
+                ),
+                MockStep::text("Proposal ready."),
+                MockStep::text("Done."),
+            ],
+        ),
+        gate: gate.clone(),
+        calls: AtomicUsize::new(0),
+    });
+    let mut agent = Agent::new(provider, "mock", &root, &home).unwrap();
+    agent.set_budget(budget(5));
+    agent.enable_edit_delegation(dirs);
+    let mut outputs = Vec::new();
+    let turn = agent.turn("Propose", |event| {
+        if let Update::ToolResult(output) = event {
+            outputs.push(proposal(&output.text()));
+        }
+    });
+    let mutate = async {
+        gate.wait().await;
+        fs::set_permissions(root.join("hello.txt"), fs::Permissions::from_mode(0o600)).unwrap();
+        gate.wait().await;
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(turn, mutate)
+    })
+    .await
+    .unwrap();
+    result.unwrap();
+    assert_eq!(outputs.len(), 1);
+    assert_eq!(
+        outputs[0]["source_check"]["comparisons"],
+        json!([{
+            "content_comparison":"identical", "unknown_reason":null,
+            "mode_comparison":"different", "mode_unknown_reason":null
+        }])
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("hello.txt")).unwrap(),
+        "before\n"
+    );
+    assert_eq!(
+        fs::metadata(root.join("hello.txt"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
     );
 }
 

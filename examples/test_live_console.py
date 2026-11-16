@@ -103,10 +103,12 @@ def editable_proposal(**overrides):
                     "excluded_entries":0, "depth_limited":False},
     }
     result.update(overrides)
-    if result["format"] == "recode-edit-proposal@v4" and "source_check" not in overrides:
+    if result["format"] in ("recode-edit-proposal@v4", "recode-edit-proposal@v5") and "source_check" not in overrides:
         result["source_check"] = {"scope":"listed_changed_paths", "comparison_authenticated":False,
             "comparison_read_limit_bytes":8 * 1024 * 1024, "comparison_time_limit_seconds":5,
-            "comparisons":[{"content_comparison":"identical", "unknown_reason":None}
+            "comparisons":[dict({"content_comparison":"identical", "unknown_reason":None},
+                **({"mode_comparison":"identical", "mode_unknown_reason":None}
+                   if result["format"] == "recode-edit-proposal@v5" else {}))
                            for _ in result["changed_paths"]]}
     return result
 
@@ -396,6 +398,33 @@ class ConsoleUnitTests(unittest.TestCase):
         console.handle_input("/proposal")
         self.assertIn("fresh input 10, output 0, cache read unknown, cache write 2, reasoning 3", self.output.getvalue())
         self.assertIn("actual cost unknown", self.output.getvalue())
+
+    def test_version_five_shows_permission_drift_and_validates_unknown_reasons(self):
+        writer = CapturingWriter()
+        console = Console(writer)
+        init(console)
+        proposal = editable_proposal(format="recode-edit-proposal@v5")
+        proposal["source_check"]["comparisons"][0]["mode_comparison"] = "different"
+        console.handle_event(proposal_event(proposal))
+        console.handle_input("/proposal source")
+        self.assertIn("permission bits different", self.output.getvalue())
+        invalid = editable_proposal(format="recode-edit-proposal@v5")
+        invalid["source_check"]["comparisons"][0]["mode_unknown_reason"] = "unavailable"
+        with self.assertRaises(ClientError):
+            console.handle_event(proposal_event(invalid))
+        self.assertIsNone(console.proposal)
+        self.assertEqual(writer.messages, [])
+
+    def test_version_five_parallel_batch_accepts_separate_mode_results(self):
+        console = Console(CapturingWriter())
+        init(console)
+        alpha = editable_proposal(format="recode-edit-proposal@v5")
+        beta = editable_proposal(format="recode-edit-proposal@v5")
+        beta["source_check"]["comparisons"][0].update(mode_comparison="unknown", mode_unknown_reason="unavailable")
+        console.handle_event(batch_event([("alpha", alpha), ("beta", beta)], format="recode-edit-batch@v5"))
+        console.handle_input("/proposal compare")
+        self.assertIn("Source permission bits: identical 1", self.output.getvalue())
+        self.assertIn("unknown 1", self.output.getvalue())
 
     def test_source_review_shows_drift_unknowns_and_omitted_paths(self):
         writer = CapturingWriter()

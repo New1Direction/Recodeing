@@ -175,6 +175,10 @@ pub(super) fn print_capabilities() -> Result<()> {
         "source_compare_max_bytes": recode_agent::EDIT_SOURCE_COMPARE_MAX_BYTES,
         "source_compare_max_seconds": recode_agent::EDIT_SOURCE_COMPARE_MAX_SECONDS,
         "source_comparison_authenticated": false,
+        "source_mode_comparison": "unix_permission_bits",
+        "source_mode_comparison_available": cfg!(unix),
+        "source_mode_comparison_atomic": false,
+        "source_mode_comparison_checks_owner_or_acl": false,
         "parallel_flag": "--delegate-edit-parallel",
         "parallel_tool": "delegate_edits",
         "parallel_format": recode_agent::EDIT_BATCH_FORMAT,
@@ -288,7 +292,7 @@ pub(super) fn print_capabilities() -> Result<()> {
             "concurrent_writers_safe": false
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v53",
+        "format": "recode-cli-capabilities@v54",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "model_providers": {

@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v53");
+    assert_eq!(report["format"], "recode-cli-capabilities@v54");
     assert_eq!(
         report["model_providers"]["choices"],
         serde_json::json!(["anthropic", "openai", "local", "openrouter"])
@@ -226,7 +226,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(report["editable_delegation"]["tool"], "delegate_edit");
     assert_eq!(
         report["editable_delegation"]["format"],
-        "recode-edit-proposal@v4"
+        "recode-edit-proposal@v5"
     );
     assert_eq!(report["editable_delegation"]["max_task_bytes"], 4096);
     assert_eq!(report["editable_delegation"]["max_diff_bytes"], 32 * 1024);
@@ -272,6 +272,18 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
         false
     );
     assert_eq!(
+        report["editable_delegation"]["source_mode_comparison"],
+        "unix_permission_bits"
+    );
+    assert_eq!(
+        report["editable_delegation"]["source_mode_comparison_available"],
+        cfg!(unix)
+    );
+    assert_eq!(
+        report["editable_delegation"]["source_mode_comparison_atomic"],
+        false
+    );
+    assert_eq!(
         report["editable_delegation"]["parallel_flag"],
         "--delegate-edit-parallel"
     );
@@ -281,7 +293,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     );
     assert_eq!(
         report["editable_delegation"]["parallel_format"],
-        "recode-edit-batch@v4"
+        "recode-edit-batch@v5"
     );
     assert_eq!(report["editable_delegation"]["parallel_min_helpers"], 2);
     assert_eq!(report["editable_delegation"]["parallel_max_helpers"], 3);

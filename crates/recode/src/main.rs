@@ -2570,6 +2570,24 @@ fn print_edit_proposal(text: &str) {
         eprintln!(
             "[listed paths compared with the source: identical {identical}, different {different}, unknown {unknown}; {omitted} paths omitted; comparison is not atomic]"
         );
+        let mut mode_same = 0usize;
+        let mut mode_different = 0usize;
+        let mut mode_na = 0usize;
+        let mut mode_unknown = 0usize;
+        for check in checks {
+            match check
+                .get("mode_comparison")
+                .and_then(serde_json::Value::as_str)
+            {
+                Some("identical") => mode_same += 1,
+                Some("different") => mode_different += 1,
+                Some("not_applicable") => mode_na += 1,
+                _ => mode_unknown += 1,
+            }
+        }
+        eprintln!(
+            "[source permission bits: identical {mode_same}, different {mode_different}, not applicable {mode_na}, unknown {mode_unknown}; compared separately]"
+        );
     } else {
         eprintln!("[source comparison unavailable; source state is unknown]");
     }

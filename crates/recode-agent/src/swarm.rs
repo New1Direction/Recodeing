@@ -567,8 +567,18 @@ fn compare_source_paths_with_limits(
         } else {
             snapshot::compare_helper_contents(&[baseline, source], path, &mut remaining)
         };
-        comparisons
-            .push(serde_json::json!({"content_comparison":comparison,"unknown_reason":reason}));
+        let (mode, mode_reason) = if started.elapsed() >= max_time {
+            (
+                snapshot::ModeComparison::Unknown,
+                Some(snapshot::ComparisonUnknown::TimeLimit),
+            )
+        } else {
+            snapshot::compare_helper_modes(&[baseline, source], path)
+        };
+        comparisons.push(
+            serde_json::json!({"content_comparison":comparison,"unknown_reason":reason,
+            "mode_comparison":mode,"mode_unknown_reason":mode_reason}),
+        );
     }
     serde_json::json!({"scope":"listed_changed_paths", "comparison_authenticated":false,
         "comparison_read_limit_bytes":max_bytes, "comparison_time_limit_seconds":max_time.as_secs(),
@@ -648,6 +658,71 @@ mod overlap_tests {
     use std::os::unix::fs::symlink;
 
     #[test]
+    fn source_comparison_reports_mode_drift_and_unknowns_separately_from_contents() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let baseline = temp.path().join("baseline");
+        let source = temp.path().join("source");
+        fs::create_dir(&baseline).unwrap();
+        fs::create_dir(&source).unwrap();
+        for dir in [&baseline, &source] {
+            fs::write(dir.join("same"), "ordinary content").unwrap();
+            fs::write(dir.join("mode_changed"), "ordinary content").unwrap();
+            fs::set_permissions(dir.join("same"), fs::Permissions::from_mode(0o640)).unwrap();
+            fs::set_permissions(dir.join("mode_changed"), fs::Permissions::from_mode(0o640))
+                .unwrap();
+        }
+        fs::set_permissions(
+            source.join("mode_changed"),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+        symlink("same", source.join("link")).unwrap();
+        fs::write(baseline.join("link"), "ordinary content").unwrap();
+        let paths = ["same", "mode_changed", "missing", "link"].map(str::to_owned);
+        let result = compare_source_paths_with_limits(
+            &baseline,
+            &source,
+            &paths,
+            4,
+            1024,
+            Duration::from_secs(5),
+        );
+        assert_eq!(result["comparisons"][0]["mode_comparison"], "identical");
+        assert_eq!(result["comparisons"][1]["content_comparison"], "identical");
+        assert_eq!(result["comparisons"][1]["mode_comparison"], "different");
+        assert_eq!(
+            result["comparisons"][2]["mode_comparison"],
+            "not_applicable"
+        );
+        assert_eq!(result["comparisons"][3]["mode_comparison"], "unknown");
+        assert_eq!(
+            result["comparisons"][3]["mode_unknown_reason"],
+            "unavailable"
+        );
+        assert!(!result.to_string().contains("ordinary content"));
+        let limited = compare_source_paths_with_limits(
+            &baseline,
+            &source,
+            &paths[1..2],
+            1,
+            1,
+            Duration::from_secs(5),
+        );
+        assert_eq!(limited["comparisons"][0]["content_comparison"], "unknown");
+        assert_eq!(limited["comparisons"][0]["unknown_reason"], "byte_limit");
+        assert_eq!(limited["comparisons"][0]["mode_comparison"], "different");
+        let timed_out =
+            compare_source_paths_with_limits(&baseline, &source, &paths, 1, 1024, Duration::ZERO);
+        assert_eq!(timed_out["comparisons"][0]["mode_comparison"], "unknown");
+        assert_eq!(
+            timed_out["comparisons"][0]["mode_unknown_reason"],
+            "time_limit"
+        );
+    }
+
+    #[test]
     fn source_comparison_reports_contents_presence_limits_and_omissions() {
         let temp = tempfile::tempdir().unwrap();
         let baseline = temp.path().join("baseline");
@@ -687,12 +762,12 @@ mod overlap_tests {
         assert_eq!(
             result["comparisons"],
             serde_json::json!([
-                {"content_comparison":"identical","unknown_reason":null},
-                {"content_comparison":"different","unknown_reason":null},
-                {"content_comparison":"different","unknown_reason":null},
-                {"content_comparison":"identical","unknown_reason":null},
-                {"content_comparison":"unknown","unknown_reason":"unavailable"},
-                {"content_comparison":"unknown","unknown_reason":"unavailable"}
+                {"content_comparison":"identical","unknown_reason":null,"mode_comparison":"identical","mode_unknown_reason":null},
+                {"content_comparison":"different","unknown_reason":null,"mode_comparison":"identical","mode_unknown_reason":null},
+                {"content_comparison":"different","unknown_reason":null,"mode_comparison":"not_applicable","mode_unknown_reason":null},
+                {"content_comparison":"identical","unknown_reason":null,"mode_comparison":"not_applicable","mode_unknown_reason":null},
+                {"content_comparison":"unknown","unknown_reason":"unavailable","mode_comparison":"unknown","mode_unknown_reason":"unavailable"},
+                {"content_comparison":"unknown","unknown_reason":"unavailable","mode_comparison":"unknown","mode_unknown_reason":"unavailable"}
             ])
         );
         assert!(!result.to_string().contains("PRIVATE_SOURCE_BYTES"));

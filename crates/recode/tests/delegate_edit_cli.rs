@@ -51,6 +51,13 @@ fn editable_helper_demo_requires_a_budget_and_preserves_the_source() {
         stderr
             .contains("listed paths compared with the source: identical 1, different 0, unknown 0")
     );
+    if cfg!(unix) {
+        assert!(stderr.contains("source permission bits: identical 1, different 0"));
+    } else {
+        assert!(stderr.contains(
+            "source permission bits: identical 0, different 0, not applicable 0, unknown 1"
+        ));
+    }
     assert!(stderr.contains("-before"));
     assert!(stderr.contains("+after"));
     assert!(String::from_utf8_lossy(&output.stdout).contains("did not apply"));
@@ -97,7 +104,7 @@ fn editable_helper_proposal_is_available_as_a_structured_tool_result() {
         .unwrap();
     let proposal: Value =
         serde_json::from_str(result["message"]["content"][0]["content"].as_str().unwrap()).unwrap();
-    assert_eq!(proposal["format"], "recode-edit-proposal@v4");
+    assert_eq!(proposal["format"], "recode-edit-proposal@v5");
     assert!(proposal["model_usage"]["input_tokens"].is_null());
     assert!(proposal["model_usage"]["cost_micro_usd"].is_null());
     assert_eq!(
@@ -105,10 +112,12 @@ fn editable_helper_proposal_is_available_as_a_structured_tool_result() {
         serde_json::json!({"started":3,"completed":3})
     );
     assert_eq!(proposal["changed_paths"], serde_json::json!(["hello.txt"]));
+    let mode = if cfg!(unix) { "identical" } else { "unknown" };
+    let mode_reason = (!cfg!(unix)).then_some("unsupported");
     assert_eq!(
         proposal["source_check"]["comparisons"],
         serde_json::json!([
-            {"content_comparison":"identical","unknown_reason":null}
+            {"content_comparison":"identical","unknown_reason":null,"mode_comparison":mode,"mode_unknown_reason":mode_reason}
         ])
     );
     assert_eq!(proposal["helper_applied_to_source"], false);
@@ -192,7 +201,7 @@ fn parallel_editable_helpers_return_distinct_proposals_without_changing_source()
         .unwrap();
     let batch: Value =
         serde_json::from_str(result["message"]["content"][0]["content"].as_str().unwrap()).unwrap();
-    assert_eq!(batch["format"], "recode-edit-batch@v4");
+    assert_eq!(batch["format"], "recode-edit-batch@v5");
     assert_eq!(batch["same_starting_snapshot"], true);
     assert_eq!(batch["overlap"]["path_count"], 1);
     assert_eq!(batch["overlap"]["paths"][0]["path"], "hello.txt");
@@ -202,11 +211,13 @@ fn parallel_editable_helpers_return_distinct_proposals_without_changing_source()
     );
     assert_eq!(batch["results"][0]["id"], "alpha");
     assert_eq!(batch["results"][1]["id"], "beta");
+    let mode = if cfg!(unix) { "identical" } else { "unknown" };
+    let mode_reason = (!cfg!(unix)).then_some("unsupported");
     for result in batch["results"].as_array().unwrap() {
         assert_eq!(
             result["proposal"]["source_check"]["comparisons"],
             serde_json::json!([
-                {"content_comparison":"identical","unknown_reason":null}
+                {"content_comparison":"identical","unknown_reason":null,"mode_comparison":mode,"mode_unknown_reason":mode_reason}
             ])
         );
     }

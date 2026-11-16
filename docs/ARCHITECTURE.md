@@ -90,7 +90,7 @@ paths also scan file contents for recognized credentials before writing their co
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v53` | `crates/recode/src/line.rs` | Built-in provider options, JSON, multi-file edit and preview limits, steering, shutdown, questions, skills, history, reviewed compaction, fixture comparison, delegation, local worker formats, handoff safeguards and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v54` | `crates/recode/src/line.rs` | Built-in provider options, JSON, multi-file edit and preview limits, steering, shutdown, questions, skills, history, reviewed compaction, fixture comparison, delegation, local worker formats, handoff safeguards and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-patch-review@v3` | `crates/recode-tools/src/files/patch.rs` | A paged preview and optional content-bound ID for the multi-file edit tool, including the rendered redacted diff; v1 and v2 IDs require a new preview. The ID is not authentication or proof of review |
 | `recode-patch-preview-cli@v1` | `crates/recode/src/patch_review.rs` | Offline, user-requested JSON wrapper for one guarded preview page; not authentication or proof of review |
 | `recode-take-context@v1` | `crates/recode/src/context_take.rs` | Redacted, bounded text snapshot of an explicitly named prior take; not an authenticated or complete transcript |
@@ -126,8 +126,8 @@ paths also scan file contents for recognized credentials before writing their co
 | `recode-swarm-context@v3` | `crates/recode-agent/src/swarm/handoff.rs` | Optional bounded comparison of unchanged copied files with the target project; reports unbound contents and does not bind the result; unauthenticated and non-atomic |
 | `recode-swarm-inspection@v1` | `crates/recode/src/main.rs` | JSON view of local phase and application journals, summary availability, and a redacted preview; not authenticated |
 | `recode-helper-batch@v1` | `crates/recode-agent/src/delegate.rs` | Ordered reports from a bounded batch of read-only helpers sharing a filtered local snapshot |
-| `recode-edit-proposal@v4` | `crates/recode-agent/src/delegate.rs` | Bounded untrusted helper diff, usage and limited source comparison; no automatic source application or authentication |
-| `recode-edit-batch@v4` | `crates/recode-agent/src/delegate.rs` | Separate v4 proposals and bounded final-content comparisons for exact-path overlaps; no automatic merge, authentication, or application |
+| `recode-edit-proposal@v5` | `crates/recode-agent/src/delegate.rs` | Bounded untrusted helper diff, usage and separate content and permission-bit source comparisons; no automatic source application or authentication |
+| `recode-edit-batch@v5` | `crates/recode-agent/src/delegate.rs` | Separate v5 proposals and bounded final-content comparisons for exact-path overlaps; no automatic merge, authentication, or application |
 | Native ABI v1 | `native/include/recode_native.h` | Rust to C |
 | Engine ABI v1 | `engine/include/recode_engine.h` | Rust to C++ |
 
