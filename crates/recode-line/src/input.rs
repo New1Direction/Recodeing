@@ -661,18 +661,29 @@ pub fn parse_in_line(line: &str, number: u64) -> Result<Option<InMessage>, LineE
     }
     // Different JSON parsers disagree on duplicate keys. Reject them before interpreting a
     // command, including duplicates inside nested message or media objects.
-    let mut validator = serde_json::Deserializer::from_str(line);
+    let value = parse_unique_json_at(line, number)?;
+    InMessage::from_value(&value, number).map(Some)
+}
+
+/// Parse JSON while rejecting duplicate keys at every nesting level.
+///
+/// Callers must bound input size before parsing. Parsing does not validate a particular schema.
+pub fn parse_unique_json(text: &str) -> Result<Value, LineError> {
+    parse_unique_json_at(text, 1)
+}
+
+fn parse_unique_json_at(text: &str, number: u64) -> Result<Value, LineError> {
+    let mut validator = serde_json::Deserializer::from_str(text);
     UniqueJson::deserialize(&mut validator)
         .and_then(|_| validator.end())
         .map_err(|error| LineError::BadJson {
             line: number,
             message: error.to_string(),
         })?;
-    let value: Value = serde_json::from_str(line).map_err(|error| LineError::BadJson {
+    serde_json::from_str(text).map_err(|error| LineError::BadJson {
         line: number,
         message: error.to_string(),
-    })?;
-    InMessage::from_value(&value, number).map(Some)
+    })
 }
 
 /// Traverse JSON without retaining its values, rejecting duplicate keys in every object.
@@ -737,6 +748,22 @@ impl<'de> Visitor<'de> for UniqueVisitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unique_json_parser_rejects_duplicates_at_any_depth() {
+        use recode_core::Coded;
+
+        assert_eq!(
+            parse_unique_json(r#"{"a":[{"b":1}]}"#).unwrap(),
+            serde_json::json!({"a":[{"b":1}]})
+        );
+        assert!(parse_unique_json(r#"{"a":[{"b":1,"b":2}]}"#).is_err());
+        assert_eq!(
+            parse_unique_json(r#"{"a":1,"a":2}"#).unwrap_err().code(),
+            "bad_json"
+        );
+        assert!(parse_unique_json(r#"{"a":1} {}"#).is_err());
+    }
 
     #[test]
     fn base64_shape_check() {

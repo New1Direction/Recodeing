@@ -232,7 +232,8 @@ refused. `patch_files` can optionally check that ID before applying. Effect: `re
 
 **Limits:** The ID is not authentication or proof of review. A page may omit earlier or later
 diff content, and the preview does not protect against later concurrent changes. Previous v1 and
-v2 IDs need a new preview. See the [reference](REFERENCE.md) for page and request limits.
+v2 IDs need a new preview. A person can inspect the same pages without a model with
+`recode patch preview`; see the [reference](REFERENCE.md) for its input, page and request limits.
 
 ### `list_files`
 

@@ -1796,6 +1796,7 @@ dependencies = [
  "recode-core",
  "recode-ext",
  "recode-ffi",
+ "recode-gate",
  "recode-line",
  "recode-llm",
  "recode-mcp",

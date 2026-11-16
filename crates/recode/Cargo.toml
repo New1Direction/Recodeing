@@ -18,6 +18,7 @@ path = "src/main.rs"
 recode-core.workspace = true
 recode-ext.workspace = true
 recode-agent.workspace = true
+recode-gate.workspace = true
 recode-line.workspace = true
 recode-llm.workspace = true
 recode-mcp.workspace = true

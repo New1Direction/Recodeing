@@ -33,6 +33,8 @@ The normal agent and swarm builder can preview and make bounded exact edits in s
 across multiple existing files. Large previews can be read in pages. An optional review ID checks
 that the inputs still match; writes are not atomic.
 See the [reference](docs/REFERENCE.md).
+You can also review a prepared edit yourself, without a model, using
+`recode patch preview`; the reference shows the input format and paging commands.
 
 ## From task to proposal
 

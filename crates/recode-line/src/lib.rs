@@ -67,6 +67,7 @@ pub use encode::{
 pub use error::LineError;
 pub use input::{
     Decoder, DecoderOptions, IN_TYPES, InBlock, InMessage, decode_line, parse_in_line,
+    parse_unique_json,
 };
 pub use io::{
     CommandReader, DEFAULT_MAX_LINE_BYTES, in_line, to_line, write_message, write_messages,

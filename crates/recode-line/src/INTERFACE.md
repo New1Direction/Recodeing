@@ -117,6 +117,7 @@ match decoder.decode(&line) { Ok(Some(command)) => .., Ok(None) => .., Err(error
 | `Decoder::new(options)`, `Decoder::decode(&mut self, &str) -> Result<Option<AgentCommand>, LineError>` | Decodes the next line and counts it. Blank line: `Ok(None)`. Never panics. `line_number()` and `skip_line()` keep the count right for lines the caller drops. |
 | `decode_line(line, number, &options)` | The same without state. |
 | `parse_in_line(line, number) -> Result<Option<InMessage>, LineError>` | The typed message, not yet a command. |
+| `parse_unique_json(text) -> Result<Value, LineError>` | Parse a JSON value while rejecting duplicate object keys at every depth; errors use line 1. Callers must bound input size and validate their own schema. |
 | `CommandReader::new(reader, options)` | Iterator of `Result<AgentCommand, LineError>` over any `BufRead`. Skips blank lines, carries on after a bad line, ends after `LineError::Read`. `with_max_line_bytes(n)` changes the limit (`DEFAULT_MAX_LINE_BYTES`, 32 MiB); a longer line is dropped without being held in memory. Blocks. |
 | `InMessage` | `User { content: Vec<InBlock>, delivery }`, `Cut`, `Answer { id, value }` (`None` dismisses), `Unsend { index }`, `Bounce`, `Shutdown`, `ShutdownAfterTurn`. `InBlock` is `Text`, `Image`, `Document`. |
 | `InMessage::from_value`, `to_value`, `into_command(default_delivery)`, `from_command(&AgentCommand)`, `text(..)` | Both directions. `from_command` fails with `Unsendable` for blocks a user cannot send and for `Answer::Unavailable`. |

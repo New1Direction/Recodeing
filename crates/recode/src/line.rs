@@ -244,24 +244,18 @@ pub(super) fn print_capabilities() -> Result<()> {
         "authenticates_run_conditions": false,
         "unix_only": true
     });
-    let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v52",
-        "version": env!("CARGO_PKG_VERSION"),
-        "line_protocol": recode_line::PROTOCOL,
-        "model_providers": {
-            "choices": ["anthropic", "openai", "local", "openrouter"],
-            "chat_replies_buffered": true,
-            "local_url_env": "RECODE_LOCAL_CHAT_URL",
-            "local_url_loopback_only": true,
-            "local_requires_key": false,
-            "openrouter_key_env": "OPENROUTER_API_KEY",
-            "local_and_openrouter_require_model": true,
-            "reported_model_substitution_stops_before_reply": true,
-            "unreported_routing_changes_are_detectable": false
-        },
-        "file_edits": {
+    let file_edits = serde_json::json!({
             "multi_file_tool": "patch_files",
             "preview_tool": "preview_patch",
+            "direct_preview_command": "recode patch preview",
+            "direct_preview_format": super::patch_review::FORMAT,
+            "direct_preview_max_input_bytes": super::patch_review::MAX_INPUT_BYTES,
+            "direct_preview_requires_model": false,
+            "direct_preview_changes_files": false,
+            "direct_preview_checks_protected_paths": true,
+            "direct_preview_guard_case_insensitive": true,
+            "direct_preview_rejects_duplicate_json_keys": true,
+            "direct_preview_preflight_error_may_have_no_json": true,
             "review_format": recode_tools::PATCH_REVIEW_FORMAT,
             "review_id_optional": true,
             "review_id_authenticates": false,
@@ -292,7 +286,23 @@ pub(super) fn print_capabilities() -> Result<()> {
             "hidden_attributes_may_be_unobservable": true,
             "refuses_recognized_credentials": true,
             "concurrent_writers_safe": false
+    });
+    let capabilities = serde_json::json!({
+        "format": "recode-cli-capabilities@v53",
+        "version": env!("CARGO_PKG_VERSION"),
+        "line_protocol": recode_line::PROTOCOL,
+        "model_providers": {
+            "choices": ["anthropic", "openai", "local", "openrouter"],
+            "chat_replies_buffered": true,
+            "local_url_env": "RECODE_LOCAL_CHAT_URL",
+            "local_url_loopback_only": true,
+            "local_requires_key": false,
+            "openrouter_key_env": "OPENROUTER_API_KEY",
+            "local_and_openrouter_require_model": true,
+            "reported_model_substitution_stops_before_reply": true,
+            "unreported_routing_changes_are_detectable": false
         },
+        "file_edits": file_edits,
         "swarm_handoff": {
             "plan_flag": "--swarm-plan",
             "handoff_format": recode_agent::swarm::handoff::HANDOFF_FORMAT,

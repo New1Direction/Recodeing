@@ -66,7 +66,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Saved prompts, custom commands | **Presets** | Reusable prompts stored as Markdown files. | planned |
 | Execute mode (`-x`) | **One-shot** (`recode -x`) | Run one prompt with no UI and print the answer; approval questions are unavailable. | partial |
 | Stream JSON | **Line out** (`recode-line@v1`) | One JSON object per line for scripts. | Partial: live text input supports steering, cut, unsend and shutdown after a turn; live deltas planned |
-| Capability discovery | **Capabilities** (`recode-cli-capabilities@v52`) | Describe built-in integration modes without a model call. | available |
+| Capability discovery | **Capabilities** (`recode-cli-capabilities@v53`) | Describe built-in integration modes without a model call. | available |
 | SDK (TypeScript, Python) | **librecode** | A C header and a Rust crate that drive `recode` over line out. | planned |
 | IDE connect | **Tether** | The editor tells the agent which file and selection you are on. | not planned |
 
@@ -104,6 +104,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | `create_file` | `write_file` | Create or replace a project file; 256 KiB limit and no symlinks. | partial |
 | `edit_file` | `edit_file` | Replace uniquely matched text in files up to 8 MiB, with whitespace-aware matching and a bounded diff; large files have line and match limits. | partial |
 | Multi-file edits | `patch_files` | Make up to 32 exact replacements across up to eight existing files, with preflight checks and explicit partial-outcome handling. It does not parse unified patches or create or delete files. | partial |
+| — | `recode patch preview` | Read a prepared edit from stdin and inspect a bounded, guarded diff page without a model or file changes. | partial |
 | Preview edits | `preview_patch` | Preview the same bounded edits without writing file contents and optionally bind a later application to a review ID. The ID is not authentication or proof of review. | partial |
 | (via `rg` in the shell) | `search_code` | Search with the native regex engine and ignore-aware walking; see README for limits. | partial |
 | (via `rg --files`) | `find_files` | Find project files by glob, optionally rank names by fuzzy query, and report bounded or incomplete results. | partial |

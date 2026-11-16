@@ -138,6 +138,38 @@ The ID is an unauthenticated SHA-256 digest, not proof that a person read every 
 the change. `diff_truncated` means a page omits earlier or later bytes. The ID can reveal whether
 two reviewed inputs are identical, and redaction cannot recognize every secret.
 
+### Preview an edit yourself
+
+You can inspect the same edit without starting a model. Save an object containing only `edits`,
+using the input shape above, then run from the project root:
+
+```sh
+cat proposed-edit.json | recode patch preview --json
+```
+
+The `recode-patch-preview-cli@v1` result contains `ok`, `message`, and `preview`. For a later page,
+use the returned ID and offset with the same input:
+
+```sh
+cat proposed-edit.json | recode patch preview --json --review-id REVIEW_ID --diff-offset NEXT_OFFSET
+```
+
+Omit `--json` for terminal text. `--diff-limit` chooses a page size from 4 to 24,576 bytes. The
+command reads stdin until EOF, rejects duplicate JSON keys, and accepts at most 4 MiB of JSON;
+the tighter path, file and edit-text limits above still apply. It does not contact a model or
+write project files. It checks built-in protected paths, including the configured Recode data and
+settings directories, and requires a UTF-8 `HOME` to identify them. Protected-path matching is
+case-insensitive even on a case-sensitive filesystem. The relevant directory environment variables
+must also be UTF-8. It does not load custom tool hooks or project gate
+settings. With `--json`,
+invalid input and protected-path failures can exit before any JSON is printed. A tool-level
+failure returns `ok: false` and exits unsuccessfully.
+
+**Direct preview limits:** This command only previews; it does not apply the edit. It does not
+authenticate the input or review ID, and it cannot prove that any page was read. Redaction can miss
+secrets, and filesystem checks can race other processes. Stop concurrent writers and recheck the
+files before applying a reviewed edit.
+
 **Multi-file edit limits:** `patch_files` does not create or delete files, parse unified patches,
 or perform fuzzy matching. It replaces exact text, including line endings, without automatically
 changing the file's style. It is not a transaction: concurrent writers, a crash or an I/O error
@@ -274,7 +306,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v52` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v53` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.

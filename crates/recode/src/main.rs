@@ -34,6 +34,7 @@ mod imorb;
 mod line;
 mod live_input;
 mod mcp;
+mod patch_review;
 mod skill_inventory;
 mod skill_review;
 
@@ -257,6 +258,11 @@ enum Command {
         #[command(subcommand)]
         action: mcp::Action,
     },
+    /// Inspect a proposed edit without contacting a model or changing files.
+    Patch {
+        #[command(subcommand)]
+        action: patch_review::Action,
+    },
     /// Review explicitly named project skill snapshots without starting an agent.
     Skills {
         #[command(subcommand)]
@@ -437,6 +443,7 @@ async fn run_cli() -> Result<()> {
             Command::Compact { action } => compaction::run(action).await,
             Command::Evaluate { action } => evaluation::run(action),
             Command::Mcp { action } => mcp::run(action).await,
+            Command::Patch { action } => patch_review::run(action),
             Command::Skills { action } => skill_review::run(action).await,
             Command::Imorb { action } => imorb::run(action),
         };
