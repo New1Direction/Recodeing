@@ -21,6 +21,8 @@ pub const PATCH_MAX_FILE_BYTES: usize = 256 * 1024;
 pub const PATCH_MAX_INPUT_BYTES: usize = 512 * 1024;
 /// Maximum bytes of the redacted diff body, excluding the truncation notice.
 pub const PATCH_MAX_DIFF_BYTES: usize = 24 * 1024;
+/// Format of the content-bound, unauthenticated preview identity.
+pub const PATCH_REVIEW_FORMAT: &str = "recode-patch-review@v1";
 
 struct Edit {
     relative: PathBuf,
@@ -31,6 +33,7 @@ struct Edit {
 
 pub(super) struct PreparedPatch {
     edits: Vec<Edit>,
+    review_id: Option<String>,
 }
 
 struct Candidate {
@@ -55,9 +58,25 @@ fn unsafe_path_text(text: &str) -> bool {
 
 pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, String> {
     let object = input.as_object().ok_or("input must be an object")?;
-    if object.len() != 1 || !object.contains_key("edits") {
-        return Err("patch_files accepts only an edits array".into());
+    if !object.contains_key("edits")
+        || object
+            .keys()
+            .any(|key| !["edits", "review_id"].contains(&key.as_str()))
+    {
+        return Err("patch accepts only edits and an optional review_id".into());
     }
+    let review_id = match object.get("review_id") {
+        None => None,
+        Some(Value::String(id))
+            if id.len() == 64
+                && id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) =>
+        {
+            Some(id.clone())
+        }
+        _ => return Err("review_id must be 64 lowercase hexadecimal characters".into()),
+    };
     let entries = object["edits"].as_array().ok_or("edits must be an array")?;
     if entries.is_empty() || entries.len() > PATCH_MAX_EDITS {
         return Err(format!("provide between 1 and {PATCH_MAX_EDITS} edits"));
@@ -122,7 +141,7 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
             new: new.to_owned(),
         });
     }
-    Ok(PreparedPatch { edits })
+    Ok(PreparedPatch { edits, review_id })
 }
 
 fn cancelled(options: &ExecutionOptions) -> bool {
@@ -239,6 +258,80 @@ impl PreparedPatch {
         self.run_with_writer(root, options, |candidate| write_existing(root, candidate))
     }
 
+    pub(super) fn preview(&self, root: &Path, options: &ExecutionOptions) -> ToolOutput {
+        let candidates = match self.candidates(root, options) {
+            Ok(candidates) => candidates,
+            Err(message) => return known_error(message, cancelled(options)),
+        };
+        for candidate in &candidates {
+            if cancelled(options) {
+                return known_error("preview cancelled; no file contents were written", true);
+            }
+            if !unchanged(root, candidate) {
+                return known_error("a preview target changed or became unavailable", false);
+            }
+        }
+        let review_id = match self.review_identity(root, &candidates) {
+            Ok(id) => id,
+            Err(_) => return known_error("cannot safely bind the preview to its inputs", false),
+        };
+        let (diff, truncated) = match preview(&candidates, "Previewed") {
+            Ok(preview) => preview,
+            Err(_) => return known_error("cannot safely prepare the patch preview", false),
+        };
+        ToolOutput::ok(format!(
+            "No file contents were written.\nReview ID: {review_id}\n{diff}"
+        ))
+        .with_data(json!({"format":PATCH_REVIEW_FORMAT, "review_id":review_id,
+                "files_previewed":candidates.len(), "diff_truncated":truncated,
+                "authenticated":false, "outcome_unknown":false}))
+    }
+
+    #[cfg(unix)]
+    fn review_identity(&self, root: &Path, candidates: &[Candidate]) -> Result<String, String> {
+        use std::os::unix::fs::MetadataExt;
+
+        let root = root.to_str().ok_or("project path is not UTF-8")?;
+        if unsafe_path_text(root)
+            || contains_credential(root)
+            || self.edits.len() != candidates.len()
+        {
+            return Err("project path or review scope cannot be safely bound".into());
+        }
+        let mut rows = Vec::with_capacity(candidates.len());
+        for (edit, candidate) in self.edits.iter().zip(candidates) {
+            let path = candidate
+                .relative
+                .to_str()
+                .ok_or("patch path is not UTF-8")?;
+            rows.push(json!([
+                path,
+                edit.old,
+                edit.new,
+                candidate.original,
+                candidate.updated,
+                candidate.metadata.dev(),
+                candidate.metadata.ino(),
+                candidate.metadata.mode(),
+                candidate.metadata.uid(),
+                candidate.metadata.gid()
+            ]));
+        }
+        // Arrays avoid assigning credential semantics to field names. Scan the complete identity
+        // before serializing or hashing; neither redaction nor this digest authenticates the data.
+        let identity = json!([PATCH_REVIEW_FORMAT, root, rows]);
+        if !recode_tape::redact::scan(&identity).is_empty() {
+            return Err("review input contains recognized credential-like text".into());
+        }
+        let encoded = serde_json::to_vec(&identity).map_err(|_| "cannot encode review identity")?;
+        Ok(hex::encode(recode_ffi::sha256(&encoded)))
+    }
+
+    #[cfg(not(unix))]
+    fn review_identity(&self, _root: &Path, _candidates: &[Candidate]) -> Result<String, String> {
+        Err("bound patch reviews are supported only on Unix".into())
+    }
+
     fn run_with_writer(
         &self,
         root: &Path,
@@ -262,7 +355,26 @@ impl PreparedPatch {
                 );
             }
         }
-        let (preview, truncated) = match preview(&candidates) {
+        if let Some(expected) = &self.review_id {
+            match self.review_identity(root, &candidates) {
+                Ok(actual) if &actual == expected => {}
+                Ok(_) => {
+                    return known_error_code(
+                        "the reviewed patch or target changed; review it again",
+                        "patch_review_changed",
+                        false,
+                    );
+                }
+                Err(_) => {
+                    return known_error_code(
+                        "cannot verify the reviewed patch; no files were written",
+                        "patch_review_unverified",
+                        false,
+                    );
+                }
+            }
+        }
+        let (preview, truncated) = match preview(&candidates, "Updated") {
             Ok(preview) => preview,
             Err(_) => {
                 return known_error(
@@ -339,9 +451,9 @@ fn attributes_clear(_file: &fs::File) -> bool {
     false
 }
 
-fn preview(candidates: &[Candidate]) -> Result<(String, bool), String> {
+fn preview(candidates: &[Candidate], verb: &str) -> Result<(String, bool), String> {
     let mut text = format!(
-        "Updated {} file(s) with exact replacements.\n",
+        "{verb} {} file(s) with exact replacements.\n",
         candidates.len()
     );
     for candidate in candidates {
@@ -422,9 +534,12 @@ fn write_existing(root: &Path, candidate: &Candidate) -> Result<(), String> {
 }
 
 fn known_error(message: impl Into<String>, cancelled: bool) -> ToolOutput {
-    ToolOutput::error(message).with_data(
-        json!({"error":"patch_not_applied", "cancelled":cancelled, "outcome_unknown":false}),
-    )
+    known_error_code(message, "patch_not_applied", cancelled)
+}
+
+fn known_error_code(message: impl Into<String>, code: &str, cancelled: bool) -> ToolOutput {
+    ToolOutput::error(message)
+        .with_data(json!({"error":code, "cancelled":cancelled, "outcome_unknown":false}))
 }
 
 fn unknown_error(written: usize) -> ToolOutput {

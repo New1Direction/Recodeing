@@ -245,11 +245,16 @@ pub(super) fn print_capabilities() -> Result<()> {
         "unix_only": true
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v48",
+        "format": "recode-cli-capabilities@v49",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "file_edits": {
             "multi_file_tool": "patch_files",
+            "preview_tool": "preview_patch",
+            "review_format": recode_tools::PATCH_REVIEW_FORMAT,
+            "review_id_optional": true,
+            "review_id_authenticates": false,
+            "review_id_binds_project_inputs_contents_and_file_metadata": true,
             "max_files": recode_tools::PATCH_MAX_EDITS,
             "max_file_bytes": recode_tools::PATCH_MAX_FILE_BYTES,
             "max_input_bytes": recode_tools::PATCH_MAX_INPUT_BYTES,

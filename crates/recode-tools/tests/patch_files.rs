@@ -17,6 +17,200 @@ fn run(root: &Path, edits: Value) -> recode_core::ToolOutput {
 }
 
 #[test]
+fn preview_can_bind_a_later_multi_file_edit_without_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a"), "first").unwrap();
+    fs::write(root.join("b"), "second").unwrap();
+    let edits = json!([
+        {"path":"a", "old_text":"first", "new_text":"one"},
+        {"path":"b", "old_text":"second", "new_text":"two"}
+    ]);
+    let preview = ToolCall {
+        id: "preview".into(),
+        name: "preview_patch".into(),
+        input: json!({"edits":edits.clone()}),
+    };
+    let prepared = recode_tools::prepare(&preview, &root).unwrap();
+    assert!(prepared.facts().writes.is_empty());
+    assert_eq!(prepared.facts().reads, [root.join("a"), root.join("b")]);
+    let output = prepared.run(&root);
+    assert!(!output.is_error, "{}", output.text());
+    assert_eq!(output.data["format"], "recode-patch-review@v1");
+    let review_id = output.data["review_id"].as_str().unwrap();
+    assert!(output.text().contains(review_id));
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
+    assert_eq!(fs::read_to_string(root.join("b")).unwrap(), "second");
+
+    let apply = ToolCall {
+        id: "apply".into(),
+        name: "patch_files".into(),
+        input: json!({"edits":edits, "review_id":review_id}),
+    };
+    let output = recode_tools::prepare(&apply, &root).unwrap().run(&root);
+    assert!(!output.is_error, "{}", output.text());
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "one");
+    assert_eq!(fs::read_to_string(root.join("b")).unwrap(), "two");
+}
+
+#[test]
+fn a_review_id_refuses_changed_inputs_or_targets_before_any_write() {
+    for change in ["input", "target", "project"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("first");
+        let other = dir.path().join("other");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&other).unwrap();
+        let root = root.canonicalize().unwrap();
+        let other = other.canonicalize().unwrap();
+        for project in [&root, &other] {
+            fs::write(project.join("a"), "first").unwrap();
+            fs::write(project.join("b"), "second").unwrap();
+        }
+        let edits = json!([
+            {"path":"a", "old_text":"first", "new_text":"one"},
+            {"path":"b", "old_text":"second", "new_text":"two"}
+        ]);
+        let preview = ToolCall {
+            id: "preview".into(),
+            name: "preview_patch".into(),
+            input: json!({"edits":edits.clone()}),
+        };
+        let result = recode_tools::prepare(&preview, &root).unwrap().run(&root);
+        assert!(!result.is_error, "{}", result.text());
+        let review_id = result.data["review_id"].as_str().unwrap();
+        let mut changed_edits = edits.clone();
+        if change == "input" {
+            changed_edits[0]["new_text"] = json!("different");
+        }
+        if change == "target" {
+            fs::write(root.join("b"), "second and more").unwrap();
+        }
+        let target = if change == "project" { &other } else { &root };
+        let apply = ToolCall {
+            id: "apply".into(),
+            name: "patch_files".into(),
+            input: json!({"edits":changed_edits, "review_id":review_id}),
+        };
+        let output = recode_tools::prepare(&apply, target).unwrap().run(target);
+        assert!(output.is_error, "changed {change} was accepted");
+        assert_eq!(output.data["error"], "patch_review_changed");
+        assert_eq!(output.data["outcome_unknown"], false);
+        assert_eq!(fs::read_to_string(target.join("a")).unwrap(), "first");
+        assert_eq!(
+            fs::read_to_string(target.join("b")).unwrap(),
+            if change == "target" {
+                "second and more"
+            } else {
+                "second"
+            }
+        );
+    }
+}
+
+#[test]
+fn malformed_review_ids_and_review_ids_on_previews_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a"), "first").unwrap();
+    let edits = json!([{"path":"a", "old_text":"first", "new_text":"one"}]);
+    let valid = "0".repeat(64);
+    for (name, id) in [("patch_files", "bad"), ("preview_patch", valid.as_str())] {
+        let call = ToolCall {
+            id: "call".into(),
+            name: name.into(),
+            input: json!({"edits":edits.clone(), "review_id":id}),
+        };
+        assert!(recode_tools::prepare(&call, &root).is_err());
+    }
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_review_id_refuses_changed_file_mode() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a"), "first").unwrap();
+    fs::set_permissions(root.join("a"), fs::Permissions::from_mode(0o644)).unwrap();
+    let edits = json!([{"path":"a", "old_text":"first", "new_text":"one"}]);
+    let preview = ToolCall {
+        id: "preview".into(),
+        name: "preview_patch".into(),
+        input: json!({"edits":edits.clone()}),
+    };
+    let output = recode_tools::prepare(&preview, &root).unwrap().run(&root);
+    let review_id = output.data["review_id"].as_str().unwrap();
+    fs::set_permissions(root.join("a"), fs::Permissions::from_mode(0o600)).unwrap();
+    let apply = ToolCall {
+        id: "apply".into(),
+        name: "patch_files".into(),
+        input: json!({"edits":edits, "review_id":review_id}),
+    };
+    let output = recode_tools::prepare(&apply, &root).unwrap().run(&root);
+    assert!(output.is_error);
+    assert_eq!(output.data["error"], "patch_review_changed");
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
+    assert_eq!(
+        fs::metadata(root.join("a")).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
+#[test]
+fn truncated_preview_still_binds_the_complete_requested_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let old = "a".repeat(30_000);
+    let new = "b".repeat(30_000);
+    fs::write(root.join("a"), &old).unwrap();
+    let edits = json!([{"path":"a", "old_text":old, "new_text":new}]);
+    let preview = ToolCall {
+        id: "preview".into(),
+        name: "preview_patch".into(),
+        input: json!({"edits":edits.clone()}),
+    };
+    let output = recode_tools::prepare(&preview, &root).unwrap().run(&root);
+    assert!(!output.is_error, "{}", output.text());
+    assert_eq!(output.data["diff_truncated"], true);
+    let review_id = output.data["review_id"].as_str().unwrap();
+    let mut changed = edits;
+    changed[0]["new_text"] = json!("b".repeat(29_999) + "c");
+    let apply = ToolCall {
+        id: "apply".into(),
+        name: "patch_files".into(),
+        input: json!({"edits":changed, "review_id":review_id}),
+    };
+    let output = recode_tools::prepare(&apply, &root).unwrap().run(&root);
+    assert!(output.is_error);
+    assert_eq!(output.data["error"], "patch_review_changed");
+    assert_eq!(
+        fs::read_to_string(root.join("a")).unwrap(),
+        "a".repeat(30_000)
+    );
+}
+
+#[test]
+fn a_credential_like_project_path_cannot_be_hashed_into_a_review_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join(format!("sk-{}", "x".repeat(32)));
+    fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    fs::write(root.join("a"), "first").unwrap();
+    let preview = ToolCall {
+        id: "preview".into(),
+        name: "preview_patch".into(),
+        input: json!({"edits":[{"path":"a", "old_text":"first", "new_text":"one"}]}),
+    };
+    let output = recode_tools::prepare(&preview, &root).unwrap().run(&root);
+    assert!(output.is_error);
+    assert!(output.data.get("review_id").is_none());
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
+}
+
+#[test]
 fn a_later_mismatch_or_overlapping_match_leaves_every_file_unchanged() {
     for (second, old) in [("different", "missing"), ("aaaa", "aa"), ("😀😀😀", "😀😀")] {
         let dir = tempfile::tempdir().unwrap();

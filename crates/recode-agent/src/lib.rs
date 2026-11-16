@@ -350,6 +350,7 @@ impl AgentProfile {
                     | "write_file"
                     | "edit_file"
                     | "patch_files"
+                    | "preview_patch"
             ),
         }
     }
@@ -1662,6 +1663,18 @@ impl Agent {
             Err(error) => return Ok(ToolOutput::error(error)),
         };
         let facts = prepared.facts();
+        // A tool can report several paths rather than a single `input.path`. Apply the same
+        // swarm restrictions to every prepared read and write before the tool can run.
+        if !matches!(self.profile, AgentProfile::Normal)
+            && facts.reads.iter().chain(&facts.writes).any(|path| {
+                let relative = path.strip_prefix(&self.root).unwrap_or(path);
+                swarm::restricted_path(relative)
+            })
+        {
+            return Ok(ToolOutput::error(
+                "this path is not available to swarm roles",
+            ));
+        }
         if let Some(scope) = &self.swarm_write_scope {
             for target in &facts.writes {
                 let root = self.root.clone();
@@ -1979,6 +1992,39 @@ mod tests {
             .to_string();
         assert!(message.contains("`unknown`"));
         assert!(!message.contains("private_fixture") && !message.contains("private details"));
+    }
+
+    #[tokio::test]
+    async fn swarm_roles_refuse_restricted_paths_in_multi_file_calls() {
+        use recode_llm::{MockProvider, MockStep};
+
+        for tool in ["preview_patch", "patch_files"] {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().join("project");
+            std::fs::create_dir_all(root.join("node_modules")).unwrap();
+            let file = root.join("node_modules/hidden.txt");
+            std::fs::write(&file, "fixture-private").unwrap();
+            let provider = Arc::new(MockProvider::with_steps(
+                "mock",
+                vec![
+                    MockStep::tool(
+                        tool,
+                        serde_json::json!({"edits":[{
+                            "path":"node_modules/hidden.txt", "old_text":"fixture-private", "new_text":"changed"
+                        }]}),
+                    ),
+                    MockStep::text("Done."),
+                ],
+            ));
+            let mut agent = Agent::new(provider.clone(), "model", &root, temp.path()).unwrap();
+            agent.profile = AgentProfile::Builder;
+            agent.turn("Update the file", |_| {}).await.unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "fixture-private");
+            assert!(matches!(
+                &provider.requests()[1].messages.last().unwrap().blocks[0],
+                Block::ToolResult { is_error: true, .. }
+            ));
+        }
     }
 
     #[tokio::test]

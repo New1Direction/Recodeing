@@ -12,6 +12,7 @@ mod patch;
 
 pub use patch::{
     PATCH_MAX_DIFF_BYTES, PATCH_MAX_EDITS, PATCH_MAX_FILE_BYTES, PATCH_MAX_INPUT_BYTES,
+    PATCH_REVIEW_FORMAT,
 };
 
 const MAX_BYTES: usize = 256 * 1024;
@@ -59,9 +60,15 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         ToolSpec::builtin(
             "patch_files",
-            "Make one exact text replacement in each of up to 8 existing UTF-8 project files. Read every file first. All replacements and unchanged targets are checked before writing; this is not an atomic transaction, and an interrupted or failed write can leave a partial change that needs inspection. No file creation, deletion, links or unified patches. Recognized credential-like content, special mode bits, and visible extended attributes or ACLs are refused; ownership and mode must be preservable.",
-            json!({"type":"object", "properties":{"edits":{"type":"array", "minItems":1, "maxItems":8, "items":{"type":"object", "properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}}, "required":["path","old_text","new_text"], "additionalProperties":false}}}, "required":["edits"], "additionalProperties":false}),
+            "Make one exact text replacement in each of up to 8 existing UTF-8 project files. Read every file first. Optionally supply the review_id from preview_patch to refuse changed inputs or targets. All replacements and unchanged targets are checked before writing; this is not an atomic transaction, and an interrupted or failed write can leave a partial change that needs inspection. No file creation, deletion, links or unified patches. Recognized credential-like content, special mode bits, and visible extended attributes or ACLs are refused; ownership and mode must be preservable.",
+            json!({"type":"object", "properties":{"edits":{"type":"array", "minItems":1, "maxItems":8, "items":{"type":"object", "properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}}, "required":["path","old_text","new_text"], "additionalProperties":false}}, "review_id":{"type":"string","minLength":64,"maxLength":64}}, "required":["edits"], "additionalProperties":false}),
             Effect::NonIdempotentEffect,
+        ),
+        ToolSpec::builtin(
+            "preview_patch",
+            "Preview exact replacements in up to 8 existing UTF-8 project files without writing their contents. Returns a review_id for patch_files that binds the project, requested replacements, original bytes and file metadata. The preview can be truncated; the ID is not authentication or proof of human review. It has the same file, link, credential and metadata limits as patch_files.",
+            json!({"type":"object", "properties":{"edits":{"type":"array", "minItems":1, "maxItems":8, "items":{"type":"object", "properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}}, "required":["path","old_text","new_text"], "additionalProperties":false}}}, "required":["edits"], "additionalProperties":false}),
+            Effect::ReadOnly,
         ),
         ToolSpec::builtin(
             "execute_command",
@@ -107,7 +114,11 @@ impl PreparedCall {
             let paths = patch.paths();
             CallFacts {
                 reads: paths.clone(),
-                writes: paths,
+                writes: if self.name == "patch_files" {
+                    paths
+                } else {
+                    Vec::new()
+                },
                 ..CallFacts::default()
             }
         } else if self.name == "execute_command" {
@@ -137,7 +148,11 @@ impl PreparedCall {
     /// Run after the gate has allowed the call, with the selected command confinement.
     pub fn run_with(&self, root: &Path, options: &ExecutionOptions) -> ToolOutput {
         if let Some(patch) = &self.patch {
-            return patch.run(root, options);
+            return if self.name == "preview_patch" {
+                patch.preview(root, options)
+            } else {
+                patch.run(root, options)
+            };
         }
         if self.name == "execute_command" {
             if let Err(error) = check_path(root, &self.path) {
@@ -195,7 +210,15 @@ impl PreparedCall {
 
 /// Validate an input before producing its facts. `root` must be an absolute, canonical directory.
 pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
-    if call.name == "patch_files" {
+    if matches!(call.name.as_str(), "patch_files" | "preview_patch") {
+        if call.name == "preview_patch"
+            && call
+                .input
+                .as_object()
+                .is_some_and(|object| object.contains_key("review_id"))
+        {
+            return Err("preview_patch does not accept review_id".into());
+        }
         return Ok(PreparedCall {
             name: call.name.clone(),
             path: root.to_path_buf(),

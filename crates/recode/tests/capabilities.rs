@@ -21,8 +21,15 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v48");
+    assert_eq!(report["format"], "recode-cli-capabilities@v49");
     assert_eq!(report["file_edits"]["multi_file_tool"], "patch_files");
+    assert_eq!(report["file_edits"]["preview_tool"], "preview_patch");
+    assert_eq!(
+        report["file_edits"]["review_format"],
+        "recode-patch-review@v1"
+    );
+    assert_eq!(report["file_edits"]["review_id_optional"], true);
+    assert_eq!(report["file_edits"]["review_id_authenticates"], false);
     assert_eq!(report["file_edits"]["max_files"], 8);
     assert_eq!(report["file_edits"]["max_file_bytes"], 256 * 1024);
     assert_eq!(report["file_edits"]["max_input_bytes"], 512 * 1024);

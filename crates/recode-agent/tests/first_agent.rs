@@ -387,6 +387,94 @@ async fn edit_diff_is_redacted_before_it_returns_to_the_model() {
 }
 
 #[tokio::test]
+async fn a_previewed_multi_file_patch_can_be_approved_and_applied() {
+    use recode_core::config::GateMode;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a.txt"), "first").unwrap();
+    fs::write(root.join("b.txt"), "second").unwrap();
+    let edits = json!([
+        {"path":"a.txt", "old_text":"first", "new_text":"one"},
+        {"path":"b.txt", "old_text":"second", "new_text":"two"}
+    ]);
+    let preview = recode_core::ToolCall {
+        id: "preview".into(),
+        name: "preview_patch".into(),
+        input: json!({"edits":edits.clone()}),
+    };
+    let expected = recode_tools::prepare(&preview, &root).unwrap().run(&root);
+    let review_id = expected.data["review_id"].as_str().unwrap().to_owned();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("preview_patch", json!({"edits":edits.clone()})),
+            MockStep::tool("patch_files", json!({"edits":edits, "review_id":review_id})),
+            MockStep::text("Finished."),
+        ],
+    ));
+    let mut agent = Agent::new(provider, "mock", &root, &root).unwrap();
+    agent.set_gate_mode(GateMode::Ask).unwrap();
+    let mut previews = Vec::new();
+    let mut questions = 0;
+    agent
+        .turn_asking(
+            "Review and update both files",
+            |event| {
+                if let Update::ToolResult(output) = event
+                    && output.data["format"] == "recode-patch-review@v1"
+                {
+                    previews.push(output.text());
+                    assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "first");
+                    assert_eq!(fs::read_to_string(root.join("b.txt")).unwrap(), "second");
+                }
+            },
+            true,
+            |_| {
+                questions += 1;
+                Answer::Chose {
+                    value: "yes".into(),
+                }
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(previews.len(), 1);
+    assert!(previews[0].contains("Review ID:"));
+    assert_eq!(questions, 1);
+    assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "one");
+    assert_eq!(fs::read_to_string(root.join("b.txt")).unwrap(), "two");
+}
+
+#[tokio::test]
+async fn preview_patch_cannot_read_a_guarded_file() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join(".env"), "fixture-private").unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool(
+                "preview_patch",
+                json!({"edits":[
+                    {"path":".env", "old_text":"fixture-private", "new_text":"changed"}
+                ]}),
+            ),
+            MockStep::text("Blocked."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.turn("Preview the change", |_| {}).await.unwrap();
+    assert!(matches!(
+        &provider.requests()[1].messages.last().unwrap().blocks[0],
+        Block::ToolResult { is_error: true, .. }
+    ));
+    assert_eq!(
+        fs::read_to_string(dir.path().join(".env")).unwrap(),
+        "fixture-private"
+    );
+}
+
+#[tokio::test]
 async fn multi_file_patch_is_offered_and_runs_through_the_agent() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("a.txt"), "first\n").unwrap();

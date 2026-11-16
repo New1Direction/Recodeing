@@ -81,6 +81,16 @@ that identify the same file, including case aliases on a case-insensitive filesy
 special permission bits and files with visible extended attributes or ACLs, and stops if it cannot
 verify attributes. It checks that each replacement can retain the original owner, group and mode.
 
+They can first call `preview_patch` with the same edits to see a diff without writing file
+contents. It returns a `recode-patch-review@v1` review ID. Passing that ID to `patch_files` is
+optional; when supplied, the edit is refused if the project path, ordered requests, original or
+proposed contents, or observed file identity, owner, group or mode differ. The project path must
+be UTF-8 and free of recognized credential patterns and unsafe display controls to make a review
+ID. The ID is an unauthenticated SHA-256 digest, not proof that a person reviewed or approved the
+change. A truncated preview omits part of the diff even though the ID covers the complete edit;
+inspect the files when the preview is shortened. The ID can reveal whether two reviewed inputs
+are identical, and redaction cannot recognize every secret.
+
 **Multi-file edit limits:** `patch_files` does not create or delete files, parse unified patches,
 or perform fuzzy matching. It replaces exact text, including line endings, without automatically
 changing the file's style. It is not a transaction: concurrent writers, a crash or an I/O error
@@ -217,7 +227,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v48` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v49` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
