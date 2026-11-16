@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest an improvement and explain who it would help.
+title: "[Feature] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues may become public. Please leave out credentials, private project content, and
+        other sensitive information.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the problem and who experiences it.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: Describe the behavior you would like to see, with an example if possible.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or additional context
+      description: How do you handle this today, and what limitations should we consider?

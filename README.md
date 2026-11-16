@@ -12,7 +12,7 @@ Our goal is to make it easier for beginners and experienced developers to descri
 understand what happened, and choose what to do next. Read the [product direction](docs/PRODUCT_DIRECTION.md)
 for the intended experience and what still needs to be built and tested.
 
-[Understand the project](docs/EXPLAINED.md) · [Try the offline demo](#offline-demo) · [Set up workspaces](docs/IMORB.md) · [Explore the interactive guide](docs/explorer.html) · [Documentation](docs/README.md)
+[Understand the project](docs/EXPLAINED.md) · [Try the offline demo](#start-with-the-offline-demo) · [Set up workspaces](docs/IMORB.md) · [Explore the interactive guide](docs/explorer.html) · [Documentation](docs/README.md)
 
 *The artwork is a visual concept, not a screenshot of the software.*
 
@@ -20,6 +20,28 @@ for the intended experience and what still needs to be built and tested.
 > incur charges. In normal, non-swarm mode, the default permission setting allows file edits and
 > commands without asking. Read [safety and boundaries](docs/SAFETY.md) before using a project
 > or data that matters to you.
+
+## Start with the offline demo
+
+Try the dashboard without an AI account. You need Git, Rust 1.92 or newer, Cargo, and a C/C++
+toolchain. From a terminal:
+
+```sh
+git clone https://github.com/New1Direction/Recodeing.git
+cd Recodeing
+cargo build --locked
+./target/debug/recode dashboard --demo
+```
+
+While the repository is private, cloning it requires access to the GitHub repository.
+Open the private link printed in the terminal, choose **Try the demo**, and send the suggested
+task. The conversation is scripted and uses a temporary project; no AI provider is contacted.
+Keep the terminal open while you use it and press Ctrl-C there when finished. Building may
+download dependencies. See the [dashboard guide](docs/DASHBOARD.md) for controls and limits.
+
+Already have a project and a model account? See [Try it](#try-it) for a real conversation,
+or start the [live dashboard](docs/DASHBOARD.md#try-it-without-an-ai-account) with your selected
+project and provider. Requests to a real model may include project content and can incur charges.
 
 ## Choose how to work
 
@@ -74,15 +96,21 @@ model available to your account. With `RECODE_BIN` set in the same shell:
 
 ```sh
 cd /path/to/your/project
-"$RECODE_BIN" --provider openai --model YOUR_OPENAI_MODEL -x "Explain this project"
+"$RECODE_BIN" --provider openai --model YOUR_OPENAI_MODEL --gate ask --booth required
 ```
 
-Leave out `-x` and its prompt for an interactive session; enter `/quit` to leave. See
+Enter a task such as `Explain this project` and use `/quit` to leave. This starts an interactive
+session that requests approval for changes under its gate rules and requires a sandbox for shell
+commands. The sandbox restricts command writes and network, not reads. See
 [getting started](docs/GETTING_STARTED.md) for providers and permission settings.
 To use a running OpenAI-compatible local model server, pass `--provider local --model MODEL_ID`.
 OpenRouter is also available with `--provider openrouter --model PROVIDER/MODEL` and
 `OPENROUTER_API_KEY`. The chat adapter has been tested with a scripted local server, not a real
 model or gateway; server compatibility varies.
+
+<details>
+<summary>More ways to use Recodeing</summary>
+
 You can also choose a reviewed project playbook with `--skill path/to/SKILL.md`; see
 [selected skills](docs/REFERENCE.md#selected-skills) for the limits and an offline example.
 Use `recode skills list` to find project candidates, then `recode skills inspect path/to/SKILL.md`
@@ -126,6 +154,8 @@ trusting the project's MCP settings and approving that server's reviewed definit
 [personal setup](docs/REFERENCE.md#use-a-personal-mcp-server) and
 [project setup and limits](docs/REFERENCE.md#trust-project-mcp-settings), or follow the
 [step-by-step MCP guide](docs/MCP_GUIDE.md).
+
+</details>
 
 ## Offline demo
 
@@ -226,6 +256,7 @@ evidence, and limitations.
 | [Safety and boundaries](docs/SAFETY.md) | Permissions, copies, model providers, and data |
 | [FAQ](docs/FAQ.md) · [CLI reference](docs/REFERENCE.md) | Answers, commands, and implementation limits |
 | [Architecture](docs/ARCHITECTURE.md) · [Contributing](docs/CONTRIBUTING.md) | Internals, contracts, and validation |
+| [Launch checklist](docs/LAUNCH_CHECKLIST.md) | Review the remaining steps before a public launch |
 | [Documentation index](docs/README.md) | All guides, including remote-execution notes |
 
 The [Fumadocs site](docs-site/README.md) brings the guides, search, artwork, and interactive

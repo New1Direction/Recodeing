@@ -14,7 +14,7 @@ const pages = [
   ['EXPLAINED.md', 'explained', 'Recodeing, explained', 'A plain-English guide to the coding team and its workspaces.'],
   ['PRODUCT_DIRECTION.md', 'product-direction', 'Product direction', 'The everyday experience for beginners and developers, and how to measure it.'],
   ['OVERVIEW.md', 'overview', 'Recodeing and its swarm', 'The idea, the workflow, and what is built today.'],
-  ['GETTING_STARTED.md', 'getting-started', 'Getting started', 'Build Recodeing and try a scripted swarm without an AI account.'],
+  ['GETTING_STARTED.md', 'getting-started', 'Getting started', 'Build Recodeing and try a scripted dashboard or swarm without an AI account.'],
   ['SWARM_GUIDE.md', 'swarm-guide', 'Follow a swarm task', 'From a task to a proposal you can review.'],
   ['DASHBOARD.md', 'dashboard', 'Live dashboard and editors', 'Run a local live session and start it from VS Code or Neovim.'],
   ['IMORB.md', 'workspaces', 'Durable workspaces and goals', 'Use the bundled workspace runtime for a budgeted swarm goal.'],
@@ -29,6 +29,7 @@ const pages = [
   ['REMOTE_EXECUTION.md', 'remote-execution', 'Remote execution', 'Research and open questions for future remote workers.'],
   ['MERGE_NOTES.md', 'merge-notes', 'Combined project notes', 'The runtime import, shared workspace, and legacy boundaries.'],
   ['CONTRIBUTING.md', 'contributing', 'Contributing', 'Work on the code and documentation.'],
+  ['LAUNCH_CHECKLIST.md', 'launch-checklist', 'Public launch checklist', 'Review distribution, testing, and communication before a public launch.'],
 ];
 const routes = new Map(pages.map(([file, slug]) => [file, slug === 'index' ? '/docs' : `/docs/${slug}`]));
 const repository = 'https://github.com/New1Direction/Recodeing/blob/main';
@@ -38,6 +39,7 @@ function targetFor(target) {
   let result;
   if (filename === '../README.md') result = fragment ? '/docs/reference' : '/';
   else if (filename === '../AGENTS.md') result = `${repository}/AGENTS.md`;
+  else if (filename === '../SECURITY.md') result = `${repository}/SECURITY.md`;
   else if (filename.startsWith('../integrations/')) result = `https://github.com/New1Direction/Recodeing/tree/main/${filename.slice(3)}`;
   else if (filename.startsWith('../orbd/') || filename.startsWith('../examples/')) result = `${repository}/${filename.slice(3)}`;
   else if (filename === 'explorer.html') result = '/field-guide.html';

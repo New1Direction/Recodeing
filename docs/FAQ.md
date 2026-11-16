@@ -15,9 +15,10 @@ outperforms another coding agent.
 
 ## Can I try it without an AI account?
 
-Yes. The [offline demo](GETTING_STARTED.md#2-try-the-swarm-without-an-account) uses fixed,
-scripted responses and does not contact a model. To work on a real task with Anthropic or OpenAI,
-you need a configured provider and access to a model; calls can cost money.
+Yes. The [offline dashboard demo](GETTING_STARTED.md#try-the-dashboard-offline) and the
+[scripted swarm](GETTING_STARTED.md#2-try-the-swarm-without-an-account) use fixed responses and
+do not contact a model. To work on a real task with Anthropic or OpenAI, you need a configured
+provider and access to a model; calls can cost money.
 
 ## Does my code leave my computer?
 

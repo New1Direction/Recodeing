@@ -19,6 +19,19 @@ This builds the terminal and the bundled workspace runtime. Cargo may download d
 capabilities without contacting a provider; it cannot confirm that an API key or model is valid.
 Keep `RECODE_BIN` and `RECODE_CHECKOUT` in the same shell for the examples below.
 
+### Try the dashboard offline
+
+```sh
+"$RECODE_BIN" dashboard --demo
+```
+
+Open the private link printed in the terminal, choose **Try the demo**, and send the suggested
+task. Answer the question to see the scripted result. This uses a temporary project and no AI
+provider; it exercises the interface rather than model quality. Keep the terminal open while
+the dashboard is in use, then press Ctrl-C to stop the listener. An abrupt termination may leave
+the temporary project behind. See the [dashboard guide](DASHBOARD.md) for permissions, editor
+launchers, and receipt limits.
+
 ## 2. Try the swarm without an account
 
 Create a disposable project containing one file:

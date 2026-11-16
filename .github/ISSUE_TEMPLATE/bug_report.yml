@@ -1,0 +1,43 @@
+name: Bug report
+description: Tell us what went wrong so it can be reproduced.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve Recodeing. Issues may become public. Do not include API keys,
+        private dashboard links, private project files, or sensitive logs. For security issues,
+        follow the repository's security policy instead of posting details here.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Describe what you expected and what actually happened.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Share the smallest safe example or commands that reproduce the issue.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the operating system, Recodeing version or commit, and relevant tools.
+    validations:
+      required: true
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional context
+      description: Add sanitized output or other useful details, if available.
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed credentials, private links, and sensitive project information.
+          required: true
