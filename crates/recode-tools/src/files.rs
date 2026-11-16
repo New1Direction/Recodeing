@@ -12,7 +12,8 @@ mod patch;
 
 pub use patch::{
     PATCH_MAX_DIFF_BYTES, PATCH_MAX_EDITS, PATCH_MAX_FILE_BYTES, PATCH_MAX_INPUT_BYTES,
-    PATCH_MAX_REPLACEMENTS, PATCH_REVIEW_FORMAT,
+    PATCH_MAX_REPLACEMENTS, PATCH_PREVIEW_DEFAULT_BYTES, PATCH_PREVIEW_MIN_BYTES,
+    PATCH_REVIEW_FORMAT,
 };
 
 const MAX_BYTES: usize = 256 * 1024;
@@ -86,8 +87,8 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         ToolSpec::builtin(
             "preview_patch",
-            "Preview up to 32 exact replacements across up to 8 existing UTF-8 project files without writing their contents. For each path supply either old_text and new_text, or a replacements array. Every old_text must uniquely match the original file, and ranges must not overlap. Returns a review_id for patch_files that binds the project, ordered replacements, original bytes and file metadata. The preview can be truncated; the ID is not authentication or proof of human review. It has the same file, link, credential and metadata limits as patch_files.",
-            json!({"type":"object", "properties":{"edits":patch_edits}, "required":["edits"], "additionalProperties":false}),
+            "Preview up to 32 exact replacements across up to 8 existing UTF-8 project files without writing their contents. For each path supply either old_text and new_text, or a replacements array. Every old_text must uniquely match the original file, and ranges must not overlap. The result includes a review_id and a bounded diff page. A page may omit changes; inspect every page when reviewing the full diff. For later pages supply next_diff_offset as diff_offset and the same review_id; a changed target or request is refused. Offsets count bytes of the redacted diff. The ID is not authentication or proof of review. It has the same file, link, credential and metadata limits as patch_files.",
+            json!({"type":"object", "properties":{"edits":patch_edits, "review_id":{"type":"string","minLength":64,"maxLength":64}, "diff_offset":{"type":"integer","minimum":0}, "diff_limit":{"type":"integer","minimum":PATCH_PREVIEW_MIN_BYTES,"maximum":PATCH_MAX_DIFF_BYTES}}, "required":["edits"], "additionalProperties":false}),
             Effect::ReadOnly,
         ),
         ToolSpec::builtin(
@@ -231,13 +232,12 @@ impl PreparedCall {
 /// Validate an input before producing its facts. `root` must be an absolute, canonical directory.
 pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
     if matches!(call.name.as_str(), "patch_files" | "preview_patch") {
-        if call.name == "preview_patch"
-            && call
-                .input
-                .as_object()
-                .is_some_and(|object| object.contains_key("review_id"))
+        if call.name == "patch_files"
+            && call.input.as_object().is_some_and(|object| {
+                object.contains_key("diff_offset") || object.contains_key("diff_limit")
+            })
         {
-            return Err("preview_patch does not accept review_id".into());
+            return Err("patch_files does not accept preview page fields".into());
         }
         return Ok(PreparedCall {
             name: call.name.clone(),

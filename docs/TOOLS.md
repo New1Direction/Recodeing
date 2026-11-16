@@ -224,12 +224,15 @@ for file, credential, metadata, permission and review limits.
 
 ### `preview_patch`
 
-Accept the same `edits` input and return a diff and a content-bound `recode-patch-review@v2`
-review ID without writing file contents. `patch_files` can optionally check that ID before applying.
-Effect: `read_only`. Facts: `reads` for every target.
+Accept the same `edits` input and return a redacted diff page and a content-bound
+`recode-patch-review@v3` review ID without writing file contents. To continue, supply the returned
+`next_diff_offset` as `diff_offset` with the same `review_id`; changed inputs or targets are
+refused. `patch_files` can optionally check that ID before applying. Effect: `read_only`. Facts:
+`reads` for every target.
 
-**Limits:** The ID is not authentication or proof of review. The diff may be truncated, and the
-preview does not protect against later concurrent changes. Previous v1 IDs need a new preview.
+**Limits:** The ID is not authentication or proof of review. A page may omit earlier or later
+diff content, and the preview does not protect against later concurrent changes. Previous v1 and
+v2 IDs need a new preview. See the [reference](REFERENCE.md) for page and request limits.
 
 ### `list_files`
 

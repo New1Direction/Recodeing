@@ -582,7 +582,7 @@ async fn a_previewed_multi_file_patch_can_be_approved_and_applied() {
             "Review and update both files",
             |event| {
                 if let Update::ToolResult(output) = event
-                    && output.data["format"] == "recode-patch-review@v2"
+                    && output.data["format"] == "recode-patch-review@v3"
                 {
                     previews.push(output.text());
                     assert_eq!(
@@ -607,6 +607,57 @@ async fn a_previewed_multi_file_patch_can_be_approved_and_applied() {
     assert_eq!(questions, 1);
     assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "one and 3");
     assert_eq!(fs::read_to_string(root.join("b.txt")).unwrap(), "two");
+}
+
+#[tokio::test]
+async fn a_paged_preview_can_be_read_before_a_review_bound_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let old = "a".repeat(1500);
+    let new = "b".repeat(1500);
+    fs::write(root.join("note.txt"), &old).unwrap();
+    let edits = json!([{"path":"note.txt", "old_text":old, "new_text":new}]);
+    let first = recode_core::ToolCall {
+        id: "first".into(),
+        name: "preview_patch".into(),
+        input: json!({"edits":edits.clone()}),
+    };
+    let output = recode_tools::prepare(&first, &root).unwrap().run(&root);
+    assert!(!output.is_error, "{}", output.text());
+    let id = output.data["review_id"].as_str().unwrap().to_owned();
+    let next = output.data["next_diff_offset"].as_u64().unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("preview_patch", json!({"edits":edits.clone()})),
+            MockStep::tool(
+                "preview_patch",
+                json!({"edits":edits.clone(), "review_id":id, "diff_offset":next}),
+            ),
+            MockStep::tool("patch_files", json!({"edits":edits, "review_id":id})),
+            MockStep::text("Finished."),
+        ],
+    ));
+    let mut agent = Agent::new(provider, "mock", &root, &root).unwrap();
+    let mut pages = Vec::new();
+    agent
+        .turn("Review and update the note", |update| {
+            if let Update::ToolResult(output) = update
+                && output.data["format"] == "recode-patch-review@v3"
+            {
+                pages.push(output.data.clone());
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(pages.len(), 2);
+    assert_eq!(pages[0]["next_diff_offset"], next);
+    assert!(pages[1]["next_diff_offset"].is_null());
+    assert_eq!(pages[0]["review_id"], pages[1]["review_id"]);
+    assert_eq!(
+        fs::read_to_string(root.join("note.txt")).unwrap(),
+        "b".repeat(1500)
+    );
 }
 
 #[tokio::test]

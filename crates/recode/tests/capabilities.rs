@@ -21,7 +21,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v51");
+    assert_eq!(report["format"], "recode-cli-capabilities@v52");
     assert_eq!(
         report["model_providers"]["choices"],
         serde_json::json!(["anthropic", "openai", "local", "openrouter"])
@@ -33,9 +33,17 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     );
     assert_eq!(report["file_edits"]["multi_file_tool"], "patch_files");
     assert_eq!(report["file_edits"]["preview_tool"], "preview_patch");
+    assert_eq!(report["file_edits"]["preview_pages"], true);
+    assert_eq!(
+        report["file_edits"]["preview_continuation_requires_review_id"],
+        true
+    );
+    assert_eq!(report["file_edits"]["review_id_binds_redacted_diff"], true);
+    assert_eq!(report["file_edits"]["preview_page_default_bytes"], 2048);
+    assert_eq!(report["file_edits"]["preview_page_max_bytes"], 24576);
     assert_eq!(
         report["file_edits"]["review_format"],
-        "recode-patch-review@v2"
+        "recode-patch-review@v3"
     );
     assert_eq!(report["file_edits"]["review_id_optional"], true);
     assert_eq!(report["file_edits"]["review_id_authenticates"], false);

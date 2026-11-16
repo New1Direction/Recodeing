@@ -30,7 +30,8 @@ ImOrb's first-party agents, not the local agents running inside an orb.
 For a normal conversation, you can also opt into bounded [read-only helpers](docs/REFERENCE.md#read-only-delegated-investigations)
 that can run in parallel with a shared request limit.
 The normal agent and swarm builder can preview and make bounded exact edits in several places
-across multiple existing files. An optional review ID checks that the inputs still match; writes are not atomic.
+across multiple existing files. Large previews can be read in pages. An optional review ID checks
+that the inputs still match; writes are not atomic.
 See the [reference](docs/REFERENCE.md).
 
 ## From task to proposal

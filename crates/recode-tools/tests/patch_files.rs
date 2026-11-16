@@ -253,41 +253,60 @@ fn multi_replacement_input_and_result_size_limits_apply_before_writing() {
 
 #[cfg(unix)]
 #[test]
-fn old_review_id_is_not_accepted_under_the_new_format() {
+fn old_review_ids_are_not_accepted_under_the_new_format() {
     use std::os::unix::fs::MetadataExt;
 
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     fs::write(root.join("a"), "before").unwrap();
     let metadata = fs::metadata(root.join("a")).unwrap();
-    let old_identity = json!([
-        "recode-patch-review@v1",
-        root.to_str().unwrap(),
-        [[
-            "a",
-            "before",
-            "after",
-            "before",
-            "after",
-            metadata.dev(),
-            metadata.ino(),
-            metadata.mode(),
-            metadata.uid(),
-            metadata.gid()
-        ]]
-    ]);
-    let old_id = hex::encode(recode_ffi::sha256(
-        &serde_json::to_vec(&old_identity).unwrap(),
-    ));
-    let apply = ToolCall {
-        id: "apply".into(),
-        name: "patch_files".into(),
-        input: json!({"edits":[{"path":"a", "old_text":"before", "new_text":"after"}], "review_id":old_id}),
-    };
-    let output = recode_tools::prepare(&apply, &root).unwrap().run(&root);
-    assert!(output.is_error);
-    assert_eq!(output.data["error"], "patch_review_changed");
-    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "before");
+    let old_identities = [
+        json!([
+            "recode-patch-review@v1",
+            root.to_str().unwrap(),
+            [[
+                "a",
+                "before",
+                "after",
+                "before",
+                "after",
+                metadata.dev(),
+                metadata.ino(),
+                metadata.mode(),
+                metadata.uid(),
+                metadata.gid()
+            ]]
+        ]),
+        json!([
+            "recode-patch-review@v2",
+            root.to_str().unwrap(),
+            [[
+                "a",
+                [["before", "after"]],
+                "before",
+                "after",
+                metadata.dev(),
+                metadata.ino(),
+                metadata.mode(),
+                metadata.uid(),
+                metadata.gid()
+            ]]
+        ]),
+    ];
+    for old_identity in old_identities {
+        let old_id = hex::encode(recode_ffi::sha256(
+            &serde_json::to_vec(&old_identity).unwrap(),
+        ));
+        let apply = ToolCall {
+            id: "apply".into(),
+            name: "patch_files".into(),
+            input: json!({"edits":[{"path":"a", "old_text":"before", "new_text":"after"}], "review_id":old_id}),
+        };
+        let output = recode_tools::prepare(&apply, &root).unwrap().run(&root);
+        assert!(output.is_error);
+        assert_eq!(output.data["error"], "patch_review_changed");
+        assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "before");
+    }
 }
 
 #[test]
@@ -310,7 +329,7 @@ fn preview_can_bind_a_later_multi_file_edit_without_writing() {
     assert_eq!(prepared.facts().reads, [root.join("a"), root.join("b")]);
     let output = prepared.run(&root);
     assert!(!output.is_error, "{}", output.text());
-    assert_eq!(output.data["format"], "recode-patch-review@v2");
+    assert_eq!(output.data["format"], "recode-patch-review@v3");
     let review_id = output.data["review_id"].as_str().unwrap();
     assert!(output.text().contains(review_id));
     assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
@@ -383,21 +402,194 @@ fn a_review_id_refuses_changed_inputs_or_targets_before_any_write() {
 }
 
 #[test]
-fn malformed_review_ids_and_review_ids_on_previews_are_refused() {
+fn malformed_review_ids_are_refused_for_edits_and_previews() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     fs::write(root.join("a"), "first").unwrap();
     let edits = json!([{"path":"a", "old_text":"first", "new_text":"one"}]);
-    let valid = "0".repeat(64);
-    for (name, id) in [("patch_files", "bad"), ("preview_patch", valid.as_str())] {
+    for name in ["patch_files", "preview_patch"] {
         let call = ToolCall {
             id: "call".into(),
             name: name.into(),
-            input: json!({"edits":edits.clone(), "review_id":id}),
+            input: json!({"edits":edits.clone(), "review_id":"bad"}),
         };
         assert!(recode_tools::prepare(&call, &root).is_err());
     }
     assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
+}
+
+#[test]
+fn a_large_preview_can_be_read_in_review_bound_pages_then_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let old = "a".repeat(30_000);
+    let new = "😀".repeat(8_000);
+    fs::write(root.join("a"), &old).unwrap();
+    let edits = json!([{"path":"a", "old_text":old, "new_text":new}]);
+    let mut offset = 0usize;
+    let mut id = None::<String>;
+    let mut all = String::new();
+    let mut page_count = 0;
+    loop {
+        let mut input = json!({"edits":edits.clone(), "diff_offset":offset});
+        if let Some(expected) = &id {
+            input["review_id"] = json!(expected);
+        }
+        if offset > 0 && page_count % 2 == 1 {
+            input["diff_limit"] = json!(1024);
+        }
+        let call = ToolCall {
+            id: "page".into(),
+            name: "preview_patch".into(),
+            input,
+        };
+        let output = recode_tools::prepare(&call, &root).unwrap().run(&root);
+        assert!(!output.is_error, "{}", output.text());
+        let actual = output.data["review_id"].as_str().unwrap();
+        if let Some(expected) = &id {
+            assert_eq!(expected, actual);
+        } else {
+            id = Some(actual.to_owned());
+        }
+        assert_eq!(output.data["diff_offset"], offset);
+        let page = output.data["diff_page"].as_str().unwrap();
+        assert!(!page.is_empty());
+        assert!(page.len() <= 2048);
+        assert!(output.text().contains(page));
+        all.push_str(page);
+        page_count += 1;
+        assert!(page_count < 100);
+        match output.data["next_diff_offset"].as_u64() {
+            Some(next) => {
+                assert_eq!(next as usize, all.len());
+                offset = next as usize;
+            }
+            None => {
+                assert_eq!(output.data["diff_total_bytes"], all.len());
+                break;
+            }
+        }
+    }
+    assert!(page_count > 2);
+    assert!(all.contains(&"a".repeat(30_000)));
+    assert!(all.contains(&"😀".repeat(8_000)));
+    assert_eq!(
+        fs::read_to_string(root.join("a")).unwrap(),
+        "a".repeat(30_000)
+    );
+    let apply = ToolCall {
+        id: "apply".into(),
+        name: "patch_files".into(),
+        input: json!({"edits":edits, "review_id":id.unwrap()}),
+    };
+    let result = recode_tools::prepare(&apply, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert_eq!(
+        fs::read_to_string(root.join("a")).unwrap(),
+        "😀".repeat(8_000)
+    );
+}
+
+#[test]
+fn preview_continuation_refuses_a_changed_request_or_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a"), "before and unchanged").unwrap();
+    let edits = json!([{"path":"a", "old_text":"before", "new_text":"after"}]);
+    let first = ToolCall {
+        id: "first".into(),
+        name: "preview_patch".into(),
+        input: json!({"edits":edits.clone(), "diff_limit":8}),
+    };
+    let result = recode_tools::prepare(&first, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    let review_id = result.data["review_id"].as_str().unwrap();
+    let offset = result.data["next_diff_offset"].as_u64().unwrap();
+    let mut changed = edits.clone();
+    changed[0]["new_text"] = json!("different");
+    let next = ToolCall {
+        id: "next".into(),
+        name: "preview_patch".into(),
+        input: json!({"edits":changed, "diff_limit":8, "diff_offset":offset, "review_id":review_id}),
+    };
+    let changed_result = recode_tools::prepare(&next, &root).unwrap().run(&root);
+    assert!(changed_result.is_error);
+    assert_eq!(changed_result.data["error"], "patch_review_changed");
+    assert!(changed_result.data.get("diff_page").is_none());
+    assert_eq!(
+        fs::read_to_string(root.join("a")).unwrap(),
+        "before and unchanged"
+    );
+    fs::write(root.join("a"), "before and changed externally").unwrap();
+    let next = ToolCall {
+        id: "next".into(),
+        name: "preview_patch".into(),
+        input: json!({"edits":edits, "diff_limit":8, "diff_offset":offset, "review_id":review_id}),
+    };
+    let result = recode_tools::prepare(&next, &root).unwrap().run(&root);
+    assert!(result.is_error);
+    assert_eq!(result.data["error"], "patch_review_changed");
+    assert!(result.data.get("diff_page").is_none());
+    assert_eq!(
+        fs::read_to_string(root.join("a")).unwrap(),
+        "before and changed externally"
+    );
+}
+
+#[test]
+fn preview_pagination_rejects_unbound_or_invalid_offsets() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a"), "a😀b").unwrap();
+    let edits = json!([{"path":"a", "old_text":"b", "new_text":"c"}]);
+    for extra in [
+        json!({"diff_offset":1}),
+        json!({"diff_limit":0}),
+        json!({"diff_limit":3}),
+        json!({"diff_offset":-1}),
+        json!({"diff_limit":24577}),
+    ] {
+        let mut input = json!({"edits":edits.clone()});
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let call = ToolCall {
+            id: "invalid".into(),
+            name: "preview_patch".into(),
+            input,
+        };
+        assert!(recode_tools::prepare(&call, &root).is_err());
+    }
+    let first = ToolCall {
+        id: "first".into(),
+        name: "preview_patch".into(),
+        input: json!({"edits":edits.clone()}),
+    };
+    let result = recode_tools::prepare(&first, &root).unwrap().run(&root);
+    let id = result.data["review_id"].as_str().unwrap();
+    let page = result.data["diff_page"].as_str().unwrap();
+    let inside_emoji = page.find('😀').unwrap() + 1;
+    for offset in [inside_emoji, page.len()] {
+        let call = ToolCall {
+            id: "invalid".into(),
+            name: "preview_patch".into(),
+            input: json!({"edits":edits.clone(), "diff_offset":offset, "review_id":id}),
+        };
+        assert!(
+            recode_tools::prepare(&call, &root)
+                .unwrap()
+                .run(&root)
+                .is_error
+        );
+    }
+    let apply = ToolCall {
+        id: "apply".into(),
+        name: "patch_files".into(),
+        input: json!({"edits":edits, "diff_offset":0}),
+    };
+    assert!(recode_tools::prepare(&apply, &root).is_err());
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "a😀b");
 }
 
 #[cfg(unix)]

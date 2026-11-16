@@ -116,16 +116,27 @@ special permission bits and files with visible extended attributes or ACLs, and 
 verify attributes. It checks that each replacement can retain the original owner, group and mode.
 
 They can first call `preview_patch` with the same edits to see a diff without writing file
-contents. It returns a `recode-patch-review@v2` review ID. Previous v1 IDs are not accepted; make
-a new preview before applying an older reviewed request. Passing the ID to `patch_files` is
-optional; when supplied, the edit is refused if the project path, ordered file paths and replacement
-pairs, original or
-proposed contents, or observed file identity, owner, group or mode differ. The project path must
-be UTF-8 and free of recognized credential patterns and unsafe display controls to make a review
-ID. The ID is an unauthenticated SHA-256 digest, not proof that a person reviewed or approved the
-change. A truncated preview omits part of the diff even though the ID covers the complete edit;
-inspect the files when the preview is shortened. The ID can reveal whether two reviewed inputs
-are identical, and redaction cannot recognize every secret.
+contents. It returns a `recode-patch-review@v3` review ID and the first page of the redacted diff.
+Previous v1 and v2 IDs are not accepted; make a new preview before applying an older reviewed
+request. Passing the ID to `patch_files` is optional; when supplied, the edit is refused if the
+project path, ordered file paths and replacement pairs, original or proposed contents, redacted
+diff, or observed file identity, owner, group or mode differ. The project path must be UTF-8 and
+free of recognized credential patterns and unsafe display controls to make a review ID.
+
+To read the next page, call `preview_patch` again with the same `edits`, the returned `review_id`,
+and `diff_offset` set to the previous `next_diff_offset`. The offset counts UTF-8 bytes in the
+redacted diff, not lines in a file. The structured result contains `diff_page`, `diff_offset`,
+`diff_end`, `diff_total_bytes`, and `next_diff_offset`; `null` means there is no later page. A
+nonzero offset requires the review ID. A changed request, target, or rendered diff is refused.
+Pages default to 2 KiB and `diff_limit` can be set from 4 bytes to 24 KiB. The terminal can still
+shorten larger pages and replaces terminal control characters; JSON output includes the bounded
+redacted page. Each page rechecks the files and repeats the edit input in the conversation; large
+reviews can use substantial time and context. The normal per-turn request limit still applies, so
+a long review may require more than one turn.
+
+The ID is an unauthenticated SHA-256 digest, not proof that a person read every page or approved
+the change. `diff_truncated` means a page omits earlier or later bytes. The ID can reveal whether
+two reviewed inputs are identical, and redaction cannot recognize every secret.
 
 **Multi-file edit limits:** `patch_files` does not create or delete files, parse unified patches,
 or perform fuzzy matching. It replaces exact text, including line endings, without automatically
@@ -263,7 +274,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v51` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v52` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.

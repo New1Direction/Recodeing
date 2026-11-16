@@ -23,8 +23,12 @@ pub const PATCH_MAX_FILE_BYTES: usize = 256 * 1024;
 pub const PATCH_MAX_INPUT_BYTES: usize = 512 * 1024;
 /// Maximum bytes of the redacted diff body, excluding the truncation notice.
 pub const PATCH_MAX_DIFF_BYTES: usize = 24 * 1024;
+/// Default bytes returned from one page of a read-only preview.
+pub const PATCH_PREVIEW_DEFAULT_BYTES: usize = 2 * 1024;
+/// Smallest page size: enough to include any single UTF-8 character.
+pub const PATCH_PREVIEW_MIN_BYTES: usize = 4;
 /// Format of the content-bound, unauthenticated preview identity.
-pub const PATCH_REVIEW_FORMAT: &str = "recode-patch-review@v2";
+pub const PATCH_REVIEW_FORMAT: &str = "recode-patch-review@v3";
 
 struct Replacement {
     old: String,
@@ -40,6 +44,8 @@ struct Edit {
 pub(super) struct PreparedPatch {
     edits: Vec<Edit>,
     review_id: Option<String>,
+    diff_offset: usize,
+    diff_limit: usize,
 }
 
 struct Candidate {
@@ -67,9 +73,9 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
     if !object.contains_key("edits")
         || object
             .keys()
-            .any(|key| !["edits", "review_id"].contains(&key.as_str()))
+            .any(|key| !["edits", "review_id", "diff_offset", "diff_limit"].contains(&key.as_str()))
     {
-        return Err("patch accepts only edits and an optional review_id".into());
+        return Err("unexpected patch input field".into());
     }
     let review_id = match object.get("review_id") {
         None => None,
@@ -82,6 +88,24 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
             Some(id.clone())
         }
         _ => return Err("review_id must be 64 lowercase hexadecimal characters".into()),
+    };
+    let diff_offset = match object.get("diff_offset") {
+        None => 0,
+        Some(value) => value
+            .as_u64()
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or("diff_offset must be a non-negative integer")?,
+    };
+    if diff_offset > 0 && review_id.is_none() {
+        return Err("a nonzero diff_offset requires a review_id".into());
+    }
+    let diff_limit = match object.get("diff_limit") {
+        None => PATCH_PREVIEW_DEFAULT_BYTES,
+        Some(value) => value
+            .as_u64()
+            .and_then(|value| usize::try_from(value).ok())
+            .filter(|limit| (PATCH_PREVIEW_MIN_BYTES..=PATCH_MAX_DIFF_BYTES).contains(limit))
+            .ok_or("diff_limit is outside the supported page size")?,
     };
     let entries = object["edits"].as_array().ok_or("edits must be an array")?;
     if entries.is_empty() || entries.len() > PATCH_MAX_EDITS {
@@ -170,7 +194,12 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
             replacements,
         });
     }
-    Ok(PreparedPatch { edits, review_id })
+    Ok(PreparedPatch {
+        edits,
+        review_id,
+        diff_offset,
+        diff_limit,
+    })
 }
 
 fn parse_replacement(old: &Value, new: &Value, total: &mut usize) -> Result<Replacement, String> {
@@ -349,24 +378,69 @@ impl PreparedPatch {
                 return known_error("a preview target changed or became unavailable", false);
             }
         }
-        let review_id = match self.review_identity(root, &candidates) {
-            Ok(id) => id,
-            Err(_) => return known_error("cannot safely bind the preview to its inputs", false),
-        };
-        let (diff, truncated) = match preview(&candidates, "Previewed") {
+        let diff = match full_preview(&candidates, "Previewed") {
             Ok(preview) => preview,
             Err(_) => return known_error("cannot safely prepare the patch preview", false),
         };
+        let review_id = match self.review_identity(root, &candidates, &diff) {
+            Ok(id) => id,
+            Err(_) => return known_error("cannot safely bind the preview to its inputs", false),
+        };
+        if self
+            .review_id
+            .as_ref()
+            .is_some_and(|expected| expected != &review_id)
+        {
+            return known_error_code(
+                "the reviewed patch or target changed; review it again",
+                "patch_review_changed",
+                false,
+            );
+        }
+        if self.diff_offset >= diff.len() || !diff.is_char_boundary(self.diff_offset) {
+            return known_error_code(
+                "diff_offset is outside the preview or not on a UTF-8 boundary",
+                "patch_preview_offset",
+                false,
+            );
+        }
+        let mut end = self
+            .diff_offset
+            .saturating_add(self.diff_limit)
+            .min(diff.len());
+        while !diff.is_char_boundary(end) {
+            end -= 1;
+        }
+        let page = &diff[self.diff_offset..end];
+        let next = (end < diff.len()).then_some(end);
+        let truncated = self.diff_offset > 0 || next.is_some();
+        let continuation = match next {
+            Some(next) => format!("Next diff offset: {next} (supply this review ID)."),
+            None => "No later diff page.".to_owned(),
+        };
+        let coverage = if truncated {
+            "This page omits other diff bytes."
+        } else {
+            "This page contains the full diff."
+        };
         ToolOutput::ok(format!(
-            "No file contents were written.\nReview ID: {review_id}\n{diff}"
+            "No file contents were written.\nReview ID: {review_id}\nDiff bytes {}..{end} of {}. {coverage} {continuation}\n{page}",
+            self.diff_offset, diff.len()
         ))
         .with_data(json!({"format":PATCH_REVIEW_FORMAT, "review_id":review_id,
                 "files_previewed":candidates.len(), "diff_truncated":truncated,
+                "diff_offset":self.diff_offset, "diff_end":end, "diff_total_bytes":diff.len(),
+                "next_diff_offset":next, "diff_page":page,
                 "authenticated":false, "outcome_unknown":false}))
     }
 
     #[cfg(unix)]
-    fn review_identity(&self, root: &Path, candidates: &[Candidate]) -> Result<String, String> {
+    fn review_identity(
+        &self,
+        root: &Path,
+        candidates: &[Candidate],
+        diff: &str,
+    ) -> Result<String, String> {
         use std::os::unix::fs::MetadataExt;
 
         let root = root.to_str().ok_or("project path is not UTF-8")?;
@@ -399,7 +473,7 @@ impl PreparedPatch {
         }
         // Arrays avoid assigning credential semantics to field names. Scan the complete identity
         // before serializing or hashing; neither redaction nor this digest authenticates the data.
-        let identity = json!([PATCH_REVIEW_FORMAT, root, rows]);
+        let identity = json!([PATCH_REVIEW_FORMAT, root, rows, diff]);
         if !recode_tape::redact::scan(&identity).is_empty() {
             return Err("review input contains recognized credential-like text".into());
         }
@@ -408,7 +482,12 @@ impl PreparedPatch {
     }
 
     #[cfg(not(unix))]
-    fn review_identity(&self, _root: &Path, _candidates: &[Candidate]) -> Result<String, String> {
+    fn review_identity(
+        &self,
+        _root: &Path,
+        _candidates: &[Candidate],
+        _diff: &str,
+    ) -> Result<String, String> {
         Err("bound patch reviews are supported only on Unix".into())
     }
 
@@ -436,7 +515,9 @@ impl PreparedPatch {
             }
         }
         if let Some(expected) = &self.review_id {
-            match self.review_identity(root, &candidates) {
+            let actual = full_preview(&candidates, "Previewed")
+                .and_then(|diff| self.review_identity(root, &candidates, &diff));
+            match actual {
                 Ok(actual) if &actual == expected => {}
                 Ok(_) => {
                     return known_error_code(
@@ -531,7 +612,7 @@ fn attributes_clear(_file: &fs::File) -> bool {
     false
 }
 
-fn preview(candidates: &[Candidate], verb: &str) -> Result<(String, bool), String> {
+fn full_preview(candidates: &[Candidate], verb: &str) -> Result<String, String> {
     let mut text = format!(
         "{verb} {} file(s) with exact replacements.\n",
         candidates.len()
@@ -544,7 +625,11 @@ fn preview(candidates: &[Candidate], verb: &str) -> Result<(String, bool), Strin
         ));
     }
     // Redact the complete preview before shortening it so truncation cannot expose a partial key.
-    let text = crate::redact_complete_output(&text)?;
+    crate::redact_complete_output(&text)
+}
+
+fn preview(candidates: &[Candidate], verb: &str) -> Result<(String, bool), String> {
+    let text = full_preview(candidates, verb)?;
     let mut end = text.len().min(PATCH_MAX_DIFF_BYTES);
     while !text.is_char_boundary(end) {
         end -= 1;
@@ -630,6 +715,28 @@ fn unknown_error(written: usize) -> ToolOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn review_identity_changes_if_the_rendered_diff_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join("a"), "before").unwrap();
+        let patch = prepare(
+            &json!({"edits":[{"path":"a", "old_text":"before", "new_text":"after"}]}),
+            &root,
+        )
+        .unwrap();
+        let candidates = patch
+            .candidates(&root, &ExecutionOptions::default())
+            .unwrap();
+        let diff = full_preview(&candidates, "Previewed").unwrap();
+        let first = patch.review_identity(&root, &candidates, &diff).unwrap();
+        let changed = patch
+            .review_identity(&root, &candidates, &(diff + "\n"))
+            .unwrap();
+        assert_ne!(first, changed);
+    }
 
     #[test]
     fn a_write_error_after_replacement_reports_an_unknown_partial_outcome() {
