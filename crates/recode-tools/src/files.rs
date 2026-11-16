@@ -12,7 +12,7 @@ mod patch;
 
 pub use patch::{
     PATCH_MAX_DIFF_BYTES, PATCH_MAX_EDITS, PATCH_MAX_FILE_BYTES, PATCH_MAX_INPUT_BYTES,
-    PATCH_REVIEW_FORMAT,
+    PATCH_MAX_REPLACEMENTS, PATCH_REVIEW_FORMAT,
 };
 
 const MAX_BYTES: usize = 256 * 1024;
@@ -33,6 +33,26 @@ const MAX_READ_COMPONENT_BYTES: usize = 255;
 
 /// Tools offered by the first command-line agent, in a stable order.
 pub fn specs() -> Vec<ToolSpec> {
+    let patch_edits = json!({
+        "type":"array", "minItems":1, "maxItems":PATCH_MAX_EDITS,
+        "items":{
+            "type":"object",
+            "description":"Use path and either old_text plus new_text, or a replacements array; do not mix them.",
+            "properties":{
+                "path":{"type":"string"},
+                "old_text":{"type":"string"},
+                "new_text":{"type":"string"},
+                "replacements":{
+                    "type":"array", "minItems":1, "maxItems":PATCH_MAX_REPLACEMENTS,
+                    "items":{
+                        "type":"object", "properties":{"old_text":{"type":"string"}, "new_text":{"type":"string"}},
+                        "required":["old_text","new_text"], "additionalProperties":false
+                    }
+                }
+            },
+            "required":["path"], "additionalProperties":false
+        }
+    });
     vec![
         ToolSpec::builtin(
             "list_files",
@@ -60,14 +80,14 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         ToolSpec::builtin(
             "patch_files",
-            "Make one exact text replacement in each of up to 8 existing UTF-8 project files. Read every file first. Optionally supply the review_id from preview_patch to refuse changed inputs or targets. All replacements and unchanged targets are checked before writing; this is not an atomic transaction, and an interrupted or failed write can leave a partial change that needs inspection. No file creation, deletion, links or unified patches. Recognized credential-like content, special mode bits, and visible extended attributes or ACLs are refused; ownership and mode must be preservable.",
-            json!({"type":"object", "properties":{"edits":{"type":"array", "minItems":1, "maxItems":8, "items":{"type":"object", "properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}}, "required":["path","old_text","new_text"], "additionalProperties":false}}, "review_id":{"type":"string","minLength":64,"maxLength":64}}, "required":["edits"], "additionalProperties":false}),
+            "Make up to 32 exact replacements across up to 8 existing UTF-8 project files. For each path supply either old_text and new_text, or a replacements array. Read every file first. Every old_text must uniquely match the original file, and ranges must not overlap. Optionally supply the review_id from preview_patch to refuse changed inputs or targets. All targets are checked before writing, but interrupted or failed writes can leave a partial change that needs inspection. No file creation, deletion, links or unified patches. Recognized credential-like content, special mode bits, and visible extended attributes or ACLs are refused; ownership and mode must be preservable.",
+            json!({"type":"object", "properties":{"edits":patch_edits.clone(), "review_id":{"type":"string","minLength":64,"maxLength":64}}, "required":["edits"], "additionalProperties":false}),
             Effect::NonIdempotentEffect,
         ),
         ToolSpec::builtin(
             "preview_patch",
-            "Preview exact replacements in up to 8 existing UTF-8 project files without writing their contents. Returns a review_id for patch_files that binds the project, requested replacements, original bytes and file metadata. The preview can be truncated; the ID is not authentication or proof of human review. It has the same file, link, credential and metadata limits as patch_files.",
-            json!({"type":"object", "properties":{"edits":{"type":"array", "minItems":1, "maxItems":8, "items":{"type":"object", "properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}}, "required":["path","old_text","new_text"], "additionalProperties":false}}}, "required":["edits"], "additionalProperties":false}),
+            "Preview up to 32 exact replacements across up to 8 existing UTF-8 project files without writing their contents. For each path supply either old_text and new_text, or a replacements array. Every old_text must uniquely match the original file, and ranges must not overlap. Returns a review_id for patch_files that binds the project, ordered replacements, original bytes and file metadata. The preview can be truncated; the ID is not authentication or proof of human review. It has the same file, link, credential and metadata limits as patch_files.",
+            json!({"type":"object", "properties":{"edits":patch_edits}, "required":["edits"], "additionalProperties":false}),
             Effect::ReadOnly,
         ),
         ToolSpec::builtin(

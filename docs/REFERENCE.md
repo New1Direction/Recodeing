@@ -71,9 +71,27 @@ when a diff is redacted or shortened. If a command's output exceeded capture lim
 interrupted, its streams are omitted because partial credentials may not be recognizable. The
 known exit status is retained, and the command is not repeated automatically.
 
-The normal agent and swarm builder can use `patch_files` to make one exact replacement in each of
-up to eight existing project files in one call. It checks every target and replacement before the
-first write; permission checks cover every path. Paths must be distinct, relative and free of
+The normal agent and swarm builder can use `patch_files` to make up to 32 exact replacements
+across up to eight existing project files in one call. Each path appears once. A file can use a
+single `old_text` and `new_text` pair, or a `replacements` array, as in this tool input:
+
+```json
+{
+  "edits": [
+    {"path": "src/example.rs", "replacements": [
+      {"old_text": "old first", "new_text": "new first"},
+      {"old_text": "old second", "new_text": "new second"}
+    ]},
+    {"path": "tests/example.rs", "old_text": "old test", "new_text": "new test"}
+  ]
+}
+```
+
+Each `old_text` must occur exactly once in the original file; replacement ranges in that file
+must not overlap. Replacements are matched against the original contents, so one cannot target
+text inserted by another. Their order in the input does not change the resulting file. A set of
+replacements that leaves a file unchanged is refused. It checks every target and replacement
+before the first write; permission checks cover every path. Paths must be distinct, relative and free of
 links, and each file is limited to 256 KiB. The combined path and replacement input is limited
 to 512 KiB. It refuses recognized credential-like text in inputs or files. The returned diff body
 is capped at 24 KiB and is redacted before shortening. On Unix, preflight also refuses two paths
@@ -82,8 +100,10 @@ special permission bits and files with visible extended attributes or ACLs, and 
 verify attributes. It checks that each replacement can retain the original owner, group and mode.
 
 They can first call `preview_patch` with the same edits to see a diff without writing file
-contents. It returns a `recode-patch-review@v1` review ID. Passing that ID to `patch_files` is
-optional; when supplied, the edit is refused if the project path, ordered requests, original or
+contents. It returns a `recode-patch-review@v2` review ID. Previous v1 IDs are not accepted; make
+a new preview before applying an older reviewed request. Passing the ID to `patch_files` is
+optional; when supplied, the edit is refused if the project path, ordered file paths and replacement
+pairs, original or
 proposed contents, or observed file identity, owner, group or mode differ. The project path must
 be UTF-8 and free of recognized credential patterns and unsafe display controls to make a review
 ID. The ID is an unauthenticated SHA-256 digest, not proof that a person reviewed or approved the
@@ -227,7 +247,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v49` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v50` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.

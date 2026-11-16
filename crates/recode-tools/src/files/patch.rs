@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 /// Maximum number of distinct existing files in one patch.
 // Gate approvals list at most eight write paths, so every requested path remains visible.
 pub const PATCH_MAX_EDITS: usize = 8;
+/// Maximum number of exact replacements across all files in one patch.
+pub const PATCH_MAX_REPLACEMENTS: usize = 32;
 /// Maximum bytes in any input file or replacement result.
 pub const PATCH_MAX_FILE_BYTES: usize = 256 * 1024;
 /// Maximum combined bytes of paths and replacement text in a call.
@@ -22,13 +24,17 @@ pub const PATCH_MAX_INPUT_BYTES: usize = 512 * 1024;
 /// Maximum bytes of the redacted diff body, excluding the truncation notice.
 pub const PATCH_MAX_DIFF_BYTES: usize = 24 * 1024;
 /// Format of the content-bound, unauthenticated preview identity.
-pub const PATCH_REVIEW_FORMAT: &str = "recode-patch-review@v1";
+pub const PATCH_REVIEW_FORMAT: &str = "recode-patch-review@v2";
+
+struct Replacement {
+    old: String,
+    new: String,
+}
 
 struct Edit {
     relative: PathBuf,
     path: PathBuf,
-    old: String,
-    new: String,
+    replacements: Vec<Replacement>,
 }
 
 pub(super) struct PreparedPatch {
@@ -83,46 +89,70 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
     }
     let mut edits: Vec<Edit> = Vec::with_capacity(entries.len());
     let mut total = 0usize;
+    let mut replacement_count = 0usize;
     for entry in entries {
         let object = entry.as_object().ok_or("each edit must be an object")?;
-        if object.len() != 3
-            || !["path", "old_text", "new_text"]
-                .iter()
-                .all(|key| object.contains_key(*key))
-        {
-            return Err("each edit needs only path, old_text and new_text".into());
-        }
-        let path = object["path"]
+        let path = object
+            .get("path")
+            .ok_or("each edit needs a path")?
             .as_str()
             .filter(|s| !s.is_empty())
             .ok_or("path must be a non-empty string")?;
-        let old = object["old_text"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or("old_text must be a non-empty string")?;
-        let new = object["new_text"]
-            .as_str()
-            .ok_or("new_text must be a string")?;
-        if old == new {
-            return Err("old_text and new_text must differ".into());
-        }
         total = total
             .checked_add(path.len())
-            .and_then(|n| n.checked_add(old.len()))
-            .and_then(|n| n.checked_add(new.len()))
             .ok_or("patch input size overflowed")?;
         if total > PATCH_MAX_INPUT_BYTES {
             return Err(format!("patch input exceeds {PATCH_MAX_INPUT_BYTES} bytes"));
         }
-        if old.contains('\0') || new.contains('\0') {
-            return Err("binary edit text is not supported".into());
-        }
-        if unsafe_path_text(path)
-            || contains_credential(path)
-            || contains_credential(old)
-            || contains_credential(new)
-        {
+        if unsafe_path_text(path) || contains_credential(path) {
             return Err("patch contains unsafe or credential-like text".into());
+        }
+        let replacements = if object.len() == 3
+            && object.contains_key("old_text")
+            && object.contains_key("new_text")
+        {
+            vec![parse_replacement(
+                &object["old_text"],
+                &object["new_text"],
+                &mut total,
+            )?]
+        } else if object.len() == 2 && object.contains_key("replacements") {
+            let entries = object["replacements"]
+                .as_array()
+                .ok_or("replacements must be an array")?;
+            if entries.is_empty() || entries.len() > PATCH_MAX_REPLACEMENTS {
+                return Err(format!(
+                    "provide between 1 and {PATCH_MAX_REPLACEMENTS} replacements per file"
+                ));
+            }
+            let mut replacements = Vec::with_capacity(entries.len());
+            for entry in entries {
+                let replacement = entry
+                    .as_object()
+                    .ok_or("each replacement must be an object")?;
+                if replacement.len() != 2
+                    || !replacement.contains_key("old_text")
+                    || !replacement.contains_key("new_text")
+                {
+                    return Err("each replacement needs only old_text and new_text".into());
+                }
+                replacements.push(parse_replacement(
+                    &replacement["old_text"],
+                    &replacement["new_text"],
+                    &mut total,
+                )?);
+            }
+            replacements
+        } else {
+            return Err(
+                "each edit needs path and either old_text and new_text or replacements".into(),
+            );
+        };
+        replacement_count += replacements.len();
+        if replacement_count > PATCH_MAX_REPLACEMENTS {
+            return Err(format!(
+                "provide at most {PATCH_MAX_REPLACEMENTS} replacements in total"
+            ));
         }
         let requested = Path::new(path);
         if requested.is_absolute() {
@@ -137,11 +167,38 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
         edits.push(Edit {
             relative,
             path,
-            old: old.to_owned(),
-            new: new.to_owned(),
+            replacements,
         });
     }
     Ok(PreparedPatch { edits, review_id })
+}
+
+fn parse_replacement(old: &Value, new: &Value, total: &mut usize) -> Result<Replacement, String> {
+    let old = old
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or("old_text must be a non-empty string")?;
+    let new = new.as_str().ok_or("new_text must be a string")?;
+    if old == new {
+        return Err("old_text and new_text must differ".into());
+    }
+    *total = total
+        .checked_add(old.len())
+        .and_then(|n| n.checked_add(new.len()))
+        .ok_or("patch input size overflowed")?;
+    if *total > PATCH_MAX_INPUT_BYTES {
+        return Err(format!("patch input exceeds {PATCH_MAX_INPUT_BYTES} bytes"));
+    }
+    if old.contains('\0') || new.contains('\0') {
+        return Err("binary edit text is not supported".into());
+    }
+    if contains_credential(old) || contains_credential(new) {
+        return Err("patch contains unsafe or credential-like text".into());
+    }
+    Ok(Replacement {
+        old: old.to_owned(),
+        new: new.to_owned(),
+    })
 }
 
 fn cancelled(options: &ExecutionOptions) -> bool {
@@ -202,33 +259,54 @@ impl PreparedPatch {
             if contains_credential(&original) {
                 return Err(format!("{label} contains recognized credential-like text"));
             }
-            let start = original
-                .find(&edit.old)
-                .ok_or_else(|| format!("old_text did not match {label}"))?;
-            let first_char = edit
-                .old
-                .chars()
-                .next()
-                .ok_or("old_text is empty")?
-                .len_utf8();
-            if original[start + first_char..].contains(&edit.old) {
-                return Err(format!("old_text matched more than once in {label}"));
+            // Locate every replacement in the same original snapshot. This forbids dependent
+            // edits and ensures the result does not change with the order of disjoint requests.
+            let mut matches = Vec::with_capacity(edit.replacements.len());
+            for replacement in &edit.replacements {
+                if cancelled(options) {
+                    return Err("patch cancelled before writing".into());
+                }
+                let start = original
+                    .find(&replacement.old)
+                    .ok_or_else(|| format!("old_text did not match {label}"))?;
+                let first_char = replacement
+                    .old
+                    .chars()
+                    .next()
+                    .ok_or("old_text is empty")?
+                    .len_utf8();
+                if original[start + first_char..].contains(&replacement.old) {
+                    return Err(format!("old_text matched more than once in {label}"));
+                }
+                matches.push((start, start + replacement.old.len(), replacement));
             }
-            let end = start + edit.old.len();
-            let size = original
-                .len()
-                .checked_sub(edit.old.len())
-                .and_then(|n| n.checked_add(edit.new.len()))
-                .ok_or("patched file size overflowed")?;
+            matches.sort_by_key(|item| item.0);
+            if matches.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+                return Err(format!("replacement ranges overlap in {label}"));
+            }
+            let mut size = original.len();
+            for (_, _, replacement) in &matches {
+                size = size
+                    .checked_sub(replacement.old.len())
+                    .and_then(|n| n.checked_add(replacement.new.len()))
+                    .ok_or("patched file size overflowed")?;
+            }
             if size > PATCH_MAX_FILE_BYTES {
                 return Err(format!(
                     "patched {label} exceeds {PATCH_MAX_FILE_BYTES} bytes"
                 ));
             }
             let mut updated = String::with_capacity(size);
-            updated.push_str(&original[..start]);
-            updated.push_str(&edit.new);
-            updated.push_str(&original[end..]);
+            let mut cursor = 0;
+            for (start, end, replacement) in matches {
+                updated.push_str(&original[cursor..start]);
+                updated.push_str(&replacement.new);
+                cursor = end;
+            }
+            updated.push_str(&original[cursor..]);
+            if updated == original {
+                return Err(format!("replacements would not change {label}"));
+            }
             if contains_credential(&updated) {
                 return Err(format!(
                     "patched {label} contains recognized credential-like text"
@@ -306,8 +384,10 @@ impl PreparedPatch {
                 .ok_or("patch path is not UTF-8")?;
             rows.push(json!([
                 path,
-                edit.old,
-                edit.new,
+                edit.replacements
+                    .iter()
+                    .map(|r| json!([r.old, r.new]))
+                    .collect::<Vec<_>>(),
                 candidate.original,
                 candidate.updated,
                 candidate.metadata.dev(),

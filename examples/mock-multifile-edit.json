@@ -7,7 +7,10 @@
           "name": "patch_files",
           "input": {
             "edits": [
-              {"path": "a.txt", "old_text": "first", "new_text": "one"},
+              {"path": "a.txt", "replacements": [
+                {"old_text": "third", "new_text": "3"},
+                {"old_text": "first", "new_text": "one"}
+              ]},
               {"path": "b.txt", "old_text": "second", "new_text": "two"}
             ]
           }

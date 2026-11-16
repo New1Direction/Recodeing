@@ -6,11 +6,11 @@ rules each one keeps. Most live in `recode-tools`; the opt-in worker and helper 
 
 Rules every tool keeps:
 
-- Input is validated against the schema before anything happens. A bad input is an error result
-  that says which field is wrong, not a panic.
+- Input is checked against tool-specific constraints before anything happens. The advertised schema
+  may not express every constraint; a bad input produces an error rather than a panic.
 - File, command and external calls report what they will touch (`CallFacts`) before the gate rules
   on them. Questions and previously selected skill snapshots do not open new files or grant permissions.
-- Paths may be absolute or relative to the turn's working directory. `~` is expanded.
+- Path rules vary by tool. For example, multi-file edits require project-relative paths.
 - Results are text the model reads, plus a `Display` for the screen and small `data` for the tape.
 - Text that came from outside (file contents, command output, web pages) is returned as is and is
   never interpreted as instructions. Tool descriptions say so where it applies.
@@ -208,29 +208,28 @@ Effect: `non_idempotent_effect`. Facts: `writes`.
 
 ### `patch_files`
 
-Apply a patch that may touch several files, in the envelope format:
+Apply up to 32 exact replacements in up to eight existing UTF-8 project files. Input is an `edits`
+array: each entry has one relative `path` and either an `old_text`/`new_text` pair or a
+`replacements` array of those pairs. Each old text must match exactly once in the original file;
+replacement ranges in the same file must not overlap. The tool checks all targets before writing
+and returns a bounded, redacted diff. An optional `review_id` binds the call to a prior preview.
+Effect: `non_idempotent_effect`. Facts: `reads` and `writes` for every target.
 
-```
-*** Begin Patch
-*** Add File: path
-+line
-*** Update File: path
-*** Move to: new/path          (optional)
-@@ optional context header
- context
--removed
-+added
-*** Delete File: path
-*** End Patch
-```
+**Limits:** This is not a transaction. A crash, cancellation or failed write can leave some files
+changed. When it detects a potentially partial write, the tool reports an unknown outcome and the
+agent stops without retrying; a crash can leave no result. It does not
+parse patch envelopes or unified patches, create or delete files, or perform fuzzy matches. The
+diff can be truncated, and checks can race concurrent writers. See the [reference](REFERENCE.md)
+for file, credential, metadata, permission and review limits.
 
-Field: `patch` (string, required). Every hunk is located and checked before anything is written;
-either the whole patch applies or nothing changes. Context lines are matched exactly first, then
-ignoring trailing whitespace. Returns one unified diff per file. Effect:
-`non_idempotent_effect`. Facts: `writes` (every path named, including move targets).
+### `preview_patch`
 
-Offered to model families that are trained on this format; other models get `write_file` and
-`edit_file`. Both sets work with any model.
+Accept the same `edits` input and return a diff and a content-bound `recode-patch-review@v2`
+review ID without writing file contents. `patch_files` can optionally check that ID before applying.
+Effect: `read_only`. Facts: `reads` for every target.
+
+**Limits:** The ID is not authentication or proof of review. The diff may be truncated, and the
+preview does not protect against later concurrent changes. Previous v1 IDs need a new preview.
 
 ### `list_files`
 

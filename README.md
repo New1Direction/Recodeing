@@ -29,8 +29,8 @@ The local swarm and durable goals are separate workflows in the same project. Th
 ImOrb's first-party agents, not the local agents running inside an orb.
 For a normal conversation, you can also opt into bounded [read-only helpers](docs/REFERENCE.md#read-only-delegated-investigations)
 that can run in parallel with a shared request limit.
-The normal agent and swarm builder can preview and make bounded exact edits across multiple
-existing files. An optional review ID checks that the inputs still match; writes are not atomic.
+The normal agent and swarm builder can preview and make bounded exact edits in several places
+across multiple existing files. An optional review ID checks that the inputs still match; writes are not atomic.
 See the [reference](docs/REFERENCE.md).
 
 ## From task to proposal
@@ -134,7 +134,7 @@ To try a scripted multi-file edit in another temporary directory:
 
 ```sh
 mkdir -p "$RECODE_DEMO/multi"
-printf 'first\n' > "$RECODE_DEMO/multi/a.txt"
+printf 'first and third\n' > "$RECODE_DEMO/multi/a.txt"
 printf 'second\n' > "$RECODE_DEMO/multi/b.txt"
 cd "$RECODE_DEMO/multi"
 "$RECODE_CHECKOUT/target/debug/recode" --no-save \
@@ -142,7 +142,7 @@ cd "$RECODE_DEMO/multi"
 cat a.txt b.txt
 ```
 
-The files should now say `one` and `two`. This scripted example calls no model; inspect the files
+The files should now say `one and 3` and `two`. This scripted example calls no model; inspect the files
 and the tool result rather than relying on its fixed final message.
 
 ## Run a local swarm

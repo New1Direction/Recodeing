@@ -87,8 +87,8 @@ paths also scan file contents for recognized credentials before writing their co
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v49` | `crates/recode/src/line.rs` | Built-in JSON, multi-file edit and preview limits, steering, shutdown, questions, skills, history, reviewed compaction, fixture comparison, delegation, local worker formats, handoff safeguards and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
-| `recode-patch-review@v1` | `crates/recode-tools/src/files/patch.rs` | A bounded preview and optional content-bound ID for the multi-file edit tool; the ID is not authentication or proof of review |
+| `recode-cli-capabilities@v50` | `crates/recode/src/line.rs` | Built-in JSON, multi-file edit and preview limits, steering, shutdown, questions, skills, history, reviewed compaction, fixture comparison, delegation, local worker formats, handoff safeguards and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-patch-review@v2` | `crates/recode-tools/src/files/patch.rs` | A bounded preview and optional content-bound ID for the multi-file edit tool, including multiple replacements per file; v1 IDs require a new preview. The ID is not authentication or proof of review |
 | `recode-take-context@v1` | `crates/recode/src/context_take.rs` | Redacted, bounded text snapshot of an explicitly named prior take; not an authenticated or complete transcript |
 | `recode-take-search@v1` | `crates/recode-agent/src/history.rs` | Project-path-scoped search results with bounded redacted index previews; not authenticated or complete |
 | `recode-take-playback@v1` | `crates/recode-agent/src/history.rs` | Separately enabled, bounded pages of visible same-project conversation text; not authenticated or complete |

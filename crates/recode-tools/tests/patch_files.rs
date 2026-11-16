@@ -17,6 +17,280 @@ fn run(root: &Path, edits: Value) -> recode_core::ToolOutput {
 }
 
 #[test]
+fn both_tools_advertise_the_multi_replacement_input_and_correct_effects() {
+    for (name, effect) in [
+        ("preview_patch", recode_core::Effect::ReadOnly),
+        ("patch_files", recode_core::Effect::NonIdempotentEffect),
+    ] {
+        let spec = recode_tools::specs()
+            .into_iter()
+            .find(|s| s.name == name)
+            .unwrap();
+        assert_eq!(spec.effect, effect);
+        let edits = &spec.input_schema["properties"]["edits"];
+        assert_eq!(edits["maxItems"], 8);
+        let properties = &edits["items"]["properties"];
+        assert_eq!(properties["old_text"]["type"], "string");
+        assert_eq!(properties["new_text"]["type"], "string");
+        assert_eq!(properties["replacements"]["maxItems"], 32);
+        assert_eq!(
+            properties["replacements"]["items"]["required"],
+            json!(["old_text", "new_text"])
+        );
+    }
+}
+
+#[test]
+fn one_review_can_preview_and_apply_multiple_replacements_per_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a"), "one 😀 two three").unwrap();
+    fs::write(root.join("b"), "first and second").unwrap();
+    // The requests need not be ordered by where they occur in the original file.
+    let edits = json!([
+        {"path":"a", "replacements":[
+            {"old_text":"three", "new_text":"3"},
+            {"old_text":"😀", "new_text":"sun"},
+            {"old_text":"one", "new_text":"1"}
+        ]},
+        {"path":"b", "old_text":"second", "new_text":"2"}
+    ]);
+    let preview = ToolCall {
+        id: "preview".into(),
+        name: "preview_patch".into(),
+        input: json!({"edits":edits.clone()}),
+    };
+    let prepared = recode_tools::prepare(&preview, &root).unwrap();
+    assert_eq!(prepared.facts().reads, [root.join("a"), root.join("b")]);
+    assert!(prepared.facts().writes.is_empty());
+    let preview = prepared.run(&root);
+    assert!(!preview.is_error, "{}", preview.text());
+    assert_eq!(
+        fs::read_to_string(root.join("a")).unwrap(),
+        "one 😀 two three"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("b")).unwrap(),
+        "first and second"
+    );
+    let review_id = preview.data["review_id"].as_str().unwrap();
+    let apply = ToolCall {
+        id: "apply".into(),
+        name: "patch_files".into(),
+        input: json!({"edits":edits, "review_id":review_id}),
+    };
+    let prepared = recode_tools::prepare(&apply, &root).unwrap();
+    assert_eq!(prepared.facts().writes, [root.join("a"), root.join("b")]);
+    let result = prepared.run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "1 sun two 3");
+    assert_eq!(fs::read_to_string(root.join("b")).unwrap(), "first and 2");
+}
+
+#[test]
+fn overlapping_or_dependent_replacements_leave_all_files_unchanged() {
+    let cases = [
+        json!([
+            {"old_text":"bcd", "new_text":"x"},
+            {"old_text":"cde", "new_text":"y"}
+        ]),
+        json!([
+            {"old_text":"abc", "new_text":"new-text"},
+            {"old_text":"new-text", "new_text":"y"}
+        ]),
+    ];
+    for replacements in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join("a"), "first").unwrap();
+        fs::write(root.join("b"), "abcdef").unwrap();
+        let result = run(
+            &root,
+            json!([
+                {"path":"a", "old_text":"first", "new_text":"changed"},
+                {"path":"b", "replacements":replacements}
+            ]),
+        );
+        assert!(result.is_error);
+        assert_eq!(result.data["outcome_unknown"], false);
+        assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
+        assert_eq!(fs::read_to_string(root.join("b")).unwrap(), "abcdef");
+    }
+}
+
+#[test]
+fn a_review_id_refuses_reordered_replacements_even_if_the_result_matches() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a"), "first second").unwrap();
+    let mut edits = json!([{"path":"a", "replacements":[
+        {"old_text":"first", "new_text":"one"},
+        {"old_text":"second", "new_text":"two"}
+    ]}]);
+    let preview = ToolCall {
+        id: "preview".into(),
+        name: "preview_patch".into(),
+        input: json!({"edits":edits.clone()}),
+    };
+    let result = recode_tools::prepare(&preview, &root).unwrap().run(&root);
+    assert!(!result.is_error, "{}", result.text());
+    let review_id = result.data["review_id"].as_str().unwrap();
+    edits[0]["replacements"].as_array_mut().unwrap().reverse();
+    let apply = ToolCall {
+        id: "apply".into(),
+        name: "patch_files".into(),
+        input: json!({"edits":edits, "review_id":review_id}),
+    };
+    let result = recode_tools::prepare(&apply, &root).unwrap().run(&root);
+    assert!(result.is_error);
+    assert_eq!(result.data["error"], "patch_review_changed");
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first second");
+}
+
+#[test]
+fn replacement_count_is_bounded_across_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let markers: Vec<_> = (0..32).map(|n| format!("[{n:02}]")).collect();
+    fs::write(root.join("a"), markers.join(" ")).unwrap();
+    fs::write(root.join("b"), "before").unwrap();
+    let replacements: Vec<_> = markers
+        .iter()
+        .map(|marker| json!({"old_text":marker, "new_text":format!("new{marker}")}))
+        .collect();
+    let too_many = json!([
+        {"path":"a", "replacements":replacements},
+        {"path":"b", "old_text":"before", "new_text":"after"}
+    ]);
+    assert!(recode_tools::prepare(&call(too_many), &root).is_err());
+    assert_eq!(fs::read_to_string(root.join("b")).unwrap(), "before");
+    let output = run(&root, json!([{"path":"a", "replacements":replacements}]));
+    assert!(!output.is_error, "{}", output.text());
+    assert_eq!(
+        fs::read_to_string(root.join("a")).unwrap(),
+        markers
+            .iter()
+            .map(|marker| format!("new{marker}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+}
+
+#[test]
+fn invalid_replacement_forms_and_no_op_combination_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a"), "ab").unwrap();
+    let invalid = [
+        json!({"path":"a", "replacements":[]}),
+        json!({"path":"a", "old_text":"a", "new_text":"x", "replacements":[]}),
+        json!({"path":"a", "replacements":[{"old_text":"a", "new_text":"x", "extra":true}]}),
+        json!({"path":"a", "replacements":[{"old_text":"", "new_text":"x"}]}),
+        json!({"path":"a", "replacements":[{"old_text":"a", "new_text":"a"}]}),
+        json!({"path":"a", "replacements":[{"old_text":"a", "new_text":"\0"}]}),
+    ];
+    for entry in invalid {
+        assert!(recode_tools::prepare(&call(json!([entry])), &root).is_err());
+        assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "ab");
+    }
+    let output = run(
+        &root,
+        json!([{"path":"a", "replacements":[
+            {"old_text":"a", "new_text":""}, {"old_text":"b", "new_text":"ab"}
+        ]}]),
+    );
+    assert!(output.is_error);
+    assert_eq!(output.data["outcome_unknown"], false);
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "ab");
+}
+
+#[test]
+fn multiple_replacements_cannot_assemble_a_recognized_credential() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a"), "first").unwrap();
+    fs::write(root.join("b"), "PREFIX-BEFORE").unwrap();
+    let output = run(
+        &root,
+        json!([
+            {"path":"a", "old_text":"first", "new_text":"changed"},
+            {"path":"b", "replacements":[
+                {"old_text":"PREFIX", "new_text":"sk"},
+                {"old_text":"BEFORE", "new_text":"x".repeat(32)}
+            ]}
+        ]),
+    );
+    assert!(output.is_error);
+    assert!(!output.text().contains(&format!("sk-{}", "x".repeat(32))));
+    assert_eq!(output.data["outcome_unknown"], false);
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
+    assert_eq!(fs::read_to_string(root.join("b")).unwrap(), "PREFIX-BEFORE");
+}
+
+#[test]
+fn multi_replacement_input_and_result_size_limits_apply_before_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a"), "first").unwrap();
+    fs::write(root.join("b"), "one two").unwrap();
+    let oversized_input = json!([{"path":"b", "replacements":[
+        {"old_text":"one", "new_text":"x".repeat(recode_tools::PATCH_MAX_INPUT_BYTES)}
+    ]}]);
+    assert!(recode_tools::prepare(&call(oversized_input), &root).is_err());
+    let oversized_result = json!([
+        {"path":"a", "old_text":"first", "new_text":"changed"},
+        {"path":"b", "replacements":[
+            {"old_text":"one", "new_text":"x".repeat(recode_tools::PATCH_MAX_FILE_BYTES)},
+            {"old_text":"two", "new_text":"2"}
+        ]}
+    ]);
+    let output = run(&root, oversized_result);
+    assert!(output.is_error);
+    assert_eq!(output.data["outcome_unknown"], false);
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
+    assert_eq!(fs::read_to_string(root.join("b")).unwrap(), "one two");
+}
+
+#[cfg(unix)]
+#[test]
+fn old_review_id_is_not_accepted_under_the_new_format() {
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a"), "before").unwrap();
+    let metadata = fs::metadata(root.join("a")).unwrap();
+    let old_identity = json!([
+        "recode-patch-review@v1",
+        root.to_str().unwrap(),
+        [[
+            "a",
+            "before",
+            "after",
+            "before",
+            "after",
+            metadata.dev(),
+            metadata.ino(),
+            metadata.mode(),
+            metadata.uid(),
+            metadata.gid()
+        ]]
+    ]);
+    let old_id = hex::encode(recode_ffi::sha256(
+        &serde_json::to_vec(&old_identity).unwrap(),
+    ));
+    let apply = ToolCall {
+        id: "apply".into(),
+        name: "patch_files".into(),
+        input: json!({"edits":[{"path":"a", "old_text":"before", "new_text":"after"}], "review_id":old_id}),
+    };
+    let output = recode_tools::prepare(&apply, &root).unwrap().run(&root);
+    assert!(output.is_error);
+    assert_eq!(output.data["error"], "patch_review_changed");
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "before");
+}
+
+#[test]
 fn preview_can_bind_a_later_multi_file_edit_without_writing() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -36,7 +310,7 @@ fn preview_can_bind_a_later_multi_file_edit_without_writing() {
     assert_eq!(prepared.facts().reads, [root.join("a"), root.join("b")]);
     let output = prepared.run(&root);
     assert!(!output.is_error, "{}", output.text());
-    assert_eq!(output.data["format"], "recode-patch-review@v1");
+    assert_eq!(output.data["format"], "recode-patch-review@v2");
     let review_id = output.data["review_id"].as_str().unwrap();
     assert!(output.text().contains(review_id));
     assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");

@@ -21,16 +21,25 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v49");
+    assert_eq!(report["format"], "recode-cli-capabilities@v50");
     assert_eq!(report["file_edits"]["multi_file_tool"], "patch_files");
     assert_eq!(report["file_edits"]["preview_tool"], "preview_patch");
     assert_eq!(
         report["file_edits"]["review_format"],
-        "recode-patch-review@v1"
+        "recode-patch-review@v2"
     );
     assert_eq!(report["file_edits"]["review_id_optional"], true);
     assert_eq!(report["file_edits"]["review_id_authenticates"], false);
     assert_eq!(report["file_edits"]["max_files"], 8);
+    assert_eq!(report["file_edits"]["max_replacements"], 32);
+    assert_eq!(
+        report["file_edits"]["one_exact_replacement_per_file"],
+        false
+    );
+    assert_eq!(
+        report["file_edits"]["replacements_match_original_and_do_not_overlap"],
+        true
+    );
     assert_eq!(report["file_edits"]["max_file_bytes"], 256 * 1024);
     assert_eq!(report["file_edits"]["max_input_bytes"], 512 * 1024);
     assert_eq!(

@@ -392,10 +392,13 @@ async fn a_previewed_multi_file_patch_can_be_approved_and_applied() {
 
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
-    fs::write(root.join("a.txt"), "first").unwrap();
+    fs::write(root.join("a.txt"), "first and third").unwrap();
     fs::write(root.join("b.txt"), "second").unwrap();
     let edits = json!([
-        {"path":"a.txt", "old_text":"first", "new_text":"one"},
+        {"path":"a.txt", "replacements":[
+            {"old_text":"third", "new_text":"3"},
+            {"old_text":"first", "new_text":"one"}
+        ]},
         {"path":"b.txt", "old_text":"second", "new_text":"two"}
     ]);
     let preview = recode_core::ToolCall {
@@ -422,10 +425,13 @@ async fn a_previewed_multi_file_patch_can_be_approved_and_applied() {
             "Review and update both files",
             |event| {
                 if let Update::ToolResult(output) = event
-                    && output.data["format"] == "recode-patch-review@v1"
+                    && output.data["format"] == "recode-patch-review@v2"
                 {
                     previews.push(output.text());
-                    assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "first");
+                    assert_eq!(
+                        fs::read_to_string(root.join("a.txt")).unwrap(),
+                        "first and third"
+                    );
                     assert_eq!(fs::read_to_string(root.join("b.txt")).unwrap(), "second");
                 }
             },
@@ -442,7 +448,7 @@ async fn a_previewed_multi_file_patch_can_be_approved_and_applied() {
     assert_eq!(previews.len(), 1);
     assert!(previews[0].contains("Review ID:"));
     assert_eq!(questions, 1);
-    assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "one");
+    assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "one and 3");
     assert_eq!(fs::read_to_string(root.join("b.txt")).unwrap(), "two");
 }
 
