@@ -5,3 +5,16 @@ cd "$(dirname "$0")/.."
 cargo test --workspace --exclude orbd --exclude orbd-runner
 orbd/scripts/check.sh
 python3 -B -m unittest discover -s examples -p 'test_*.py'
+node --test integrations/vscode/test/extension.test.js
+if command -v nvim >/dev/null 2>&1; then
+  nvim_home=$(mktemp -d)
+  trap 'rm -rf "$nvim_home"' EXIT
+  HOME="$nvim_home" XDG_CONFIG_HOME="$nvim_home/config" XDG_DATA_HOME="$nvim_home/data" \
+    XDG_STATE_HOME="$nvim_home/state" NVIM_LOG_FILE="$nvim_home/nvim.log" \
+    RECODE_TEST_PLUGIN="$PWD/integrations/nvim" \
+    nvim --headless -u NONE -i NONE -l integrations/nvim/test/test.lua
+  rm -rf "$nvim_home"
+  trap - EXIT
+else
+  printf '%s\n' 'Neovim launcher test skipped: nvim is not installed.'
+fi

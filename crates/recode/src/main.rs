@@ -243,6 +243,24 @@ struct Args {
 enum Command {
     /// Print built-in integration capabilities as versioned JSON, without contacting a model.
     Capabilities,
+    /// Open a local, single-session browser dashboard for a normal conversation.
+    Dashboard {
+        /// Project to work in (defaults to the current directory).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// AI provider, selected explicitly.
+        #[arg(long, value_enum, default_value = "anthropic")]
+        provider: ProviderArg,
+        /// Model ID, or set RECODE_MODEL.
+        #[arg(long, conflicts_with = "mock")]
+        model: Option<String>,
+        /// Use a local mock script instead of a provider.
+        #[arg(long)]
+        mock: Option<PathBuf>,
+        /// Loopback port (0 chooses an available port).
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+    },
     /// Inspect, draft or apply a summary for an idle saved conversation.
     Compact {
         #[command(subcommand)]
@@ -440,6 +458,76 @@ async fn run_cli() -> Result<()> {
     if let Some(command) = args.command.take() {
         return match command {
             Command::Capabilities => line::print_capabilities(),
+            Command::Dashboard {
+                project,
+                provider,
+                mut model,
+                mock,
+                port,
+            } => {
+                if model.is_none() && mock.is_none() {
+                    model = match std::env::var("RECODE_MODEL") {
+                        Ok(value) if !value.trim().is_empty() => Some(value),
+                        Ok(_) | Err(std::env::VarError::NotPresent) => {
+                            bail!("dashboard requires --model, RECODE_MODEL, or --mock")
+                        }
+                        Err(std::env::VarError::NotUnicode(_)) => {
+                            bail!("RECODE_MODEL must be UTF-8")
+                        }
+                    };
+                }
+                let project = project
+                    .canonicalize()
+                    .context("cannot open dashboard project")?;
+                if !project.is_dir() {
+                    bail!("the dashboard project must be a directory");
+                }
+                let mut child_args = vec![
+                    "--no-save".into(),
+                    "--gate".into(),
+                    "ask".into(),
+                    "--booth".into(),
+                    "required".into(),
+                    "--live-input".into(),
+                    "--stream-json".into(),
+                    "--provider".into(),
+                    match provider {
+                        ProviderArg::Anthropic => "anthropic",
+                        ProviderArg::Openai => "openai",
+                        ProviderArg::Local => "local",
+                        ProviderArg::Openrouter => "openrouter",
+                    }
+                    .into(),
+                ];
+                if let Some(model) = model {
+                    child_args.extend(["--model".into(), model.into()]);
+                }
+                if let Some(mock) = mock {
+                    child_args.extend([
+                        "--mock".into(),
+                        mock.canonicalize()
+                            .context("cannot open mock script")?
+                            .into_os_string(),
+                    ]);
+                }
+                let dashboard = recode_server::Dashboard::bind(recode_server::DashboardConfig {
+                    executable: std::env::current_exe()
+                        .context("cannot locate recode executable")?,
+                    project,
+                    child_args,
+                    port,
+                })
+                .await?;
+                println!(
+                    "Open this private, single-use link in your browser:\n{}",
+                    dashboard.url()
+                );
+                println!(
+                    "Keep this terminal open. Closing the browser interrupts the session; inspect any changes before retrying."
+                );
+                dashboard.serve().await?;
+                Ok(())
+            }
             Command::Compact { action } => compaction::run(action).await,
             Command::Evaluate { action } => evaluation::run(action),
             Command::Mcp { action } => mcp::run(action).await,

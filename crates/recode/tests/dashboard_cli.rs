@@ -1,0 +1,189 @@
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use std::{path::Path, process::Stdio, time::Duration};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    process::Command,
+    time::timeout,
+};
+use tokio_tungstenite::tungstenite::{
+    Message,
+    client::IntoClientRequest,
+    http::{HeaderValue, header},
+};
+
+#[test]
+fn dashboard_requires_an_explicit_model_or_mock_before_listening() {
+    let project = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_recode"))
+        .arg("dashboard")
+        .current_dir(project.path())
+        .env_clear()
+        .env("HOME", project.path())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("requires --model, RECODE_MODEL, or --mock")
+    );
+    assert!(output.stdout.is_empty());
+}
+
+async fn receive(
+    socket: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+) -> Value {
+    loop {
+        let message = timeout(Duration::from_secs(10), socket.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        if let Message::Text(text) = message {
+            return serde_json::from_str(&text).unwrap();
+        }
+    }
+}
+
+fn request(
+    url: &str,
+    origin: &str,
+    token: &str,
+) -> tokio_tungstenite::tungstenite::http::Request<()> {
+    let mut request = url.into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert(header::ORIGIN, HeaderValue::from_str(origin).unwrap());
+    request.headers_mut().insert(
+        header::SEC_WEBSOCKET_PROTOCOL,
+        HeaderValue::from_str(&format!("recode-v1.{token}")).unwrap(),
+    );
+    request
+}
+
+#[tokio::test]
+async fn dashboard_authenticates_one_client_and_can_deny_an_edit() {
+    let project = tempfile::tempdir().unwrap();
+    std::fs::write(project.path().join("a.txt"), "first and third\n").unwrap();
+    std::fs::write(project.path().join("b.txt"), "second\n").unwrap();
+    let mock = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/mock-multifile-edit.json")
+        .canonicalize()
+        .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_recode"))
+        .arg("dashboard")
+        .arg("--project")
+        .arg(project.path())
+        .arg("--mock")
+        .arg(mock)
+        .current_dir(project.path())
+        .env_clear()
+        .env("HOME", project.path())
+        .env("RECODE_HOME", project.path().join("state"))
+        .env("RECODE_MODEL", "configured-but-unused-with-mock")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    timeout(Duration::from_secs(10), output.read_line(&mut line))
+        .await
+        .unwrap()
+        .unwrap();
+    line.clear();
+    timeout(Duration::from_secs(10), output.read_line(&mut line))
+        .await
+        .unwrap()
+        .unwrap();
+    let link = url::Url::parse(line.trim()).unwrap();
+    let token = link.fragment().unwrap();
+    let origin = format!("http://127.0.0.1:{}", link.port().unwrap());
+    let ws_url = format!("ws://127.0.0.1:{}/session", link.port().unwrap());
+
+    let wrong_origin =
+        tokio_tungstenite::connect_async(request(&ws_url, "https://elsewhere.invalid", token))
+            .await;
+    assert!(
+        matches!(wrong_origin, Err(tokio_tungstenite::tungstenite::Error::Http(response)) if response.status() == 403)
+    );
+    let (mut socket, _) = tokio_tungstenite::connect_async(request(&ws_url, &origin, token))
+        .await
+        .unwrap();
+    let second = tokio_tungstenite::connect_async(request(&ws_url, &origin, token)).await;
+    assert!(
+        matches!(second, Err(tokio_tungstenite::tungstenite::Error::Http(response)) if response.status() == 409)
+    );
+
+    socket
+        .send(Message::Text(
+            json!({"type":"user","message":{"content":"Update both files"}})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+    let question_id = loop {
+        let event = receive(&mut socket).await;
+        if event["type"] == "system" && event["subtype"] == "ask" {
+            assert_eq!(event["question"]["options"], json!(["Allow once", "Deny"]));
+            assert!(
+                event["question"]["detail"]
+                    .as_str()
+                    .unwrap()
+                    .contains("a.txt")
+            );
+            break event["id"].as_str().unwrap().to_owned();
+        }
+    };
+    socket
+        .send(Message::Text(
+            json!({"type":"answer", "id":question_id, "value":"Deny"})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+    let mut saw_reply = false;
+    loop {
+        let event = receive(&mut socket).await;
+        if event["type"] == "assistant"
+            && event
+                .to_string()
+                .contains("scripted multi-file edit finished")
+        {
+            saw_reply = true;
+        }
+        if event["type"] == "system" && event["subtype"] == "idle" {
+            break;
+        }
+    }
+    assert!(saw_reply);
+    assert_eq!(
+        std::fs::read_to_string(project.path().join("a.txt")).unwrap(),
+        "first and third\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.path().join("b.txt")).unwrap(),
+        "second\n"
+    );
+    socket
+        .send(Message::Text(
+            json!({"type":"shutdown_after_turn"}).to_string().into(),
+        ))
+        .await
+        .unwrap();
+    loop {
+        let event = receive(&mut socket).await;
+        if event["type"] == "result" {
+            assert_eq!(event["is_error"], false);
+            break;
+        }
+    }
+    child.kill().await.unwrap();
+    child.wait().await.unwrap();
+}

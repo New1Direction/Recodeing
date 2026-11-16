@@ -1,0 +1,65 @@
+{
+  "name": "recodeing",
+  "displayName": "Recodeing",
+  "description": "Start a Recodeing dashboard or terminal in your trusted workspace.",
+  "version": "0.1.0",
+  "publisher": "recodeing-local",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onCommand:recode.openDashboard",
+    "onCommand:recode.openTerminal"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Recodeing can read and change the selected project."
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "recode.openDashboard",
+        "title": "Recodeing: Open Live Dashboard"
+      },
+      {
+        "command": "recode.openTerminal",
+        "title": "Recodeing: Open Agent Terminal"
+      }
+    ],
+    "configuration": {
+      "title": "Recodeing",
+      "properties": {
+        "recode.executable": {
+          "type": "string",
+          "default": "recode",
+          "scope": "machine",
+          "description": "Path to the trusted recode executable on this machine."
+        },
+        "recode.provider": {
+          "type": "string",
+          "enum": [
+            "anthropic",
+            "openai",
+            "local",
+            "openrouter"
+          ],
+          "default": "anthropic",
+          "scope": "machine",
+          "description": "Provider for new Recodeing sessions."
+        },
+        "recode.model": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Model ID for new sessions. Leave blank to use RECODE_MODEL."
+        }
+      }
+    }
+  }
+}

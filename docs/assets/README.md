@@ -4,6 +4,7 @@
 | --- | --- |
 | `orb-swarm-hero.png` | AI-generated conceptual artwork of a team around a shared workspace. |
 | `orb-workspace.png` | AI-generated conceptual artwork for the plain-English explainer. |
+| `live-dashboard.png` | Screenshot of the local dashboard before an offline scripted session. |
 | `orb-workflow.svg` | Editable diagram of the local swarm's parallel scouts, builder, optional check, reviewer, and handoff. |
 | `recodeing-hero.png` | Original AI-generated editorial artwork made for the documentation. It is conceptual, not an architecture diagram. |
 | `swarm-flow.svg` | Editable diagram of the swarm's investigation, build, optional check, review, and handoff. |

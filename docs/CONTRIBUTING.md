@@ -12,6 +12,8 @@ Recodeing is a work in progress. Start by reading [AGENTS.md](../AGENTS.md), the
 | `crates/recode-agent` | Agent turns, swarm coordination, and evaluation |
 | `crates/recode-tools` | Built-in tool behavior and policies |
 | `crates/recode-core` | Shared Rust types and contracts |
+| `crates/recode-server` | Local live dashboard and protocol bridge |
+| `integrations/` | Editor launchers for the local CLI and dashboard |
 | `native/` | C operating-system and process interfaces |
 | `engine/` | C++ text-processing components |
 | `crates/recode-ffi` | The safe Rust boundary to the native layers |
@@ -75,6 +77,20 @@ npm run build
 
 The documentation job in the GitHub workflow runs these commands separately from the Rust and
 ImOrb checks. It does not publish the site.
+
+The fast check runs the VS Code launcher tests and, when Neovim 0.11 or newer is installed, a
+headless Neovim launcher test. An optional browser test exercises the dashboard with local mock
+agents. Build `recode`, install Playwright separately, and point to that package and Chromium:
+
+```sh
+cargo build --locked
+PLAYWRIGHT_MODULE=/path/to/node_modules/playwright CHROMIUM_PATH=/path/to/chromium \
+  node crates/recode-server/tests/dashboard-browser.cjs
+```
+
+The test starts loopback-only servers and uses temporary project and home directories. It does not
+contact a model or a real provider. Refresh the dashboard screenshot in `docs/assets/` when its
+appearance changes; the screenshot represents the scripted mock, not a model-quality result.
 
 ## Limits
 

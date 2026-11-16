@@ -26,6 +26,7 @@ recode-ffi.workspace = true
 recode-tools.workspace = true
 recode-store.workspace = true
 recode-tape.workspace = true
+recode-server.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -36,3 +37,6 @@ futures-util.workspace = true
 tokio.workspace = true
 tempfile.workspace = true
 url.workspace = true
+
+[dev-dependencies]
+tokio-tungstenite = "0.29"

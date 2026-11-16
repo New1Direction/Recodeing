@@ -37,7 +37,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `recode-agent` | The loop: turns, dispatch, punch-in, bounce, overdubs, players | all of the above |
 | `recode-line` | Line out (`recode-line@v1`) | core |
 | `recode-tui` | The terminal UI | core, ffi |
-| `recode-server` | Control Room, decks, the sequencer | core, store |
+| `recode-server` | Loopback-only, single-session browser bridge for the live line protocol | core, line |
 | `recode` | The binary: argument parsing and wiring | everything |
 
 `recode-core::paths::sensitive_project_component` and `sensitive_project_path` supply conservative
@@ -90,7 +90,8 @@ paths also scan file contents for recognized credentials before writing their co
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v54` | `crates/recode/src/line.rs` | Built-in provider options, JSON, multi-file edit and preview limits, steering, shutdown, questions, skills, history, reviewed compaction, fixture comparison, delegation, local worker formats, handoff safeguards and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v55` | `crates/recode/src/line.rs` | Built-in dashboard, provider options, JSON, multi-file edits, steering, questions, skills, history, delegation, handoff and MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-dashboard@v1` | `crates/recode-server/src/lib.rs` | Local bridge lifecycle and input errors alongside `recode-line@v1`; no remote or multi-session control |
 | `recode-patch-review@v3` | `crates/recode-tools/src/files/patch.rs` | A paged preview and optional content-bound ID for the multi-file edit tool, including the rendered redacted diff; v1 and v2 IDs require a new preview. The ID is not authentication or proof of review |
 | `recode-patch-preview-cli@v1` | `crates/recode/src/patch_review.rs` | Offline, user-requested JSON wrapper for one guarded preview page; not authentication or proof of review |
 | `recode-take-context@v1` | `crates/recode/src/context_take.rs` | Redacted, bounded text snapshot of an explicitly named prior take; not an authenticated or complete transcript |

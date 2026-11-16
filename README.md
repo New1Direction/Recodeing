@@ -25,6 +25,10 @@ durable workspaces and budgeted goals for work you want to follow over time.
 | **Local swarm** | Two scouts investigate in parallel; a builder works in a copy and a reviewer examines the proposal. | Explore a change with several roles and inspect the result. |
 | **Durable goal** | ImOrb's own agents work in separate containerized workspaces, with recorded state, checks, and budgets. | Follow a longer task through a managed host. |
 
+For a live browser view of a normal conversation, run `recode dashboard` and open its private
+local link. The [dashboard and editor guide](docs/DASHBOARD.md) covers the controls, VS Code and
+Neovim launchers, and their limits. The dashboard does not yet display swarm or ImOrb goals.
+
 The local swarm and durable goals are separate workflows in the same project. The latter uses
 ImOrb's first-party agents, not the local agents running inside an orb.
 For a normal conversation, you can also opt into bounded [read-only helpers](docs/REFERENCE.md#read-only-delegated-investigations)
@@ -203,6 +207,7 @@ evidence, and limitations.
 | [Getting started](docs/GETTING_STARTED.md) | Build, try the offline demo, and configure permissions |
 | [Swarm guide](docs/SWARM_GUIDE.md) | Follow a local task from investigation to handoff |
 | [Workspace guide](docs/IMORB.md) | Set up and follow durable ImOrb goals |
+| [Live dashboard and editors](docs/DASHBOARD.md) | Run the local dashboard and launch it from VS Code or Neovim |
 | [Safety and boundaries](docs/SAFETY.md) | Permissions, copies, model providers, and data |
 | [FAQ](docs/FAQ.md) · [CLI reference](docs/REFERENCE.md) | Answers, commands, and implementation limits |
 | [Architecture](docs/ARCHITECTURE.md) · [Contributing](docs/CONTRIBUTING.md) | Internals, contracts, and validation |

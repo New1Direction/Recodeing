@@ -14,6 +14,7 @@ small team and leaves the decision to apply a proposal with you.
 | Explore the original local swarm | [Overview](OVERVIEW.md) |
 | Build it and run an offline demo | [Getting started](GETTING_STARTED.md) |
 | Follow a task through the swarm | [Swarm guide](SWARM_GUIDE.md) |
+| Follow a normal agent live or start it from an editor | [Live dashboard and editor launchers](DASHBOARD.md) |
 | Use durable ImOrb workspaces and goals | [Workspace guide](IMORB.md) |
 | Connect tools from another program or service | [MCP guide](MCP_GUIDE.md) |
 | Understand permissions and where data goes | [Safety and boundaries](SAFETY.md) |

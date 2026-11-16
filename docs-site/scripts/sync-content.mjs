@@ -15,6 +15,7 @@ const pages = [
   ['OVERVIEW.md', 'overview', 'Recodeing and its swarm', 'The idea, the workflow, and what is built today.'],
   ['GETTING_STARTED.md', 'getting-started', 'Getting started', 'Build Recodeing and try a scripted swarm without an AI account.'],
   ['SWARM_GUIDE.md', 'swarm-guide', 'Follow a swarm task', 'From a task to a proposal you can review.'],
+  ['DASHBOARD.md', 'dashboard', 'Live dashboard and editors', 'Run a local live session and start it from VS Code or Neovim.'],
   ['IMORB.md', 'workspaces', 'Durable workspaces and goals', 'Use the bundled workspace runtime for a budgeted swarm goal.'],
   ['MCP_GUIDE.md', 'mcp-guide', 'Connect tools with MCP', 'Review, start, and use a selected MCP server.'],
   ['SAFETY.md', 'safety', 'Safety and boundaries', 'Understand permissions, copies, model providers, and checks.'],
@@ -36,6 +37,7 @@ function targetFor(target) {
   let result;
   if (filename === '../README.md') result = fragment ? '/docs/reference' : '/';
   else if (filename === '../AGENTS.md') result = `${repository}/AGENTS.md`;
+  else if (filename.startsWith('../integrations/')) result = `https://github.com/New1Direction/Recodeing/tree/main/${filename.slice(3)}`;
   else if (filename.startsWith('../orbd/') || filename.startsWith('../examples/')) result = `${repository}/${filename.slice(3)}`;
   else if (filename === 'explorer.html') result = '/field-guide.html';
   else if (filename === 'assets/README.md') result = `${repository}/docs/assets/README.md`;

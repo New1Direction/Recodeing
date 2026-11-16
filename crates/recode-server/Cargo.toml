@@ -12,4 +12,12 @@ workspace = true
 
 [dependencies]
 recode-core.workspace = true
-recode-store.workspace = true
+recode-line.workspace = true
+axum.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+hex.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true

@@ -21,7 +21,14 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v54");
+    assert_eq!(report["format"], "recode-cli-capabilities@v55");
+    assert_eq!(report["dashboard"]["command"], "recode dashboard");
+    assert_eq!(report["dashboard"]["loopback_only"], true);
+    assert_eq!(report["dashboard"]["single_session"], true);
+    assert_eq!(report["dashboard"]["private_link_required"], true);
+    assert_eq!(report["dashboard"]["gate"], "ask");
+    assert_eq!(report["dashboard"]["command_sandbox"], "required");
+    assert_eq!(report["dashboard"]["local_swarm_supported"], false);
     assert_eq!(
         report["model_providers"]["choices"],
         serde_json::json!(["anthropic", "openai", "local", "openrouter"])
