@@ -9,7 +9,8 @@
 //! | [`routing`] | [`Router`]: which connection and model each gain and channel uses, and why |
 //! | [`anthropic`] | The Anthropic Messages adapter |
 //! | [`openai_responses`] | The OpenAI Responses adapter (buffered text and function calls) |
-//! | [`openai_chat`], [`gemini`] | Placeholders for the other two adapters |
+//! | [`openai_chat`] | Buffered text and function calls over Chat Completions |
+//! | [`gemini`] | Placeholder adapter |
 //! | [`mock`] | [`MockProvider`]: a scripted provider for the whole product's tests |
 //! | [`caps`] | The table of known models: limits, efforts, prices |
 //! | [`http`] | The shared client, the send-once rule, stream decoding |
@@ -19,8 +20,8 @@
 //!
 //! # Limits
 //!
-//! - OpenAI Chat and Gemini are placeholders. The Responses adapter buffers replies and does
-//!   not support images or server-side tools. Live providers have not been tested here.
+//! - Gemini is a placeholder. The Responses and Chat adapters buffer replies and do not support
+//!   images or server-side tools. Live providers have not been tested here.
 //! - Nothing here stores, logs or prints a key. Nothing here writes to disk.
 //! - All async functions must run inside a tokio runtime.
 
@@ -32,6 +33,7 @@ pub mod http;
 pub mod json;
 pub mod mock;
 pub mod openai_chat;
+mod openai_chat_impl;
 pub mod openai_responses;
 mod openai_responses_impl;
 pub mod routing;

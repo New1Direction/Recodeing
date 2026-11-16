@@ -13,7 +13,8 @@ use recode_core::{
     QuestionKind, Role,
 };
 use recode_llm::{
-    AnthropicProvider, ConnectionSpec, HttpOptions, MockProvider, OpenAiResponsesProvider,
+    AnthropicProvider, ConnectionSpec, HttpOptions, MockProvider, OpenAiChatProvider,
+    OpenAiResponsesProvider,
 };
 use recode_store::{ReelEntry, ReelPage, ReelQuery, Store};
 use recode_tools::{Booth, ExecutionOptions};
@@ -286,6 +287,37 @@ enum GateArg {
 enum ProviderArg {
     Anthropic,
     Openai,
+    Local,
+    Openrouter,
+}
+
+fn local_chat_base_url() -> Result<String> {
+    let raw = match std::env::var("RECODE_LOCAL_CHAT_URL") {
+        Ok(value) => value,
+        Err(std::env::VarError::NotPresent) => recode_llm::routing::LOCAL_BASE_URL.to_owned(),
+        Err(std::env::VarError::NotUnicode(_)) => bail!("RECODE_LOCAL_CHAT_URL must be UTF-8"),
+    };
+    let url =
+        url::Url::parse(&raw).map_err(|_| anyhow::anyhow!("invalid RECODE_LOCAL_CHAT_URL"))?;
+    let local = match url.host() {
+        Some(url::Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    };
+    if !local
+        || !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !matches!(url.path(), "/" | "/v1" | "/v1/")
+    {
+        bail!(
+            "RECODE_LOCAL_CHAT_URL must be a loopback HTTP(S) URL with no credentials, query, or fragment and an optional /v1 path"
+        );
+    }
+    Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
 fn make_provider(provider: ProviderArg, mock: Option<&Path>) -> Result<Arc<dyn Provider>> {
@@ -318,7 +350,7 @@ fn make_provider(provider: ProviderArg, mock: Option<&Path>) -> Result<Arc<dyn P
             spec,
             &HttpOptions::default(),
         )?))
-    } else {
+    } else if matches!(provider, ProviderArg::Openai) {
         let key = std::env::var("OPENAI_API_KEY")
             .ok()
             .filter(|key| !key.trim().is_empty());
@@ -332,6 +364,31 @@ fn make_provider(provider: ProviderArg, mock: Option<&Path>) -> Result<Arc<dyn P
         )
         .with_key("OPENAI_API_KEY", key.as_deref());
         Ok(Arc::new(OpenAiResponsesProvider::new(
+            spec,
+            &HttpOptions::default(),
+        )?))
+    } else {
+        let spec = match provider {
+            ProviderArg::Local => {
+                ConnectionSpec::new("local", ConnectionKind::OpenaiChat, local_chat_base_url()?)
+            }
+            ProviderArg::Openrouter => {
+                let key = std::env::var("OPENROUTER_API_KEY")
+                    .ok()
+                    .filter(|key| !key.trim().is_empty());
+                if key.is_none() {
+                    bail!("set OPENROUTER_API_KEY to use OpenRouter");
+                }
+                ConnectionSpec::new(
+                    "openrouter",
+                    ConnectionKind::OpenaiChat,
+                    recode_llm::routing::OPENROUTER_BASE_URL,
+                )
+                .with_key("OPENROUTER_API_KEY", key.as_deref())
+            }
+            _ => bail!("unsupported provider selection"),
+        };
+        Ok(Arc::new(OpenAiChatProvider::new(
             spec,
             &HttpOptions::default(),
         )?))
@@ -909,10 +966,18 @@ async fn run_cli() -> Result<()> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| cwd.clone());
-    let model = args.model.unwrap_or_else(|| match args.provider {
-        ProviderArg::Anthropic => "claude-sonnet-5-5".into(),
-        ProviderArg::Openai => "gpt-6-sol".into(),
-    });
+    let model = match args.model {
+        Some(model) if !model.trim().is_empty() => model,
+        Some(_) => bail!("model must not be empty"),
+        None => match args.provider {
+            ProviderArg::Anthropic => "claude-sonnet-5-5".into(),
+            ProviderArg::Openai => "gpt-6-sol".into(),
+            ProviderArg::Local | ProviderArg::Openrouter if args.mock.is_some() => "mock".into(),
+            ProviderArg::Local | ProviderArg::Openrouter => {
+                bail!("pass --model for the selected provider")
+            }
+        },
+    };
     let gate_mode = match args.gate {
         GateArg::Free => GateMode::Free,
         GateArg::Workspace => GateMode::Workspace,
@@ -1784,6 +1849,22 @@ fn print_local_readiness(args: &Args) {
                     println!("OPENAI_API_KEY: missing; set it to use OpenAI.");
                 }
             }
+            ProviderArg::Local => {
+                println!("Provider: local OpenAI-compatible chat");
+                if local_chat_base_url().is_ok() {
+                    println!("Local chat endpoint: configured; availability was not verified.");
+                } else {
+                    println!("Local chat endpoint: invalid RECODE_LOCAL_CHAT_URL.");
+                }
+            }
+            ProviderArg::Openrouter => {
+                println!("Provider: OpenRouter");
+                if env_has_value("OPENROUTER_API_KEY") {
+                    println!("OPENROUTER_API_KEY: configured (value not shown).");
+                } else {
+                    println!("OPENROUTER_API_KEY: missing; set it to use OpenRouter.");
+                }
+            }
         }
     }
     match args.model.as_deref() {
@@ -1791,13 +1872,17 @@ fn print_local_readiness(args: &Args) {
             println!("Model: empty; set --model or RECODE_MODEL.")
         }
         Some(_) => println!("Model: configured; availability was not verified."),
-        None => println!(
-            "Model: repository default {}; availability was not verified.",
-            match args.provider {
-                ProviderArg::Anthropic => "claude-sonnet-5-5",
-                ProviderArg::Openai => "gpt-6-sol",
+        None => match args.provider {
+            ProviderArg::Anthropic => println!(
+                "Model: repository default claude-sonnet-5-5; availability was not verified."
+            ),
+            ProviderArg::Openai => {
+                println!("Model: repository default gpt-6-sol; availability was not verified.")
             }
-        ),
+            ProviderArg::Local | ProviderArg::Openrouter => {
+                println!("Model: missing; pass --model or set RECODE_MODEL.")
+            }
+        },
     }
     println!(
         "Project directory: {}",

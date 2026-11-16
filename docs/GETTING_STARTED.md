@@ -40,8 +40,8 @@ on disk even with `--no-save`; remove the demo and workspace when you no longer 
 
 ## 3. Use a model
 
-Choose a supported provider and set its API key in your environment using your usual secure
-method. From the project you want to work on:
+Choose a supported provider and, when it needs a key, set it in your environment using your usual
+secure method. From the project you want to work on:
 
 ```sh
 cd /path/to/your/project
@@ -52,6 +52,19 @@ This starts an interactive conversation. Type a request and use `/quit` to leave
 set `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) and use
 `--provider anthropic --model YOUR_ANTHROPIC_MODEL`. OpenAI uses `OPENAI_API_KEY`. Model
 availability depends on your account, and calls can incur charges.
+
+For a running OpenAI-compatible model server on this machine, use
+`--provider local --model YOUR_MODEL_ID`. The default endpoint is `http://localhost:11434/v1`.
+To use a different loopback port, set `RECODE_LOCAL_CHAT_URL`, for example
+`http://127.0.0.1:1234/v1`. The endpoint cannot name a remote host, include credentials, or have
+a query or fragment. Start the server and install its model separately. For OpenRouter, set
+`OPENROUTER_API_KEY` and use `--provider openrouter --model PROVIDER/MODEL`.
+
+**Provider limits:** The chat adapter uses buffered text and function calls, not live token
+streaming, images, or reasoning controls. It has been tested with a scripted local server, not a
+real model or gateway; compatible servers and model IDs may behave differently. If a provider
+reports a different model ID, the agent stops before acting on its reply. It cannot detect a
+provider's routing changes that are not reported in the response.
 
 `--gate ask` asks before actions that change things when an interactive terminal is available.
 `--booth required` refuses a command if the OS sandbox cannot be applied. These flags do not prevent

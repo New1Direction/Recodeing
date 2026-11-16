@@ -245,9 +245,20 @@ pub(super) fn print_capabilities() -> Result<()> {
         "unix_only": true
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v50",
+        "format": "recode-cli-capabilities@v51",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
+        "model_providers": {
+            "choices": ["anthropic", "openai", "local", "openrouter"],
+            "chat_replies_buffered": true,
+            "local_url_env": "RECODE_LOCAL_CHAT_URL",
+            "local_url_loopback_only": true,
+            "local_requires_key": false,
+            "openrouter_key_env": "OPENROUTER_API_KEY",
+            "local_and_openrouter_require_model": true,
+            "reported_model_substitution_stops_before_reply": true,
+            "unreported_routing_changes_are_detectable": false
+        },
         "file_edits": {
             "multi_file_tool": "patch_files",
             "preview_tool": "preview_patch",

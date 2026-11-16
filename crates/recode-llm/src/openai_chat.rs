@@ -1,18 +1,10 @@
-//! OpenAI Chat Completions and every server that imitates it (OpenRouter, Ollama, llama.cpp, LM Studio), family `openai-chat`.
-//!
-//! **Placeholder.** The type, its constructor and its `Provider` implementation have the final
-//! signatures the router calls, so the rest of the crate compiles and routes to it. `stream`
-//! returns `LlmError::Routing("adapter not built")` until the adapter is written.
-//!
-//! For whoever writes it: read `INTERFACE.md` in this directory first. The pieces to reuse are
-//! [`crate::http::Transport::post_json`] (the send-once rule), [`crate::http::decode_sse`] with a
-//! [`crate::http::FrameDecoder`] (framing, repair, idle timeout, cancellation),
-//! [`crate::json::ToolInputBuffer`] (tool-call input fragments), [`crate::caps`] (model limits
-//! and effort clamping) and [`crate::conn::ConnectionSpec::require_key`] (the credential error).
+//! A bounded text and function-call adapter for OpenAI-compatible Chat Completions.
 //!
 //! # Limits
 //!
-//! Nothing works yet. Every request fails with a routing error that says so.
+//! Replies are buffered rather than streamed. Images, documents, server tools, reasoning
+//! controls and legacy function calls are unsupported. Compatibility varies across servers;
+//! local scripted HTTP tests do not establish behavior against a real model or gateway.
 
 use crate::caps;
 use crate::conn::ConnectionSpec;
@@ -64,31 +56,9 @@ impl Provider for OpenAiChatProvider {
 
     async fn stream(
         &self,
-        _request: ModelRequest,
-        _cancel: CancellationToken,
+        request: ModelRequest,
+        cancel: CancellationToken,
     ) -> Result<EventStream, LlmError> {
-        Err(LlmError::Routing("adapter not built".to_string()))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use recode_core::config::ConnectionKind;
-    use recode_core::{Channel, Message};
-
-    #[tokio::test]
-    async fn placeholder_says_it_is_not_built() {
-        let spec = ConnectionSpec::new("local", ConnectionKind::OpenaiChat, "http://127.0.0.1:9");
-        let provider = OpenAiChatProvider::new(spec, &HttpOptions::default()).unwrap();
-        assert_eq!(provider.family(), "openai-chat");
-        assert_eq!(provider.connection(), "local");
-        let request = ModelRequest::simple("m", Channel::Main, "s", vec![Message::user("hi")]);
-        let error = provider
-            .stream(request, CancellationToken::new())
-            .await
-            .err()
-            .unwrap();
-        assert_eq!(error, LlmError::Routing("adapter not built".to_string()));
+        crate::openai_chat_impl::stream(&self.spec, &self.transport, request, cancel).await
     }
 }

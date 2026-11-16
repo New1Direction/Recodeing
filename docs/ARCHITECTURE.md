@@ -27,7 +27,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | --- | --- | --- |
 | `recode-core` | Types and traits. No I/O | nothing internal |
 | `recode-ffi` | Builds `native/` and `engine/`; safe wrappers | nothing internal |
-| `recode-llm` | Provider adapters over raw HTTP (Anthropic, OpenAI Responses, OpenAI Chat, Gemini), SSE framing and repair, routing, the mock provider | core |
+| `recode-llm` | Provider adapters over raw HTTP (Anthropic, OpenAI Responses and Chat), a Gemini placeholder, SSE framing and repair, routing, the mock provider | core |
 | `recode-tape` | `korg-ledger@v1` writer and verifier, content refs, `korg-redact@v1` | core, ffi |
 | `recode-store` | SQLite: takes, messages, runs, the reel, full-text search | core |
 | `recode-gate` | The pipeline every tool call crosses | core |
@@ -52,6 +52,9 @@ paths also scan file contents for recognized credentials before writing their co
    them exactly as they arrived (`Origin::wire`).
 3. `recode-llm` sends the request once and receives `StreamEvent`s. The JSON CLI can report
    content-free response activity; it buffers the response text until the complete reply is checked.
+   If a provider reports that another model answered, the agent records the substitution without
+   its untrusted name or reply and stops before exposing the reply or running its tools. It checks
+   stop details as well as message content for recognized credentials before storing either.
 4. When the reply ends with tool calls, each call crosses the gate. The gate can allow it, change
    its input, block it with a reason, ask the person, or let a pedal answer for it.
 5. Allowed calls run, in parallel where their effects allow. Commands go through the C process
@@ -87,7 +90,7 @@ paths also scan file contents for recognized credentials before writing their co
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v50` | `crates/recode/src/line.rs` | Built-in JSON, multi-file edit and preview limits, steering, shutdown, questions, skills, history, reviewed compaction, fixture comparison, delegation, local worker formats, handoff safeguards and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-cli-capabilities@v51` | `crates/recode/src/line.rs` | Built-in provider options, JSON, multi-file edit and preview limits, steering, shutdown, questions, skills, history, reviewed compaction, fixture comparison, delegation, local worker formats, handoff safeguards and opt-in MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-patch-review@v2` | `crates/recode-tools/src/files/patch.rs` | A bounded preview and optional content-bound ID for the multi-file edit tool, including multiple replacements per file; v1 IDs require a new preview. The ID is not authentication or proof of review |
 | `recode-take-context@v1` | `crates/recode/src/context_take.rs` | Redacted, bounded text snapshot of an explicitly named prior take; not an authenticated or complete transcript |
 | `recode-take-search@v1` | `crates/recode-agent/src/history.rs` | Project-path-scoped search results with bounded redacted index previews; not authenticated or complete |

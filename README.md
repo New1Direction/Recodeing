@@ -67,6 +67,10 @@ cd /path/to/your/project
 
 Leave out `-x` and its prompt for an interactive session; enter `/quit` to leave. See
 [getting started](docs/GETTING_STARTED.md) for providers and permission settings.
+To use a running OpenAI-compatible local model server, pass `--provider local --model MODEL_ID`.
+OpenRouter is also available with `--provider openrouter --model PROVIDER/MODEL` and
+`OPENROUTER_API_KEY`. The chat adapter has been tested with a scripted local server, not a real
+model or gateway; server compatibility varies.
 You can also choose a reviewed project playbook with `--skill path/to/SKILL.md`; see
 [selected skills](docs/REFERENCE.md#selected-skills) for the limits and an offline example.
 Use `recode skills list` to find project candidates, then `recode skills inspect path/to/SKILL.md`

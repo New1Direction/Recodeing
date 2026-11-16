@@ -20,7 +20,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 
 | Amp | Recodeing | In plain words | Status |
 | --- | --- | --- | --- |
-| Amp | **Recodeing** (`recode`) | A coding agent that runs in your terminal. The CLI supports Anthropic, OpenAI Responses and a small set of tools; see `README.md` for limits. | partial |
+| Amp | **Recodeing** (`recode`) | A coding agent that runs in your terminal. The CLI supports Anthropic, OpenAI Responses and text-and-tool chat with local servers or OpenRouter; see `README.md` for limits. | partial |
 | ampcode.com web app | **Control Room** (`recoded`) | A local server you host yourself that shows takes in a browser. | planned |
 | Amp credits, Hobby / Megawatt / Gigawatt | none | You bring your own model keys. There is no billing. | not planned |
 | Chronicle (news feed) | **Liner notes** | The changelog. | planned |
@@ -66,7 +66,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Saved prompts, custom commands | **Presets** | Reusable prompts stored as Markdown files. | planned |
 | Execute mode (`-x`) | **One-shot** (`recode -x`) | Run one prompt with no UI and print the answer; approval questions are unavailable. | partial |
 | Stream JSON | **Line out** (`recode-line@v1`) | One JSON object per line for scripts. | Partial: live text input supports steering, cut, unsend and shutdown after a turn; live deltas planned |
-| Capability discovery | **Capabilities** (`recode-cli-capabilities@v50`) | Describe built-in integration modes without a model call. | available |
+| Capability discovery | **Capabilities** (`recode-cli-capabilities@v51`) | Describe built-in integration modes without a model call. | available |
 | SDK (TypeScript, Python) | **librecode** | A C header and a Rust crate that drive `recode` over line out. | planned |
 | IDE connect | **Tether** | The editor tells the agent which file and selection you are on. | not planned |
 

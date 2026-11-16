@@ -1141,17 +1141,33 @@ impl Agent {
                 on_update(Update::Notice(&notice));
                 warned_about_context = true;
             }
-            let reply_clean = require_clean(&serde_json::to_value(&completion.message)?).is_ok();
+            let different_model = completion.served_by.is_some();
+            let reply_clean = require_clean(&serde_json::to_value(&completion.message)?).is_ok()
+                && require_clean(&serde_json::to_value(&completion.stop)?).is_ok();
             if let (Some(session), Some(call_id)) = (&self.session, call_id) {
-                let done = ModelCallDone::from_completion(&completion, None);
-                let message = reply_clean.then(|| completion.message.clone());
+                let mut done = ModelCallDone::from_completion(&completion, None);
+                if different_model {
+                    // Provider-supplied model identifiers and stop details are untrusted. Record
+                    // that a substitution occurred without persisting the raw name or reply.
+                    done.served_by = Some("different model".into());
+                    done.stop = StopReason::Other {
+                        name: "different_model".into(),
+                    };
+                } else if !reply_clean {
+                    // A provider can put untrusted text in stop details independently of the
+                    // assistant message. Do not write those details when the reply is withheld.
+                    done.stop = StopReason::Other {
+                        name: "details_withheld".into(),
+                    };
+                }
+                let message = (reply_clean && !different_model).then(|| completion.message.clone());
                 blocking(session.store.clone(), move |db| {
                     db.model_call_completed(call_id, &done, message.as_ref())?;
                     Ok(())
                 })
                 .await?;
             }
-            if reply_clean && !cancel.is_cancelled() {
+            if reply_clean && !different_model && !cancel.is_cancelled() {
                 on_observation(TurnObservation::AssistantMessage(&completion.message));
             }
             on_observation(TurnObservation::ModelCompleted {
@@ -1159,6 +1175,11 @@ impl Agent {
                 usage: completion.usage,
                 context_window,
             });
+            if different_model {
+                return Err(AgentError::Stop(
+                    "the provider answered using a different model; the turn stopped before acting on its reply".into(),
+                ));
+            }
             if !reply_clean {
                 return Err(AgentError::Redaction);
             }

@@ -160,7 +160,7 @@ async fn anthropic_receives_project_guidance_as_user_content() {
     let spec = ConnectionSpec::new("anthropic", ConnectionKind::Anthropic, server.url())
         .with_key("ANTHROPIC_API_KEY", Some("test-key"));
     let provider = Arc::new(AnthropicProvider::new(spec, &HttpOptions::default()).unwrap());
-    let mut agent = Agent::new(provider, "claude-sonnet-5-5", &project, dir.path()).unwrap();
+    let mut agent = Agent::new(provider, "claude-opus-5-5", &project, dir.path()).unwrap();
     agent.load_initial_guidance(dirs(dir.path())).await.unwrap();
     agent.turn("Inspect the project", |_| {}).await.unwrap();
 

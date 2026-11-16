@@ -2,7 +2,7 @@
 
 Model providers over raw HTTP. Everything here implements or serves `recode_core::Provider`.
 This page is for the people building on the crate next: the agent loop, the binary's `doctor`
-command, and the authors of the two adapters that are still placeholders.
+command, and the author of the Gemini adapter, which is still a placeholder.
 
 What was verified, and how: `cargo test -p recode-llm` runs the unit tests in `src/` and one
 integration program in `tests/it/` against a local scripted server (`tests/it/common.rs`). No test
@@ -224,13 +224,27 @@ Replies are buffered, not streamed live; images, documents, server-side tools, r
 summaries and non-default request tempos are not supported.
 The adapter has local HTTP round-trip tests but has not been verified against the live service.
 
-## For the authors of the other two adapters
+## OpenAI-compatible Chat Completions
 
-`openai_chat.rs` and `gemini.rs` are placeholders. Each has the final type
-name, `new(ConnectionSpec, &HttpOptions) -> Result<Self, LlmError>` (what the router calls),
-`FAMILY`, and a `Provider` impl whose `stream` returns `LlmError::Routing("adapter not built")`.
-Keep the constructor signature and the family names (`openai-chat`, `gemini`); change everything
-else. Each file has one placeholder test to replace.
+`OpenAiChatProvider` sends text and function calls using a non-streaming Chat Completions request.
+It keeps the returned assistant message unchanged in `Origin::wire` and replays it for the same
+family. Missing token counts remain unknown; when cached prompt tokens are not separately reported,
+fresh input tokens are also unknown. A different reported model is identified in `served_by`.
+The agent stops before showing or using a substituted model's reply. Tests use a scripted loopback
+server and cover tool round trips, malformed replies, auth and lost responses.
+
+**Limits:** Responses are buffered up to 16 MiB. Images, documents, legacy function calls,
+server-side tools, reasoning controls and non-default tempo are rejected. Provider and model
+compatibility, billing, unreported routing changes, and behavior against real services have not
+been verified. The adapter does not infer whether a server's model alias identifies the requested
+model; a differing reported name is treated as a substitution.
+
+## For the author of the Gemini adapter
+
+`gemini.rs` is a placeholder. It has the final type name and
+`new(ConnectionSpec, &HttpOptions) -> Result<Self, LlmError>` signature the router calls, and its
+`stream` returns `LlmError::Routing("adapter not built")`. Keep the `gemini` family name and
+constructor signature when replacing it.
 
 Reuse these. They carry the rules of `AGENTS.md`, so an adapter that goes through them cannot
 break the send-once rule by accident:
@@ -263,8 +277,8 @@ of a single event, longer than 64 MiB ends the stream with `LlmError::Stream`.
 
 ## Not done
 
-- The OpenAI Chat and Gemini adapters. Routes to connections using those adapters resolve, but
-  requests fail with `routing is not configured: adapter not built`.
+- The Gemini adapter. Routes to that connection resolve, but requests fail with
+  `routing is not configured: adapter not built`.
 - Image generation. The router resolves `sleeve` to an image model id; no adapter can call one.
 - OAuth token refresh, and reading the `ant` CLI's profile files. A token is taken from the
   environment once.

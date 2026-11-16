@@ -2,14 +2,15 @@
 
 This reference preserves the detailed setup, commands, workflows, and limits. Start with the [README](../README.md) or the [documentation index](README.md) for a guided path.
 
-Recodeing is an early coding assistant for the terminal. It can talk to Anthropic or OpenAI,
-search, read and edit project files, run foreground commands, and save conversations locally.
+Recodeing is an early coding assistant for the terminal. It can talk to Anthropic, OpenAI,
+OpenRouter, or an OpenAI-compatible local server; search, read and edit project files; run
+foreground commands; and save conversations locally.
 
 New to the project? Start with the [plain-English guide to Recodeing and its swarm](OVERVIEW.md).
 
 ## Try it
 
-You need Rust 1.92 or newer, a C/C++ toolchain, and a provider API key. Set
+You need Rust 1.92 or newer, a C/C++ toolchain, and a provider API key for hosted services. Set
 `ANTHROPIC_API_KEY` in your environment and choose a model available to your account. In the
 Recodeing checkout, build and run it with:
 
@@ -24,6 +25,21 @@ to leave. `RECODE_MODEL` can supply the model instead of
 `--model`. Without either, Anthropic uses the repository's `claude-sonnet-5-5` default; model
 availability depends on the provider and account. To use OpenAI, set `OPENAI_API_KEY` and pass
 `--provider openai --model YOUR_OPENAI_MODEL`.
+
+For a running local OpenAI-compatible server, use `--provider local --model YOUR_MODEL_ID`.
+The default URL is `http://localhost:11434/v1`. `RECODE_LOCAL_CHAT_URL` can override it with an
+HTTP(S) loopback URL whose path is `/` or `/v1`; credentials, queries, and fragments are refused.
+No key is sent. OpenRouter uses `--provider openrouter --model PROVIDER/MODEL` and requires
+`OPENROUTER_API_KEY`. Both choices require an explicit model or `RECODE_MODEL`.
+
+**Chat provider limits:** Requests use buffered Chat Completions text and function calls. Images,
+documents, legacy function calls, server tools, reasoning controls, and live token deltas are not
+supported. Responses are limited to 16 MiB; requests have no separate adapter size cap. Servers differ
+in their interpretation of `max_tokens` and tool schemas. Tests use a scripted local server, not a
+real model, Ollama, or OpenRouter. If a response reports a different model ID, the agent stops
+before showing or acting on that reply; an alias reported under a different ID also triggers this
+check. Provider routing changes that are not reported cannot be detected. Calls to hosted services
+can send project information and incur charges.
 
 For a multi-line request in an interactive session, enter `/paste`, paste or type the text, then
 enter `/end` on its own line to send it as one prompt. Enter `/cancel` on its own line to discard
@@ -247,7 +263,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v50` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v51` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -261,6 +277,7 @@ The discovery object's fields are:
 | Field | Meaning |
 | --- | --- |
 | `format`, `version`, `line_protocol` | Format identifier, binary version and line protocol identifier. |
+| `model_providers` | Provider choices, local endpoint restrictions, and model-substitution behavior. |
 | `file_edits` | Multi-file edit tool, bounds and preflight, atomicity, path and credential limitations. |
 | `json_input` | The flag, total-byte and message limits, text-only restriction, delivery rule, EOF requirement and support for controls. Duplicate keys are rejected. |
 | `json_output` | The flag, line and queue limits, per-request usage meters, context-window reporting, response progress, and whether a result may be missing after an output failure. Lifetime usage on resume and actual cost are unknown. |

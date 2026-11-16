@@ -9,6 +9,163 @@ use std::sync::Arc;
 #[path = "../../recode-llm/tests/it/common.rs"]
 mod test_server;
 
+struct SubstitutedModelProvider;
+
+struct UnsafeStopProvider;
+
+#[async_trait::async_trait]
+impl recode_core::Provider for UnsafeStopProvider {
+    fn family(&self) -> &'static str {
+        "fixture"
+    }
+    fn connection(&self) -> &str {
+        "fixture"
+    }
+    fn caps(&self, _model: &str) -> ModelCaps {
+        ModelCaps::default()
+    }
+    async fn stream(
+        &self,
+        _request: recode_core::ModelRequest,
+        _cancel: CancellationToken,
+    ) -> Result<recode_core::EventStream, recode_core::LlmError> {
+        let completion = recode_core::Completion {
+            message: recode_core::Message::assistant(vec![Block::text("safe text")]),
+            stop: StopReason::Refusal {
+                category: None,
+                explanation: Some(format!("sk-{}", "x".repeat(32))),
+            },
+            usage: Usage::default(),
+            served_by: None,
+        };
+        Ok(Box::pin(futures_util::stream::iter(vec![
+            Ok(recode_core::StreamEvent::Start {
+                model: "requested".into(),
+            }),
+            Ok(recode_core::StreamEvent::Done {
+                completion: Box::new(completion),
+            }),
+        ])))
+    }
+}
+
+#[async_trait::async_trait]
+impl recode_core::Provider for SubstitutedModelProvider {
+    fn family(&self) -> &'static str {
+        "fixture"
+    }
+    fn connection(&self) -> &str {
+        "fixture"
+    }
+    fn caps(&self, _model: &str) -> ModelCaps {
+        ModelCaps::default()
+    }
+    async fn stream(
+        &self,
+        _request: recode_core::ModelRequest,
+        _cancel: CancellationToken,
+    ) -> Result<recode_core::EventStream, recode_core::LlmError> {
+        let message = recode_core::Message::assistant(vec![Block::ToolCall {
+            id: "call_1".into(),
+            name: "write_file".into(),
+            input: json!({"path":"note.txt", "content":"changed"}),
+        }]);
+        let completion = recode_core::Completion {
+            message,
+            stop: StopReason::ToolUse,
+            usage: Usage {
+                input: Some(7),
+                output: Some(4),
+                ..Usage::default()
+            },
+            served_by: Some(format!("sk-{}", "x".repeat(32))),
+        };
+        Ok(Box::pin(futures_util::stream::iter(vec![
+            Ok(recode_core::StreamEvent::Start {
+                model: "requested".into(),
+            }),
+            Ok(recode_core::StreamEvent::Done {
+                completion: Box::new(completion),
+            }),
+        ])))
+    }
+}
+
+#[tokio::test]
+async fn a_substituted_model_cannot_run_tools_or_leak_its_name_to_storage() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("note.txt"), "before").unwrap();
+    let mut agent = Agent::new(
+        Arc::new(SubstitutedModelProvider),
+        "requested",
+        &root,
+        dir.path(),
+    )
+    .unwrap();
+    let store = Arc::new(recode_store::Store::open_in_memory().unwrap());
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+    let error = agent.turn("Update the file", |_| {}).await.unwrap_err();
+    assert!(error.to_string().contains("different model"));
+    assert!(
+        !error
+            .to_string()
+            .contains(&format!("sk-{}", "x".repeat(32)))
+    );
+    assert_eq!(fs::read_to_string(root.join("note.txt")).unwrap(), "before");
+    let records = store.model_calls(&take).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].served_by.as_deref(), Some("different model"));
+    assert!(records[0].message.is_none());
+    assert_eq!(
+        records[0].usage.as_ref().and_then(|usage| usage.input),
+        Some(7)
+    );
+    assert_eq!(
+        records[0].usage.as_ref().and_then(|usage| usage.output),
+        Some(4)
+    );
+    assert_eq!(records[0].cost_micro_usd, None);
+    assert!(!format!("{:?}", records).contains(&format!("sk-{}", "x".repeat(32))));
+}
+
+#[tokio::test]
+async fn credential_like_stop_details_are_not_stored_or_exposed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut agent = Agent::new(
+        Arc::new(UnsafeStopProvider),
+        "requested",
+        dir.path(),
+        dir.path(),
+    )
+    .unwrap();
+    let store = Arc::new(recode_store::Store::open_in_memory().unwrap());
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+    let mut text = String::new();
+    let error = agent
+        .turn("Inspect", |update| {
+            if let Update::Text(value) = update {
+                text.push_str(value)
+            }
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(error, AgentError::Redaction));
+    assert!(text.is_empty());
+    let records = store.model_calls(&take).unwrap();
+    assert_eq!(records.len(), 1);
+    assert!(records[0].message.is_none());
+    assert_eq!(
+        records[0].stop,
+        Some(StopReason::Other {
+            name: "details_withheld".into()
+        })
+    );
+    let secret = format!("sk-{}", "x".repeat(32));
+    assert!(!format!("{records:?}").contains(&secret));
+}
+
 #[tokio::test]
 async fn warns_once_when_observed_input_is_near_a_known_context_limit() {
     let dir = tempfile::tempdir().unwrap();
