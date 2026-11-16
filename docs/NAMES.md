@@ -21,7 +21,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Amp | Recodeing | In plain words | Status |
 | --- | --- | --- | --- |
 | Amp | **Recodeing** (`recode`) | A coding agent that runs in your terminal. The CLI supports Anthropic, OpenAI Responses and text-and-tool chat with local servers or OpenRouter; see `README.md` for limits. | partial |
-| ampcode.com web app | **Live dashboard** (`recode dashboard`) | One local live conversation with questions, approvals, usage and tool activity; no saved takes or swarm view. | partial |
+| ampcode.com web app | **Live dashboard** (`recode dashboard`) | One local live conversation with startup settings, questions, approvals and a partial event-based receipt; no saved takes or swarm view. | partial |
 | Amp credits, Hobby / Megawatt / Gigawatt | none | You bring your own model keys. There is no billing. | not planned |
 | Chronicle (news feed) | **Liner notes** | The changelog. | planned |
 
@@ -66,9 +66,9 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Saved prompts, custom commands | **Presets** | Reusable prompts stored as Markdown files. | planned |
 | Execute mode (`-x`) | **One-shot** (`recode -x`) | Run one prompt with no UI and print the answer; approval questions are unavailable. | partial |
 | Stream JSON | **Line out** (`recode-line@v1`) | One JSON object per line for scripts. | Partial: live text input supports steering, cut, unsend and shutdown after a turn; live deltas planned |
-| Capability discovery | **Capabilities** (`recode-cli-capabilities@v55`) | Describe built-in integration modes without a model call. | available |
+| Capability discovery | **Capabilities** (`recode-cli-capabilities@v56`) | Describe built-in integration modes without a model call. | available |
 | SDK (TypeScript, Python) | **librecode** | A C header and a Rust crate that drive `recode` over line out. | planned |
-| IDE connect | **Editor launchers** | VS Code and Neovim can start the dashboard or terminal in a project. They do not send the active file or selection. | partial |
+| IDE connect | **Editor launchers** | VS Code and Neovim can start the dashboard or terminal. VS Code can offer a selected excerpt for review before it is added to a task; Neovim does not send a selection. | partial |
 
 ## The agent's helpers
 

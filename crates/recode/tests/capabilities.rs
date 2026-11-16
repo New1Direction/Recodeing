@@ -21,13 +21,31 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v55");
+    assert_eq!(report["format"], "recode-cli-capabilities@v56");
     assert_eq!(report["dashboard"]["command"], "recode dashboard");
     assert_eq!(report["dashboard"]["loopback_only"], true);
     assert_eq!(report["dashboard"]["single_session"], true);
     assert_eq!(report["dashboard"]["private_link_required"], true);
     assert_eq!(report["dashboard"]["gate"], "ask");
     assert_eq!(report["dashboard"]["command_sandbox"], "required");
+    assert_eq!(report["dashboard"]["event_format"], "recode-dashboard@v2");
+    assert_eq!(
+        report["dashboard"]["startup_details_before_first_prompt"],
+        true
+    );
+    assert_eq!(report["dashboard"]["provider_verified_at_startup"], false);
+    assert_eq!(report["dashboard"]["offline_demo_flag"], "--demo");
+    assert_eq!(report["dashboard"]["editor_context_max_input_bytes"], 32768);
+    assert_eq!(report["dashboard"]["editor_selection_max_bytes"], 8192);
+    assert_eq!(
+        report["dashboard"]["editor_selection_automatically_sent"],
+        false
+    );
+    assert_eq!(report["dashboard"]["work_receipt_complete_audit"], false);
+    assert_eq!(
+        report["dashboard"]["browser_unload_warning_guaranteed"],
+        false
+    );
     assert_eq!(report["dashboard"]["local_swarm_supported"], false);
     assert_eq!(
         report["model_providers"]["choices"],

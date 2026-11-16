@@ -122,9 +122,10 @@ The slice should:
   and verified.
 
 The current dashboard is a useful starting point, but it is a single unsaved normal-agent session.
-It does not yet provide this full receipt, a first-run installer, a new-project journey, in-editor
-review, or a live swarm view. Normal terminal mode currently defaults to allowing edits and
-commands without asking; the dashboard uses a different permission and sandbox configuration.
+It offers a partial event-based receipt and an offline demo, but not this full receipt, a first-run
+installer, a new-project journey, in-editor review, or a live swarm view. Normal terminal mode
+currently defaults to allowing edits and commands without asking; the dashboard uses a different
+permission and sandbox configuration.
 See [the dashboard guide](DASHBOARD.md) and [safety and boundaries](SAFETY.md).
 
 ## How to tell if we are winning

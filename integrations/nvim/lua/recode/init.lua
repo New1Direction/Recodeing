@@ -17,20 +17,24 @@ end
 
 local function launch(mode)
   if not valid_string(settings.executable) or settings.executable:match("^%s*$")
-    or not valid_string(settings.provider) or not providers[settings.provider]
-    or not valid_string(settings.model) then
+    or (mode ~= "demo" and (not valid_string(settings.provider) or not providers[settings.provider]
+    or not valid_string(settings.model))) then
     vim.notify("Recodeing: check executable, provider, and model settings.", vim.log.levels.ERROR)
     return nil
   end
   local argv = { settings.executable }
-  if mode == "dashboard" then
+  if mode == "demo" then
+    vim.list_extend(argv, { "dashboard", "--demo" })
+  elseif mode == "dashboard" then
     table.insert(argv, "dashboard")
   else
     vim.list_extend(argv, { "--gate", "ask", "--booth", "required" })
   end
-  vim.list_extend(argv, { "--provider", settings.provider })
-  if not settings.model:match("^%s*$") then
-    vim.list_extend(argv, { "--model", settings.model })
+  if mode ~= "demo" then
+    vim.list_extend(argv, { "--provider", settings.provider })
+    if not settings.model:match("^%s*$") then
+      vim.list_extend(argv, { "--model", settings.model })
+    end
   end
   local project = vim.fn.getcwd()
   vim.cmd("botright 15new")
@@ -40,7 +44,7 @@ local function launch(mode)
     return nil
   end
   vim.cmd("startinsert")
-  if mode == "dashboard" then
+  if mode == "dashboard" or mode == "demo" then
     vim.notify("Open the private dashboard link printed in this terminal. Keep it open.")
   end
   return job
@@ -51,5 +55,8 @@ function M.open_dashboard() return launch("dashboard") end
 
 --- Start the agent in a terminal with explicit approval and required command sandbox.
 function M.open_terminal() return launch("terminal") end
+
+--- Start the self-contained scripted demonstration.
+function M.open_demo() return launch("demo") end
 
 return M

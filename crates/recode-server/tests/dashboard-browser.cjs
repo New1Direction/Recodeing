@@ -15,20 +15,25 @@ const binary =
   process.env.RECODE_BINARY || path.join(root, "target/debug/recode");
 const browserPath = process.env.CHROMIUM_PATH || "/usr/bin/chromium";
 
-async function start(project, mock) {
+async function start(project, mock, options = {}) {
   const env = {
     PATH: process.env.PATH,
     HOME: project,
     RECODE_HOME: path.join(project, "state"),
+    TMPDIR: project,
   };
-  const mockPath = path.isAbsolute(mock)
-    ? mock
-    : path.join(root, "examples", mock);
-  const child = spawn(
-    binary,
-    ["dashboard", "--project", project, "--mock", mockPath],
-    { env, stdio: ["ignore", "pipe", "pipe"] },
-  );
+  const mockPath =
+    mock && (path.isAbsolute(mock) ? mock : path.join(root, "examples", mock));
+  const args = options.demo
+    ? ["dashboard", "--demo", "--exit-after-session"]
+    : ["dashboard", "--project", project, "--mock", mockPath];
+  if (options.editor)
+    args.push("--editor-context-stdin", "--exit-after-session");
+  const child = spawn(binary, args, {
+    env,
+    stdio: [options.editor ? "pipe" : "ignore", "pipe", "pipe"],
+  });
+  if (options.editor) child.stdin.end(JSON.stringify(options.editor) + "\n");
   let stdout = "",
     stderr = "";
   child.stderr.on("data", (chunk) => {
@@ -56,7 +61,8 @@ async function start(project, mock) {
 }
 
 async function stop(server) {
-  if (server.child.exitCode !== null) return;
+  if (server.child.exitCode !== null || server.child.signalCode !== null)
+    return;
   const done = once(server.child, "exit");
   server.child.kill("SIGINT");
   const timer = setTimeout(() => server.child.kill("SIGKILL"), 3000);
@@ -99,6 +105,7 @@ async function startPage(browser, server, width = 1440) {
   page.on("dialog", (dialog) => dialog.accept());
   await page.goto(server.url);
   await page.getByText("Connected", { exact: true }).waitFor();
+  await page.waitForFunction(() => !document.getElementById("send").disabled);
   assert.equal(
     new URL(page.url()).hash,
     "",
@@ -161,6 +168,27 @@ async function main() {
       "wrong capability rejected",
     );
     const page1 = await startPage(browser, choice);
+    assert.equal(await page1.locator("#start-project").textContent(), project1);
+    assert.equal(
+      await page1.locator("#start-model").textContent(),
+      "Scripted mock",
+    );
+    assert.equal(
+      await page1.locator("#start-gate").textContent(),
+      "Ask for changes",
+    );
+    assert.equal(
+      await page1.locator("#start-booth").textContent(),
+      "Required for commands",
+    );
+    assert.equal(
+      await page1.evaluate(() => {
+        const e = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(e);
+        return e.defaultPrevented;
+      }),
+      true,
+    );
     if (process.env.DASHBOARD_INITIAL_SCREENSHOT)
       await page1.screenshot({
         path: process.env.DASHBOARD_INITIAL_SCREENSHOT,
@@ -179,7 +207,24 @@ async function main() {
     await page1
       .getByText("Thanks — I have your answer.", { exact: true })
       .waitFor();
+    await page1.locator("#receipt").waitFor({ state: "visible" });
+    assert.equal(
+      await page1.locator("#receipt-status").textContent(),
+      "Agent turn ended",
+    );
+    assert.match(
+      await page1.locator("#receipt").textContent(),
+      /Checks are not independently identified/,
+    );
     await finish(page1);
+    assert.equal(
+      await page1.evaluate(() => {
+        const e = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(e);
+        return e.defaultPrevented;
+      }),
+      false,
+    );
     await page1.close();
 
     const stopProject = path.join(temp, "stop");
@@ -200,6 +245,29 @@ async function main() {
       .first()
       .waitFor();
     await stopPage.close();
+
+    const disconnectedProject = path.join(temp, "disconnected");
+    fs.mkdirSync(disconnectedProject);
+    const disconnected = await start(
+      disconnectedProject,
+      "mock-ask-choice.json",
+    );
+    servers.push(disconnected);
+    const disconnectedPage = await startPage(browser, disconnected);
+    await task(disconnectedPage, "Help me choose a database");
+    await disconnectedPage
+      .getByText("Which database should we use?", { exact: true })
+      .waitFor();
+    await disconnectedPage.evaluate(() => socket.close());
+    await disconnectedPage
+      .getByText("Disconnected", { exact: true })
+      .first()
+      .waitFor();
+    assert.equal(
+      await disconnectedPage.locator("#receipt-status").textContent(),
+      "Outcome unknown",
+    );
+    await disconnectedPage.close();
 
     for (const decision of ["Deny", "Allow once"]) {
       const project = path.join(temp, decision.replaceAll(" ", "-"));
@@ -237,6 +305,22 @@ async function main() {
       await page
         .getByText("The scripted multi-file edit finished.", { exact: true })
         .waitFor();
+      await page.locator("#receipt").waitFor({ state: "visible" });
+      const receipt = await page.locator("#receipt-tools").textContent();
+      assert.match(receipt, /patch_files/);
+      if (decision === "Deny") {
+        assert.doesNotMatch(receipt, /success reported/);
+        assert.match(receipt, /blocked|error reported/);
+      } else assert.match(receipt, /success reported/);
+      if (
+        process.env.DASHBOARD_RECEIPT_SCREENSHOT &&
+        decision === "Allow once"
+      ) {
+        await page.screenshot({
+          path: process.env.DASHBOARD_RECEIPT_SCREENSHOT,
+          fullPage: true,
+        });
+      }
       assert.equal(
         fs.readFileSync(path.join(project, "a.txt"), "utf8"),
         decision === "Deny" ? "first and third\n" : "one and 3\n",
@@ -248,6 +332,115 @@ async function main() {
       await finish(page);
       await page.close();
     }
+
+    const demo = await start(project1, null, { demo: true });
+    servers.push(demo);
+    const demoPage = await startPage(browser, demo);
+    assert.equal(
+      await demoPage.locator("#mode-label").textContent(),
+      "OFFLINE DEMO",
+    );
+    const demoProject = await demoPage.locator("#start-project").textContent();
+    assert.notEqual(demoProject, project1);
+    assert.ok(
+      fs.existsSync(demoProject),
+      "demo uses its own temporary project",
+    );
+    assert.match(
+      await demoPage.locator("#demo-note").textContent(),
+      /No AI provider is contacted/,
+    );
+    await demoPage.getByRole("button", { name: /Try the demo/ }).click();
+    assert.equal(
+      await demoPage.locator("#prompt").inputValue(),
+      "Help me choose a database",
+    );
+    await demoPage.getByRole("button", { name: "Send task" }).click();
+    await demoPage
+      .getByText("Which database should we use?", { exact: true })
+      .waitFor();
+    await demoPage.getByRole("button", { name: "SQLite", exact: true }).click();
+    await demoPage
+      .getByText("Thanks — I have your answer.", { exact: true })
+      .waitFor();
+    await finish(demoPage);
+    await demoPage.close();
+    if (demo.child.exitCode === null)
+      await Promise.race([
+        once(demo.child, "exit"),
+        new Promise((_, reject) =>
+          setTimeout(
+            () => reject(new Error("demo listener did not exit")),
+            5000,
+          ),
+        ),
+      ]);
+    assert.equal(
+      fs.existsSync(demoProject),
+      false,
+      "demo project is cleaned up after the session",
+    );
+
+    const selectionProject = path.join(temp, "selection");
+    fs.mkdirSync(selectionProject);
+    const secret = "AKIA" + "1111111111111111";
+    const selection = {
+      format: "recode-editor-context@v1",
+      path: "src/main.rs",
+      text: `let x = 1;\nkey=${secret}\n`,
+      first_line: 3,
+      last_line: 4,
+      unsaved: true,
+    };
+    const editor = await start(selectionProject, "mock-ask-choice.json", {
+      editor: selection,
+    });
+    servers.push(editor);
+    const editorPage = await startPage(browser, editor);
+    await editorPage.locator("#editor-context").waitFor({ state: "visible" });
+    assert.match(
+      await editorPage.locator("#editor-path").textContent(),
+      /src\/main\.rs/,
+    );
+    assert.match(
+      await editorPage.locator("#editor-note").textContent(),
+      /unsaved/,
+    );
+    assert.match(
+      await editorPage.locator("#editor-note").textContent(),
+      /redacted/,
+    );
+    assert.doesNotMatch(
+      await editorPage.locator("#editor-preview").textContent(),
+      new RegExp(secret),
+    );
+    assert.equal(await editorPage.locator("#prompt").inputValue(), "");
+    assert.equal(
+      await editorPage.locator(".entry.user").count(),
+      0,
+      "selection is not sent automatically",
+    );
+    await editorPage.locator("#prompt").fill("Explain this code");
+    await editorPage
+      .getByRole("button", { name: "Add selection to task" })
+      .click();
+    assert.match(await editorPage.locator("#prompt").inputValue(), /let x = 1/);
+    assert.doesNotMatch(
+      await editorPage.locator("#prompt").inputValue(),
+      new RegExp(secret),
+    );
+    await editorPage.getByRole("button", { name: "Send task" }).click();
+    await editorPage
+      .getByText("Which database should we use?", { exact: true })
+      .waitFor();
+    await editorPage
+      .getByRole("button", { name: "SQLite", exact: true })
+      .click();
+    await editorPage
+      .getByText("Thanks — I have your answer.", { exact: true })
+      .waitFor();
+    await finish(editorPage);
+    await editorPage.close();
     const hostileProject = path.join(temp, "untrusted");
     fs.mkdirSync(hostileProject);
     const hostileMock = path.join(temp, "untrusted.json");
@@ -294,7 +487,7 @@ async function main() {
     await finish(page);
     await page.close();
     console.log(
-      "Dashboard browser checks passed: host/origin/token, single use, choice and stop, deny, allow, untrusted text, desktop and mobile.",
+      "Dashboard browser checks passed: setup, receipt, unload warning, demo, editor selection, host/origin/token, deny/allow, untrusted text, desktop and mobile.",
     );
   } finally {
     await browser.close();

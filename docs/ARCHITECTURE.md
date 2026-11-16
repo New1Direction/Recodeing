@@ -90,8 +90,9 @@ paths also scan file contents for recognized credentials before writing their co
 | `korg-ledger@v1` | The korg repository's spec. Implemented from scratch in `native/src/tape*.c` and checked against the frozen vectors | The tape |
 | `korg-redact@v1` | The korg repository's spec. Implemented in `recode-tape` | Redaction before hashing |
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
-| `recode-cli-capabilities@v55` | `crates/recode/src/line.rs` | Built-in dashboard, provider options, JSON, multi-file edits, steering, questions, skills, history, delegation, handoff and MCP capabilities; does not probe accounts, permissions or sandboxes |
-| `recode-dashboard@v1` | `crates/recode-server/src/lib.rs` | Local bridge lifecycle and input errors alongside `recode-line@v1`; no remote or multi-session control |
+| `recode-cli-capabilities@v56` | `crates/recode/src/line.rs` | Built-in dashboard, provider options, JSON, multi-file edits, steering, questions, skills, history, delegation, handoff and MCP capabilities; does not probe accounts, permissions or sandboxes |
+| `recode-dashboard@v2` | `crates/recode-server/src/lib.rs` | Redacted selected startup settings, local bridge lifecycle and input errors alongside `recode-line@v1`; no provider readiness verification, remote or multi-session control |
+| `recode-editor-context@v1` | `crates/recode/src/dashboard.rs` | One bounded, explicitly selected editor excerpt for review before inclusion in a task; redaction is not guaranteed to find every secret |
 | `recode-patch-review@v3` | `crates/recode-tools/src/files/patch.rs` | A paged preview and optional content-bound ID for the multi-file edit tool, including the rendered redacted diff; v1 and v2 IDs require a new preview. The ID is not authentication or proof of review |
 | `recode-patch-preview-cli@v1` | `crates/recode/src/patch_review.rs` | Offline, user-requested JSON wrapper for one guarded preview page; not authentication or proof of review |
 | `recode-take-context@v1` | `crates/recode/src/context_take.rs` | Redacted, bounded text snapshot of an explicitly named prior take; not an authenticated or complete transcript |
@@ -131,6 +132,11 @@ paths also scan file contents for recognized credentials before writing their co
 | `recode-edit-batch@v5` | `crates/recode-agent/src/delegate.rs` | Separate v5 proposals and bounded final-content comparisons for exact-path overlaps; no automatic merge, authentication, or application |
 | Native ABI v1 | `native/include/recode_native.h` | Rust to C |
 | Engine ABI v1 | `engine/include/recode_engine.h` | Rust to C++ |
+
+The public `recode-server::DashboardConfig` now requires `intro: SessionIntro` and
+`exit_after_session: bool` from Rust callers. Startup details are selected configuration rather
+than verified provider readiness. The browser's in-memory receipt summarizes reported events;
+it is not a complete audit. See [dashboard limits](DASHBOARD.md#local-access-and-limits).
 
 The `recode-core` Rust `Question` contract includes a `kind` field to distinguish permission
 decisions from assistant choices. Older serialized questions omit `kind` and deserialize as

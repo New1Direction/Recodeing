@@ -1,6 +1,6 @@
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use std::{path::Path, process::Stdio, time::Duration};
+use std::{io::Write as _, path::Path, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
     process::Command,
@@ -28,6 +28,58 @@ fn dashboard_requires_an_explicit_model_or_mock_before_listening() {
             .contains("requires --model, RECODE_MODEL, or --mock")
     );
     assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn demo_rejects_project_and_model_overrides() {
+    let home = tempfile::tempdir().unwrap();
+    for args in [["--project", "."], ["--model", "example"]] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_recode"))
+            .arg("dashboard")
+            .arg("--demo")
+            .args(args)
+            .current_dir(home.path())
+            .env_clear()
+            .env("HOME", home.path())
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+fn editor_context_rejects_sensitive_paths_without_echoing_contents() {
+    let project = tempfile::tempdir().unwrap();
+    let mock = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/mock-ask-choice.json")
+        .canonicalize()
+        .unwrap();
+    let secret = ["AKIA", "1111111111111111"].concat();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_recode"))
+        .arg("dashboard")
+        .arg("--project")
+        .arg(project.path())
+        .arg("--mock")
+        .arg(mock)
+        .arg("--editor-context-stdin")
+        .current_dir(project.path())
+        .env_clear()
+        .env("HOME", project.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let input = json!({"format":"recode-editor-context@v1", "path":".env",
+        "text":secret, "first_line":1, "last_line":1, "unsaved":false});
+    let mut stdin = child.stdin.take().unwrap();
+    writeln!(stdin, "{input}").unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&output.stderr).contains(&secret));
 }
 
 async fn receive(
@@ -114,6 +166,14 @@ async fn dashboard_authenticates_one_client_and_can_deny_an_edit() {
     let (mut socket, _) = tokio_tungstenite::connect_async(request(&ws_url, &origin, token))
         .await
         .unwrap();
+    let ready = receive(&mut socket).await;
+    assert_eq!(ready["format"], "recode-dashboard@v2");
+    assert_eq!(ready["subtype"], "ready");
+    assert_eq!(ready["project"], project.path().to_str().unwrap());
+    assert_eq!(ready["mode"], "mock");
+    assert_eq!(ready["provider_verified"], false);
+    assert_eq!(ready["gate"], "ask");
+    assert_eq!(ready["booth"], "required");
     let second = tokio_tungstenite::connect_async(request(&ws_url, &origin, token)).await;
     assert!(
         matches!(second, Err(tokio_tungstenite::tungstenite::Error::Http(response)) if response.status() == 409)

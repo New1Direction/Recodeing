@@ -292,17 +292,27 @@ pub(super) fn print_capabilities() -> Result<()> {
             "concurrent_writers_safe": false
     });
     let capabilities = serde_json::json!({
-        "format": "recode-cli-capabilities@v55",
+        "format": "recode-cli-capabilities@v56",
         "version": env!("CARGO_PKG_VERSION"),
         "line_protocol": recode_line::PROTOCOL,
         "dashboard": {
             "command": "recode dashboard",
-            "event_format": "recode-dashboard@v1",
+            "event_format": "recode-dashboard@v2",
             "loopback_only": true,
             "single_session": true,
             "private_link_required": true,
             "gate": "ask",
             "command_sandbox": "required",
+            "startup_details_before_first_prompt": true,
+            "provider_verified_at_startup": false,
+            "offline_demo_flag": "--demo",
+            "editor_context_flag": "--editor-context-stdin",
+            "editor_context_format": "recode-editor-context@v1",
+            "editor_context_max_input_bytes": crate::dashboard::EDITOR_INPUT_MAX_BYTES,
+            "editor_selection_max_bytes": crate::dashboard::SELECTION_MAX_BYTES,
+            "editor_selection_automatically_sent": false,
+            "work_receipt_complete_audit": false,
+            "browser_unload_warning_guaranteed": false,
             "saves_conversation": false,
             "local_swarm_supported": false,
             "imorb_goals_supported": false

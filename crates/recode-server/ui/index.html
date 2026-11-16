@@ -6,6 +6,7 @@
     <meta name="color-scheme" content="dark" />
     <title>Recodeing — Live studio</title>
     <link rel="stylesheet" href="/dashboard.css" />
+    <script src="/receipt.js" defer></script>
     <script src="/dashboard.js" defer></script>
   </head>
   <body>
@@ -64,6 +65,47 @@
             </div>
 
             <section
+              class="session-config"
+              aria-label="Session settings"
+              id="session-config"
+            >
+              <div class="session-config-heading">
+                <span class="eyebrow">BEFORE YOU START</span
+                ><span id="mode-label">Preparing session</span>
+              </div>
+              <dl class="session-config-grid">
+                <div>
+                  <dt>Project</dt>
+                  <dd id="start-project">Unknown</dd>
+                </div>
+                <div>
+                  <dt>Provider / model</dt>
+                  <dd id="start-model">Unknown</dd>
+                </div>
+                <div>
+                  <dt>Permissions</dt>
+                  <dd id="start-gate">Unknown</dd>
+                </div>
+                <div>
+                  <dt>Command sandbox</dt>
+                  <dd id="start-booth">Unknown</dd>
+                </div>
+              </dl>
+              <p id="start-note">
+                Waiting for the local session configuration.
+              </p>
+            </section>
+
+            <section class="demo-note" id="demo-note" hidden>
+              <strong>Try the offline demo</strong>
+              <p>
+                This is a fixed, scripted conversation in a temporary project.
+                No AI provider is contacted. Send “Help me choose a database”,
+                then answer the question.
+              </p>
+            </section>
+
+            <section
               class="review-card"
               id="question"
               aria-label="Decision required"
@@ -96,6 +138,33 @@
               </form>
             </section>
 
+            <section
+              class="receipt-card"
+              id="receipt"
+              aria-label="Latest work receipt"
+              aria-live="polite"
+              hidden
+            >
+              <div class="receipt-heading">
+                <div>
+                  <span class="eyebrow">LATEST TURN</span>
+                  <h2 id="receipt-status">Outcome unknown</h2>
+                </div>
+                <span class="receipt-mark" aria-hidden="true">◇</span>
+              </div>
+              <p id="receipt-description">
+                The agent's reported activity is shown below.
+              </p>
+              <ul id="receipt-tools"></ul>
+              <p class="receipt-limit">
+                Checks are not independently identified. Tool reports can be
+                incomplete and commands may change other files.
+              </p>
+              <button type="button" class="button secondary" id="view-activity">
+                View activity and results
+              </button>
+            </section>
+
             <div class="timeline-frame">
               <div class="section-title">
                 <span>THE THREAD</span
@@ -109,6 +178,7 @@
                 role="log"
                 aria-live="polite"
                 aria-relevant="additions"
+                tabindex="-1"
               >
                 <div class="empty-state" id="empty-state">
                   <div class="orb-scene" aria-hidden="true">
@@ -145,6 +215,30 @@
                 </div>
               </div>
             </div>
+
+            <section
+              class="editor-context"
+              id="editor-context"
+              aria-label="Editor selection"
+              hidden
+            >
+              <div class="editor-context-heading">
+                <div>
+                  <span class="eyebrow">FROM YOUR EDITOR</span>
+                  <h2 id="editor-path"></h2>
+                </div>
+                <button type="button" class="button quiet" id="editor-dismiss">
+                  Dismiss
+                </button>
+              </div>
+              <p id="editor-note"></p>
+              <pre id="editor-preview"></pre>
+              <div class="editor-actions">
+                <button type="button" class="button secondary" id="editor-add">
+                  Add selection to task</button
+                ><span>Review the task before sending it.</span>
+              </div>
+            </section>
 
             <form class="composer" id="composer">
               <div class="compose-top">
@@ -186,8 +280,8 @@
               </div>
             </form>
             <p class="bottom-note">
-              <span>✳</span> Agent output can be wrong. Review changes and keep
-              this tab open during a session.
+              <span>✳</span> Refreshing or closing interrupts this session.
+              Actions already started may remain.
             </p>
           </section>
 

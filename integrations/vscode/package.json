@@ -13,7 +13,9 @@
   "main": "./extension.js",
   "activationEvents": [
     "onCommand:recode.openDashboard",
-    "onCommand:recode.openTerminal"
+    "onCommand:recode.openTerminal",
+    "onCommand:recode.openDemo",
+    "onCommand:recode.askAboutSelection"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -30,8 +32,25 @@
       {
         "command": "recode.openTerminal",
         "title": "Recodeing: Open Agent Terminal"
+      },
+      {
+        "command": "recode.openDemo",
+        "title": "Recodeing: Try Offline Demo"
+      },
+      {
+        "command": "recode.askAboutSelection",
+        "title": "Recodeing: Ask About Selection"
       }
     ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "recode.askAboutSelection",
+          "when": "editorHasSelection && resourceScheme == file",
+          "group": "navigation"
+        }
+      ]
+    },
     "configuration": {
       "title": "Recodeing",
       "properties": {

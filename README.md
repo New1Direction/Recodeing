@@ -30,8 +30,9 @@ for the intended experience and what still needs to be built and tested.
 | **Durable goal** | ImOrb's own agents work in separate containerized workspaces, with recorded state, checks, and budgets. | Follow a longer task through a managed host. |
 
 For a live browser view of a normal conversation, run `recode dashboard` and open its private
-local link. The [dashboard and editor guide](docs/DASHBOARD.md) covers the controls, VS Code and
-Neovim launchers, and their limits. The dashboard does not yet display swarm or ImOrb goals.
+local link. After building, try `./target/debug/recode dashboard --demo` without an AI account.
+The [dashboard and editor guide](docs/DASHBOARD.md) covers the controls, VS Code and Neovim
+launchers, and their limits. The dashboard does not yet display swarm or ImOrb goals.
 
 The local swarm and durable goals are separate workflows in the same project. The latter uses
 ImOrb's first-party agents, not the local agents running inside an orb.
@@ -128,7 +129,16 @@ trusting the project's MCP settings and approving that server's reviewed definit
 
 ## Offline demo
 
-After building, run a scripted swarm without an AI account or a model call:
+After building, try the browser dashboard with no AI account or model call:
+
+```sh
+./target/debug/recode dashboard --demo
+```
+
+Open its private link and choose **Try the demo**. Its answers are scripted and its project is
+temporary; see the [dashboard guide](docs/DASHBOARD.md) for setup and limits.
+
+You can also run a scripted swarm:
 
 ```sh
 RECODE_CHECKOUT="$PWD"

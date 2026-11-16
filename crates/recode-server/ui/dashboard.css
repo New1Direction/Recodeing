@@ -1023,3 +1023,121 @@ button:disabled {
     transition: none !important;
   }
 }
+
+.session-config,
+.demo-note,
+.receipt-card,
+.editor-context {
+  margin-top: 20px;
+  padding: 15px 17px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #1a1a22;
+}
+.session-config-heading,
+.receipt-heading,
+.editor-context-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.session-config-heading > span:last-child {
+  color: #b7b1c5;
+  font-size: 10px;
+}
+.session-config-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 14px 0 0;
+}
+.session-config-grid dt {
+  color: #9995a4;
+  font-size: 10px;
+}
+.session-config-grid dd {
+  color: #efecf4;
+  font-size: 11px;
+  margin: 5px 0 0;
+  overflow-wrap: anywhere;
+}
+.session-config p,
+.demo-note p,
+.receipt-card p,
+.editor-context p {
+  color: #aaa6b5;
+  font-size: 11px;
+  line-height: 1.55;
+  margin: 11px 0 0;
+}
+.demo-note {
+  border-color: #687a50;
+  background: #232a20;
+}
+.demo-note strong {
+  color: #dcf5bf;
+  font-size: 13px;
+}
+.receipt-card {
+  border-color: #4a5a43;
+  background: #1e2421;
+}
+.receipt-heading h2,
+.editor-context-heading h2 {
+  font-size: 15px;
+  margin: 7px 0 0;
+  overflow-wrap: anywhere;
+}
+.receipt-mark {
+  color: var(--lime);
+  font-size: 22px;
+}
+.receipt-card ul {
+  padding-left: 19px;
+  margin: 12px 0 0;
+  color: #dedbe4;
+  font-size: 11px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.receipt-card .receipt-limit {
+  color: #b4b2a9;
+  margin-bottom: 13px;
+}
+.editor-context {
+  border-color: #675a7a;
+  background: #23202b;
+}
+.editor-context pre {
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #18171e;
+  border: 1px solid #413a4b;
+  border-radius: 8px;
+  color: #ded9e9;
+  font:
+    11px/1.55 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
+  padding: 11px;
+  margin: 12px 0;
+}
+.editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.editor-actions span {
+  color: #aaa6b5;
+  font-size: 10px;
+}
+@media (max-width: 780px) {
+  .session-config-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

@@ -306,7 +306,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v55` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v56` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -320,7 +320,7 @@ The discovery object's fields are:
 | Field | Meaning |
 | --- | --- |
 | `format`, `version`, `line_protocol` | Format identifier, binary version and line protocol identifier. |
-| `dashboard` | The local single-session browser command, permissions and supported scope. |
+| `dashboard` | The local single-session browser command, demo, editor handoff, permissions, receipt limits and supported scope. |
 | `model_providers` | Provider choices, local endpoint restrictions, and model-substitution behavior. |
 | `file_edits` | Multi-file edit tool, bounds and preflight, atomicity, path and credential limitations. |
 | `json_input` | The flag, total-byte and message limits, text-only restriction, delivery rule, EOF requirement and support for controls. Duplicate keys are rejected. |

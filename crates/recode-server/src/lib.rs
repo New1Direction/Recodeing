@@ -42,6 +42,7 @@ const SOCKET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const HTML: &str = include_str!("../ui/index.html");
 const CSS: &str = include_str!("../ui/dashboard.css");
 const JS: &str = include_str!("../ui/dashboard.js");
+const RECEIPT_JS: &str = include_str!("../ui/receipt.js");
 
 /// Startup settings selected by the local operator, not by the browser.
 pub struct DashboardConfig {
@@ -51,8 +52,46 @@ pub struct DashboardConfig {
     pub project: PathBuf,
     /// Fixed arguments for the child process.
     pub child_args: Vec<OsString>,
+    /// Display information supplied by the local launcher, not verified provider status.
+    pub intro: SessionIntro,
     /// Port on 127.0.0.1, or zero for an available port.
     pub port: u16,
+    /// Stop listening after the one permitted session ends.
+    pub exit_after_session: bool,
+}
+
+/// The locally selected model settings and optional editor selection.
+#[derive(Clone, Debug)]
+pub struct SessionIntro {
+    /// `live`, `mock`, or the self-contained `demo`.
+    pub mode: String,
+    /// Selected provider, if a real provider is configured.
+    pub provider: Option<String>,
+    /// Selected model; this does not verify that the provider offers it.
+    pub model: Option<String>,
+    /// Permission mode chosen by the launcher.
+    pub gate: String,
+    /// Command sandbox policy chosen by the launcher.
+    pub booth: String,
+    /// An explicitly selected editor excerpt, not sent to the model automatically.
+    pub editor: Option<EditorSelection>,
+}
+
+/// A bounded editor excerpt held in memory for review before use.
+#[derive(Clone, Debug)]
+pub struct EditorSelection {
+    /// Project-relative source path.
+    pub path: String,
+    /// The selected text, potentially redacted.
+    pub text: String,
+    /// First selected line, one-based.
+    pub first_line: u32,
+    /// Last selected line, one-based.
+    pub last_line: u32,
+    /// Whether the editor had unsaved changes.
+    pub unsaved: bool,
+    /// Whether the launcher removed recognized credential material.
+    pub redacted: bool,
 }
 
 /// Errors starting or serving the local dashboard.
@@ -81,6 +120,7 @@ struct Shared {
     protocol: String,
     config: DashboardConfig,
     claimed: AtomicBool,
+    session_done: tokio::sync::Notify,
 }
 
 /// A bound dashboard, before its serving loop begins.
@@ -107,6 +147,7 @@ impl Dashboard {
             protocol: format!("recode-v1.{token}"),
             config,
             claimed: AtomicBool::new(false),
+            session_done: tokio::sync::Notify::new(),
         });
         Ok(Self {
             listener,
@@ -122,10 +163,15 @@ impl Dashboard {
 
     /// Serve until interrupted. A successful WebSocket connection consumes this instance.
     pub async fn serve(self) -> Result<(), DashboardError> {
-        let app = router(self.state);
+        let state = self.state;
+        let app = router(state.clone());
         axum::serve(self.listener, app)
-            .with_graceful_shutdown(async {
-                let _ = tokio::signal::ctrl_c().await;
+            .with_graceful_shutdown(async move {
+                if state.config.exit_after_session {
+                    tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = state.session_done.notified() => {} }
+                } else {
+                    let _ = tokio::signal::ctrl_c().await;
+                }
             })
             .await
             .map_err(DashboardError::Listener)
@@ -142,6 +188,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/", get(index))
         .route("/dashboard.css", get(css))
         .route("/dashboard.js", get(js))
+        .route("/receipt.js", get(receipt_js))
         .route("/session", get(upgrade))
         .with_state(state)
 }
@@ -199,6 +246,15 @@ async fn css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
 }
 async fn js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset(&headers, &state, "text/javascript; charset=utf-8", JS)
+}
+
+async fn receipt_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        RECEIPT_JS,
+    )
 }
 
 async fn upgrade(
@@ -309,8 +365,68 @@ impl StreamCheck {
     }
 }
 
+fn display_field(value: &str, max_bytes: usize) -> Option<(String, bool)> {
+    if value.len() > max_bytes {
+        return None;
+    }
+    let (clean, findings) = recode_tape::redact::redact_string(value);
+    if clean.len() > max_bytes || recode_tape::redact::redact_string(&clean).0 != clean {
+        return None;
+    }
+    Some((clean, !findings.is_empty()))
+}
+
+fn ready_event(config: &DashboardConfig) -> Value {
+    let project = config
+        .project
+        .to_str()
+        .and_then(|value| display_field(value, 4096));
+    let provider = config
+        .intro
+        .provider
+        .as_deref()
+        .and_then(|value| display_field(value, 1024));
+    let model = config
+        .intro
+        .model
+        .as_deref()
+        .and_then(|value| display_field(value, 1024));
+    let editor = config.intro.editor.as_ref().and_then(|selection| {
+        if recode_core::paths::sensitive_project_path(std::path::Path::new(&selection.path)) {
+            return None;
+        }
+        let (path, path_redacted) = display_field(&selection.path, 1024)?;
+        let (text, text_redacted) = display_field(&selection.text, 8192)?;
+        Some(
+            json!({"path":path, "text":text, "first_line":selection.first_line,
+            "last_line":selection.last_line, "unsaved":selection.unsaved,
+            "redacted":selection.redacted || path_redacted || text_redacted}),
+        )
+    });
+    let mode = match config.intro.mode.as_str() {
+        "live" | "mock" | "demo" => config.intro.mode.as_str(),
+        _ => "unknown",
+    };
+    let gate = match config.intro.gate.as_str() {
+        "ask" | "workspace" | "free" => config.intro.gate.as_str(),
+        _ => "unknown",
+    };
+    let booth = match config.intro.booth.as_str() {
+        "required" | "auto" | "off" => config.intro.booth.as_str(),
+        _ => "unknown",
+    };
+    json!({"type":"dashboard", "format":"recode-dashboard@v2", "subtype":"ready",
+        "project":project.as_ref().map(|item| &item.0),
+        "project_redacted":project.as_ref().is_some_and(|item| item.1),
+        "provider":provider.as_ref().map(|item| &item.0),
+        "model":model.as_ref().map(|item| &item.0),
+        "model_redacted":model.as_ref().is_some_and(|item| item.1),
+        "mode":mode, "gate":gate, "booth":booth,
+        "provider_verified":false, "editor_context":editor})
+}
+
 async fn notice(socket: &mut WebSocket, subtype: &str, message: &str) {
-    let value = json!({"type":"dashboard", "format":"recode-dashboard@v1", "subtype":subtype, "message":message});
+    let value = json!({"type":"dashboard", "format":"recode-dashboard@v2", "subtype":subtype, "message":message});
     let _ = tokio::time::timeout(
         SOCKET_TIMEOUT,
         socket.send(Message::Text(value.to_string().into())),
@@ -334,7 +450,15 @@ async fn write_input<W: AsyncWrite + Unpin>(
     )
 }
 
+struct SessionEnded(Arc<Shared>);
+impl Drop for SessionEnded {
+    fn drop(&mut self) {
+        self.0.session_done.notify_one();
+    }
+}
+
 async fn session(mut socket: WebSocket, state: Arc<Shared>) {
+    let _ended = SessionEnded(state.clone());
     let mut child = match Command::new(&state.config.executable)
         .args(&state.config.child_args)
         .current_dir(&state.config.project)
@@ -359,6 +483,16 @@ async fn session(mut socket: WebSocket, state: Arc<Shared>) {
         notice(&mut socket, "error", "Could not open the agent session.").await;
         return;
     };
+    if !matches!(
+        tokio::time::timeout(
+            SOCKET_TIMEOUT,
+            socket.send(Message::Text(ready_event(&state.config).to_string().into()))
+        )
+        .await,
+        Ok(Ok(()))
+    ) {
+        return;
+    }
     let mut output = FramedRead::new(output, LinesCodec::new_with_max_length(MAX_OUTPUT_LINE));
     let mut check = StreamCheck::new();
     let mut first_sent = false;
@@ -438,9 +572,19 @@ mod tests {
                 executable: PathBuf::new(),
                 project: PathBuf::new(),
                 child_args: vec![],
+                intro: SessionIntro {
+                    mode: "mock".into(),
+                    provider: None,
+                    model: None,
+                    gate: "ask".into(),
+                    booth: "required".into(),
+                    editor: None,
+                },
                 port: 0,
+                exit_after_session: false,
             },
             claimed: AtomicBool::new(false),
+            session_done: tokio::sync::Notify::new(),
         }
     }
 
@@ -466,6 +610,32 @@ mod tests {
             "recode-v1.secret-extra".parse().unwrap(),
         );
         assert!(!authenticated(&headers, &state));
+    }
+
+    #[test]
+    fn ready_metadata_is_unverified_redacted_and_excludes_sensitive_paths() {
+        let mut state = state();
+        state.config.project = PathBuf::from("/tmp/project");
+        state.config.intro.mode = "live".into();
+        state.config.intro.provider = Some("openai".into());
+        let secret = format!("{}{}", "AKIA", "1111111111111111");
+        state.config.intro.model = Some(format!("model-{secret}"));
+        state.config.intro.editor = Some(EditorSelection {
+            path: "src/main.rs".into(),
+            text: format!("key={secret}"),
+            first_line: 1,
+            last_line: 1,
+            unsaved: true,
+            redacted: false,
+        });
+        let ready = ready_event(&state.config);
+        assert_eq!(ready["format"], "recode-dashboard@v2");
+        assert_eq!(ready["project"], "/tmp/project");
+        assert_eq!(ready["provider_verified"], false);
+        assert_eq!(ready["editor_context"]["redacted"], true);
+        assert!(!ready.to_string().contains(&secret));
+        state.config.intro.editor.as_mut().unwrap().path = ".env".into();
+        assert!(ready_event(&state.config)["editor_context"].is_null());
     }
 
     #[test]

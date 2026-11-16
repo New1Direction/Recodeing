@@ -29,6 +29,7 @@ mod compact_draft;
 mod compact_page;
 mod compaction;
 mod context_take;
+mod dashboard;
 mod evaluation;
 mod imorb;
 mod line;
@@ -246,20 +247,29 @@ enum Command {
     /// Open a local, single-session browser dashboard for a normal conversation.
     Dashboard {
         /// Project to work in (defaults to the current directory).
-        #[arg(long, default_value = ".")]
-        project: PathBuf,
+        #[arg(long, conflicts_with = "demo")]
+        project: Option<PathBuf>,
         /// AI provider, selected explicitly.
-        #[arg(long, value_enum, default_value = "anthropic")]
-        provider: ProviderArg,
+        #[arg(long, value_enum, conflicts_with = "demo")]
+        provider: Option<ProviderArg>,
         /// Model ID, or set RECODE_MODEL.
-        #[arg(long, conflicts_with = "mock")]
+        #[arg(long, conflicts_with_all = ["mock", "demo"])]
         model: Option<String>,
         /// Use a local mock script instead of a provider.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "demo")]
         mock: Option<PathBuf>,
+        /// Run a self-contained scripted demonstration in a temporary project.
+        #[arg(long)]
+        demo: bool,
+        /// Read one bounded editor-context JSON line from stdin, then wait for EOF.
+        #[arg(long, conflicts_with = "demo")]
+        editor_context_stdin: bool,
         /// Loopback port (0 chooses an available port).
         #[arg(long, default_value_t = 0)]
         port: u16,
+        /// Exit the local listener when the single browser session ends.
+        #[arg(long)]
+        exit_after_session: bool,
     },
     /// Inspect, draft or apply a summary for an idle saved conversation.
     Compact {
@@ -462,10 +472,14 @@ async fn run_cli() -> Result<()> {
                 project,
                 provider,
                 mut model,
-                mock,
+                mut mock,
+                demo,
+                editor_context_stdin,
                 port,
+                exit_after_session,
             } => {
-                if model.is_none() && mock.is_none() {
+                let provider = provider.unwrap_or(ProviderArg::Anthropic);
+                if model.is_none() && mock.is_none() && !demo {
                     model = match std::env::var("RECODE_MODEL") {
                         Ok(value) if !value.trim().is_empty() => Some(value),
                         Ok(_) | Err(std::env::VarError::NotPresent) => {
@@ -476,12 +490,58 @@ async fn run_cli() -> Result<()> {
                         }
                     };
                 }
-                let project = project
+                let demo_dir = if demo {
+                    let temp = tempfile::tempdir().context("cannot create demo workspace")?;
+                    std::fs::create_dir(temp.path().join("project"))
+                        .context("cannot create demo project")?;
+                    let script = temp.path().join("mock.json");
+                    std::fs::write(&script, dashboard::DEMO_SCRIPT)
+                        .context("cannot prepare demo script")?;
+                    mock = Some(script);
+                    Some(temp)
+                } else {
+                    None
+                };
+                let project = demo_dir
+                    .as_ref()
+                    .map(|temp| temp.path().join("project"))
+                    .or(project)
+                    .unwrap_or_else(|| PathBuf::from("."))
                     .canonicalize()
                     .context("cannot open dashboard project")?;
                 if !project.is_dir() {
                     bail!("the dashboard project must be a directory");
                 }
+                let editor = if editor_context_stdin {
+                    Some(dashboard::read_editor_selection(std::io::stdin().lock())?)
+                } else {
+                    None
+                };
+                let provider_name = match provider {
+                    ProviderArg::Anthropic => "anthropic",
+                    ProviderArg::Openai => "openai",
+                    ProviderArg::Local => "local",
+                    ProviderArg::Openrouter => "openrouter",
+                };
+                let mode = if demo {
+                    "demo"
+                } else if mock.is_some() {
+                    "mock"
+                } else {
+                    "live"
+                };
+                let intro = recode_server::SessionIntro {
+                    mode: mode.into(),
+                    provider: if mode == "live" {
+                        Some(provider_name.into())
+                    } else {
+                        None
+                    },
+                    model: if mode == "live" { model.clone() } else { None },
+                    gate: "ask".into(),
+                    booth: "required".into(),
+                    editor,
+                };
                 let mut child_args = vec![
                     "--no-save".into(),
                     "--gate".into(),
@@ -491,13 +551,7 @@ async fn run_cli() -> Result<()> {
                     "--live-input".into(),
                     "--stream-json".into(),
                     "--provider".into(),
-                    match provider {
-                        ProviderArg::Anthropic => "anthropic",
-                        ProviderArg::Openai => "openai",
-                        ProviderArg::Local => "local",
-                        ProviderArg::Openrouter => "openrouter",
-                    }
-                    .into(),
+                    provider_name.into(),
                 ];
                 if let Some(model) = model {
                     child_args.extend(["--model".into(), model.into()]);
@@ -515,7 +569,9 @@ async fn run_cli() -> Result<()> {
                         .context("cannot locate recode executable")?,
                     project,
                     child_args,
+                    intro,
                     port,
+                    exit_after_session,
                 })
                 .await?;
                 println!(
@@ -526,6 +582,7 @@ async fn run_cli() -> Result<()> {
                     "Keep this terminal open. Closing the browser interrupts the session; inspect any changes before retrying."
                 );
                 dashboard.serve().await?;
+                drop(demo_dir);
                 Ok(())
             }
             Command::Compact { action } => compaction::run(action).await,
