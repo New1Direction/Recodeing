@@ -2,11 +2,15 @@
 
 ![A team of small floating robots gathered around a luminous glass workspace.](docs/assets/orb-swarm-hero.png)
 
-**A coding team, with room to think and work.**
+**Build software with a coding assistant you can follow.**
 
 Recodeing is an early-stage coding assistant you run from your terminal. Give it a task and
 its agents can investigate, build a proposal, and review it. The included ImOrb runtime adds
 durable workspaces and budgeted goals for work you want to follow over time.
+
+Our goal is to make it easier for beginners and experienced developers to describe a task,
+understand what happened, and choose what to do next. Read the [product direction](docs/PRODUCT_DIRECTION.md)
+for the intended experience and what still needs to be built and tested.
 
 [Understand the project](docs/EXPLAINED.md) · [Try the offline demo](#offline-demo) · [Set up workspaces](docs/IMORB.md) · [Explore the interactive guide](docs/explorer.html) · [Documentation](docs/README.md)
 
@@ -208,6 +212,7 @@ evidence, and limitations.
 | [Swarm guide](docs/SWARM_GUIDE.md) | Follow a local task from investigation to handoff |
 | [Workspace guide](docs/IMORB.md) | Set up and follow durable ImOrb goals |
 | [Live dashboard and editors](docs/DASHBOARD.md) | Run the local dashboard and launch it from VS Code or Neovim |
+| [Product direction](docs/PRODUCT_DIRECTION.md) | The everyday experience we are aiming for and how to measure it |
 | [Safety and boundaries](docs/SAFETY.md) | Permissions, copies, model providers, and data |
 | [FAQ](docs/FAQ.md) · [CLI reference](docs/REFERENCE.md) | Answers, commands, and implementation limits |
 | [Architecture](docs/ARCHITECTURE.md) · [Contributing](docs/CONTRIBUTING.md) | Internals, contracts, and validation |

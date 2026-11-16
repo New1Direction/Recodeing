@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="470" viewBox="0 0 1600 470" role="img" aria-labelledby="title desc">
+  <title id="title">The proposed everyday journey</title>
+  <desc id="desc">A person describes a task, chooses a project and access, follows observed work, reviews available evidence, and decides what to do next. This is a product direction and not a claim that every step is implemented today.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#171622"/><stop offset="1" stop-color="#0e1119"/></linearGradient>
+    <linearGradient id="card" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#2c2937"/><stop offset="1" stop-color="#1a1b25"/></linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#c9f095"/></marker>
+  </defs>
+  <rect width="1600" height="470" rx="24" fill="url(#background)"/>
+  <circle cx="1455" cy="20" r="165" fill="none" stroke="#4d4662" opacity=".5"/>
+  <circle cx="1455" cy="20" r="210" fill="none" stroke="#4d4662" opacity=".25"/>
+  <g font-family="Arial, sans-serif">
+    <text x="55" y="58" fill="#d1f3a3" font-size="17" font-weight="700" letter-spacing="3">RECODEING / PRODUCT DIRECTION</text>
+    <text x="55" y="106" fill="#f8f5fb" font-size="31" font-weight="700">A clear path from an idea to a useful result.</text>
+    <path d="M55 132H1545" stroke="#3a3545"/>
+    <g stroke="#c9f095" stroke-width="2" fill="none" stroke-linecap="round">
+      <path d="M320 245H350" marker-end="url(#arrow)"/>
+      <path d="M620 245H650" marker-end="url(#arrow)"/>
+      <path d="M920 245H950" marker-end="url(#arrow)"/>
+      <path d="M1220 245H1250" marker-end="url(#arrow)"/>
+    </g>
+    <g fill="url(#card)" stroke="#524d60">
+      <rect x="55" y="177" width="265" height="139" rx="17"/>
+      <rect x="355" y="177" width="265" height="139" rx="17"/>
+      <rect x="655" y="177" width="265" height="139" rx="17"/>
+      <rect x="955" y="177" width="265" height="139" rx="17"/>
+      <rect x="1255" y="177" width="290" height="139" rx="17"/>
+    </g>
+    <g font-size="14" font-weight="700" letter-spacing="2" fill="#c5b5ee">
+      <text x="76" y="209">01 / DESCRIBE</text><text x="376" y="209">02 / PREPARE</text>
+      <text x="676" y="209">03 / FOLLOW</text><text x="976" y="209">04 / REVIEW</text>
+      <text x="1276" y="209">05 / DECIDE</text>
+    </g>
+    <g font-size="24" font-weight="700" fill="#f6f3fa">
+      <text x="76" y="251">Say what you need</text><text x="376" y="251">Choose the project</text>
+      <text x="676" y="251">Follow the work</text><text x="976" y="251">See the evidence</text>
+      <text x="1276" y="251">Choose what is next</text>
+    </g>
+    <g font-size="16" fill="#bdb9c9">
+      <text x="76" y="284">Use your own words</text><text x="376" y="284">Review access and sharing</text>
+      <text x="676" y="284">Status and details</text><text x="976" y="284">Changes, checks, unknowns</text>
+      <text x="1276" y="284">Review, continue or stop</text>
+    </g>
+    <path d="M55 358H1545" stroke="#3a3545"/>
+    <circle cx="64" cy="398" r="5" fill="#c9f095"/>
+    <text x="82" y="404" fill="#c6c2ce" font-size="17">For beginners and developers. This is the intended journey; not every step is implemented yet.</text>
+  </g>
+</svg>

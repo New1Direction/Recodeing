@@ -11,6 +11,7 @@ small team and leaves the decision to apply a proposal with you.
 | I want to… | Start here |
 | --- | --- |
 | Understand the combined project in plain English | [Recodeing, explained](EXPLAINED.md) |
+| Understand the intended everyday experience | [Product direction](PRODUCT_DIRECTION.md) |
 | Explore the original local swarm | [Overview](OVERVIEW.md) |
 | Build it and run an offline demo | [Getting started](GETTING_STARTED.md) |
 | Follow a task through the swarm | [Swarm guide](SWARM_GUIDE.md) |

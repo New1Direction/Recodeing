@@ -3,6 +3,8 @@
 Recodeing is an early combined terminal assistant and workspace runtime. It is not yet at
 feature parity with Amp or Reason, and it has not been shown to outperform either product. This
 page records a practical starting point for closing the gap; it is not an exhaustive inventory.
+The [product direction](PRODUCT_DIRECTION.md) sets the intended everyday experience for beginners
+and developers and a proposed way to compare outcomes, not just feature lists.
 
 ## What the comparison shows
 
