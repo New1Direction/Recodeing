@@ -29,6 +29,8 @@ The local swarm and durable goals are separate workflows in the same project. Th
 ImOrb's first-party agents, not the local agents running inside an orb.
 For a normal conversation, you can also opt into bounded [read-only helpers](docs/REFERENCE.md#read-only-delegated-investigations)
 that can run in parallel with a shared request limit.
+The normal agent and swarm builder can make bounded exact edits across multiple existing files;
+these edits are checked before writing but are not atomic. See the [reference](docs/REFERENCE.md).
 
 ## From task to proposal
 
@@ -126,6 +128,21 @@ cat hello.txt
 The original file still says `before`. The swarm prints the location of its retained workspace and
 proposal; inspect it there and remove the workspace when finished. Fixed responses exercise the
 workflow, not model quality.
+
+To try a scripted multi-file edit in another temporary directory:
+
+```sh
+mkdir -p "$RECODE_DEMO/multi"
+printf 'first\n' > "$RECODE_DEMO/multi/a.txt"
+printf 'second\n' > "$RECODE_DEMO/multi/b.txt"
+cd "$RECODE_DEMO/multi"
+"$RECODE_CHECKOUT/target/debug/recode" --no-save \
+  --mock "$RECODE_CHECKOUT/examples/mock-multifile-edit.json" -x "Update both files"
+cat a.txt b.txt
+```
+
+The files should now say `one` and `two`. This scripted example calls no model; inspect the files
+and the tool result rather than relying on its fixed final message.
 
 ## Run a local swarm
 

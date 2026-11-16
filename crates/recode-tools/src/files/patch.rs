@@ -1,0 +1,534 @@
+//! Bounded exact replacements across existing files.
+//!
+//! All edits are prepared before the first write, but this is not a filesystem transaction.
+//! Concurrent writers can race the checks; an interrupted or failed replacement can leave a
+//! partial result. Do not automatically repeat an uncertain attempt.
+
+use super::{check_path, normalized_file_path, open_read_file, read_open_content};
+use crate::command::ExecutionOptions;
+use recode_core::ToolOutput;
+use serde_json::{Value, json};
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// Maximum number of distinct existing files in one patch.
+// Gate approvals list at most eight write paths, so every requested path remains visible.
+pub const PATCH_MAX_EDITS: usize = 8;
+/// Maximum bytes in any input file or replacement result.
+pub const PATCH_MAX_FILE_BYTES: usize = 256 * 1024;
+/// Maximum combined bytes of paths and replacement text in a call.
+pub const PATCH_MAX_INPUT_BYTES: usize = 512 * 1024;
+/// Maximum bytes of the redacted diff body, excluding the truncation notice.
+pub const PATCH_MAX_DIFF_BYTES: usize = 24 * 1024;
+
+struct Edit {
+    relative: PathBuf,
+    path: PathBuf,
+    old: String,
+    new: String,
+}
+
+pub(super) struct PreparedPatch {
+    edits: Vec<Edit>,
+}
+
+struct Candidate {
+    relative: PathBuf,
+    path: PathBuf,
+    original: String,
+    updated: String,
+    diff: String,
+    metadata: fs::Metadata,
+}
+
+fn contains_credential(text: &str) -> bool {
+    !recode_tape::redact::redact_string(text).1.is_empty()
+}
+
+fn unsafe_path_text(text: &str) -> bool {
+    text.chars().any(|ch| {
+        ch.is_control()
+            || matches!(ch, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    })
+}
+
+pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, String> {
+    let object = input.as_object().ok_or("input must be an object")?;
+    if object.len() != 1 || !object.contains_key("edits") {
+        return Err("patch_files accepts only an edits array".into());
+    }
+    let entries = object["edits"].as_array().ok_or("edits must be an array")?;
+    if entries.is_empty() || entries.len() > PATCH_MAX_EDITS {
+        return Err(format!("provide between 1 and {PATCH_MAX_EDITS} edits"));
+    }
+    let mut edits: Vec<Edit> = Vec::with_capacity(entries.len());
+    let mut total = 0usize;
+    for entry in entries {
+        let object = entry.as_object().ok_or("each edit must be an object")?;
+        if object.len() != 3
+            || !["path", "old_text", "new_text"]
+                .iter()
+                .all(|key| object.contains_key(*key))
+        {
+            return Err("each edit needs only path, old_text and new_text".into());
+        }
+        let path = object["path"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or("path must be a non-empty string")?;
+        let old = object["old_text"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or("old_text must be a non-empty string")?;
+        let new = object["new_text"]
+            .as_str()
+            .ok_or("new_text must be a string")?;
+        if old == new {
+            return Err("old_text and new_text must differ".into());
+        }
+        total = total
+            .checked_add(path.len())
+            .and_then(|n| n.checked_add(old.len()))
+            .and_then(|n| n.checked_add(new.len()))
+            .ok_or("patch input size overflowed")?;
+        if total > PATCH_MAX_INPUT_BYTES {
+            return Err(format!("patch input exceeds {PATCH_MAX_INPUT_BYTES} bytes"));
+        }
+        if old.contains('\0') || new.contains('\0') {
+            return Err("binary edit text is not supported".into());
+        }
+        if unsafe_path_text(path)
+            || contains_credential(path)
+            || contains_credential(old)
+            || contains_credential(new)
+        {
+            return Err("patch contains unsafe or credential-like text".into());
+        }
+        let requested = Path::new(path);
+        if requested.is_absolute() {
+            return Err("patch paths must be project-relative".into());
+        }
+        let relative = normalized_file_path(requested)?;
+        if edits.iter().any(|edit| edit.relative == relative) {
+            return Err("patch paths must be distinct after normalization".into());
+        }
+        let path = root.join(&relative);
+        check_path(root, &path).map_err(|_| "a patch path cannot be used safely")?;
+        edits.push(Edit {
+            relative,
+            path,
+            old: old.to_owned(),
+            new: new.to_owned(),
+        });
+    }
+    Ok(PreparedPatch { edits })
+}
+
+fn cancelled(options: &ExecutionOptions) -> bool {
+    options
+        .cancel
+        .as_ref()
+        .is_some_and(|cancel| cancel.is_cancelled())
+}
+
+fn safe_label(path: &Path) -> Result<String, String> {
+    let text = path.to_str().ok_or("patch path is not UTF-8")?;
+    crate::encode_display_text(text)
+}
+
+impl PreparedPatch {
+    pub(super) fn paths(&self) -> Vec<PathBuf> {
+        self.edits.iter().map(|edit| edit.path.clone()).collect()
+    }
+
+    fn candidates(
+        &self,
+        root: &Path,
+        options: &ExecutionOptions,
+    ) -> Result<Vec<Candidate>, String> {
+        let mut candidates = Vec::with_capacity(self.edits.len());
+        #[cfg(unix)]
+        let mut identities = Vec::with_capacity(self.edits.len());
+        for edit in &self.edits {
+            if cancelled(options) {
+                return Err("patch cancelled before writing".into());
+            }
+            let label = safe_label(&edit.relative)?;
+            check_path(root, &edit.path).map_err(|_| format!("cannot safely inspect {label}"))?;
+            let file = open_read_file(root, &edit.path)
+                .map_err(|_| format!("cannot open {label} as an unlinked regular file"))?;
+            let metadata = file
+                .metadata()
+                .map_err(|_| format!("cannot inspect {label}"))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if metadata.mode() & 0o7000 != 0 {
+                    return Err(format!("{label} has unsupported special permission bits"));
+                }
+                let identity = (metadata.dev(), metadata.ino());
+                if identities.contains(&identity) {
+                    return Err("two patch paths refer to the same file".into());
+                }
+                identities.push(identity);
+            }
+            if !attributes_clear(&file) {
+                return Err(format!(
+                    "cannot safely preserve visible attributes or ACLs on {label}"
+                ));
+            }
+            let original = read_open_content(file, PATCH_MAX_FILE_BYTES)
+                .map_err(|_| format!("cannot read {label} as a bounded UTF-8 file"))?;
+            if contains_credential(&original) {
+                return Err(format!("{label} contains recognized credential-like text"));
+            }
+            let start = original
+                .find(&edit.old)
+                .ok_or_else(|| format!("old_text did not match {label}"))?;
+            let first_char = edit
+                .old
+                .chars()
+                .next()
+                .ok_or("old_text is empty")?
+                .len_utf8();
+            if original[start + first_char..].contains(&edit.old) {
+                return Err(format!("old_text matched more than once in {label}"));
+            }
+            let end = start + edit.old.len();
+            let size = original
+                .len()
+                .checked_sub(edit.old.len())
+                .and_then(|n| n.checked_add(edit.new.len()))
+                .ok_or("patched file size overflowed")?;
+            if size > PATCH_MAX_FILE_BYTES {
+                return Err(format!(
+                    "patched {label} exceeds {PATCH_MAX_FILE_BYTES} bytes"
+                ));
+            }
+            let mut updated = String::with_capacity(size);
+            updated.push_str(&original[..start]);
+            updated.push_str(&edit.new);
+            updated.push_str(&original[end..]);
+            if contains_credential(&updated) {
+                return Err(format!(
+                    "patched {label} contains recognized credential-like text"
+                ));
+            }
+            let diff = recode_ffi::diff_unified(
+                original.as_bytes(),
+                updated.as_bytes(),
+                "before",
+                "after",
+            )
+            .map_err(|_| format!("cannot prepare a diff for {label}"))?;
+            let diff = crate::redact_complete_output(&diff.text)?;
+            candidates.push(Candidate {
+                relative: edit.relative.clone(),
+                path: edit.path.clone(),
+                original,
+                updated,
+                diff,
+                metadata,
+            });
+        }
+        Ok(candidates)
+    }
+
+    pub(super) fn run(&self, root: &Path, options: &ExecutionOptions) -> ToolOutput {
+        self.run_with_writer(root, options, |candidate| write_existing(root, candidate))
+    }
+
+    fn run_with_writer(
+        &self,
+        root: &Path,
+        options: &ExecutionOptions,
+        mut write: impl FnMut(&Candidate) -> Result<(), String>,
+    ) -> ToolOutput {
+        let candidates = match self.candidates(root, options) {
+            Ok(candidates) => candidates,
+            Err(message) => return known_error(message, cancelled(options)),
+        };
+        // Recheck every file before the first write, then each file immediately before replacing
+        // it. These comparisons cannot prevent a concurrent change after the last check.
+        for candidate in &candidates {
+            if cancelled(options) {
+                return known_error("patch cancelled before writing", true);
+            }
+            if !unchanged(root, candidate) {
+                return known_error(
+                    "a patch target changed or became unavailable; no files were written",
+                    false,
+                );
+            }
+        }
+        let (preview, truncated) = match preview(&candidates) {
+            Ok(preview) => preview,
+            Err(_) => {
+                return known_error(
+                    "cannot safely prepare the patch preview; no files were written",
+                    false,
+                );
+            }
+        };
+        let mut written = 0usize;
+        for candidate in &candidates {
+            if cancelled(options) || !unchanged(root, candidate) {
+                return if written == 0 {
+                    known_error(
+                        "patch stopped before writing; inspect the targets",
+                        cancelled(options),
+                    )
+                } else {
+                    unknown_error(written)
+                };
+            }
+            // Once a write is attempted, an I/O error cannot prove that nothing changed.
+            if write(candidate).is_err() {
+                return unknown_error(written);
+            }
+            written += 1;
+        }
+        ToolOutput::ok(preview).with_data(
+            json!({"files_updated":written, "diff_truncated":truncated, "outcome_unknown":false}),
+        )
+    }
+}
+
+fn unchanged(root: &Path, candidate: &Candidate) -> bool {
+    if check_path(root, &candidate.path).is_err() {
+        return false;
+    }
+    let Ok(file) = open_read_file(root, &candidate.path) else {
+        return false;
+    };
+    if !file
+        .metadata()
+        .is_ok_and(|current| same_metadata(&current, &candidate.metadata))
+        || !attributes_clear(&file)
+    {
+        return false;
+    }
+    read_open_content(file, PATCH_MAX_FILE_BYTES).is_ok_and(|current| current == candidate.original)
+}
+
+#[cfg(unix)]
+fn same_metadata(current: &fs::Metadata, expected: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    current.is_file()
+        && current.dev() == expected.dev()
+        && current.ino() == expected.ino()
+        && current.nlink() == 1
+        && current.mode() == expected.mode()
+        && current.uid() == expected.uid()
+        && current.gid() == expected.gid()
+}
+
+#[cfg(not(unix))]
+fn same_metadata(current: &fs::Metadata, expected: &fs::Metadata) -> bool {
+    current.is_file() && current.permissions().readonly() == expected.permissions().readonly()
+}
+
+#[cfg(unix)]
+fn attributes_clear(file: &fs::File) -> bool {
+    matches!(recode_ffi::file_has_visible_xattrs(file), Ok(false))
+}
+
+#[cfg(not(unix))]
+fn attributes_clear(_file: &fs::File) -> bool {
+    false
+}
+
+fn preview(candidates: &[Candidate]) -> Result<(String, bool), String> {
+    let mut text = format!(
+        "Updated {} file(s) with exact replacements.\n",
+        candidates.len()
+    );
+    for candidate in candidates {
+        text.push_str(&format!(
+            "\n{}\n{}",
+            safe_label(&candidate.relative)?,
+            candidate.diff
+        ));
+    }
+    // Redact the complete preview before shortening it so truncation cannot expose a partial key.
+    let text = crate::redact_complete_output(&text)?;
+    let mut end = text.len().min(PATCH_MAX_DIFF_BYTES);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let truncated = end < text.len();
+    let mut preview = text[..end].to_owned();
+    if truncated {
+        preview.push_str("\n[diff truncated; inspect the files for all changes]");
+    }
+    Ok((preview, truncated))
+}
+
+fn write_existing(root: &Path, candidate: &Candidate) -> Result<(), String> {
+    let parent = candidate.path.parent().ok_or("file has no parent")?;
+    let metadata = fs::symlink_metadata(&candidate.path).map_err(|_| "cannot inspect target")?;
+    if !same_metadata(&metadata, &candidate.metadata) {
+        return Err("target metadata changed".into());
+    }
+    let mut temporary =
+        tempfile::NamedTempFile::new_in(parent).map_err(|_| "cannot create temporary file")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let temp_metadata = temporary
+            .as_file()
+            .metadata()
+            .map_err(|_| "cannot inspect temporary file")?;
+        if temp_metadata.uid() != metadata.uid() || temp_metadata.gid() != metadata.gid() {
+            return Err("cannot preserve ownership".into());
+        }
+    }
+    if !attributes_clear(temporary.as_file()) {
+        return Err("cannot safely preserve temporary file attributes".into());
+    }
+    temporary
+        .write_all(candidate.updated.as_bytes())
+        .map_err(|_| "cannot write temporary file")?;
+    temporary
+        .as_file()
+        .set_permissions(metadata.permissions())
+        .map_err(|_| "cannot preserve permissions")?;
+    temporary
+        .as_file()
+        .sync_all()
+        .map_err(|_| "cannot sync temporary file")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let temp_metadata = temporary
+            .as_file()
+            .metadata()
+            .map_err(|_| "cannot inspect temporary file")?;
+        if temp_metadata.uid() != metadata.uid()
+            || temp_metadata.gid() != metadata.gid()
+            || temp_metadata.mode() != metadata.mode()
+        {
+            return Err("cannot preserve target ownership or mode".into());
+        }
+    }
+    if !attributes_clear(temporary.as_file()) || !unchanged(root, candidate) {
+        return Err("target or temporary file changed".into());
+    }
+    temporary
+        .persist(&candidate.path)
+        .map_err(|_| "cannot replace target")?;
+    Ok(())
+}
+
+fn known_error(message: impl Into<String>, cancelled: bool) -> ToolOutput {
+    ToolOutput::error(message).with_data(
+        json!({"error":"patch_not_applied", "cancelled":cancelled, "outcome_unknown":false}),
+    )
+}
+
+fn unknown_error(written: usize) -> ToolOutput {
+    ToolOutput::error("patch stopped after files may have changed; inspect the project before retrying")
+        .with_data(json!({"error":"patch_outcome_unknown", "files_confirmed_written":written, "outcome_unknown":true}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_write_error_after_replacement_reports_an_unknown_partial_outcome() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join("a"), "first").unwrap();
+        fs::write(root.join("b"), "second").unwrap();
+        let patch = prepare(
+            &json!({"edits":[
+                {"path":"a", "old_text":"first", "new_text":"one"},
+                {"path":"b", "old_text":"second", "new_text":"two"}
+            ]}),
+            &root,
+        )
+        .unwrap();
+        let mut calls = 0;
+        let result = patch.run_with_writer(&root, &ExecutionOptions::default(), |candidate| {
+            calls += 1;
+            write_existing(&root, candidate)?;
+            if calls == 2 {
+                Err("simulated lost acknowledgement".into())
+            } else {
+                Ok(())
+            }
+        });
+        assert!(result.is_error);
+        assert_eq!(result.data["outcome_unknown"], true);
+        assert_eq!(result.data["files_confirmed_written"], 1);
+        // The failed call did change the second file. It must not be reported as unwritten.
+        assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "one");
+        assert_eq!(fs::read_to_string(root.join("b")).unwrap(), "two");
+    }
+
+    #[test]
+    fn a_changed_later_target_is_not_overwritten_after_an_earlier_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join("a"), "first").unwrap();
+        fs::write(root.join("b"), "second").unwrap();
+        let patch = prepare(
+            &json!({"edits":[
+                {"path":"a", "old_text":"first", "new_text":"one"},
+                {"path":"b", "old_text":"second", "new_text":"two"}
+            ]}),
+            &root,
+        )
+        .unwrap();
+        let result = patch.run_with_writer(&root, &ExecutionOptions::default(), |candidate| {
+            write_existing(&root, candidate)?;
+            fs::write(root.join("b"), "external change").map_err(|error| error.to_string())?;
+            Ok(())
+        });
+        assert!(result.is_error);
+        assert_eq!(result.data["outcome_unknown"], true);
+        assert_eq!(result.data["files_confirmed_written"], 1);
+        assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "one");
+        assert_eq!(
+            fs::read_to_string(root.join("b")).unwrap(),
+            "external change"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_changed_later_mode_is_not_overwritten_after_an_earlier_write() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join("a"), "first").unwrap();
+        fs::write(root.join("b"), "second").unwrap();
+        fs::set_permissions(root.join("b"), fs::Permissions::from_mode(0o644)).unwrap();
+        let patch = prepare(
+            &json!({"edits":[
+                {"path":"a", "old_text":"first", "new_text":"one"},
+                {"path":"b", "old_text":"second", "new_text":"two"}
+            ]}),
+            &root,
+        )
+        .unwrap();
+        let result = patch.run_with_writer(&root, &ExecutionOptions::default(), |candidate| {
+            write_existing(&root, candidate)?;
+            fs::set_permissions(root.join("b"), fs::Permissions::from_mode(0o600))
+                .map_err(|error| error.to_string())?;
+            Ok(())
+        });
+        assert!(result.is_error);
+        assert_eq!(result.data["outcome_unknown"], true);
+        assert_eq!(result.data["files_confirmed_written"], 1);
+        assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "one");
+        assert_eq!(fs::read_to_string(root.join("b")).unwrap(), "second");
+        assert_eq!(
+            fs::metadata(root.join("b")).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+}

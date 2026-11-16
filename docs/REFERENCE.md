@@ -71,6 +71,27 @@ when a diff is redacted or shortened. If a command's output exceeded capture lim
 interrupted, its streams are omitted because partial credentials may not be recognizable. The
 known exit status is retained, and the command is not repeated automatically.
 
+The normal agent and swarm builder can use `patch_files` to make one exact replacement in each of
+up to eight existing project files in one call. It checks every target and replacement before the
+first write; permission checks cover every path. Paths must be distinct, relative and free of
+links, and each file is limited to 256 KiB. The combined path and replacement input is limited
+to 512 KiB. It refuses recognized credential-like text in inputs or files. The returned diff body
+is capped at 24 KiB and is redacted before shortening. On Unix, preflight also refuses two paths
+that identify the same file, including case aliases on a case-insensitive filesystem. It refuses
+special permission bits and files with visible extended attributes or ACLs, and stops if it cannot
+verify attributes. It checks that each replacement can retain the original owner, group and mode.
+
+**Multi-file edit limits:** `patch_files` does not create or delete files, parse unified patches,
+or perform fuzzy matching. It replaces exact text, including line endings, without automatically
+changing the file's style. It is not a transaction: concurrent writers, a crash or an I/O error
+can leave only some files changed. If a write was attempted and its outcome is uncertain, the
+turn stops without an automatic retry; inspect the files before continuing. The path and content
+checks can race another process, cancellation can wait for file I/O or diff generation, and the
+credential detector can miss secrets or reject harmless text. The normal gate and protected-path
+checks apply to every target. Custom hooks or per-tool rules that name only `edit_file` or
+`write_file` do not automatically cover `patch_files`; update those matchers as needed. Some
+filesystem attributes may be hidden from the check, and timestamps are not preserved.
+
 Conversations are saved to `~/.local/share/recode/recode.db` by default. `RECODE_HOME` moves the
 data under that directory. The command prints the take ID; use `--list-takes` to list saved takes
 and `--resume TAKE_ID` to continue a completed take from its original project with the same
@@ -196,7 +217,7 @@ again. Swarm roles do not receive these tools.
 
 ## JSON output for scripts
 
-`recode capabilities` prints a `recode-cli-capabilities@v47` JSON object describing the built-in
+`recode capabilities` prints a `recode-cli-capabilities@v48` JSON object describing the built-in
 JSON input and output limits, questions, skills, and delegation support. It does not contact a
 provider or open a project. Older builds can report earlier versions; clients should inspect the
 format and ignore fields they do not recognize.
@@ -210,6 +231,7 @@ The discovery object's fields are:
 | Field | Meaning |
 | --- | --- |
 | `format`, `version`, `line_protocol` | Format identifier, binary version and line protocol identifier. |
+| `file_edits` | Multi-file edit tool, bounds and preflight, atomicity, path and credential limitations. |
 | `json_input` | The flag, total-byte and message limits, text-only restriction, delivery rule, EOF requirement and support for controls. Duplicate keys are rejected. |
 | `json_output` | The flag, line and queue limits, per-request usage meters, context-window reporting, response progress, and whether a result may be missing after an output failure. Lifetime usage on resume and actual cost are unknown. |
 | `live_json_input` | The live-input flag, byte and queue limits, EOF behavior and supported controls. |

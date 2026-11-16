@@ -1,0 +1,19 @@
+{
+  "format": "recode-mock@v1",
+  "steps": [
+    {
+      "tool_calls": [
+        {
+          "name": "patch_files",
+          "input": {
+            "edits": [
+              {"path": "a.txt", "old_text": "first", "new_text": "one"},
+              {"path": "b.txt", "old_text": "second", "new_text": "two"}
+            ]
+          }
+        }
+      ]
+    },
+    {"text": "The scripted multi-file edit finished."}
+  ]
+}

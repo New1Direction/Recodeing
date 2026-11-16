@@ -1,0 +1,311 @@
+use recode_core::{CancellationToken, ToolCall};
+use recode_tools::ExecutionOptions;
+use serde_json::{Value, json};
+use std::fs;
+use std::path::Path;
+
+fn call(edits: Value) -> ToolCall {
+    ToolCall {
+        id: "patch".into(),
+        name: "patch_files".into(),
+        input: json!({"edits":edits}),
+    }
+}
+
+fn run(root: &Path, edits: Value) -> recode_core::ToolOutput {
+    recode_tools::prepare(&call(edits), root).unwrap().run(root)
+}
+
+#[test]
+fn a_later_mismatch_or_overlapping_match_leaves_every_file_unchanged() {
+    for (second, old) in [("different", "missing"), ("aaaa", "aa"), ("😀😀😀", "😀😀")] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join("a"), "first").unwrap();
+        fs::write(root.join("b"), second).unwrap();
+        let output = run(
+            &root,
+            json!([
+                {"path":"a", "old_text":"first", "new_text":"changed"},
+                {"path":"b", "old_text":old, "new_text":"changed"}
+            ]),
+        );
+        assert!(output.is_error);
+        assert_eq!(output.data["outcome_unknown"], false);
+        assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
+        assert_eq!(fs::read_to_string(root.join("b")).unwrap(), second);
+    }
+}
+
+#[test]
+fn duplicate_normalized_paths_and_invalid_text_are_rejected_before_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a"), "before").unwrap();
+    let cases = [
+        json!([
+            {"path":"a", "old_text":"before", "new_text":"first"},
+            {"path":"./a", "old_text":"before", "new_text":"second"}
+        ]),
+        json!([{"path":"../a", "old_text":"before", "new_text":"after"}]),
+        json!([{"path":"a", "old_text":"before", "new_text":"after\0"}]),
+        json!([{"path":"a", "old_text":"before", "new_text":"before"}]),
+    ];
+    for edits in cases {
+        assert!(recode_tools::prepare(&call(edits), &root).is_err());
+        assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "before");
+    }
+}
+
+#[test]
+fn missing_or_oversized_later_files_leave_earlier_files_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a"), "first").unwrap();
+    let edits = || {
+        json!([
+            {"path":"a", "old_text":"first", "new_text":"changed"},
+            {"path":"b", "old_text":"before", "new_text":"after"}
+        ])
+    };
+    let missing = run(&root, edits());
+    assert!(missing.is_error);
+    assert_eq!(missing.data["outcome_unknown"], false);
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
+    assert!(!root.join("b").exists());
+
+    fs::write(
+        root.join("b"),
+        "b".repeat(recode_tools::PATCH_MAX_FILE_BYTES + 1),
+    )
+    .unwrap();
+    let oversized = run(&root, edits());
+    assert!(oversized.is_error);
+    assert_eq!(oversized.data["outcome_unknown"], false);
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
+    assert_eq!(
+        fs::metadata(root.join("b")).unwrap().len(),
+        (recode_tools::PATCH_MAX_FILE_BYTES + 1) as u64
+    );
+}
+
+#[test]
+fn more_than_eight_targets_are_refused_before_preparation() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let edits: Vec<_> = (0..9)
+        .map(|index| {
+            json!({
+                "path":format!("file{index}"), "old_text":"before", "new_text":"after"
+            })
+        })
+        .collect();
+    assert!(recode_tools::prepare(&call(json!(edits)), &root).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn successful_patch_preserves_file_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a"), "before").unwrap();
+    fs::set_permissions(root.join("a"), fs::Permissions::from_mode(0o640)).unwrap();
+    let output = run(
+        &root,
+        json!([{"path":"a", "old_text":"before", "new_text":"after"}]),
+    );
+    assert!(!output.is_error, "{}", output.text());
+    assert_eq!(
+        fs::metadata(root.join("a")).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn special_permission_bits_are_refused_without_changing_files() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a"), "first").unwrap();
+    fs::write(root.join("b"), "second").unwrap();
+    fs::set_permissions(root.join("b"), fs::Permissions::from_mode(0o4755)).unwrap();
+    let output = run(
+        &root,
+        json!([
+            {"path":"a", "old_text":"first", "new_text":"one"},
+            {"path":"b", "old_text":"second", "new_text":"two"}
+        ]),
+    );
+    assert!(output.is_error);
+    assert_eq!(output.data["outcome_unknown"], false);
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
+    assert_eq!(fs::read_to_string(root.join("b")).unwrap(), "second");
+    assert_eq!(
+        fs::metadata(root.join("b")).unwrap().permissions().mode() & 0o7777,
+        0o4755
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn visible_extended_attributes_on_a_later_target_are_not_silently_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a"), "first").unwrap();
+    fs::write(root.join("b"), "second").unwrap();
+    let outcome = std::process::Command::new("/usr/bin/python3")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("PYTHONNOUSERSITE", "1")
+        .arg("-c")
+        .arg("import os, sys; os.setxattr(sys.argv[1], 'user.recode_test', b'value')")
+        .arg(root.join("b"))
+        .output();
+    if !outcome.as_ref().is_ok_and(|output| output.status.success()) {
+        eprintln!("skipped: Python or user extended attributes are unavailable");
+        return;
+    }
+    let output = run(
+        &root,
+        json!([
+            {"path":"a", "old_text":"first", "new_text":"one"},
+            {"path":"b", "old_text":"second", "new_text":"two"}
+        ]),
+    );
+    assert!(output.is_error);
+    assert_eq!(output.data["outcome_unknown"], false);
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
+    assert_eq!(fs::read_to_string(root.join("b")).unwrap(), "second");
+}
+
+#[cfg(unix)]
+#[test]
+fn case_insensitive_path_aliases_are_not_treated_as_separate_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("Example.txt"), "before").unwrap();
+    if !root.join("example.txt").exists() {
+        return; // This filesystem is case-sensitive; run this check on a case-insensitive one.
+    }
+    let output = run(
+        &root,
+        json!([
+            {"path":"Example.txt", "old_text":"before", "new_text":"first"},
+            {"path":"example.txt", "old_text":"before", "new_text":"second"}
+        ]),
+    );
+    assert!(output.is_error);
+    assert_eq!(output.data["outcome_unknown"], false);
+    assert_eq!(
+        fs::read_to_string(root.join("Example.txt")).unwrap(),
+        "before"
+    );
+}
+
+#[test]
+fn credential_like_source_and_newly_assembled_credentials_stop_all_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a"), "first").unwrap();
+    let credential = format!("sk-{}", "x".repeat(32));
+    fs::write(root.join("b"), format!("before {credential}")).unwrap();
+    let edits = json!([
+        {"path":"a", "old_text":"first", "new_text":"changed"},
+        {"path":"b", "old_text":"before", "new_text":"after"}
+    ]);
+    let output = run(&root, edits);
+    assert!(output.is_error);
+    assert!(!output.text().contains(&credential));
+    assert_eq!(output.data["outcome_unknown"], false);
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
+
+    fs::write(root.join("b"), "sk-PLACEHOLDER").unwrap();
+    let output = run(
+        &root,
+        json!([
+            {"path":"a", "old_text":"first", "new_text":"changed"},
+            {"path":"b", "old_text":"PLACEHOLDER", "new_text":"x".repeat(32)}
+        ]),
+    );
+    assert!(output.is_error);
+    assert!(!output.text().contains(&credential));
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
+    assert_eq!(
+        fs::read_to_string(root.join("b")).unwrap(),
+        "sk-PLACEHOLDER"
+    );
+}
+
+#[test]
+fn cancellation_before_writing_is_a_known_no_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a"), "before").unwrap();
+    let prepared = recode_tools::prepare(
+        &call(json!([
+            {"path":"a", "old_text":"before", "new_text":"after"}
+        ])),
+        &root,
+    )
+    .unwrap();
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let options = ExecutionOptions {
+        cancel: Some(cancel),
+        ..ExecutionOptions::default()
+    };
+    let output = prepared.run_with(&root, &options);
+    assert!(output.is_error);
+    assert_eq!(output.data["cancelled"], true);
+    assert_eq!(output.data["outcome_unknown"], false);
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "before");
+}
+
+#[cfg(unix)]
+#[test]
+fn links_in_a_later_target_do_not_allow_earlier_writes() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let outside = dir.path().join("outside");
+    fs::write(&outside, "outside").unwrap();
+    fs::write(root.join("a"), "first").unwrap();
+    symlink(&outside, root.join("link")).unwrap();
+    fs::hard_link(&outside, root.join("hard")).unwrap();
+    let edits = |path| {
+        json!([
+            {"path":"a", "old_text":"first", "new_text":"changed"},
+            {"path":path, "old_text":"outside", "new_text":"changed"}
+        ])
+    };
+    assert!(recode_tools::prepare(&call(edits("link")), &root).is_err());
+    let output = run(&root, edits("hard"));
+    assert!(output.is_error);
+    assert_eq!(output.data["outcome_unknown"], false);
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "outside");
+}
+
+#[test]
+fn large_diff_is_marked_as_truncated_after_a_successful_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let old = "a".repeat(30_000);
+    let new = "b".repeat(30_000);
+    fs::write(root.join("a"), &old).unwrap();
+    let output = run(&root, json!([{"path":"a", "old_text":old, "new_text":new}]));
+    assert!(!output.is_error, "{}", output.text());
+    assert_eq!(output.data["diff_truncated"], true);
+    assert!(output.text().contains("diff truncated"));
+    assert_eq!(
+        fs::read_to_string(root.join("a")).unwrap(),
+        "b".repeat(30_000)
+    );
+}

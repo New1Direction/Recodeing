@@ -1,3 +1,37 @@
+#[test]
+fn patch_files_checks_and_updates_multiple_existing_files() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::write(root.join("a.txt"), "one\n").unwrap();
+    std::fs::write(root.join("b.txt"), "two\n").unwrap();
+    let call = recode_core::ToolCall {
+        id: "patch".into(),
+        name: "patch_files".into(),
+        input: json!({"edits":[
+            {"path":"a.txt", "old_text":"one", "new_text":"first"},
+            {"path":"b.txt", "old_text":"two", "new_text":"second"}
+        ]}),
+    };
+    let prepared = recode_tools::prepare(&call, &root).unwrap();
+    assert_eq!(
+        prepared.facts().writes,
+        [root.join("a.txt"), root.join("b.txt")]
+    );
+    let output = prepared.run(&root);
+    assert!(!output.is_error, "{}", output.text());
+    assert_eq!(output.data["files_updated"], 2);
+    assert_eq!(output.data["outcome_unknown"], false);
+    assert_eq!(
+        std::fs::read_to_string(root.join("a.txt")).unwrap(),
+        "first\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("b.txt")).unwrap(),
+        "second\n"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn cancelling_before_a_command_starts_has_a_known_outcome() {

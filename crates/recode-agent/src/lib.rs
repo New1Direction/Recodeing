@@ -349,6 +349,7 @@ impl AgentProfile {
                     | "batch_read"
                     | "write_file"
                     | "edit_file"
+                    | "patch_files"
             ),
         }
     }
@@ -1796,6 +1797,9 @@ fn unknown_tool_outcome(tool: &str, code: Option<&str>) -> AgentError {
         Some("mcp_sensitive_result") => {
             " (mcp_sensitive_result: the result was withheld because it contained a protected value)"
         }
+        Some("patch_outcome_unknown") => {
+            " (patch_outcome_unknown: some files may already have changed)"
+        }
         _ => "",
     };
     AgentError::Session(format!(
@@ -1959,6 +1963,14 @@ mod tests {
         assert!(
             require_known_tool_outcome(ToolOutput::error("ordinary failure"), "read_file").is_ok()
         );
+        let partial = ToolOutput::error("details withheld").with_data(serde_json::json!({
+            "outcome_unknown": true, "error": "patch_outcome_unknown"
+        }));
+        let message = require_known_tool_outcome(partial, "patch_files")
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("some files may already have changed"));
+        assert!(!message.contains("details withheld"));
         let untrusted = ToolOutput::error("private details").with_data(serde_json::json!({
             "outcome_unknown": true, "error": "private_fixture"
         }));

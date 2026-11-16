@@ -2064,7 +2064,7 @@ async fn run(
                     if output.is_error
                         || matches!(
                             active_tool.as_deref(),
-                            Some("edit_file" | "write_file" | "execute_command")
+                            Some("edit_file" | "write_file" | "patch_files" | "execute_command")
                         )
                     {
                         let text = output.text();

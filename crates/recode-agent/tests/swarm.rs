@@ -838,6 +838,56 @@ async fn optional_review_repair_tracks_changes_and_marks_the_old_check_stale() {
 }
 
 #[tokio::test]
+async fn swarm_builder_can_patch_two_files_in_its_copy() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("a.txt"), "first\n").unwrap();
+    fs::write(project.join("b.txt"), "second\n").unwrap();
+    let builder = mock(vec![
+        MockStep::tool(
+            "patch_files",
+            json!({"edits":[
+                {"path":"a.txt", "old_text":"first", "new_text":"one"},
+                {"path":"b.txt", "old_text":"second", "new_text":"two"}
+            ]}),
+        ),
+        MockStep::text("Updated both files."),
+    ]);
+    let report = swarm::run(
+        options(temp.path(), &project, None),
+        SwarmProviders {
+            investigator: mock(vec![MockStep::text("Investigated.")]),
+            test_scout: mock(vec![MockStep::text("Consider tests.")]),
+            builder,
+            reviewer: mock(vec![MockStep::text("Reviewed.")]),
+        },
+        "Update both files",
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.builder.write_attempts, 1);
+    assert_eq!(report.changed_paths, ["a.txt", "b.txt"]);
+    assert_eq!(
+        fs::read_to_string(project.join("a.txt")).unwrap(),
+        "first\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("b.txt")).unwrap(),
+        "second\n"
+    );
+    assert_eq!(
+        fs::read_to_string(report.workspace.join("work/a.txt")).unwrap(),
+        "one\n"
+    );
+    assert_eq!(
+        fs::read_to_string(report.workspace.join("work/b.txt")).unwrap(),
+        "two\n"
+    );
+}
+
+#[tokio::test]
 async fn repair_write_with_identical_content_still_invalidates_the_old_check() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");

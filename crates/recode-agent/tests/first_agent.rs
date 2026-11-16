@@ -387,6 +387,131 @@ async fn edit_diff_is_redacted_before_it_returns_to_the_model() {
 }
 
 #[tokio::test]
+async fn multi_file_patch_is_offered_and_runs_through_the_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.txt"), "first\n").unwrap();
+    fs::write(dir.path().join("b.txt"), "second\n").unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool(
+                "patch_files",
+                json!({"edits":[
+                    {"path":"a.txt", "old_text":"first", "new_text":"one"},
+                    {"path":"b.txt", "old_text":"second", "new_text":"two"}
+                ]}),
+            ),
+            MockStep::text("Finished."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.turn("Update both files", |_| {}).await.unwrap();
+    assert!(
+        provider.requests()[0]
+            .tools
+            .iter()
+            .any(|tool| tool.name == "patch_files")
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("a.txt")).unwrap(),
+        "one\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("b.txt")).unwrap(),
+        "two\n"
+    );
+    assert!(matches!(
+        &provider.requests()[1].messages.last().unwrap().blocks[0],
+        Block::ToolResult {
+            is_error: false,
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn multi_file_patch_respects_one_approval_for_all_targets() {
+    use recode_core::config::GateMode;
+
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.txt"), "first").unwrap();
+    fs::write(dir.path().join("b.txt"), "second").unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool(
+                "patch_files",
+                json!({"edits":[
+                    {"path":"a.txt", "old_text":"first", "new_text":"one"},
+                    {"path":"b.txt", "old_text":"second", "new_text":"two"}
+                ]}),
+            ),
+            MockStep::text("Finished."),
+        ],
+    ));
+    let mut agent = Agent::new(provider, "mock", dir.path(), dir.path()).unwrap();
+    agent.set_gate_mode(GateMode::Ask).unwrap();
+    let mut questions = Vec::new();
+    agent
+        .turn_asking(
+            "Update both files",
+            |_| {},
+            true,
+            |question| {
+                questions.push(question.detail.clone().unwrap_or_default());
+                Answer::Chose { value: "no".into() }
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(questions.len(), 1);
+    assert!(questions[0].contains("a.txt"));
+    assert!(questions[0].contains("b.txt"));
+    assert_eq!(
+        fs::read_to_string(dir.path().join("a.txt")).unwrap(),
+        "first"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("b.txt")).unwrap(),
+        "second"
+    );
+}
+
+#[tokio::test]
+async fn a_guarded_target_blocks_the_entire_multi_file_patch() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.txt"), "first").unwrap();
+    fs::write(dir.path().join(".env"), "private").unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool(
+                "patch_files",
+                json!({"edits":[
+                    {"path":"a.txt", "old_text":"first", "new_text":"changed"},
+                    {"path":".env", "old_text":"private", "new_text":"changed"}
+                ]}),
+            ),
+            MockStep::text("Blocked."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.turn("Update both files", |_| {}).await.unwrap();
+    assert_eq!(
+        fs::read_to_string(dir.path().join("a.txt")).unwrap(),
+        "first"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join(".env")).unwrap(),
+        "private"
+    );
+    assert!(matches!(
+        &provider.requests()[1].messages.last().unwrap().blocks[0],
+        Block::ToolResult { is_error: true, .. }
+    ));
+}
+
+#[tokio::test]
 async fn runs_foreground_commands_and_blocks_a_guarded_write() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join(".env"), "original\n").unwrap();

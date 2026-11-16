@@ -21,7 +21,25 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!String::from_utf8_lossy(&output.stdout).contains("configured-but-unused"));
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["format"], "recode-cli-capabilities@v47");
+    assert_eq!(report["format"], "recode-cli-capabilities@v48");
+    assert_eq!(report["file_edits"]["multi_file_tool"], "patch_files");
+    assert_eq!(report["file_edits"]["max_files"], 8);
+    assert_eq!(report["file_edits"]["max_file_bytes"], 256 * 1024);
+    assert_eq!(report["file_edits"]["max_input_bytes"], 512 * 1024);
+    assert_eq!(
+        report["file_edits"]["checks_all_targets_before_writing"],
+        true
+    );
+    assert_eq!(report["file_edits"]["cross_file_atomic"], false);
+    assert_eq!(report["file_edits"]["refuses_visible_xattrs_or_acls"], true);
+    assert_eq!(
+        report["file_edits"]["hidden_attributes_may_be_unobservable"],
+        true
+    );
+    assert_eq!(
+        report["file_edits"]["partial_or_unknown_outcome_stops_turn"],
+        true
+    );
     assert_eq!(report["local_workers"]["cli_flag"], "--worker-batch");
     assert_eq!(report["local_workers"]["agent_flag"], "--local-workers");
     assert_eq!(report["local_workers"]["agent_tool"], "batch_read");
