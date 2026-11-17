@@ -33,6 +33,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `recode-gate` | The pipeline every tool call crosses | core |
 | `recode-ext` | Settings files, charts, riffs, presets, pedals | core |
 | `recode-mcp` | MCP client behind one small trait | core |
+| `recode-decider` | Optional adapter and offline evaluator for a local closed-choice server. Not wired into the agent or the `recode` binary; see its README for limits | core |
 | `recode-tools` | The built-in tools (`docs/TOOLS.md`) and rack tools | core, ffi, ext, tape |
 | `recode-agent` | The loop: turns, dispatch, punch-in, bounce, overdubs, players | all of the above |
 | `recode-line` | Line out (`recode-line@v1`) | core |

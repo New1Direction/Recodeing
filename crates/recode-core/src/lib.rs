@@ -20,6 +20,7 @@
 
 pub mod config;
 pub mod content;
+pub mod decision;
 pub mod error;
 pub mod event;
 pub mod gain;
@@ -31,6 +32,9 @@ pub mod paths;
 pub mod tool;
 
 pub use content::{Block, ImageSource, Message, MessageKind, MessageMeta, Origin, Part, Role};
+pub use decision::{
+    Decider, Decision, DecisionError, DecisionOption, DecisionRequest, DecisionUsage,
+};
 pub use error::{Coded, CoreError};
 pub use event::{AgentCommand, AgentEvent, Delivery, GateVerdict, NoticeLevel};
 pub use gain::{Channel, Effort, Gain, Tempo};

@@ -1,0 +1,4 @@
+[
+  {"id":"example-1","expected":"bug_fix","choice":"bug_fix","confidence":0.91,"elapsed_ms":120.0,"model":"synthetic-example","input_tokens":null,"output_tokens":null},
+  {"id":"example-2","expected":"question","choice":"feature","confidence":0.60,"elapsed_ms":140.0,"model":"synthetic-example","input_tokens":null,"output_tokens":null}
+]

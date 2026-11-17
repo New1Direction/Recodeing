@@ -1852,6 +1852,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "recode-decider"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "recode-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "recode-ext"
 version = "0.1.0"
 dependencies = [
