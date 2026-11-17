@@ -34,6 +34,57 @@ fn run_with_input(home: &Path, project: &Path, args: &[&str], input: &[u8]) -> O
 }
 
 #[test]
+fn help_and_mistyped_commands_are_not_sent_to_the_model() {
+    use recode_core::{MessageKind, Role};
+    use recode_store::Store;
+
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let script = temp.path().join("script.json");
+    // One step only: a second model request would fail the run.
+    fs::write(
+        &script,
+        r#"{"format":"recode-mock@v1","steps":[{"text":"Finished."}]}"#,
+    )
+    .unwrap();
+    let output = run_with_input(
+        temp.path(),
+        &project,
+        &["--mock", script.to_str().unwrap()],
+        b"/help\n/hlep\n/src/main.rs is the entry point\n/quit\n",
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("/paste  Enter several lines"));
+    assert!(stderr.contains("[unknown command; nothing was sent."));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Finished."));
+
+    let take = stderr
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("[saved conversation: ")
+                .and_then(|s| s.strip_suffix(']'))
+        })
+        .unwrap();
+    let store = Store::open(temp.path().join("recode-home/data/recode.db")).unwrap();
+    let id = store.resolve_take(take).unwrap().id;
+    let entries = store.messages(&id).unwrap();
+    let prompts: Vec<_> = entries
+        .iter()
+        .filter(|entry| {
+            entry.message.role == Role::User && entry.message.meta.kind == MessageKind::Normal
+        })
+        .map(|entry| entry.message.text())
+        .collect();
+    assert_eq!(prompts, vec!["/src/main.rs is the entry point"]);
+}
+
+#[test]
 fn multiline_paste_is_one_redacted_prompt_and_cancel_sends_nothing() {
     use recode_core::{MessageKind, Role};
     use recode_store::Store;

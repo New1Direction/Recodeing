@@ -1728,7 +1728,7 @@ async fn run_cli() -> Result<()> {
             }
             result?;
         } else {
-            eprintln!("Enter a prompt, /paste for multiple lines, or /quit to exit.");
+            eprintln!("Enter a prompt, /help for commands, or /quit to exit.");
             loop {
                 eprint!("recode> ");
                 io::stderr().flush()?;
@@ -1737,8 +1737,19 @@ async fn run_cli() -> Result<()> {
                     break;
                 }
                 let mut prompt = prompt.trim().to_owned();
-                if prompt == "/quit" {
-                    break;
+                match prompt_command(&prompt) {
+                    PromptCommand::Quit => break,
+                    PromptCommand::Help => {
+                        eprintln!("{PROMPT_HELP}");
+                        continue;
+                    }
+                    PromptCommand::Unknown => {
+                        eprintln!(
+                            "[unknown command; nothing was sent. Enter /help for commands, or /paste to send text that starts with a slash]"
+                        );
+                        continue;
+                    }
+                    PromptCommand::Paste | PromptCommand::Text => {}
                 }
                 if prompt == "/paste" {
                     match read_paste()? {
@@ -1871,6 +1882,41 @@ enum Paste {
     Text(String),
     Cancelled,
     Incomplete,
+}
+
+const PROMPT_HELP: &str = "\
+Commands, each on its own line:
+  /help   Show this list. Nothing is sent to the model.
+  /paste  Enter several lines as one prompt; finish with /end, or discard with /cancel.
+  /quit   Leave the conversation.
+Any other line is sent to the model as a prompt. A single word that starts with a slash is
+treated as a mistyped command and is not sent; use /paste to send it as text.";
+
+/// What one line typed at the interactive prompt asks for.
+#[derive(Debug, PartialEq, Eq)]
+enum PromptCommand {
+    Quit,
+    Help,
+    Paste,
+    /// One slash-prefixed word that is not a command. It is not sent to the model.
+    Unknown,
+    Text,
+}
+
+/// Classify a trimmed interactive line. Only a slash followed by ASCII letters is a command, so
+/// paths such as `/src/main.rs` and ordinary sentences remain prompts.
+fn prompt_command(line: &str) -> PromptCommand {
+    match line {
+        "/quit" => PromptCommand::Quit,
+        "/help" => PromptCommand::Help,
+        "/paste" => PromptCommand::Paste,
+        _ => match line.strip_prefix('/') {
+            Some(word) if !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphabetic()) => {
+                PromptCommand::Unknown
+            }
+            _ => PromptCommand::Text,
+        },
+    }
 }
 
 fn read_paste() -> Result<Paste> {
