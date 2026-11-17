@@ -211,15 +211,14 @@ impl Drop for Orb {
     fn drop(&mut self) {
         // Kill any supervisor for this orb, the service process groups, and the containers.
         let _ = Command::new("pkill").args(["-KILL", "-f", &format!("orbd --orb {}", self.orb.display())]).status();
-        if let Ok(o) = self.cmd(&["status", "--json"]).output() {
-            if let Ok(v) = serde_json::from_slice::<Value>(&o.stdout) {
+        if let Ok(o) = self.cmd(&["status", "--json"]).output()
+            && let Ok(v) = serde_json::from_slice::<Value>(&o.stdout) {
                 for s in v["services"].as_array().cloned().unwrap_or_default() {
                     if let Some(pid) = s["pid"].as_i64() {
                         unsafe { libc_kill(-(pid as i32), 9) };
                     }
                 }
             }
-        }
         for c in self.containers() {
             let _ = Command::new("docker").args(["rm", "-f", &c]).output();
         }

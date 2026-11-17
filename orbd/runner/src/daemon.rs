@@ -307,11 +307,11 @@ impl Daemon {
                 let me = self.clone();
                 std::thread::spawn(move || me.deliver(&spec));
             } else if let Ok(st) = std::fs::read(d.join("started.json")) {
-                if let Some(pgid) = serde_json::from_slice::<Value>(&st).ok().and_then(|v| v["pgid"].as_i64()) {
-                    if pgroup_alive(pgid as i32) {
-                        log(&format!("killing orphaned execution of {} (pgid {pgid})", spec.job_id));
-                        kill_group(pgid as i32);
-                    }
+                if let Some(pgid) = serde_json::from_slice::<Value>(&st).ok().and_then(|v| v["pgid"].as_i64())
+                    && pgroup_alive(pgid as i32)
+                {
+                    log(&format!("killing orphaned execution of {} (pgid {pgid})", spec.job_id));
+                    kill_group(pgid as i32);
                 }
                 log(&format!("job {} was interrupted by a runner restart; reporting, not re-running", spec.job_id));
             }
@@ -487,10 +487,10 @@ impl Daemon {
             Ok(p) => p,
             Err(e) => return fail(res, "rejected", format!("{e}")),
         };
-        if let Some(tool) = ops::required_tool(&spec.operation) {
-            if !self.caps.toolchains.contains_key(tool) {
-                return fail(res, "rejected", format!("toolchain {tool} is not available on this runner"));
-            }
+        if let Some(tool) = ops::required_tool(&spec.operation)
+            && !self.caps.toolchains.contains_key(tool)
+        {
+            return fail(res, "rejected", format!("toolchain {tool} is not available on this runner"));
         }
         let mut argv = plan.argv.clone();
         if plan.sandbox && cfg!(target_os = "macos") {
@@ -640,10 +640,10 @@ impl Daemon {
         add("log.txt", &log_bytes);
         add("diagnostics.json", diag_json.as_bytes());
         for (name, path) in &plan.outputs {
-            if path.is_file() {
-                if let Ok(b) = std::fs::read(path) {
-                    add(name, &b);
-                }
+            if path.is_file()
+                && let Ok(b) = std::fs::read(path)
+            {
+                add(name, &b);
             }
         }
         res

@@ -25,6 +25,52 @@ pub use files::{
 };
 pub use vm::{VmConfig, VmError, run_vm_check};
 
+/// Create a temporary directory that only its owner can enter, list or change.
+///
+/// `tempfile` creates directories with the process default, which a common umask leaves readable
+/// by other local users. On Unix this requests mode `0700` at creation, so there is no window in
+/// which the directory is wider. With no `parent`, the system temporary directory is used.
+///
+/// # Limits
+/// On other platforms the platform default applies. This does not protect against the same user,
+/// an administrator, or a parent directory that others can replace.
+pub fn private_tempdir(
+    prefix: &str,
+    parent: Option<&std::path::Path>,
+) -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(prefix);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    match parent {
+        Some(parent) => builder.tempdir_in(parent),
+        None => builder.tempdir(),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod private_tempdir_tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    fn mode(path: &std::path::Path) -> u32 {
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn directories_are_owner_only_whatever_the_parent_allows() {
+        let parent = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(parent.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let inside = super::private_tempdir("recode-test-", Some(parent.path())).unwrap();
+        assert_eq!(mode(inside.path()), 0o700);
+        assert!(inside.path().starts_with(parent.path()));
+        let system = super::private_tempdir("recode-test-", None).unwrap();
+        assert_eq!(mode(system.path()), 0o700);
+    }
+}
+
 /// Encode untrusted display text as a JSON string without terminal or bidirectional controls.
 pub(crate) fn encode_display_text(text: &str) -> Result<String, String> {
     let encoded = serde_json::to_string(text).map_err(|_| "cannot encode text for display")?;

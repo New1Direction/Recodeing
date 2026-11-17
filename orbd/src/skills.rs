@@ -34,7 +34,7 @@ fn scan(cid: &str, args: &[&str]) -> Result<String> {
     if !out.status.success() {
         bail!("skill scanner failed ({}): {}", out.status, String::from_utf8_lossy(&out.stderr).trim());
     }
-    Ok(String::from_utf8(out.stdout).context("skill scanner returned non-UTF8 output")?)
+    String::from_utf8(out.stdout).context("skill scanner returned non-UTF8 output")
 }
 
 fn resource_name(name: &str) -> Result<()> {
@@ -196,11 +196,10 @@ pub fn metadata(text: &str, directory: &str) -> Result<Value> {
         || description.trim().is_empty() || description.len() > 1024 {
         bail!("invalid Agent Skills name/description for {directory}");
     }
-    if let Some(cmd) = v.pointer("/metadata/imorb/verify-command") {
-        if cmd.as_str().filter(|s| !s.trim().is_empty()).is_none() {
+    if let Some(cmd) = v.pointer("/metadata/imorb/verify-command")
+        && cmd.as_str().filter(|s| !s.trim().is_empty()).is_none() {
             bail!("metadata.imorb.verify-command must be a nonempty string");
         }
-    }
     Ok(v)
 }
 
@@ -323,9 +322,8 @@ pub fn load(h: &Host, orb: &str, name: &str, resource: &str) -> Result<Value> {
 pub fn verification_command(operator: &str, entries: &[Value]) -> String {
     let mut commands = vec![operator.to_string()];
     for e in entries.iter().filter(|e| e["scope"] == "project") {
-        if let Some(cmd) = e.pointer("/metadata/metadata/imorb/verify-command").and_then(Value::as_str) {
-            if !commands.iter().any(|c| c == cmd) { commands.push(cmd.to_string()); }
-        }
+        if let Some(cmd) = e.pointer("/metadata/metadata/imorb/verify-command").and_then(Value::as_str)
+            && !commands.iter().any(|c| c == cmd) { commands.push(cmd.to_string()); }
     }
     commands.iter().map(|c| format!("bash -o pipefail -c {}", crate::coder::shell_quote(c))).collect::<Vec<_>>().join(" && ")
 }
@@ -378,7 +376,7 @@ mod tests {
     #[test]
     fn admission_binds_metadata_sources_resources_policy_and_binary() {
         let e = entry();
-        let admitted = admission(&[e.clone()]).unwrap();
+        let admitted = admission(std::slice::from_ref(&e)).unwrap();
         assert_eq!(admitted_entry(&admitted, "project:checking", "features/README.md").unwrap(), Some(&admitted["manifest"]["entries"][0]));
         for (alias, text) in BUILTINS {
             let name = text.lines().find_map(|l| l.strip_prefix("name: ")).unwrap();
@@ -508,7 +506,7 @@ mod tests {
         assert!(metadata(text, "other").is_err());
         assert!(metadata("name: invalid\ndescription: not frontmatter", "invalid").is_err());
         let entry = json!({ "scope": "project", "metadata": m });
-        let command = verification_command("true", &[entry.clone()]);
+        let command = verification_command("true", std::slice::from_ref(&entry));
         assert!(!Command::new("bash").args(["-c", &command]).status().unwrap().success());
         let user = json!({ "scope": "user", "metadata": entry["metadata"] });
         assert!(Command::new("bash").args(["-c", &verification_command("true", &[user])]).status().unwrap().success());

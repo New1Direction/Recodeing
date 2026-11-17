@@ -37,11 +37,10 @@ pub struct Route {
 pub fn route(host_header: &str, target: &str) -> Option<Route> {
     let host = host_header.split(':').next().unwrap_or("");
     let first = host.split('.').next().unwrap_or("");
-    if let Some((service, orb)) = first.split_once("--") {
-        if !service.is_empty() && !orb.is_empty() {
+    if let Some((service, orb)) = first.split_once("--")
+        && !service.is_empty() && !orb.is_empty() {
             return Some(Route { orb: orb.into(), service: service.into(), path: target.into(), prefix: None });
         }
-    }
     let rest = target.strip_prefix("/orbs/")?;
     let mut it = rest.splitn(3, '/');
     let orb = it.next().filter(|s| !s.is_empty())?;
@@ -160,11 +159,10 @@ impl Portal {
             }
         };
         let mut cache = self.ip_cache.lock().unwrap();
-        if let Some((ip, at)) = cache.get(&r.name) {
-            if now_ms() - at < 5_000 {
+        if let Some((ip, at)) = cache.get(&r.name)
+            && now_ms() - at < 5_000 {
                 return Ok((ip.clone(), port));
             }
-        }
         let ip = host.orb_ip(r)?;
         cache.insert(r.name.clone(), (ip.clone(), now_ms()));
         Ok((ip, port))
@@ -210,8 +208,8 @@ impl Portal {
             c.split(';').map(str::trim).find_map(|kv| kv.strip_prefix(&format!("{cname}=")).map(str::to_string))
         });
         let bearer = head.get("Authorization").and_then(|a| a.strip_prefix("Bearer ")).map(str::to_string);
-        if let Some(t) = &query_token {
-            if ct_eq(t, &rec.portal_token) {
+        if let Some(t) = &query_token
+            && ct_eq(t, &rec.portal_token) {
                 let (clean_target, _) = take_token(&head.target);
                 let cookie_path = route.prefix.clone().unwrap_or_else(|| "/".into());
                 respond(&mut client, 302, "Found", &[
@@ -220,7 +218,6 @@ impl Portal {
                 ], "authenticated\n");
                 return Ok(());
             }
-        }
         let authed = [cookie_token.as_deref(), bearer.as_deref()].iter().flatten().any(|t| ct_eq(t, &rec.portal_token));
         if !authed {
             respond(&mut client, 401, "Unauthorized", &[("WWW-Authenticate", "Bearer realm=\"orbd portal\"".into())],

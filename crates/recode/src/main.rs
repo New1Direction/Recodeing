@@ -491,7 +491,8 @@ async fn run_cli() -> Result<()> {
                     };
                 }
                 let demo_dir = if demo {
-                    let temp = tempfile::tempdir().context("cannot create demo workspace")?;
+                    let temp = recode_tools::private_tempdir("recode-demo-", None)
+                        .context("cannot create demo workspace")?;
                     std::fs::create_dir(temp.path().join("project"))
                         .context("cannot create demo project")?;
                     let script = temp.path().join("mock.json");

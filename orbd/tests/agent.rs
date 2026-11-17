@@ -66,11 +66,10 @@ fn start_model(script: Script) -> (u16, Served) {
                     if line.to_ascii_lowercase().starts_with("authorization:") {
                         auth = line[14..].trim().to_string();
                     }
-                    if let Some((name, value)) = line.split_once(':') {
-                        if name.eq_ignore_ascii_case("anthropic-workspace-id") {
+                    if let Some((name, value)) = line.split_once(':')
+                        && name.eq_ignore_ascii_case("anthropic-workspace-id") {
                             workspace = value.trim().to_string();
                         }
-                    }
                     if line == "\r\n" {
                         break;
                     }
@@ -533,12 +532,11 @@ fn agent_acceptance_survives_supervisor_kill() {
 fn wait_exit(child: &mut Option<Child>, secs: u64) -> bool {
     let until = Instant::now() + Duration::from_secs(secs);
     while Instant::now() < until {
-        if let Some(c) = child.as_mut() {
-            if c.try_wait().unwrap().is_some() {
+        if let Some(c) = child.as_mut()
+            && c.try_wait().unwrap().is_some() {
                 child.take();
                 return true;
             }
-        }
         std::thread::sleep(Duration::from_millis(100));
     }
     false
@@ -1200,7 +1198,7 @@ fn agent_completion_publishes_receipt_atomically() {
         env.start_agentd(&[]);
         assert_eq!(env.wait_state(&run, &["Completed", "Failed"], 120)["state"], "Completed");
         let receipt_output = env.ok(&["agent", "receipt", &run]);
-        let receipt: Value = serde_json::from_str(receipt_output.splitn(2, '\n').nth(1).unwrap()).unwrap();
+        let receipt: Value = serde_json::from_str(receipt_output.split_once('\n').unwrap().1).unwrap();
         assert_eq!(receipt["state"], "Completed");
         let (path, sha): (String, String) = env.db().query_row(
             "SELECT receipt_path, receipt_sha256 FROM agent_runs WHERE id = ?1", [&run], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();

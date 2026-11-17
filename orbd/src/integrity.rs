@@ -271,12 +271,11 @@ pub fn inspect(diff: &str) -> Value {
             }
             let key = (kind, normalized(&line.text));
             let opposite = if removal { &mut added } else { &mut removed };
-            if let Some(count) = opposite.get_mut(&key) {
-                if *count > 0 {
+            if let Some(count) = opposite.get_mut(&key)
+                && *count > 0 {
                     *count -= 1;
                     continue;
                 }
-            }
             // Replacing/renaming collection declarations is not their removal.
             if (kind == "removed_test_module" && replacements.contains(kind))
                 || (kind == "removed_test_collection"

@@ -8,6 +8,7 @@
 //! * every host response is signed with the host's Ed25519 key over
 //!   (request nonce, sha256(body)), and the runner pins that key at
 //!   enrollment via the fingerprint embedded in the one-time token.
+//!
 //! Confidentiality is NOT provided: run it over a private network.
 use anyhow::{bail, Context, Result};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};

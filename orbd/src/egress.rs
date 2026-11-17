@@ -52,9 +52,8 @@ impl Proxy {
             .map(|it| it.flatten().collect())
             .unwrap_or_default();
         for (id, a) in rows {
-            if let Ok(list) = serde_json::from_str::<Vec<String>>(&a) {
-                if allowed(&list, host) { return Some(id); }
-            }
+            if let Ok(list) = serde_json::from_str::<Vec<String>>(&a)
+                && allowed(&list, host) { return Some(id); }
         }
         None
     }
@@ -196,13 +195,11 @@ pub fn ip_to_orb_map() -> Result<HashMap<String, String>> {
     if !out.status.success() { bail!("cannot inspect isolated endpoints"); }
     let mut m = HashMap::new();
     for line in String::from_utf8_lossy(&out.stdout).lines() {
-        if let Some((name, cidr)) = line.trim().split_once(' ') {
-            if let Some(orb) = name.strip_prefix("orbd-") {
-                if let Some(ip) = cidr.split('/').next() {
+        if let Some((name, cidr)) = line.trim().split_once(' ')
+            && let Some(orb) = name.strip_prefix("orbd-")
+                && let Some(ip) = cidr.split('/').next() {
                     m.insert(ip.to_string(), orb.to_string());
                 }
-            }
-        }
     }
     Ok(m)
 }

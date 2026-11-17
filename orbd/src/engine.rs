@@ -202,11 +202,10 @@ pub fn upstream_base() -> String {
 }
 
 fn api_key(home: &Path) -> Option<String> {
-    if let Ok(k) = std::env::var("ANTHROPIC_API_KEY") {
-        if !k.is_empty() {
+    if let Ok(k) = std::env::var("ANTHROPIC_API_KEY")
+        && !k.is_empty() {
             return Some(k);
         }
-    }
     Host::open(home).ok()?.credential("ANTHROPIC_API_KEY")
 }
 
@@ -695,6 +694,8 @@ pub(super) fn inflight(conn: &Connection, run_id: &str) -> Result<Vec<String>> {
 }
 
 /// Spawn the engine driver for a run (instead of the first-party loop).
+// Kept from the imported runtime; nothing in the combined workspace calls it yet.
+#[allow(dead_code)]
 pub(super) fn driver_command(home: &Path, conn: &Connection, run: &str) -> Result<Command> {
     let port: u16 = std::fs::read_to_string(port_file(home)).context("engine gateway is not running")?.trim().parse()?;
     let token = mint_token(conn, run)?;

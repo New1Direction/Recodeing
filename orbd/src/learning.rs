@@ -74,9 +74,7 @@ pub fn investigate(conn: &Connection, run_id: &str, assumption: Option<&str>, by
     // The change: files the run modified (final diff, else its edits) and the
     // recorded history of those paths before this run.
     let mut paths: Vec<String> = evs
-        .iter()
-        .filter(|(_, t, d)| t == "diff" && d["phase"] == "final")
-        .last()
+        .iter().rfind(|(_, t, d)| t == "diff" && d["phase"] == "final")
         .and_then(|(_, _, d)| d["files"].as_array().cloned())
         .unwrap_or_default()
         .iter()

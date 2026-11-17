@@ -375,10 +375,8 @@ impl Agent {
         let home = self.home.clone();
         let dirs = dirs.clone();
         let setup = tokio::task::spawn_blocking(move || {
-            let temp = tempfile::Builder::new()
-                .prefix("recode-helper-")
-                .tempdir_in(&scratch)
-                .map_err(|_| {
+            let temp =
+                recode_tools::private_tempdir("recode-helper-", Some(&scratch)).map_err(|_| {
                     SetupError::Prepare("cannot create the private helper workspace".into())
                 })?;
             let (copy, stats, editable) = match mode {

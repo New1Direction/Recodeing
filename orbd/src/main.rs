@@ -847,7 +847,7 @@ fn host_cmd(home: PathBuf, op: HostOp) -> Result<()> {
             if json {
                 println!("{}", serde_json::to_string_pretty(&all)?);
             } else {
-                println!("{:<20} {:<10} {:<7} {:<12} {}", "NAME", "STATE", "SIZE", "SOURCE", "REPO");
+                println!("{:<20} {:<10} {:<7} {:<12} REPO", "NAME", "STATE", "SIZE", "SOURCE");
                 for r in all {
                     let src = if r.restored_from.is_some() { "snapshot" } else { "setup" };
                     println!("{:<20} {:<10} {:<7} {:<12} {}", r.name, r.state, r.size, src, r.repo);

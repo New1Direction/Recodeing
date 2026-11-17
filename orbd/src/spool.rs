@@ -137,11 +137,10 @@ impl Spool {
                 if name.starts_with('.') || !name.ends_with(".json") {
                     continue;
                 }
-                if let Some((t, k)) = name.trim_end_matches(".json").split_once('-') {
-                    if let (Ok(t), Ok(k)) = (t.parse(), k.parse()) {
+                if let Some((t, k)) = name.trim_end_matches(".json").split_once('-')
+                    && let (Ok(t), Ok(k)) = (t.parse(), k.parse()) {
                         out.push((t, k, e.path()));
                     }
-                }
             }
         }
         out.sort();
@@ -359,7 +358,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(s.p.artifacts().join("5/a.txt")).unwrap(), "alpha");
         std::fs::write(dir.join("b.txt"), "tampered").unwrap();
         let b = ArtifactRef { name: "b.txt".into(), sha256: sha256_hex(b"beta"), size: 4 };
-        assert!(s.verify_staged(5, 2, &[b.clone()]).is_err());
+        assert!(s.verify_staged(5, 2, std::slice::from_ref(&b)).is_err());
         assert!(promote(&s.p, 5, 2, &[b]).is_err());
         assert!(!s.p.artifacts().join("5/b.txt").exists());
     }

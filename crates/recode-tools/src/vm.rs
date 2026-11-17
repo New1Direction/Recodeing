@@ -284,10 +284,7 @@ fn execute(
         let mut nonce = [0u8; 16];
         getrandom::fill(&mut nonce).map_err(|_| VmError::Random)?;
         let marker = format!("RECODE_VM_RESULT_{}", hex::encode(nonce));
-        let temporary = tempfile::Builder::new()
-            .prefix("recode-vm-")
-            .tempdir()
-            .map_err(|_| VmError::Io)?;
+        let temporary = crate::private_tempdir("recode-vm-", None).map_err(|_| VmError::Io)?;
         let firmware = temporary.path().join("firmware");
         fs::create_dir(&firmware).map_err(|_| VmError::Io)?;
         fs::write(firmware.join("linuxboot_dma.bin"), boot).map_err(|_| VmError::Io)?;

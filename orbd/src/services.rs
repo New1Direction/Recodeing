@@ -235,11 +235,10 @@ impl Manager {
     }
 
     fn reap(&mut self, name: &str) -> Option<String> {
-        if let Some(mut c) = self.children.remove(name) {
-            if let Ok(st) = c.wait() {
+        if let Some(mut c) = self.children.remove(name)
+            && let Ok(st) = c.wait() {
                 return Some(format!("{st}"));
             }
-        }
         procs::reap_any();
         None
     }
@@ -247,13 +246,11 @@ impl Manager {
     /// Stop with SIGTERM -> grace -> SIGKILL on the whole process group.
     pub fn stop(&mut self, conn: &Connection, name: &str, why: &str) -> Result<()> {
         let grace = self.specs.get(name).map(|s| s.stop_grace_ms).unwrap_or(3000);
-        if let Some(r) = row(conn, name)? {
-            if let (Some(pid), Some(st)) = (r.pid, r.pid_start_time) {
-                if procs::is_same_process(pid as i32, st as u64) || !procs::session_members(pid as i32).is_empty() {
+        if let Some(r) = row(conn, name)?
+            && let (Some(pid), Some(st)) = (r.pid, r.pid_start_time)
+                && (procs::is_same_process(pid as i32, st as u64) || !procs::session_members(pid as i32).is_empty()) {
                     procs::terminate_session(pid as i32, grace);
                 }
-            }
-        }
         self.reap(name);
         let deadline = now_ms() + 2000;
         while self.alive(name) && now_ms() < deadline {

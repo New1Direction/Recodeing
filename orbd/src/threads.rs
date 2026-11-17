@@ -457,8 +457,8 @@ mod tests {
     use super::*;
 
     fn db() -> Connection {
-        let c = crate::db::open_with(Path::new(":memory:"), crate::host::HOST_MIGRATIONS).unwrap();
-        c
+        
+        crate::db::open_with(Path::new(":memory:"), crate::host::HOST_MIGRATIONS).unwrap()
     }
 
     fn mk_run(c: &Connection, id: &str, root: &str, goal: &str) {

@@ -9,7 +9,7 @@ fn octal(b: &[u8]) -> Result<u64> {
     if s.is_empty() {
         return Ok(0);
     }
-    Ok(u64::from_str_radix(s, 8).context("bad octal field")?)
+    u64::from_str_radix(s, 8).context("bad octal field")
 }
 
 fn cstr(b: &[u8]) -> Result<String> {
