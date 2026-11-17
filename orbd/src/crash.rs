@@ -41,8 +41,8 @@ pub const POINTS: &[&str] = &[
 
 pub fn point(name: &str) {
     debug_assert!(POINTS.contains(&name), "unknown crash point {name}");
-    if let Ok(at) = std::env::var("ORBD_CRASH_AT") {
-        if at == name {
+    if let Ok(at) = std::env::var("ORBD_CRASH_AT")
+        && at == name {
             eprintln!("ORBD_CRASH_INJECTED {name}");
             unsafe {
                 libc::kill(libc::getpid(), libc::SIGKILL);
@@ -50,5 +50,4 @@ pub fn point(name: &str) {
             // SIGKILL is not deliverable-later; we never get here.
             std::process::abort();
         }
-    }
 }

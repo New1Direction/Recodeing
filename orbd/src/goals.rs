@@ -392,6 +392,56 @@ pub fn show(h: &Host, id: &str) -> Result<Value> {
     inspect(&h.conn, &h.home, id)
 }
 
+/// Read-only projection shared by CLI and workbench; never migrates or repairs.
+pub fn inspect(conn: &Connection, home: &Path, id: &str) -> Result<Value> {
+    let mut view = conn.query_row("SELECT objective,state,reason,max_usd,deadline_at,spec_sha256 FROM goals WHERE id=?1", [id], |r| Ok(json!({
+        "schema_version":1,"id":id,"objective":r.get::<_,String>(0)?,"state":r.get::<_,String>(1)?,"reason":r.get::<_,Option<String>>(2)?,
+        "max_usd":r.get::<_,f64>(3)?,"deadline_at":r.get::<_,i64>(4)?,"spec_sha256":r.get::<_,String>(5)?})))?;
+    let encoded: String = conn.query_row("SELECT spec FROM goals WHERE id=?1", [id], |r| r.get(0))?;
+    let spec: Spec = serde_json::from_str(&encoded)?;
+    view["max_parallel"] = json!(spec.max_parallel);
+    let rows = conn.prepare("SELECT id,state,run_id,evidence FROM goal_steps WHERE goal_id=?1 ORDER BY position")?
+        .query_map([id], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut steps = vec![];
+    for (step,state,run,evidence) in rows {
+        let planned = spec.steps.iter().find(|s| s.id == step).context("goal step absent from plan")?;
+        let recorded: Option<Value> = evidence.map(|e| serde_json::from_str(&e)).transpose()?;
+        let integrity = run.as_ref().filter(|_| state=="Completed").map(|r| {
+            let checked = (|| -> Result<bool> {
+                let current = verified_result(conn,home,r,planned.share_report)?;
+                if planned.share_report {
+                    return Ok(recorded.as_ref().and_then(|value| value.get("report")) == current.get("report"));
+                }
+                Ok(true)
+            })();
+            checked.unwrap_or(false)
+        });
+        let child = run.as_ref().map(|r| coder::load(conn,r)).transpose()?;
+        steps.push(json!({"id":step,"state":state,"run_id":run,"evidence":recorded,"evidence_valid_now":integrity,
+            "role":planned.role,"orb":planned.orb,"depends_on":planned.depends_on,"integrate_dependencies":planned.integrate_dependencies,"share_report":planned.share_report,
+            "max_tokens":planned.max_tokens,
+            "run_state":child.as_ref().map(|r| &r.state),"state_reason":child.as_ref().and_then(|r| r.state_reason.as_ref())}));
+    }
+    view["progress"] = json!({"completed":steps.iter().filter(|s|s["state"]=="Completed").count(),"total":steps.len()});
+    view["steps"] = json!(steps);
+    view["usage"] = conn.query_row("SELECT coalesce(sum(r.cost_usd),0),coalesce(sum(r.lost_cost_upper_usd),0) FROM goal_steps s JOIN agent_runs r ON r.id=s.run_id WHERE s.goal_id=?1", [id],
+        |r| Ok(json!({"known_usd":r.get::<_,f64>(0)?,"lost_upper_usd":r.get::<_,f64>(1)?})))?;
+    view["messages"] = json!(conn.prepare("SELECT from_step,to_step,kind,payload FROM goal_messages WHERE goal_id=?1 ORDER BY created_at,from_step,to_step")?
+        .query_map([id], |r| Ok(json!({"from_step":r.get::<_,String>(0)?,"to_step":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"payload":r.get::<_,String>(3)?})))?
+        .collect::<rusqlite::Result<Vec<_>>>()?);
+    for message in view["messages"].as_array_mut().unwrap() {
+        message["payload"] = serde_json::from_str(message["payload"].as_str().unwrap())?;
+    }
+    Ok(view)
+}
+
+pub fn list(conn: &Connection) -> Result<Vec<Value>> {
+    Ok(conn.prepare("SELECT id,objective,state FROM goals ORDER BY created_at DESC,id LIMIT 200")?
+        .query_map([], |r| Ok(json!({"id":r.get::<_,String>(0)?,"objective":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?})))?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
 #[cfg(test)]
 mod report_tests {
     use super::*;
@@ -494,54 +544,4 @@ mod report_tests {
         plan["steps"][1]["share_report"] = true.into();
         assert!(serde_json::from_value::<Spec>(plan).unwrap().validate().is_err());
     }
-}
-
-/// Read-only projection shared by CLI and workbench; never migrates or repairs.
-pub fn inspect(conn: &Connection, home: &Path, id: &str) -> Result<Value> {
-    let mut view = conn.query_row("SELECT objective,state,reason,max_usd,deadline_at,spec_sha256 FROM goals WHERE id=?1", [id], |r| Ok(json!({
-        "schema_version":1,"id":id,"objective":r.get::<_,String>(0)?,"state":r.get::<_,String>(1)?,"reason":r.get::<_,Option<String>>(2)?,
-        "max_usd":r.get::<_,f64>(3)?,"deadline_at":r.get::<_,i64>(4)?,"spec_sha256":r.get::<_,String>(5)?})))?;
-    let encoded: String = conn.query_row("SELECT spec FROM goals WHERE id=?1", [id], |r| r.get(0))?;
-    let spec: Spec = serde_json::from_str(&encoded)?;
-    view["max_parallel"] = json!(spec.max_parallel);
-    let rows = conn.prepare("SELECT id,state,run_id,evidence FROM goal_steps WHERE goal_id=?1 ORDER BY position")?
-        .query_map([id], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?)))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut steps = vec![];
-    for (step,state,run,evidence) in rows {
-        let planned = spec.steps.iter().find(|s| s.id == step).context("goal step absent from plan")?;
-        let recorded: Option<Value> = evidence.map(|e| serde_json::from_str(&e)).transpose()?;
-        let integrity = run.as_ref().filter(|_| state=="Completed").map(|r| {
-            let checked = (|| -> Result<bool> {
-                let current = verified_result(conn,home,r,planned.share_report)?;
-                if planned.share_report {
-                    return Ok(recorded.as_ref().and_then(|value| value.get("report")) == current.get("report"));
-                }
-                Ok(true)
-            })();
-            checked.unwrap_or(false)
-        });
-        let child = run.as_ref().map(|r| coder::load(conn,r)).transpose()?;
-        steps.push(json!({"id":step,"state":state,"run_id":run,"evidence":recorded,"evidence_valid_now":integrity,
-            "role":planned.role,"orb":planned.orb,"depends_on":planned.depends_on,"integrate_dependencies":planned.integrate_dependencies,"share_report":planned.share_report,
-            "max_tokens":planned.max_tokens,
-            "run_state":child.as_ref().map(|r| &r.state),"state_reason":child.as_ref().and_then(|r| r.state_reason.as_ref())}));
-    }
-    view["progress"] = json!({"completed":steps.iter().filter(|s|s["state"]=="Completed").count(),"total":steps.len()});
-    view["steps"] = json!(steps);
-    view["usage"] = conn.query_row("SELECT coalesce(sum(r.cost_usd),0),coalesce(sum(r.lost_cost_upper_usd),0) FROM goal_steps s JOIN agent_runs r ON r.id=s.run_id WHERE s.goal_id=?1", [id],
-        |r| Ok(json!({"known_usd":r.get::<_,f64>(0)?,"lost_upper_usd":r.get::<_,f64>(1)?})))?;
-    view["messages"] = json!(conn.prepare("SELECT from_step,to_step,kind,payload FROM goal_messages WHERE goal_id=?1 ORDER BY created_at,from_step,to_step")?
-        .query_map([id], |r| Ok(json!({"from_step":r.get::<_,String>(0)?,"to_step":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"payload":r.get::<_,String>(3)?})))?
-        .collect::<rusqlite::Result<Vec<_>>>()?);
-    for message in view["messages"].as_array_mut().unwrap() {
-        message["payload"] = serde_json::from_str(message["payload"].as_str().unwrap())?;
-    }
-    Ok(view)
-}
-
-pub fn list(conn: &Connection) -> Result<Vec<Value>> {
-    Ok(conn.prepare("SELECT id,objective,state FROM goals ORDER BY created_at DESC,id LIMIT 200")?
-        .query_map([], |r| Ok(json!({"id":r.get::<_,String>(0)?,"objective":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?})))?
-        .collect::<rusqlite::Result<Vec<_>>>()?)
 }

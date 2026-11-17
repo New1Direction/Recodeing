@@ -129,19 +129,17 @@ impl Config {
                     bail!("service {name}: env {k} is managed by orbd");
                 }
             }
-            if let Some(h) = &s.health {
-                if !h.starts_with('/') {
+            if let Some(h) = &s.health
+                && !h.starts_with('/') {
                     bail!("service {name}: health must be a path starting with /");
                 }
-            }
-            if let Some(cwd) = &s.cwd {
-                if Path::new(cwd).is_absolute() || cwd.split('/').any(|c| c == "..") {
+            if let Some(cwd) = &s.cwd
+                && (Path::new(cwd).is_absolute() || cwd.split('/').any(|c| c == "..")) {
                     bail!("service {name}: cwd must be relative to the project root");
                 }
-            }
         }
         for h in [&self.hooks.setup, &self.hooks.resume] {
-            if !(h.timeout_secs > 0.0) {
+            if h.timeout_secs.is_nan() || h.timeout_secs <= 0.0 {
                 bail!("hook timeout must be positive");
             }
         }

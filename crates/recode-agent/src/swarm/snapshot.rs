@@ -514,9 +514,7 @@ fn create_with_limit(
     }
     let source_root = recode_ffi::open_directory(&project)
         .map_err(|_| "cannot safely open the project directory")?;
-    let temp = tempfile::Builder::new()
-        .prefix("recode-swarm-")
-        .tempdir_in(&parent)
+    let temp = recode_tools::private_tempdir("recode-swarm-", Some(&parent))
         .map_err(|_| "cannot create a private swarm workspace")?;
     let base = temp.path().join("base");
     let work = temp.path().join("work");

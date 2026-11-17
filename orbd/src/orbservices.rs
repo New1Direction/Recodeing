@@ -178,11 +178,10 @@ pub fn wait_healthy(h: &Host, orb: &str, name: &str, secs: u64) -> Result<bool> 
 pub fn stop(h: &Host, orb: &str, name: &str) -> Result<()> {
     let rec = h.must(orb)?;
     crate::host::ensure_orb_isolation(&rec)?;
-    if let Some(cid) = &rec.container_id {
-        if let Some(p) = pid(cid, name) {
+    if let Some(cid) = &rec.container_id
+        && let Some(p) = pid(cid, name) {
             let _ = docker(&["exec", cid, "bash", "-c", &format!("kill -TERM -{p} 2>/dev/null; sleep 0.3; kill -KILL -{p} 2>/dev/null; true")]);
         }
-    }
     h.conn.execute("UPDATE orb_services SET desired = 'Stopped', state = 'Stopped', updated_at = ?1 WHERE orb = ?2 AND name = ?3", params![now_ms(), orb, name])?;
     event(h, orb, name, "stopped", "");
     Ok(())

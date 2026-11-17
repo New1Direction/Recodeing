@@ -1237,9 +1237,7 @@ pub async fn run_local(
     parallelism: usize,
 ) -> Result<LocalReport, WorkerError> {
     let version = file.validate(parallelism)?;
-    let temp = tempfile::Builder::new()
-        .prefix("recode-worker-")
-        .tempdir()?;
+    let temp = recode_tools::private_tempdir("recode-worker-", None)?;
     let parent = temp.path().to_path_buf();
     let project = project.to_path_buf();
     let home = home.to_path_buf();

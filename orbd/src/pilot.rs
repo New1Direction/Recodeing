@@ -232,11 +232,10 @@ fn act(ctx: &Arc<Ctx>, conn: &Connection, s: &Session, tc: &Value) -> Result<Val
     let existing: Option<(String, Option<String>)> = conn
         .query_row("SELECT state, result FROM pilot_actions WHERE session_id = ?1 AND call_id = ?2", params![s.id, cid], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
-    if let Some((st, Some(res))) = &existing {
-        if st != "Running" {
+    if let Some((st, Some(res))) = &existing
+        && st != "Running" {
             return Ok(serde_json::from_str(res).unwrap_or(json!({ "result": res })));
         }
-    }
     let aid = format!("act-{}", &sha256_hex(format!("{}{cid}", s.id).as_bytes())[..10]);
     let Some(t) = tier(name) else {
         let out = json!({ "refused": format!("{name:?} is not a Pilot action. Pilot cannot approve, push, deploy, destroy, spend or change credentials; a human does those.") });

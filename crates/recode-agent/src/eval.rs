@@ -626,7 +626,7 @@ pub async fn run(
     };
     // Validate before creating any workspaces or sending any requests.
     RunBudget::new(limits)?;
-    let temp = tempfile::Builder::new().prefix("recode-eval-").tempdir()?;
+    let temp = recode_tools::private_tempdir("recode-eval-", None)?;
     let parent = temp.path().to_path_buf();
     if let Some(vm) = &options.code_vm {
         let vm = vm.clone();

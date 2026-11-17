@@ -209,11 +209,10 @@ impl docker::Container {
 pub fn wait_boot(p: &OrbPaths, since_ms: i64) -> Result<String> {
     let deadline = now_ms() + 30_000;
     while now_ms() < deadline {
-        if let Some(hb) = read_heartbeat(p) {
-            if hb.at >= since_ms && now_ms() - hb.at < 2_000 {
+        if let Some(hb) = read_heartbeat(p)
+            && hb.at >= since_ms && now_ms() - hb.at < 2_000 {
                 return Ok(hb.boot_id);
             }
-        }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     bail!("worker did not heartbeat within 30s")

@@ -97,6 +97,12 @@ pub struct Ctl {
     pub runners: Vec<Child>,
 }
 
+impl Default for Ctl {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Ctl {
     pub fn new() -> Ctl {
         require_docker();

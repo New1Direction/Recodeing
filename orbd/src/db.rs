@@ -85,6 +85,10 @@ pub fn migrate_with(conn: &Connection, migrations: &[(&str, &str)]) -> Result<()
     Ok(())
 }
 
+pub fn schema_version(conn: &Connection) -> Result<i64> {
+    Ok(conn.pragma_query_value(None, "user_version", |r| r.get(0))?)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -107,8 +111,4 @@ mod tests {
             std::fs::remove_dir_all(&dir).unwrap();
         }
     }
-}
-
-pub fn schema_version(conn: &Connection) -> Result<i64> {
-    Ok(conn.pragma_query_value(None, "user_version", |r| r.get(0))?)
 }

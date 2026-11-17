@@ -91,9 +91,8 @@ fn execute(h: &Host, command: Command) -> Result<Value> {
             text(&model)?;
             if !spend_confirmed || !max_usd.is_finite() || max_usd <= 0.0 { bail!("Confirm a positive USD budget before starting a paid run"); }
             let project: Option<String> = conn.query_row("SELECT project FROM orbs WHERE name=?1", [&orb], |r| r.get(0)).optional()?.context("Workspace not found; create it in Setup first")?;
-            if let Some(selected) = super::setup::view(conn)?["provider"]["model"].as_str() {
-                if selected != model { bail!("Use the model selected in Setup so its saved prices apply to this task"); }
-            }
+            if let Some(selected) = super::setup::view(conn)?["provider"]["model"].as_str()
+                && selected != model { bail!("Use the model selected in Setup so its saved prices apply to this task"); }
             super::setup::ensure_supervisor(h)?;
             coder::create_run(h, &coder::RunSpec {
                 orb, goal, model, verify_command: verify, max_usd, protect, require,

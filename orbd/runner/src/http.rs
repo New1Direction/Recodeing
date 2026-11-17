@@ -38,16 +38,19 @@ pub fn request(base: &str, method: &str, path: &str, headers: &[(String, String)
     let status: u16 = lines.next().and_then(|l| l.split_whitespace().nth(1)).and_then(|c| c.parse().ok()).context("bad status line")?;
     let headers: Vec<(String, String)> = lines.filter_map(|l| l.split_once(':').map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))).collect();
     let body = buf[end + 4..].to_vec();
-    if let Some(len) = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.parse::<usize>().ok()) {
-        if body.len() != len {
-            bail!("truncated response ({} of {len} bytes)", body.len());
-        }
+    if let Some(len) = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.parse::<usize>().ok())
+        && body.len() != len
+    {
+        bail!("truncated response ({} of {len} bytes)", body.len());
     }
     Ok(Response { status, headers, body })
 }
 
+/// One parsed request: method, path, headers and body.
+pub type Request = (String, String, Vec<(String, String)>, Vec<u8>);
+
 /// Server side: read one request (head + Content-Length body, bounded).
-pub fn read_request(s: &mut TcpStream, max_body: usize) -> Result<(String, String, Vec<(String, String)>, Vec<u8>)> {
+pub fn read_request(s: &mut TcpStream, max_body: usize) -> Result<Request> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 16384];
     let end = loop {

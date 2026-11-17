@@ -562,7 +562,7 @@ pub struct Ctx {
 }
 
 fn set_state(conn: &Connection, epoch: i64, run: &Run, state: &str, reason: Option<&str>) -> Result<()> {
-    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     check_lease(&tx, epoch)?;
     let terminal = matches!(state, "Completed" | "Failed" | "Cancelled");
     tx.execute(
@@ -647,11 +647,10 @@ pub mod gateway {
     /// The provider key lives only on the host: agentd's environment or the
     /// host credential store (never the orb secret store, never an orb).
     fn api_key(home: &Path, name: &str) -> Option<String> {
-        if let Ok(k) = std::env::var(name) {
-            if !k.is_empty() {
+        if let Ok(k) = std::env::var(name)
+            && !k.is_empty() {
                 return Some(k);
             }
-        }
         Host::open(home).ok()?.credential(name)
     }
 
@@ -713,13 +712,11 @@ pub mod gateway {
             .header("HTTP-Referer", "https://github.com/orbd");
         if let Some(k) = key {
             req = req.header("Authorization", format!("Bearer {k}"));
-            if credential == "ANTHROPIC_API_KEY" {
-                if let Ok(workspace) = std::env::var("ANTHROPIC_WORKSPACE_ID") {
-                    if !workspace.is_empty() {
+            if credential == "ANTHROPIC_API_KEY"
+                && let Ok(workspace) = std::env::var("ANTHROPIC_WORKSPACE_ID")
+                    && !workspace.is_empty() {
                         req = req.header("anthropic-workspace-id", workspace);
                     }
-                }
-            }
         }
         let mut resp = req.send_json(body).map_err(|e| anyhow!("model request failed: {e}"))?;
         let status = resp.status().as_u16();
@@ -870,15 +867,14 @@ fn model_call(ctx: &Ctx, b: &Value, reviewer: Option<&str>) -> Result<Value> {
     if reviewer.is_none() && sent != history(&conn, run_id)? {
         return Ok(json!({ "error": "request history does not match the journal" }));
     }
-    if reviewer.is_none() {
-        if let Some(reason) = repeated_tool_failure(&conn, run_id)? {
+    if reviewer.is_none()
+        && let Some(reason) = repeated_tool_failure(&conn, run_id)? {
             conn.execute("UPDATE agent_runs SET state='Paused', state_reason=?1, updated_at=?2 WHERE id=?3", params![reason, now_ms(), run_id])?;
             emit(&conn, run_id, &run.root_goal_id, "run_paused", json!({"reason":reason}))?;
             conn.commit()?;
             checkpoint_paused(&db, ctx.epoch, &run)?;
             return Ok(json!({"stop":"Paused", "reason":reason}));
         }
-    }
     let used = run.prompt_tokens + run.completion_tokens;
     let mut max_out = req["max_tokens"].as_i64().unwrap_or(4096).min(run.max_tokens - used).max(1);
     // Strict spend ceiling. Upper bound for this call: every request byte as a
@@ -1295,7 +1291,7 @@ impl ToolCtx<'_> {
     }
 
     fn tx<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        let tx = rusqlite::Transaction::new_unchecked(&self.conn, rusqlite::TransactionBehavior::Immediate)?;
+        let tx = rusqlite::Transaction::new_unchecked(self.conn, rusqlite::TransactionBehavior::Immediate)?;
         check_lease(&tx, self.ctx.epoch)?;
         let v = f(&tx)?;
         tx.commit()?;
@@ -1341,11 +1337,10 @@ impl ToolCtx<'_> {
             });
             Some(scan.unwrap_or_else(|_| json!({"policy":"imorb.integrity.v1", "warnings":[], "truncated":true, "truncation_reasons":["diff_unavailable"]})))
         } else { None };
-        if let Some(report) = &integrity {
-            if report["truncated"] == true || report["warnings"].as_array().is_some_and(|w| !w.is_empty()) {
+        if let Some(report) = &integrity
+            && (report["truncated"] == true || report["warnings"].as_array().is_some_and(|w| !w.is_empty())) {
                 content.push_str(&format!("\n\nHost test-integrity warnings (heuristic review signals, not proof of weakening):\n{}", report));
             }
-        }
         let result_s = result.to_string();
         let sha = sha256_hex(result_s.as_bytes());
         self.tx(|c| {
@@ -2053,11 +2048,10 @@ fn spawn_verification(ctx: &Arc<Ctx>, run: &str) {
     std::thread::spawn(move || {
         if let Err(e) = verify(&ctx2, &run) {
             eprintln!("agentd: verification of {run} failed to run: {e:#}");
-            if let Ok(conn) = hconn(&ctx2.home) {
-                if let Ok(r) = load(&conn, &run) {
+            if let Ok(conn) = hconn(&ctx2.home)
+                && let Ok(r) = load(&conn, &run) {
                     let _ = emit(&conn, &run, &r.root_goal_id, "verification_error", json!({ "error": format!("{e:#}") }));
                 }
-            }
             std::thread::sleep(Duration::from_secs(2));
         }
         ctx2.verifying.lock().unwrap().remove(&run);
@@ -2306,7 +2300,7 @@ fn verify(ctx: &Arc<Ctx>, run_id: &str) -> Result<()> {
             json!({ "name": "the failure was reproduced independently in a fresh sandbox", "ok": true, "detail": format!("`{}` exit {ind_exit}", run.verify_command) }),
         ];
         v.extend(crate::proof::check_report(&conn, run_id, &report, ind_exit, &ind_log)?);
-        report_json = report.ok().map(|r| serde_json::to_value(r)).transpose()?;
+        report_json = report.ok().map(serde_json::to_value).transpose()?;
         v
     } else {
         vec![
@@ -2411,7 +2405,7 @@ fn persist_receipt(home: &Path, conn: &Connection, run_id: &str) -> Result<PathB
     let h = Host::open(home)?;
     let rec = h.must(&run.orb)?;
     let worker_identity: Option<String> = h.orb_db(&rec).ok().and_then(|c| c.query_row("SELECT container_id FROM worker WHERE id = 1", [], |r| r.get(0)).ok());
-    let transcript = serde_json::to_string(&history(&conn, run_id)?)?;
+    let transcript = serde_json::to_string(&history(conn, run_id)?)?;
     let receipt = json!({
         "receipt_version": 1,
         "run": run.id, "root_goal_id": run.root_goal_id, "orb": run.orb, "goal": run.goal, "model": run.model,
@@ -2533,13 +2527,11 @@ fn loop_lock(home: &Path, run: &str) -> PathBuf {
 }
 
 fn kill_loop(home: &Path, run: &str) {
-    if let Ok(pid) = std::fs::read_to_string(run_dir(home, run).join("loop.pid")) {
-        if let Ok(pid) = pid.trim().parse::<i32>() {
-            if procs::flock_held(&loop_lock(home, run)).unwrap_or(false) {
+    if let Ok(pid) = std::fs::read_to_string(run_dir(home, run).join("loop.pid"))
+        && let Ok(pid) = pid.trim().parse::<i32>()
+            && procs::flock_held(&loop_lock(home, run)).unwrap_or(false) {
                 procs::terminate_session(pid, 2000);
             }
-        }
-    }
 }
 
 fn ensure_loop(home: &Path, run: &str) -> Result<()> {
@@ -2634,11 +2626,10 @@ fn reconcile_once(ctx: &Arc<Ctx>) -> Result<()> {
             params![orb, id],
             |r| r.get(0),
         )?;
-        if others == 0 {
-            if let Ok(rec) = Host::open(&ctx.home).and_then(|h| h.must(&orb)) {
+        if others == 0
+            && let Ok(rec) = Host::open(&ctx.home).and_then(|h| h.must(&orb)) {
                 crate::host::ensure_orb_isolation(&rec)?;
             }
-        }
         conn.execute("UPDATE egress_grants SET state = 'Revoked' WHERE run_id = ?1 AND state = 'Active'", [&id])?;
         conn.execute("UPDATE agent_runs SET network_restored = 1 WHERE id = ?1", [&id])?;
         let root: String = conn.query_row("SELECT root_goal_id FROM agent_runs WHERE id = ?1", [&id], |r| r.get(0))?;
@@ -2752,9 +2743,8 @@ fn deliver_steering(conn: &Connection, run_id: &str) -> Result<()> {
     let messages = history(&tx, run_id)?;
     let answered: HashSet<&str> = messages.iter().filter_map(|m| m["tool_call_id"].as_str()).collect();
     for m in &messages {
-        if let Some(calls) = m["tool_calls"].as_array() {
-            if calls.iter().any(|c| !answered.contains(c["id"].as_str().unwrap_or(""))) { return Ok(()); }
-        }
+        if let Some(calls) = m["tool_calls"].as_array()
+            && calls.iter().any(|c| !answered.contains(c["id"].as_str().unwrap_or(""))) { return Ok(()); }
     }
     let pending: Vec<(i64, String)> = tx.prepare("SELECT id, message FROM agent_steering WHERE run_id = ?1 AND delivered_at IS NULL ORDER BY id")?
         .query_map([run_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
@@ -2805,7 +2795,7 @@ pub fn decide_approval(conn: &Connection, id: &str, approve: bool, reason: Optio
     }
     let run = load(conn, &run_id)?;
     let who = std::env::var("USER").unwrap_or_else(|_| "operator".into());
-    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     tx.execute(
         "UPDATE agent_approvals SET state = ?1, decided_by = ?2, reason = ?3, decided_at = ?4 WHERE id = ?5 AND state = 'Pending'",
         params![if approve { "Approved" } else { "Denied" }, who, reason, now_ms(), id],
@@ -2871,7 +2861,7 @@ pub fn resume(conn: &Connection, run_id: &str, resolve: Option<(&str, &str)>) ->
     let current = if baseline["status"] == "observed" { workspace_observation(conn, &before) } else { json!({"status":"unknown"}) };
     let freshness = if current["status"] != "observed" { "unknown" }
         else if current["identity"] == baseline["identity"] { "unchanged" } else { "changed" };
-    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     let run = load(&tx, run_id)?;
     let latest: i64 = tx.query_row("SELECT coalesce(max(seq),0) FROM agent_events WHERE run_id=?1", [run_id], |r| r.get(0))?;
     if latest != seq { bail!("run changed during workspace observation; inspect it and retry resume"); }
@@ -2919,7 +2909,7 @@ pub fn resume(conn: &Connection, run_id: &str, resolve: Option<(&str, &str)>) ->
 /// Persistent sessions: continue a finished run's conversation with a new instruction.
 pub fn continue_run(conn: &Connection, run_id: &str, message: &str, extra_secs: i64) -> Result<()> {
     if message.trim().is_empty() { bail!("a continuation needs an instruction"); }
-    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)?;
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
     let run = load(&tx, run_id)?;
     let managed: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM goals WHERE id=?1)", [&run.root_goal_id], |r| r.get(0))?;
     if managed { bail!("goal-owned runs cannot be continued outside their immutable plan; authorize a new goal"); }

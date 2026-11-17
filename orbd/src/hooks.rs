@@ -44,12 +44,11 @@ pub fn recover(conn: &Connection) -> Result<()> {
         st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
     for (id, pid, start) in rows {
         let mut detail = "supervisor died while hook was running".to_string();
-        if let (Some(pid), Some(start)) = (pid, start) {
-            if procs::is_same_process(pid, start as u64) || !procs::session_members(pid).is_empty() {
+        if let (Some(pid), Some(start)) = (pid, start)
+            && (procs::is_same_process(pid, start as u64) || !procs::session_members(pid).is_empty()) {
                 procs::terminate_session(pid, 2000);
                 detail.push_str("; orphaned hook process group killed");
             }
-        }
         conn.execute(
             "UPDATE hook_runs SET status = 'Crashed', finished_at = ?1,
                log_tail = coalesce(log_tail, '') || ?2 WHERE id = ?3",
@@ -216,11 +215,10 @@ pub fn runtime_secrets() -> Vec<(String, String)> {
     let mut v: Vec<(String, String)> = std::env::vars().filter(|(k, _)| k.starts_with(SECRET_PREFIX)).collect();
     if let Ok(path) = std::env::var("ORBD_SECRETS_FILE") {
         for line in std::fs::read_to_string(path).unwrap_or_default().lines() {
-            if let Some((k, val)) = line.split_once('=') {
-                if k.starts_with(SECRET_PREFIX) && !v.iter().any(|(e, _)| e == k) {
+            if let Some((k, val)) = line.split_once('=')
+                && k.starts_with(SECRET_PREFIX) && !v.iter().any(|(e, _)| e == k) {
                     v.push((k.to_string(), val.to_string()));
                 }
-            }
         }
     }
     v
