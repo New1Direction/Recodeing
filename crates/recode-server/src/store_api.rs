@@ -475,6 +475,30 @@ pub(crate) async fn resume_take(
     )
 }
 
+pub(crate) async fn new_take(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    let Some(manager) = state.live_manager.clone() else {
+        return json_response(
+            &state,
+            StatusCode::OK,
+            json!({ "status": "ready", "mode": state.config.intro.mode }),
+        );
+    };
+    match manager.start_fresh_take(&state).await {
+        Ok(()) => json_response(&state, StatusCode::OK, json!({ "status": "ready", "mode": "live" })),
+        Err(msg) => json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "new_session_failed", "message": msg }),
+        ),
+    }
+}
+
 pub(crate) async fn switch_model(
     State(state): State<Arc<Shared>>,
     headers: HeaderMap,

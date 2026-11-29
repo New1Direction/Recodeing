@@ -435,7 +435,11 @@ impl Agent {
                 "the turn was interrupted before the helper ran".into(),
             ));
         }
-        let mut helper = Agent::new(self.provider.clone(), &self.model, copy, &self.home)?;
+        let (helper_provider, helper_model) = match &self.delegate_backend {
+            Some((provider, model)) => (provider.clone(), model.as_str()),
+            None => (self.provider.clone(), self.model.as_str()),
+        };
+        let mut helper = Agent::new(helper_provider, helper_model, copy, &self.home)?;
         helper.profile = kind.profile();
         helper.set_budget(budget);
         helper.set_execution_options(recode_tools::ExecutionOptions {
@@ -460,12 +464,11 @@ impl Agent {
                 "the turn was interrupted before the helper ran".into(),
             ));
         }
-        let mut helper = Agent::new(
-            self.provider.clone(),
-            &self.model,
-            snapshot.work(),
-            &self.home,
-        )?;
+        let (helper_provider, helper_model) = match &self.delegate_backend {
+            Some((provider, model)) => (provider.clone(), model.as_str()),
+            None => (self.provider.clone(), self.model.as_str()),
+        };
+        let mut helper = Agent::new(helper_provider, helper_model, snapshot.work(), &self.home)?;
         helper.profile = AgentProfile::Builder;
         helper.swarm_write_scope = Some(crate::SwarmWriteScope {
             source: snapshot.source().to_path_buf(),

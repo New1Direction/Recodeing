@@ -202,11 +202,14 @@
           </button>
         </nav>
 
-        <div class="rail-note">
+        <div
+          class="rail-guard-pill"
+          title="Guarded execution: review edits and diffs before applying changes."
+        >
           <span class="rail-note-icon" aria-hidden="true">
             <svg
-              width="16"
-              height="16"
+              width="14"
+              height="14"
               viewBox="0 0 20 20"
               fill="none"
               stroke="currentColor"
@@ -222,10 +225,7 @@
               <path d="M7.6 10.1l1.7 1.7 3.3-3.5" />
             </svg>
           </span>
-          <div>
-            <strong>Guarded execution</strong>
-            <p>Review edits and diffs before applying changes.</p>
-          </div>
+          <span>Guarded · Review diffs</span>
         </div>
 
         <div class="rail-footer">
@@ -241,6 +241,40 @@
             <span class="session-state" id="state">Starting</span>
           </div>
           <div class="top-actions">
+            <button
+              class="button quiet theme-trigger"
+              id="models-trigger"
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded="false"
+              title="Connect Claude, OpenAI, OpenRouter, custom models & mixed sub-agents"
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect
+                  x="3"
+                  y="3.5"
+                  width="14"
+                  height="5.2"
+                  rx="1.8"
+                  fill="currentColor"
+                  fill-opacity="0.14"
+                />
+                <rect x="3" y="11.3" width="14" height="5.2" rx="1.8" />
+                <circle cx="6.2" cy="6.1" r=".8" fill="currentColor" />
+                <circle cx="6.2" cy="13.9" r=".8" fill="currentColor" />
+              </svg>
+              <span>Models</span>
+            </button>
             <button
               class="button quiet theme-trigger"
               id="theme-trigger"
@@ -271,6 +305,15 @@
               </svg>
               <span>Style</span>
             </button>
+            <button
+              class="button quiet"
+              id="inspector-toggle"
+              type="button"
+              aria-expanded="true"
+              title="Show or hide session details drawer"
+            >
+              Details
+            </button>
             <span class="connection" id="connection"
               ><span class="status-dot"></span
               ><span id="connection-text">Connecting</span></span
@@ -292,7 +335,6 @@
                 class="session-config"
                 aria-label="Session settings"
                 id="session-config"
-                open
               >
                 <summary class="session-config-heading">
                   <span>Session setup</span>
@@ -597,6 +639,13 @@
                       Scouts + isolated edit proposals reviewed before apply.
                     </p>
                   </button>
+                  <button
+                    type="button"
+                    class="orch-config-btn"
+                    id="orch-open-models"
+                  >
+                    Mix orchestrator &amp; sub-agent models →
+                  </button>
                 </div>
 
                 <div class="compose-bottom">
@@ -679,15 +728,24 @@
               <div class="secondary-head">
                 <div>
                   <h1 id="saved-sessions-title">Saved sessions</h1>
-                  <p>Resume any earlier conversation saved in SQLite.</p>
+                  <p>Resume an earlier conversation or start a fresh thread.</p>
                 </div>
-                <button
-                  type="button"
-                  class="button quiet"
-                  id="saved-sessions-refresh"
-                >
-                  Refresh
-                </button>
+                <div class="secondary-actions">
+                  <button
+                    type="button"
+                    class="button primary"
+                    id="saved-sessions-new"
+                  >
+                    + New session
+                  </button>
+                  <button
+                    type="button"
+                    class="button quiet"
+                    id="saved-sessions-refresh"
+                  >
+                    Refresh
+                  </button>
+                </div>
               </div>
               <ul
                 id="saved-sessions-full-list"
@@ -930,12 +988,22 @@
               <p class="pipeline-desc" id="insp-orch-desc">
                 Single direct agent answering and editing step by step.
               </p>
+              <div class="pipeline-models" id="insp-orch-models">
+                Lead: Default · Helpers: Same
+              </div>
               <ul class="pipeline-roles" id="insp-orch-roles"></ul>
             </div>
 
             <div class="inspector-card" id="saved-takes-card">
               <div class="card-label">
                 <span>Saved sessions</span>
+                <button
+                  type="button"
+                  class="button quiet btn-xs"
+                  id="sidebar-new-session"
+                >
+                  + New
+                </button>
               </div>
               <ul id="saved-takes-list" class="saved-takes-list"></ul>
             </div>
@@ -949,29 +1017,32 @@
                 <span id="context-label">context</span>
               </div>
               <div class="meter-track"><span id="context-bar"></span></div>
-              <div class="divider"></div>
-              <dl class="facts">
-                <div>
-                  <dt>Input</dt>
-                  <dd id="input-tokens">Unknown</dd>
-                </div>
-                <div>
-                  <dt>Cache read</dt>
-                  <dd id="cache-read">Unknown</dd>
-                </div>
-                <div>
-                  <dt>Cache write</dt>
-                  <dd id="cache-write">Unknown</dd>
-                </div>
-                <div>
-                  <dt>Output</dt>
-                  <dd id="output-tokens">Unknown</dd>
-                </div>
-                <div>
-                  <dt>Cost</dt>
-                  <dd id="cost">Unknown</dd>
-                </div>
-              </dl>
+              <details class="usage-breakdown" id="usage-breakdown">
+                <summary>Token &amp; cost breakdown</summary>
+                <div class="divider"></div>
+                <dl class="facts">
+                  <div>
+                    <dt>Input</dt>
+                    <dd id="input-tokens">Unknown</dd>
+                  </div>
+                  <div>
+                    <dt>Cache read</dt>
+                    <dd id="cache-read">Unknown</dd>
+                  </div>
+                  <div>
+                    <dt>Cache write</dt>
+                    <dd id="cache-write">Unknown</dd>
+                  </div>
+                  <div>
+                    <dt>Output</dt>
+                    <dd id="output-tokens">Unknown</dd>
+                  </div>
+                  <div>
+                    <dt>Cost</dt>
+                    <dd id="cost">Unknown</dd>
+                  </div>
+                </dl>
+              </details>
             </div>
           </aside>
         </div>
@@ -1051,6 +1122,84 @@
       <div class="theme-pop-footer">
         <span class="theme-pop-label">Add custom themes &amp; ASCIIs</span>
         <code class="themes-path" id="themes-path-hint">~/.config/recode/themes/*.json</code>
+      </div>
+    </aside>
+
+    <aside
+      class="models-modal"
+      id="models-modal"
+      role="dialog"
+      aria-label="Models and connected accounts"
+      hidden
+    >
+      <div class="theme-pop-head">
+        <div>
+          <strong>Models &amp; Subscriptions</strong>
+          <small>Connect Claude, OpenAI, OpenRouter, custom models &amp; mix helper agents</small>
+        </div>
+        <button
+          type="button"
+          class="button quiet btn-xs"
+          id="models-close"
+          aria-label="Close models settings"
+        >
+          ✕
+        </button>
+      </div>
+
+      <div class="models-banner" id="models-feedback" hidden></div>
+
+      <div class="theme-pop-section">
+        <div class="theme-pop-label">
+          <span>Orchestrator &amp; Sub-Agent Mix</span>
+        </div>
+        <div class="routing-grid">
+          <label class="routing-field">
+            <span>Orchestrator (Lead)</span>
+            <select id="orch-lead-select"></select>
+          </label>
+          <label class="routing-field">
+            <span>Sub-Agents (Scouts &amp; Builders)</span>
+            <select id="orch-sub-select"></select>
+          </label>
+        </div>
+        <div class="routing-actions">
+          <button type="button" class="button primary btn-xs" id="orch-models-apply">
+            Apply model mix
+          </button>
+          <span class="theme-pop-hint">Mix e.g. Fable 5.2 lead + GPT-6.2 helpers</span>
+        </div>
+      </div>
+
+      <div class="theme-pop-section">
+        <div class="theme-pop-label">
+          <span>Connected Accounts (saved in 0600 owner-only lockbox)</span>
+        </div>
+        <div class="providers-list" id="providers-list"></div>
+      </div>
+
+      <div class="theme-pop-section">
+        <div class="theme-pop-label">
+          <span>Add Any Custom Model</span>
+          <span class="theme-pop-hint">Any ID supported by your provider</span>
+        </div>
+        <form class="custom-model-form" id="custom-model-form">
+          <select id="custom-model-provider" aria-label="Provider">
+            <option value="openrouter">OpenRouter</option>
+            <option value="anthropic">Claude</option>
+            <option value="openai">OpenAI</option>
+            <option value="local">Local / Custom</option>
+          </select>
+          <input
+            id="custom-model-id"
+            type="text"
+            maxlength="256"
+            placeholder="Model ID (e.g. fable-5.2, gpt-6.2)"
+            required
+          />
+          <button type="submit" class="button secondary btn-xs">+ Add</button>
+        </form>
+        <div class="custom-models-chips" id="custom-models-chips"></div>
       </div>
     </aside>
   </body>

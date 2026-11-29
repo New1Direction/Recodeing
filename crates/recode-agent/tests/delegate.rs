@@ -628,3 +628,47 @@ async fn interruption_stops_a_helper_without_retrying_the_model_call() {
         .unwrap();
     assert!(!Path::new(&snapshot_root).exists());
 }
+
+#[tokio::test]
+async fn delegated_helper_uses_separate_backend_when_configured() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let home = temp.path().join("home");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&home).unwrap();
+
+    let lead_provider = Arc::new(MockProvider::with_steps(
+        "openrouter",
+        vec![
+            MockStep::tool(
+                "delegate_investigation",
+                json!({"kind":"code","task":"Summarize project"}),
+            ),
+            MockStep::text("Lead done."),
+        ],
+    ));
+    let sub_provider = Arc::new(MockProvider::with_steps(
+        "openai",
+        vec![MockStep::text("Subagent report from gpt-6.2.")],
+    ));
+
+    let mut agent = Agent::new(lead_provider.clone(), "fable-5.2", &root, &home).unwrap();
+    agent.set_budget(budget(8));
+    agent.enable_readonly_delegation(dirs(&home, &root));
+    agent.set_delegate_backend(sub_provider.clone(), "gpt-6.2");
+
+    let mut seen = String::new();
+    agent
+        .turn("Run mixed orchestration", |u| {
+            if let Update::Text(text) = u {
+                seen.push_str(text);
+            }
+        })
+        .await
+        .unwrap();
+    assert_eq!(seen, "Lead done.");
+    assert_eq!(lead_provider.request_count(), 2);
+    assert_eq!(lead_provider.requests()[0].model, "fable-5.2");
+    assert_eq!(sub_provider.request_count(), 1);
+    assert_eq!(sub_provider.requests()[0].model, "gpt-6.2");
+}
