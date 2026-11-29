@@ -201,6 +201,24 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
     argHint: "left | right | focus | reset",
   },
   {
+    name: "rl",
+    aliases: ["puffer", "gym"],
+    usage: "/rl [warehouse_drones|snake|cartpole|grid_forager|train|stop|export]",
+    description:
+      "Open PufferLib RL Studio, start training, or export C environment",
+    category: "agents",
+    argHint: "[env | train | stop | export]",
+  },
+  {
+    name: "protein",
+    aliases: ["pareto", "tune"],
+    usage: "/protein [sweep|apply|reset]",
+    description:
+      "Run Protein Pareto Bayesian harness sweep or apply best configuration",
+    category: "agents",
+    argHint: "[sweep | apply | reset]",
+  },
+  {
     name: "help",
     aliases: ["commands"],
     usage: "/help",

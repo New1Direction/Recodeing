@@ -15,6 +15,7 @@
     <script src="/commands.js" defer></script>
     <script src="/webmcp.js" defer></script>
     <script src="/aside.js" defer></script>
+    <script src="/rl.js" defer></script>
     <script src="/dashboard.js" defer></script>
   </head>
   <body>
@@ -283,6 +284,41 @@
             </span>
             <span>Browser (Aside)</span>
           </button>
+
+          <button
+            type="button"
+            class="rail-item"
+            id="nav-rl"
+            role="tab"
+            aria-selected="false"
+            aria-controls="rl-view"
+            aria-label="RL Studio"
+          >
+            <span class="rail-icon" aria-hidden="true">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <rect
+                  x="2.8"
+                  y="3.8"
+                  width="14.4"
+                  height="12.4"
+                  rx="2.6"
+                  fill="currentColor"
+                  fill-opacity="0.14"
+                />
+                <path d="M5.6 12.6l3-3.2 2.6 2 3.2-4" />
+              </svg>
+            </span>
+            <span>RL Studio</span>
+          </button>
         </nav>
 
         <button
@@ -400,6 +436,15 @@
                 >
                   <strong>Browser (Aside)</strong>
                   <span>Open Recode Aside alongside the current tab</span>
+                </button>
+                <button
+                  type="button"
+                  class="split-choice"
+                  role="menuitem"
+                  data-split-target="rl"
+                >
+                  <strong>RL Studio (PufferLib)</strong>
+                  <span>Train policies &amp; inspect rewards next to chat</span>
                 </button>
                 <button
                   type="button"
@@ -1483,6 +1528,88 @@
               </div>
 
               <div id="orch-panel-learn" hidden>
+                <div class="orch-config-card orch-panel-card" id="protein-card">
+                  <div class="card-label">
+                    <span>Protein Pareto Harness Optimizer</span>
+                    <span class="provider-badge" id="protein-count-badge"
+                      >0 trials · 0 Pareto</span
+                    >
+                  </div>
+                  <h3>Cost-Aware Bayesian Search (PufferLib CARBS)</h3>
+                  <p class="orch-config-sub">
+                    Fits a Matérn-3/2 + linear Gaussian Process over confidence threshold, verification retries, handoff cutoff, and sandbox preference to map your repo's Pass-Rate vs. Latency Pareto frontier.
+                  </p>
+                  <div class="protein-canvas-wrap">
+                    <canvas
+                      id="protein-pareto-canvas"
+                      class="protein-pareto-canvas"
+                      width="640"
+                      height="240"
+                      aria-label="Protein Pareto Frontier scatter chart"
+                    ></canvas>
+                  </div>
+                  <div class="protein-meta-grid">
+                    <div class="orch-route-meta" id="protein-selected-summary">
+                      Select any dot on the Pareto curve or run a sweep to inspect configurations.
+                    </div>
+                    <div class="orch-route-meta" id="protein-next-summary">
+                      Next CARBS candidate pending first sweep.
+                    </div>
+                  </div>
+                  <div class="protein-presets">
+                    <button
+                      type="button"
+                      class="button secondary btn-xs"
+                      id="protein-preset-cheap"
+                    >
+                      Cheapest Frontier
+                    </button>
+                    <button
+                      type="button"
+                      class="button secondary btn-xs"
+                      id="protein-preset-balanced"
+                    >
+                      Balanced Frontier
+                    </button>
+                    <button
+                      type="button"
+                      class="button secondary btn-xs"
+                      id="protein-preset-max"
+                    >
+                      Max Accuracy Frontier
+                    </button>
+                  </div>
+                  <div class="orch-save-bar">
+                    <button
+                      type="button"
+                      class="button primary"
+                      id="protein-sweep-btn"
+                    >
+                      Run Protein Sweep (+8)
+                    </button>
+                    <button
+                      type="button"
+                      class="button secondary"
+                      id="protein-apply-btn"
+                      disabled
+                    >
+                      Apply Selected
+                    </button>
+                    <button
+                      type="button"
+                      class="button quiet"
+                      id="protein-reset-btn"
+                    >
+                      Reset
+                    </button>
+                    <div
+                      class="models-banner"
+                      id="protein-feedback"
+                      hidden
+                    ></div>
+                  </div>
+                </div>
+
                 <div class="orch-config-card orch-panel-card">
                   <div class="card-label">
                     <span>Harness Optimizer</span>
@@ -2002,6 +2129,156 @@
                       </button>
                     </form>
                     <div class="aside-tools-list" id="aside-routines-list"></div>
+                  </div>
+                </aside>
+              </div>
+            </section>
+
+            <section
+              class="conversation secondary-view rl-view"
+              id="rl-view"
+              role="tabpanel"
+              aria-labelledby="rl-title"
+              hidden
+            >
+              <div class="secondary-head">
+                <div>
+                  <h1 id="rl-title">RL Studio</h1>
+                  <p>
+                    PufferLib-compatible vectorized CPU PPO trainer, live canvas preview, Human Take Over, Protein PPO auto-tune, and one-click C export.
+                  </p>
+                </div>
+                <div class="aside-head-badges">
+                  <span class="orch-pill" id="rl-sps-pill">0 SPS</span>
+                  <span class="session-state" id="rl-status-pill">Idle</span>
+                </div>
+              </div>
+
+              <div class="rl-toolbar">
+                <div class="font-pills rl-env-pills" id="rl-env-pills">
+                  <button type="button" class="font-pill active" data-rl-env="warehouse_drones">
+                    Warehouse Drones
+                  </button>
+                  <button type="button" class="font-pill" data-rl-env="snake">
+                    Neon Snake
+                  </button>
+                  <button type="button" class="font-pill" data-rl-env="cartpole">
+                    CartPole
+                  </button>
+                  <button type="button" class="font-pill" data-rl-env="grid_forager">
+                    Key &amp; Chest
+                  </button>
+                </div>
+                <div class="rl-action-group">
+                  <button type="button" class="button primary btn-xs" id="rl-start-btn">
+                    Train
+                  </button>
+                  <button type="button" class="button quiet btn-xs" id="rl-pause-btn" disabled>
+                    Pause
+                  </button>
+                  <button type="button" class="button quiet btn-xs" id="rl-stop-btn" disabled>
+                    Stop
+                  </button>
+                  <button type="button" class="button secondary btn-xs" id="rl-takeover-btn">
+                    Take Over
+                  </button>
+                  <button type="button" class="button secondary btn-xs" id="rl-autotune-btn">
+                    Protein Auto-Tune
+                  </button>
+                  <button type="button" class="button secondary btn-xs" id="rl-export-btn">
+                    Export C Env
+                  </button>
+                  <button type="button" class="button quiet btn-xs" id="rl-send-thread-btn">
+                    Send Telemetry to Thread
+                  </button>
+                </div>
+              </div>
+
+              <div class="models-banner" id="rl-feedback" hidden></div>
+
+              <div class="rl-layout" id="rl-layout">
+                <div class="rl-stage-card">
+                  <div class="rl-canvas-wrap">
+                    <canvas
+                      id="rl-env-canvas"
+                      class="rl-canvas"
+                      width="520"
+                      height="340"
+                      aria-label="Live RL environment canvas"
+                    ></canvas>
+                  </div>
+                  <div class="rl-hud-grid">
+                    <div class="rl-hud-cell">
+                      <span>Episode Return</span>
+                      <strong id="rl-ep-return">0.00</strong>
+                    </div>
+                    <div class="rl-hud-cell">
+                      <span>Best Return</span>
+                      <strong id="rl-best-return">0.00</strong>
+                    </div>
+                    <div class="rl-hud-cell">
+                      <span>Episodes</span>
+                      <strong id="rl-episodes">0</strong>
+                    </div>
+                    <div class="rl-hud-cell">
+                      <span>Total Steps</span>
+                      <strong id="rl-total-steps">0</strong>
+                    </div>
+                  </div>
+                  <div class="rl-stage-footer">
+                    <span class="orch-route-meta rl-diag" id="rl-diagnostic">
+                      Ready — press Train or Human Take Over
+                    </span>
+                    <div class="rl-dpad" id="rl-dpad" role="group" aria-label="Manual environment controls">
+                      <button type="button" class="button quiet tiny" data-rl-step="up">↑</button>
+                      <button type="button" class="button quiet tiny" data-rl-step="left">←</button>
+                      <button type="button" class="button quiet tiny" data-rl-step="stay">•</button>
+                      <button type="button" class="button quiet tiny" data-rl-step="right">→</button>
+                      <button type="button" class="button quiet tiny" data-rl-step="down">↓</button>
+                    </div>
+                  </div>
+                </div>
+
+                <aside class="rl-telemetry-card" aria-label="RL Telemetry and PPO config">
+                  <div class="theme-pop-label">
+                    <span>Mean Episode Return &amp; Speed</span>
+                    <span class="theme-pop-hint" id="rl-mean-return-label">Mean: 0.00</span>
+                  </div>
+                  <div class="rl-metrics-wrap">
+                    <canvas
+                      id="rl-metrics-canvas"
+                      class="rl-metrics-canvas"
+                      width="420"
+                      height="180"
+                      aria-label="Mean episode return curve"
+                    ></canvas>
+                  </div>
+
+                  <div class="theme-pop-label">
+                    <span>PPO Hyperparameters</span>
+                    <span class="theme-pop-hint">Protein CARBS tunable</span>
+                  </div>
+                  <div class="rl-params-grid">
+                    <label class="orch-field">
+                      <span>Learning Rate</span>
+                      <input id="rl-hp-lr" type="number" step="0.0002" min="0.0001" max="0.02" value="0.0025" />
+                    </label>
+                    <label class="orch-field">
+                      <span>Gamma (γ)</span>
+                      <input id="rl-hp-gamma" type="number" step="0.005" min="0.85" max="0.999" value="0.96" />
+                    </label>
+                    <label class="orch-field">
+                      <span>Entropy Coef</span>
+                      <input id="rl-hp-ent" type="number" step="0.002" min="0" max="0.25" value="0.02" />
+                    </label>
+                    <label class="orch-field">
+                      <span>Parallel Envs</span>
+                      <input id="rl-hp-envs" type="number" step="8" min="8" max="64" value="32" />
+                    </label>
+                  </div>
+
+                  <div class="orch-route-meta rl-export-status" id="rl-export-status">
+                    PufferEnv C Export idle — click Export C Env to generate pufferenv_shim.h + C source and syntax-check with cc.
                   </div>
                 </aside>
               </div>

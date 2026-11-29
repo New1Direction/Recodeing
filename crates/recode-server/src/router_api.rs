@@ -638,3 +638,50 @@ pub(crate) async fn route_prompt(
         serde_json::to_value(&view).unwrap_or_else(|_| json!({ "chosen_mode": view.chosen_mode })),
     )
 }
+
+pub(crate) async fn apply_protein_harness_params(
+    state: &Arc<Shared>,
+    threshold: f64,
+    retries: u8,
+    use_sandbox: bool,
+) -> Result<(), String> {
+    let clamped_threshold = (threshold.clamp(0.50, 0.99) * 100.0).round() / 100.0;
+    let clamped_retries = retries.clamp(1, 3);
+    let dirs_opt = state.resolve_dirs();
+
+    if let Some(dirs) = dirs_opt {
+        let file = dirs.settings_file();
+        tokio::task::spawn_blocking(move || -> Result<(), String> {
+            let thr_val = json!(clamped_threshold);
+            let ret_val = json!(clamped_retries);
+            let sbx_val = if use_sandbox {
+                Some(Value::Bool(true))
+            } else {
+                None
+            };
+            settings::write_setting(&file, &["ui", "decider_threshold"], Some(&thr_val))
+                .map_err(|err| err.to_string())?;
+            settings::write_setting(&file, &["ui", "verify_max_retries"], Some(&ret_val))
+                .map_err(|err| err.to_string())?;
+            settings::write_setting(&file, &["ui", "verify_in_sandbox"], sbx_val.as_ref())
+                .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+        .await
+        .map_err(|_| "Failed saving Protein settings.".to_string())??;
+    }
+
+    if let Some(manager) = state.live_manager.clone() {
+        let runtime_env = RuntimeOrchEnv {
+            verify_command: Some("auto".to_string()),
+            verify_max_retries: Some(clamped_retries),
+            verify_in_sandbox: use_sandbox,
+            escalation_provider: None,
+            escalation_model: None,
+            external_cli_worker: None,
+        };
+        manager.update_orchestrator_config(state, runtime_env).await;
+    }
+
+    Ok(())
+}
