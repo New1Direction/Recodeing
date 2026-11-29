@@ -2,6 +2,7 @@
 //!
 //! This is not a remote control service or a sandbox. See `docs/DASHBOARD.md` for its limits.
 
+mod providers_api;
 mod sandbox_api;
 mod session;
 mod store_api;
@@ -80,6 +81,10 @@ pub struct DashboardConfig {
     pub initial_theme: Option<String>,
     /// Optional initial font preset override from settings.
     pub initial_font: Option<String>,
+    /// Optional initial sub-agent provider from settings.
+    pub initial_subagent_provider: Option<String>,
+    /// Optional initial sub-agent model from settings.
+    pub initial_subagent_model: Option<String>,
 }
 
 /// The locally selected model settings and optional editor selection.
@@ -141,6 +146,13 @@ pub(crate) struct ThemeSelection {
     pub(crate) font_override: Option<String>,
 }
 
+pub(crate) struct RoutingSelectionState {
+    pub(crate) provider: Option<String>,
+    pub(crate) model: Option<String>,
+    pub(crate) subagent_provider: Option<String>,
+    pub(crate) subagent_model: Option<String>,
+}
+
 pub(crate) struct Shared {
     pub(crate) host: String,
     pub(crate) origin: String,
@@ -151,6 +163,7 @@ pub(crate) struct Shared {
     pub(crate) session_done: Notify,
     pub(crate) live_manager: Option<Arc<session::LiveSessionManager>>,
     pub(crate) theme_state: std::sync::Mutex<ThemeSelection>,
+    pub(crate) routing_state: std::sync::Mutex<RoutingSelectionState>,
     pub(crate) sandbox_manager: Arc<sandbox_api::SandboxManager>,
 }
 
@@ -176,6 +189,8 @@ impl Dashboard {
             Some(Arc::new(session::LiveSessionManager::new(
                 config.intro.provider.clone(),
                 config.intro.model.clone(),
+                config.initial_subagent_provider.clone(),
+                config.initial_subagent_model.clone(),
             )))
         } else {
             None
@@ -190,6 +205,12 @@ impl Dashboard {
             .clone()
             .and_then(|s| recode_core::theme::FontPreset::parse(&s))
             .map(|f| f.as_str().to_string());
+        let routing_state = RoutingSelectionState {
+            provider: config.intro.provider.clone(),
+            model: config.intro.model.clone(),
+            subagent_provider: config.initial_subagent_provider.clone(),
+            subagent_model: config.initial_subagent_model.clone(),
+        };
         let state = Arc::new(Shared {
             origin: format!("http://{host}"),
             host,
@@ -203,6 +224,7 @@ impl Dashboard {
                 theme_id: initial_theme,
                 font_override: initial_font,
             }),
+            routing_state: std::sync::Mutex::new(routing_state),
             sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
         });
         Ok(Self {
@@ -259,10 +281,15 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/session", get(upgrade))
         .route("/api/auth", get(get_auth).post(post_auth))
         .route("/api/takes", get(store_api::list_takes))
+        .route("/api/takes/new", post(store_api::new_take))
         .route("/api/takes/{id}", get(store_api::get_take))
         .route("/api/takes/{id}/resume", post(store_api::resume_take))
         .route("/api/model", post(store_api::switch_model))
         .route("/api/orchestrator", post(store_api::switch_orchestrator))
+        .route("/api/providers", get(providers_api::get_providers))
+        .route("/api/providers/connect", post(providers_api::connect_provider))
+        .route("/api/models/custom", post(providers_api::manage_custom_model))
+        .route("/api/orchestrator/models", post(providers_api::set_orchestrator_models))
         .route("/api/themes", get(store_api::get_themes))
         .route("/api/theme", post(store_api::set_theme))
         .route("/api/sandbox", get(sandbox_api::get_status))
@@ -619,6 +646,8 @@ mod tests {
             Some(Arc::new(session::LiveSessionManager::new(
                 Some("anthropic".into()),
                 Some("claude-sonnet-5-5".into()),
+                None,
+                None,
             )))
         } else {
             None
@@ -646,6 +675,8 @@ mod tests {
                 exit_after_session: false,
                 initial_theme: None,
                 initial_font: None,
+                initial_subagent_provider: None,
+                initial_subagent_model: None,
             },
             active_client: AtomicBool::new(false),
             session_done: Notify::new(),
@@ -653,6 +684,12 @@ mod tests {
             theme_state: std::sync::Mutex::new(ThemeSelection {
                 theme_id: "prism".into(),
                 font_override: None,
+            }),
+            routing_state: std::sync::Mutex::new(RoutingSelectionState {
+                provider: Some("anthropic".into()),
+                model: Some("claude-sonnet-5-5".into()),
+                subagent_provider: None,
+                subagent_model: None,
             }),
             sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
         })
@@ -1038,6 +1075,56 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(exec_stopped.status(), StatusCode::BAD_REQUEST);
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn api_providers_and_new_take_enforce_auth_and_update_routing() {
+        let state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        let unauth = client
+            .get(format!("{base}/api/providers"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::FORBIDDEN);
+
+        let prov = client
+            .get(format!("{base}/api/providers"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(prov.status(), StatusCode::OK);
+        let pjson: Value = prov.json().await.unwrap();
+        assert_eq!(pjson["providers"].as_array().unwrap().len(), 4);
+        assert!(pjson["models"].as_array().unwrap().len() >= 10);
+
+        let new_resp = client
+            .post(format!("{base}/api/takes/new"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(new_resp.status(), StatusCode::OK);
+
+        let route_resp = client
+            .post(format!("{base}/api/orchestrator/models"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .body(r#"{"provider":"openrouter","model":"fable-5.2","subagent_provider":"openai","subagent_model":"gpt-6.2"}"#)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(route_resp.status(), StatusCode::OK);
+        let rjson: Value = route_resp.json().await.unwrap();
+        assert_eq!(rjson["orchestrator_model"], "fable-5.2");
+        assert_eq!(rjson["subagent_provider"], "openai");
+        assert_eq!(rjson["subagent_model"], "gpt-6.2");
 
         server.abort();
     }

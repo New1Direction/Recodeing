@@ -335,6 +335,21 @@ enum ProviderArg {
     Openrouter,
 }
 
+fn parse_provider_arg(raw: &str) -> Option<ProviderArg> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "anthropic" | "claude" => Some(ProviderArg::Anthropic),
+        "openai" => Some(ProviderArg::Openai),
+        "openrouter" => Some(ProviderArg::Openrouter),
+        "local" => Some(ProviderArg::Local),
+        _ => None,
+    }
+}
+
+fn resolve_credential(name: &str) -> Option<String> {
+    let dirs = Dirs::from_env().ok();
+    recode_ext::secrets::resolve(dirs.as_ref(), name)
+}
+
 fn local_chat_base_url() -> Result<String> {
     let raw = match std::env::var("RECODE_LOCAL_CHAT_URL") {
         Ok(value) => value,
@@ -458,13 +473,13 @@ fn make_provider_with_settings(
         let base_url = non_empty_env("ANTHROPIC_BASE_URL")
             .or_else(|| conn.and_then(|c| c.base_url.clone()).filter(|u| !u.trim().is_empty()))
             .unwrap_or_else(|| "https://api.anthropic.com".to_owned());
-        let api_key = non_empty_env("ANTHROPIC_API_KEY");
-        let auth_token = non_empty_env("ANTHROPIC_AUTH_TOKEN");
+        let api_key = resolve_credential("ANTHROPIC_API_KEY");
+        let auth_token = resolve_credential("ANTHROPIC_AUTH_TOKEN");
         let conn_key_env = conn.and_then(|c| c.key_env.as_deref());
-        let conn_key = conn_key_env.and_then(non_empty_env);
+        let conn_key = conn_key_env.and_then(resolve_credential);
         if api_key.is_none() && auth_token.is_none() && conn_key.is_none() {
             bail!(
-                "set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN, or use --mock with a local script"
+                "set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN (or connect Claude in Dashboard -> Models), or use --mock with a local script"
             );
         }
         let mut spec = ConnectionSpec::new("anthropic", ConnectionKind::Anthropic, base_url)
@@ -494,11 +509,11 @@ fn make_provider_with_settings(
         let base_url = non_empty_env("OPENAI_BASE_URL")
             .or_else(|| conn.and_then(|c| c.base_url.clone()).filter(|u| !u.trim().is_empty()))
             .unwrap_or_else(|| "https://api.openai.com".to_owned());
-        let api_key = non_empty_env("OPENAI_API_KEY");
+        let api_key = resolve_credential("OPENAI_API_KEY");
         let conn_key_env = conn.and_then(|c| c.key_env.as_deref());
-        let conn_key = conn_key_env.and_then(non_empty_env);
+        let conn_key = conn_key_env.and_then(resolve_credential);
         if api_key.is_none() && conn_key.is_none() {
-            bail!("set OPENAI_API_KEY to use the OpenAI provider");
+            bail!("set OPENAI_API_KEY (or connect OpenAI in Dashboard -> Models) to use OpenAI");
         }
         let mut spec = ConnectionSpec::new("openai", ConnectionKind::OpenaiResponses, base_url)
             .with_key("OPENAI_API_KEY", api_key.as_deref());
@@ -510,27 +525,44 @@ fn make_provider_with_settings(
     } else {
         let spec = match provider {
             ProviderArg::Local => {
-                ConnectionSpec::new("local", ConnectionKind::OpenaiChat, local_chat_base_url()?)
+                let conn = settings.routing.connections.get("local");
+                let resolved_url = if std::env::var_os("RECODE_LOCAL_CHAT_URL").is_some() {
+                    local_chat_base_url()?
+                } else if let Some(url) = conn
+                    .and_then(|c| c.base_url.as_ref())
+                    .map(|u| u.trim())
+                    .filter(|u| !u.is_empty())
+                {
+                    url.to_owned()
+                } else {
+                    local_chat_base_url()?
+                };
+                let key = resolve_credential("LOCAL_API_KEY");
+                let mut spec = ConnectionSpec::new("local", ConnectionKind::OpenaiChat, resolved_url);
+                if let Some(k) = key.as_deref() {
+                    spec = spec.with_key("LOCAL_API_KEY", Some(k));
+                }
+                apply_connection_headers(spec, conn)?
             }
             ProviderArg::Openrouter => {
-                let key = std::env::var("OPENROUTER_API_KEY")
-                    .ok()
-                    .filter(|key| !key.trim().is_empty());
+                let conn = settings.routing.connections.get("openrouter");
+                let base_url = conn
+                    .and_then(|c| c.base_url.clone())
+                    .filter(|u| !u.trim().is_empty())
+                    .unwrap_or_else(|| recode_llm::routing::OPENROUTER_BASE_URL.to_owned());
+                let key = resolve_credential("OPENROUTER_API_KEY");
                 if key.is_none() {
-                    bail!("set OPENROUTER_API_KEY to use OpenRouter");
+                    bail!("set OPENROUTER_API_KEY (or connect OpenRouter in Dashboard -> Models)");
                 }
-                ConnectionSpec::new(
-                    "openrouter",
-                    ConnectionKind::OpenaiChat,
-                    recode_llm::routing::OPENROUTER_BASE_URL,
-                )
-                .with_key("OPENROUTER_API_KEY", key.as_deref())
+                let spec = ConnectionSpec::new("openrouter", ConnectionKind::OpenaiChat, base_url)
+                    .with_key("OPENROUTER_API_KEY", key.as_deref());
+                apply_connection_headers(spec, conn)?
             }
             _ => bail!("unsupported provider selection"),
         };
         Ok(Arc::new(OpenAiChatProvider::new(
             spec,
-            &HttpOptions::default(),
+            &http,
         )?))
     }
 }
@@ -637,6 +669,13 @@ async fn run_cli() -> Result<()> {
                 } else {
                     "live"
                 };
+                let loaded_dash_settings = if !demo
+                    && let Ok(dirs) = Dirs::from_env()
+                {
+                    settings::load(&dirs, Some(&project), None).ok()
+                } else {
+                    None
+                };
                 let mut available_models = Vec::new();
                 if mode == "live" {
                     let mut push_model = |prov: &str, m: &str| {
@@ -653,19 +692,32 @@ async fn run_cli() -> Result<()> {
                     if let Some(m) = model.as_deref() {
                         push_model(provider_name, m);
                     }
-                    if env_has_value("ANTHROPIC_API_KEY") || env_has_value("ANTHROPIC_AUTH_TOKEN") {
+                    if resolve_credential("ANTHROPIC_API_KEY").is_some()
+                        || resolve_credential("ANTHROPIC_AUTH_TOKEN").is_some()
+                    {
                         push_model("anthropic", "claude-sonnet-5-5");
                         push_model("anthropic", "claude-opus-4-6");
                     }
-                    if env_has_value("OPENAI_API_KEY") {
+                    if resolve_credential("OPENAI_API_KEY").is_some() {
                         push_model("openai", "gpt-5");
                         push_model("openai", "gpt-5-mini");
                     }
-                    if env_has_value("OPENROUTER_API_KEY") {
+                    if resolve_credential("OPENROUTER_API_KEY").is_some() {
                         push_model("openrouter", "anthropic/claude-sonnet-4");
                     }
+                    if let Some(loaded) = &loaded_dash_settings {
+                        for entry in &loaded.settings.ui.custom_models {
+                            push_model(&entry.provider, &entry.model);
+                        }
+                    }
                 }
-                let (db_path, initial_theme, initial_font) = if !demo
+                let (
+                    db_path,
+                    initial_theme,
+                    initial_font,
+                    initial_subagent_provider,
+                    initial_subagent_model,
+                ) = if !demo
                     && let Ok(dirs) = Dirs::from_env()
                 {
                     let db = if mode == "live" {
@@ -673,12 +725,21 @@ async fn run_cli() -> Result<()> {
                     } else {
                         None
                     };
-                    let loaded = settings::load(&dirs, Some(&project), None).ok();
-                    let theme = loaded.as_ref().and_then(|l| l.settings.ui.theme.clone());
-                    let font = loaded.as_ref().and_then(|l| l.settings.ui.font.clone());
-                    (db, theme, font)
+                    let theme = loaded_dash_settings
+                        .as_ref()
+                        .and_then(|l| l.settings.ui.theme.clone());
+                    let font = loaded_dash_settings
+                        .as_ref()
+                        .and_then(|l| l.settings.ui.font.clone());
+                    let sub_p = loaded_dash_settings
+                        .as_ref()
+                        .and_then(|l| l.settings.ui.subagent_provider.clone());
+                    let sub_m = loaded_dash_settings
+                        .as_ref()
+                        .and_then(|l| l.settings.ui.subagent_model.clone());
+                    (db, theme, font, sub_p, sub_m)
                 } else {
-                    (None, None, None)
+                    (None, None, None, None, None)
                 };
                 let intro = recode_server::SessionIntro {
                     mode: mode.into(),
@@ -731,6 +792,8 @@ async fn run_cli() -> Result<()> {
                     exit_after_session,
                     initial_theme,
                     initial_font,
+                    initial_subagent_provider,
+                    initial_subagent_model,
                 })
                 .await?;
                 println!(
@@ -1709,6 +1772,20 @@ async fn run_cli() -> Result<()> {
                 && loaded.settings.ui.show_thinking
         });
     let mut agent = Agent::new(provider, model, &cwd, &home)?;
+    if args.mock.is_none()
+        && let Some(sub_prov_raw) =
+            non_empty_env("RECODE_SUBAGENT_PROVIDER").or_else(|| settings.ui.subagent_provider.clone())
+        && let Some(sub_model) =
+            non_empty_env("RECODE_SUBAGENT_MODEL").or_else(|| settings.ui.subagent_model.clone())
+        && let Some(sub_arg) = parse_provider_arg(&sub_prov_raw)
+    {
+        match make_provider_with_settings(sub_arg, None, settings) {
+            Ok(sub_provider) => agent.set_delegate_backend(sub_provider, sub_model),
+            Err(err) => startup_notices.push(format!(
+                "[sub-agent model skipped; using main model instead: {err}]"
+            )),
+        }
+    }
     agent.set_show_thinking(show_thinking);
     agent.set_stream_deltas(args.partial_messages || !args.stream_json);
     agent.set_redact_prose(args.partial_messages || !args.stream_json || args.live_input);

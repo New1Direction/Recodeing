@@ -168,6 +168,8 @@ struct LiveChildState {
     generation: u64,
     provider: Option<String>,
     model: Option<String>,
+    subagent_provider: Option<String>,
+    subagent_model: Option<String>,
     orchestrator: String,
     active_take_id: Option<String>,
     history: Vec<String>,
@@ -188,12 +190,19 @@ pub(crate) struct LiveSessionManager {
 }
 
 impl LiveSessionManager {
-    pub(crate) fn new(provider: Option<String>, model: Option<String>) -> Self {
+    pub(crate) fn new(
+        provider: Option<String>,
+        model: Option<String>,
+        subagent_provider: Option<String>,
+        subagent_model: Option<String>,
+    ) -> Self {
         Self {
             inner: Mutex::new(LiveChildState {
                 generation: 0,
                 provider,
                 model,
+                subagent_provider,
+                subagent_model,
                 orchestrator: "fast".into(),
                 active_take_id: None,
                 history: Vec::new(),
@@ -223,13 +232,21 @@ impl LiveSessionManager {
             &guard.orchestrator,
             resume_take_id,
         );
-        let mut child = Command::new(&shared.config.executable)
-            .args(&args)
+        let mut cmd = Command::new(&shared.config.executable);
+        cmd.args(&args)
             .current_dir(&shared.config.project)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::inherit())
-            .kill_on_drop(true)
+            .kill_on_drop(true);
+        if let (Some(sub_p), Some(sub_m)) = (&guard.subagent_provider, &guard.subagent_model) {
+            cmd.env("RECODE_SUBAGENT_PROVIDER", sub_p)
+                .env("RECODE_SUBAGENT_MODEL", sub_m);
+        } else {
+            cmd.env_remove("RECODE_SUBAGENT_PROVIDER")
+                .env_remove("RECODE_SUBAGENT_MODEL");
+        }
+        let mut child = cmd
             .spawn()
             .map_err(|_| "Could not start Recode. Check the launching terminal.")?;
         let Some(stdin) = child.stdin.take() else {
@@ -323,6 +340,43 @@ impl LiveSessionManager {
         self.stop_current_child().await;
         let mut guard = self.inner.lock().await;
         guard.orchestrator = orchestrator;
+        guard.active_turn = false;
+        let resume_id = guard.active_take_id.clone();
+        Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;
+        Ok(resume_id)
+    }
+
+    pub(crate) async fn start_fresh_take(&self, shared: &Arc<Shared>) -> Result<(), &'static str> {
+        self.stop_current_child().await;
+        let mut guard = self.inner.lock().await;
+        guard.active_take_id = None;
+        guard.history.clear();
+        guard.stream_thinking.clear();
+        guard.stream_text.clear();
+        guard.active_turn = false;
+        guard.first_sent = false;
+        guard.sent_bytes = 0;
+        Self::spawn_child_locked(&mut guard, shared, None)
+    }
+
+    pub(crate) async fn switch_orchestrator_models(
+        &self,
+        shared: &Arc<Shared>,
+        provider: Option<String>,
+        model: Option<String>,
+        sub_provider: Option<String>,
+        sub_model: Option<String>,
+    ) -> Result<Option<String>, &'static str> {
+        self.stop_current_child().await;
+        let mut guard = self.inner.lock().await;
+        if let Some(p) = provider {
+            guard.provider = Some(p);
+        }
+        if let Some(m) = model {
+            guard.model = Some(m);
+        }
+        guard.subagent_provider = sub_provider;
+        guard.subagent_model = sub_model;
         guard.active_turn = false;
         let resume_id = guard.active_take_id.clone();
         Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;

@@ -304,6 +304,7 @@ pub struct Agent {
     delegate_dirs: Option<Dirs>,
     edit_delegate_dirs: Option<Dirs>,
     parallel_edit_delegation: bool,
+    delegate_backend: Option<(Arc<dyn Provider>, String)>,
     delegate_calls: AtomicUsize,
     mcp: Option<recode_mcp::Hub>,
     skills: skills::Skills,
@@ -486,6 +487,7 @@ impl Agent {
             delegate_dirs: None,
             edit_delegate_dirs: None,
             parallel_edit_delegation: false,
+            delegate_backend: None,
             delegate_calls: AtomicUsize::new(0),
             mcp: None,
             skills: skills::Skills::default(),
@@ -614,6 +616,12 @@ impl Agent {
     /// Configure automatic context compaction threshold behavior.
     pub fn set_bounce(&mut self, settings: recode_core::config::BounceSettings) {
         self.bounce = settings;
+    }
+
+    /// Route delegated helpers / sub-agents to a separate provider and model while keeping the
+    /// orchestrator on its own model.
+    pub fn set_delegate_backend(&mut self, provider: Arc<dyn Provider>, model: impl Into<String>) {
+        self.delegate_backend = Some((provider, model.into()));
     }
 
     /// Recover from a turn that stopped solely due to user cancellation, allowing follow-up

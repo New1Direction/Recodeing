@@ -417,6 +417,15 @@ pub struct KeyBinding {
     pub command: String,
 }
 
+/// A user-added model entry selectable in the dashboard and orchestrator roster.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomModelEntry {
+    pub provider: String,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiSettings {
@@ -434,6 +443,15 @@ pub struct UiSettings {
     /// Optional font preset override (`clean-sans`, `geometric`, `editorial`, `studio-mono`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
+    /// User-added custom model identifiers (for example `fable-5.2` or `gpt-6.2`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_models: Vec<CustomModelEntry>,
+    /// Optional separate provider for delegated helpers / sub-agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_provider: Option<String>,
+    /// Optional separate model for delegated helpers / sub-agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent_model: Option<String>,
 }
 
 impl Default for UiSettings {
@@ -447,6 +465,9 @@ impl Default for UiSettings {
             keymap: Vec::new(),
             theme: None,
             font: None,
+            custom_models: Vec::new(),
+            subagent_provider: None,
+            subagent_model: None,
         }
     }
 }

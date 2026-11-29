@@ -113,8 +113,26 @@ const ui = Object.fromEntries(
     "sandbox-cmd-form",
     "sandbox-cmd-input",
     "sandbox-run-btn",
+    "inspector-toggle",
+    "models-trigger",
+    "models-modal",
+    "models-close",
+    "models-feedback",
+    "orch-lead-select",
+    "orch-sub-select",
+    "orch-models-apply",
+    "providers-list",
+    "custom-model-form",
+    "custom-model-provider",
+    "custom-model-id",
+    "custom-models-chips",
+    "saved-sessions-new",
+    "sidebar-new-session",
+    "insp-orch-models",
+    "orch-open-models",
   ].map((id) => [id, $(id)]),
 );
+const appShell = document.querySelector(".app-shell");
 
 const ORCHESTRATORS = {
   fast: {
@@ -179,6 +197,9 @@ let entries = 0;
 let trimmed = false;
 let availableModels = [];
 let pendingAction = null;
+let currentView = "session";
+let inspectorPinned = null;
+let providersState = null;
 let streaming = {
   thinkingEl: null,
   thinkingText: "",
@@ -334,7 +355,20 @@ function closeOrchestratorMenu() {
   ui["orchestrator-btn"].setAttribute("aria-expanded", "false");
 }
 
+function syncInspectorVisibility() {
+  const show = inspectorPinned === null ? currentView === "session" : inspectorPinned;
+  if (appShell) appShell.classList.toggle("inspector-collapsed", !show);
+  if (ui["inspector-toggle"]) {
+    ui["inspector-toggle"].setAttribute("aria-expanded", show ? "true" : "false");
+    ui["inspector-toggle"].classList.toggle("active", show);
+  }
+}
+
 function switchView(view) {
+  if (view !== currentView) {
+    inspectorPinned = null;
+  }
+  currentView = view;
   const map = {
     session: { nav: ui["nav-session"], panel: ui["session-view"], label: "Current thread" },
     sessions: {
@@ -356,6 +390,7 @@ function switchView(view) {
   if (ui["breadcrumb-view"] && map[view]) {
     ui["breadcrumb-view"].textContent = map[view].label;
   }
+  syncInspectorVisibility();
   if (view === "sessions") loadSavedTakes();
   if (view === "sandbox") void loadSandboxStatus();
 }
@@ -735,6 +770,22 @@ function showEditorContext(value) {
   ui["editor-note"].textContent = notes.join(" ");
 }
 
+function mergeAvailableModels(existing, incoming) {
+  const merged = [];
+  const seen = new Set();
+  for (const list of [existing, incoming]) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (!item || !item.provider || !item.model) continue;
+      const key = `${item.provider}::${item.model}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(item);
+    }
+  }
+  return merged;
+}
+
 function syncModelSwitcher(provider, model, options) {
   if (!ui["model-switcher"] || !ui["model-select"]) return;
   if (sessionMode !== "live" || !Array.isArray(options) || options.length === 0) {
@@ -758,6 +809,7 @@ function syncModelSwitcher(provider, model, options) {
 async function loadSavedTakes() {
   if (sessionMode !== "live") {
     if (ui["saved-takes-card"]) ui["saved-takes-card"].hidden = true;
+    renderTakesInto(ui["saved-sessions-full-list"], [], false);
     return;
   }
   if (ui["saved-takes-card"]) ui["saved-takes-card"].hidden = false;
@@ -781,8 +833,29 @@ function renderTakesInto(listEl, takes, compact) {
   listEl.replaceChildren();
   if (takes.length === 0) {
     const li = document.createElement("li");
-    li.className = "saved-takes-empty";
-    li.textContent = "No saved conversations yet.";
+    if (compact) {
+      li.className = "saved-takes-empty";
+      li.textContent = "No saved conversations yet.";
+    } else {
+      li.className = "saved-empty-card";
+      const title = document.createElement("div");
+      title.className = "saved-empty-title";
+      title.textContent = "No saved sessions yet";
+      const sub = document.createElement("div");
+      sub.className = "saved-empty-sub";
+      sub.textContent =
+        sessionMode === "live"
+          ? "Start a fresh coding conversation right from here, or type a prompt in Current thread."
+          : "Start a fresh thread from here to clear the timeline and try a new task.";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "button primary";
+      btn.textContent = "+ Start new session";
+      btn.addEventListener("click", () => {
+        pendingAction = startNewSession();
+      });
+      li.append(title, sub, btn);
+    }
     listEl.append(li);
     return;
   }
@@ -808,6 +881,45 @@ function renderTakesInto(listEl, takes, compact) {
     });
     li.append(btn);
     listEl.append(li);
+  }
+}
+
+async function startNewSession() {
+  try {
+    setStatus("Starting new session", "Preparing fresh thread");
+    const res = await fetch("/api/takes/new", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+    });
+    if (!res.ok && sessionMode === "live") {
+      entry(
+        "warning",
+        "Could not start new session",
+        `HTTP ${res.status}`,
+        "The server could not initialize a fresh session.",
+      );
+      return;
+    }
+    clearTimelineEntries();
+    if (ui["session-config"]) ui["session-config"].open = false;
+    ended = false;
+    finishing = false;
+    active = false;
+    firstSent = false;
+    question = null;
+    answerLine = null;
+    switchView("session");
+    setStatus("Ready", "New session ready — send a task to start");
+    controls();
+    ui.prompt?.focus();
+  } catch {
+    switchView("session");
+    clearTimelineEntries();
+    controls();
+    ui.prompt?.focus();
+  } finally {
+    pendingAction = null;
   }
 }
 
@@ -994,6 +1106,8 @@ function showReady(event) {
   syncModelSwitcher(provider, model, event.available_models);
   loadSavedTakes();
   loadThemes();
+  void loadProviders(true);
+  syncInspectorVisibility();
   if (event.editor_context !== null && event.editor_context !== undefined)
     showEditorContext(event.editor_context);
   setStatus("Ready", "Send a task to start");
@@ -1607,6 +1721,37 @@ ui["nav-sessions"]?.addEventListener("click", () => switchView("sessions"));
 ui["nav-swarm"]?.addEventListener("click", () => switchView("swarm"));
 ui["nav-sandbox"]?.addEventListener("click", () => switchView("sandbox"));
 ui["saved-sessions-refresh"]?.addEventListener("click", () => loadSavedTakes());
+ui["saved-sessions-new"]?.addEventListener("click", () => {
+  pendingAction = startNewSession();
+});
+ui["sidebar-new-session"]?.addEventListener("click", () => {
+  pendingAction = startNewSession();
+});
+ui["inspector-toggle"]?.addEventListener("click", () => {
+  const currentlyShown = !appShell?.classList.contains("inspector-collapsed");
+  inspectorPinned = !currentlyShown;
+  syncInspectorVisibility();
+});
+ui["models-trigger"]?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  if (ui["models-modal"]?.hidden) openModelsModal();
+  else closeModelsModal();
+});
+ui["orch-open-models"]?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  openModelsModal();
+});
+ui["models-close"]?.addEventListener("click", closeModelsModal);
+ui["orch-models-apply"]?.addEventListener("click", () => {
+  pendingAction = applyOrchestratorModels();
+});
+ui["custom-model-form"]?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const provider = ui["custom-model-provider"]?.value || "openrouter";
+  const model = ui["custom-model-id"]?.value?.trim() || "";
+  if (!model) return;
+  pendingAction = manageCustomModel("add", provider, model);
+});
 ui["model-select"]?.addEventListener("change", () => {
   const idx = Number(ui["model-select"].value);
   const chosen = availableModels[idx];
@@ -1645,14 +1790,428 @@ document.addEventListener("click", (event) => {
   if (tPop && !tPop.hidden && !tPop.contains(event.target) && !tBtn?.contains(event.target)) {
     closeThemePopover();
   }
+  const mModal = ui["models-modal"];
+  const mBtn = ui["models-trigger"];
+  const mOrch = ui["orch-open-models"];
+  if (
+    mModal &&
+    !mModal.hidden &&
+    !mModal.contains(event.target) &&
+    !mBtn?.contains(event.target) &&
+    !mOrch?.contains(event.target)
+  ) {
+    closeModelsModal();
+  }
 });
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     closeOrchestratorMenu();
     closeThemePopover();
+    closeModelsModal();
   }
 });
+
+function setModelsFeedback(msg, tone = "") {
+  const box = ui["models-feedback"];
+  if (!box) return;
+  if (!msg) {
+    box.hidden = true;
+    box.textContent = "";
+    box.className = "models-banner";
+    return;
+  }
+  box.hidden = false;
+  box.textContent = safe(msg);
+  box.className = tone ? `models-banner ${tone}` : "models-banner";
+}
+
+function closeModelsModal() {
+  if (ui["models-modal"]) ui["models-modal"].hidden = true;
+  if (ui["models-trigger"]) {
+    ui["models-trigger"].setAttribute("aria-expanded", "false");
+  }
+}
+
+function openModelsModal() {
+  closeOrchestratorMenu();
+  closeThemePopover();
+  if (!ui["models-modal"]) return;
+  ui["models-modal"].hidden = false;
+  if (ui["models-trigger"]) {
+    ui["models-trigger"].setAttribute("aria-expanded", "true");
+  }
+  setModelsFeedback("");
+  void loadProviders(false);
+}
+
+function formatModelMixSummary(data) {
+  const leadModel =
+    data?.orchestrator_model ||
+    (ui["model"]?.textContent && ui["model"].textContent !== "—" ? ui["model"].textContent : "") ||
+    "Default";
+  const subModel = data?.subagent_model ? data.subagent_model : "Same as Lead";
+  if (ui["insp-orch-models"]) {
+    ui["insp-orch-models"].textContent = safe(`Lead: ${leadModel} · Helpers: ${subModel}`);
+  }
+}
+
+function populateRoutingSelect(selectEl, models, selectedProvider, selectedModel, allowSame) {
+  if (!selectEl) return;
+  selectEl.replaceChildren();
+  if (allowSame) {
+    const sameOpt = document.createElement("option");
+    sameOpt.value = "";
+    sameOpt.textContent = "Same as Lead (auto)";
+    selectEl.append(sameOpt);
+  }
+
+  const seen = new Set();
+  const addChoice = (provider, model, label, badge) => {
+    if (!provider || !model) return;
+    const key = `${provider}::${model}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const opt = document.createElement("option");
+    opt.value = key;
+    const suffix = badge ? ` · ${badge}` : "";
+    opt.textContent = safe(`${provider} / ${model}${suffix}`);
+    selectEl.append(opt);
+  };
+
+  if (selectedProvider && selectedModel) {
+    addChoice(selectedProvider, selectedModel, selectedModel, "active");
+  }
+  if (Array.isArray(models)) {
+    for (const item of models) {
+      const badge = item.custom ? "custom" : item.connected ? "connected" : "";
+      addChoice(item.provider, item.model, item.label, badge);
+    }
+  }
+
+  if (selectedProvider && selectedModel) {
+    selectEl.value = `${selectedProvider}::${selectedModel}`;
+  } else if (allowSame) {
+    selectEl.value = "";
+  }
+}
+
+function providerHintText(provider) {
+  switch (provider.id) {
+    case "anthropic":
+      return "Connect your Claude subscription (`claude setup-token`) or Anthropic API key.";
+    case "openai":
+      return "Connect your OpenAI API key (`sk-...`) or subscription token to unlock GPT models.";
+    case "openrouter":
+      return "One API key for 100+ models (Claude, GPT, DeepSeek, Fable, Gemini, open weights).";
+    case "local":
+      return "Local Ollama, LM Studio, or vLLM OpenAI-compatible `/v1` endpoint.";
+    default:
+      return "";
+  }
+}
+
+function renderProvidersModal(data) {
+  if (!data) return;
+  providersState = data;
+  formatModelMixSummary(data);
+
+  populateRoutingSelect(
+    ui["orch-lead-select"],
+    data.models,
+    data.orchestrator_provider,
+    data.orchestrator_model,
+    false,
+  );
+  populateRoutingSelect(
+    ui["orch-sub-select"],
+    data.models,
+    data.subagent_provider,
+    data.subagent_model,
+    true,
+  );
+
+  const listEl = ui["providers-list"];
+  if (listEl) {
+    listEl.replaceChildren();
+    for (const p of Array.isArray(data.providers) ? data.providers : []) {
+      const row = document.createElement("div");
+      row.className = "provider-row";
+
+      const head = document.createElement("div");
+      head.className = "provider-row-head";
+      const name = document.createElement("span");
+      name.className = "provider-row-name";
+      name.textContent = safe(p.name || p.id);
+      const badge = document.createElement("span");
+      badge.className = p.connected ? "provider-badge connected" : "provider-badge";
+      if (p.connected) {
+        const modeLabel = p.auth_mode === "subscription" ? "subscription" : p.auth_mode || "connected";
+        badge.textContent = safe(
+          p.masked ? `Connected · ${modeLabel} (${p.masked})` : `Connected · ${modeLabel}`,
+        );
+      } else {
+        badge.textContent = "Not connected";
+      }
+      head.append(name, badge);
+
+      const hint = document.createElement("div");
+      hint.className = "provider-row-hint";
+      hint.textContent = providerHintText(p);
+
+      const controlsRow = document.createElement("div");
+      controlsRow.className = "provider-row-controls";
+
+      let modeSelect = null;
+      if (p.supports_subscription) {
+        modeSelect = document.createElement("select");
+        modeSelect.setAttribute("aria-label", `${p.name} authentication mode`);
+        const optSub = document.createElement("option");
+        optSub.value = "subscription";
+        optSub.textContent = p.id === "anthropic" ? "Claude Sub" : "Subscription";
+        const optKey = document.createElement("option");
+        optKey.value = "api_key";
+        optKey.textContent = "API Key";
+        modeSelect.append(optSub, optKey);
+        modeSelect.value =
+          p.auth_mode === "subscription" || (!p.connected && p.id === "anthropic")
+            ? "subscription"
+            : "api_key";
+        controlsRow.append(modeSelect);
+      } else {
+        const kindTag = document.createElement("span");
+        kindTag.className = "provider-badge";
+        kindTag.textContent = p.id === "local" ? "Endpoint URL" : "API Key";
+        controlsRow.append(kindTag);
+      }
+
+      const input = document.createElement("input");
+      if (p.id === "local") {
+        input.type = "url";
+        input.value = p.base_url || "http://127.0.0.1:11434/v1";
+        input.placeholder = "http://127.0.0.1:11434/v1";
+      } else {
+        input.type = "password";
+        input.autocomplete = "off";
+        input.placeholder =
+          p.id === "anthropic"
+            ? "sk-ant-oat01-... or sk-ant-..."
+            : p.id === "openai"
+              ? "sk-... or subscription token"
+              : "sk-or-...";
+      }
+      controlsRow.append(input);
+
+      const btnGroup = document.createElement("div");
+      btnGroup.className = "secondary-actions";
+      const saveBtn = document.createElement("button");
+      saveBtn.type = "button";
+      saveBtn.className = "button secondary btn-xs";
+      saveBtn.textContent = p.id === "local" ? "Save URL" : "Connect";
+      saveBtn.addEventListener("click", () => {
+        if (p.id === "local") {
+          const url = input.value.trim();
+          if (!url) return;
+          pendingAction = connectProvider({ provider: p.id, base_url: url });
+        } else {
+          const token = input.value.trim();
+          if (!token) {
+            setModelsFeedback(`Enter a ${p.name} key or subscription token first.`, "error");
+            return;
+          }
+          pendingAction = connectProvider({
+            provider: p.id,
+            auth_mode: modeSelect ? modeSelect.value : "api_key",
+            token,
+          });
+        }
+      });
+      btnGroup.append(saveBtn);
+
+      if (p.connected && p.id !== "local") {
+        const clearBtn = document.createElement("button");
+        clearBtn.type = "button";
+        clearBtn.className = "button quiet btn-xs";
+        clearBtn.textContent = "Remove";
+        clearBtn.addEventListener("click", () => {
+          pendingAction = connectProvider({ provider: p.id, clear: true });
+        });
+        btnGroup.append(clearBtn);
+      }
+
+      controlsRow.append(btnGroup);
+      row.append(head, hint, controlsRow);
+      listEl.append(row);
+    }
+  }
+
+  const chipsEl = ui["custom-models-chips"];
+  if (chipsEl) {
+    chipsEl.replaceChildren();
+    for (const cm of Array.isArray(data.custom_models) ? data.custom_models : []) {
+      const chip = document.createElement("span");
+      chip.className = "custom-model-chip";
+      const textSpan = document.createElement("span");
+      textSpan.textContent = safe(`${cm.provider} / ${cm.model}`);
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.setAttribute("aria-label", `Remove ${cm.model}`);
+      rm.textContent = "×";
+      rm.addEventListener("click", () => {
+        pendingAction = manageCustomModel("remove", cm.provider, cm.model);
+      });
+      chip.append(textSpan, rm);
+      chipsEl.append(chip);
+    }
+  }
+}
+
+async function loadProviders(syncToolbar = false) {
+  try {
+    const res = await fetch("/api/providers", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    renderProvidersModal(data);
+    if (syncToolbar && Array.isArray(data.available_models) && data.available_models.length > 0) {
+      const merged = mergeAvailableModels(availableModels, data.available_models);
+      const curProvider = data.orchestrator_provider || availableModels[0]?.provider || "";
+      const curModel = data.orchestrator_model || availableModels[0]?.model || "";
+      syncModelSwitcher(curProvider, curModel, merged);
+    }
+  } catch {
+    // Non-fatal UI refresh failure.
+  }
+}
+
+async function connectProvider(payload) {
+  try {
+    setModelsFeedback("Saving connection in 0600 lockbox...");
+    const res = await fetch("/api/providers/connect", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setModelsFeedback(data.message || `Could not save provider (${res.status}).`, "error");
+      return;
+    }
+    renderProvidersModal(data);
+    const merged = mergeAvailableModels(availableModels, data.available_models);
+    if (merged.length > 0) {
+      syncModelSwitcher(
+        data.orchestrator_provider || merged[0].provider,
+        data.orchestrator_model || merged[0].model,
+        merged,
+      );
+    }
+    setModelsFeedback(
+      payload.clear
+        ? `Removed credentials for ${payload.provider}.`
+        : `Connected ${payload.provider}. Ready to select models.`,
+      "ok",
+    );
+  } catch {
+    setModelsFeedback("Network error while saving provider credentials.", "error");
+  } finally {
+    pendingAction = null;
+  }
+}
+
+async function manageCustomModel(action, provider, model) {
+  try {
+    const res = await fetch("/api/models/custom", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ action, provider, model }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setModelsFeedback(data.message || `Could not update custom model (${res.status}).`, "error");
+      return;
+    }
+    if (action === "add" && ui["custom-model-id"]) {
+      ui["custom-model-id"].value = "";
+    }
+    renderProvidersModal(data);
+    const merged = mergeAvailableModels(availableModels, data.available_models);
+    if (merged.length > 0) {
+      syncModelSwitcher(
+        data.orchestrator_provider || merged[0].provider,
+        data.orchestrator_model || merged[0].model,
+        merged,
+      );
+    }
+    setModelsFeedback(
+      action === "add"
+        ? `Added custom model ${provider} / ${model}.`
+        : `Removed custom model ${model}.`,
+      "ok",
+    );
+  } catch {
+    setModelsFeedback("Network error while updating custom models.", "error");
+  } finally {
+    pendingAction = null;
+  }
+}
+
+async function applyOrchestratorModels() {
+  const leadRaw = ui["orch-lead-select"]?.value || "";
+  const subRaw = ui["orch-sub-select"]?.value || "";
+  const [provider, model] = leadRaw.includes("::") ? leadRaw.split("::") : ["", ""];
+  const [subagent_provider, subagent_model] = subRaw.includes("::") ? subRaw.split("::") : ["", ""];
+  const validProviders = new Set(["anthropic", "openai", "openrouter", "local"]);
+  const body = {};
+  if (validProviders.has(provider) && model) {
+    body.provider = provider;
+    body.model = model;
+  }
+  if (subagent_provider && subagent_model) {
+    body.subagent_provider = subagent_provider;
+    body.subagent_model = subagent_model;
+  }
+  try {
+    setModelsFeedback("Applying orchestrator & sub-agent routing...");
+    const res = await fetch("/api/orchestrator/models", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setModelsFeedback(data.message || `Could not apply model mix (${res.status}).`, "error");
+      return;
+    }
+    renderProvidersModal(data);
+    const merged = mergeAvailableModels(availableModels, data.available_models);
+    if (merged.length > 0) {
+      syncModelSwitcher(
+        data.orchestrator_provider || provider || merged[0].provider,
+        data.orchestrator_model || model || merged[0].model,
+        merged,
+      );
+    }
+    if (data.orchestrator_provider && data.orchestrator_model && ui.model) {
+      ui.model.textContent = safe(`${data.orchestrator_provider} / ${data.orchestrator_model}`);
+    }
+    setModelsFeedback(
+      subagent_model
+        ? `Mix active: ${data.orchestrator_model || model} lead + ${subagent_model} sub-agents.`
+        : `Routing active on ${data.orchestrator_model || model || "selected model"}.`,
+      "ok",
+    );
+  } catch {
+    setModelsFeedback("Network error while saving model routing.", "error");
+  } finally {
+    pendingAction = null;
+  }
+}
 
 function hexToRgba(hex, alpha) {
   if (!HEX_COLOR_RE.test(hex)) return "";
@@ -2280,5 +2839,6 @@ async function init() {
   controls();
 }
 
+syncInspectorVisibility();
 controls();
 init();
