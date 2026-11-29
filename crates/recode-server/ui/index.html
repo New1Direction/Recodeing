@@ -600,6 +600,22 @@
                   <div class="orch-menu-title">Choose how Recodeing works</div>
                   <button
                     type="button"
+                    class="orch-choice"
+                    data-orch="auto"
+                    role="menuitemradio"
+                    aria-checked="false"
+                  >
+                    <div class="orch-choice-head">
+                      <strong>Auto</strong>
+                      <span>System 1 router</span>
+                    </div>
+                    <p>
+                      Picks Fast, Plan, or Team per task via Strands Decider or
+                      local heuristics.
+                    </p>
+                  </button>
+                  <button
+                    type="button"
                     class="orch-choice active"
                     data-orch="fast"
                     role="menuitemradio"
@@ -814,36 +830,168 @@
                 </article>
               </div>
 
-              <div class="swarm-sections">
-                <section class="swarm-panel">
-                  <div class="card-label">Plan</div>
-                  <p>
-                    Choose <strong>Plan</strong> or <strong>Team</strong> in
-                    the composer bar to enable read-only scouts and parallel
-                    proposals.
+              <div class="orch-config-grid">
+                <section class="orch-config-card">
+                  <div class="card-label">
+                    <span>Auto Router (strands-decider)</span>
+                    <span class="provider-badge" id="decider-status-pill"
+                      >Heuristic fallback</span
+                    >
+                  </div>
+                  <h3>System 1 Prompt Router</h3>
+                  <p class="orch-config-sub">
+                    When Orchestrator is set to <strong>Auto</strong>, routes
+                    each task to <strong>Fast</strong>, <strong>Plan</strong>,
+                    or <strong>Team</strong> before starting. Low confidence
+                    safely plans first.
                   </p>
+                  <label class="orch-field">
+                    <span>Loopback Strands Decider URL</span>
+                    <input
+                      id="decider-url-input"
+                      type="url"
+                      maxlength="256"
+                      placeholder="http://127.0.0.1:8000/v1/systemone"
+                    />
+                  </label>
+                  <label class="orch-field">
+                    <span>
+                      Confidence threshold:
+                      <strong id="decider-threshold-value">75%</strong>
+                    </span>
+                    <div class="orch-range-row">
+                      <input
+                        id="decider-threshold-input"
+                        type="range"
+                        min="0.50"
+                        max="0.95"
+                        step="0.05"
+                        value="0.75"
+                      />
+                    </div>
+                  </label>
+                  <div class="orch-route-meta" id="last-route-summary">
+                    Last route: Waiting for Auto mode turn.
+                  </div>
                 </section>
-                <section class="swarm-panel">
-                  <div class="card-label">Status</div>
-                  <p>
-                    Full isolated swarm pipeline runs on the CLI via
-                    <code>recode --swarm</code>.
+
+                <section class="orch-config-card">
+                  <div class="card-label">
+                    <span>Post-Conditions</span>
+                    <span class="provider-badge">Diff check &amp; retry</span>
+                  </div>
+                  <h3>Verified Check &amp; Model Escalation</h3>
+                  <p class="orch-config-sub">
+                    Automatically runs your check command inside the sub-agent
+                    snapshot before returning a diff, retrying with a stronger
+                    model if needed.
                   </p>
+                  <div class="verify-presets" id="verify-presets">
+                    <button
+                      type="button"
+                      class="button quiet tiny"
+                      data-verify-cmd=""
+                    >
+                      Off
+                    </button>
+                    <button
+                      type="button"
+                      class="button secondary tiny"
+                      data-verify-cmd="auto"
+                    >
+                      Auto-detect
+                    </button>
+                    <button
+                      type="button"
+                      class="button secondary tiny"
+                      data-verify-cmd="cargo test --quiet"
+                    >
+                      cargo test
+                    </button>
+                    <button
+                      type="button"
+                      class="button secondary tiny"
+                      data-verify-cmd="npm test"
+                    >
+                      npm test
+                    </button>
+                    <button
+                      type="button"
+                      class="button secondary tiny"
+                      data-verify-cmd="pytest -q"
+                    >
+                      pytest
+                    </button>
+                  </div>
+                  <label class="orch-field">
+                    <span>Verification check command</span>
+                    <input
+                      id="verify-cmd-input"
+                      type="text"
+                      maxlength="256"
+                      placeholder="Off (or auto / cargo test --quiet)"
+                    />
+                  </label>
+                  <div class="orch-field-inline">
+                    <label class="orch-field">
+                      <span>Max tries</span>
+                      <select id="verify-retries-select">
+                        <option value="1">1</option>
+                        <option value="2" selected>2</option>
+                        <option value="3">3</option>
+                      </select>
+                    </label>
+                    <label class="orch-field">
+                      <span>Escalate on failure to</span>
+                      <select id="escalation-model-select"></select>
+                    </label>
+                  </div>
+                  <label class="orch-check-row">
+                    <input type="checkbox" id="verify-sandbox-toggle" />
+                    <span>Prefer Instant Linux Sandbox when available</span>
+                  </label>
                 </section>
-                <section class="swarm-panel">
-                  <div class="card-label">Diff</div>
-                  <p>
-                    Edits appear inline in the thread with approval gates before
-                    writing.
+
+                <section class="orch-config-card">
+                  <div class="card-label">
+                    <span>Worker Runtime</span>
+                    <span class="provider-badge">Multi-CLI team</span>
+                  </div>
+                  <h3>External CLI Workers</h3>
+                  <p class="orch-config-sub">
+                    Run sub-agent tasks through installed local CLIs inside
+                    isolated snapshot folders; status &amp; diffs still require
+                    review.
                   </p>
+                  <div class="cli-worker-pills" id="cli-workers-list"></div>
+                  <label class="orch-field">
+                    <span>Sub-Agent Execution Runtime</span>
+                    <select id="cli-worker-select">
+                      <option value="">Native API Sub-Agents (default)</option>
+                      <option value="claude">
+                        Claude Code CLI (isolated snapshot)
+                      </option>
+                      <option value="codex">
+                        Codex CLI (isolated snapshot)
+                      </option>
+                    </select>
+                  </label>
                 </section>
-                <section class="swarm-panel">
-                  <div class="card-label">Check</div>
-                  <p>
-                    Commands and verification checks follow workspace &amp; booth
-                    policy.
-                  </p>
-                </section>
+              </div>
+
+              <div class="orch-save-bar">
+                <button
+                  type="button"
+                  class="button primary"
+                  id="orch-config-save"
+                >
+                  Save orchestration settings
+                </button>
+                <div
+                  class="models-banner"
+                  id="orch-config-feedback"
+                  hidden
+                ></div>
               </div>
             </section>
 
@@ -991,6 +1139,7 @@
               <div class="pipeline-models" id="insp-orch-models">
                 Lead: Default · Helpers: Same
               </div>
+              <div class="pipeline-extras" id="insp-orch-extras" hidden></div>
               <ul class="pipeline-roles" id="insp-orch-roles"></ul>
             </div>
 

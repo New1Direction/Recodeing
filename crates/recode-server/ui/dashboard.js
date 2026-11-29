@@ -130,11 +130,33 @@ const ui = Object.fromEntries(
     "sidebar-new-session",
     "insp-orch-models",
     "orch-open-models",
+    "insp-orch-extras",
+    "decider-status-pill",
+    "decider-url-input",
+    "decider-threshold-input",
+    "decider-threshold-value",
+    "last-route-summary",
+    "verify-cmd-input",
+    "verify-retries-select",
+    "verify-sandbox-toggle",
+    "escalation-model-select",
+    "cli-workers-list",
+    "cli-worker-select",
+    "orch-config-save",
+    "orch-config-feedback",
   ].map((id) => [id, $(id)]),
 );
 const appShell = document.querySelector(".app-shell");
 
 const ORCHESTRATORS = {
+  auto: {
+    label: "Auto",
+    desc: "Routes each prompt automatically via Strands Decider or local heuristics.",
+    roles: [
+      { name: "System 1 Router", desc: "Selects Fast, Plan, or Team with confidence guard" },
+      { name: "Adaptive Agents", desc: "Runs scouts, builders, & post-condition checks" },
+    ],
+  },
   fast: {
     label: "Fast",
     desc: "Direct agent loop — fast single-stream answers and file edits.",
@@ -200,6 +222,8 @@ let pendingAction = null;
 let currentView = "session";
 let inspectorPinned = null;
 let providersState = null;
+let orchConfigState = null;
+let lastAutoRoute = null;
 let streaming = {
   thinkingEl: null,
   thinkingText: "",
@@ -347,6 +371,7 @@ function renderOrchestratorUi(mode) {
     btn.classList.toggle("active", selected);
     btn.setAttribute("aria-checked", selected ? "true" : "false");
   });
+  updatePipelineExtras();
 }
 
 function closeOrchestratorMenu() {
@@ -392,6 +417,7 @@ function switchView(view) {
   }
   syncInspectorVisibility();
   if (view === "sessions") loadSavedTakes();
+  if (view === "swarm") void loadOrchestratorConfig();
   if (view === "sandbox") void loadSandboxStatus();
 }
 
@@ -1107,6 +1133,7 @@ function showReady(event) {
   loadSavedTakes();
   loadThemes();
   void loadProviders(true);
+  void loadOrchestratorConfig();
   syncInspectorVisibility();
   if (event.editor_context !== null && event.editor_context !== undefined)
     showEditorContext(event.editor_context);
@@ -1608,6 +1635,9 @@ ui.composer.addEventListener("submit", async (event) => {
   }
   const text = ui.prompt.value;
   if (!text.trim()) return;
+  if (activeOrchestrator === "auto") {
+    await routePromptIfAuto(text);
+  }
   if (
     send({
       type: "user",
@@ -1930,6 +1960,7 @@ function renderProvidersModal(data) {
     data.subagent_model,
     true,
   );
+  syncEscalationSelect(data.models, orchConfigState?.verification);
 
   const listEl = ui["providers-list"];
   if (listEl) {
@@ -2838,6 +2869,239 @@ async function init() {
   ui["connection-text"].textContent = "No access link";
   controls();
 }
+
+function setOrchConfigFeedback(msg, tone = "") {
+  const box = ui["orch-config-feedback"];
+  if (!box) return;
+  if (!msg) {
+    box.hidden = true;
+    box.textContent = "";
+    box.className = "models-banner";
+    return;
+  }
+  box.hidden = false;
+  box.textContent = safe(msg);
+  box.className = tone ? `models-banner ${tone}` : "models-banner";
+}
+
+function syncEscalationSelect(models, verifyCfg) {
+  const sel = ui["escalation-model-select"];
+  if (!sel) return;
+  sel.replaceChildren();
+  const noneOpt = document.createElement("option");
+  noneOpt.value = "";
+  noneOpt.textContent = "None (retry same model)";
+  sel.append(noneOpt);
+
+  const seen = new Set();
+  const addOpt = (provider, model, suffix) => {
+    if (!provider || !model) return;
+    const key = `${provider}::${model}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const opt = document.createElement("option");
+    opt.value = key;
+    opt.textContent = safe(suffix ? `${provider} / ${model} · ${suffix}` : `${provider} / ${model}`);
+    sel.append(opt);
+  };
+
+  if (verifyCfg?.escalation_provider && verifyCfg?.escalation_model) {
+    addOpt(verifyCfg.escalation_provider, verifyCfg.escalation_model, "configured");
+  }
+  if (Array.isArray(models)) {
+    for (const item of models) {
+      const badge = item.custom ? "custom" : item.connected ? "connected" : "";
+      addOpt(item.provider, item.model, badge);
+    }
+  }
+  if (verifyCfg?.escalation_provider && verifyCfg?.escalation_model) {
+    sel.value = `${verifyCfg.escalation_provider}::${verifyCfg.escalation_model}`;
+  } else {
+    sel.value = "";
+  }
+}
+
+function formatRouteSummary(route) {
+  if (!route || !route.chosen_mode) {
+    return "Last route: Waiting for Auto mode turn.";
+  }
+  const pct =
+    typeof route.confidence === "number" ? ` · ${Math.round(route.confidence * 100)}%` : "";
+  const src = route.source ? ` (${route.source})` : "";
+  const reason = route.reason ? ` — ${route.reason}` : "";
+  return `Last route: ${String(route.chosen_mode).toUpperCase()}${pct}${src}${reason}`;
+}
+
+function updatePipelineExtras() {
+  const box = ui["insp-orch-extras"];
+  if (!box) return;
+  const parts = [];
+  if (lastAutoRoute?.chosen_mode && activeOrchestrator === "auto") {
+    const pct =
+      typeof lastAutoRoute.confidence === "number"
+        ? ` ${Math.round(lastAutoRoute.confidence * 100)}%`
+        : "";
+    parts.push(`Auto→${lastAutoRoute.chosen_mode}${pct}`);
+  }
+  const verifyCmd = orchConfigState?.verification?.command;
+  if (verifyCmd) {
+    parts.push(`Check: ${verifyCmd}`);
+  }
+  const cliWorker = orchConfigState?.external_cli_worker;
+  if (cliWorker) {
+    parts.push(`Worker: ${cliWorker}`);
+  }
+  if (parts.length === 0) {
+    box.hidden = true;
+    box.textContent = "";
+  } else {
+    box.hidden = false;
+    box.textContent = safe(parts.join(" · "));
+  }
+}
+
+function renderOrchestratorConfig(data) {
+  if (!data) return;
+  orchConfigState = data;
+  if (data.last_route) lastAutoRoute = data.last_route;
+
+  const pill = ui["decider-status-pill"];
+  if (pill) {
+    const reachable = Boolean(data.decider?.reachable);
+    pill.textContent = reachable ? "Strands Decider live" : "Heuristic fallback";
+    pill.className = reachable ? "provider-badge connected" : "provider-badge";
+  }
+  if (ui["decider-url-input"]) {
+    ui["decider-url-input"].value = data.decider?.url || "http://127.0.0.1:8000/v1/systemone";
+  }
+  const thr = Number(data.decider?.threshold ?? 0.75);
+  if (ui["decider-threshold-input"]) {
+    ui["decider-threshold-input"].value = thr.toFixed(2);
+  }
+  if (ui["decider-threshold-value"]) {
+    ui["decider-threshold-value"].textContent = `${Math.round(thr * 100)}%`;
+  }
+  if (ui["last-route-summary"]) {
+    ui["last-route-summary"].textContent = safe(formatRouteSummary(data.last_route || lastAutoRoute));
+  }
+
+  const v = data.verification || {};
+  if (ui["verify-cmd-input"]) {
+    ui["verify-cmd-input"].value = v.command || "";
+  }
+  if (ui["verify-retries-select"]) {
+    ui["verify-retries-select"].value = String(v.max_retries || 2);
+  }
+  if (ui["verify-sandbox-toggle"]) {
+    ui["verify-sandbox-toggle"].checked = Boolean(v.use_sandbox);
+  }
+  syncEscalationSelect(providersState?.models || [], v);
+
+  const cliList = ui["cli-workers-list"];
+  if (cliList) {
+    cliList.replaceChildren();
+    for (const worker of Array.isArray(data.cli_workers) ? data.cli_workers : []) {
+      const span = document.createElement("span");
+      span.className = worker.installed ? "cli-worker-pill installed" : "cli-worker-pill";
+      span.textContent = safe(
+        worker.installed ? `${worker.name} · Installed` : `${worker.name} · Not found`,
+      );
+      cliList.append(span);
+    }
+  }
+  if (ui["cli-worker-select"]) {
+    ui["cli-worker-select"].value = data.external_cli_worker || "";
+  }
+  updatePipelineExtras();
+}
+
+async function loadOrchestratorConfig() {
+  try {
+    const res = await fetch("/api/orchestrator/config", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    renderOrchestratorConfig(data);
+  } catch {
+    // Non-fatal UI refresh failure.
+  }
+}
+
+async function saveOrchestratorConfig() {
+  const escRaw = ui["escalation-model-select"]?.value || "";
+  const [escalation_provider, escalation_model] = escRaw.includes("::")
+    ? escRaw.split("::")
+    : [null, null];
+  const payload = {
+    decider_url: ui["decider-url-input"]?.value?.trim() || null,
+    decider_threshold: Number(ui["decider-threshold-input"]?.value ?? 0.75),
+    verify_command: ui["verify-cmd-input"]?.value?.trim() || null,
+    verify_max_retries: Number(ui["verify-retries-select"]?.value ?? 2),
+    verify_in_sandbox: Boolean(ui["verify-sandbox-toggle"]?.checked),
+    escalation_provider,
+    escalation_model,
+    external_cli_worker: ui["cli-worker-select"]?.value || null,
+  };
+  try {
+    setOrchConfigFeedback("Saving orchestration settings...");
+    const res = await fetch("/api/orchestrator/config", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setOrchConfigFeedback(data.message || `Could not save config (${res.status}).`, "error");
+      return;
+    }
+    renderOrchestratorConfig(data);
+    setOrchConfigFeedback("Orchestration settings saved and active.", "ok");
+  } catch {
+    setOrchConfigFeedback("Network error while saving orchestration settings.", "error");
+  } finally {
+    pendingAction = null;
+  }
+}
+
+async function routePromptIfAuto(promptText) {
+  try {
+    const res = await fetch("/api/orchestrator/route", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ prompt: promptText }),
+    });
+    if (!res.ok) return;
+    const route = await res.json();
+    lastAutoRoute = route;
+    if (ui["last-route-summary"]) {
+      ui["last-route-summary"].textContent = safe(formatRouteSummary(route));
+    }
+    updatePipelineExtras();
+  } catch {
+    // Fail-open routing: send the task directly even if route preview fails.
+  }
+}
+
+ui["decider-threshold-input"]?.addEventListener("input", () => {
+  const val = Number(ui["decider-threshold-input"].value ?? 0.75);
+  if (ui["decider-threshold-value"]) {
+    ui["decider-threshold-value"].textContent = `${Math.round(val * 100)}%`;
+  }
+});
+
+document.getElementById("verify-presets")?.addEventListener("click", (event) => {
+  const btn = event.target?.closest?.("button[data-verify-cmd]");
+  if (!btn || !ui["verify-cmd-input"]) return;
+  ui["verify-cmd-input"].value = btn.dataset.verifyCmd ?? "";
+});
+
+ui["orch-config-save"]?.addEventListener("click", () => {
+  pendingAction = saveOrchestratorConfig();
+});
 
 syncInspectorVisibility();
 controls();

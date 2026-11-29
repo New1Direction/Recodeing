@@ -134,17 +134,14 @@ struct RosterSnapshot {
     subagent_model: Option<String>,
 }
 
-fn build_roster_sync(project: &std::path::Path) -> RosterSnapshot {
-    let dirs = Dirs::from_env().ok();
-    let loaded = dirs
-        .as_ref()
-        .and_then(|d| settings::load(d, Some(project), None).ok());
+fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSnapshot {
+    let loaded = dirs.and_then(|d| settings::load(d, Some(project), None).ok());
 
-    let anth_sub = secrets::resolve(dirs.as_ref(), "ANTHROPIC_AUTH_TOKEN");
-    let anth_key = secrets::resolve(dirs.as_ref(), "ANTHROPIC_API_KEY");
-    let openai_key = secrets::resolve(dirs.as_ref(), "OPENAI_API_KEY");
-    let or_key = secrets::resolve(dirs.as_ref(), "OPENROUTER_API_KEY");
-    let local_key = secrets::resolve(dirs.as_ref(), "LOCAL_API_KEY");
+    let anth_sub = secrets::resolve(dirs, "ANTHROPIC_AUTH_TOKEN");
+    let anth_key = secrets::resolve(dirs, "ANTHROPIC_API_KEY");
+    let openai_key = secrets::resolve(dirs, "OPENAI_API_KEY");
+    let or_key = secrets::resolve(dirs, "OPENROUTER_API_KEY");
+    let local_key = secrets::resolve(dirs, "LOCAL_API_KEY");
 
     let conn_url = |name: &str| -> Option<String> {
         loaded
@@ -314,7 +311,8 @@ pub(crate) async fn get_providers(
     }
 
     let project = state.config.project.clone();
-    let loaded = tokio::task::spawn_blocking(move || build_roster_sync(&project)).await;
+    let dirs_opt = state.resolve_dirs();
+    let loaded = tokio::task::spawn_blocking(move || build_roster_sync(&project, dirs_opt.as_ref())).await;
     let Ok(RosterSnapshot {
         providers,
         models,
@@ -444,8 +442,9 @@ pub(crate) async fn connect_provider(
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
 
+    let dirs_opt = state.resolve_dirs();
     let result = tokio::task::spawn_blocking(move || -> Result<(), String> {
-        let dirs = Dirs::from_env().map_err(|_| "User directories are unavailable.".to_string())?;
+        let dirs = dirs_opt.ok_or_else(|| "User directories are unavailable.".to_string())?;
         if clear {
             match provider {
                 "anthropic" => {
@@ -563,9 +562,10 @@ pub(crate) async fn manage_custom_model(
         .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
         .map(|s| s.chars().take(64).collect::<String>());
     let project = state.config.project.clone();
+    let dirs_opt = state.resolve_dirs();
 
     let result = tokio::task::spawn_blocking(move || -> Result<(), String> {
-        let dirs = Dirs::from_env().map_err(|_| "User directories are unavailable.".to_string())?;
+        let dirs = dirs_opt.ok_or_else(|| "User directories are unavailable.".to_string())?;
         let loaded = settings::load(&dirs, Some(&project), None)
             .map_err(|err| format!("Could not read settings: {err}"))?;
         let mut entries = loaded.settings.ui.custom_models;
@@ -702,8 +702,9 @@ pub(crate) async fn set_orchestrator_models(
 
     let sp_save = sub_provider.clone();
     let sm_save = sub_model.clone();
+    let dirs_opt = state.resolve_dirs();
     let _ = tokio::task::spawn_blocking(move || {
-        if let Ok(dirs) = Dirs::from_env() {
+        if let Some(dirs) = dirs_opt {
             let file = dirs.settings_file();
             let sp_val = sp_save.map(Value::String);
             let sm_val = sm_save.map(Value::String);

@@ -3,6 +3,7 @@
 //! This is not a remote control service or a sandbox. See `docs/DASHBOARD.md` for its limits.
 
 mod providers_api;
+mod router_api;
 mod sandbox_api;
 mod session;
 mod store_api;
@@ -164,7 +165,17 @@ pub(crate) struct Shared {
     pub(crate) live_manager: Option<Arc<session::LiveSessionManager>>,
     pub(crate) theme_state: std::sync::Mutex<ThemeSelection>,
     pub(crate) routing_state: std::sync::Mutex<RoutingSelectionState>,
+    pub(crate) last_route: std::sync::Mutex<Option<router_api::RouteDecisionView>>,
     pub(crate) sandbox_manager: Arc<sandbox_api::SandboxManager>,
+    pub(crate) dirs_override: Option<recode_core::paths::Dirs>,
+}
+
+impl Shared {
+    pub(crate) fn resolve_dirs(&self) -> Option<recode_core::paths::Dirs> {
+        self.dirs_override
+            .clone()
+            .or_else(|| recode_core::paths::Dirs::from_env().ok())
+    }
 }
 
 /// A bound dashboard, before its serving loop begins.
@@ -225,7 +236,9 @@ impl Dashboard {
                 font_override: initial_font,
             }),
             routing_state: std::sync::Mutex::new(routing_state),
+            last_route: std::sync::Mutex::new(None),
             sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
+            dirs_override: None,
         });
         Ok(Self {
             listener,
@@ -286,6 +299,11 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/takes/{id}/resume", post(store_api::resume_take))
         .route("/api/model", post(store_api::switch_model))
         .route("/api/orchestrator", post(store_api::switch_orchestrator))
+        .route(
+            "/api/orchestrator/config",
+            get(router_api::get_orchestrator_config).post(router_api::set_orchestrator_config),
+        )
+        .route("/api/orchestrator/route", post(router_api::route_prompt))
         .route("/api/providers", get(providers_api::get_providers))
         .route("/api/providers/connect", post(providers_api::connect_provider))
         .route("/api/models/custom", post(providers_api::manage_custom_model))
@@ -691,7 +709,9 @@ mod tests {
                 subagent_provider: None,
                 subagent_model: None,
             }),
+            last_route: std::sync::Mutex::new(None),
             sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
+            dirs_override: None,
         })
     }
 
@@ -1081,7 +1101,14 @@ mod tests {
 
     #[tokio::test]
     async fn api_providers_and_new_take_enforce_auth_and_update_routing() {
-        let state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        state.dirs_override = Some(recode_core::paths::Dirs {
+            home: dir.path().to_path_buf(),
+            config: dir.path().join("config"),
+            data: dir.path().join("data"),
+            cache: dir.path().join("cache"),
+        });
         let (base, token, server) = spawn_test_server(state).await;
         let client = reqwest::Client::new();
 
@@ -1125,6 +1152,152 @@ mod tests {
         assert_eq!(rjson["orchestrator_model"], "fable-5.2");
         assert_eq!(rjson["subagent_provider"], "openai");
         assert_eq!(rjson["subagent_model"], "gpt-6.2");
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn api_orchestrator_auto_route_and_config_enforce_auth() {
+        use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        state.dirs_override = Some(recode_core::paths::Dirs {
+            home: dir.path().to_path_buf(),
+            config: dir.path().join("config"),
+            data: dir.path().join("data"),
+            cache: dir.path().join("cache"),
+        });
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        // Auth checks
+        let unauth = client
+            .get(format!("{base}/api/orchestrator/config"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::FORBIDDEN);
+
+        // Local mock Strands Decider HTTP server: 1st call high confidence -> "team"; 2nd call low confidence -> fallback "plan"
+        let decider_hits = Arc::new(AtomicUsize::new(0));
+        let hits_clone = decider_hits.clone();
+        let decider_app = Router::new().route(
+            "/v1/systemone",
+            post(move || {
+                let n = hits_clone.fetch_add(1, AtomicOrdering::SeqCst);
+                async move {
+                    let body = if n == 0 {
+                        json!({
+                            "model": "strands-decider-2B",
+                            "answers": {
+                                "decision": {
+                                    "type": "choice",
+                                    "choice": "team",
+                                    "probabilities": { "fast": 0.03, "plan": 0.04, "team": 0.93 },
+                                    "confidence": 0.93
+                                }
+                            },
+                            "latency_ms": 12.5
+                        })
+                    } else {
+                        json!({
+                            "model": "strands-decider-2B",
+                            "answers": {
+                                "decision": {
+                                    "type": "choice",
+                                    "choice": "fast",
+                                    "probabilities": { "fast": 0.52, "plan": 0.28, "team": 0.20 },
+                                    "confidence": 0.52
+                                }
+                            },
+                            "latency_ms": 10.1
+                        })
+                    };
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "application/json")],
+                        body.to_string(),
+                    )
+                }
+            }),
+        );
+        let d_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let d_addr = d_listener.local_addr().unwrap();
+        let decider_url = format!("http://127.0.0.1:{}/v1/systemone", d_addr.port());
+        let d_server = tokio::spawn(async move {
+            let _ = axum::serve(d_listener, decider_app).await;
+        });
+
+        let save_cfg = client
+            .post(format!("{base}/api/orchestrator/config"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({
+                "decider_url": decider_url,
+                "decider_threshold": 0.80,
+                "verify_command": "cargo test --quiet",
+                "verify_max_retries": 3,
+                "verify_in_sandbox": true,
+                "escalation_provider": "openrouter",
+                "escalation_model": "fable-5.2",
+                "external_cli_worker": "claude"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(save_cfg.status(), StatusCode::OK);
+        let cfg_json: Value = save_cfg.json().await.unwrap();
+        assert_eq!(cfg_json["decider"]["reachable"], true);
+        assert_eq!(cfg_json["verification"]["command"], "cargo test --quiet");
+        assert_eq!(cfg_json["verification"]["max_retries"], 3);
+        assert_eq!(cfg_json["verification"]["escalation_model"], "fable-5.2");
+        assert_eq!(cfg_json["external_cli_worker"], "claude");
+
+        // High confidence decider pick
+        let r1 = client
+            .post(format!("{base}/api/orchestrator/route"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "prompt": "Refactor authentication across all crates and add tests" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r1.status(), StatusCode::OK);
+        let r1_json: Value = r1.json().await.unwrap();
+        assert_eq!(r1_json["chosen_mode"], "team");
+        assert_eq!(r1_json["source"], "strands-decider");
+        assert_eq!(r1_json["low_confidence"], false);
+
+        // Low confidence -> safe Plan escalation
+        let r2 = client
+            .post(format!("{base}/api/orchestrator/route"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "prompt": "Maybe change something ambiguous" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r2.status(), StatusCode::OK);
+        let r2_json: Value = r2.json().await.unwrap();
+        assert_eq!(r2_json["chosen_mode"], "plan");
+        assert_eq!(r2_json["source"], "strands-decider-low-confidence");
+        assert_eq!(r2_json["low_confidence"], true);
+
+        // Unreachable decider -> clean heuristic fallback
+        d_server.abort();
+        let r3 = client
+            .post(format!("{base}/api/orchestrator/route"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "prompt": "What does Cargo.toml configure?" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r3.status(), StatusCode::OK);
+        let r3_json: Value = r3.json().await.unwrap();
+        assert_eq!(r3_json["chosen_mode"], "fast");
+        assert_eq!(r3_json["source"], "heuristic");
 
         server.abort();
     }
