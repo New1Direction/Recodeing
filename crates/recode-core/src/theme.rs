@@ -130,6 +130,12 @@ pub struct ThemePack {
     pub font: FontPreset,
     #[serde(default = "default_radius")]
     pub radius: u8,
+    /// Optional animated pixel-art backdrop scene id (`rainy-studio`, `low-orbit`, `sunfield`, etc.).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<String>,
+    /// Enable frosted-glass translucent surfaces over an animated backdrop scene.
+    #[serde(default)]
+    pub glass: bool,
     pub colors: ThemeColors,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ascii: Option<AsciiMod>,
@@ -271,6 +277,20 @@ impl ThemeColors {
     }
 }
 
+/// Validate an optional built-in animated backdrop scene identifier.
+pub fn valid_backdrop_id(id: &str) -> Option<&'static str> {
+    match id.trim().to_ascii_lowercase().as_str() {
+        "rainy-studio" => Some("rainy-studio"),
+        "low-orbit" => Some("low-orbit"),
+        "sunfield" => Some("sunfield"),
+        "moon-keep" => Some("moon-keep"),
+        "deep-reef" => Some("deep-reef"),
+        "gas-station" => Some("gas-station"),
+        "synth-grid" => Some("synth-grid"),
+        _ => None,
+    }
+}
+
 impl ThemePack {
     /// Validate required fields, normalize colors, and sanitize optional display/ASCII strings.
     pub fn validate_and_normalize(mut self) -> Result<Self, String> {
@@ -287,6 +307,11 @@ impl ThemePack {
         self.description = sanitize_inline(self.description.trim(), 140);
         self.author = clean_opt(self.author, 48);
         self.radius = self.radius.min(20);
+        self.backdrop = self
+            .backdrop
+            .as_deref()
+            .and_then(valid_backdrop_id)
+            .map(str::to_owned);
         self.colors = self.colors.normalize()?;
         self.ascii = self.ascii.and_then(|ascii| {
             sanitize_ascii_art(&ascii.art).map(|art| AsciiMod {
@@ -333,6 +358,8 @@ impl ThemePack {
             mode: ThemeMode::Dark,
             font: FontPreset::CleanSans,
             radius: 12,
+            backdrop: None,
+            glass: false,
             colors: ThemeColors {
                 bg: "#131317".into(),
                 rail: "#101014".into(),
@@ -368,6 +395,8 @@ pub fn builtin_themes() -> Vec<ThemePack> {
             mode: ThemeMode::Dark,
             font: FontPreset::StudioMono,
             radius: 6,
+            backdrop: None,
+            glass: false,
             colors: ThemeColors {
                 bg: "#110e09".into(),
                 rail: "#0c0905".into(),
@@ -412,6 +441,8 @@ pub fn builtin_themes() -> Vec<ThemePack> {
             mode: ThemeMode::Dark,
             font: FontPreset::CleanSans,
             radius: 12,
+            backdrop: None,
+            glass: false,
             colors: ThemeColors {
                 bg: "#16161e".into(),
                 rail: "#121219".into(),
@@ -454,6 +485,8 @@ pub fn builtin_themes() -> Vec<ThemePack> {
             mode: ThemeMode::Dark,
             font: FontPreset::Geometric,
             radius: 14,
+            backdrop: None,
+            glass: false,
             colors: ThemeColors {
                 bg: "#181825".into(),
                 rail: "#11111b".into(),
@@ -496,6 +529,8 @@ pub fn builtin_themes() -> Vec<ThemePack> {
             mode: ThemeMode::Dark,
             font: FontPreset::StudioMono,
             radius: 10,
+            backdrop: Some("synth-grid".into()),
+            glass: true,
             colors: ThemeColors {
                 bg: "#140f24".into(),
                 rail: "#0f0b1c".into(),
@@ -539,6 +574,8 @@ pub fn builtin_themes() -> Vec<ThemePack> {
             mode: ThemeMode::Light,
             font: FontPreset::Editorial,
             radius: 12,
+            backdrop: None,
+            glass: false,
             colors: ThemeColors {
                 bg: "#f7f5f0".into(),
                 rail: "#efece4".into(),
@@ -564,6 +601,302 @@ pub fn builtin_themes() -> Vec<ThemePack> {
             },
             prompts: Vec::new(),
         },
+        ThemePack {
+            schema: Some("recode-theme@v1".into()),
+            id: "rainy-studio".into(),
+            name: "Rainy Studio".into(),
+            description: "Cozy rain-streaked night window with warm amber desk lamp & frosted glass.".into(),
+            author: Some("BackdropKit Style".into()),
+            mode: ThemeMode::Dark,
+            font: FontPreset::CleanSans,
+            radius: 12,
+            backdrop: Some("rainy-studio".into()),
+            glass: true,
+            colors: ThemeColors {
+                bg: "#101420".into(),
+                rail: "#0b0f18".into(),
+                panel: "#151c2c".into(),
+                card: "#1b2438".into(),
+                border: "#2c3954".into(),
+                border_soft: "#212b40".into(),
+                text: "#eef2ff".into(),
+                muted: "#a5b4cf".into(),
+                dim: "#6c7c9c".into(),
+                accent: "#f59e0b".into(),
+                accent_ink: "#1c1102".into(),
+                secondary: "#7dd3fc".into(),
+                danger: "#fb7185".into(),
+            },
+            ascii: None,
+            ui: ThemeUiMod {
+                brand_subtitle: Some("Rainy Studio".into()),
+                empty_title: Some("Rain on the glass. Ready to focus.".into()),
+                composer_placeholder: None,
+                tui_prompt_prefix: Some("☔ ".into()),
+                tui_status_badge: Some("RAIN".into()),
+            },
+            prompts: Vec::new(),
+        },
+        ThemePack {
+            schema: Some("recode-theme@v1".into()),
+            id: "low-orbit".into(),
+            name: "Low Orbit".into(),
+            description: "Earth curvature & emerald-cyan aurora over twinkling orbital starlight.".into(),
+            author: Some("BackdropKit Style".into()),
+            mode: ThemeMode::Dark,
+            font: FontPreset::Geometric,
+            radius: 14,
+            backdrop: Some("low-orbit".into()),
+            glass: true,
+            colors: ThemeColors {
+                bg: "#090f1a".into(),
+                rail: "#060b14".into(),
+                panel: "#0e1728".into(),
+                card: "#142138".into(),
+                border: "#25395b".into(),
+                border_soft: "#1b2a45".into(),
+                text: "#eaf4ff".into(),
+                muted: "#95b2d4".into(),
+                dim: "#5e7999".into(),
+                accent: "#38bdf8".into(),
+                accent_ink: "#051924".into(),
+                secondary: "#6ee7b7".into(),
+                danger: "#f87171".into(),
+            },
+            ascii: None,
+            ui: ThemeUiMod {
+                brand_subtitle: Some("Low Orbit".into()),
+                empty_title: Some("Telemetry nominal. Chart the build.".into()),
+                composer_placeholder: None,
+                tui_prompt_prefix: Some("🛰 ".into()),
+                tui_status_badge: Some("ORBIT".into()),
+            },
+            prompts: Vec::new(),
+        },
+        ThemePack {
+            schema: Some("recode-theme@v1".into()),
+            id: "sunfield".into(),
+            name: "Sunfield".into(),
+            description: "Clock-reactive meadow sky & swaying pixel sunflowers from dawn to dusk.".into(),
+            author: Some("BackdropKit Style".into()),
+            mode: ThemeMode::Dark,
+            font: FontPreset::Editorial,
+            radius: 12,
+            backdrop: Some("sunfield".into()),
+            glass: true,
+            colors: ThemeColors {
+                bg: "#161411".into(),
+                rail: "#110f0c".into(),
+                panel: "#1f1b15".into(),
+                card: "#28231b".into(),
+                border: "#423929".into(),
+                border_soft: "#322b20".into(),
+                text: "#fbf5e8".into(),
+                muted: "#cbbd9f".into(),
+                dim: "#8c7f67".into(),
+                accent: "#facc15".into(),
+                accent_ink: "#1c1502".into(),
+                secondary: "#86efac".into(),
+                danger: "#fb7185".into(),
+            },
+            ascii: None,
+            ui: ThemeUiMod {
+                brand_subtitle: Some("Sunfield Sky".into()),
+                empty_title: Some("Golden hour on the horizon.".into()),
+                composer_placeholder: None,
+                tui_prompt_prefix: Some("☀ ".into()),
+                tui_status_badge: Some("SUN".into()),
+            },
+            prompts: Vec::new(),
+        },
+        ThemePack {
+            schema: Some("recode-theme@v1".into()),
+            id: "moon-keep".into(),
+            name: "Moon Keep".into(),
+            description: "Castle spires & flickering torchlight beneath a luminous pixel full moon.".into(),
+            author: Some("BackdropKit Style".into()),
+            mode: ThemeMode::Dark,
+            font: FontPreset::Editorial,
+            radius: 10,
+            backdrop: Some("moon-keep".into()),
+            glass: true,
+            colors: ThemeColors {
+                bg: "#11101d".into(),
+                rail: "#0c0b16".into(),
+                panel: "#18172b".into(),
+                card: "#201f38".into(),
+                border: "#363459".into(),
+                border_soft: "#292845".into(),
+                text: "#f1eeff".into(),
+                muted: "#b1acd4".into(),
+                dim: "#767199".into(),
+                accent: "#c4b5fd".into(),
+                accent_ink: "#140f2e".into(),
+                secondary: "#fde68a".into(),
+                danger: "#fca5a5".into(),
+            },
+            ascii: None,
+            ui: ThemeUiMod {
+                brand_subtitle: Some("Citadel Keep".into()),
+                empty_title: Some("Watchtower lit. What shall we forge?".into()),
+                composer_placeholder: None,
+                tui_prompt_prefix: Some("☾ ".into()),
+                tui_status_badge: Some("MOON".into()),
+            },
+            prompts: Vec::new(),
+        },
+        ThemePack {
+            schema: Some("recode-theme@v1".into()),
+            id: "deep-reef".into(),
+            name: "Deep Reef".into(),
+            description: "Sunlit ocean caustics, coral silhouettes & rising bubbles over deep teal glass.".into(),
+            author: Some("BackdropKit Style".into()),
+            mode: ThemeMode::Dark,
+            font: FontPreset::CleanSans,
+            radius: 14,
+            backdrop: Some("deep-reef".into()),
+            glass: true,
+            colors: ThemeColors {
+                bg: "#07181d".into(),
+                rail: "#051216".into(),
+                panel: "#0b2229".into(),
+                card: "#102d36".into(),
+                border: "#1c4a57".into(),
+                border_soft: "#153842".into(),
+                text: "#e6fbfc".into(),
+                muted: "#8ec4cc".into(),
+                dim: "#568a93".into(),
+                accent: "#2dd4bf".into(),
+                accent_ink: "#041c19".into(),
+                secondary: "#fb923c".into(),
+                danger: "#fb7185".into(),
+            },
+            ascii: None,
+            ui: ThemeUiMod {
+                brand_subtitle: Some("Abyssal Reef".into()),
+                empty_title: Some("Calm currents below. Ready to dive.".into()),
+                composer_placeholder: None,
+                tui_prompt_prefix: Some("◈ ".into()),
+                tui_status_badge: Some("REEF".into()),
+            },
+            prompts: Vec::new(),
+        },
+        ThemePack {
+            schema: Some("recode-theme@v1".into()),
+            id: "gas-station".into(),
+            name: "Gas Station".into(),
+            description: "Midnight roadside neon canopy whose price sign displays live chat tokens & cost.".into(),
+            author: Some("BackdropKit Style".into()),
+            mode: ThemeMode::Dark,
+            font: FontPreset::StudioMono,
+            radius: 8,
+            backdrop: Some("gas-station".into()),
+            glass: true,
+            colors: ThemeColors {
+                bg: "#12101a".into(),
+                rail: "#0d0b14".into(),
+                panel: "#191726".into(),
+                card: "#221f33".into(),
+                border: "#3b3556".into(),
+                border_soft: "#2c2742".into(),
+                text: "#f8f4ff".into(),
+                muted: "#b9b0d4".into(),
+                dim: "#7d749c".into(),
+                accent: "#4ade80".into(),
+                accent_ink: "#051c0d".into(),
+                secondary: "#f472b6".into(),
+                danger: "#fb7185".into(),
+            },
+            ascii: None,
+            ui: ThemeUiMod {
+                brand_subtitle: Some("Route 66 Neon".into()),
+                empty_title: Some("Sign lit. Tank full. Ship it.".into()),
+                composer_placeholder: None,
+                tui_prompt_prefix: Some("⛽ ".into()),
+                tui_status_badge: Some("GAS".into()),
+            },
+            prompts: Vec::new(),
+        },
+        ThemePack {
+            schema: Some("recode-theme@v1".into()),
+            id: "hermes-ares".into(),
+            name: "Hermes Ares".into(),
+            description: "Hermes-style volcanic obsidian skin with ember bronze accents & ASCII crest.".into(),
+            author: Some("Hermes / Community".into()),
+            mode: ThemeMode::Dark,
+            font: FontPreset::StudioMono,
+            radius: 8,
+            backdrop: None,
+            glass: false,
+            colors: ThemeColors {
+                bg: "#140d0c".into(),
+                rail: "#0e0908".into(),
+                panel: "#1c1311".into(),
+                card: "#261a17".into(),
+                border: "#442b24".into(),
+                border_soft: "#33201b".into(),
+                text: "#fdf2ea".into(),
+                muted: "#cfaea0".into(),
+                dim: "#8c6d60".into(),
+                accent: "#ff6b35".into(),
+                accent_ink: "#1c0902".into(),
+                secondary: "#f4a261".into(),
+                danger: "#ef4444".into(),
+            },
+            ascii: Some(AsciiMod {
+                art: [
+                    "   ╔╦╗╦ ╦╔═╗  ╔═╗╦═╗╔═╗╔═╗",
+                    "    ║ ╠═╣║╣   ╠═╣╠╦╝║╣ ╚═╗",
+                    "    ╩ ╩ ╩╚═╝  ╩ ╩╩╚═╚═╝╚═╝  // HERMES SKIN",
+                ]
+                .join("\n"),
+                caption: Some("Ares War Room — crisp ember palette active".into()),
+            }),
+            ui: ThemeUiMod {
+                brand_subtitle: Some("Hermes Ares".into()),
+                empty_title: Some("Forge hot. Command the swarm.".into()),
+                composer_placeholder: None,
+                tui_prompt_prefix: Some("Ω ".into()),
+                tui_status_badge: Some("ARES".into()),
+            },
+            prompts: Vec::new(),
+        },
+        ThemePack {
+            schema: Some("recode-theme@v1".into()),
+            id: "nord-frost".into(),
+            name: "Nord Frost".into(),
+            description: "Clean Arctic slate surfaces with crisp frost cyan & aurora accents.".into(),
+            author: Some("Claude Code / Nord".into()),
+            mode: ThemeMode::Dark,
+            font: FontPreset::CleanSans,
+            radius: 12,
+            backdrop: None,
+            glass: false,
+            colors: ThemeColors {
+                bg: "#1d222c".into(),
+                rail: "#171c25".into(),
+                panel: "#242a36".into(),
+                card: "#2c3342".into(),
+                border: "#3e485c".into(),
+                border_soft: "#323a4b".into(),
+                text: "#eceff4".into(),
+                muted: "#aeb9cc".into(),
+                dim: "#76839b".into(),
+                accent: "#88c0d0".into(),
+                accent_ink: "#0b1a20".into(),
+                secondary: "#a3be8c".into(),
+                danger: "#bf616a".into(),
+            },
+            ascii: None,
+            ui: ThemeUiMod {
+                brand_subtitle: Some("Arctic Studio".into()),
+                empty_title: None,
+                composer_placeholder: None,
+                tui_prompt_prefix: None,
+                tui_status_badge: Some("NORD".into()),
+            },
+            prompts: Vec::new(),
+        },
     ]
 }
 
@@ -574,7 +907,7 @@ mod tests {
     #[test]
     fn builtin_themes_are_all_valid_and_unique() {
         let builtins = builtin_themes();
-        assert_eq!(builtins.len(), 6);
+        assert_eq!(builtins.len(), 14);
         let mut seen = std::collections::HashSet::new();
         for theme in builtins {
             let id = theme.id.clone();

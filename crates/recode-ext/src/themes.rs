@@ -4,7 +4,8 @@ use crate::fsutil::{ReadError, read_text};
 use crate::jsonc;
 use crate::warning::Warning;
 use recode_core::paths::{Dirs, project_themes_dir};
-use recode_core::theme::{ThemePack, builtin_themes};
+use recode_core::theme::{ThemeColors, ThemeMode, ThemePack, ThemeUiMod, builtin_themes, normalize_hex};
+use serde::Deserialize;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -64,12 +65,141 @@ fn is_theme_file(path: &Path) -> bool {
     )
 }
 
+#[derive(Deserialize)]
+struct ClaudeCodeThemeFile {
+    name: String,
+    #[serde(default)]
+    base: Option<String>,
+    #[serde(default)]
+    overrides: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    colors: Option<serde_json::Value>,
+    #[serde(default)]
+    id: Option<String>,
+}
+
+fn slugify_claude_id(path: &Path, name: &str) -> String {
+    let raw = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(name);
+    let mut slug = String::from("claude-");
+    let mut prev_dash = false;
+    for ch in raw.chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_alphanumeric() {
+            slug.push(lower);
+            prev_dash = false;
+        } else if !prev_dash && slug.len() > 7 {
+            slug.push('-');
+            prev_dash = true;
+        }
+        if slug.len() >= 46 {
+            break;
+        }
+    }
+    let clean = slug.trim_end_matches('-');
+    if clean.len() <= 7 {
+        "claude-custom".to_string()
+    } else {
+        clean.to_string()
+    }
+}
+
+fn parse_claude_code_theme(path: &Path, text: &str) -> Option<ThemePack> {
+    let raw: ClaudeCodeThemeFile = jsonc::parse_as(text).ok()?;
+    // If a file declares explicit Recode theme fields (`id` or `colors`), validate strictly as ThemePack.
+    if raw.colors.is_some() || raw.id.is_some() {
+        return None;
+    }
+    let overrides = raw.overrides?;
+    let is_light = raw
+        .base
+        .as_deref()
+        .is_some_and(|b| b.trim().eq_ignore_ascii_case("light"));
+    let base_pack = if is_light {
+        builtin_themes()
+            .into_iter()
+            .find(|t| t.id == "paper-light")
+            .unwrap_or_else(ThemePack::builtin_default)
+    } else {
+        ThemePack::builtin_default()
+    };
+
+    let pick_hex = |keys: &[&str]| -> Option<String> {
+        for k in keys {
+            if let Some(val) = overrides.get(*k)
+                && let Some(hex) = normalize_hex(val)
+            {
+                return Some(hex);
+            }
+        }
+        None
+    };
+
+    let mut colors: ThemeColors = base_pack.colors;
+    if let Some(hex) = pick_hex(&["background", "bg", "surface"]) {
+        colors.bg = hex;
+    }
+    if let Some(hex) = pick_hex(&["rail", "sidebar"]) {
+        colors.rail = hex;
+    }
+    if let Some(hex) = pick_hex(&["panel"]) {
+        colors.panel = hex;
+    }
+    if let Some(hex) = pick_hex(&["card"]) {
+        colors.card = hex;
+    }
+    if let Some(hex) = pick_hex(&["text", "foreground"]) {
+        colors.text = hex;
+    }
+    if let Some(hex) = pick_hex(&["muted", "secondaryText"]) {
+        colors.muted = hex;
+    }
+    if let Some(hex) = pick_hex(&["claude", "accent", "primary"]) {
+        colors.accent = hex;
+    }
+    if let Some(hex) = pick_hex(&["success", "secondary", "diffAdded"]) {
+        colors.secondary = hex;
+    }
+    if let Some(hex) = pick_hex(&["error", "danger", "diffRemoved"]) {
+        colors.danger = hex;
+    }
+
+    let id = slugify_claude_id(path, &raw.name);
+    let pack = ThemePack {
+        schema: Some("claude-code-theme@v1".into()),
+        id,
+        name: raw.name,
+        description: "Imported Claude Code theme override.".into(),
+        author: Some("Claude Code Theme".into()),
+        mode: if is_light {
+            ThemeMode::Light
+        } else {
+            ThemeMode::Dark
+        },
+        font: base_pack.font,
+        radius: 12,
+        backdrop: None,
+        glass: false,
+        colors,
+        ascii: None,
+        ui: ThemeUiMod {
+            brand_subtitle: Some("Claude Theme".into()),
+            ..ThemeUiMod::default()
+        },
+        prompts: Vec::new(),
+    };
+    pack.validate_and_normalize().ok()
+}
+
 fn scan_dir(
     dir: &Path,
     source: ThemeSource,
     by_id: &mut BTreeMap<String, DiscoveredTheme>,
     builtin_order: &[String],
     warnings: &mut Vec<Warning>,
+    overwrite_existing: bool,
 ) {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -123,6 +253,20 @@ fn scan_dir(
         let parsed = match jsonc::parse_as::<ThemePack>(&file.text) {
             Ok(pack) => pack,
             Err(err) => {
+                if let Some(claude_theme) = parse_claude_code_theme(&path, &file.text) {
+                    let id = claude_theme.id.clone();
+                    if overwrite_existing || !by_id.contains_key(&id) {
+                        by_id.insert(
+                            id,
+                            DiscoveredTheme {
+                                theme: claude_theme,
+                                source,
+                                path: Some(path),
+                            },
+                        );
+                    }
+                    continue;
+                }
                 warnings.push(
                     Warning::new("theme_invalid", format!("invalid theme JSON: {err}"))
                         .at(&path),
@@ -134,14 +278,16 @@ fn scan_dir(
             Ok(theme) => {
                 let id = theme.id.clone();
                 let _ = builtin_order;
-                by_id.insert(
-                    id,
-                    DiscoveredTheme {
-                        theme,
-                        source,
-                        path: Some(path),
-                    },
-                );
+                if overwrite_existing || !by_id.contains_key(&id) {
+                    by_id.insert(
+                        id,
+                        DiscoveredTheme {
+                            theme,
+                            source,
+                            path: Some(path),
+                        },
+                    );
+                }
             }
             Err(err) => {
                 warnings.push(Warning::new("theme_invalid", err).at(&path));
@@ -150,8 +296,8 @@ fn scan_dir(
     }
 }
 
-/// Discover built-in, user (`~/.config/recode/themes`), and project (`<root>/.recode/themes`)
-/// themes without touching the network or failing on malformed files.
+/// Discover built-in, Claude Code (`~/.claude/themes`), user (`~/.config/recode/themes`), and
+/// project (`<root>/.recode/themes`) themes without touching the network or failing on malformed files.
 pub fn discover(dirs: &Dirs, project_root: Option<&Path>) -> ThemeSet {
     let mut warnings = Vec::new();
     let mut by_id: BTreeMap<String, DiscoveredTheme> = BTreeMap::new();
@@ -170,12 +316,23 @@ pub fn discover(dirs: &Dirs, project_root: Option<&Path>) -> ThemeSet {
         );
     }
 
+    let claude_themes_dir = dirs.home.join(".claude").join("themes");
+    scan_dir(
+        &claude_themes_dir,
+        ThemeSource::User,
+        &mut by_id,
+        &builtin_order,
+        &mut warnings,
+        false,
+    );
+
     scan_dir(
         &dirs.user_themes(),
         ThemeSource::User,
         &mut by_id,
         &builtin_order,
         &mut warnings,
+        true,
     );
     if let Some(root) = project_root {
         scan_dir(
@@ -184,6 +341,7 @@ pub fn discover(dirs: &Dirs, project_root: Option<&Path>) -> ThemeSet {
             &mut by_id,
             &builtin_order,
             &mut warnings,
+            true,
         );
     }
 
@@ -219,7 +377,7 @@ mod tests {
         let dirs = dirs_in(&tmp);
         let set = discover(&dirs, Some(tmp.path()));
         assert!(set.warnings.is_empty());
-        assert_eq!(set.themes.len(), 6);
+        assert_eq!(set.themes.len(), 14);
         assert_eq!(set.resolve(None).id, "prism");
     }
 
@@ -249,7 +407,7 @@ mod tests {
 
         let set = discover(&dirs, Some(tmp.path()));
         assert!(set.warnings.is_empty(), "warnings: {:?}", set.warnings);
-        assert_eq!(set.themes.len(), 7);
+        assert_eq!(set.themes.len(), 15);
         let custom = set.get("neon-user").expect("neon-user");
         assert_eq!(custom.source, ThemeSource::User);
         assert!(custom.theme.ascii.is_some());
@@ -257,6 +415,35 @@ mod tests {
         let overridden = set.get("amber-crt").expect("overridden amber-crt");
         assert_eq!(overridden.source, ThemeSource::Project);
         assert_eq!(overridden.theme.name, "Project Amber");
+    }
+
+    #[test]
+    fn discovers_claude_code_json_theme_overrides() {
+        let tmp = TempDir::new().unwrap();
+        let dirs = dirs_in(&tmp);
+        let claude_themes = dirs.home.join(".claude").join("themes");
+        fs::create_dir_all(&claude_themes).unwrap();
+        fs::write(
+            claude_themes.join("sunset.json"),
+            r##"{
+              "name": "Sunset",
+              "base": "dark",
+              "overrides": {
+                "claude": "#ff8c42",
+                "error": "#ff5f5f",
+                "success": "#7bd88f"
+              }
+            }"##,
+        )
+        .unwrap();
+
+        let set = discover(&dirs, None);
+        assert!(set.warnings.is_empty(), "warnings: {:?}", set.warnings);
+        let sunset = set.get("claude-sunset").expect("claude-sunset");
+        assert_eq!(sunset.theme.name, "Sunset");
+        assert_eq!(sunset.theme.colors.accent, "#ff8c42");
+        assert_eq!(sunset.theme.colors.danger, "#ff5f5f");
+        assert_eq!(sunset.theme.colors.secondary, "#7bd88f");
     }
 
     #[test]
@@ -268,7 +455,7 @@ mod tests {
         fs::write(dirs.user_themes().join("huge.json"), " ".repeat(40_000)).unwrap();
 
         let set = discover(&dirs, None);
-        assert_eq!(set.themes.len(), 6);
+        assert_eq!(set.themes.len(), 14);
         assert_eq!(set.warnings.len(), 2);
         assert!(set.warnings.iter().any(|w| w.code == "theme_invalid"));
         assert!(set.warnings.iter().any(|w| w.code == "theme_too_large"));

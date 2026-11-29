@@ -11,9 +11,11 @@
     />
     <link rel="stylesheet" href="/dashboard.css" />
     <script src="/receipt.js" defer></script>
+    <script src="/backdrop.js" defer></script>
     <script src="/dashboard.js" defer></script>
   </head>
   <body>
+    <div class="backdrop-layer" id="backdrop-layer" aria-hidden="true" hidden></div>
     <div class="app-shell">
       <aside class="rail" aria-label="Workspace navigation">
         <div class="brand">
@@ -1423,9 +1425,47 @@
       <div class="theme-pop-section">
         <div class="theme-pop-label">
           <span>Themes</span>
-          <span class="theme-pop-hint" id="theme-count">6 built-in</span>
+          <span class="theme-pop-hint" id="theme-count">14 built-in</span>
+        </div>
+        <div class="font-pills" id="theme-filter-pills">
+          <button type="button" class="font-pill active" data-theme-filter="all">
+            All
+          </button>
+          <button type="button" class="font-pill" data-theme-filter="animated">
+            ✦ Animated Scenes
+          </button>
+          <button type="button" class="font-pill" data-theme-filter="classic">
+            Classic &amp; Hermes
+          </button>
         </div>
         <div class="theme-grid" id="theme-grid"></div>
+      </div>
+
+      <div class="theme-pop-section" id="backdrop-controls">
+        <div class="theme-pop-label">
+          <span>Animated Backdrop &amp; Time</span>
+        </div>
+        <label class="ascii-toggle-row">
+          <input type="checkbox" id="backdrop-toggle" checked />
+          <span>Show animated pixel-art scene behind frosted glass</span>
+        </label>
+        <div class="font-pills" id="scene-time-pills">
+          <button type="button" class="font-pill active" data-scene-time="auto">
+            Auto clock
+          </button>
+          <button type="button" class="font-pill" data-scene-time="dawn">
+            Dawn
+          </button>
+          <button type="button" class="font-pill" data-scene-time="day">
+            Day
+          </button>
+          <button type="button" class="font-pill" data-scene-time="sunset">
+            Sunset
+          </button>
+          <button type="button" class="font-pill" data-scene-time="night">
+            Night
+          </button>
+        </div>
       </div>
 
       <div class="theme-pop-section">
@@ -1464,8 +1504,8 @@
       </div>
 
       <div class="theme-pop-footer">
-        <span class="theme-pop-label">Add custom themes &amp; ASCIIs</span>
-        <code class="themes-path" id="themes-path-hint">~/.config/recode/themes/*.json</code>
+        <span class="theme-pop-label">Add Recode or Claude Code themes</span>
+        <code class="themes-path" id="themes-path-hint">~/.config/recode/themes/*.json · ~/.claude/themes/*.json</code>
       </div>
     </aside>
 

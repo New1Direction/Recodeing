@@ -50,6 +50,7 @@ const SESSION_COOKIE: &str = "recode_session";
 const HTML: &str = include_str!("../ui/index.html");
 const CSS: &str = include_str!("../ui/dashboard.css");
 const JS: &str = include_str!("../ui/dashboard.js");
+const BACKDROP_JS: &str = include_str!("../ui/backdrop.js");
 const RECEIPT_JS: &str = include_str!("../ui/receipt.js");
 
 /// A selectable provider and model pair exposed to live dashboards.
@@ -304,6 +305,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/", get(index))
         .route("/dashboard.css", get(css))
         .route("/dashboard.js", get(js))
+        .route("/backdrop.js", get(backdrop_js))
         .route("/receipt.js", get(receipt_js))
         .route("/favicon.ico", get(favicon))
         .route("/session", get(upgrade))
@@ -481,6 +483,14 @@ async fn css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
 }
 async fn js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset(&headers, &state, "text/javascript; charset=utf-8", JS)
+}
+async fn backdrop_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        BACKDROP_JS,
+    )
 }
 async fn receipt_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset(
