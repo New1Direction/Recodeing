@@ -29,6 +29,7 @@ pub mod charts;
 pub mod jsonc;
 pub mod presets;
 pub mod riffs;
+pub mod sandboxes;
 pub mod settings;
 pub mod themes;
 

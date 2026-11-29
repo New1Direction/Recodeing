@@ -113,6 +113,18 @@ impl Dirs {
         self.config.join("themes")
     }
 
+    pub fn user_sandboxes(&self) -> PathBuf {
+        self.config.join("sandboxes")
+    }
+
+    pub fn sandbox_runtime_dir(&self) -> PathBuf {
+        self.cache.join("sandbox-runtime")
+    }
+
+    pub fn sandbox_images_dir(&self) -> PathBuf {
+        self.cache.join("sandbox-images")
+    }
+
     /// Records which project MCP servers the person has approved.
     pub fn mcp_approvals_file(&self) -> PathBuf {
         self.data.join("mcp-approvals.json")
@@ -137,6 +149,11 @@ pub fn project_settings_file(root: &Path) -> PathBuf {
 /// `<root>/.recode/themes`.
 pub fn project_themes_dir(root: &Path) -> PathBuf {
     project_dir(root).join("themes")
+}
+
+/// `<root>/.recode/sandboxes`.
+pub fn project_sandboxes_dir(root: &Path) -> PathBuf {
+    project_dir(root).join("sandboxes")
 }
 
 /// Recognize project path components that commonly contain private configuration or keys.

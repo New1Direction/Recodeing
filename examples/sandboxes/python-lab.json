@@ -1,0 +1,13 @@
+{
+  "$schema": "recode-sandbox@v1",
+  "id": "python-lab",
+  "name": "Python Test Lab",
+  "description": "Isolated Alpine Linux workspace with Python 3 preinstalled and your project copied to /work.",
+  "distro": "alpine",
+  "mem_mb": 256,
+  "network": false,
+  "mount": "copy",
+  "setup_commands": [
+    "python3 --version"
+  ]
+}

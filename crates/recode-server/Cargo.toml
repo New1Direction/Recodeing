@@ -16,6 +16,7 @@ recode-ext.workspace = true
 recode-line.workspace = true
 recode-store.workspace = true
 recode-tape.workspace = true
+recode-tools.workspace = true
 axum.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true

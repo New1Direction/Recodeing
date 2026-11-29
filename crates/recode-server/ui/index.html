@@ -165,6 +165,41 @@
             </span>
             <span>Orchestration</span>
           </button>
+
+          <button
+            type="button"
+            class="rail-item"
+            id="nav-sandbox"
+            role="tab"
+            aria-selected="false"
+            aria-controls="sandbox-view"
+            aria-label="Sandbox"
+          >
+            <span class="rail-icon" aria-hidden="true">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <rect
+                  x="2.8"
+                  y="3.8"
+                  width="14.4"
+                  height="12.4"
+                  rx="2.6"
+                  fill="currentColor"
+                  fill-opacity="0.14"
+                />
+                <path d="M6.4 8.2l2.6 2.1-2.6 2.1M10.5 12.4h3.2" />
+              </svg>
+            </span>
+            <span>Sandbox</span>
+          </button>
         </nav>
 
         <div class="rail-note">
@@ -751,6 +786,109 @@
                     policy.
                   </p>
                 </section>
+              </div>
+            </section>
+
+            <section
+              class="conversation secondary-view"
+              id="sandbox-view"
+              role="tabpanel"
+              aria-labelledby="sandbox-title"
+              hidden
+            >
+              <div class="secondary-head">
+                <div>
+                  <h1 id="sandbox-title">Instant Sandbox</h1>
+                  <p>
+                    Run commands and test packages safely in an isolated copy of your project. Your real files stay untouched.
+                  </p>
+                </div>
+                <span class="session-state" id="sandbox-status-pill">Off</span>
+              </div>
+
+              <div class="sandbox-banner" id="sandbox-banner" hidden></div>
+
+              <div class="sandbox-presets" id="sandbox-presets"></div>
+
+              <div class="sandbox-controls">
+                <label class="sandbox-net-label">
+                  <input type="checkbox" id="sandbox-net-toggle" />
+                  <span>Allow internet access</span>
+                </label>
+                <div class="sandbox-btn-group">
+                  <button
+                    type="button"
+                    class="button primary"
+                    id="sandbox-start-btn"
+                  >
+                    Start Sandbox
+                  </button>
+                  <button
+                    type="button"
+                    class="button secondary"
+                    id="sandbox-reset-btn"
+                    hidden
+                  >
+                    Reset fresh
+                  </button>
+                  <button
+                    type="button"
+                    class="button quiet"
+                    id="sandbox-stop-btn"
+                    hidden
+                  >
+                    Stop
+                  </button>
+                </div>
+              </div>
+
+              <div class="sandbox-console-card">
+                <div class="sandbox-console-bar">
+                  <span class="sandbox-console-label">Workspace mounted at <code>/work</code></span>
+                  <div class="sandbox-quick-cmds" id="sandbox-quick-cmds">
+                    <button
+                      type="button"
+                      class="sandbox-quick-btn"
+                      data-sb-cmd="uname -srm && cat /etc/os-release 2>/dev/null | head -n 2"
+                    >
+                      Check environment
+                    </button>
+                    <button
+                      type="button"
+                      class="sandbox-quick-btn"
+                      data-sb-cmd="ls -la /work"
+                    >
+                      List my files
+                    </button>
+                    <button
+                      type="button"
+                      class="sandbox-quick-btn"
+                      data-sb-cmd="which sh python3 node apk apt-get 2>/dev/null || true"
+                    >
+                      Check tools
+                    </button>
+                  </div>
+                </div>
+                <pre class="sandbox-output" id="sandbox-output">Click "Start Sandbox" above — or click any quick button — to spin up a clean Linux workspace in under a second.</pre>
+                <form class="sandbox-cmd-form" id="sandbox-cmd-form">
+                  <span class="sandbox-prompt-mark mono" aria-hidden="true">$</span>
+                  <input
+                    id="sandbox-cmd-input"
+                    type="text"
+                    maxlength="8192"
+                    autocomplete="off"
+                    placeholder="Type any command (e.g. ls, python3 --version, apk add curl)…"
+                    disabled
+                  />
+                  <button
+                    type="submit"
+                    class="button primary"
+                    id="sandbox-run-btn"
+                    disabled
+                  >
+                    Run
+                  </button>
+                </form>
               </div>
             </section>
           </div>

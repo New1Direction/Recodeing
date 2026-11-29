@@ -63,9 +63,11 @@ const ui = Object.fromEntries(
     "nav-session",
     "nav-sessions",
     "nav-swarm",
+    "nav-sandbox",
     "session-view",
     "saved-sessions-view",
     "swarm-view",
+    "sandbox-view",
     "breadcrumb-view",
     "top-orch-pill",
     "orchestrator-wrap",
@@ -99,6 +101,18 @@ const ui = Object.fromEntries(
     "mods-count",
     "mods-list",
     "themes-path-hint",
+    "sandbox-status-pill",
+    "sandbox-banner",
+    "sandbox-presets",
+    "sandbox-net-toggle",
+    "sandbox-start-btn",
+    "sandbox-reset-btn",
+    "sandbox-stop-btn",
+    "sandbox-quick-cmds",
+    "sandbox-output",
+    "sandbox-cmd-form",
+    "sandbox-cmd-input",
+    "sandbox-run-btn",
   ].map((id) => [id, $(id)]),
 );
 
@@ -138,6 +152,11 @@ let loadedMods = { presets: [], riffs: [] };
 let activeThemeId = "prism";
 let activeFontOverride = null;
 let showAsciiBanner = true;
+let sandboxPresets = [];
+let selectedSandboxPreset = "quick";
+let activeSandboxInfo = null;
+let sandboxRunning = false;
+let sandboxBusy = false;
 const DEFAULT_SUBTITLE = "Local Studio";
 const DEFAULT_EMPTY_TITLE = "What would you like to build?";
 const DEFAULT_PLACEHOLDER = "Ask Recodeing to explore, plan, or edit code… (@ files)";
@@ -324,6 +343,7 @@ function switchView(view) {
       label: "Saved sessions",
     },
     swarm: { nav: ui["nav-swarm"], panel: ui["swarm-view"], label: "Orchestration" },
+    sandbox: { nav: ui["nav-sandbox"], panel: ui["sandbox-view"], label: "Instant Sandbox" },
   };
   for (const [key, item] of Object.entries(map)) {
     const selected = key === view;
@@ -337,6 +357,7 @@ function switchView(view) {
     ui["breadcrumb-view"].textContent = map[view].label;
   }
   if (view === "sessions") loadSavedTakes();
+  if (view === "sandbox") void loadSandboxStatus();
 }
 
 function appendInlineMarkdown(parent, rawText) {
@@ -1584,6 +1605,7 @@ ui["other-answer"].addEventListener("submit", (event) => {
 ui["nav-session"]?.addEventListener("click", () => switchView("session"));
 ui["nav-sessions"]?.addEventListener("click", () => switchView("sessions"));
 ui["nav-swarm"]?.addEventListener("click", () => switchView("swarm"));
+ui["nav-sandbox"]?.addEventListener("click", () => switchView("sandbox"));
 ui["saved-sessions-refresh"]?.addEventListener("click", () => loadSavedTakes());
 ui["model-select"]?.addEventListener("change", () => {
   const idx = Number(ui["model-select"].value);
@@ -1930,6 +1952,244 @@ ui["ascii-toggle"]?.addEventListener("change", () => {
   if (current) {
     applyTheme(current, activeFontOverride);
   }
+});
+
+function setSandboxBanner(text, isError = false) {
+  const banner = ui["sandbox-banner"];
+  if (!banner) return;
+  if (!text) {
+    banner.hidden = true;
+    banner.textContent = "";
+    banner.classList.remove("error");
+    return;
+  }
+  banner.hidden = false;
+  banner.classList.toggle("error", Boolean(isError));
+  banner.textContent = safe(text);
+}
+
+function appendSandboxOutput(text) {
+  const out = ui["sandbox-output"];
+  if (!out) return;
+  const clean = safe(text);
+  if (!clean) return;
+  if (out.dataset.touched !== "1") {
+    out.textContent = clean;
+    out.dataset.touched = "1";
+  } else {
+    out.textContent = `${out.textContent.replace(/\n+$/, "")}\n${clean}`;
+  }
+  out.scrollTop = out.scrollHeight;
+}
+
+function renderSandboxControls(activeInfo) {
+  const pill = ui["sandbox-status-pill"];
+  if (pill) {
+    if (sandboxBusy) {
+      pill.textContent = "Working…";
+    } else if (sandboxRunning && activeInfo) {
+      pill.textContent = `Running · ${safe(activeInfo.preset_name || activeInfo.preset_id)}`;
+    } else {
+      pill.textContent = "Off";
+    }
+  }
+  if (ui["sandbox-start-btn"]) {
+    ui["sandbox-start-btn"].hidden = sandboxRunning;
+    ui["sandbox-start-btn"].disabled = sandboxBusy;
+  }
+  if (ui["sandbox-reset-btn"]) {
+    ui["sandbox-reset-btn"].hidden = !sandboxRunning;
+    ui["sandbox-reset-btn"].disabled = sandboxBusy;
+  }
+  if (ui["sandbox-stop-btn"]) {
+    ui["sandbox-stop-btn"].hidden = !sandboxRunning;
+    ui["sandbox-stop-btn"].disabled = sandboxBusy;
+  }
+  if (ui["sandbox-cmd-input"]) {
+    ui["sandbox-cmd-input"].disabled = !sandboxRunning || sandboxBusy;
+  }
+  if (ui["sandbox-run-btn"]) {
+    ui["sandbox-run-btn"].disabled = !sandboxRunning || sandboxBusy;
+  }
+}
+
+function renderSandboxPresets() {
+  const host = ui["sandbox-presets"];
+  if (!host) return;
+  host.replaceChildren();
+  for (const preset of sandboxPresets) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `sandbox-preset-card${preset.id === selectedSandboxPreset ? " active" : ""}`;
+    btn.dataset.sandboxId = preset.id;
+
+    const head = document.createElement("div");
+    head.className = "sandbox-preset-head";
+    const title = document.createElement("strong");
+    title.textContent = safe(preset.name);
+    const badge = document.createElement("span");
+    badge.className = "sandbox-preset-badge";
+    const distroLabel =
+      preset.distro === "debian" ? "Debian" : preset.distro === "none" ? "Base" : "Alpine";
+    badge.textContent = `${distroLabel} · ${Number(preset.mem_mb || 256)}M`;
+    head.append(title, badge);
+
+    const desc = document.createElement("p");
+    desc.textContent = safe(preset.description || "");
+    btn.append(head, desc);
+
+    btn.addEventListener("click", () => {
+      selectedSandboxPreset = preset.id;
+      if (ui["sandbox-net-toggle"]) {
+        ui["sandbox-net-toggle"].checked = Boolean(preset.network);
+      }
+      renderSandboxPresets();
+    });
+    host.append(btn);
+  }
+}
+
+async function loadSandboxStatus() {
+  try {
+    const res = await fetch("/api/sandbox", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    sandboxPresets = Array.isArray(data.presets) ? data.presets : [];
+    if (!sandboxPresets.some((p) => p.id === selectedSandboxPreset) && sandboxPresets[0]) {
+      selectedSandboxPreset = sandboxPresets[0].id;
+    }
+    sandboxRunning = data.status === "running";
+    activeSandboxInfo = data.active || null;
+    if (data.active?.preset_id) {
+      selectedSandboxPreset = data.active.preset_id;
+    }
+    if (!data.node_ready && data.node_hint) {
+      setSandboxBanner(data.node_hint, false);
+    } else if (sandboxRunning) {
+      setSandboxBanner("", false);
+    }
+    renderSandboxPresets();
+    renderSandboxControls(activeSandboxInfo);
+  } catch {
+    // Non-fatal.
+  }
+}
+
+async function startSandbox() {
+  if (sandboxBusy) return false;
+  sandboxBusy = true;
+  setSandboxBanner(
+    "Starting clean Linux sandbox… (first run downloads and caches runtime images once)",
+    false,
+  );
+  renderSandboxControls(null);
+  try {
+    const net = Boolean(ui["sandbox-net-toggle"]?.checked);
+    const res = await fetch("/api/sandbox/start", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ preset: selectedSandboxPreset, network: net }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      sandboxRunning = false;
+      setSandboxBanner(data.message || "Could not start sandbox.", true);
+      return false;
+    }
+    sandboxRunning = true;
+    activeSandboxInfo = data.active || { preset_id: selectedSandboxPreset };
+    setSandboxBanner("", false);
+    const info = activeSandboxInfo;
+    appendSandboxOutput(
+      `[ready: ${safe(info.preset_name || selectedSandboxPreset)} in ${Number(info.boot_ms || 0)}ms · ${Number(info.staged_files || 0)} project files copied to /work]`,
+    );
+    renderSandboxControls(info);
+    ui["sandbox-cmd-input"]?.focus();
+    return true;
+  } catch (err) {
+    setSandboxBanner(safe(err?.message || "Could not start sandbox."), true);
+    return false;
+  } finally {
+    sandboxBusy = false;
+    renderSandboxControls(sandboxRunning ? activeSandboxInfo : null);
+  }
+}
+
+async function stopSandbox() {
+  if (sandboxBusy) return;
+  sandboxBusy = true;
+  renderSandboxControls(null);
+  try {
+    await fetch("/api/sandbox/stop", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+    });
+    sandboxRunning = false;
+    activeSandboxInfo = null;
+    setSandboxBanner("", false);
+    appendSandboxOutput("[sandbox stopped]");
+  } finally {
+    sandboxBusy = false;
+    renderSandboxControls(null);
+  }
+}
+
+async function runSandboxCommand(command) {
+  const cmd = String(command || "").trim();
+  if (!cmd || sandboxBusy) return;
+  if (!sandboxRunning) {
+    const ok = await startSandbox();
+    if (!ok) return;
+  }
+  sandboxBusy = true;
+  renderSandboxControls(activeSandboxInfo);
+  appendSandboxOutput(`$ ${cmd}`);
+  try {
+    const res = await fetch("/api/sandbox/exec", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ command: cmd }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      appendSandboxOutput(`[error: ${safe(data.message || "Command failed")}]`);
+      return;
+    }
+    if (data.stdout) appendSandboxOutput(data.stdout);
+    if (data.stderr) appendSandboxOutput(data.stderr);
+    if (Number(data.exit_code) !== 0) {
+      appendSandboxOutput(`[exit ${Number(data.exit_code)}]`);
+    }
+  } catch (err) {
+    appendSandboxOutput(`[error: ${safe(err?.message || "Request failed")}]`);
+  } finally {
+    sandboxBusy = false;
+    renderSandboxControls(activeSandboxInfo);
+    ui["sandbox-cmd-input"]?.focus();
+  }
+}
+
+ui["sandbox-start-btn"]?.addEventListener("click", () => void startSandbox());
+ui["sandbox-reset-btn"]?.addEventListener("click", () => void startSandbox());
+ui["sandbox-stop-btn"]?.addEventListener("click", () => void stopSandbox());
+ui["sandbox-cmd-form"]?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const input = ui["sandbox-cmd-input"];
+  if (!input) return;
+  const cmd = input.value;
+  input.value = "";
+  void runSandboxCommand(cmd);
+});
+ui["sandbox-quick-cmds"]?.addEventListener("click", (event) => {
+  const btn = event.target?.closest?.(".sandbox-quick-btn");
+  if (!btn || !btn.dataset.sbCmd) return;
+  void runSandboxCommand(btn.dataset.sbCmd);
 });
 
 function connectSocket(protocols) {

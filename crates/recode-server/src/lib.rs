@@ -2,6 +2,7 @@
 //!
 //! This is not a remote control service or a sandbox. See `docs/DASHBOARD.md` for its limits.
 
+mod sandbox_api;
 mod session;
 mod store_api;
 
@@ -150,6 +151,7 @@ pub(crate) struct Shared {
     pub(crate) session_done: Notify,
     pub(crate) live_manager: Option<Arc<session::LiveSessionManager>>,
     pub(crate) theme_state: std::sync::Mutex<ThemeSelection>,
+    pub(crate) sandbox_manager: Arc<sandbox_api::SandboxManager>,
 }
 
 /// A bound dashboard, before its serving loop begins.
@@ -201,6 +203,7 @@ impl Dashboard {
                 theme_id: initial_theme,
                 font_override: initial_font,
             }),
+            sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
         });
         Ok(Self {
             listener,
@@ -233,6 +236,8 @@ impl Dashboard {
                 if let Some(manager) = shutdown_state.live_manager.as_ref() {
                     manager.shutdown_graceful().await;
                 }
+                let sb = shutdown_state.sandbox_manager.clone();
+                let _ = tokio::task::spawn_blocking(move || sb.stop()).await;
             })
             .await
             .map_err(DashboardError::Listener)
@@ -260,6 +265,10 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/orchestrator", post(store_api::switch_orchestrator))
         .route("/api/themes", get(store_api::get_themes))
         .route("/api/theme", post(store_api::set_theme))
+        .route("/api/sandbox", get(sandbox_api::get_status))
+        .route("/api/sandbox/start", post(sandbox_api::start_sandbox))
+        .route("/api/sandbox/exec", post(sandbox_api::exec_sandbox))
+        .route("/api/sandbox/stop", post(sandbox_api::stop_sandbox))
         .with_state(state)
 }
 
@@ -645,6 +654,7 @@ mod tests {
                 theme_id: "prism".into(),
                 font_override: None,
             }),
+            sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
         })
     }
 
@@ -991,6 +1001,43 @@ mod tests {
         assert_eq!(switched_json["active_theme"], "amber-crt");
         assert_eq!(switched_json["active_font"], "studio-mono");
         assert_eq!(switched_json["theme"]["id"], "amber-crt");
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn api_sandbox_enforces_auth_and_reports_presets() {
+        let state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        let unauth = client
+            .get(format!("{base}/api/sandbox"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::FORBIDDEN);
+
+        let status = client
+            .get(format!("{base}/api/sandbox"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(status.status(), StatusCode::OK);
+        let body: Value = status.json().await.unwrap();
+        assert_eq!(body["status"], "stopped");
+        assert!(body["presets"].as_array().unwrap().len() >= 3);
+
+        let exec_stopped = client
+            .post(format!("{base}/api/sandbox/exec"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .body(r#"{"command":"uname -a"}"#)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(exec_stopped.status(), StatusCode::BAD_REQUEST);
 
         server.abort();
     }
