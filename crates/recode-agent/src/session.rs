@@ -36,8 +36,10 @@ pub(crate) async fn attach(
         db.recover()?;
         let take = if let Some(id) = resume {
             let take = db.resolve_take(&id)?;
-            if take.project_root != root || take.model != chosen_model {
-                return Err(AgentError::Session("a saved conversation must resume in its original project with its original provider and model".into()));
+            if take.project_root != root {
+                return Err(AgentError::Session(
+                    "a saved conversation must resume in its original project".into(),
+                ));
             }
             if !db.open_tool_calls(Some(&take.id))?.is_empty() {
                 return Err(AgentError::Session("this conversation has an interrupted tool call with an unknown outcome; start a new conversation".into()));

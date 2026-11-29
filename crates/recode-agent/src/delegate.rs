@@ -284,10 +284,10 @@ impl Agent {
             )));
         };
         let guard_dirs = GuardDirs {
-            home: vec![self.home.clone()],
-            roots: vec![self.root.clone()],
-            config: vec![dirs.config.clone()],
-            data: vec![dirs.data.clone(), dirs.config.clone(), dirs.cache.clone()],
+            home: crate::guard_forms(&self.home, &self.root),
+            roots: crate::guard_forms(&self.root, &self.root),
+            config: crate::guard_forms(&dirs.config, &self.root),
+            data: crate::guard_data_forms(dirs, &self.root),
         };
         let guard = GuardedSet::new(&GateSettings::default(), &guard_dirs, true)
             .map_err(|_| AgentError::Session("cannot build helper path policy".into()))?;

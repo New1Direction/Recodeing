@@ -93,7 +93,7 @@ if [ -n "${OPENAI_API_KEY:-}" ]; then echo 'credential was forwarded' >&2; exit 
 case "$5" in
   create)
     cp "$9" observed-plan.json || exit 2
-    stat -c '%a' "$9" > observed-mode.txt || exit 3
+    stat -c '%a' "$9" > observed-mode.txt 2>/dev/null || stat -f '%Lp' "$9" > observed-mode.txt || exit 3
     printf '%s\n' "$7" ;;
   show) printf '%s\n' '{"state":"Draft","content":"sk-abcdefghijklmnopqrstuvwxyz012345"}' ;;
   start) echo 'outcome unknown' >&2; exit 2 ;;

@@ -42,7 +42,11 @@ pub fn app(home: &Path, bind: &str, open_browser: bool) -> Result<()> {
 }
 
 fn open_local_browser(address: SocketAddr, code: &str) -> Result<()> {
-    let mut opener = std::process::Command::new("xdg-open").arg(format!("http://{address}/#connect={code}"))
+    #[cfg(target_os = "macos")]
+    let cmd = "open";
+    #[cfg(not(target_os = "macos"))]
+    let cmd = "xdg-open";
+    let mut opener = std::process::Command::new(cmd).arg(format!("http://{address}/#connect={code}"))
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn()
         .context("a desktop browser is required to open ImOrb")?;
     std::thread::spawn(move || { let _ = opener.wait(); });

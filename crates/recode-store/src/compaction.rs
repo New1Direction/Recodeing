@@ -452,6 +452,19 @@ impl Store {
         expected: &ContextRevision,
         summary: &Message,
     ) -> Result<BouncePoint> {
+        self.bounce_if_unchanged_with_tokens(take, expected, summary, None, None)
+    }
+
+    /// Atomically append a summary and copies of effective guidance if the inspected revision
+    /// is still current, recording optional before/after token counts on the bounce point.
+    pub fn bounce_if_unchanged_with_tokens(
+        &self,
+        take: &TakeId,
+        expected: &ContextRevision,
+        summary: &Message,
+        before_tokens: Option<u64>,
+        after_tokens: Option<u64>,
+    ) -> Result<BouncePoint> {
         check_summary(summary)?;
         let now = self.now_ms();
         self.write(|tx| {
@@ -468,9 +481,9 @@ impl Store {
             let n: u64 = tx.query_row(
                 "INSERT INTO bounces (take_id, n, from_seq, summary_seq, created_ms, \
                  before_tokens, after_tokens) \
-                 SELECT ?1, COALESCE(MAX(n), 0) + 1, ?2, ?2, ?3, NULL, NULL \
+                 SELECT ?1, COALESCE(MAX(n), 0) + 1, ?2, ?2, ?3, ?4, ?5 \
                  FROM bounces WHERE take_id = ?1 RETURNING n",
-                params![take.as_str(), stored.seq, now],
+                params![take.as_str(), stored.seq, now, before_tokens, after_tokens],
                 |row| row.get(0),
             )?;
             for original in current.guidance {
@@ -483,8 +496,8 @@ impl Store {
                 from_seq: stored.seq,
                 summary_seq: stored.seq,
                 created_ms: now,
-                before_tokens: None,
-                after_tokens: None,
+                before_tokens,
+                after_tokens,
             })
         })
     }

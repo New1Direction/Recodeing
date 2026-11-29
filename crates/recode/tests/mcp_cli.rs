@@ -112,6 +112,7 @@ fn inventory_recognizes_a_matching_existing_project_approval() {
         &project.join(".recode/settings.json"),
         &json!({"mcp":{"servers":{"repo":def}}}),
     );
+    let project = project.canonicalize().unwrap();
     let approvals = Approvals::new(home.join("state/data/mcp-approvals.json"));
     approvals
         .approve(&project, "repo", &fingerprint("repo", &def).unwrap())
@@ -246,6 +247,7 @@ fn inspection_shows_the_unexpanded_definition_without_starting_it() {
         &project.join(".recode/settings.json"),
         &json!({"mcp":{"servers":{"repo":def}}}),
     );
+    let project = project.canonicalize().unwrap();
     let secret = format!("ghp_{}", "x".repeat(36));
     let output = mcp(
         home,
@@ -270,7 +272,10 @@ fn inspection_shows_the_unexpanded_definition_without_starting_it() {
     assert_eq!(report["origin"], "project");
     assert_eq!(report["preflight"], "awaiting-approval");
     assert_eq!(report["fingerprint"], fingerprint("repo", &def).unwrap());
-    assert_eq!(report["project_root"], project.to_str().unwrap());
+    assert_eq!(
+        report["project_root"],
+        project.canonicalize().unwrap().to_str().unwrap()
+    );
     assert_eq!(report["review_id"].as_str().unwrap().len(), 64);
     assert_eq!(
         report["definition"]["env"]["API_TOKEN"],
@@ -697,6 +702,7 @@ fn approval_rejects_personal_servers_and_credential_like_project_paths() {
     let home = temp.path();
     let project = home.join("project");
     write_json(&project.join(".recode/settings.json"), &json!({}));
+    let project = project.canonicalize().unwrap();
     write_json(
         &home.join("state/config/settings.json"),
         &json!({"mcp":{"servers":{"personal":{"command":"/bin/true"}}}}),
@@ -734,6 +740,7 @@ fn revocation_can_remove_approval_for_a_server_no_longer_configured() {
     let home = temp.path();
     let project = home.join("project");
     write_json(&project.join(".recode/settings.json"), &json!({}));
+    let project = project.canonicalize().unwrap();
     let approvals = Approvals::new(home.join("state/data/mcp-approvals.json"));
     approvals
         .approve(&project, "old-server", "old-fingerprint")
@@ -774,9 +781,10 @@ fn inspection_rejects_secrets_missing_servers_and_oversized_reports() {
     let def: McpServer =
         serde_json::from_value(json!({"command":"/bin/true","args":["x".repeat(256*1024)]}))
             .unwrap();
+    let project_canonical = project.canonicalize().unwrap();
     let identity = json!([
         "recode-mcp-review@v1",
-        project.to_str().unwrap(),
+        project_canonical.to_str().unwrap(),
         "repo",
         fingerprint("repo", &def).unwrap()
     ]);

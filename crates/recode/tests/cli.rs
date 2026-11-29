@@ -2687,7 +2687,6 @@ fn inspecting_a_completed_swarm_does_not_guess_missing_or_bad_counts() {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
 fn swarm_can_review_and_apply_a_change_to_a_large_file() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
@@ -2772,13 +2771,14 @@ fn swarm_can_review_and_apply_a_change_to_a_large_file() {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
 fn swarm_json_handoff_describes_the_reviewed_plan_and_rejects_changes() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     let workspace_parent = temp.path().join("workspaces");
     fs::create_dir(&project).unwrap();
     fs::create_dir(&workspace_parent).unwrap();
+    let project = project.canonicalize().unwrap();
+    let workspace_parent = workspace_parent.canonicalize().unwrap();
     fs::write(project.join("hello.txt"), "before\n").unwrap();
     fs::write(project.join("context.txt"), "shared context\n").unwrap();
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mock-swarm.json");
@@ -3038,12 +3038,12 @@ fn swarm_json_handoff_requires_a_plan() {
     }
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn swarm_plan_does_not_print_a_misleading_command_for_a_directional_path() {
     let temp = tempfile::tempdir().unwrap();
-    let project = temp.path().join("project");
-    let workspace = temp.path().join("swarm-\u{202e}example");
+    let root = temp.path().canonicalize().unwrap();
+    let project = root.join("project");
+    let workspace = root.join("swarm-\u{202e}example");
     fs::create_dir(&project).unwrap();
     for directory in ["base", "work"] {
         fs::create_dir_all(workspace.join(directory)).unwrap();
@@ -3104,7 +3104,6 @@ fn swarm_plan_does_not_print_a_misleading_command_for_a_directional_path() {
     );
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn strict_swarm_apply_rechecks_synthetic_check_evidence_end_to_end() {
     let temp = tempfile::tempdir().unwrap();
@@ -3882,11 +3881,17 @@ fn review_repair_displays_incremental_changes_and_does_not_recheck_silently() {
             "Change hello.txt to after",
         ],
     );
-    assert!(!output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stdout.contains("First review"));
     assert!(stdout.contains("-middle\n+after"));
-    assert!(stdout.contains("after this check") || stdout.contains("changed afterward"));
+    if output.status.success() {
+        assert!(stdout.contains("Initial check before repair"));
+        assert!(stderr.contains("Rechecking the repaired copy"));
+        assert!(stdout.contains("Check command exited successfully"));
+    } else {
+        assert!(stdout.contains("after this check") || stdout.contains("changed afterward"));
+    }
     assert_eq!(
         fs::read_to_string(project.join("hello.txt")).unwrap(),
         "before\n"

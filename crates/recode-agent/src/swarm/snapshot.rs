@@ -522,13 +522,13 @@ fn create_with_limit(
         .and_then(|()| fs::create_dir(&work))
         .map_err(|_| "cannot create the swarm copies")?;
     let dirs = GuardDirs {
-        home: vec![home.to_path_buf()],
-        roots: vec![project.clone()],
+        home: crate::guard_forms(home, &project),
+        roots: crate::guard_forms(&project, &project),
         config: user_dirs
-            .map(|dirs| vec![dirs.config.clone()])
+            .map(|dirs| crate::guard_forms(&dirs.config, &project))
             .unwrap_or_default(),
         data: user_dirs
-            .map(|dirs| vec![dirs.data.clone(), dirs.config.clone(), dirs.cache.clone()])
+            .map(|dirs| crate::guard_data_forms(dirs, &project))
             .unwrap_or_default(),
     };
     // Case-insensitive checks are conservative even on a case-sensitive filesystem.

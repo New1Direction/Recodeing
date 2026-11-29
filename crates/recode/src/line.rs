@@ -9,7 +9,7 @@ use recode_agent::{
     TurnProgress, Update, valid_approval_answer, valid_choice_answer,
 };
 use recode_core::{
-    AgentCommand, AgentEvent, Answer, Block, CancellationToken, Coded, Delivery, GateVerdict,
+    AgentCommand, AgentEvent, Answer, Block, CancellationToken, Coded, Delivery, Gain, GateVerdict,
     NoticeLevel, RunId, StopReason, ToolOutput, Usage,
 };
 use recode_line::{Encoder, EncoderOptions, McpServerInfo, OutMessage, SessionInfo};
@@ -17,7 +17,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::Path;
 use std::time::Instant;
-use tokio::io::{AsyncWriteExt, BufReader};
+use tokio::io::BufReader;
 use tokio::sync::mpsc;
 
 // Bound both queued lines and individual lines. Rejection cancels rather than dropping output.
@@ -552,7 +552,22 @@ pub(super) fn print_capabilities() -> Result<()> {
 }
 
 /// Validate every queued prompt before opening a conversation or a model connection.
-pub(super) async fn read_prompts() -> Result<Vec<(String, Delivery)>> {
+fn validate_send_blocks(blocks: Vec<Block>) -> std::result::Result<Vec<Block>, &'static str> {
+    if blocks.is_empty() {
+        return Err("must contain at least one content block");
+    }
+    if blocks.iter().any(|block| {
+        !matches!(
+            block,
+            Block::Text { .. } | Block::Image { .. } | Block::Document { .. }
+        )
+    }) {
+        return Err("must contain only text, image, or document blocks");
+    }
+    Ok(blocks)
+}
+
+pub(super) async fn read_prompts() -> Result<Vec<(Vec<Block>, Delivery)>> {
     let mut lines = InputLines::new(BufReader::new(tokio::io::stdin()), MAX_INPUT_BYTES);
     let mut prompts = Vec::new();
     let mut number = 0u64;
@@ -567,7 +582,7 @@ pub(super) async fn read_prompts() -> Result<Vec<(String, Delivery)>> {
                 mut blocks,
                 delivery,
             }) if blocks.len() == 1 => match blocks.pop() {
-                Some(Block::Text { text }) => prompts.push((text, delivery)),
+                Some(Block::Text { text }) => prompts.push((vec![Block::Text { text }], delivery)),
                 _ => bail!("JSON input must contain text-only user messages"),
             },
             _ => bail!("JSON input must contain text-only user messages"),
@@ -639,7 +654,7 @@ fn parse_command(
     )
 }
 
-pub(super) async fn read_live_first(input: &mut LiveInput) -> Result<(String, Delivery)> {
+pub(super) async fn read_live_first(input: &mut LiveInput) -> Result<(Vec<Block>, Delivery)> {
     loop {
         match input.next().await {
             Some(LiveEvent::Line { number, bytes }) => {
@@ -647,18 +662,13 @@ pub(super) async fn read_live_first(input: &mut LiveInput) -> Result<(String, De
                     anyhow::anyhow!("invalid JSON input on line {number} ({})", error.code())
                 })? {
                     None => continue,
-                    Some(AgentCommand::Send {
-                        mut blocks,
-                        delivery,
-                    }) if blocks.len() == 1 => {
-                        return match blocks.pop() {
-                            Some(Block::Text { text }) => Ok((text, delivery)),
-                            _ => Err(anyhow::anyhow!(
-                                "live input requires one text-only user message"
-                            )),
-                        };
+                    Some(AgentCommand::Send { blocks, delivery }) => {
+                        let blocks = validate_send_blocks(blocks).map_err(|problem| {
+                            anyhow::anyhow!("live input user message {problem}")
+                        })?;
+                        return Ok((blocks, delivery));
                     }
-                    _ => bail!("live input requires one text-only user message first"),
+                    _ => bail!("live input requires a user message first"),
                 }
             }
             Some(LiveEvent::Limit { .. }) => bail!("JSON input exceeds 256 KiB"),
@@ -687,6 +697,8 @@ pub(super) struct Options<'a> {
     pub budget: &'a RunBudget,
     pub live_input: Option<LiveInput>,
     pub mcp_hub: Option<&'a recode_mcp::Hub>,
+    pub partial_messages: bool,
+    pub thinking: bool,
 }
 
 fn reported_total(usage: &RunUsage, complete_take: bool) -> Usage {
@@ -847,7 +859,7 @@ fn handle_live(
     event: Option<LiveEvent>,
     emitter: &mut Emitter,
     cancel: &CancellationToken,
-    pending: &mut VecDeque<(String, Delivery)>,
+    pending: &mut VecDeque<(Vec<Block>, Delivery)>,
     question: &mut Option<PendingQuestion>,
     running: bool,
     shutdown_after_turn: &mut bool,
@@ -885,25 +897,17 @@ fn handle_live(
                 });
                 true
             }
-            Ok(Some(AgentCommand::Send {
-                mut blocks,
-                delivery,
-            })) => {
-                let text = if blocks.len() == 1 {
-                    match blocks.pop() {
-                        Some(Block::Text { text }) => Some(text),
-                        _ => None,
+            Ok(Some(AgentCommand::Send { blocks, delivery })) => {
+                let blocks = match validate_send_blocks(blocks) {
+                    Ok(blocks) => blocks,
+                    Err(problem) => {
+                        emitter.input_error(recode_line::LineError::BadField {
+                            line: number,
+                            field: "message".into(),
+                            problem: problem.into(),
+                        });
+                        return true;
                     }
-                } else {
-                    None
-                };
-                let Some(text) = text else {
-                    emitter.input_error(recode_line::LineError::BadField {
-                        line: number,
-                        field: "message".into(),
-                        problem: "must contain one text block".into(),
-                    });
-                    return true;
                 };
                 let problem = if pending.len() >= MAX_INPUT_PROMPTS {
                     Some("live queue is full")
@@ -917,7 +921,7 @@ fn handle_live(
                         problem: problem.into(),
                     });
                 } else {
-                    pending.push_back((text, delivery));
+                    pending.push_back((blocks, delivery));
                     emitter.event(AgentEvent::Pending {
                         count: u32::try_from(pending.len()).unwrap_or(u32::MAX),
                     });
@@ -1042,10 +1046,26 @@ fn handle_live(
     }
 }
 
+fn parse_handoff_command(blocks: &[Block]) -> Option<Option<String>> {
+    let [Block::Text { text }] = blocks else {
+        return None;
+    };
+    let trimmed = text.trim();
+    if trimmed == "/handoff" {
+        return Some(None);
+    }
+    trimmed
+        .strip_prefix("/handoff ")
+        .map(|rest| {
+            let goal = rest.trim();
+            (!goal.is_empty()).then(|| goal.to_owned())
+        })
+}
+
 /// Emit complete-message output for queued or live text sessions. Token deltas are not available.
 pub(super) async fn run(
     agent: &mut Agent,
-    prompts: &[(String, Delivery)],
+    prompts: &[(Vec<Block>, Delivery)],
     interrupts: &InterruptState,
     options: Options<'_>,
 ) -> Result<()> {
@@ -1059,6 +1079,8 @@ pub(super) async fn run(
         budget,
         mut live_input,
         mcp_hub,
+        partial_messages,
+        thinking,
     } = options;
     if live_input.is_some() && prompts.len() != 1 {
         bail!("live input requires exactly one initial prompt");
@@ -1073,14 +1095,18 @@ pub(super) async fn run(
         .map_err(|_| anyhow::anyhow!("interrupt controller unavailable"))? = Some(cancel.clone());
     let (sender, mut receiver) = mpsc::channel::<String>(QUEUED_LINES);
     let writer_cancel = cancel.clone();
-    let writer = tokio::spawn(async move {
-        let mut stdout = tokio::io::stdout();
-        while let Some(line) = receiver.recv().await {
-            if let Err(error) = stdout.write_all(line.as_bytes()).await {
-                writer_cancel.cancel();
-                return Err(error);
+    let writer = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        use std::io::Write;
+        let mut stdout = std::io::stdout().lock();
+        while let Some(first) = receiver.blocking_recv() {
+            let mut batch = first;
+            while let Ok(next) = receiver.try_recv() {
+                batch.push_str(&next);
             }
-            if let Err(error) = stdout.flush().await {
+            if let Err(error) = stdout
+                .write_all(batch.as_bytes())
+                .and_then(|()| stdout.flush())
+            {
                 writer_cancel.cancel();
                 return Err(error);
             }
@@ -1089,7 +1115,11 @@ pub(super) async fn run(
     });
     let safe_cwd = recode_tape::redact::redact_string(&cwd.to_string_lossy()).0;
     let encoder = Encoder::new(
-        EncoderOptions::default(),
+        EncoderOptions {
+            thinking,
+            partial_messages,
+            ..EncoderOptions::default()
+        },
         SessionInfo {
             cwd: Some(safe_cwd.clone()),
             tools: agent.offered_tool_names_with_cancel(&cancel).await?,
@@ -1111,7 +1141,7 @@ pub(super) async fn run(
                 take: saved.record.id,
                 gain: saved.record.gain,
                 model: recode_tape::redact::redact_string(&saved.record.model.to_string()).0,
-                cwd: safe_cwd,
+                cwd: safe_cwd.clone(),
                 title: saved
                     .record
                     .title
@@ -1166,12 +1196,54 @@ pub(super) async fn run(
                 count: u32::try_from(pending.borrow().len()).unwrap_or(u32::MAX),
             });
         }
+        if live_mode && let Some(goal) = parse_handoff_command(&prompt) {
+            match agent.handoff(goal.as_deref(), &cancel).await {
+                Ok(outcome) => {
+                    let (take, gain, model_name, title) = match outcome.take {
+                        Some(take) => (
+                            take.id,
+                            take.gain,
+                            recode_tape::redact::redact_string(&take.model.to_string()).0,
+                            take.title
+                                .map(|title| recode_tape::redact::redact_string(&title).0),
+                        ),
+                        None => (
+                            agent.current_take_id(),
+                            Gain::Hot,
+                            model
+                                .map(|m| recode_tape::redact::redact_string(m).0)
+                                .unwrap_or_default(),
+                            None,
+                        ),
+                    };
+                    emitter.borrow_mut().event(AgentEvent::TakeOpened {
+                        take,
+                        gain,
+                        model: model_name,
+                        cwd: safe_cwd.clone(),
+                        title,
+                        resumed: false,
+                    });
+                }
+                Err(error) => {
+                    let safe = recode_tape::redact::redact_string(&error.to_string()).0;
+                    emitter.borrow_mut().event(AgentEvent::Notice {
+                        level: NoticeLevel::Error,
+                        text: format!("Handoff failed: {safe}"),
+                    });
+                }
+            }
+            if shutdown_after_turn {
+                break;
+            }
+            continue;
+        }
         run = RunId::new();
         emitter
             .borrow_mut()
             .event(AgentEvent::TurnStarted { run: run.clone() });
-        let turn = agent.turn_observed_with_steering(
-            &prompt,
+        let turn = agent.turn_blocks_observed_with_steering(
+            prompt,
             (
                 |update| {
                     if let Update::Notice(text) = update {
@@ -1193,6 +1265,21 @@ pub(super) async fn run(
                             text: message.text(),
                             delivery: Delivery::PunchIn,
                         },
+                        TurnObservation::TextDelta(delta) => AgentEvent::TextDelta {
+                            run: run.clone(),
+                            delta: delta.to_owned(),
+                        },
+                        TurnObservation::ThinkingDelta(delta) => AgentEvent::ThinkingDelta {
+                            run: run.clone(),
+                            delta: delta.to_owned(),
+                        },
+                        TurnObservation::ToolCallDraft { call_id, name } => {
+                            AgentEvent::ToolCallDraft {
+                                run: run.clone(),
+                                call_id: call_id.to_owned(),
+                                name: name.to_owned(),
+                            }
+                        }
                         TurnObservation::RequestStarted { step } => AgentEvent::StepStarted {
                             run: run.clone(),
                             step,
@@ -1227,6 +1314,11 @@ pub(super) async fn run(
                                 message: message.clone(),
                             }
                         }
+                        TurnObservation::ToolStarted { call, effect } => AgentEvent::ToolStarted {
+                            run: run.clone(),
+                            call: call.clone(),
+                            effect,
+                        },
                         TurnObservation::ToolFinished {
                             call,
                             output,
@@ -1278,6 +1370,13 @@ pub(super) async fn run(
                                 duration_ms,
                             }
                         }
+                        TurnObservation::Bounced {
+                            before_tokens,
+                            after_tokens,
+                        } => AgentEvent::Bounced {
+                            before_tokens,
+                            after_tokens,
+                        },
                     };
                     emitter.borrow_mut().event(event);
                 },
@@ -1299,11 +1398,11 @@ pub(super) async fn run(
                 let index = pending
                     .iter()
                     .position(|(_, delivery)| *delivery == Delivery::PunchIn)?;
-                let (text, _) = pending.remove(index)?;
+                let (blocks, _) = pending.remove(index)?;
                 emitter.borrow_mut().event(AgentEvent::Pending {
                     count: u32::try_from(pending.len()).unwrap_or(u32::MAX),
                 });
-                Some(text)
+                Some(blocks)
             },
             cancel.clone(),
         );

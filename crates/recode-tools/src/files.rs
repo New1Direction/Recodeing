@@ -2,7 +2,8 @@ use crate::command::{ExecutionOptions, run_command};
 use crate::find::{FindOptions, find_files};
 use crate::redact_complete_output;
 use crate::search::{SearchOptions, search_code};
-use recode_core::{CallFacts, Effect, ToolCall, ToolOutput, ToolSpec};
+use base64::Engine as _;
+use recode_core::{CallFacts, Display, Effect, ImageSource, Part, ToolCall, ToolOutput, ToolSpec};
 use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -38,9 +39,11 @@ pub fn specs() -> Vec<ToolSpec> {
         "type":"array", "minItems":1, "maxItems":PATCH_MAX_EDITS,
         "items":{
             "type":"object",
-            "description":"Use path and either old_text plus new_text, or a replacements array; do not mix them.",
+            "description":"Specify path plus op ('update', 'create', 'delete'). For 'update' (default), supply old_text plus new_text or a replacements array. For 'create', supply content.",
             "properties":{
                 "path":{"type":"string"},
+                "op":{"type":"string", "enum":["update", "create", "delete"]},
+                "content":{"type":"string"},
                 "old_text":{"type":"string"},
                 "new_text":{"type":"string"},
                 "replacements":{
@@ -109,6 +112,18 @@ pub fn specs() -> Vec<ToolSpec> {
             json!({"type":"object", "properties":{"glob":{"type":"string"},"path":{"type":"string"},"query":{"type":"string","maxLength":128},"limit":{"type":"integer","minimum":1,"maximum":1000}}, "required":["glob"], "additionalProperties":false}),
             Effect::ReadOnly,
         ),
+        ToolSpec::builtin(
+            "delete_file",
+            "Delete an existing regular file inside the project without following symlinks or removing hard-linked, directory, or protected targets.",
+            json!({"type":"object", "properties":{"path":{"type":"string"}}, "required":["path"], "additionalProperties":false}),
+            Effect::NonIdempotentEffect,
+        ),
+        ToolSpec::builtin(
+            "move_file",
+            "Move or rename a regular project file inside the project, creating missing destination parent directories safely and refusing symlinks, hard-linked files, directories, and protected targets.",
+            json!({"type":"object", "properties":{"from":{"type":"string"},"to":{"type":"string"}}, "required":["from","to"], "additionalProperties":false}),
+            Effect::NonIdempotentEffect,
+        ),
     ]
 }
 
@@ -116,6 +131,7 @@ pub fn specs() -> Vec<ToolSpec> {
 pub struct PreparedCall {
     name: String,
     path: PathBuf,
+    destination: Option<PathBuf>,
     content: Option<String>,
     old_text: Option<String>,
     replace_all: bool,
@@ -148,7 +164,17 @@ impl PreparedCall {
                 command_cwd: Some(self.path.clone()),
                 ..CallFacts::default()
             }
-        } else if self.name == "write_file" || self.name == "edit_file" {
+        } else if self.name == "move_file" {
+            let writes = match &self.destination {
+                Some(dst) => vec![self.path.clone(), dst.clone()],
+                None => vec![self.path.clone()],
+            };
+            CallFacts {
+                reads: vec![self.path.clone()],
+                writes,
+                ..CallFacts::default()
+            }
+        } else if self.name == "write_file" || self.name == "edit_file" || self.name == "delete_file" {
             CallFacts {
                 writes: vec![self.path.clone()],
                 ..CallFacts::default()
@@ -199,6 +225,30 @@ impl PreparedCall {
             }
             return find_files(find, &self.path, root, options);
         }
+        if self.name == "read_file" {
+            return match read_file_output(
+                root,
+                &self.path,
+                self.read_offset,
+                self.read_limit,
+                self.read_line_byte_offset,
+            ) {
+                Ok(output) => output,
+                Err(error) => ToolOutput::error(error),
+            };
+        }
+        if self.name == "edit_file" {
+            return match edit_file_output(
+                root,
+                &self.path,
+                self.old_text.as_deref().unwrap_or_default(),
+                self.content.as_deref().unwrap_or_default(),
+                self.replace_all,
+            ) {
+                Ok(output) => output,
+                Err(error) => ToolOutput::error(error),
+            };
+        }
         match self.run_inner(root, options) {
             Ok(text) => ToolOutput::ok(text),
             Err(error) => ToolOutput::error(error),
@@ -209,21 +259,15 @@ impl PreparedCall {
         check_path(root, &self.path)?;
         match self.name.as_str() {
             "list_files" => list_files(root, &self.path, options),
-            "read_file" => read_file(
-                root,
-                &self.path,
-                self.read_offset,
-                self.read_limit,
-                self.read_line_byte_offset,
-            ),
             "write_file" => write_file(&self.path, self.content.as_deref().unwrap_or_default()),
-            "edit_file" => edit_file(
-                root,
-                &self.path,
-                self.old_text.as_deref().unwrap_or_default(),
-                self.content.as_deref().unwrap_or_default(),
-                self.replace_all,
-            ),
+            "delete_file" => delete_file(root, &self.path),
+            "move_file" => {
+                let dst = self
+                    .destination
+                    .as_deref()
+                    .ok_or("missing destination path")?;
+                move_file(root, &self.path, dst)
+            }
             _ => Err("unknown tool".into()),
         }
     }
@@ -242,6 +286,7 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
         return Ok(PreparedCall {
             name: call.name.clone(),
             path: root.to_path_buf(),
+            destination: None,
             content: None,
             old_text: None,
             replace_all: false,
@@ -263,6 +308,8 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
         "read_file" => (&["path", "offset", "limit", "line_byte_offset"][..], true),
         "write_file" => (&["path", "content"][..], true),
         "edit_file" => (&["path", "old_text", "new_text", "replace_all"][..], true),
+        "delete_file" => (&["path"][..], true),
+        "move_file" => (&["from", "to"][..], false),
         "execute_command" => (&["command", "workdir", "timeout_ms"][..], false),
         "find_files" => (&["glob", "path", "query", "limit"][..], false),
         "search_code" => (
@@ -282,14 +329,14 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
     if let Some(key) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
         return Err(format!("unexpected input field `{key}`"));
     }
-    let path_field = if call.name == "execute_command" {
-        "workdir"
-    } else {
-        "path"
+    let path_field = match call.name.as_str() {
+        "execute_command" => "workdir",
+        "move_file" => "from",
+        _ => "path",
     };
     let path = match object.get(path_field) {
         Some(Value::String(path)) if !path.is_empty() => path.as_str(),
-        None if !required_path => ".",
+        None if !required_path && call.name != "move_file" => ".",
         _ => return Err(format!("`{path_field}` must be a non-empty string")),
     };
     let content = if call.name == "write_file"
@@ -377,6 +424,40 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
         root.join(requested)
     };
     check_path(root, &path)?;
+    if call.name == "delete_file" {
+        let relative = path
+            .strip_prefix(root)
+            .map_err(|_| "path is outside the project")?;
+        normalized_file_path(relative)?;
+    }
+    let destination = if call.name == "move_file" {
+        let to = object
+            .get("to")
+            .and_then(Value::as_str)
+            .filter(|to| !to.is_empty())
+            .ok_or("`to` must be a non-empty string")?;
+        let requested_to = Path::new(to);
+        let dst = if requested_to.is_absolute() {
+            requested_to.to_path_buf()
+        } else {
+            root.join(requested_to)
+        };
+        check_path(root, &dst)?;
+        let from_rel = normalized_file_path(
+            path.strip_prefix(root)
+                .map_err(|_| "path is outside the project")?,
+        )?;
+        let to_rel = normalized_file_path(
+            dst.strip_prefix(root)
+                .map_err(|_| "path is outside the project")?,
+        )?;
+        if from_rel == to_rel {
+            return Err("`from` and `to` must differ".into());
+        }
+        Some(dst)
+    } else {
+        None
+    };
     if call.name == "execute_command" && !path.is_dir() {
         return Err("`workdir` must be an existing directory".into());
     }
@@ -400,6 +481,7 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
     Ok(PreparedCall {
         name: call.name.clone(),
         path,
+        destination,
         content,
         old_text,
         replace_all,
@@ -510,17 +592,125 @@ fn list_files(root: &Path, path: &Path, options: &ExecutionOptions) -> Result<St
     Ok(lines.join("\n"))
 }
 
-fn read_file(
+pub(crate) fn count_diff_changes(unified: &str) -> (u32, u32) {
+    let mut added = 0u32;
+    let mut removed = 0u32;
+    for line in unified.lines() {
+        if line.starts_with('+') && !line.starts_with("+++") {
+            added = added.saturating_add(1);
+        } else if line.starts_with('-') && !line.starts_with("---") {
+            removed = removed.saturating_add(1);
+        }
+    }
+    (added, removed)
+}
+
+fn is_valid_png(bytes: &[u8]) -> bool {
+    if bytes.len() < 33 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return false;
+    }
+    let mut offset = 8usize;
+    while offset + 12 <= bytes.len() {
+        let len = u32::from_be_bytes([
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+        ]) as usize;
+        let chunk_type = &bytes[offset + 4..offset + 8];
+        let Some(end) = offset.checked_add(12).and_then(|n| n.checked_add(len)) else {
+            return false;
+        };
+        if end > bytes.len() {
+            return false;
+        }
+        if offset == 8 && (chunk_type != b"IHDR" || len != 13) {
+            return false;
+        }
+        if chunk_type == b"IEND" {
+            return len == 0 && end == bytes.len();
+        }
+        offset = end;
+    }
+    false
+}
+
+pub fn detect_valid_image(bytes: &[u8]) -> Option<&'static str> {
+    if is_valid_png(bytes) {
+        return Some("image/png");
+    }
+    if bytes.len() >= 12 && bytes.starts_with(&[0xFF, 0xD8, 0xFF]) && bytes.ends_with(&[0xFF, 0xD9])
+    {
+        return Some("image/jpeg");
+    }
+    if bytes.len() >= 14
+        && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"))
+        && bytes.ends_with(&[0x3B])
+    {
+        return Some("image/gif");
+    }
+    if bytes.len() >= 16 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        let riff_len = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
+        if riff_len >= 4
+            && 8usize
+                .checked_add(riff_len)
+                .is_some_and(|total| total <= bytes.len())
+        {
+            return Some("image/webp");
+        }
+    }
+    None
+}
+
+fn read_file_output(
     root: &Path,
     path: &Path,
     offset: usize,
     limit: usize,
     line_byte_offset: Option<usize>,
+) -> Result<ToolOutput, String> {
+    let bytes = read_open_bytes(open_read_file(root, path)?, MAX_READ_FILE_BYTES)?;
+    if let Some(media_type) = detect_valid_image(&bytes) {
+        let relative = path
+            .strip_prefix(root)
+            .map_err(|_| "path is outside the project")?;
+        let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        return Ok(ToolOutput {
+            parts: vec![
+                Part::text(format!(
+                    "read image {} ({media_type}, {} bytes)",
+                    relative.display(),
+                    bytes.len()
+                )),
+                Part::Image {
+                    source: ImageSource::Base64 {
+                        media_type: media_type.to_owned(),
+                        data,
+                    },
+                },
+            ],
+            is_error: false,
+            display: None,
+            data: json!({"media_type": media_type, "bytes": bytes.len()}),
+        });
+    }
+    if bytes.contains(&0) {
+        return Err("binary files are not supported".into());
+    }
+    let original = String::from_utf8(bytes).map_err(|_| "file is not UTF-8")?;
+    let formatted = read_text_page(&original, offset, limit, line_byte_offset)?;
+    Ok(ToolOutput::ok(formatted))
+}
+
+fn read_text_page(
+    original: &str,
+    offset: usize,
+    limit: usize,
+    line_byte_offset: Option<usize>,
 ) -> Result<String, String> {
-    let original = read_project_content(root, path, MAX_READ_FILE_BYTES)?;
     // Redact the complete file before selecting or shortening lines. Otherwise a page boundary
     // can expose part of a credential or start in the middle of a private-key block.
-    let text = redact_complete_output(&original)?;
+    let text = redact_complete_output(original)?;
     if text.bytes().filter(|byte| *byte == b'\n').count()
         != original.bytes().filter(|byte| *byte == b'\n').count()
     {
@@ -673,7 +863,7 @@ fn read_project_content(root: &Path, path: &Path, max_bytes: usize) -> Result<St
     read_open_content(open_read_file(root, path)?, max_bytes)
 }
 
-fn read_open_content(file: File, max_bytes: usize) -> Result<String, String> {
+fn read_open_bytes(file: File, max_bytes: usize) -> Result<Vec<u8>, String> {
     if !file
         .metadata()
         .map_err(|error| format!("cannot inspect file: {error}"))?
@@ -688,19 +878,24 @@ fn read_open_content(file: File, max_bytes: usize) -> Result<String, String> {
     if bytes.len() > max_bytes {
         return Err(format!("file exceeds the {max_bytes}-byte limit"));
     }
+    Ok(bytes)
+}
+
+fn read_open_content(file: File, max_bytes: usize) -> Result<String, String> {
+    let bytes = read_open_bytes(file, max_bytes)?;
     if bytes.contains(&0) {
         return Err("binary files are not supported".into());
     }
     String::from_utf8(bytes).map_err(|_| "file is not UTF-8".into())
 }
 
-fn edit_file(
+fn edit_file_output(
     root: &Path,
     path: &Path,
     old_text: &str,
     new_text: &str,
     replace_all: bool,
-) -> Result<String, String> {
+) -> Result<ToolOutput, String> {
     let original = read_project_content(root, path, MAX_READ_FILE_BYTES)?;
     check_large_edit_lines(&original)?;
     // Bound the native locator's match list before asking it to serialize every exact match.
@@ -840,6 +1035,7 @@ fn edit_file(
         recode_ffi::LocateRung::TrailingWhitespace => "trailing whitespace",
         recode_ffi::LocateRung::Indentation => "indentation",
     };
+    let (added, removed) = count_diff_changes(&diff);
     let mut end = diff.len().min(MAX_EDIT_DIFF_BYTES);
     while !diff.is_char_boundary(end) {
         end -= 1;
@@ -849,12 +1045,24 @@ fn edit_file(
     } else {
         ""
     };
-    Ok(format!(
+    let unified = diff[..end].to_owned();
+    let display_path = path
+        .strip_prefix(root)
+        .unwrap_or(path)
+        .display()
+        .to_string();
+    Ok(ToolOutput::ok(format!(
         "replaced {} occurrence(s) in {} (match: {comparison})\n{}{truncated}",
         located.matches.len(),
         path.display(),
-        &diff[..end]
+        &unified
     ))
+    .with_display(Display::Diff {
+        path: display_path,
+        unified,
+        added,
+        removed,
+    }))
 }
 
 fn check_large_edit_lines(text: &str) -> Result<(), String> {
@@ -1001,6 +1209,104 @@ fn write_file(path: &Path, content: &str) -> Result<String, String> {
         content.len(),
         path.display()
     ))
+}
+
+fn reject_unsafe_target_metadata(metadata: &fs::Metadata, label: &str) -> Result<(), String> {
+    if metadata.file_type().is_symlink() {
+        return Err(format!("{label} is a symlink"));
+    }
+    if metadata.is_dir() {
+        return Err(format!("{label} is a directory"));
+    }
+    if !metadata.is_file() {
+        return Err(format!("{label} is not a regular file"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() > 1 {
+            return Err(format!("{label} is a hard-linked file"));
+        }
+    }
+    Ok(())
+}
+
+fn delete_file(root: &Path, path: &Path) -> Result<String, String> {
+    check_path(root, path)?;
+    let relative = normalized_file_path(
+        path.strip_prefix(root)
+            .map_err(|_| "path is outside the project")?,
+    )?;
+    let file = open_read_file(root, path)?;
+    let meta = file
+        .metadata()
+        .map_err(|error| format!("cannot inspect file: {error}"))?;
+    reject_unsafe_target_metadata(&meta, "path")?;
+    drop(file);
+    let lmeta = fs::symlink_metadata(path).map_err(|error| format!("cannot inspect path: {error}"))?;
+    reject_unsafe_target_metadata(&lmeta, "path")?;
+    fs::remove_file(path).map_err(|error| format!("cannot delete file: {error}"))?;
+    Ok(format!("deleted {}", relative.display()))
+}
+
+fn move_file(root: &Path, from: &Path, to: &Path) -> Result<String, String> {
+    check_path(root, from)?;
+    check_path(root, to)?;
+    let from_rel = normalized_file_path(
+        from.strip_prefix(root)
+            .map_err(|_| "path is outside the project")?,
+    )?;
+    let to_rel = normalized_file_path(
+        to.strip_prefix(root)
+            .map_err(|_| "path is outside the project")?,
+    )?;
+    let file = open_read_file(root, from)?;
+    let src_meta = file
+        .metadata()
+        .map_err(|error| format!("cannot inspect source file: {error}"))?;
+    reject_unsafe_target_metadata(&src_meta, "source")?;
+    drop(file);
+
+    match fs::symlink_metadata(to) {
+        Ok(dst_meta) => reject_unsafe_target_metadata(&dst_meta, "destination")?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("cannot inspect destination: {error}")),
+    }
+
+    if let Some(parent) = to.parent() {
+        check_path(root, parent)?;
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("cannot create destination directory: {error}"))?;
+    }
+    check_path(root, from)?;
+    check_path(root, to)?;
+    let lmeta =
+        fs::symlink_metadata(from).map_err(|error| format!("cannot inspect source: {error}"))?;
+    reject_unsafe_target_metadata(&lmeta, "source")?;
+
+    match fs::rename(from, to) {
+        Ok(()) => {}
+        Err(rename_err) => {
+            // Only fall back on cross-device rename if needed; never mask permission/other errors.
+            if rename_err.kind() == std::io::ErrorKind::CrossesDevices {
+                let bytes = fs::read(from).map_err(|e| format!("cannot read source: {e}"))?;
+                let parent = to.parent().ok_or("destination has no parent directory")?;
+                let mut temp = tempfile::NamedTempFile::new_in(parent)
+                    .map_err(|e| format!("cannot create temporary file: {e}"))?;
+                temp.as_file()
+                    .set_permissions(src_meta.permissions())
+                    .map_err(|e| format!("cannot preserve permissions: {e}"))?;
+                temp.write_all(&bytes)
+                    .map_err(|e| format!("cannot write temporary file: {e}"))?;
+                temp.persist(to)
+                    .map_err(|e| format!("cannot move into destination: {}", e.error))?;
+                fs::remove_file(from).map_err(|e| format!("cannot remove moved source: {e}"))?;
+            } else {
+                return Err(format!("cannot move file: {rename_err}"));
+            }
+        }
+    }
+    Ok(format!("moved {} to {}", from_rel.display(), to_rel.display()))
 }
 
 #[cfg(all(test, unix))]

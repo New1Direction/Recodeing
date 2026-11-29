@@ -355,6 +355,11 @@ fn trim_token(token: &str) -> &str {
     token.get(..end).unwrap_or(token)
 }
 
+/// Extract `@path` mention tokens from text outside fenced code blocks and inline code spans.
+pub fn extract_mentions(text: &str) -> Vec<String> {
+    mentions(text).into_iter().map(|m| m.token).collect()
+}
+
 /// Find the `@path` mentions in a chart's text, in order.
 pub(crate) fn mentions(text: &str) -> Vec<Mention> {
     let masked = mask_code(text);

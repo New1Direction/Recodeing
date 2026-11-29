@@ -777,7 +777,7 @@ async fn optional_review_repair_tracks_changes_and_marks_the_old_check_stale() {
     options.review_repair = true;
     options.check = Some(SwarmCheck {
         command: "true".into(),
-        launcher: Some(std::env::current_exe().unwrap()),
+        launcher: None,
         timeout_ms: 1000,
         vm: None,
     });
@@ -905,7 +905,7 @@ async fn repair_write_with_identical_content_still_invalidates_the_old_check() {
     options.review_repair = true;
     options.check = Some(SwarmCheck {
         command: "true".into(),
-        launcher: Some(std::env::current_exe().unwrap()),
+        launcher: None,
         timeout_ms: 1000,
         vm: None,
     });
@@ -930,6 +930,7 @@ async fn repair_write_with_identical_content_still_invalidates_the_old_check() {
     assert!(report.check.unwrap().stale);
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[tokio::test]
 async fn a_known_failed_check_is_repeated_once_after_repair_in_a_fresh_copy() {
     let temp = tempfile::tempdir().unwrap();
@@ -1018,6 +1019,7 @@ async fn a_known_failed_check_is_repeated_once_after_repair_in_a_fresh_copy() {
     );
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[tokio::test]
 async fn an_unknown_vm_check_stops_before_repair_and_is_not_repeated() {
     use std::os::unix::fs::PermissionsExt;
@@ -1092,6 +1094,70 @@ async fn an_unknown_vm_check_stops_before_repair_and_is_not_repeated() {
             .count(),
         1
     );
+}
+
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[tokio::test]
+async fn vm_check_on_non_x86_64_linux_fails_cleanly_without_running_qemu() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("code.txt"), "old\n").unwrap();
+    let sentinel = temp.path().join("qemu-started");
+    let qemu = temp.path().join("fake-qemu");
+    fs::write(
+        &qemu,
+        format!("#!/bin/sh\ntouch {}\nexit 0\n", sentinel.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&qemu, fs::Permissions::from_mode(0o755)).unwrap();
+    let asset = |path: &Path| json!({"path": path, "sha256": hex::encode(recode_ffi::sha256(&fs::read(path).unwrap()))});
+    let dummy = temp.path().join("dummy");
+    fs::write(&dummy, b"trusted test fixture").unwrap();
+    let config_path = temp.path().join("vm.json");
+    fs::write(
+        &config_path,
+        serde_json::to_vec(&json!({
+            "format":"recode-vm@v1", "qemu":asset(&qemu), "kernel":asset(&dummy),
+            "busybox":asset(&dummy), "bios":asset(&dummy), "linuxboot_dma":asset(&dummy),
+            "kvmvapic":asset(&dummy), "library_dir":null
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let mut options = options(temp.path(), &project, None);
+    options.check = Some(SwarmCheck {
+        command: "true".into(),
+        launcher: None,
+        timeout_ms: 10_000,
+        vm: Some(Arc::new(
+            recode_tools::VmConfig::from_file(&config_path).unwrap(),
+        )),
+    });
+    let report = swarm::run(
+        options,
+        SwarmProviders {
+            investigator: mock(vec![MockStep::text("Investigated.")]),
+            test_scout: mock(vec![MockStep::text("Tests found.")]),
+            builder: mock(vec![
+                MockStep::tool(
+                    "edit_file",
+                    json!({"path":"code.txt","old_text":"old","new_text":"new"}),
+                ),
+                MockStep::text("Updated."),
+            ]),
+            reviewer: mock(vec![MockStep::text("Reviewed.")]),
+        },
+        "Update code.txt",
+        |_| {},
+    )
+    .await
+    .unwrap();
+    let check = report.check.expect("vm check report");
+    assert!(check.is_error && !check.completed);
+    assert!(!sentinel.exists());
 }
 
 #[tokio::test]

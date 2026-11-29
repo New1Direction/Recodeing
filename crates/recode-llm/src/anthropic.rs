@@ -115,6 +115,17 @@ const AUTH_TOKEN_ENV: &str = "ANTHROPIC_AUTH_TOKEN";
 /// Models that accept `fallbacks: "default"` (07 section 10.3). Haiku 5.5 has no fallback.
 const FALLBACK_MODELS: &[&str] = &["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"];
 
+/// Thinking configuration for Anthropic Messages requests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThinkingConfig {
+    /// Adaptive thinking (`{"type": "adaptive", "display": ...}`).
+    Adaptive,
+    /// Fixed thinking token budget (`{"type": "enabled", "budget_tokens": n}`).
+    BudgetTokens(u32),
+    /// Disable thinking (omits `thinking` from the request body).
+    Disabled,
+}
+
 /// Switches that are not part of a `ModelRequest`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AnthropicOptions {
@@ -122,6 +133,12 @@ pub struct AnthropicOptions {
     /// declines on policy grounds. Off by default: another model answering is something a person
     /// should choose. When it happens, `Completion::served_by` names the model.
     pub refusal_fallback: bool,
+    /// Optional `anthropic-version` header override when `ConnectionSpec::headers` does not set
+    /// one. Defaults to [`API_VERSION`].
+    pub api_version: Option<String>,
+    /// Optional thinking mode override. When `None`, known Claude 5.x models use adaptive
+    /// thinking and unknown/older models omit `thinking` rather than forcing an unsupported field.
+    pub thinking: Option<ThinkingConfig>,
 }
 
 /// What would go on the wire for one request.
@@ -168,10 +185,28 @@ pub fn build_request(request: &ModelRequest, options: &AnthropicOptions) -> Wire
     } else {
         "omitted"
     };
-    body.insert(
-        "thinking".into(),
-        json!({"type": "adaptive", "display": display}),
-    );
+    match options.thinking {
+        Some(ThinkingConfig::Adaptive) => {
+            body.insert(
+                "thinking".into(),
+                json!({"type": "adaptive", "display": display}),
+            );
+        }
+        Some(ThinkingConfig::BudgetTokens(budget)) => {
+            body.insert(
+                "thinking".into(),
+                json!({"type": "enabled", "budget_tokens": budget}),
+            );
+        }
+        Some(ThinkingConfig::Disabled) => {}
+        None if info.is_some() => {
+            body.insert(
+                "thinking".into(),
+                json!({"type": "adaptive", "display": display}),
+            );
+        }
+        None => {}
+    }
 
     if let Some(effort) = request.effort.and_then(|wanted| wire_effort(wanted, info)) {
         body.insert("output_config".into(), json!({"effort": effort}));
@@ -528,7 +563,22 @@ impl AnthropicProvider {
     fn headers(&self, mut betas: Vec<String>) -> Result<HeaderMap, LlmError> {
         self.spec.ready()?;
         let mut headers = HeaderMap::new();
-        set_header(&mut headers, "anthropic-version", API_VERSION, false)?;
+        let version = self
+            .spec
+            .headers
+            .iter()
+            .rev()
+            .find(|(name, _)| name.eq_ignore_ascii_case("anthropic-version"))
+            .map(|(_, value)| value.expose())
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| {
+                self.options
+                    .api_version
+                    .as_deref()
+                    .filter(|value| !value.trim().is_empty())
+            })
+            .unwrap_or(API_VERSION);
+        set_header(&mut headers, "anthropic-version", version, false)?;
         let own_auth = self.spec.auth_header().is_some();
         if !own_auth {
             let key = self.spec.require_key()?;
@@ -562,9 +612,33 @@ impl AnthropicProvider {
         if !unique.is_empty() {
             set_header(&mut headers, "anthropic-beta", &unique.join(","), false)?;
         }
-        set_extra_headers(&mut headers, &self.spec.headers, &["anthropic-beta"])?;
+        set_extra_headers(
+            &mut headers,
+            &self.spec.headers,
+            &["anthropic-beta", "anthropic-version"],
+        )?;
         Ok(headers)
     }
+}
+
+fn validate_thinking(request: &ModelRequest, options: &AnthropicOptions) -> Result<(), LlmError> {
+    if let Some(ThinkingConfig::BudgetTokens(budget)) = options.thinking {
+        let info = caps::lookup_vendor(Vendor::Anthropic, &request.model);
+        let max_tokens = match info.and_then(|info| info.max_output_tokens) {
+            Some(ceiling) => request.max_output_tokens.min(ceiling),
+            None => request.max_output_tokens,
+        }
+        .max(1);
+        if budget < 1024 || budget >= max_tokens {
+            return Err(LlmError::InvalidRequest {
+                status: 0,
+                message: format!(
+                    "thinking.budget_tokens ({budget}) must be at least 1024 and less than max_tokens ({max_tokens})"
+                ),
+            });
+        }
+    }
+    Ok(())
 }
 
 #[async_trait]
@@ -589,6 +663,7 @@ impl Provider for AnthropicProvider {
         request: ModelRequest,
         cancel: CancellationToken,
     ) -> Result<EventStream, LlmError> {
+        validate_thinking(&request, &self.options)?;
         let wire = build_request(&request, &self.options);
         let headers = self.headers(wire.betas)?;
         let body = serde_json::to_vec(&wire.body).map_err(|error| LlmError::InvalidRequest {
@@ -1350,6 +1425,7 @@ mod tests {
     fn refusal_fallback_only_when_on_and_only_where_it_exists() {
         let on = AnthropicOptions {
             refusal_fallback: true,
+            ..AnthropicOptions::default()
         };
         for (model, has) in [
             ("claude-fable-5-2", true),
@@ -2240,5 +2316,89 @@ mod tests {
         .unwrap_err();
         assert!(matches!(late, LlmError::Stream { .. }), "{late:?}");
         assert!(late.to_string().contains("content block 0"), "{late}");
+    }
+
+    #[test]
+    fn configurable_api_version_and_thinking_modes() {
+        // Default api_version header is sent once.
+        let default_provider = provider(spec().with_key("ANTHROPIC_API_KEY", Some("sk-ant-api03-x")));
+        let default_headers = default_provider.headers(Vec::new()).unwrap();
+        assert_eq!(default_headers.get("anthropic-version").unwrap(), API_VERSION);
+
+        // Options override sets anthropic-version.
+        let opt_provider = provider(spec().with_key("ANTHROPIC_API_KEY", Some("sk-ant-api03-x")))
+            .with_options(AnthropicOptions {
+                api_version: Some("2025-01-01".into()),
+                ..AnthropicOptions::default()
+            });
+        let opt_headers = opt_provider.headers(Vec::new()).unwrap();
+        assert_eq!(opt_headers.get_all("anthropic-version").iter().count(), 1);
+        assert_eq!(opt_headers.get("anthropic-version").unwrap(), "2025-01-01");
+
+        // Spec header wins over options override and avoids duplicates.
+        let spec_override = provider(
+            spec()
+                .with_key("ANTHROPIC_API_KEY", Some("sk-ant-api03-x"))
+                .with_header("Anthropic-Version", "2024-06-20"),
+        )
+        .with_options(AnthropicOptions {
+            api_version: Some("2025-01-01".into()),
+            ..AnthropicOptions::default()
+        });
+        let spec_headers = spec_override.headers(Vec::new()).unwrap();
+        assert_eq!(spec_headers.get_all("anthropic-version").iter().count(), 1);
+        assert_eq!(spec_headers.get("anthropic-version").unwrap(), "2024-06-20");
+
+        // Thinking modes: budget_tokens, disabled, and unknown model default.
+        let budget = build_request(
+            &request("claude-sonnet-5-5"),
+            &AnthropicOptions {
+                thinking: Some(ThinkingConfig::BudgetTokens(2048)),
+                ..AnthropicOptions::default()
+            },
+        );
+        assert_eq!(
+            budget.body["thinking"],
+            json!({"type": "enabled", "budget_tokens": 2048})
+        );
+
+        let disabled = build_request(
+            &request("claude-sonnet-5-5"),
+            &AnthropicOptions {
+                thinking: Some(ThinkingConfig::Disabled),
+                ..AnthropicOptions::default()
+            },
+        );
+        assert!(disabled.body.get("thinking").is_none());
+
+        let older = build_request(
+            &request("claude-3-5-sonnet-20241022"),
+            &AnthropicOptions::default(),
+        );
+        assert!(older.body.get("thinking").is_none());
+
+        // Validation rejects out-of-range budget_tokens.
+        let mut small_max = request("claude-sonnet-5-5");
+        small_max.max_output_tokens = 2048;
+        assert!(
+            validate_thinking(
+                &small_max,
+                &AnthropicOptions {
+                    thinking: Some(ThinkingConfig::BudgetTokens(2048)),
+                    ..AnthropicOptions::default()
+                },
+            )
+            .is_err()
+        );
+        assert!(
+            validate_thinking(
+                &small_max,
+                &AnthropicOptions {
+                    thinking: Some(ThinkingConfig::BudgetTokens(512)),
+                    ..AnthropicOptions::default()
+                },
+            )
+            .is_err()
+        );
     }
 }

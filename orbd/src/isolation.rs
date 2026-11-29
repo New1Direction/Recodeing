@@ -1,9 +1,15 @@
 //! First-party Linux boundary. Only our nftables table is managed here.
 //! Docker/root on the host remain trusted; project code has neither authority.
 use crate::docker::docker;
-use anyhow::{bail, Context, Result};
-use serde_json::{json, Value};
+use anyhow::{bail, Result};
+#[cfg(target_os = "linux")]
+use anyhow::Context;
+use serde_json::Value;
+#[cfg(target_os = "linux")]
+use serde_json::json;
+#[cfg(target_os = "linux")]
 use std::io::Write;
+#[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 
 pub const NETWORK: &str = "orbd-isolated";
@@ -18,6 +24,7 @@ pub fn container_args() -> Vec<&'static str> {
     args
 }
 
+#[cfg(target_os = "linux")]
 fn nft(args: &[&str], input: Option<&Value>) -> Result<Value> {
     let mut cmd = if unsafe { libc::geteuid() } == 0 { Command::new("nft") } else {
         let mut c = Command::new("sudo");
@@ -36,12 +43,14 @@ fn nft(args: &[&str], input: Option<&Value>) -> Result<Value> {
     if out.stdout.is_empty() { Ok(Value::Null) } else { Ok(serde_json::from_slice(&out.stdout)?) }
 }
 
+#[cfg(target_os = "linux")]
 fn eq(left: Value, right: Value) -> Value {
     json!({"match": {"op": "==", "left": left, "right": right}})
 }
 
 /// Atomic replacement, then readback of every chain and rule. No global flush,
 /// no Docker-managed chains, and no permissive fallback on any failure.
+#[cfg(target_os = "linux")]
 fn install(family: &str, chains: &[(&str, &str)], rules: Vec<(&str, Vec<Value>)>) -> Result<()> {
     let table = json!({"family": family, "name": "orbd_isolation"});
     let mut batch = vec![json!({"add": {"table": table}}), json!({"flush": {"table": table}})];
@@ -74,6 +83,7 @@ fn install(family: &str, chains: &[(&str, &str)], rules: Vec<(&str, Vec<Value>)>
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 pub fn ensure() -> Result<String> {
     // Same-bridge IPv4 packets must traverse the inet forward hook. Do not
     // change host sysctls or assume Docker enabled this prerequisite.
@@ -101,6 +111,11 @@ pub fn ensure() -> Result<String> {
         ("forward", vec![eq(json!({"meta": {"key": "oifname"}}), json!(BRIDGE)), json!({"drop": null})]),
     ])?;
     Ok(gw)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn ensure() -> Result<String> {
+    bail!("host nftables isolation is only supported on Linux (Unsupported on this OS)")
 }
 
 /// Reject legacy/adopted or externally weakened containers before execution.

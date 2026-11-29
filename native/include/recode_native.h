@@ -68,10 +68,17 @@ typedef struct rcn_buf {
 void rcn_buf_free(rcn_buf *buf);
 
 /* For an open regular file, report whether any extended-attribute names are visible to the
- * calling process. Does not change the file offset or take ownership of fd. Returns RCN_E_SYS on
- * inspection failure and RCN_E_UNSUPPORTED on platforms without this implementation. Attributes
- * hidden by filesystem permissions may not be reported. Thread-safe. */
+ * calling process (excluding kernel-managed macOS `com.apple.provenance` tags). Does not change
+ * the file offset or take ownership of fd. Returns RCN_E_SYS on inspection failure and
+ * RCN_E_UNSUPPORTED on platforms without this implementation. Attributes hidden by filesystem
+ * permissions may not be reported. Thread-safe. */
 rcn_status rcn_file_has_xattrs(int32_t fd, int32_t *out);
+
+/* For an open regular file, report whether any extended or POSIX access-control lists (ACLs) are
+ * present and visible to the calling process. Does not change the file offset or take ownership of
+ * fd. Returns RCN_E_INVAL on invalid arguments or non-regular descriptors, RCN_E_SYS on inspection
+ * failure, and RCN_E_UNSUPPORTED on platforms without this implementation. Thread-safe. */
+rcn_status rcn_file_has_acls(int32_t fd, int32_t *out);
 
 /* Open a directory without following a symlink in its final component. The path must be nonempty,
  * at most 4096 bytes, and have no trailing slash except for the root path "/". The returned

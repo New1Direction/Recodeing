@@ -39,7 +39,7 @@ mod openai_responses_impl;
 pub mod routing;
 pub mod sse;
 
-pub use anthropic::{AnthropicOptions, AnthropicProvider};
+pub use anthropic::{AnthropicOptions, AnthropicProvider, ThinkingConfig};
 pub use conn::{ConnectionSpec, Secret};
 pub use gemini::GeminiProvider;
 pub use http::{HttpOptions, RetryPolicy};

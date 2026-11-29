@@ -4,10 +4,14 @@
 #include <errno.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #ifdef __linux__
+#include <sys/xattr.h>
+#elif defined(__APPLE__)
+#include <sys/acl.h>
 #include <sys/xattr.h>
 #endif
 
@@ -22,6 +26,104 @@ rcn_status rcn_file_has_xattrs(int32_t fd, int32_t *out) {
   if (size < 0) return rcn_fail_sys(errno);
   *out = size > 0;
   return RCN_OK;
+#elif defined(__APPLE__)
+  for (int attempt = 0; attempt < 4; attempt++) {
+    ssize_t size = flistxattr(fd, NULL, 0, 0);
+    if (size < 0) return rcn_fail_sys(errno);
+    if (size == 0) {
+      *out = 0;
+      return RCN_OK;
+    }
+    if ((size_t)size > 1048576u) return RCN_E_RANGE;
+    char *buf = malloc((size_t)size);
+    if (buf == NULL) return RCN_E_NOMEM;
+    ssize_t len = flistxattr(fd, buf, (size_t)size, 0);
+    if (len < 0) {
+      int saved = errno;
+      free(buf);
+      if (saved == ERANGE) continue;
+      return rcn_fail_sys(saved);
+    }
+    int found = 0;
+    size_t pos = 0;
+    while (pos < (size_t)len) {
+      const char *name = buf + pos;
+      size_t name_len = strnlen(name, (size_t)len - pos);
+      if (name_len == (size_t)len - pos) break;
+      /* macOS stamps kernel-managed com.apple.provenance on files created by provenance-tracked
+       * processes; it cannot be removed in user space and is not an attribute to preserve. */
+      if (strcmp(name, "com.apple.provenance") != 0) {
+        found = 1;
+        break;
+      }
+      pos += name_len + 1;
+    }
+    free(buf);
+    *out = found;
+    return RCN_OK;
+  }
+  return rcn_fail_sys(ERANGE);
+#else
+  return RCN_E_UNSUPPORTED;
+#endif
+}
+
+rcn_status rcn_file_has_acls(int32_t fd, int32_t *out) {
+  if (fd < 0 || out == NULL) return RCN_E_INVAL;
+  *out = 0;
+  struct stat st;
+  if (fstat(fd, &st) != 0) return rcn_fail_sys(errno);
+  if (!S_ISREG(st.st_mode)) return RCN_E_INVAL;
+#if defined(__APPLE__)
+  acl_t acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED);
+  if (acl == NULL) {
+    if (errno == ENOENT) {
+      *out = 0;
+      return RCN_OK;
+    }
+    return rcn_fail_sys(errno);
+  }
+  acl_entry_t entry = NULL;
+  int has_entry = acl_get_entry(acl, ACL_FIRST_ENTRY, &entry) == 0 ? 1 : 0;
+  acl_free(acl);
+  *out = has_entry;
+  return RCN_OK;
+#elif defined(__linux__)
+  for (int attempt = 0; attempt < 4; attempt++) {
+    ssize_t size = flistxattr(fd, NULL, 0);
+    if (size < 0) return rcn_fail_sys(errno);
+    if (size == 0) {
+      *out = 0;
+      return RCN_OK;
+    }
+    if ((size_t)size > 1048576u) return RCN_E_RANGE;
+    char *buf = malloc((size_t)size);
+    if (buf == NULL) return RCN_E_NOMEM;
+    ssize_t len = flistxattr(fd, buf, (size_t)size);
+    if (len < 0) {
+      int saved = errno;
+      free(buf);
+      if (saved == ERANGE) continue;
+      return rcn_fail_sys(saved);
+    }
+    int found = 0;
+    size_t pos = 0;
+    while (pos < (size_t)len) {
+      const char *name = buf + pos;
+      size_t name_len = strnlen(name, (size_t)len - pos);
+      if (name_len == (size_t)len - pos) break;
+      if (strcmp(name, "system.posix_acl_access") == 0 ||
+          strcmp(name, "system.posix_acl_default") == 0) {
+        found = 1;
+        break;
+      }
+      pos += name_len + 1;
+    }
+    free(buf);
+    *out = found;
+    return RCN_OK;
+  }
+  return rcn_fail_sys(ERANGE);
 #else
   return RCN_E_UNSUPPORTED;
 #endif

@@ -166,12 +166,7 @@ fn stale_tokens_cannot_authorize_effects() {
     let body = json!({"task_id": t, "fence_token": old, "boot_id": "x", "status": "succeeded", "exit_code": 0,
         "detail": null, "artifacts": [{"name": "evil.txt", "sha256": sha256(&stage.join("evil.txt")), "size": 6}],
         "started_at": 1, "finished_at": 2}).to_string();
-    let digest = {
-        use std::io::Write;
-        let mut c = std::process::Command::new("sha256sum").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
-        c.stdin.take().unwrap().write_all(body.as_bytes()).unwrap();
-        String::from_utf8(c.wait_with_output().unwrap().stdout).unwrap().split_whitespace().next().unwrap().to_string()
-    };
+    let digest = orbd::util::sha256_hex(body.as_bytes());
     std::fs::write(orb.orb.join(format!("spool/outbox/{t}-{old}.json")), json!({"body": body, "sha256": digest}).to_string()).unwrap();
 
     let mut s = orb.up();

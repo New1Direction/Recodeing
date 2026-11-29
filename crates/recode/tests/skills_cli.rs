@@ -622,8 +622,11 @@ fn inventory_refuses_linked_roots_and_unsafe_directory_names() {
     let root = project.path().join(".claude/skills");
     fs::create_dir_all(&root).unwrap();
     let invalid = root.join(OsString::from_vec(vec![0xff]));
-    fs::create_dir(&invalid).unwrap();
-    fs::write(invalid.join("SKILL.md"), "NOT_PUBLIC").unwrap();
+    match fs::create_dir(&invalid) {
+        Ok(()) => fs::write(invalid.join("SKILL.md"), "NOT_PUBLIC").unwrap(),
+        Err(err) if cfg!(target_os = "macos") && err.raw_os_error() == Some(92) => {}
+        Err(err) => panic!("unexpected error creating non-UTF-8 skill dir: {err}"),
+    }
     let secret = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456789");
     fs::create_dir(root.join(&secret)).unwrap();
     fs::write(root.join(&secret).join("SKILL.md"), "NOT_PUBLIC").unwrap();

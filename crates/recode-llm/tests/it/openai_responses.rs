@@ -113,29 +113,140 @@ async fn incomplete_function_reply_cannot_be_treated_as_a_tool_turn() {
 }
 
 #[tokio::test]
-async fn unsupported_reasoning_and_tempo_fail_before_any_request_is_sent() {
-    use recode_core::Tempo;
+async fn reasoning_summary_and_brisk_tempo_and_web_search_are_sent() {
+    use recode_core::{ServerTool, Tempo};
 
-    let server = TestServer::start(vec![]).await;
+    let reply = json!({"status":"completed","model":"gpt-6-sol","output":[
+        {"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"Checked docs."}]},
+        {"type":"message","role":"assistant","content":[{"type":"output_text","text":"Ok"}]}
+    ]});
+    let server = TestServer::start(vec![Reply::json(200, &reply.to_string())]).await;
     let spec = ConnectionSpec::new("openai", ConnectionKind::OpenaiResponses, server.url())
         .with_key("OPENAI_API_KEY", Some("test-key"));
     let provider = OpenAiResponsesProvider::new(spec, &HttpOptions::default()).unwrap();
     let mut request =
-        ModelRequest::simple("gpt-test", Channel::Main, "help", vec![Message::user("go")]);
+        ModelRequest::simple("gpt-6-sol", Channel::Main, "help", vec![Message::user("go")]);
     request.show_thinking = true;
-    assert!(
-        provider
-            .stream(request.clone(), CancellationToken::new())
-            .await
-            .is_err()
-    );
-    request.show_thinking = false;
     request.tempo = Tempo::Brisk;
-    assert!(
+    request.server_tools.push(ServerTool::WebSearch { max_uses: None });
+    let completion = drain(
         provider
             .stream(request, CancellationToken::new())
             .await
-            .is_err()
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(completion.message.text(), "Ok");
+    let body = server.requests()[0].json();
+    assert_eq!(body["stream"], true);
+    assert_eq!(body["reasoning"]["summary"], "auto");
+    assert_eq!(body["service_tier"], "priority");
+    assert_eq!(body["tools"][0]["type"], "web_search");
+}
+
+#[tokio::test]
+async fn sse_streams_incrementally_and_supports_multimodal_and_cross_provider_replay() {
+    use futures_util::StreamExt;
+    use recode_core::content::{MessageMeta, Origin};
+    use recode_core::{ImageSource, MessageId, Part, Role, StreamEvent};
+
+    let sse = concat!(
+        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\",\"status\":\"in_progress\",\"model\":\"gpt-6-sol\",\"output\":[]}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"summary\":[]}}\n\n",
+        "event: response.reasoning_summary_text.delta\ndata: {\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"delta\":\"Think \"}\n\n",
+        "event: response.reasoning_summary_text.delta\ndata: {\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"delta\":\"fast\"}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Think fast\"}]}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"id\":\"m_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[]}}\n\n",
+        "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"delta\":\"Hello \"}\n\n",
+        "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"delta\":\"world\"}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"id\":\"m_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello world\"}]}}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"status\":\"completed\",\"model\":\"gpt-6-sol\",\"output\":[{\"id\":\"rs_1\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"Think fast\"}]},{\"id\":\"m_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello world\"}]}],\"usage\":{\"input_tokens\":50,\"input_tokens_details\":{\"cached_tokens\":10},\"output_tokens\":20,\"output_tokens_details\":{\"reasoning_tokens\":5}}}}\n\n",
     );
-    assert!(server.requests().is_empty());
+    let server = TestServer::start(vec![Reply::sse(sse.as_bytes(), 17)]).await;
+    let spec = ConnectionSpec::new("openai", ConnectionKind::OpenaiResponses, server.url())
+        .with_key("OPENAI_API_KEY", Some("test-key"));
+    let provider = OpenAiResponsesProvider::new(spec, &HttpOptions::default()).unwrap();
+
+    let foreign_assistant = Message {
+        id: MessageId::new(),
+        role: Role::Assistant,
+        blocks: vec![
+            Block::Thinking {
+                text: "anthropic secret thought".into(),
+            },
+            Block::Opaque {
+                family: "anthropic".into(),
+                raw: json!({"type": "redacted_thinking", "data": "secret_blob"}),
+            },
+            Block::text("Previous answer"),
+        ],
+        origin: Some(Origin {
+            family: "anthropic".into(),
+            model: "claude-sonnet-5-5".into(),
+            wire: json!([{"type": "redacted_thinking", "data": "secret_blob"}]),
+        }),
+        meta: MessageMeta::default(),
+    };
+    let multimodal_user = Message::user_blocks(vec![
+        Block::text("See image and pdf"),
+        Block::Image {
+            source: ImageSource::Base64 {
+                media_type: "image/png".into(),
+                data: "AQID".into(),
+            },
+        },
+        Block::Document {
+            media_type: "application/pdf".into(),
+            data: "JVBERg==".into(),
+            name: Some("doc.pdf".into()),
+        },
+    ]);
+    let tool_res = Message::tool_results(vec![Block::ToolResult {
+        call_id: "call_img".into(),
+        is_error: false,
+        parts: vec![
+            Part::text("ok"),
+            Part::Image {
+                source: ImageSource::Base64 {
+                    media_type: "image/png".into(),
+                    data: "AQID".into(),
+                },
+            },
+        ],
+    }]);
+
+    let request = ModelRequest::simple(
+        "gpt-6-sol",
+        Channel::Main,
+        "help",
+        vec![foreign_assistant, multimodal_user, tool_res],
+    );
+    let mut stream = provider
+        .stream(request, CancellationToken::new())
+        .await
+        .unwrap();
+    let mut events = Vec::new();
+    while let Some(item) = stream.next().await {
+        events.push(item.unwrap());
+    }
+    assert!(events.iter().any(|e| matches!(e, StreamEvent::Thinking { delta, .. } if delta == "Think ")));
+    assert!(events.iter().any(|e| matches!(e, StreamEvent::Text { delta, .. } if delta == "Hello ")));
+    let done = events
+        .iter()
+        .find_map(|e| match e {
+            StreamEvent::Done { completion } => Some(completion),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(done.message.text(), "Hello world");
+    assert_eq!(done.usage.input, Some(40));
+    assert_eq!(done.usage.cache_read, Some(10));
+
+    let sent_raw = String::from_utf8(server.requests()[0].body.clone()).unwrap();
+    assert!(!sent_raw.contains("secret_blob"));
+    assert!(!sent_raw.contains("anthropic secret thought"));
+    assert!(sent_raw.contains("Previous answer"));
+    assert!(sent_raw.contains("input_image"));
+    assert!(sent_raw.contains("input_file"));
 }

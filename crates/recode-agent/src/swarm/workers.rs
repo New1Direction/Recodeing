@@ -957,11 +957,13 @@ impl LocalWorker {
         }
         let settings = GateSettings::default();
         let guard_dirs = GuardDirs {
-            home: vec![home.to_path_buf()],
-            roots: vec![root.clone()],
-            config: dirs.map(|d| vec![d.config.clone()]).unwrap_or_default(),
+            home: crate::guard_forms(home, &root),
+            roots: crate::guard_forms(&root, &root),
+            config: dirs
+                .map(|d| crate::guard_forms(&d.config, &root))
+                .unwrap_or_default(),
             data: dirs
-                .map(|d| vec![d.data.clone(), d.config.clone(), d.cache.clone()])
+                .map(|d| crate::guard_data_forms(d, &root))
                 .unwrap_or_default(),
         };
         let guard = Arc::new(

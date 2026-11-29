@@ -82,6 +82,7 @@ struct NativeJailCaps {
 unsafe extern "C" {
     fn rcn_last_errno() -> i32;
     fn rcn_file_has_xattrs(fd: i32, out: *mut i32) -> i32;
+    fn rcn_file_has_acls(fd: i32, out: *mut i32) -> i32;
     fn rcn_open_directory(path: *const c_char, out_fd: *mut i32) -> i32;
     fn rcn_open_regular_beneath(root_fd: i32, relative: *const c_char, out_fd: *mut i32) -> i32;
     fn rcn_open_child_directory(parent_fd: i32, name: *const c_char, out_fd: *mut i32) -> i32;
@@ -285,6 +286,18 @@ pub fn file_has_visible_xattrs(file: &File) -> Result<bool, NativeError> {
         "file attribute query",
     )?;
     Ok(has_attributes != 0)
+}
+
+/// Check whether extended or POSIX ACLs are present on an open regular file.
+/// Unsupported hosts return an error.
+pub fn file_has_acls(file: &File) -> Result<bool, NativeError> {
+    let mut has_acls = 0i32;
+    // SAFETY: the borrowed file keeps its descriptor open, and the output pointer is valid.
+    checked(
+        unsafe { rcn_file_has_acls(file.as_raw_fd(), &mut has_acls) },
+        "file ACL query",
+    )?;
+    Ok(has_acls != 0)
 }
 
 /// Open a directory without following a symlink in its final component. Except for `/`, paths

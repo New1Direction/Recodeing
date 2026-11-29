@@ -12,20 +12,39 @@ export function resourceName(resource: string) {
       resource.split("/").some(p => !p || p === "." || p === "..")) throw new Error("invalid skill resource (escapes or noncanonical path)");
 }
 
+let darwinOpenAt: ((fd: number, path: Uint8Array, flags: number) => number) | undefined;
+
+function openComponentNoFollow(fd: number, part: string, isDir: boolean): number {
+  const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK |
+    (isDir ? constants.O_DIRECTORY : 0);
+  if (process.platform === "darwin") {
+    if (!darwinOpenAt) {
+      const { dlopen, FFIType } = require("bun:ffi");
+      const lib = dlopen("libSystem.B.dylib", {
+        openat: { args: [FFIType.i32, FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
+      });
+      darwinOpenAt = lib.symbols.openat;
+    }
+    const next = darwinOpenAt!(fd, Buffer.from(`${part}\0`), flags);
+    if (next < 0) throw new Error("skill path unavailable or escapes through symlink");
+    return next;
+  }
+  return openSync(`/proc/self/fd/${fd}/${part}`, flags);
+}
+
 export function skillResourceBytes(base: string, resource: string): Buffer {
   resourceName(resource);
   if (!isAbsolute(base)) throw new Error("absolute skill base required");
-  // Linux /proc exposes our pinned directory descriptors. Open one component
-  // at a time with NOFOLLOW, including all source-root ancestors, so a rename
-  // racing discovery cannot substitute a symlink to an unauthorized source.
+  // Open one component at a time with NOFOLLOW, including all source-root
+  // ancestors, so a rename racing discovery cannot substitute a symlink to an
+  // unauthorized source.
   const parts = [...resolve(base).split("/").filter(Boolean), ...resource.split("/")];
   let fd = openSync("/", constants.O_RDONLY | constants.O_DIRECTORY);
   try {
     for (let i = 0; i < parts.length; i++) {
       let next: number;
       try {
-        next = openSync(`/proc/self/fd/${fd}/${parts[i]}`, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK |
-          (i + 1 < parts.length ? constants.O_DIRECTORY : 0));
+        next = openComponentNoFollow(fd, parts[i], i + 1 < parts.length);
       } catch { throw new Error("skill path unavailable or escapes through symlink"); }
       closeSync(fd);
       fd = next;

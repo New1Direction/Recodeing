@@ -43,7 +43,7 @@
 //! - A route to a connection is checked for credentials when it is resolved, not for whether the
 //!   model exists. A wrong model id is reported by the provider on the first request.
 
-use crate::anthropic::{self, AnthropicOptions, AnthropicProvider};
+use crate::anthropic::{self, AnthropicOptions, AnthropicProvider, ThinkingConfig};
 use crate::caps::{self, ModelKind};
 use crate::conn::{ConnectionSpec, name_list};
 use crate::gemini::GeminiProvider;
@@ -567,10 +567,25 @@ impl Router {
             }
         };
 
+        let thinking = settings.anthropic.thinking.as_ref().and_then(|cfg| {
+            use recode_core::config::AnthropicThinkingMode;
+            match cfg.mode {
+                Some(AnthropicThinkingMode::Adaptive) => Some(ThinkingConfig::Adaptive),
+                Some(AnthropicThinkingMode::BudgetTokens) => {
+                    Some(ThinkingConfig::BudgetTokens(cfg.budget_tokens.unwrap_or(1024)))
+                }
+                Some(AnthropicThinkingMode::Off) => Some(ThinkingConfig::Disabled),
+                None => cfg.budget_tokens.map(ThinkingConfig::BudgetTokens),
+            }
+        });
         Router {
             entries,
             http: HttpOptions::from_settings(settings),
-            anthropic_options: AnthropicOptions { refusal_fallback },
+            anthropic_options: AnthropicOptions {
+                refusal_fallback,
+                api_version: settings.anthropic.api_version.clone(),
+                thinking,
+            },
             default_connection,
             default_reason,
             default_gain: settings.gain.default,

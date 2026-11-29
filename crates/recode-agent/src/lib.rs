@@ -15,22 +15,25 @@ mod ask_choice;
 pub use ask_choice::valid_choice_answer;
 mod batch_read;
 pub mod budget;
+mod compaction;
 mod delegate;
 pub mod eval;
 mod history;
 pub mod imorb;
 mod mcp;
+mod mentions;
 mod session;
 mod skills;
+mod stream_filter;
 pub mod swarm;
 
-use futures_util::FutureExt;
+use futures_util::{FutureExt, StreamExt};
 use recode_core::config::{GateMode, GateSettings};
 use recode_core::paths::Dirs;
 use recode_core::{
-    Answer, Block, CancellationToken, Channel, Coded, LlmError, Message, ModelRef, ModelRequest,
-    Part, Provider, Question, RunId, StopReason, StreamEvent, SystemPart, TakeId, Tool, ToolCall,
-    ToolCx, ToolOutput, ToolSpec,
+    Answer, Block, CancellationToken, Channel, Coded, Effect, LlmError, Message, ModelRef,
+    ModelRequest, Part, Provider, Question, RunId, StopReason, StreamEvent, SystemPart, TakeId,
+    Tool, ToolCall, ToolCx, ToolOutput, ToolSpec,
 };
 use recode_gate::{Decision, Gate, GateEnv, GateRequest, GuardDirs, GuardedSet};
 use recode_store::{
@@ -181,6 +184,7 @@ pub async fn inspect_skills(root: PathBuf, paths: Vec<PathBuf>) -> Result<Value,
 /// Updates a front end can display as the agent works.
 pub enum Update<'a> {
     Text(&'a str),
+    TextDelta(&'a str),
     ToolCall(&'a ToolCall),
     ToolResult(&'a ToolOutput),
     Notice(&'a str),
@@ -188,11 +192,9 @@ pub enum Update<'a> {
 
 /// Checked messages and request progress for front ends that need structured observations.
 ///
-/// Messages arrive only after the entire provider response has been received and checked for
-/// credential-like text. Tool results arrive after output text is redacted and the result is
-/// recorded, when a store is attached. Completion observations carry only usage and window
-/// metadata, even if the response is withheld. These are not live deltas or tool progress.
-/// A message may contain model thinking; observers must decide whether to expose it.
+/// Messages arrive after the provider response has been received and checked for credential-like
+/// text. Streaming delta variants (`TextDelta`, `ThinkingDelta`, `ToolCallDraft`) arrive
+/// incrementally as the upstream stream yields them, with incremental secret redaction applied.
 pub enum TurnObservation<'a> {
     /// The accepted user message, after redaction and optional persistence.
     UserMessage(&'a Message),
@@ -202,6 +204,15 @@ pub enum TurnObservation<'a> {
     RequestStarted {
         step: u32,
     },
+    /// A redacted text delta emitted incrementally before completion.
+    TextDelta(&'a str),
+    /// A redacted thinking delta emitted incrementally before completion.
+    ThinkingDelta(&'a str),
+    /// The model started writing a tool call before arguments finished streaming.
+    ToolCallDraft {
+        call_id: &'a str,
+        name: &'a str,
+    },
     /// A request completed. Usage and the configured window can be unknown; this carries no
     /// response content, including when the response itself cannot be shown safely.
     ModelCompleted {
@@ -210,12 +221,31 @@ pub enum TurnObservation<'a> {
         context_window: Option<u64>,
     },
     AssistantMessage(&'a Message),
+    /// A tool call cleared pre-flight checks and is starting execution.
+    ToolStarted {
+        call: &'a ToolCall,
+        effect: Effect,
+    },
     ToolFinished {
         call: &'a ToolCall,
         output: &'a ToolOutput,
         /// Time from announcing the call through result redaction and optional persistence.
         duration_ms: u64,
     },
+    /// Automatic context compaction completed and replaced earlier history with a summary.
+    Bounced {
+        before_tokens: Option<u64>,
+        after_tokens: Option<u64>,
+    },
+}
+
+/// Outcome of a `/handoff` operation starting a fresh thread from a bounded summary.
+#[derive(Clone, Debug)]
+pub struct HandoffOutcome {
+    /// The newly created `TakeKind::Splice` child take when persistence is attached.
+    pub take: Option<recode_store::Take>,
+    /// The redacted summary carried into the new thread.
+    pub summary: String,
 }
 
 /// Content-free progress for a model request. It does not imply a completed or valid reply.
@@ -261,6 +291,7 @@ pub struct Agent {
     guarded: Arc<GuardedSet>,
     messages: Vec<Message>,
     failed: bool,
+    cancelled_cleanly: bool,
     execution: recode_tools::ExecutionOptions,
     session: Option<Session>,
     guidance_checked: bool,
@@ -278,6 +309,14 @@ pub struct Agent {
     skills: skills::Skills,
     history_store: Option<Arc<Store>>,
     history_read_enabled: bool,
+    show_thinking: bool,
+    stream_deltas: bool,
+    redact_prose: bool,
+    bounce: recode_core::config::BounceSettings,
+    max_parallel_tools: usize,
+    server_tools: Vec<recode_core::ServerTool>,
+    chart_book: Option<Arc<std::sync::Mutex<recode_ext::charts::ChartBook>>>,
+    chart_omitted_reported: usize,
     memory_take: TakeId,
 }
 
@@ -351,6 +390,8 @@ impl AgentProfile {
                     | "edit_file"
                     | "patch_files"
                     | "preview_patch"
+                    | "delete_file"
+                    | "move_file"
             ),
         }
     }
@@ -361,6 +402,27 @@ impl AgentProfile {
             _ => MAX_SWARM_REQUESTS_PER_ROLE,
         }
     }
+}
+
+pub(crate) fn guard_forms(path: &Path, cwd: &Path) -> Vec<PathBuf> {
+    let normal = recode_gate::paths::normalize(path, cwd);
+    if normal.lexical == normal.resolved {
+        vec![normal.lexical]
+    } else {
+        vec![normal.lexical, normal.resolved]
+    }
+}
+
+pub(crate) fn guard_data_forms(dirs: &Dirs, cwd: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for path in [&dirs.data, &dirs.config, &dirs.cache] {
+        for form in guard_forms(path, cwd) {
+            if !out.contains(&form) {
+                out.push(form);
+            }
+        }
+    }
+    out
 }
 
 impl Agent {
@@ -382,8 +444,8 @@ impl Agent {
         let env = GateEnv::new(vec![root.clone()], home);
         let gate = Gate::new(&settings, env)?;
         let dirs = GuardDirs {
-            home: vec![home.to_path_buf()],
-            roots: vec![root.clone()],
+            home: guard_forms(home, &root),
+            roots: guard_forms(&root, &root),
             ..GuardDirs::default()
         };
         let fold = recode_gate::paths::probe_case_insensitive(&root)
@@ -398,10 +460,22 @@ impl Agent {
             guarded: Arc::new(guarded),
             messages: Vec::new(),
             failed: false,
+            cancelled_cleanly: false,
             execution: recode_tools::ExecutionOptions::default(),
             session: None,
             history_store: None,
             history_read_enabled: false,
+            show_thinking: false,
+            stream_deltas: false,
+            redact_prose: false,
+            bounce: recode_core::config::BounceSettings {
+                enabled: false,
+                threshold_percent: 90,
+            },
+            max_parallel_tools: 8,
+            server_tools: Vec::new(),
+            chart_book: None,
+            chart_omitted_reported: 0,
             guidance_checked: false,
             pending_guidance: None,
             profile: AgentProfile::Normal,
@@ -519,6 +593,57 @@ impl Agent {
     /// Set the command confinement to use for this conversation.
     pub fn set_execution_options(&mut self, options: recode_tools::ExecutionOptions) {
         self.execution = options;
+    }
+
+    /// Enable or disable requesting readable thinking/reasoning summaries from providers.
+    pub fn set_show_thinking(&mut self, show: bool) {
+        self.show_thinking = show;
+    }
+
+    /// Enable incremental redacted text/thinking deltas and tool-call drafts during streaming.
+    pub fn set_stream_deltas(&mut self, stream: bool) {
+        self.stream_deltas = stream;
+    }
+
+    /// Enable automatic redaction of recognized credentials inside model text/thinking blocks
+    /// even when incremental delta streaming is off (such as `--live-input` and REPL).
+    pub fn set_redact_prose(&mut self, redact: bool) {
+        self.redact_prose = redact;
+    }
+
+    /// Configure automatic context compaction threshold behavior.
+    pub fn set_bounce(&mut self, settings: recode_core::config::BounceSettings) {
+        self.bounce = settings;
+    }
+
+    /// Recover from a turn that stopped solely due to user cancellation, allowing follow-up
+    /// turns without resetting unknown-outcome or redaction safety stops.
+    pub fn recover_cancelled_turn(&mut self) -> bool {
+        if self.failed && self.cancelled_cleanly {
+            self.failed = false;
+            self.cancelled_cleanly = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The active conversation's take ID (persisted take ID or in-memory take ID).
+    pub fn current_take_id(&self) -> TakeId {
+        self.session
+            .as_ref()
+            .map(|session| session.take.clone())
+            .unwrap_or_else(|| self.memory_take.clone())
+    }
+
+    /// Set the upper bound for concurrent `ReadOnly` built-in tool executions per batch.
+    pub fn set_max_parallel_tools(&mut self, max: usize) {
+        self.max_parallel_tools = max.max(1);
+    }
+
+    /// Configure provider-executed server tools (such as web search) sent with each model request.
+    pub fn set_server_tools(&mut self, tools: Vec<recode_core::ServerTool>) {
+        self.server_tools = tools;
     }
 
     /// Share a model request budget with this agent and, optionally, other agents.
@@ -645,6 +770,278 @@ impl Agent {
         Ok(warnings)
     }
 
+    /// Load initial user and ancestor guidance (including safe `@mention` files up to
+    /// configured depth/budget limits) and track subdirectory and glob-activated `AGENTS.md`
+    /// charts across reads, edits, and resumed takes.
+    pub async fn load_guidance_book(&mut self, dirs: Dirs) -> Result<Vec<String>, AgentError> {
+        if self.guidance_checked {
+            return Err(AgentError::Session("guidance was already loaded".into()));
+        }
+        self.guidance_checked = true;
+        let already_has_snapshot = self.messages.iter().any(|message| {
+            message.meta.kind == recode_core::MessageKind::Harness
+                && message.text().starts_with(GUIDANCE_SNAPSHOT_MARKER)
+        });
+        let prior_read_paths = extract_successful_tool_paths(&self.messages, &self.root);
+        let root = self.root.clone();
+        let (text, warnings, book, omitted_count) = tokio::task::spawn_blocking(move || {
+            use recode_ext::charts::{ChartBook, ChartOptions, render};
+            let mut book = ChartBook::open(&dirs, &root, ChartOptions::default());
+            let mut warnings: Vec<String> =
+                book.warnings().iter().map(ToString::to_string).collect();
+            let safe_initial = filter_safe_charts(book.initial(), &root, &mut warnings);
+            let mut rendered = if already_has_snapshot {
+                book.replay(prior_read_paths.iter().map(PathBuf::as_path));
+                String::new()
+            } else {
+                render(&safe_initial)
+            };
+            let omitted_count = book.omitted().len();
+            if !already_has_snapshot && !book.omitted().is_empty() {
+                if !rendered.is_empty() {
+                    rendered.push_str("\n\n");
+                }
+                let names: Vec<String> = book
+                    .omitted()
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect();
+                rendered.push_str(&format!(
+                    "[Guidance files left out because together they pass the size limit of {} bytes: {}. Read them yourself when they matter.]",
+                    ChartOptions::default().max_total_bytes,
+                    names.join(", ")
+                ));
+            }
+            (rendered, warnings, book, omitted_count)
+        })
+        .await
+        .map_err(|_| AgentError::Session("the guidance reader stopped unexpectedly".into()))?;
+        let mut warnings = warnings
+            .iter()
+            .map(|warning| clean_text(warning))
+            .collect::<Result<Vec<_>, _>>()?;
+        if !already_has_snapshot {
+            if !text.is_empty() {
+                let cleaned = clean_text(&text)?;
+                if cleaned != text {
+                    warnings
+                        .push("credential-like text was redacted from the project guidance".into());
+                }
+                self.pending_guidance = Some(format!(
+                    "{GUIDANCE_SNAPSHOT_MARKER}\nFollow the guidance below where it is consistent with the user's request and your core instructions.\n\n{cleaned}"
+                ));
+            } else {
+                self.pending_guidance = Some(format!(
+                    "{GUIDANCE_SNAPSHOT_MARKER}\nNo initial guidance files were loaded."
+                ));
+            }
+        }
+        self.chart_omitted_reported = omitted_count;
+        self.chart_book = Some(Arc::new(std::sync::Mutex::new(book)));
+        Ok(warnings)
+    }
+
+    async fn activate_nested_guidance(&mut self, paths: &[PathBuf]) -> Result<(), AgentError> {
+        let Some(book_arc) = self.chart_book.clone() else {
+            return Ok(());
+        };
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let paths = paths.to_vec();
+        let root = self.root.clone();
+        let prev_omitted = self.chart_omitted_reported;
+        let (rendered, new_omitted_count) = tokio::task::spawn_blocking(move || {
+            use recode_ext::charts::{ChartOptions, render};
+            let Ok(mut book) = book_arc.lock() else {
+                return (String::new(), prev_omitted);
+            };
+            let mut activated = Vec::new();
+            for path in &paths {
+                activated.extend(book.on_read(path));
+            }
+            let mut warnings = Vec::new();
+            let safe = filter_safe_charts(&activated, &root, &mut warnings);
+            let mut out = render(&safe);
+            let omitted = book.omitted();
+            let new_omitted_count = omitted.len();
+            if new_omitted_count > prev_omitted {
+                if !out.is_empty() {
+                    out.push_str("\n\n");
+                }
+                let names: Vec<String> = omitted[prev_omitted..]
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect();
+                out.push_str(&format!(
+                    "[Guidance files left out because together they pass the size limit of {} bytes: {}. Read them yourself when they matter.]",
+                    ChartOptions::default().max_total_bytes,
+                    names.join(", ")
+                ));
+            }
+            (out, new_omitted_count)
+        })
+        .await
+        .map_err(|_| AgentError::Session("the nested guidance reader stopped unexpectedly".into()))?;
+        self.chart_omitted_reported = new_omitted_count;
+        if rendered.trim().is_empty() {
+            return Ok(());
+        }
+        let cleaned = clean_text(&rendered)?;
+        let mut message = Message::user(format!(
+            "[Recodeing nested guidance]\nFollow the additional guidance below where relevant to the accessed files and consistent with the user's request and your core instructions.\n\n{cleaned}"
+        ));
+        message.meta.kind = recode_core::MessageKind::Harness;
+        self.append_message(&message).await?;
+        self.messages.push(message);
+        Ok(())
+    }
+
+    async fn auto_compact(
+        &mut self,
+        used: u64,
+        cancel: &CancellationToken,
+    ) -> Result<(u64, u64), AgentError> {
+        let summary =
+            compaction::summarize(&self.provider, &self.model, &self.messages, None, cancel)
+                .await?;
+        let summary_msg =
+            compaction::build_summary_message("[Recodeing compacted context]", None, &summary)?;
+        let preserved_harness: Vec<Message> = self
+            .messages
+            .iter()
+            .filter(|m| m.meta.kind == recode_core::MessageKind::Harness)
+            .map(|m| {
+                Message::user_blocks(m.blocks.clone()).with_kind(recode_core::MessageKind::Harness)
+            })
+            .collect();
+        let total_bytes: usize = summary_msg.text().len().saturating_add(
+            preserved_harness
+                .iter()
+                .map(|m| m.text().len())
+                .sum::<usize>(),
+        );
+        let est = (total_bytes as u64).div_ceil(4).max(1);
+        let after = if used > 1 { est.min(used - 1) } else { 0 };
+        if let Some(session) = &self.session {
+            let take = session.take.clone();
+            let msg_clone = summary_msg.clone();
+            let context = blocking(session.store.clone(), move |db| {
+                let snapshot = db.compaction_snapshot(&take)?;
+                db.bounce_if_unchanged_with_tokens(
+                    &take,
+                    &snapshot.revision,
+                    &msg_clone,
+                    Some(used),
+                    Some(after),
+                )?;
+                let context = db
+                    .context(&take)?
+                    .into_iter()
+                    .map(|stored| stored.message)
+                    .collect::<Vec<_>>();
+                Ok(context)
+            })
+            .await?;
+            self.messages = context;
+        } else {
+            self.messages = std::iter::once(summary_msg)
+                .chain(preserved_harness)
+                .collect();
+        }
+        Ok((used, after))
+    }
+
+    /// Summarize the active conversation into a fresh thread (creating a `TakeKind::Splice` child
+    /// take when persistence is attached) while preserving existing harness guidance.
+    pub async fn handoff(
+        &mut self,
+        goal: Option<&str>,
+        cancel: &CancellationToken,
+    ) -> Result<HandoffOutcome, AgentError> {
+        if self.failed {
+            return Err(AgentError::Stop(
+                "the previous turn failed; start a new conversation".into(),
+            ));
+        }
+        if !compaction::has_substantive_messages(&self.messages) {
+            return Err(AgentError::Session(
+                "nothing to hand off yet; start a conversation before using /handoff".into(),
+            ));
+        }
+        let summary =
+            compaction::summarize(&self.provider, &self.model, &self.messages, goal, cancel)
+                .await?;
+        let handoff_msg =
+            compaction::build_summary_message("[Recodeing handoff summary]", goal, &summary)?;
+        let preserved_harness: Vec<Message> = self
+            .messages
+            .iter()
+            .filter(|m| m.meta.kind == recode_core::MessageKind::Harness)
+            .map(|m| {
+                Message::user_blocks(m.blocks.clone()).with_kind(recode_core::MessageKind::Harness)
+            })
+            .collect();
+        let goal_title = goal
+            .map(str::trim)
+            .filter(|g| !g.is_empty())
+            .and_then(|g| clean_text(g).ok())
+            .map(|clean| {
+                clean
+                    .chars()
+                    .map(|ch| if ch.is_control() { ' ' } else { ch })
+                    .take(200)
+                    .collect::<String>()
+            })
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+
+        if let Some(session) = &mut self.session {
+            let parent_id = session.take.clone();
+            let model = session.model.clone();
+            let root_str = self.root.to_string_lossy().into_owned();
+            let (child, context) = blocking(session.store.clone(), move |db| {
+                let mut spec = recode_store::NewTake::new(
+                    root_str.clone(),
+                    root_str,
+                    recode_core::Gain::Hot,
+                    model,
+                )
+                .child_of(recode_store::TakeKind::Splice, parent_id, None);
+                if let Some(title) = goal_title {
+                    spec = spec.with_title(title);
+                }
+                let child = db.create_take(&spec)?;
+                db.append_message(&child.id, &handoff_msg)?;
+                for harness in &preserved_harness {
+                    db.append_message(&child.id, harness)?;
+                }
+                let context = db
+                    .context(&child.id)?
+                    .into_iter()
+                    .map(|stored| stored.message)
+                    .collect::<Vec<_>>();
+                Ok((child, context))
+            })
+            .await?;
+            session.take = child.id.clone();
+            self.messages = context;
+            Ok(HandoffOutcome {
+                take: Some(child),
+                summary,
+            })
+        } else {
+            self.memory_take = TakeId::new();
+            self.messages = std::iter::once(handoff_msg)
+                .chain(preserved_harness)
+                .collect();
+            Ok(HandoffOutcome {
+                take: None,
+                summary,
+            })
+        }
+    }
+
     /// Run one user message, preserving the conversation for subsequent turns.
     pub async fn turn(
         &mut self,
@@ -695,7 +1092,7 @@ impl Agent {
         cancel: CancellationToken,
     ) -> Result<(), AgentError> {
         self.turn_observed_inner(
-            prompt,
+            vec![Block::text(prompt)],
             (on_update, on_observation, |_| {}),
             (can_ask, ask, None, None),
             cancel,
@@ -715,7 +1112,7 @@ impl Agent {
         cancel: CancellationToken,
     ) -> Result<(), AgentError> {
         self.turn_observed_inner(
-            prompt,
+            vec![Block::text(prompt)],
             (on_update, on_observation, |_| {}),
             (
                 false,
@@ -741,7 +1138,7 @@ impl Agent {
         cancel: CancellationToken,
     ) -> Result<(), AgentError> {
         self.turn_observed_inner(
-            prompt,
+            vec![Block::text(prompt)],
             (on_update, on_observation, |_| {}),
             (
                 false,
@@ -771,7 +1168,7 @@ impl Agent {
         cancel: CancellationToken,
     ) -> Result<(), AgentError> {
         self.turn_observed_inner(
-            prompt,
+            vec![Block::text(prompt)],
             (on_update, on_observation, on_progress),
             (
                 false,
@@ -804,11 +1201,43 @@ impl Agent {
             mpsc::Sender<ChoiceRequest>,
             Option<mpsc::Sender<ApprovalRequest>>,
         ),
-        next_steering: impl FnMut() -> Option<String>,
+        mut next_steering: impl FnMut() -> Option<String>,
         cancel: CancellationToken,
     ) -> Result<(), AgentError> {
         self.turn_observed_inner(
-            prompt,
+            vec![Block::text(prompt)],
+            callbacks,
+            (
+                false,
+                |_: &Question| Answer::Unavailable,
+                Some(interactions.0),
+                interactions.1,
+            ),
+            cancel,
+            move || next_steering().map(|text| vec![Block::text(text)]),
+        )
+        .await
+    }
+
+    /// Run an interruptible turn starting from structured user content blocks (text, images,
+    /// documents) and optional structured mid-turn steering blocks.
+    pub async fn turn_blocks_observed_with_steering(
+        &mut self,
+        blocks: Vec<Block>,
+        callbacks: (
+            impl FnMut(Update<'_>),
+            impl FnMut(TurnObservation<'_>),
+            impl FnMut(TurnProgress),
+        ),
+        interactions: (
+            mpsc::Sender<ChoiceRequest>,
+            Option<mpsc::Sender<ApprovalRequest>>,
+        ),
+        next_steering: impl FnMut() -> Option<Vec<Block>>,
+        cancel: CancellationToken,
+    ) -> Result<(), AgentError> {
+        self.turn_observed_inner(
+            blocks,
             callbacks,
             (
                 false,
@@ -824,7 +1253,7 @@ impl Agent {
 
     async fn turn_observed_inner(
         &mut self,
-        prompt: &str,
+        prompt: Vec<Block>,
         callbacks: (
             impl FnMut(Update<'_>),
             impl FnMut(TurnObservation<'_>),
@@ -837,9 +1266,9 @@ impl Agent {
             Option<mpsc::Sender<ApprovalRequest>>,
         ),
         cancel: CancellationToken,
-        steering: impl FnMut() -> Option<String>,
+        steering: impl FnMut() -> Option<Vec<Block>>,
     ) -> Result<(), AgentError> {
-        let (on_update, mut on_observation, mut on_progress) = callbacks;
+        let (mut on_update, mut on_observation, mut on_progress) = callbacks;
         let (can_ask, mut ask, choices, approvals) = interaction;
         if cancel.is_cancelled() {
             return Err(AgentError::Stop(
@@ -851,6 +1280,7 @@ impl Agent {
                 "the previous turn failed; start a new conversation".into(),
             ));
         }
+        self.cancelled_cleanly = false;
         self.delegate_calls.store(0, Ordering::Relaxed);
         let run = if let Some(session) = &self.session {
             let run = RunId::new();
@@ -880,7 +1310,7 @@ impl Agent {
                 prompt,
                 run.as_ref(),
                 (
-                    on_update,
+                    &mut on_update,
                     &mut on_observation,
                     &mut on_progress,
                     InteractionChannels {
@@ -895,7 +1325,7 @@ impl Agent {
             )
             .await;
         let outcome = match &result {
-            Ok(()) => RunOutcome::Finished {
+            Ok(_) => RunOutcome::Finished {
                 stop: StopReason::EndTurn,
             },
             Err(error) => RunOutcome::Failed {
@@ -912,8 +1342,43 @@ impl Agent {
         } else {
             Ok(())
         };
-        self.failed = result.is_err() || end.is_err();
-        result.and(end)
+        let last_context = match (result, end) {
+            (Ok(ctx), Ok(())) => ctx,
+            (Err(err), Ok(())) => {
+                self.failed = true;
+                self.cancelled_cleanly = cancel.is_cancelled()
+                    && (matches!(&err, AgentError::Stop(_)) || err.code() == "cancelled");
+                return Err(err);
+            }
+            (Err(err), Err(_)) | (Ok(_), Err(err)) => {
+                self.failed = true;
+                self.cancelled_cleanly = false;
+                return Err(err);
+            }
+        };
+        if let Some((used, window)) = last_context
+            && self.bounce.enabled
+            && self.bounce.threshold_percent > 0
+            && self.bounce.threshold_percent <= 100
+            && !cancel.is_cancelled()
+            && u128::from(used) * 100 >= u128::from(window) * u128::from(self.bounce.threshold_percent)
+        {
+            match self.auto_compact(used, &cancel).await {
+                Ok((before, after)) => {
+                    on_observation(TurnObservation::Bounced {
+                        before_tokens: Some(before),
+                        after_tokens: Some(after),
+                    });
+                    on_update(Update::Notice("Automatic context compaction completed."));
+                }
+                Err(_) => {
+                    on_update(Update::Notice(
+                        "Automatic context compaction failed; continuing with existing context.",
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Names offered to the current model profile; the permission gate can still refuse a call.
@@ -1010,28 +1475,39 @@ impl Agent {
 
     async fn run_turn(
         &mut self,
-        prompt: &str,
+        prompt: Vec<Block>,
         run: Option<&RunId>,
         callbacks: (
-            impl FnMut(Update<'_>),
+            &mut impl FnMut(Update<'_>),
             &mut impl FnMut(TurnObservation<'_>),
             &mut impl FnMut(TurnProgress),
             InteractionChannels<'_>,
-            impl FnMut() -> Option<String>,
+            impl FnMut() -> Option<Vec<Block>>,
         ),
         can_ask: bool,
         ask: &mut impl FnMut(&Question) -> Answer,
         cancel: &CancellationToken,
-    ) -> Result<(), AgentError> {
-        let (mut on_update, on_observation, on_progress, channels, mut steering) = callbacks;
+    ) -> Result<Option<(u64, u64)>, AgentError> {
+        let (on_update, on_observation, on_progress, channels, mut steering) = callbacks;
         let InteractionChannels { choices, approvals } = channels;
-        let cleaned = clean_text(prompt)?;
-        if cleaned != prompt {
+        let (prompt, mention_paths) = if matches!(self.profile, AgentProfile::Normal) {
+            let expanded =
+                mentions::expand_prompt_mentions(self.root.clone(), self.guarded.clone(), prompt)
+                    .await?;
+            for notice in &expanded.notices {
+                on_update(Update::Notice(notice));
+            }
+            (expanded.blocks, expanded.read_paths)
+        } else {
+            (prompt, Vec::new())
+        };
+        let (cleaned_blocks, redacted_any) = clean_user_blocks(prompt)?;
+        if redacted_any {
             on_update(Update::Notice(
                 "credential-like text was redacted before sending or saving",
             ));
         }
-        let message = Message::user(cleaned);
+        let message = Message::user_blocks(cleaned_blocks);
         self.append_message(&message).await?;
         on_observation(TurnObservation::UserMessage(&message));
         self.messages.push(message);
@@ -1043,10 +1519,12 @@ impl Agent {
             self.append_message(&message).await?;
             self.messages.push(message);
         }
+        self.activate_nested_guidance(&mention_paths).await?;
         let tools = self.offered_tools_for_turn(cancel).await?;
         let runtime_run = run.cloned().unwrap_or_default();
         let max_requests = self.profile.request_limit(self.normal_turn_request_limit);
         let mut warned_about_context = false;
+        let mut last_context: Option<(u64, u64)> = None;
         for index in 0..max_requests {
             if cancel.is_cancelled() {
                 return Err(AgentError::Stop(
@@ -1072,6 +1550,8 @@ impl Agent {
                 None => 8192,
             };
             request.tools = tools.specs.clone();
+            request.server_tools = self.server_tools.clone();
+            request.show_thinking = self.show_thinking;
             let request_hash = checked_request_hash(&request)?;
             let call_id = if let (Some(session), Some(run)) = (&self.session, run) {
                 let start = ModelCallStart {
@@ -1092,29 +1572,144 @@ impl Agent {
             let step = u32::try_from(index.saturating_add(1)).unwrap_or(u32::MAX);
             on_observation(TurnObservation::RequestStarted { step });
             let reply = match self.provider.stream(request, cancel.clone()).await {
-                Ok(stream) => {
+                Ok(mut stream) => {
                     let mut reported = false;
-                    recode_llm::drain_with(stream, |event| {
-                        let fragment = match event {
-                            StreamEvent::Text { delta, .. }
-                            | StreamEvent::Thinking { delta, .. }
-                            | StreamEvent::ToolCallInput { delta, .. } => !delta.is_empty(),
-                            StreamEvent::ToolCallStart { .. } => true,
-                            _ => false,
+                    let stream_deltas = self.stream_deltas;
+                    let mut text_redactor = stream_filter::StreamRedactor::new();
+                    let mut thinking_redactor = stream_filter::StreamRedactor::new();
+                    let mut result: Result<recode_core::Completion, LlmError> =
+                        Err(LlmError::Incomplete);
+                    while let Some(item) = stream.next().await {
+                        let event = match item {
+                            Ok(event) => event,
+                            Err(error) => {
+                                if stream_deltas {
+                                    let tail_think = thinking_redactor.finish();
+                                    if !tail_think.is_empty() {
+                                        on_observation(TurnObservation::ThinkingDelta(&tail_think));
+                                    }
+                                    let tail_text = text_redactor.finish();
+                                    if !tail_text.is_empty() {
+                                        on_observation(TurnObservation::TextDelta(&tail_text));
+                                        on_update(Update::TextDelta(&tail_text));
+                                    }
+                                }
+                                result = Err(error);
+                                break;
+                            }
                         };
-                        if fragment && !reported {
-                            reported = true;
-                            on_progress(TurnProgress::ResponseStarted { step });
+                        let mut emitted_delta = false;
+                        match event {
+                            StreamEvent::Text { delta, .. } if !delta.is_empty() => {
+                                if !reported {
+                                    reported = true;
+                                    on_progress(TurnProgress::ResponseStarted { step });
+                                }
+                                if stream_deltas {
+                                    let tail_think = thinking_redactor.finish();
+                                    if !tail_think.is_empty() {
+                                        on_observation(TurnObservation::ThinkingDelta(
+                                            &tail_think,
+                                        ));
+                                        emitted_delta = true;
+                                    }
+                                    let safe = text_redactor.push(&delta);
+                                    if !safe.is_empty() {
+                                        on_observation(TurnObservation::TextDelta(&safe));
+                                        on_update(Update::TextDelta(&safe));
+                                        emitted_delta = true;
+                                    }
+                                }
+                            }
+                            StreamEvent::Thinking { delta, .. } if !delta.is_empty() => {
+                                if !reported {
+                                    reported = true;
+                                    on_progress(TurnProgress::ResponseStarted { step });
+                                }
+                                if stream_deltas {
+                                    let tail_text = text_redactor.finish();
+                                    if !tail_text.is_empty() {
+                                        on_observation(TurnObservation::TextDelta(&tail_text));
+                                        on_update(Update::TextDelta(&tail_text));
+                                        emitted_delta = true;
+                                    }
+                                    let safe = thinking_redactor.push(&delta);
+                                    if !safe.is_empty() {
+                                        on_observation(TurnObservation::ThinkingDelta(&safe));
+                                        emitted_delta = true;
+                                    }
+                                }
+                            }
+                            StreamEvent::ToolCallStart { id, name, .. } => {
+                                if !reported {
+                                    reported = true;
+                                    on_progress(TurnProgress::ResponseStarted { step });
+                                }
+                                if stream_deltas {
+                                    let tail_think = thinking_redactor.finish();
+                                    if !tail_think.is_empty() {
+                                        on_observation(TurnObservation::ThinkingDelta(&tail_think));
+                                    }
+                                    let tail_text = text_redactor.finish();
+                                    if !tail_text.is_empty() {
+                                        on_observation(TurnObservation::TextDelta(&tail_text));
+                                        on_update(Update::TextDelta(&tail_text));
+                                    }
+                                    on_observation(TurnObservation::ToolCallDraft {
+                                        call_id: &id,
+                                        name: &name,
+                                    });
+                                    emitted_delta = true;
+                                }
+                            }
+                            StreamEvent::ToolCallInput { delta, .. }
+                                if !delta.is_empty() && !reported =>
+                            {
+                                reported = true;
+                                on_progress(TurnProgress::ResponseStarted { step });
+                            }
+                            StreamEvent::BlockEnd { .. } if stream_deltas => {
+                                let tail_think = thinking_redactor.finish();
+                                if !tail_think.is_empty() {
+                                    on_observation(TurnObservation::ThinkingDelta(&tail_think));
+                                    emitted_delta = true;
+                                }
+                                let tail_text = text_redactor.finish();
+                                if !tail_text.is_empty() {
+                                    on_observation(TurnObservation::TextDelta(&tail_text));
+                                    on_update(Update::TextDelta(&tail_text));
+                                    emitted_delta = true;
+                                }
+                            }
+                            StreamEvent::Done { completion } => {
+                                if stream_deltas {
+                                    let tail_think = thinking_redactor.finish();
+                                    if !tail_think.is_empty() {
+                                        on_observation(TurnObservation::ThinkingDelta(&tail_think));
+                                    }
+                                    let tail_text = text_redactor.finish();
+                                    if !tail_text.is_empty() {
+                                        on_observation(TurnObservation::TextDelta(&tail_text));
+                                        on_update(Update::TextDelta(&tail_text));
+                                    }
+                                }
+                                result = Ok(*completion);
+                                break;
+                            }
+                            _ => {}
                         }
-                    })
-                    .await
+                        if emitted_delta {
+                            tokio::task::yield_now().await;
+                        }
+                    }
+                    result
                 }
                 Err(error) => Err(error),
             };
             if let Some(budget) = &self.budget {
                 budget.finish(reply.as_ref().ok().map(|completion| &completion.usage))?;
             }
-            let completion = match reply {
+            let mut completion = match reply {
                 Ok(completion) => completion,
                 Err(error) => {
                     if let (Some(session), Some(call_id)) = (&self.session, call_id) {
@@ -1129,12 +1724,21 @@ impl Agent {
                     return Err(error.into());
                 }
             };
+            if self.stream_deltas || self.redact_prose {
+                redact_message_prose(&mut completion.message);
+            }
             let context_window = self
                 .provider
                 .caps(&self.model)
                 .context_window
                 .filter(|w| *w > 0);
-            if !warned_about_context
+            if let (Some(used), Some(window)) =
+                (observed_context_used(&completion.usage), context_window)
+            {
+                last_context = Some((used, window));
+            }
+            if !self.bounce.enabled
+                && !warned_about_context
                 && let Some(notice) =
                     context_warning(&completion.usage, context_window, self.session.is_some())
             {
@@ -1199,13 +1803,13 @@ impl Agent {
             match stop {
                 StopReason::EndTurn if calls.is_empty() => {
                     if index + 1 == max_requests {
-                        return Ok(());
+                        return Ok(last_context);
                     }
                     let delivered = self
-                        .append_steering(&mut steering, &mut on_update, on_observation, cancel)
+                        .append_steering(&mut steering, on_update, on_observation, cancel)
                         .await?;
                     if delivered == 0 {
-                        return Ok(());
+                        return Ok(last_context);
                     }
                 }
                 StopReason::ToolUse if !calls.is_empty() => {
@@ -1213,38 +1817,169 @@ impl Agent {
                         return Err(AgentError::Limit(max_requests));
                     }
                     let mut results = Vec::with_capacity(calls.len());
-                    for call in calls {
+                    let mut idx = 0usize;
+                    while idx < calls.len() {
+                        if self.max_parallel_tools > 1
+                            && is_parallel_readonly_call(&calls[idx], &tools)
+                        {
+                            let end = calls[idx..]
+                                .iter()
+                                .position(|c| !is_parallel_readonly_call(c, &tools))
+                                .map_or(calls.len(), |rel| idx + rel);
+                            if end - idx >= 2 {
+                                let batch: Vec<ToolCall> = calls[idx..end].to_vec();
+                                let mut prepared_batch = Vec::with_capacity(batch.len());
+                                for call in batch {
+                                    if cancel.is_cancelled() {
+                                        return Err(AgentError::Stop(
+                                            "the turn was interrupted; review any changes before continuing"
+                                                .into(),
+                                        ));
+                                    }
+                                    self.record_tool_intent(run, &tools, &call).await?;
+                                    let Some(spec) =
+                                        tools.specs.iter().find(|s| s.name == call.name)
+                                    else {
+                                        prepared_batch.push(ParallelItem::Immediate {
+                                            call: call.clone(),
+                                            output: ToolOutput::error(format!(
+                                                "unknown tool `{}`",
+                                                call.name
+                                            )),
+                                        });
+                                        continue;
+                                    };
+                                    let item = self
+                                        .prepare_builtin_tool(
+                                            &call,
+                                            spec,
+                                            (can_ask, approvals),
+                                            ask,
+                                            Some(cancel),
+                                        )
+                                        .await?;
+                                    prepared_batch.push(match item {
+                                        BuiltinPrepared::Run(prepared, options) => {
+                                            ParallelItem::Ready {
+                                                call,
+                                                prepared,
+                                                options,
+                                            }
+                                        }
+                                        BuiltinPrepared::Finish(output) => {
+                                            ParallelItem::Immediate { call, output }
+                                        }
+                                    });
+                                }
+                                let limit = self.max_parallel_tools.min(prepared_batch.len());
+                                let total = prepared_batch.len();
+                                let mut slots: Vec<Option<Block>> = vec![None; total];
+                                let mut completed: Vec<Option<(ToolCall, ToolOutput, u64)>> =
+                                    (0..total).map(|_| None).collect();
+                                let mut items: Vec<Option<ParallelItem>> =
+                                    prepared_batch.into_iter().map(Some).collect();
+                                let mut join_set: tokio::task::JoinSet<(usize, ToolCall, ToolOutput, u64)> =
+                                    tokio::task::JoinSet::new();
+                                let mut next_launch = 0usize;
+                                let mut next_emit = 0usize;
+                                let mut in_flight = 0usize;
+
+                                while next_launch < total && in_flight < limit {
+                                    if let Some(item) = items[next_launch].take() {
+                                        launch_parallel_item(
+                                            next_launch,
+                                            item,
+                                            &self.root,
+                                            &mut join_set,
+                                            &mut *on_update,
+                                            &mut *on_observation,
+                                        );
+                                        in_flight += 1;
+                                    }
+                                    next_launch += 1;
+                                }
+
+                                while in_flight > 0 {
+                                    let joined = tokio::select! {
+                                        _ = cancel.cancelled() => {
+                                            join_set.abort_all();
+                                            return Err(AgentError::Stop(
+                                                "the turn was interrupted; review any changes before continuing"
+                                                    .into(),
+                                            ));
+                                        }
+                                        joined = join_set.join_next() => joined,
+                                    };
+                                    in_flight -= 1;
+                                    let (slot_idx, call, raw_output, duration_ms) = match joined {
+                                        Some(Ok(tuple)) => tuple,
+                                        Some(Err(_)) => {
+                                            join_set.abort_all();
+                                            return Err(unknown_tool_outcome("read_only_tool", None));
+                                        }
+                                        None => break,
+                                    };
+                                    let output = require_known_tool_outcome(raw_output, &call.name)?;
+                                    completed[slot_idx] = Some((call, output, duration_ms));
+
+                                    while next_emit < total
+                                        && let Some((done_call, done_output, done_ms)) =
+                                            completed[next_emit].take()
+                                    {
+                                        let block = self
+                                            .finish_tool_call(
+                                                run,
+                                                &tools,
+                                                done_call,
+                                                done_output,
+                                                done_ms,
+                                                cancel,
+                                                &mut *on_update,
+                                                &mut *on_observation,
+                                            )
+                                            .await?;
+                                        slots[next_emit] = Some(block);
+                                        next_emit += 1;
+                                    }
+
+                                    if next_launch < total
+                                        && in_flight < limit
+                                        && let Some(item) = items[next_launch].take()
+                                    {
+                                        launch_parallel_item(
+                                            next_launch,
+                                            item,
+                                            &self.root,
+                                            &mut join_set,
+                                            &mut *on_update,
+                                            &mut *on_observation,
+                                        );
+                                        in_flight += 1;
+                                        next_launch += 1;
+                                    }
+                                }
+                                results.extend(slots.into_iter().flatten());
+                                idx = end;
+                                continue;
+                            }
+                        }
+
+                        let call = calls[idx].clone();
+                        idx += 1;
                         if cancel.is_cancelled() {
                             return Err(AgentError::Stop(
                                 "the turn was interrupted; review any changes before continuing"
                                     .into(),
                             ));
                         }
-                        let input_hash = checked_hash(&call.input)?;
-                        if let (Some(session), Some(run)) = (&self.session, run) {
-                            let effect = tools
-                                .specs
-                                .iter()
-                                .find(|spec| spec.name == call.name)
-                                .map_or(recode_core::Effect::NonIdempotentEffect, |spec| {
-                                    spec.effect
-                                });
-                            let intent = ToolIntent {
-                                call_id: call.id.clone(),
-                                tool: call.name.clone(),
-                                input_hash,
-                                effect,
-                            };
-                            let run = run.clone();
-                            blocking(session.store.clone(), move |db| {
-                                db.tool_intent(&run, &intent)?;
-                                Ok(())
-                            })
-                            .await?;
-                        }
+                        let effect = self.record_tool_intent(run, &tools, &call).await?;
                         let started = Instant::now();
                         on_update(Update::ToolCall(&call));
-                        let mut output = self
+                        on_observation(TurnObservation::ToolStarted {
+                            call: &call,
+                            effect,
+                        });
+                        let output = self
                             .call_tool(
                                 &call,
                                 ToolAccess {
@@ -1259,64 +1994,28 @@ impl Agent {
                                 ask,
                             )
                             .await?;
-                        if cancel.is_cancelled() {
-                            return Err(AgentError::Stop(
-                                "the turn was interrupted; review any changes before continuing"
-                                    .into(),
-                            ));
-                        }
-                        for part in &mut output.parts {
-                            if let Part::Text { text } = part {
-                                *text = clean_text(text)?;
-                            }
-                        }
-                        if tools.external.contains_key(&call.name) {
-                            require_clean(&serde_json::to_value(&output)?)?;
-                        }
-                        let output_hash = checked_hash(&output.parts)?;
-                        if let (Some(session), Some(run)) = (&self.session, run) {
-                            let result = ToolResult {
-                                is_error: output.is_error,
-                                output_hash: Some(output_hash),
-                                duration_ms: None,
-                            };
-                            let run = run.clone();
-                            let call_id = call.id.clone();
-                            blocking(session.store.clone(), move |db| {
-                                db.tool_result(&run, &call_id, &result)?;
-                                Ok(())
-                            })
+                        let duration_ms =
+                            u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                        let block = self
+                            .finish_tool_call(
+                                run,
+                                &tools,
+                                call,
+                                output,
+                                duration_ms,
+                                cancel,
+                                &mut *on_update,
+                                &mut *on_observation,
+                            )
                             .await?;
-                        }
-                        on_observation(TurnObservation::ToolFinished {
-                            call: &call,
-                            output: &output,
-                            duration_ms: u64::try_from(started.elapsed().as_millis())
-                                .unwrap_or(u64::MAX),
-                        });
-                        on_update(Update::ToolResult(&output));
-                        if call.name == "ask_choice"
-                            && output.data.get("answer_required").and_then(Value::as_bool)
-                                == Some(true)
-                        {
-                            return Err(AgentError::Stop(
-                                "an answer is required; start a new interactive conversation and review earlier changes"
-                                    .into(),
-                            ));
-                        }
-                        if let Some(error) = batch_read::interruption_for_unknown(&call, &output) {
-                            return Err(error);
-                        }
-                        results.push(Block::ToolResult {
-                            call_id: call.id,
-                            is_error: output.is_error,
-                            parts: output.parts,
-                        });
+                        results.push(block);
                     }
+                    let step_paths = collect_tool_call_paths(&calls, &results, &self.root);
                     let message = Message::tool_results(results);
                     self.append_message(&message).await?;
                     self.messages.push(message);
-                    self.append_steering(&mut steering, &mut on_update, on_observation, cancel)
+                    self.activate_nested_guidance(&step_paths).await?;
+                    self.append_steering(&mut steering, on_update, on_observation, cancel)
                         .await?;
                 }
                 other => return Err(AgentError::Stop(clean_text(&format!("{other:?}"))?)),
@@ -1327,7 +2026,7 @@ impl Agent {
 
     async fn append_steering(
         &mut self,
-        next: &mut impl FnMut() -> Option<String>,
+        next: &mut impl FnMut() -> Option<Vec<Block>>,
         on_update: &mut impl FnMut(Update<'_>),
         on_observation: &mut impl FnMut(TurnObservation<'_>),
         cancel: &CancellationToken,
@@ -1340,26 +2039,58 @@ impl Agent {
                     "the turn was interrupted before steering was delivered".into(),
                 ));
             }
-            let Some(text) = next() else { break };
+            let Some(blocks) = next() else { break };
+            let block_bytes: usize = blocks
+                .iter()
+                .map(|b| match b {
+                    Block::Text { text } => text.len(),
+                    Block::Image { source } => match source {
+                        recode_core::ImageSource::Base64 { data, .. } => data.len(),
+                        recode_core::ImageSource::Url { url } => url.len(),
+                    },
+                    Block::Document { data, .. } => data.len(),
+                    _ => 0,
+                })
+                .sum();
             bytes = bytes
-                .checked_add(text.len())
+                .checked_add(block_bytes)
                 .ok_or_else(|| AgentError::Stop("steering input exceeds its byte limit".into()))?;
-            if text.trim().is_empty() || bytes > MAX_STEERING_BYTES {
+            let has_content = blocks.iter().any(|b| match b {
+                Block::Text { text } => !text.trim().is_empty(),
+                Block::Image { .. } | Block::Document { .. } => true,
+                _ => false,
+            });
+            if !has_content || bytes > MAX_STEERING_BYTES {
                 return Err(AgentError::Stop(
                     "steering input is empty or exceeds its byte limit".into(),
                 ));
             }
-            let cleaned = clean_text(&text)?;
-            if cleaned != text {
+            let (blocks, mention_paths) = if matches!(self.profile, AgentProfile::Normal) {
+                let expanded = mentions::expand_prompt_mentions(
+                    self.root.clone(),
+                    self.guarded.clone(),
+                    blocks,
+                )
+                .await?;
+                for notice in &expanded.notices {
+                    on_update(Update::Notice(notice));
+                }
+                (expanded.blocks, expanded.read_paths)
+            } else {
+                (blocks, Vec::new())
+            };
+            let (cleaned, redacted_any) = clean_user_blocks(blocks)?;
+            if redacted_any {
                 on_update(Update::Notice(
                     "credential-like text was redacted before sending or saving",
                 ));
             }
-            let mut message = Message::user(cleaned);
+            let mut message = Message::user_blocks(cleaned);
             message.meta.kind = recode_core::MessageKind::PunchIn;
             self.append_message(&message).await?;
             on_observation(TurnObservation::SteeringMessage(&message));
             self.messages.push(message);
+            self.activate_nested_guidance(&mention_paths).await?;
             delivered += 1;
         }
         Ok(delivered)
@@ -1679,9 +2410,155 @@ impl Agent {
                 .call_delegate_edit_batch(call, spec, (can_ask, approvals), ask, cancel)
                 .await;
         }
+        match self
+            .prepare_builtin_tool(call, spec, (can_ask, approvals), ask, cancel)
+            .await?
+        {
+            BuiltinPrepared::Finish(output) => Ok(output),
+            BuiltinPrepared::Run(prepared, options) => {
+                let root = self.root.clone();
+                let output = run_tool_worker(&call.name, move || {
+                    if options
+                        .cancel
+                        .as_ref()
+                        .is_some_and(CancellationToken::is_cancelled)
+                    {
+                        ToolOutput::error("the tool was cancelled before it started")
+                    } else {
+                        prepared.run_with(&root, &options)
+                    }
+                })
+                .await?;
+                require_known_tool_outcome(output, &call.name)
+            }
+        }
+    }
+
+    async fn record_tool_intent(
+        &self,
+        run: Option<&RunId>,
+        tools: &mcp::Snapshot,
+        call: &ToolCall,
+    ) -> Result<Effect, AgentError> {
+        let effect = tools
+            .specs
+            .iter()
+            .find(|spec| spec.name == call.name)
+            .map_or(Effect::NonIdempotentEffect, |spec| spec.effect);
+        let input_hash = checked_hash(&call.input)?;
+        if let (Some(session), Some(run)) = (&self.session, run) {
+            let intent = ToolIntent {
+                call_id: call.id.clone(),
+                tool: call.name.clone(),
+                input_hash,
+                effect,
+            };
+            let run = run.clone();
+            blocking(session.store.clone(), move |db| {
+                db.tool_intent(&run, &intent)?;
+                Ok(())
+            })
+            .await?;
+        }
+        Ok(effect)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn finish_tool_call(
+        &self,
+        run: Option<&RunId>,
+        tools: &mcp::Snapshot,
+        call: ToolCall,
+        mut output: ToolOutput,
+        duration_ms: u64,
+        cancel: &CancellationToken,
+        on_update: &mut impl FnMut(Update<'_>),
+        on_observation: &mut impl FnMut(TurnObservation<'_>),
+    ) -> Result<Block, AgentError> {
+        if cancel.is_cancelled() {
+            return Err(AgentError::Stop(
+                "the turn was interrupted; review any changes before continuing".into(),
+            ));
+        }
+        for part in &mut output.parts {
+            if let Part::Text { text } = part {
+                *text = clean_text(text)?;
+            }
+        }
+        if tools.external.contains_key(&call.name) {
+            require_clean(&serde_json::to_value(&output)?)?;
+        }
+        let output_hash = checked_hash(&output.parts)?;
+        if let (Some(session), Some(run)) = (&self.session, run) {
+            let result = ToolResult {
+                is_error: output.is_error,
+                output_hash: Some(output_hash),
+                duration_ms: None,
+            };
+            let run = run.clone();
+            let call_id = call.id.clone();
+            blocking(session.store.clone(), move |db| {
+                db.tool_result(&run, &call_id, &result)?;
+                Ok(())
+            })
+            .await?;
+        }
+        on_observation(TurnObservation::ToolFinished {
+            call: &call,
+            output: &output,
+            duration_ms,
+        });
+        on_update(Update::ToolResult(&output));
+        if call.name == "ask_choice"
+            && output.data.get("answer_required").and_then(Value::as_bool) == Some(true)
+        {
+            return Err(AgentError::Stop(
+                "an answer is required; start a new interactive conversation and review earlier changes"
+                    .into(),
+            ));
+        }
+        if let Some(error) = batch_read::interruption_for_unknown(&call, &output) {
+            return Err(error);
+        }
+        Ok(Block::ToolResult {
+            call_id: call.id,
+            is_error: output.is_error,
+            parts: output.parts,
+        })
+    }
+
+    async fn prepare_builtin_tool(
+        &self,
+        call: &ToolCall,
+        spec: &ToolSpec,
+        gate_channels: (bool, Option<&mpsc::Sender<ApprovalRequest>>),
+        ask: &mut impl FnMut(&Question) -> Answer,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<BuiltinPrepared, AgentError> {
+        let (can_ask, approvals) = gate_channels;
+        if !self.profile.allows(&call.name) {
+            return Ok(BuiltinPrepared::Finish(ToolOutput::error(
+                "this tool is not available to this swarm role",
+            )));
+        }
+        if !matches!(self.profile, AgentProfile::Normal)
+            && call
+                .input
+                .get("path")
+                .and_then(Value::as_str)
+                .is_some_and(|path| {
+                    let path = Path::new(path);
+                    let relative = path.strip_prefix(&self.root).unwrap_or(path);
+                    swarm::restricted_path(relative)
+                })
+        {
+            return Ok(BuiltinPrepared::Finish(ToolOutput::error(
+                "this path is not available to swarm roles",
+            )));
+        }
         let prepared = match recode_tools::prepare(call, &self.root) {
             Ok(prepared) => prepared,
-            Err(error) => return Ok(ToolOutput::error(error)),
+            Err(error) => return Ok(BuiltinPrepared::Finish(ToolOutput::error(error))),
         };
         let facts = prepared.facts();
         // A tool can report several paths rather than a single `input.path`. Apply the same
@@ -1692,9 +2569,9 @@ impl Agent {
                 swarm::restricted_path(relative)
             })
         {
-            return Ok(ToolOutput::error(
+            return Ok(BuiltinPrepared::Finish(ToolOutput::error(
                 "this path is not available to swarm roles",
-            ));
+            )));
         }
         if let Some(scope) = &self.swarm_write_scope {
             for target in &facts.writes {
@@ -1709,7 +2586,7 @@ impl Agent {
                     AgentError::Session("the swarm source check stopped unexpectedly".into())
                 })?;
                 if let Err(message) = checked {
-                    return Ok(ToolOutput::error(message));
+                    return Ok(BuiltinPrepared::Finish(ToolOutput::error(message)));
                 }
             }
         }
@@ -1718,11 +2595,11 @@ impl Agent {
         for path in facts.reads.iter().chain(&facts.writes) {
             let normal = recode_gate::paths::normalize(path, &self.root);
             if let Some(hit) = self.guarded.check(&normal) {
-                return Ok(ToolOutput::error(format!(
+                return Ok(BuiltinPrepared::Finish(ToolOutput::error(format!(
                     "protected path: {} ({})",
                     hit.path.display(),
                     hit.category
-                )));
+                ))));
             }
         }
         let outcome = self
@@ -1749,37 +2626,238 @@ impl Agent {
                     options.cancel = Some(cancel.clone());
                 }
                 let guard = self.guarded.clone();
-                let guard_root = root.clone();
                 options.read_allowed = Some(Arc::new(move |path| {
                     guard
-                        .check(&recode_gate::paths::normalize(path, &guard_root))
+                        .check(&recode_gate::paths::normalize(path, &root))
                         .is_none()
                 }));
-                // A worker can stop after changing the filesystem. Do not record a normal
-                // result or allow the model to retry when the outcome is unknown.
-                let output = run_tool_worker(&call.name, move || {
-                    if options
-                        .cancel
-                        .as_ref()
-                        .is_some_and(CancellationToken::is_cancelled)
-                    {
-                        ToolOutput::error("the tool was cancelled before it started")
-                    } else {
-                        prepared.run_with(&root, &options)
-                    }
-                })
-                .await?;
-                require_known_tool_outcome(output, &call.name)
+                Ok(BuiltinPrepared::Run(Box::new(prepared), options))
             }
-            Decision::Block { code, message, by } => Ok(gate_blocked(code.as_str(), &message, &by)),
-            Decision::Ask { .. } => Ok(ToolOutput::error(
+            Decision::Block { code, message, by } => {
+                Ok(BuiltinPrepared::Finish(gate_blocked(code.as_str(), &message, &by)))
+            }
+            Decision::Ask { .. } => Ok(BuiltinPrepared::Finish(ToolOutput::error(
                 "approval is not available in this version",
-            )),
-            Decision::AllowModified { .. } => Ok(ToolOutput::error(
+            ))),
+            Decision::AllowModified { .. } => Ok(BuiltinPrepared::Finish(ToolOutput::error(
                 "modified tool calls are not supported in this version",
-            )),
+            ))),
         }
     }
+}
+
+enum BuiltinPrepared {
+    Run(Box<recode_tools::PreparedCall>, recode_tools::ExecutionOptions),
+    Finish(ToolOutput),
+}
+
+enum ParallelItem {
+    Ready {
+        call: ToolCall,
+        prepared: Box<recode_tools::PreparedCall>,
+        options: recode_tools::ExecutionOptions,
+    },
+    Immediate {
+        call: ToolCall,
+        output: ToolOutput,
+    },
+}
+
+fn is_parallel_readonly_call(call: &ToolCall, tools: &mcp::Snapshot) -> bool {
+    if tools.external.contains_key(&call.name) {
+        return false;
+    }
+    if !matches!(
+        call.name.as_str(),
+        "list_files" | "read_file" | "search_code" | "find_files" | "preview_patch"
+    ) {
+        return false;
+    }
+    tools
+        .specs
+        .iter()
+        .find(|spec| spec.name == call.name)
+        .is_some_and(|spec| spec.effect == Effect::ReadOnly)
+}
+
+fn launch_parallel_item(
+    slot_idx: usize,
+    item: ParallelItem,
+    root: &Path,
+    join_set: &mut tokio::task::JoinSet<(usize, ToolCall, ToolOutput, u64)>,
+    on_update: &mut impl FnMut(Update<'_>),
+    on_observation: &mut impl FnMut(TurnObservation<'_>),
+) {
+    match item {
+        ParallelItem::Ready {
+            call,
+            prepared,
+            options,
+        } => {
+            on_update(Update::ToolCall(&call));
+            on_observation(TurnObservation::ToolStarted {
+                call: &call,
+                effect: Effect::ReadOnly,
+            });
+            let root = root.to_path_buf();
+            join_set.spawn_blocking(move || {
+                let started = Instant::now();
+                let output = if options
+                    .cancel
+                    .as_ref()
+                    .is_some_and(CancellationToken::is_cancelled)
+                {
+                    ToolOutput::error("the tool was cancelled before it started")
+                } else {
+                    prepared.run_with(&root, &options)
+                };
+                let duration_ms =
+                    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                (slot_idx, call, output, duration_ms)
+            });
+        }
+        ParallelItem::Immediate { call, output } => {
+            on_update(Update::ToolCall(&call));
+            on_observation(TurnObservation::ToolStarted {
+                call: &call,
+                effect: Effect::ReadOnly,
+            });
+            join_set.spawn(async move { (slot_idx, call, output, 0) });
+        }
+    }
+}
+
+fn observed_context_used(usage: &recode_core::Usage) -> Option<u64> {
+    let mut observed = false;
+    let mut total = 0u64;
+    for value in [usage.input, usage.cache_read, usage.cache_write]
+        .into_iter()
+        .flatten()
+    {
+        observed = true;
+        total = total.checked_add(value)?;
+    }
+    observed.then_some(total)
+}
+
+fn filter_safe_charts(
+    charts: &[recode_ext::charts::Chart],
+    root_real: &Path,
+    warnings: &mut Vec<String>,
+) -> Vec<recode_ext::charts::Chart> {
+    charts
+        .iter()
+        .filter_map(|chart| {
+            let Ok(metadata) = std::fs::symlink_metadata(&chart.path) else {
+                warnings.push(format!(
+                    "guidance file skipped because it could not be checked: {}",
+                    chart.path.display()
+                ));
+                return None;
+            };
+            if !metadata.file_type().is_file() {
+                warnings.push(format!(
+                    "guidance file skipped because it is a symlink or not a regular file: {}",
+                    chart.path.display()
+                ));
+                return None;
+            }
+            if matches!(
+                chart.scope,
+                recode_ext::charts::ChartScope::Subdirectory
+                    | recode_ext::charts::ChartScope::Mention
+            ) && !chart
+                .path
+                .canonicalize()
+                .is_ok_and(|real| real.starts_with(root_real))
+            {
+                warnings.push(format!(
+                    "guidance file skipped because it resolves outside the project root: {}",
+                    chart.path.display()
+                ));
+                return None;
+            }
+            Some(chart.clone())
+        })
+        .collect()
+}
+
+fn resolve_tool_path(root: &Path, raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = Path::new(trimmed);
+    Some(if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        root.join(path)
+    })
+}
+
+fn push_paths_for_call(call: &ToolCall, root: &Path, out: &mut Vec<PathBuf>) {
+    match call.name.as_str() {
+        "read_file" | "edit_file" | "write_file" | "preview_patch" => {
+            if let Some(raw) = call.input.get("path").and_then(Value::as_str)
+                && let Some(path) = resolve_tool_path(root, raw)
+            {
+                out.push(path);
+            }
+        }
+        "move_file" => {
+            for field in ["from", "to"] {
+                if let Some(raw) = call.input.get(field).and_then(Value::as_str)
+                    && let Some(path) = resolve_tool_path(root, raw)
+                {
+                    out.push(path);
+                }
+            }
+        }
+        "patch_files" => {
+            if let Some(edits) = call.input.get("edits").and_then(Value::as_array) {
+                for edit in edits {
+                    if let Some(raw) = edit.get("path").and_then(Value::as_str)
+                        && let Some(path) = resolve_tool_path(root, raw)
+                    {
+                        out.push(path);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_tool_call_paths(calls: &[ToolCall], results: &[Block], root: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for (call, block) in calls.iter().zip(results.iter()) {
+        if matches!(block, Block::ToolResult { is_error: false, .. }) {
+            push_paths_for_call(call, root, &mut out);
+        }
+    }
+    out
+}
+
+fn extract_successful_tool_paths(messages: &[Message], root: &Path) -> Vec<PathBuf> {
+    let mut calls_by_id: HashMap<String, ToolCall> = HashMap::new();
+    let mut out = Vec::new();
+    for message in messages {
+        for call in message.tool_calls() {
+            calls_by_id.insert(call.id.clone(), call);
+        }
+        for block in &message.blocks {
+            if let Block::ToolResult {
+                call_id,
+                is_error: false,
+                ..
+            } = block
+                && let Some(call) = calls_by_id.get(call_id.as_str())
+            {
+                push_paths_for_call(call, root, &mut out);
+            }
+        }
+    }
+    out
 }
 
 fn gate_blocked(code: &str, message: &str, by: &str) -> ToolOutput {
@@ -1872,6 +2950,44 @@ fn clean_text(text: &str) -> Result<String, AgentError> {
     let (clean, _) = recode_tape::redact::redact_string(text);
     require_clean(&Value::String(clean.clone()))?;
     Ok(clean)
+}
+
+fn clean_user_blocks(blocks: Vec<Block>) -> Result<(Vec<Block>, bool), AgentError> {
+    let mut out = Vec::with_capacity(blocks.len());
+    let mut redacted = false;
+    for block in blocks {
+        match block {
+            Block::Text { text } => {
+                let cleaned = clean_text(&text)?;
+                if cleaned != text {
+                    redacted = true;
+                }
+                out.push(Block::Text { text: cleaned });
+            }
+            other => out.push(other),
+        }
+    }
+    Ok((out, redacted))
+}
+
+fn redact_message_prose(message: &mut Message) {
+    let mut changed = false;
+    for block in &mut message.blocks {
+        match block {
+            Block::Text { text } | Block::Thinking { text } => {
+                let (redacted, findings) = recode_tape::redact::redact_string(text);
+                if !findings.is_empty() && redacted != *text {
+                    *text = redacted;
+                    changed = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    if changed {
+        // Never persist or replay raw unredacted provider wire JSON if prose contained a secret.
+        message.origin = None;
+    }
 }
 
 fn checked_hash(value: &impl Serialize) -> Result<String, AgentError> {
@@ -2055,6 +3171,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("target/project");
         std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
         let file = root.join("note.txt");
         let provider = Arc::new(MockProvider::with_steps(
             "mock",

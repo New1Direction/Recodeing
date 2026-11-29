@@ -169,7 +169,10 @@ async fn dashboard_authenticates_one_client_and_can_deny_an_edit() {
     let ready = receive(&mut socket).await;
     assert_eq!(ready["format"], "recode-dashboard@v2");
     assert_eq!(ready["subtype"], "ready");
-    assert_eq!(ready["project"], project.path().to_str().unwrap());
+    assert_eq!(
+        ready["project"],
+        project.path().canonicalize().unwrap().to_str().unwrap()
+    );
     assert_eq!(ready["mode"], "mock");
     assert_eq!(ready["provider_verified"], false);
     assert_eq!(ready["gate"], "ask");
