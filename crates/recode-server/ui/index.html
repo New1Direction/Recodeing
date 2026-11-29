@@ -748,7 +748,20 @@
                           <path d="M9 6L5.8 13.3M11 6l3.2 7.3M6.8 15.2h6.4" />
                         </svg>
                         <span id="orchestrator-label">Fast</span>
-                        <span class="caret" aria-hidden="true">▾</span>
+                        <svg
+                          class="caret-svg"
+                          width="12"
+                          height="12"
+                          viewBox="0 0 12 12"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.6"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M3 4.5L6 7.5L9 4.5" />
+                        </svg>
                       </button>
                     </div>
 
@@ -760,10 +773,63 @@
                     </div>
 
                     <div class="delivery">
-                      <select id="delivery" aria-label="Message delivery">
+                      <select id="delivery" aria-label="Message delivery" hidden>
                         <option value="line_up">Queue turn</option>
                         <option value="punch_in">Steer turn</option>
                       </select>
+                      <button
+                        type="button"
+                        class="delivery-btn"
+                        id="delivery-btn"
+                        aria-haspopup="menu"
+                        aria-expanded="false"
+                        aria-label="Message delivery"
+                      >
+                        <span id="delivery-label">Queue turn</span>
+                        <svg
+                          class="caret-svg"
+                          width="12"
+                          height="12"
+                          viewBox="0 0 12 12"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.6"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M3 4.5L6 7.5L9 4.5" />
+                        </svg>
+                      </button>
+                      <div
+                        class="delivery-menu"
+                        id="delivery-menu"
+                        role="menu"
+                        aria-label="Message delivery mode"
+                        hidden
+                      >
+                        <div class="orch-menu-title">Turn delivery</div>
+                        <button
+                          type="button"
+                          class="delivery-choice active"
+                          role="menuitemradio"
+                          aria-checked="true"
+                          data-delivery="line_up"
+                        >
+                          <strong>Queue turn</strong>
+                          <span>Wait for the current turn to finish before sending</span>
+                        </button>
+                        <button
+                          type="button"
+                          class="delivery-choice"
+                          role="menuitemradio"
+                          aria-checked="false"
+                          data-delivery="punch_in"
+                        >
+                          <strong>Steer turn</strong>
+                          <span>Send immediately to redirect the running turn</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
 
@@ -1432,10 +1498,10 @@
             All
           </button>
           <button type="button" class="font-pill" data-theme-filter="animated">
-            ✦ Animated Scenes
+            ✦ Scenes
           </button>
           <button type="button" class="font-pill" data-theme-filter="classic">
-            Classic &amp; Hermes
+            Classic
           </button>
         </div>
         <div class="theme-grid" id="theme-grid"></div>
@@ -1451,7 +1517,7 @@
         </label>
         <div class="font-pills" id="scene-time-pills">
           <button type="button" class="font-pill active" data-scene-time="auto">
-            Auto clock
+            Auto
           </button>
           <button type="button" class="font-pill" data-scene-time="dawn">
             Dawn

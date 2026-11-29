@@ -74,6 +74,9 @@ const ui = Object.fromEntries(
     "orchestrator-btn",
     "orchestrator-label",
     "orchestrator-menu",
+    "delivery-btn",
+    "delivery-label",
+    "delivery-menu",
     "insp-orch-tag",
     "insp-orch-desc",
     "insp-orch-roles",
@@ -396,6 +399,9 @@ function controls() {
   ui.cut.disabled = !connected || !firstSent || !active || ended;
   ui.finish.disabled = !connected || !firstSent || finishing || ended;
   ui.delivery.disabled = !connected || !ready || finishing || ended;
+  if (ui["delivery-btn"]) {
+    ui["delivery-btn"].disabled = !connected || !ready || finishing || ended;
+  }
   ui.prompt.disabled = !connected || !ready || finishing || ended;
   if (ui["orchestrator-btn"]) {
     ui["orchestrator-btn"].disabled = !connected || !ready || finishing || ended || active;
@@ -443,6 +449,27 @@ function closeOrchestratorMenu() {
   if (!ui["orchestrator-menu"] || !ui["orchestrator-btn"]) return;
   ui["orchestrator-menu"].hidden = true;
   ui["orchestrator-btn"].setAttribute("aria-expanded", "false");
+}
+
+function closeDeliveryMenu() {
+  if (!ui["delivery-menu"] || !ui["delivery-btn"]) return;
+  ui["delivery-menu"].hidden = true;
+  ui["delivery-btn"].setAttribute("aria-expanded", "false");
+}
+
+function syncDeliveryUi(value) {
+  const mode = value === "punch_in" ? "punch_in" : "line_up";
+  if (ui.delivery && ui.delivery.value !== mode) {
+    ui.delivery.value = mode;
+  }
+  if (ui["delivery-label"]) {
+    ui["delivery-label"].textContent = mode === "punch_in" ? "Steer turn" : "Queue turn";
+  }
+  document.querySelectorAll(".delivery-choice").forEach((btn) => {
+    const selected = btn.dataset.delivery === mode;
+    btn.classList.toggle("active", selected);
+    btn.setAttribute("aria-checked", selected ? "true" : "false");
+  });
 }
 
 function syncInspectorVisibility() {
@@ -1718,6 +1745,7 @@ function onEvent(event) {
 ui.composer.addEventListener("submit", async (event) => {
   event.preventDefault();
   closeOrchestratorMenu();
+  closeDeliveryMenu();
   if (pendingAction) {
     try {
       await pendingAction;
@@ -1884,6 +1912,7 @@ ui["model-select"]?.addEventListener("change", () => {
 
 ui["orchestrator-btn"]?.addEventListener("click", (event) => {
   event.stopPropagation();
+  closeDeliveryMenu();
   const menu = ui["orchestrator-menu"];
   if (!menu) return;
   const open = menu.hidden;
@@ -1901,11 +1930,39 @@ document.querySelectorAll(".orch-choice").forEach((btn) => {
   });
 });
 
+ui["delivery-btn"]?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  closeOrchestratorMenu();
+  const menu = ui["delivery-menu"];
+  if (!menu) return;
+  const open = menu.hidden;
+  menu.hidden = !open;
+  ui["delivery-btn"].setAttribute("aria-expanded", open ? "true" : "false");
+});
+
+document.querySelectorAll(".delivery-choice").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    syncDeliveryUi(btn.dataset.delivery);
+    closeDeliveryMenu();
+  });
+});
+
+ui.delivery?.addEventListener("change", () => {
+  syncDeliveryUi(ui.delivery.value);
+});
+
+syncDeliveryUi(ui.delivery?.value);
+
 document.addEventListener("click", (event) => {
   const menu = ui["orchestrator-menu"];
   const btn = ui["orchestrator-btn"];
   if (menu && !menu.hidden && !menu.contains(event.target) && !btn?.contains(event.target)) {
     closeOrchestratorMenu();
+  }
+  const dMenu = ui["delivery-menu"];
+  const dBtn = ui["delivery-btn"];
+  if (dMenu && !dMenu.hidden && !dMenu.contains(event.target) && !dBtn?.contains(event.target)) {
+    closeDeliveryMenu();
   }
   const tPop = ui["theme-popover"];
   const tBtn = ui["theme-trigger"];
@@ -1939,6 +1996,7 @@ document.addEventListener("click", (event) => {
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     closeOrchestratorMenu();
+    closeDeliveryMenu();
     closeThemePopover();
     closeModelsModal();
     closeWorkspacePopover();
@@ -1969,6 +2027,7 @@ function closeModelsModal() {
 
 function openModelsModal() {
   closeOrchestratorMenu();
+  closeDeliveryMenu();
   closeThemePopover();
   closeWorkspacePopover();
   closeChangesModal();
@@ -3279,6 +3338,7 @@ function closeWorkspacePopover() {
 
 function openWorkspacePopover() {
   closeOrchestratorMenu();
+  closeDeliveryMenu();
   closeThemePopover();
   closeModelsModal();
   closeChangesModal();
@@ -3296,6 +3356,7 @@ function closeChangesModal() {
 
 function openChangesModal() {
   closeOrchestratorMenu();
+  closeDeliveryMenu();
   closeThemePopover();
   closeModelsModal();
   closeWorkspacePopover();
