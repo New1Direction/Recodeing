@@ -14,6 +14,7 @@
 mod command;
 mod files;
 mod find;
+pub mod sandbox;
 mod search;
 mod vm;
 

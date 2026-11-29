@@ -12,8 +12,10 @@ workspace = true
 
 [dependencies]
 recode-core.workspace = true
+recode-ext.workspace = true
 recode-agent.workspace = true
 recode-tape.workspace = true
+recode-tools.workspace = true
 ratatui.workspace = true
 crossterm.workspace = true
 unicode-width.workspace = true

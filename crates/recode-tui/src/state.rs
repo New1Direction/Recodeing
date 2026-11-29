@@ -68,10 +68,20 @@ pub struct StatusInfo {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SandboxCommand {
+    Status,
+    Start { preset: Option<String>, network: bool },
+    Run(String),
+    Reset,
+    Stop,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UiAction {
     None,
     SubmitPrompt(String),
     Handoff(Option<String>),
+    Sandbox(SandboxCommand),
     CancelTurn,
     AnswerModal(Answer),
     Quit,
@@ -353,10 +363,48 @@ impl AppState {
         }
         if trimmed == "/help" {
             self.push_notice(
-                "Commands: /help, /theme [name], /handoff [goal], /quit | Keys: Enter send, Shift+Enter newline, PageUp/PageDown scroll, Ctrl-C cancel",
+                "Commands: /help, /theme [name], /sandbox [start|run|stop], /sb <cmd>, /handoff [goal], /quit | Keys: Enter send, Shift+Enter newline, PageUp/PageDown scroll, Ctrl-C cancel",
                 false,
             );
             return UiAction::None;
+        }
+        if trimmed == "/sandbox" {
+            return UiAction::Sandbox(SandboxCommand::Status);
+        }
+        if trimmed == "/sandbox stop" || trimmed == "/sb stop" {
+            return UiAction::Sandbox(SandboxCommand::Stop);
+        }
+        if trimmed == "/sandbox reset" || trimmed == "/sb reset" {
+            return UiAction::Sandbox(SandboxCommand::Reset);
+        }
+        if trimmed == "/sandbox start" {
+            return UiAction::Sandbox(SandboxCommand::Start {
+                preset: None,
+                network: false,
+            });
+        }
+        if let Some(rest) = trimmed.strip_prefix("/sandbox start ") {
+            let mut network = false;
+            let mut preset = None;
+            for tok in rest.split_whitespace() {
+                if tok == "--net" || tok == "--network" {
+                    network = true;
+                } else if preset.is_none() {
+                    preset = Some(tok.to_ascii_lowercase());
+                }
+            }
+            return UiAction::Sandbox(SandboxCommand::Start { preset, network });
+        }
+        if let Some(cmd) = trimmed
+            .strip_prefix("/sandbox run ")
+            .or_else(|| trimmed.strip_prefix("/sb "))
+        {
+            let clean = cmd.trim();
+            if clean.is_empty() {
+                self.push_notice("Usage: /sb <command>", true);
+                return UiAction::None;
+            }
+            return UiAction::Sandbox(SandboxCommand::Run(clean.to_owned()));
         }
         if trimmed == "/theme" || trimmed == "/themes" {
             let names: Vec<String> = self
@@ -679,7 +727,7 @@ impl AppState {
 }
 
 fn tool_detail(call: &ToolCall) -> Option<String> {
-    if call.name == "execute_command" {
+    if call.name == "execute_command" || call.name == "vm_exec" {
         return call
             .input
             .get("command")
@@ -731,5 +779,33 @@ mod tests {
 
         assert_eq!(state.submit_text("/theme missing".into()), UiAction::None);
         assert_eq!(state.theme.id, "amber-crt");
+    }
+
+    #[test]
+    fn sandbox_slash_commands_parse_start_run_reset_stop() {
+        let mut state = AppState::new(test_status(), Vec::new());
+        assert_eq!(
+            state.submit_text("/sandbox".into()),
+            UiAction::Sandbox(SandboxCommand::Status)
+        );
+        assert_eq!(
+            state.submit_text("/sandbox start full --net".into()),
+            UiAction::Sandbox(SandboxCommand::Start {
+                preset: Some("full".into()),
+                network: true
+            })
+        );
+        assert_eq!(
+            state.submit_text("/sb ls -la".into()),
+            UiAction::Sandbox(SandboxCommand::Run("ls -la".into()))
+        );
+        assert_eq!(
+            state.submit_text("/sandbox reset".into()),
+            UiAction::Sandbox(SandboxCommand::Reset)
+        );
+        assert_eq!(
+            state.submit_text("/sandbox stop".into()),
+            UiAction::Sandbox(SandboxCommand::Stop)
+        );
     }
 }
