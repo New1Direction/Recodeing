@@ -196,6 +196,10 @@ const ui = Object.fromEntries(
     "learn-apply-btn",
     "learn-refresh-btn",
     "learn-feedback",
+    "backdrop-layer",
+    "theme-filter-pills",
+    "backdrop-toggle",
+    "scene-time-pills",
   ].map((id) => [id, $(id)]),
 );
 const appShell = document.querySelector(".app-shell");
@@ -281,6 +285,10 @@ let changesState = null;
 let selectedDiffPath = null;
 let onboardingDismissed = false;
 let liveFeedInitialized = false;
+let themeFilter = "all";
+let backdropEnabled = true;
+let sceneTimeOverride = "auto";
+let latestMeterSnapshot = { pct: "--", tokens: "0", cost: "$0.00" };
 let streaming = {
   thinkingEl: null,
   thinkingText: "",
@@ -1403,17 +1411,35 @@ function showMeter(event) {
       : "Unknown";
   const used = event.context_used,
     windowSize = event.context_window;
-  ui.context.textContent =
-    Number.isSafeInteger(used) && used >= 0
-      ? `${numberOrUnknown(used)}${Number.isSafeInteger(windowSize) && windowSize > 0 ? ` / ${numberOrUnknown(windowSize)}` : ""}`
-      : "Unknown";
-  ui["context-bar"].style.width =
+  const pct =
     Number.isSafeInteger(used) &&
     used >= 0 &&
     Number.isSafeInteger(windowSize) &&
     windowSize > 0
-      ? `${Math.min(100, (used / windowSize) * 100)}%`
-      : "0%";
+      ? Math.min(100, (used / windowSize) * 100)
+      : null;
+  ui.context.textContent =
+    Number.isSafeInteger(used) && used >= 0
+      ? `${numberOrUnknown(used)}${Number.isSafeInteger(windowSize) && windowSize > 0 ? ` / ${numberOrUnknown(windowSize)}` : ""}`
+      : "Unknown";
+  ui["context-bar"].style.width = pct !== null ? `${pct}%` : "0%";
+  const tokTotal =
+    Number(total.input_tokens || 0) +
+    Number(total.output_tokens || 0);
+  latestMeterSnapshot = {
+    pct: pct !== null ? `${Math.round(pct)}%` : "--",
+    tokens:
+      tokTotal >= 1000
+        ? `${(tokTotal / 1000).toFixed(1)}k`
+        : String(Math.max(0, tokTotal)),
+    cost:
+      typeof event.total_cost_usd === "number" &&
+      Number.isFinite(event.total_cost_usd) &&
+      event.total_cost_usd >= 0
+        ? `$${event.total_cost_usd.toFixed(2)}`
+        : "$0.00",
+  };
+  window.RecodeBackdrop?.updateGasStationBoard(latestMeterSnapshot);
 }
 
 function renderStoredOrLiveMessage(event) {
@@ -2370,6 +2396,16 @@ function applyTheme(theme, fontOverride) {
       root.style.setProperty(prop, val);
     }
   }
+  if (HEX_COLOR_RE.test(c.rail)) {
+    root.style.setProperty("--rail-glass", hexToRgba(c.rail, 0.78));
+  }
+  if (HEX_COLOR_RE.test(c.panel)) {
+    root.style.setProperty("--panel-glass", hexToRgba(c.panel, 0.76));
+    root.style.setProperty("--modal-glass", hexToRgba(c.panel, 0.94));
+  }
+  if (HEX_COLOR_RE.test(c.card)) {
+    root.style.setProperty("--card-glass", hexToRgba(c.card, 0.8));
+  }
   if (HEX_COLOR_RE.test(c.accent)) {
     root.style.setProperty("--mint-soft", hexToRgba(c.accent, 0.12));
     root.style.setProperty("--mint-border", hexToRgba(c.accent, 0.36));
@@ -2383,6 +2419,24 @@ function applyTheme(theme, fontOverride) {
   const rad = Number(theme.radius);
   if (Number.isFinite(rad) && rad >= 0 && rad <= 20) {
     root.style.setProperty("--radius", `${rad}px`);
+  }
+
+  const rendered = Boolean(
+    theme.backdrop &&
+      backdropEnabled &&
+      window.RecodeBackdrop?.render(
+        ui["backdrop-layer"],
+        theme.backdrop,
+        sceneTimeOverride,
+        latestMeterSnapshot,
+      ),
+  );
+  root.dataset.backdropActive = rendered ? "true" : "false";
+  if (ui["backdrop-layer"]) {
+    ui["backdrop-layer"].hidden = !rendered;
+    if (!rendered) {
+      ui["backdrop-layer"].replaceChildren();
+    }
   }
 
   const themeUi = theme.ui || {};
@@ -2437,7 +2491,12 @@ function renderThemePopoverControls() {
   const grid = ui["theme-grid"];
   if (grid) {
     grid.replaceChildren();
-    for (const theme of loadedThemes) {
+    const visibleThemes = loadedThemes.filter((theme) => {
+      if (themeFilter === "animated") return Boolean(theme.backdrop);
+      if (themeFilter === "classic") return !theme.backdrop;
+      return true;
+    });
+    for (const theme of visibleThemes) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = `theme-swatch${theme.id === activeThemeId ? " active" : ""}`;
@@ -2456,8 +2515,13 @@ function renderThemePopoverControls() {
         dots.append(dot);
       }
       const tag = document.createElement("span");
-      tag.className = "theme-tag";
-      tag.textContent = theme.ascii?.art ? "ASCII" : safe(theme.source || "builtin");
+      if (theme.backdrop) {
+        tag.className = "theme-swatch-badge scene";
+        tag.textContent = "✦ Scene";
+      } else {
+        tag.className = "theme-tag";
+        tag.textContent = theme.ascii?.art ? "ASCII" : safe(theme.source || "builtin");
+      }
       top.append(dots, tag);
 
       const name = document.createElement("span");
@@ -2484,6 +2548,16 @@ function renderThemePopoverControls() {
       grid.append(btn);
     }
   }
+
+  ui["theme-filter-pills"]?.querySelectorAll("[data-theme-filter]").forEach((pill) => {
+    pill.classList.toggle("active", pill.dataset.themeFilter === themeFilter);
+  });
+  if (ui["backdrop-toggle"]) {
+    ui["backdrop-toggle"].checked = backdropEnabled;
+  }
+  ui["scene-time-pills"]?.querySelectorAll("[data-scene-time]").forEach((pill) => {
+    pill.classList.toggle("active", pill.dataset.sceneTime === sceneTimeOverride);
+  });
 
   if (ui["theme-count"]) {
     const customCount = loadedThemes.filter((t) => t.source && t.source !== "builtin").length;
@@ -3437,7 +3511,10 @@ function renderChangesUi(data) {
     li.className = "saved-takes-empty";
     li.textContent = "Not a Git repository — open a Git project to review diffs and checkpoints.";
     list.append(li);
-    if (preview) preview.textContent = "Git checkpoints and file diff inspection require a `.git` repository.";
+    if (preview) {
+      preview.classList.add("is-empty");
+      preview.textContent = "Git checkpoints and file diff inspection require a `.git` repository.";
+    }
     return;
   }
 
@@ -3446,7 +3523,10 @@ function renderChangesUi(data) {
     li.className = "saved-takes-empty";
     li.textContent = "Working tree clean — no uncommitted changes.";
     list.append(li);
-    if (preview) preview.textContent = "No uncommitted diffs right now.";
+    if (preview) {
+      preview.classList.add("is-empty");
+      preview.textContent = "No uncommitted diffs right now.";
+    }
     return;
   }
 
@@ -3483,6 +3563,7 @@ function renderChangesUi(data) {
 
   const activeFile = files.find((f) => f.path === selectedDiffPath) || files[0];
   if (preview && activeFile) {
+    preview.classList.remove("is-empty");
     preview.textContent = safe(activeFile.diff || "(binary or empty diff)");
   }
 }
@@ -3907,6 +3988,46 @@ ui["learn-apply-btn"]?.addEventListener("click", () => {
   pendingAction = applySelectedLearnRules();
 });
 ui["learn-refresh-btn"]?.addEventListener("click", () => void loadLearnSuggestions());
+
+ui["theme-filter-pills"]?.querySelectorAll("[data-theme-filter]").forEach((pill) => {
+  pill.addEventListener("click", () => {
+    themeFilter = pill.dataset.themeFilter || "all";
+    renderThemePopoverControls();
+  });
+});
+
+ui["backdrop-toggle"]?.addEventListener("change", () => {
+  backdropEnabled = Boolean(ui["backdrop-toggle"].checked);
+  const current = loadedThemes.find((t) => t.id === activeThemeId);
+  if (current) {
+    applyTheme(current, activeFontOverride);
+  }
+});
+
+ui["scene-time-pills"]?.querySelectorAll("[data-scene-time]").forEach((pill) => {
+  pill.addEventListener("click", () => {
+    sceneTimeOverride = pill.dataset.sceneTime || "auto";
+    const current = loadedThemes.find((t) => t.id === activeThemeId);
+    if (current) {
+      applyTheme(current, activeFontOverride);
+    } else {
+      renderThemePopoverControls();
+    }
+  });
+});
+
+setInterval(() => {
+  if (sceneTimeOverride !== "auto" || !backdropEnabled || !ui["backdrop-layer"]) return;
+  const current = loadedThemes.find((t) => t.id === activeThemeId);
+  if (current?.backdrop) {
+    window.RecodeBackdrop?.render(
+      ui["backdrop-layer"],
+      current.backdrop,
+      sceneTimeOverride,
+      latestMeterSnapshot,
+    );
+  }
+}, 5 * 60 * 1000);
 
 syncInspectorVisibility();
 syncArenaMixSelects([]);

@@ -1743,17 +1743,18 @@ del.diff-del {
   position: fixed;
   top: 56px;
   right: 16px;
-  width: min(368px, calc(100vw - 24px));
+  width: min(432px, calc(100vw - 24px));
   max-height: calc(100vh - 76px);
   overflow-y: auto;
+  scrollbar-gutter: stable;
   z-index: 45;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) + 2px);
   box-shadow: var(--shadow);
-  padding: 14px;
+  padding: 16px;
   display: grid;
-  gap: 13px;
+  gap: 14px;
 }
 
 .theme-pop-head {
@@ -3020,5 +3021,300 @@ del.diff-del {
 @media (max-width: 560px) {
   .workspace-form {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+
+/* Craft Typography, Spacing Polish, Frosted Glass & BackdropKit Pixel Animations */
+.topbar {
+  min-height: 54px;
+  height: auto;
+  padding: 8px 20px;
+}
+
+.top-actions {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.top-actions .button {
+  min-height: 32px;
+  padding: 0 11px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.secondary-head {
+  margin-bottom: 18px;
+  gap: 14px;
+}
+
+.secondary-head h1 {
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+}
+
+.secondary-head p {
+  font-size: 13px;
+  line-height: 1.55;
+  margin-top: 4px;
+}
+
+.empty-state h2 {
+  font-size: 24px;
+  letter-spacing: -0.03em;
+  line-height: 1.22;
+}
+
+.swarm-grid {
+  gap: 14px;
+}
+
+.swarm-card {
+  padding: 16px;
+}
+
+.swarm-card h2 {
+  font-size: 15.5px;
+  letter-spacing: -0.015em;
+}
+
+.swarm-card p,
+.orch-config-sub {
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.orch-config-grid {
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.orch-config-card {
+  padding: 16px 18px;
+  gap: 12px;
+}
+
+.orch-config-card h3 {
+  font-size: 14.5px;
+  letter-spacing: -0.015em;
+}
+
+.orch-field input[type="text"],
+.orch-field input[type="url"],
+.orch-field select,
+.routing-grid select,
+.provider-row input,
+.provider-row select,
+.custom-model-form select,
+.custom-model-form input,
+.workspace-form input {
+  height: 36px;
+  padding: 6px 10px;
+}
+
+.inspector {
+  padding: 18px 16px;
+  gap: 14px;
+}
+
+.inspector-card {
+  padding: 14px;
+}
+
+#prompt {
+  padding: 13px 16px;
+  line-height: 1.58;
+}
+
+.theme-swatch-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-soft);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.theme-swatch-badge.scene {
+  border-color: var(--mint-border);
+  color: var(--mint);
+  background: var(--mint-soft);
+}
+
+.changes-diff-preview.is-empty {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+
+@media (min-width: 781px) {
+  .conversation {
+    padding: 22px 28px 18px;
+  }
+}
+
+/* Pixel-Art Backdrop Layer & Frosted Glass Surfaces */
+.backdrop-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0.72;
+}
+
+.backdrop-layer svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  image-rendering: pixelated;
+}
+
+.app-shell,
+.rail,
+.main {
+  position: relative;
+  z-index: 1;
+}
+
+:root[data-backdrop-active="true"] body {
+  background: transparent;
+}
+
+:root[data-backdrop-active="true"] .rail {
+  background: var(--rail-glass, var(--rail));
+  backdrop-filter: blur(14px) saturate(1.18);
+  -webkit-backdrop-filter: blur(14px) saturate(1.18);
+}
+
+:root[data-backdrop-active="true"] .topbar,
+:root[data-backdrop-active="true"] .timeline-frame,
+:root[data-backdrop-active="true"] .composer,
+:root[data-backdrop-active="true"] .inspector-card,
+:root[data-backdrop-active="true"] .swarm-card,
+:root[data-backdrop-active="true"] .orch-config-card,
+:root[data-backdrop-active="true"] .orch-subtabs,
+:root[data-backdrop-active="true"] .orch-live-feed,
+:root[data-backdrop-active="true"] .session-config {
+  background: var(--panel-glass, var(--panel));
+  backdrop-filter: blur(14px) saturate(1.16);
+  -webkit-backdrop-filter: blur(14px) saturate(1.16);
+}
+
+:root[data-backdrop-active="true"] .entry,
+:root[data-backdrop-active="true"] .orch-route-meta,
+:root[data-backdrop-active="true"] .provider-row {
+  background: var(--card-glass, var(--card));
+}
+
+:root[data-backdrop-active="true"] .theme-popover,
+:root[data-backdrop-active="true"] .models-modal {
+  background: var(--modal-glass, var(--panel));
+  backdrop-filter: blur(18px) saturate(1.2);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+}
+
+/* Pure CSS Pixel Scene Keyframes */
+@keyframes bk-rain-fall {
+  0% {
+    transform: translate3d(0, -14px, 0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.72;
+  }
+  85% {
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate3d(-12px, 118px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes bk-twinkle {
+  0%,
+  100% {
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes bk-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(14px, 0, 0);
+  }
+}
+
+@keyframes bk-bubble-rise {
+  0% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0.75;
+  }
+  100% {
+    transform: translate3d(0, -84px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes bk-sway {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(1.5px, 0, 0);
+  }
+}
+
+.bk-rain {
+  animation: bk-rain-fall 1.45s linear infinite;
+}
+
+.bk-rain-slow {
+  animation: bk-rain-fall 2.1s linear infinite;
+}
+
+.bk-twinkle {
+  animation: bk-twinkle 2.8s steps(3, end) infinite;
+}
+
+.bk-twinkle-slow {
+  animation: bk-twinkle 4.2s steps(3, end) infinite;
+}
+
+.bk-drift {
+  animation: bk-drift 18s linear infinite;
+}
+
+.bk-bubble {
+  animation: bk-bubble-rise 5.4s linear infinite;
+}
+
+.bk-sway {
+  animation: bk-sway 3.6s steps(2, end) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bk-rain,
+  .bk-rain-slow,
+  .bk-twinkle,
+  .bk-twinkle-slow,
+  .bk-drift,
+  .bk-bubble,
+  .bk-sway {
+    animation: none !important;
   }
 }
