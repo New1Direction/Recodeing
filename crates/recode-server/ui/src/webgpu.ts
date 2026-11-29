@@ -1,5 +1,5 @@
 /**
- * Effect 4 In-Browser WebGPU Local Brain & WGSL Compute Runtime.
+ * Effect 4 In-Browser WebGPU Local Brain, Live @mlc-ai/web-llm Inference & WGSL Compute Runtime.
  * Compiled to ../webgpu.js via scripts/build-ui.sh (`bun build`).
  * Zero innerHTML, zero eval, strict CSP compliant.
  */
@@ -34,20 +34,29 @@ export interface WebGpuBenchResult {
   readonly message: string;
 }
 
+export type LinuxExecFn = (
+  cmd: string,
+) => Promise<{ ok: boolean; stdout: string; stderr: string; exit_code: number }>;
+
 export interface RecodeWebGpuApi {
   readonly models: readonly WebGpuModelSpec[];
   readonly activeModelId: string | null;
+  isMlcLoaded(): boolean;
+  lastTokPerSec(): number;
+  unloadModel(): Promise<void>;
   probeWebGpu(): Promise<WebGpuHardwareStatus>;
   runComputeBenchmark(): Promise<WebGpuBenchResult>;
   loadModel(
     modelId: string,
     onStatus?: (msg: string) => void,
-  ): Promise<{ ok: boolean; modelId: string; message: string }>;
+    onProgress?: (pct: number, text: string) => void,
+  ): Promise<{ ok: boolean; modelId: string; mlcLive: boolean; message: string }>;
   runBrowserPrompt(
     prompt: string,
     wasmApi: Record<string, (...args: never[]) => string> | null,
     onDelta?: (chunk: string) => void,
-  ): Promise<{ text: string; toolsUsed: string[] }>;
+    linuxExec?: LinuxExecFn | null,
+  ): Promise<{ text: string; toolsUsed: string[]; tokPerSec: number }>;
 }
 
 declare global {
@@ -60,14 +69,14 @@ const RAW_MODELS: readonly WebGpuModelSpec[] = [
     label: "Qwen2.5-Coder 0.5B (q4f16 · ~390 MB VRAM)",
     vramMb: 390,
     contextLen: 32768,
-    note: "Instant code edits, diffs & test scaffolding",
+    note: "Instant local GPU code edits, diffs & test scaffolding",
   },
   {
     id: "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC",
     label: "Qwen2.5-Coder 1.5B (q4f16 · ~1.0 GB VRAM)",
     vramMb: 1020,
     contextLen: 32768,
-    note: "Recommended balanced local coding brain",
+    note: "Recommended balanced local WebGPU coding brain",
   },
   {
     id: "SmolLM2-1.7B-Instruct-q4f16_1-MLC",
@@ -92,7 +101,29 @@ const VALIDATED_MODELS = Effect.runSync(
 );
 
 let loadedModelId: string | null = null;
+let mlcEngine: any = null;
+let mlcLive = false;
+let lastTokS = 0;
 let lastProbe: WebGpuHardwareStatus | null = null;
+
+export function isMlcLoaded(): boolean {
+  return Boolean(mlcEngine && mlcLive);
+}
+
+export function lastTokPerSec(): number {
+  return lastTokS;
+}
+
+export async function unloadModel(): Promise<void> {
+  try {
+    await mlcEngine?.unload?.();
+  } catch {
+    // Ignore cleanup failures.
+  }
+  mlcEngine = null;
+  mlcLive = false;
+  loadedModelId = null;
+}
 
 export async function probeWebGpu(): Promise<WebGpuHardwareStatus> {
   const nav = navigator as unknown as {
@@ -299,36 +330,172 @@ export async function runComputeBenchmark(): Promise<WebGpuBenchResult> {
 export async function loadModel(
   modelId: string,
   onStatus?: (msg: string) => void,
-): Promise<{ ok: boolean; modelId: string; message: string }> {
+  onProgress?: (pct: number, text: string) => void,
+): Promise<{ ok: boolean; modelId: string; mlcLive: boolean; message: string }> {
   const chosen =
     VALIDATED_MODELS.find((m) => m.id === modelId) || VALIDATED_MODELS[1];
   onStatus?.(`Probing WebGPU hardware for ${chosen.id}…`);
+  onProgress?.(5, "Probing GPU adapter…");
   const hw = lastProbe || (await probeWebGpu());
+  const inStandalone = Boolean((globalThis as any).RecodeBrowserOS?.isStandalone?.());
+
+  if (hw.supported && inStandalone) {
+    try {
+      onStatus?.(`Loading WebLLM WebGPU weights for ${chosen.id}…`);
+      onProgress?.(12, "Connecting to @mlc-ai/web-llm runtime…");
+      const webllmUrl = "https://esm.run/@mlc-ai/web-llm";
+      const webllm = await import(/* webpackIgnore: true */ webllmUrl);
+      if (typeof webllm.CreateMLCEngine === "function") {
+        await unloadModel();
+        mlcEngine = await webllm.CreateMLCEngine(chosen.id, {
+          initProgressCallback: (report: any) => {
+            const pct = Math.min(
+              100,
+              Math.max(5, Math.round(Number(report?.progress || 0) * 100)),
+            );
+            const txt = String(report?.text || `Loading ${pct}%`);
+            onProgress?.(pct, txt);
+            onStatus?.(txt);
+          },
+        });
+        loadedModelId = chosen.id;
+        mlcLive = true;
+        onProgress?.(100, `Loaded ${chosen.id} in WebGPU VRAM`);
+        const liveMsg = `Live WebGPU LLM active: ${chosen.id} on ${hw.deviceName}.`;
+        onStatus?.(liveMsg);
+        return { ok: true, modelId: chosen.id, mlcLive: true, message: liveMsg };
+      }
+    } catch (err) {
+      // Fall back smoothly when offline or external ESM CDN is blocked by strict CSP.
+      mlcEngine = null;
+      mlcLive = false;
+      onStatus?.(
+        `WebLLM CDN skipped (${String(err).slice(0, 60)}); arming local Wasm harness…`,
+      );
+    }
+  }
+
   loadedModelId = chosen.id;
+  mlcLive = false;
+  onProgress?.(100, "Armed with local recode-wasm fallback");
   const modeNote = hw.supported
     ? `WebGPU (${hw.deviceName}${hw.hasF16 ? ", shader-f16" : ""})`
     : "Wasm local fallback";
-  const msg = `Armed ${chosen.id} on ${modeNote}. Zero API key required for Standalone Browser OS.`;
+  const msg = inStandalone
+    ? `Armed ${chosen.id} on ${modeNote}. Offline recode-wasm + OPFS harness ready.`
+    : `Armed ${chosen.id} on ${modeNote}. (Live WebLLM GPU weights run in Standalone Browser OS mode to preserve local strict CSP.)`;
   onStatus?.(msg);
-  return { ok: true, modelId: chosen.id, message: msg };
+  return { ok: true, modelId: chosen.id, mlcLive: false, message: msg };
+}
+
+function parseToolBlocks(
+  rawText: string,
+  wasmApi: any,
+  linuxExec?: LinuxExecFn | null,
+): Promise<string[]> {
+  return (async () => {
+    const used: string[] = [];
+    const blockRe = /```tool\s*\n([\s\S]*?)```/g;
+    let match: RegExpExecArray | null;
+    while ((match = blockRe.exec(rawText)) !== null) {
+      try {
+        const call = JSON.parse(match[1]);
+        const name = String(call.tool || "");
+        if (name === "write_file" && wasmApi?.ws_write_file && call.path) {
+          wasmApi.ws_write_file(String(call.path), String(call.content || ""));
+          used.push(`wasm.write_file(${call.path})`);
+        } else if (name === "edit_file" && wasmApi?.ws_edit_file && call.path) {
+          wasmApi.ws_edit_file(
+            String(call.path),
+            String(call.target || ""),
+            String(call.replacement || ""),
+          );
+          used.push(`wasm.edit_file(${call.path})`);
+        } else if (name === "exec_linux" && linuxExec && call.command) {
+          await linuxExec(String(call.command));
+          used.push(`linux.exec(${String(call.command).slice(0, 32)})`);
+        }
+      } catch {
+        // Ignore malformed tool fences from small local models.
+      }
+    }
+    return used;
+  })();
 }
 
 export async function runBrowserPrompt(
   prompt: string,
   wasmApi: Record<string, (...args: never[]) => string> | null,
   onDelta?: (chunk: string) => void,
-): Promise<{ text: string; toolsUsed: string[] }> {
+  linuxExec?: LinuxExecFn | null,
+): Promise<{ text: string; toolsUsed: string[]; tokPerSec: number }> {
   const clean = prompt.trim();
   const lower = clean.toLowerCase();
   const toolsUsed: string[] = [];
-  const replyParts: string[] = [];
 
+  // 1. If a real @mlc-ai/web-llm GPU engine is loaded, run genuine streaming GPU inference!
+  if (mlcEngine && mlcLive) {
+    let filesList: string[] = [];
+    if (wasmApi) {
+      try {
+        filesList = JSON.parse((wasmApi as any).ws_list_files?.() || "[]");
+      } catch {
+        filesList = [];
+      }
+    }
+    const sysPrompt =
+      `You are Recodeing running inside the user's browser on WebGPU with access to \`/work\` files: ${filesList.join(", ")}. ` +
+      `To modify a file or run a command, you may emit a \`\`\`tool JSON block with ` +
+      `{"tool":"write_file","path":"...","content":"..."} or {"tool":"exec_linux","command":"..."}. Keep answers crisp and accurate.`;
+    try {
+      const t0 = performance.now();
+      let tokens = 0;
+      let acc = "";
+      const stream = await mlcEngine.chat.completions.create({
+        messages: [
+          { role: "system", content: sysPrompt },
+          { role: "user", content: clean },
+        ],
+        stream: true,
+        temperature: 0.25,
+        max_tokens: 512,
+      });
+      for await (const chunk of stream) {
+        const delta = chunk?.choices?.[0]?.delta?.content || "";
+        if (delta) {
+          tokens += 1;
+          acc += delta;
+          onDelta?.(delta);
+        }
+      }
+      const secs = Math.max(0.05, (performance.now() - t0) / 1000);
+      lastTokS = Number((tokens / secs).toFixed(1));
+      const executed = await parseToolBlocks(acc, wasmApi, linuxExec);
+      toolsUsed.push(...executed);
+      return { text: acc, toolsUsed, tokPerSec: lastTokS };
+    } catch (err) {
+      mlcLive = false;
+      onDelta?.(`\n(WebGPU stream interrupted: ${String(err)})\n`);
+    }
+  }
+
+  // 2. Zero-download local Wasm + In-Tab Linux harness
+  const replyParts: string[] = [];
   if (wasmApi) {
     const filesRaw = (wasmApi as any).ws_list_files?.();
     const files = filesRaw ? JSON.parse(filesRaw) : [];
     toolsUsed.push("wasm.list_files");
 
-    if (lower.includes("checkpoint")) {
+    const runMatch = /^(?:run|exec|sh|bash|linux)\s+(.+)$/i.exec(clean);
+    if (runMatch && linuxExec) {
+      const cmd = runMatch[1].trim();
+      const out = await linuxExec(cmd);
+      toolsUsed.push(`linux.exec(${cmd})`);
+      const combined = [out.stdout, out.stderr].filter(Boolean).join("\n").trim();
+      replyParts.push(
+        `Executed \`${cmd}\` in the in-tab Linux sandbox (exit ${out.exit_code}):\n\n\`\`\`text\n${combined || "(no output)"}\n\`\`\``,
+      );
+    } else if (lower.includes("checkpoint")) {
       const cp = JSON.parse(
         (wasmApi as any).ws_checkpoint?.(`Snapshot: ${clean.slice(0, 32)}`) ||
           "{}",
@@ -358,7 +525,7 @@ export async function runBrowserPrompt(
       );
       toolsUsed.push("wasm.read_file(main.py)");
       const content = String(mainRes.content || "");
-      if (!content.includes("title_items")) {
+      if (!content.includes("format_title")) {
         const addition =
           "\n\ndef format_title(items):\n    return \", \".join(str(x).strip().title() for x in items)\n";
         (wasmApi as any).ws_write_file?.(
@@ -380,7 +547,7 @@ export async function runBrowserPrompt(
     } else {
       const fileList = files.map((f: string) => "`" + f + "`").join(", ");
       replyParts.push(
-        `**Recodeing Browser OS** (Wasm harness + WebGPU ready)\n- Model profile: \`${loadedModelId || VALIDATED_MODELS[1].id}\`\n- Workspace files (${files.length}): ${fileList}\n\nTry asking to **edit \`main.py\`**, **create a checkpoint**, **open RL Studio**, or **run a Protein sweep** — zero server or API key needed.`,
+        `**Recodeing Browser OS** (Wasm harness + WebGPU ready)\n- Model profile: \`${loadedModelId || VALIDATED_MODELS[1].id}\`\n- Workspace files (${files.length}): ${fileList}\n\nTry asking to **edit \`main.py\`**, **run \`uname -srm\`** in the Linux box, **create a checkpoint**, **open RL Studio**, or **load live WebGPU weights** in **Models**.`,
       );
     }
   } else {
@@ -390,7 +557,6 @@ export async function runBrowserPrompt(
   }
 
   const fullText = replyParts.join("\n\n");
-  // Smooth progressive streaming feel for Browser OS responses
   if (onDelta) {
     const words = fullText.split(" ");
     for (let i = 0; i < words.length; i += 6) {
@@ -398,7 +564,7 @@ export async function runBrowserPrompt(
       await new Promise((r) => setTimeout(r, 12));
     }
   }
-  return { text: fullText, toolsUsed };
+  return { text: fullText, toolsUsed, tokPerSec: lastTokS };
 }
 
 const recodeWebGpu: RecodeWebGpuApi = {
@@ -406,6 +572,9 @@ const recodeWebGpu: RecodeWebGpuApi = {
   get activeModelId() {
     return loadedModelId;
   },
+  isMlcLoaded,
+  lastTokPerSec,
+  unloadModel,
   probeWebGpu,
   runComputeBenchmark,
   loadModel,

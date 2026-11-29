@@ -341,7 +341,10 @@ const ui = Object.fromEntries(
     "webgpu-bench-btn",
     "webgpu-load-btn",
     "wasm-check-btn",
+    "webgpu-progress-wrap",
+    "webgpu-progress-bar",
     "webgpu-feedback",
+    "export-zip-btn",
   ].map((id) => [id, $(id)]),
 );
 const appShell = document.querySelector(".app-shell");
@@ -2142,15 +2145,21 @@ async function submitPromptText(text) {
     const outText = outRow.querySelector(".entry-body");
     let acc = "";
     const wasmMod = await window.RecodeBrowserOS?.ensureWasm().catch(() => null);
+    const linuxExec = async (cmd) => window.RecodeBrowserLinux?.exec(cmd, wasmMod);
     const result = await window.RecodeWebGPU?.runBrowserPrompt(cleanText, wasmMod, (chunk) => {
       acc += chunk;
       if (outText) outText.textContent = acc;
-    });
+    }, linuxExec);
     if (outText && result?.text) {
       outText.replaceChildren(renderMarkdown(result.text));
     }
     active = false;
-    setStatus("Ready", "Browser OS (Wasm + WebGPU) finished task");
+    setStatus(
+      "Ready",
+      result?.tokPerSec
+        ? `WebGPU streamed @ ${result.tokPerSec} tok/s`
+        : "Browser OS (Wasm + WebGPU) finished task",
+    );
     void loadChanges();
     controls();
     return true;
@@ -5109,6 +5118,10 @@ async function executeSlashCommand(parsed) {
       await verifyWasmUi();
       return;
     }
+    case "export": {
+      await exportBrowserZipUi();
+      return;
+    }
     case "help": {
       const list = (window.RecodeCommands?.commands || [])
         .map((c) => `${c.usage} — ${c.description}`)
@@ -6099,6 +6112,13 @@ function buildCmdkCatalog() {
       },
     },
     {
+      title: "Export Browser Workspace (.zip)",
+      desc: "Download all OPFS / recode-wasm workspace files locally (/export)",
+      cat: "Workspace",
+      keywords: "export zip download workspace opfs",
+      run: () => void exportBrowserZipUi(),
+    },
+    {
       title: "Handoff Current Thread to Fresh Thread",
       desc: "Distill context & recent files into a new clean thread (/handoff)",
       cat: "Amp",
@@ -6842,10 +6862,48 @@ async function runWebGpuBenchUi() {
 async function loadWebGpuModelUi() {
   if (!window.RecodeWebGPU) return;
   const modelId = ui["webgpu-model-select"]?.value || "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC";
-  const res = await window.RecodeWebGPU.loadModel(modelId, (msg) => {
-    setBanner(ui["webgpu-feedback"], safe(msg));
-  });
-  setBanner(ui["webgpu-feedback"], safe(res.message), res.ok ? "ok" : "error");
+  if (ui["webgpu-progress-wrap"]) ui["webgpu-progress-wrap"].hidden = false;
+  if (ui["webgpu-progress-bar"]) ui["webgpu-progress-bar"].style.width = "4%";
+  if (ui["webgpu-load-btn"]) ui["webgpu-load-btn"].disabled = true;
+  try {
+    const res = await window.RecodeWebGPU.loadModel(
+      modelId,
+      (msg) => {
+        setBanner(ui["webgpu-feedback"], safe(msg));
+      },
+      (pct, _txt) => {
+        if (ui["webgpu-progress-bar"]) {
+          ui["webgpu-progress-bar"].style.width = `${Math.max(4, Math.min(100, pct))}%`;
+        }
+      },
+    );
+    setBanner(ui["webgpu-feedback"], safe(res.message), res.ok ? "ok" : "error");
+    if (ui["webgpu-status-badge"] && res.mlcLive) {
+      ui["webgpu-status-badge"].textContent = "WebGPU Live LLM";
+    }
+  } finally {
+    if (ui["webgpu-load-btn"]) ui["webgpu-load-btn"].disabled = false;
+  }
+}
+
+async function exportBrowserZipUi() {
+  if (!window.RecodeBrowserOS) return;
+  try {
+    const res = await window.RecodeBrowserOS.exportWorkspaceZip();
+    setBanner(
+      ui["workspace-feedback"],
+      `Downloaded recodeing-workspace.zip (${res.filesCount} files, ${res.bytes} bytes).`,
+      "ok",
+    );
+    entry(
+      "status",
+      "Workspace Exported",
+      `${res.filesCount} files`,
+      `Downloaded recodeing-workspace.zip (${res.bytes} bytes).`,
+    );
+  } catch (err) {
+    setBanner(ui["workspace-feedback"], safe(err?.message || "Export failed."), "error");
+  }
 }
 
 async function verifyWasmUi() {
@@ -6868,3 +6926,4 @@ async function verifyWasmUi() {
 ui["webgpu-bench-btn"]?.addEventListener("click", () => void runWebGpuBenchUi());
 ui["webgpu-load-btn"]?.addEventListener("click", () => void loadWebGpuModelUi());
 ui["wasm-check-btn"]?.addEventListener("click", () => void verifyWasmUi());
+ui["export-zip-btn"]?.addEventListener("click", () => void exportBrowserZipUi());

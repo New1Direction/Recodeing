@@ -4,6 +4,9 @@
   "dependencies": {
     "effect": "^4.1.0"
   },
+  "optionalDependencies": {
+    "unkernel": "0.3.0-261129-61519ce"
+  },
   "scripts": {
     "build": "bash ../../../scripts/build-ui.sh"
   }

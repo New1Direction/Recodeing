@@ -237,6 +237,15 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
     argHint: "[status | diff | checkpoint]",
   },
   {
+    name: "export",
+    aliases: ["zip", "download"],
+    usage: "/export",
+    description:
+      "Download in-browser OPFS workspace files as recodeing-workspace.zip",
+    category: "workspace",
+    argHint: "",
+  },
+  {
     name: "help",
     aliases: ["commands"],
     usage: "/help",
