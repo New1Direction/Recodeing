@@ -144,6 +144,58 @@ const ui = Object.fromEntries(
     "cli-worker-select",
     "orch-config-save",
     "orch-config-feedback",
+    "workspace-trigger",
+    "workspace-name",
+    "workspace-popover",
+    "workspace-close",
+    "workspace-feedback",
+    "workspace-recent-list",
+    "workspace-path-form",
+    "workspace-path-input",
+    "changes-trigger",
+    "changes-count-badge",
+    "changes-modal",
+    "changes-close",
+    "changes-feedback",
+    "checkpoint-save-btn",
+    "changes-refresh-btn",
+    "checkpoint-select",
+    "checkpoint-rewind-btn",
+    "changes-file-list",
+    "changes-diff-preview",
+    "onboarding-card",
+    "onboarding-dismiss",
+    "onboarding-desc",
+    "onboarding-actions",
+    "dogu-status-badge",
+    "dogu-hint",
+    "dogu-toggle-btn",
+    "role-badge-investigator",
+    "role-status-investigator",
+    "role-badge-scout",
+    "role-status-scout",
+    "role-badge-builder",
+    "role-status-builder",
+    "role-badge-reviewer",
+    "role-status-reviewer",
+    "orch-live-feed",
+    "orch-tab-routing",
+    "orch-tab-arena",
+    "orch-tab-learn",
+    "orch-panel-routing",
+    "orch-panel-arena",
+    "orch-panel-learn",
+    "arena-task-input",
+    "arena-mix-a",
+    "arena-mix-b",
+    "arena-run-btn",
+    "arena-feedback",
+    "arena-results",
+    "learn-takes-badge",
+    "learn-suggestions-list",
+    "learn-apply-btn",
+    "learn-refresh-btn",
+    "learn-feedback",
   ].map((id) => [id, $(id)]),
 );
 const appShell = document.querySelector(".app-shell");
@@ -224,6 +276,11 @@ let inspectorPinned = null;
 let providersState = null;
 let orchConfigState = null;
 let lastAutoRoute = null;
+let workspacesState = null;
+let changesState = null;
+let selectedDiffPath = null;
+let onboardingDismissed = false;
+let liveFeedInitialized = false;
 let streaming = {
   thinkingEl: null,
   thinkingText: "",
@@ -417,7 +474,10 @@ function switchView(view) {
   }
   syncInspectorVisibility();
   if (view === "sessions") loadSavedTakes();
-  if (view === "swarm") void loadOrchestratorConfig();
+  if (view === "swarm") {
+    void loadOrchestratorConfig();
+    void loadLearnSuggestions();
+  }
   if (view === "sandbox") void loadSandboxStatus();
 }
 
@@ -1134,6 +1194,8 @@ function showReady(event) {
   loadThemes();
   void loadProviders(true);
   void loadOrchestratorConfig();
+  void loadWorkspaces();
+  void loadChanges(false);
   syncInspectorVisibility();
   if (event.editor_context !== null && event.editor_context !== undefined)
     showEditorContext(event.editor_context);
@@ -1448,6 +1510,7 @@ function renderStoredOrLiveMessage(event) {
 function onEvent(event) {
   if (!event || typeof event !== "object") return;
   renderReceipt(receiptTracker.observe(event));
+  observeOrchestrationEvent(event);
   if (event.type === "dashboard") {
     if (event.subtype === "ready") {
       showReady(event);
@@ -1528,6 +1591,7 @@ function onEvent(event) {
         setStatus("Ready", "Waiting for your next instruction");
         controls();
         loadSavedTakes();
+        void loadChanges(false);
         break;
       case "pending":
         ui.queued.textContent = numberOrUnknown(event.count);
@@ -1545,13 +1609,14 @@ function onEvent(event) {
         );
         break;
       case "gate":
-        if (event.verdict === "blocked")
+        if (event.verdict === "blocked") {
           entry(
             "warning",
             event.tool_name || "Tool",
             "blocked",
             event.message || "The permission gate blocked this call.",
           );
+        }
         break;
       case "notice":
         if (typeof event.text === "string")
@@ -1569,6 +1634,7 @@ function onEvent(event) {
         break;
       case "turn_finished":
         resetStreaming();
+        void loadChanges(false);
         if (event.stop_reason === "cancelled") {
           active = false;
           entry(
@@ -1832,6 +1898,16 @@ document.addEventListener("click", (event) => {
   ) {
     closeModelsModal();
   }
+  const wPop = ui["workspace-popover"];
+  const wBtn = ui["workspace-trigger"];
+  if (wPop && !wPop.hidden && !wPop.contains(event.target) && !wBtn?.contains(event.target)) {
+    closeWorkspacePopover();
+  }
+  const cMod = ui["changes-modal"];
+  const cBtn = ui["changes-trigger"];
+  if (cMod && !cMod.hidden && !cMod.contains(event.target) && !cBtn?.contains(event.target)) {
+    closeChangesModal();
+  }
 });
 
 document.addEventListener("keydown", (event) => {
@@ -1839,6 +1915,8 @@ document.addEventListener("keydown", (event) => {
     closeOrchestratorMenu();
     closeThemePopover();
     closeModelsModal();
+    closeWorkspacePopover();
+    closeChangesModal();
   }
 });
 
@@ -1866,6 +1944,8 @@ function closeModelsModal() {
 function openModelsModal() {
   closeOrchestratorMenu();
   closeThemePopover();
+  closeWorkspacePopover();
+  closeChangesModal();
   if (!ui["models-modal"]) return;
   ui["models-modal"].hidden = false;
   if (ui["models-trigger"]) {
@@ -1873,6 +1953,7 @@ function openModelsModal() {
   }
   setModelsFeedback("");
   void loadProviders(false);
+  void loadWorkspaces();
 }
 
 function formatModelMixSummary(data) {
@@ -1961,6 +2042,7 @@ function renderProvidersModal(data) {
     true,
   );
   syncEscalationSelect(data.models, orchConfigState?.verification);
+  syncArenaMixSelects(data.models);
 
   const listEl = ui["providers-list"];
   if (listEl) {
@@ -3103,6 +3185,730 @@ ui["orch-config-save"]?.addEventListener("click", () => {
   pendingAction = saveOrchestratorConfig();
 });
 
+function setBanner(box, msg, tone = "") {
+  if (!box) return;
+  if (!msg) {
+    box.hidden = true;
+    box.textContent = "";
+    box.className = "models-banner";
+    return;
+  }
+  box.hidden = false;
+  box.textContent = safe(msg);
+  box.className = tone ? `models-banner ${tone}` : "models-banner";
+}
+
+function closeWorkspacePopover() {
+  if (ui["workspace-popover"]) ui["workspace-popover"].hidden = true;
+  ui["workspace-trigger"]?.setAttribute("aria-expanded", "false");
+}
+
+function openWorkspacePopover() {
+  closeOrchestratorMenu();
+  closeThemePopover();
+  closeModelsModal();
+  closeChangesModal();
+  if (!ui["workspace-popover"]) return;
+  ui["workspace-popover"].hidden = false;
+  ui["workspace-trigger"]?.setAttribute("aria-expanded", "true");
+  setBanner(ui["workspace-feedback"], "");
+  void loadWorkspaces();
+}
+
+function closeChangesModal() {
+  if (ui["changes-modal"]) ui["changes-modal"].hidden = true;
+  ui["changes-trigger"]?.setAttribute("aria-expanded", "false");
+}
+
+function openChangesModal() {
+  closeOrchestratorMenu();
+  closeThemePopover();
+  closeModelsModal();
+  closeWorkspacePopover();
+  if (!ui["changes-modal"]) return;
+  ui["changes-modal"].hidden = false;
+  ui["changes-trigger"]?.setAttribute("aria-expanded", "true");
+  setBanner(ui["changes-feedback"], "");
+  void loadChanges(true);
+}
+
+function renderOnboarding(data) {
+  const card = ui["onboarding-card"];
+  const actions = ui["onboarding-actions"];
+  if (!card || !actions) return;
+  if (sessionMode !== "live" || onboardingDismissed || !data?.onboarding) {
+    card.hidden = true;
+    return;
+  }
+  const ob = data.onboarding;
+  const hasCli = Array.isArray(ob.installed_clis) && ob.installed_clis.length > 0;
+  if (ob.has_provider_key) {
+    card.hidden = true;
+    return;
+  }
+  card.hidden = false;
+  actions.replaceChildren();
+  if (hasCli) {
+    if (ui["onboarding-desc"]) {
+      ui["onboarding-desc"].textContent = safe(
+        `Detected ${ob.installed_clis.join(" / ")} on this machine — start immediately using your existing subscription or connect an API key.`,
+      );
+    }
+    for (const cli of ob.installed_clis) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "button primary btn-xs";
+      btn.textContent = `Use ${cli === "claude" ? "Claude CLI" : "Codex CLI"}`;
+      btn.addEventListener("click", () => {
+        if (ui["cli-worker-select"]) ui["cli-worker-select"].value = cli;
+        pendingAction = saveOrchestratorConfig();
+        card.hidden = true;
+      });
+      actions.append(btn);
+    }
+  }
+  const modBtn = document.createElement("button");
+  modBtn.type = "button";
+  modBtn.className = "button secondary btn-xs";
+  modBtn.textContent = "Connect Claude / OpenAI / OpenRouter";
+  modBtn.addEventListener("click", openModelsModal);
+  actions.append(modBtn);
+}
+
+function renderWorkspacesUi(data) {
+  if (!data) return;
+  workspacesState = data;
+  if (ui["workspace-name"]) {
+    ui["workspace-name"].textContent = safe(data.current_name || "Project");
+  }
+  const list = ui["workspace-recent-list"];
+  if (list) {
+    list.replaceChildren();
+    for (const item of Array.isArray(data.recent) ? data.recent : []) {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "workspace-item-btn";
+      const nameSpan = document.createElement("strong");
+      nameSpan.textContent = safe(item.name || item.path);
+      const pathSpan = document.createElement("span");
+      pathSpan.className = "saved-take-meta";
+      pathSpan.textContent = safe(item.current ? `Active · ${item.path}` : item.path);
+      btn.append(nameSpan, pathSpan);
+      btn.addEventListener("click", () => {
+        if (!item.current) pendingAction = switchWorkspacePath(item.path);
+      });
+      li.append(btn);
+      list.append(li);
+    }
+  }
+
+  const dogu = data.dogu || {};
+  if (ui["dogu-status-badge"]) {
+    ui["dogu-status-badge"].textContent = dogu.enabled
+      ? "Enabled"
+      : dogu.installed
+        ? "Installed"
+        : "Not installed";
+    ui["dogu-status-badge"].className = dogu.enabled
+      ? "provider-badge connected"
+      : "provider-badge";
+  }
+  if (ui["dogu-toggle-btn"]) {
+    ui["dogu-toggle-btn"].textContent = dogu.enabled ? "Disable dogu MCP" : "Enable dogu MCP";
+  }
+  if (ui["dogu-hint"]) {
+    ui["dogu-hint"].textContent = dogu.installed
+      ? "Run MCP servers as TypeScript code-mode tools via dogu serve (74% cheaper)."
+      : `Not found in PATH. Install: ${dogu.install_cmd || "curl -fsSL https://raw.githubusercontent.com/New1Direction/dogu/main/install.sh | sh"}`;
+  }
+  renderOnboarding(data);
+}
+
+async function loadWorkspaces() {
+  try {
+    const res = await fetch("/api/workspaces", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    renderWorkspacesUi(data);
+  } catch {
+    // Non-fatal UI refresh failure.
+  }
+}
+
+async function switchWorkspacePath(path) {
+  try {
+    setBanner(ui["workspace-feedback"], "Switching workspace...");
+    const res = await fetch("/api/workspaces/switch", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ path }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["workspace-feedback"], data.message || "Could not open directory.", "error");
+      return;
+    }
+    renderWorkspacesUi(data);
+    clearTimelineEntries();
+    if (ui["workspace-path-input"]) ui["workspace-path-input"].value = "";
+    setBanner(ui["workspace-feedback"], `Switched to ${data.current_name}.`, "ok");
+    void loadChanges(false);
+    void loadSavedTakes();
+    void loadLearnSuggestions();
+  } catch {
+    setBanner(ui["workspace-feedback"], "Network error while switching workspace.", "error");
+  } finally {
+    pendingAction = null;
+  }
+}
+
+async function toggleDoguMcp() {
+  const currentlyEnabled = Boolean(workspacesState?.dogu?.enabled);
+  try {
+    const res = await fetch("/api/dogu/toggle", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ enabled: !currentlyEnabled, sync: true }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setModelsFeedback(data.message || "Could not update dogu MCP setting.", "error");
+      return;
+    }
+    renderWorkspacesUi(data);
+    setModelsFeedback(
+      !currentlyEnabled
+        ? "Enabled dogu MCP Code Mode (`dogu serve`) in settings.json."
+        : "Disabled dogu MCP Code Mode.",
+      "ok",
+    );
+  } catch {
+    setModelsFeedback("Network error while toggling dogu MCP.", "error");
+  } finally {
+    pendingAction = null;
+  }
+}
+
+function renderChangesUi(data) {
+  if (!data) return;
+  changesState = data;
+  const files = Array.isArray(data.files) ? data.files : [];
+  const badge = ui["changes-count-badge"];
+  if (badge) {
+    badge.hidden = files.length === 0;
+    badge.textContent = String(files.length);
+  }
+
+  const cpSel = ui["checkpoint-select"];
+  if (cpSel) {
+    cpSel.replaceChildren();
+    const cps = Array.isArray(data.checkpoints) ? data.checkpoints : [];
+    if (cps.length === 0) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "No checkpoints saved yet";
+      cpSel.append(opt);
+    } else {
+      for (const cp of cps) {
+        const opt = document.createElement("option");
+        opt.value = cp.id;
+        opt.textContent = safe(`${cp.label} (${cp.changed_count} files)`);
+        cpSel.append(opt);
+      }
+    }
+    if (ui["checkpoint-rewind-btn"]) {
+      ui["checkpoint-rewind-btn"].disabled = cps.length === 0;
+    }
+  }
+
+  const list = ui["changes-file-list"];
+  const preview = ui["changes-diff-preview"];
+  if (!list) return;
+  list.replaceChildren();
+
+  if (!data.is_git_repo) {
+    const li = document.createElement("li");
+    li.className = "saved-takes-empty";
+    li.textContent = "Not a Git repository — open a Git project to review diffs and checkpoints.";
+    list.append(li);
+    if (preview) preview.textContent = "Git checkpoints and file diff inspection require a `.git` repository.";
+    return;
+  }
+
+  if (files.length === 0) {
+    const li = document.createElement("li");
+    li.className = "saved-takes-empty";
+    li.textContent = "Working tree clean — no uncommitted changes.";
+    list.append(li);
+    if (preview) preview.textContent = "No uncommitted diffs right now.";
+    return;
+  }
+
+  if (!files.some((f) => f.path === selectedDiffPath)) {
+    selectedDiffPath = files[0].path;
+  }
+
+  for (const file of files) {
+    const li = document.createElement("li");
+    li.className =
+      file.path === selectedDiffPath ? "changes-file-row selected" : "changes-file-row";
+
+    const selBtn = document.createElement("button");
+    selBtn.type = "button";
+    selBtn.className = "changes-file-btn";
+    selBtn.textContent = safe(`${file.status || "M"} ${file.path} (+${file.added}/-${file.removed})`);
+    selBtn.title = safe(file.path);
+    selBtn.addEventListener("click", () => {
+      selectedDiffPath = file.path;
+      renderChangesUi(changesState);
+    });
+
+    const revBtn = document.createElement("button");
+    revBtn.type = "button";
+    revBtn.className = "button quiet tiny";
+    revBtn.textContent = file.untracked ? "Delete" : "Revert";
+    revBtn.addEventListener("click", () => {
+      pendingAction = revertChangedFile(file.path, Boolean(file.untracked));
+    });
+
+    li.append(selBtn, revBtn);
+    list.append(li);
+  }
+
+  const activeFile = files.find((f) => f.path === selectedDiffPath) || files[0];
+  if (preview && activeFile) {
+    preview.textContent = safe(activeFile.diff || "(binary or empty diff)");
+  }
+}
+
+async function loadChanges(showErrors = false) {
+  try {
+    const res = await fetch("/api/changes", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    renderChangesUi(data);
+  } catch {
+    if (showErrors) {
+      setBanner(ui["changes-feedback"], "Could not inspect workspace changes.", "error");
+    }
+  }
+}
+
+async function createCheckpoint() {
+  try {
+    setBanner(ui["changes-feedback"], "Saving checkpoint...");
+    const res = await fetch("/api/changes/checkpoint", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["changes-feedback"], data.message || "Could not create checkpoint.", "error");
+      return;
+    }
+    renderChangesUi(data);
+    setBanner(ui["changes-feedback"], "Checkpoint saved.", "ok");
+  } catch {
+    setBanner(ui["changes-feedback"], "Network error while creating checkpoint.", "error");
+  } finally {
+    pendingAction = null;
+  }
+}
+
+async function revertChangedFile(path, untracked) {
+  try {
+    setBanner(ui["changes-feedback"], `Reverting ${path}...`);
+    const res = await fetch("/api/changes/revert-file", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ path, untracked }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["changes-feedback"], data.message || "Could not revert file.", "error");
+      return;
+    }
+    renderChangesUi(data);
+    setBanner(ui["changes-feedback"], `Reverted ${path}.`, "ok");
+  } catch {
+    setBanner(ui["changes-feedback"], "Network error while reverting file.", "error");
+  } finally {
+    pendingAction = null;
+  }
+}
+
+async function rewindToCheckpoint() {
+  const cpId = ui["checkpoint-select"]?.value || "";
+  if (!cpId) return;
+  try {
+    setBanner(ui["changes-feedback"], "Rewinding to checkpoint...");
+    const res = await fetch("/api/changes/rewind", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ checkpoint_id: cpId }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["changes-feedback"], data.message || "Could not rewind checkpoint.", "error");
+      return;
+    }
+    renderChangesUi(data);
+    setBanner(ui["changes-feedback"], "Workspace rewound cleanly to checkpoint.", "ok");
+  } catch {
+    setBanner(ui["changes-feedback"], "Network error while rewinding.", "error");
+  } finally {
+    pendingAction = null;
+  }
+}
+
+function setRoleStatus(role, badgeText, running, detail) {
+  const badge = ui[`role-badge-${role}`];
+  if (badge) {
+    badge.textContent = safe(badgeText);
+    badge.className = running ? "swarm-badge running" : "swarm-badge";
+  }
+  const desc = ui[`role-status-${role}`];
+  if (desc && detail) {
+    desc.textContent = safe(detail);
+  }
+}
+
+function pushLiveFeed(text, meta) {
+  const feed = ui["orch-live-feed"];
+  if (!feed) return;
+  if (!liveFeedInitialized) {
+    feed.replaceChildren();
+    liveFeedInitialized = true;
+  }
+  const row = document.createElement("div");
+  row.className = "orch-live-feed-item";
+  const left = document.createElement("span");
+  left.textContent = safe(text);
+  const right = document.createElement("span");
+  right.className = "orch-live-feed-meta";
+  right.textContent = safe(meta);
+  row.append(left, right);
+  feed.prepend(row);
+  while (feed.children.length > 25) {
+    feed.lastElementChild?.remove();
+  }
+}
+
+function observeOrchestrationEvent(event) {
+  if (!event || typeof event !== "object") return;
+  if (event.type === "tool_started") {
+    const name = String(event.name || "");
+    if (name === "delegate_investigation" || name === "delegate_investigations") {
+      setRoleStatus("investigator", "Running", true, "Exploring codebase snapshot read-only...");
+      setRoleStatus("scout", "Active", true, "Inspecting tests and fixtures...");
+      pushLiveFeed(`Scouts dispatched (${name})`, "running");
+    } else if (name === "delegate_edit" || name === "delegate_edit_batch") {
+      setRoleStatus("builder", "Editing", true, "Implementing changes in isolated copy...");
+      pushLiveFeed(`Builder active (${name})`, "editing");
+    } else if (name === "execute_command" || name === "vm_exec") {
+      setRoleStatus("reviewer", "Verifying", true, `Running ${name} check...`);
+      pushLiveFeed(`Verification check (${name})`, "checking");
+    }
+  } else if (event.type === "user" && Array.isArray(event.message?.content)) {
+    for (const block of event.message.content) {
+      if (block?.type === "tool_result" && typeof block.content === "string") {
+        try {
+          const parsed = JSON.parse(block.content);
+          if (parsed?.verification) {
+            const v = parsed.verification;
+            setRoleStatus(
+              "reviewer",
+              v.passed ? "Verified" : "Check failed",
+              false,
+              v.escalated
+                ? `${v.command} (${v.attempts} tries · escalated to ${v.model_used})`
+                : `${v.command} (${v.attempts} tries)`,
+            );
+            pushLiveFeed(
+              v.passed
+                ? `Post-condition passed: ${v.command}`
+                : `Post-condition failed: ${v.command}`,
+              v.escalated ? `escalated → ${v.model_used}` : v.model_used || "done",
+            );
+          } else if (parsed?.worker_runtime && parsed.worker_runtime !== "native") {
+            pushLiveFeed(
+              `External CLI worker finished (${parsed.changed_path_count || 0} files)`,
+              parsed.worker_runtime,
+            );
+          }
+        } catch {
+          // Non-JSON tool output; ignore.
+        }
+      }
+    }
+  } else if (event.type === "turn_finished" || event.type === "idle" || event.type === "turn_failed") {
+    for (const r of ["investigator", "scout", "builder", "reviewer"]) {
+      const badge = ui[`role-badge-${r}`];
+      if (badge?.classList.contains("running")) {
+        setRoleStatus(r, event.type === "turn_failed" ? "Stopped" : "Standby", false);
+      }
+    }
+    if (event.type === "turn_finished") {
+      pushLiveFeed("Turn completed cleanly", "ready");
+    }
+  }
+}
+
+function switchOrchSubtab(tab) {
+  const panels = {
+    routing: { tab: ui["orch-tab-routing"], panel: ui["orch-panel-routing"] },
+    arena: { tab: ui["orch-tab-arena"], panel: ui["orch-panel-arena"] },
+    learn: { tab: ui["orch-tab-learn"], panel: ui["orch-panel-learn"] },
+  };
+  for (const [k, item] of Object.entries(panels)) {
+    const activeTab = k === tab;
+    if (item.tab) {
+      item.tab.classList.toggle("active", activeTab);
+      item.tab.setAttribute("aria-selected", activeTab ? "true" : "false");
+    }
+    if (item.panel) item.panel.hidden = !activeTab;
+  }
+  if (tab === "learn") void loadLearnSuggestions();
+}
+
+function syncArenaMixSelects(models) {
+  for (const [sel, preferredIdx] of [
+    [ui["arena-mix-a"], 0],
+    [ui["arena-mix-b"], 1],
+  ]) {
+    if (!sel) continue;
+    const prev = sel.value;
+    sel.replaceChildren();
+    const list = Array.isArray(models) && models.length > 0
+      ? models
+      : [
+          { provider: "openrouter", model: "fable-5.2", label: "openrouter / fable-5.2" },
+          { provider: "anthropic", model: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+        ];
+    for (const item of list) {
+      const opt = document.createElement("option");
+      opt.value = `${item.provider}::${item.model}`;
+      opt.textContent = safe(`${item.provider} / ${item.model}`);
+      sel.append(opt);
+    }
+    if (prev && Array.from(sel.options).some((o) => o.value === prev)) {
+      sel.value = prev;
+    } else if (sel.options[preferredIdx]) {
+      sel.selectedIndex = preferredIdx;
+    }
+  }
+}
+
+async function runArenaComparison() {
+  const task = ui["arena-task-input"]?.value?.trim() || "";
+  if (!task) {
+    setBanner(ui["arena-feedback"], "Enter a benchmark task prompt first.", "error");
+    return;
+  }
+  const [pA, mA] = (ui["arena-mix-a"]?.value || "openrouter::fable-5.2").split("::");
+  const [pB, mB] = (ui["arena-mix-b"]?.value || "anthropic::claude-sonnet-5-5").split("::");
+  try {
+    setBanner(ui["arena-feedback"], "Running side-by-side comparison...");
+    const res = await fetch("/api/arena/run", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({
+        task,
+        verify_command: ui["verify-cmd-input"]?.value?.trim() || null,
+        mix_a: { provider: pA, model: mA },
+        mix_b: { provider: pB, model: mB },
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["arena-feedback"], data.message || "Arena run failed.", "error");
+      return;
+    }
+    const container = ui["arena-results"];
+    if (container) {
+      container.replaceChildren();
+      for (const [title, arm] of [
+        ["Mix A", data.arm_a],
+        ["Mix B", data.arm_b],
+      ]) {
+        if (!arm) continue;
+        const card = document.createElement("section");
+        card.className = "swarm-card";
+        const head = document.createElement("div");
+        head.className = "card-label";
+        head.textContent = safe(
+          arm.elapsed_ms !== null && arm.elapsed_ms !== undefined
+            ? `${title} · ${arm.ok ? "PASS" : "FAIL"} (${arm.elapsed_ms}ms)`
+            : `${title} · Preview`,
+        );
+        const h = document.createElement("h2");
+        h.textContent = safe(arm.label || title);
+        const pre = document.createElement("p");
+        pre.textContent = safe(arm.excerpt || "");
+        card.append(head, h, pre);
+        container.append(card);
+      }
+    }
+    setBanner(
+      ui["arena-feedback"],
+      data.note || "Comparison completed.",
+      data.mode === "live" ? "ok" : "",
+    );
+  } catch {
+    setBanner(ui["arena-feedback"], "Network error while running Arena comparison.", "error");
+  } finally {
+    pendingAction = null;
+  }
+}
+
+function renderLearnSuggestions(data) {
+  if (!data) return;
+  if (ui["learn-takes-badge"]) {
+    ui["learn-takes-badge"].textContent = safe(
+      `${Number(data.inspected_takes || 0)} sessions scanned`,
+    );
+  }
+  const list = ui["learn-suggestions-list"];
+  if (!list) return;
+  list.replaceChildren();
+  const sugs = Array.isArray(data.suggestions) ? data.suggestions : [];
+  if (sugs.length === 0) {
+    const p = document.createElement("p");
+    p.className = "orch-config-sub";
+    p.textContent = "All recommended rules are already present in .recode/rules.md.";
+    list.append(p);
+    return;
+  }
+  for (const s of sugs) {
+    const label = document.createElement("label");
+    label.className = "learn-item";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = true;
+    cb.dataset.ruleMarkdown = s.rule_markdown;
+    const textWrap = document.createElement("div");
+    const strong = document.createElement("strong");
+    strong.textContent = safe(s.title);
+    const small = document.createElement("small");
+    small.textContent = safe(s.rationale);
+    const code = document.createElement("code");
+    code.textContent = safe(s.rule_markdown);
+    textWrap.append(strong, small, code);
+    label.append(cb, textWrap);
+    list.append(label);
+  }
+}
+
+async function loadLearnSuggestions() {
+  try {
+    const res = await fetch("/api/learn/suggestions", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    renderLearnSuggestions(data);
+  } catch {
+    // Non-fatal UI refresh failure.
+  }
+}
+
+async function applySelectedLearnRules() {
+  const list = ui["learn-suggestions-list"];
+  if (!list) return;
+  const selected = Array.from(list.querySelectorAll("input[type='checkbox']:checked"))
+    .map((cb) => cb.dataset.ruleMarkdown || "")
+    .filter(Boolean);
+  if (selected.length === 0) {
+    setBanner(ui["learn-feedback"], "Select at least one rule to apply.", "error");
+    return;
+  }
+  try {
+    setBanner(ui["learn-feedback"], "Writing rules to .recode/rules.md...");
+    const res = await fetch("/api/learn/apply", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ rules: selected }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["learn-feedback"], data.message || "Could not write rules.", "error");
+      return;
+    }
+    setBanner(
+      ui["learn-feedback"],
+      `Applied ${Number(data.applied || 0)} rule(s) to ${data.rules_file || ".recode/rules.md"}.`,
+      "ok",
+    );
+    void loadLearnSuggestions();
+  } catch {
+    setBanner(ui["learn-feedback"], "Network error while saving rules.", "error");
+  } finally {
+    pendingAction = null;
+  }
+}
+
+ui["workspace-trigger"]?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  if (ui["workspace-popover"]?.hidden) openWorkspacePopover();
+  else closeWorkspacePopover();
+});
+ui["workspace-close"]?.addEventListener("click", closeWorkspacePopover);
+ui["workspace-path-form"]?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const path = ui["workspace-path-input"]?.value?.trim() || "";
+  if (!path) return;
+  pendingAction = switchWorkspacePath(path);
+});
+ui["onboarding-dismiss"]?.addEventListener("click", () => {
+  onboardingDismissed = true;
+  if (ui["onboarding-card"]) ui["onboarding-card"].hidden = true;
+});
+ui["dogu-toggle-btn"]?.addEventListener("click", () => {
+  pendingAction = toggleDoguMcp();
+});
+
+ui["changes-trigger"]?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  if (ui["changes-modal"]?.hidden) openChangesModal();
+  else closeChangesModal();
+});
+ui["changes-close"]?.addEventListener("click", closeChangesModal);
+ui["changes-refresh-btn"]?.addEventListener("click", () => void loadChanges(true));
+ui["checkpoint-save-btn"]?.addEventListener("click", () => {
+  pendingAction = createCheckpoint();
+});
+ui["checkpoint-rewind-btn"]?.addEventListener("click", () => {
+  pendingAction = rewindToCheckpoint();
+});
+
+ui["orch-tab-routing"]?.addEventListener("click", () => switchOrchSubtab("routing"));
+ui["orch-tab-arena"]?.addEventListener("click", () => switchOrchSubtab("arena"));
+ui["orch-tab-learn"]?.addEventListener("click", () => switchOrchSubtab("learn"));
+ui["arena-run-btn"]?.addEventListener("click", () => {
+  pendingAction = runArenaComparison();
+});
+ui["learn-apply-btn"]?.addEventListener("click", () => {
+  pendingAction = applySelectedLearnRules();
+});
+ui["learn-refresh-btn"]?.addEventListener("click", () => void loadLearnSuggestions());
+
 syncInspectorVisibility();
+syncArenaMixSelects([]);
 controls();
 init();

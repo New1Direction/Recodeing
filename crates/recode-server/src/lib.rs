@@ -2,11 +2,14 @@
 //!
 //! This is not a remote control service or a sandbox. See `docs/DASHBOARD.md` for its limits.
 
+mod arena_api;
+mod changes_api;
 mod providers_api;
 mod router_api;
 mod sandbox_api;
 mod session;
 mod store_api;
+mod workspace_api;
 
 use axum::{
     Router,
@@ -166,6 +169,8 @@ pub(crate) struct Shared {
     pub(crate) theme_state: std::sync::Mutex<ThemeSelection>,
     pub(crate) routing_state: std::sync::Mutex<RoutingSelectionState>,
     pub(crate) last_route: std::sync::Mutex<Option<router_api::RouteDecisionView>>,
+    pub(crate) checkpoints: std::sync::Mutex<Vec<changes_api::CheckpointEntry>>,
+    pub(crate) project_dir: std::sync::RwLock<PathBuf>,
     pub(crate) sandbox_manager: Arc<sandbox_api::SandboxManager>,
     pub(crate) dirs_override: Option<recode_core::paths::Dirs>,
 }
@@ -175,6 +180,13 @@ impl Shared {
         self.dirs_override
             .clone()
             .or_else(|| recode_core::paths::Dirs::from_env().ok())
+    }
+
+    pub(crate) fn current_project(&self) -> PathBuf {
+        self.project_dir
+            .read()
+            .map(|guard| guard.clone())
+            .unwrap_or_else(|_| self.config.project.clone())
     }
 }
 
@@ -222,6 +234,7 @@ impl Dashboard {
             subagent_provider: config.initial_subagent_provider.clone(),
             subagent_model: config.initial_subagent_model.clone(),
         };
+        let initial_project = config.project.clone();
         let state = Arc::new(Shared {
             origin: format!("http://{host}"),
             host,
@@ -237,6 +250,8 @@ impl Dashboard {
             }),
             routing_state: std::sync::Mutex::new(routing_state),
             last_route: std::sync::Mutex::new(None),
+            checkpoints: std::sync::Mutex::new(Vec::new()),
+            project_dir: std::sync::RwLock::new(initial_project),
             sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
             dirs_override: None,
         });
@@ -314,6 +329,25 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/sandbox/start", post(sandbox_api::start_sandbox))
         .route("/api/sandbox/exec", post(sandbox_api::exec_sandbox))
         .route("/api/sandbox/stop", post(sandbox_api::stop_sandbox))
+        .route("/api/changes", get(changes_api::get_changes))
+        .route(
+            "/api/changes/checkpoint",
+            post(changes_api::create_checkpoint),
+        )
+        .route("/api/changes/revert-file", post(changes_api::revert_file))
+        .route("/api/changes/rewind", post(changes_api::rewind_checkpoint))
+        .route("/api/workspaces", get(workspace_api::get_workspaces))
+        .route(
+            "/api/workspaces/switch",
+            post(workspace_api::switch_workspace),
+        )
+        .route("/api/dogu/toggle", post(workspace_api::toggle_dogu))
+        .route(
+            "/api/learn/suggestions",
+            get(arena_api::get_learn_suggestions),
+        )
+        .route("/api/learn/apply", post(arena_api::apply_learn_rules))
+        .route("/api/arena/run", post(arena_api::run_arena))
         .with_state(state)
 }
 
@@ -710,6 +744,8 @@ mod tests {
                 subagent_model: None,
             }),
             last_route: std::sync::Mutex::new(None),
+            checkpoints: std::sync::Mutex::new(Vec::new()),
+            project_dir: std::sync::RwLock::new(PathBuf::from("/tmp/project")),
             sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
             dirs_override: None,
         })
@@ -1298,6 +1334,209 @@ mod tests {
         let r3_json: Value = r3.json().await.unwrap();
         assert_eq!(r3_json["chosen_mode"], "fast");
         assert_eq!(r3_json["source"], "heuristic");
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn api_changes_checkpoint_revert_and_rewind_enforce_auth() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&repo)
+                .env("GIT_AUTHOR_NAME", "Test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "Test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                .output()
+                .unwrap();
+            assert!(status.status.success(), "git {:?} failed", args);
+        };
+        git(&["init", "-b", "main"]);
+        std::fs::write(repo.join("src.txt"), "v1\n").unwrap();
+        git(&["add", "src.txt"]);
+        git(&["commit", "-m", "init"]);
+
+        let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        state.project_dir = std::sync::RwLock::new(repo.clone());
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        // Auth gate
+        assert_eq!(
+            client.get(format!("{base}/api/changes")).send().await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+
+        // Make an edit -> appears in GET /api/changes
+        std::fs::write(repo.join("src.txt"), "v2-checkpoint\n").unwrap();
+        let ch = client
+            .get(format!("{base}/api/changes"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ch.status(), StatusCode::OK);
+        let cjson: Value = ch.json().await.unwrap();
+        assert_eq!(cjson["is_git_repo"], true);
+        assert_eq!(cjson["files"].as_array().unwrap().len(), 1);
+        assert_eq!(cjson["files"][0]["path"], "src.txt");
+
+        // Save checkpoint at v2
+        let cp = client
+            .post(format!("{base}/api/changes/checkpoint"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "label": "good-v2" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(cp.status(), StatusCode::OK);
+        let cp_json: Value = cp.json().await.unwrap();
+        let cp_id = cp_json["checkpoints"][0]["id"].as_str().unwrap().to_string();
+
+        // Corrupt src.txt to v3 -> rewind to checkpoint -> back to v2
+        std::fs::write(repo.join("src.txt"), "v3-bad\n").unwrap();
+        let rw = client
+            .post(format!("{base}/api/changes/rewind"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "checkpoint_id": cp_id }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rw.status(), StatusCode::OK);
+        assert_eq!(std::fs::read_to_string(repo.join("src.txt")).unwrap(), "v2-checkpoint\n");
+
+        // Reject path traversal on revert-file
+        let bad_rev = client
+            .post(format!("{base}/api/changes/revert-file"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "path": "../escape.txt", "untracked": false }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_rev.status(), StatusCode::BAD_REQUEST);
+
+        // Revert src.txt cleanly back to v1
+        let rev = client
+            .post(format!("{base}/api/changes/revert-file"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "path": "src.txt", "untracked": false }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rev.status(), StatusCode::OK);
+        assert_eq!(std::fs::read_to_string(repo.join("src.txt")).unwrap(), "v1\n");
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn api_workspaces_dogu_learn_and_arena_enforce_auth() {
+        let dir = tempfile::tempdir().unwrap();
+        let proj_a = dir.path().join("proj-a");
+        let proj_b = dir.path().join("proj-b");
+        std::fs::create_dir(&proj_a).unwrap();
+        std::fs::create_dir(&proj_b).unwrap();
+        std::fs::write(proj_b.join("Cargo.toml"), "[package]\nname=\"demo\"\n").unwrap();
+
+        let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        state.project_dir = std::sync::RwLock::new(proj_a.clone());
+        state.dirs_override = Some(recode_core::paths::Dirs {
+            home: dir.path().to_path_buf(),
+            config: dir.path().join("config"),
+            data: dir.path().join("data"),
+            cache: dir.path().join("cache"),
+        });
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        // Auth gate
+        assert_eq!(
+            client.get(format!("{base}/api/workspaces")).send().await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+
+        // Switch workspace to proj-b
+        let sw = client
+            .post(format!("{base}/api/workspaces/switch"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "path": proj_b.to_string_lossy() }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(sw.status(), StatusCode::OK);
+        let sw_json: Value = sw.json().await.unwrap();
+        assert_eq!(sw_json["current_name"], "proj-b");
+        assert!(sw_json["recent"].as_array().unwrap().len() >= 2);
+
+        // Disabling dogu MCP returns cleanly even if binary not present
+        let dg_off = client
+            .post(format!("{base}/api/dogu/toggle"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "enabled": false }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(dg_off.status(), StatusCode::OK);
+
+        // Learn suggestions reflect Cargo.toml in proj-b, and apply writes .recode/rules.md
+        let sug = client
+            .get(format!("{base}/api/learn/suggestions"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(sug.status(), StatusCode::OK);
+        let sjson: Value = sug.json().await.unwrap();
+        assert!(
+            sjson["suggestions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["id"] == "rust-clippy-check")
+        );
+
+        let app = client
+            .post(format!("{base}/api/learn/apply"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "rules": ["- Always run cargo check --quiet before finishing."] }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(app.status(), StatusCode::OK);
+        let written = std::fs::read_to_string(proj_b.join(".recode/rules.md")).unwrap();
+        assert!(written.contains("cargo check --quiet"));
+
+        // Arena preview in demo mode returns side-by-side comparison preview
+        let arena = client
+            .post(format!("{base}/api/arena/run"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({
+                "task": "Refactor auth module",
+                "verify_command": "cargo test --quiet",
+                "mix_a": { "provider": "openrouter", "model": "fable-5.2", "subagent_model": "gpt-6.2" },
+                "mix_b": { "provider": "anthropic", "model": "claude-sonnet-5-5" }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(arena.status(), StatusCode::OK);
+        let ajson: Value = arena.json().await.unwrap();
+        assert_eq!(ajson["mode"], "preview");
+        assert!(ajson["arm_a"]["label"].as_str().unwrap().contains("fable-5.2"));
+        assert!(ajson["arm_b"]["label"].as_str().unwrap().contains("claude-sonnet-5-5"));
 
         server.abort();
     }
