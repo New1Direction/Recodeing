@@ -127,6 +127,22 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
     argHint: "[name]",
   },
   {
+    name: "files",
+    aliases: ["editor", "edit", "tree"],
+    usage: "/files [path]",
+    description: "Open Workspace File Explorer & Code Editor (optional file path)",
+    category: "workspace",
+    argHint: "[path]",
+  },
+  {
+    name: "import",
+    aliases: ["clone", "upload"],
+    usage: "/import [owner/repo]",
+    description: "Import a GitHub repository, local folder, or .zip into Browser OS",
+    category: "workspace",
+    argHint: "[owner/repo]",
+  },
+  {
     name: "changes",
     aliases: ["diff"],
     usage: "/changes",
@@ -186,10 +202,10 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
   {
     name: "split",
     aliases: ["pane"],
-    usage: "/split <aside|cli|sandbox|swarm|sessions|swap|off>",
+    usage: "/split <files|aside|rl|cli|sandbox|swarm|sessions|swap|off>",
     description: "Open, swap, or close a side-by-side split workspace tab",
     category: "workspace",
-    argHint: "aside | cli | sandbox | off",
+    argHint: "files | aside | rl | cli | sandbox | off",
   },
   {
     name: "sidebar",

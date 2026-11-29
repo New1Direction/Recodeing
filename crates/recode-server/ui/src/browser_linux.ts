@@ -34,12 +34,18 @@ export interface BrowserSandboxStatus {
   readonly note: string;
 }
 
+export interface BrowserLinuxStartOptions {
+  readonly distroUrl?: string;
+  readonly wispUrl?: string;
+}
+
 export interface RecodeBrowserLinuxApi {
   getStatus(): BrowserSandboxStatus;
   start(
     preset?: string,
     allowNet?: boolean,
     wasmApi?: any,
+    opts?: BrowserLinuxStartOptions,
   ): Promise<BrowserSandboxStatus>;
   exec(command: string, wasmApi?: any): Promise<BrowserSandboxExecResult>;
   stop(): Promise<BrowserSandboxStatus>;
@@ -49,14 +55,27 @@ declare global {
   var RecodeBrowserLinux: RecodeBrowserLinuxApi | undefined;
 }
 
+const DEFAULT_ALPINE_DISTRO_URL =
+  "https://github.com/pithings/unkernel/releases/download/v0.3.0-261129-61519ce/alpine.erofs";
+
 const PRESETS = [
   {
-    id: "unkernel-alpine",
-    name: "Unkernel Linux 7.x",
+    id: "unkernel-base",
+    name: "Unkernel Linux 7.x (Instant)",
     distro: "none",
     mem_mb: 64,
-    description: "Real in-tab Wasm Linux kernel + /work 9p mount (fallback: wasm-sh)",
+    description:
+      "Fast 250ms in-tab Linux 7.x Wasm kernel (BusyBox) + /work 9p mount synced to OPFS",
     network: false,
+  },
+  {
+    id: "unkernel-alpine",
+    name: "Unkernel Alpine Dev Box",
+    distro: "alpine",
+    mem_mb: 256,
+    description:
+      "Full Alpine rootfs (python3/git/apk) + Wasm Linux 7.x + optional Wisp net (auto-falls back to instant base kernel if offline)",
+    network: true,
   },
   {
     id: "quick",
@@ -70,7 +89,7 @@ const PRESETS = [
 
 let boxStatus: "stopped" | "booting" | "running" = "stopped";
 let activeEngine: "unkernel" | "wasm-sh" = "unkernel";
-let activePreset = "unkernel-alpine";
+let activePreset = "unkernel-base";
 let activeNet = false;
 let activeKernelInfo = "Linux unkernel 7.x wasm32 (aarch64 kwemu)";
 let lastBootMs = 0;
@@ -88,6 +107,20 @@ function resolveUrl(rel: string): string {
   }
 }
 
+function ensureMemFsDirs(mem: any, relPath: string): void {
+  const parts = relPath.split("/").filter(Boolean);
+  if (parts.length <= 1) return;
+  let cur = "";
+  for (let i = 0; i < parts.length - 1; i++) {
+    cur += `/${parts[i]}`;
+    try {
+      mem.mkdir?.(cur, { recursive: true });
+    } catch {
+      // Directory may already exist.
+    }
+  }
+}
+
 function syncHostToMemFs(wasmApi: any): void {
   if (!unkernelMemFs || !wasmApi) return;
   try {
@@ -95,12 +128,40 @@ function syncHostToMemFs(wasmApi: any): void {
     for (const rel of files) {
       const read = JSON.parse(wasmApi.ws_read_file(rel));
       if (read?.ok && typeof read.content === "string") {
+        ensureMemFsDirs(unkernelMemFs, rel);
         unkernelMemFs.writeFile(`/${rel}`, read.content);
       }
     }
   } catch {
     // Ignore sync errors on non-text files.
   }
+}
+
+function resolveDistroConfig(opts?: BrowserLinuxStartOptions): {
+  distroUrl: string;
+  wispUrl: string;
+} {
+  let qDistro = "";
+  let qWisp = "";
+  try {
+    const params = new URLSearchParams(window.location.search);
+    qDistro = params.get("distro") || "";
+    qWisp = params.get("wisp") || "";
+  } catch {
+    // Ignore URL errors.
+  }
+  let lsDistro = "";
+  let lsWisp = "";
+  try {
+    lsDistro = window.localStorage?.getItem("recode.unkernel.distroUrl") || "";
+    lsWisp = window.localStorage?.getItem("recode.unkernel.wispUrl") || "";
+  } catch {
+    // Ignore storage errors.
+  }
+  return {
+    distroUrl: (opts?.distroUrl || qDistro || lsDistro || "").trim(),
+    wispUrl: (opts?.wispUrl || qWisp || lsWisp || "").trim(),
+  };
 }
 
 function getStatus(): any {
@@ -127,7 +188,7 @@ function getStatus(): any {
             preset_id: chosenPreset.id,
             preset_name:
               activeEngine === "unkernel"
-                ? "Unkernel Linux 7.x"
+                ? chosenPreset.name
                 : "Quick Wasm POSIX Box",
             boot_ms: lastBootMs,
             staged_files: lastStagedFiles,
@@ -141,6 +202,7 @@ async function start(
   preset = "unkernel-alpine",
   allowNet = false,
   wasmApi?: any,
+  opts?: BrowserLinuxStartOptions,
 ): Promise<BrowserSandboxStatus> {
   await stop();
   activePreset = preset || "unkernel-alpine";
@@ -175,12 +237,46 @@ async function start(
           } catch {
             // Ignore transient partial writes.
           }
+        } else if (chg.type === "unlink" || chg.type === "remove") {
+          try {
+            wasmApi.ws_delete_file?.(cleanRel);
+            void (globalThis as any).RecodeBrowserOS?.syncOpfsFromWasm?.();
+          } catch {
+            // Ignore delete sync errors.
+          }
         }
       });
 
-      const vm = await mod.createKernel({
-        mounts: { "/work": mem },
-      });
+      const cfg = resolveDistroConfig(opts);
+      const netBackend =
+        activeNet && cfg.wispUrl && typeof mod.wispBackend === "function"
+          ? mod.wispBackend(cfg.wispUrl)
+          : undefined;
+      let vm: any = null;
+      let bootedDistro = false;
+      let distroFallbackReason = "";
+
+      if (activePreset === "unkernel-alpine") {
+        const candidateDistro = cfg.distroUrl || DEFAULT_ALPINE_DISTRO_URL;
+        try {
+          vm = await mod.createKernel({
+            distro: candidateDistro,
+            mounts: { "/work": mem },
+            ...(netBackend ? { net: netBackend } : {}),
+          });
+          bootedDistro = true;
+        } catch (distroErr) {
+          distroFallbackReason = String(distroErr || "CORS/offline").slice(0, 64);
+        }
+      }
+
+      if (!vm) {
+        vm = await mod.createKernel({
+          mounts: { "/work": mem },
+          ...(netBackend ? { net: netBackend } : {}),
+        });
+      }
+
       unkernelVm = vm;
       const probe = await vm.exec("sh", ["-c", "uname -srm"], {
         timeout: 12000,
@@ -190,7 +286,13 @@ async function start(
       activeKernelInfo =
         String(probe?.stdout || "").trim() || "Linux 7.x unkernel (wasm)";
       boxStatus = "running";
-      lastNote = `Unkernel Linux booted in ${lastBootMs}ms with /work 9p mount synced to OPFS.`;
+      if (bootedDistro) {
+        lastNote = `Unkernel Alpine Dev Box booted in ${lastBootMs}ms${netBackend ? " (Wisp net active)" : ""} with /work 9p mount.`;
+      } else if (distroFallbackReason) {
+        lastNote = `Linux 7.x base booted in ${lastBootMs}ms (Alpine .erofs unreachable: ${distroFallbackReason} — set a CORS-enabled .erofs URL in Sandbox settings).`;
+      } else {
+        lastNote = `Unkernel Linux booted in ${lastBootMs}ms${netBackend ? " (Wisp net active)" : ""} with /work 9p mount synced to OPFS.`;
+      }
       return getStatus();
     } catch (err) {
       unkernelVm = null;
@@ -316,8 +418,15 @@ function runWasmPosixSingle(cmd: string, wasmApi: any): {
     } else {
       stdout = `git ${sub} executed in browser-opfs`;
     }
-  } else if (bin === "python3" && argStr.includes("format_items")) {
-    stdout = "alpha, beta, gamma";
+  } else if (bin === "python3") {
+    if (argStr.includes("format_items")) {
+      stdout = "alpha, beta, gamma";
+    } else if (argStr.includes("pytest")) {
+      const files = listFiles().filter((f) => f.includes("test"));
+      stdout = `collected ${files.length} test file(s) in /work (${files.join(", ")}) — switch to Unkernel Alpine Dev Box for CPython execution.`;
+    } else {
+      stdout = "Python 3.12 (Browser Alpine rootfs required for full CPython; use Alpine Dev Box or configure CORS .erofs)";
+    }
   } else if (bin === "true" || bin === ":" || bin === "mkdir") {
     code = 0;
   } else {

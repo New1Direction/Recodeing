@@ -9,6 +9,7 @@ rm -rf dist-web
 mkdir -p dist-web/wasm
 cp crates/recode-server/ui/index.html dist-web/
 cp crates/recode-server/ui/dashboard.css dist-web/
+cp crates/recode-server/ui/manifest.webmanifest dist-web/
 cp crates/recode-server/ui/*.js dist-web/
 cp crates/recode-server/ui/wasm/recode_wasm.js dist-web/wasm/
 cp crates/recode-server/ui/wasm/recode_wasm_bg.wasm dist-web/wasm/
@@ -19,6 +20,7 @@ from pathlib import Path
 p = Path("dist-web/index.html")
 html = p.read_text(encoding="utf-8")
 html = html.replace('href="/dashboard.css"', 'href="./dashboard.css"')
+html = html.replace('href="/manifest.webmanifest"', 'href="./manifest.webmanifest"')
 html = html.replace('src="/', 'src="./')
 p.write_text(html, encoding="utf-8")
 PY
@@ -34,7 +36,7 @@ fi
 cat > dist-web/_headers <<'EOF'
 /*
   Cross-Origin-Opener-Policy: same-origin
-  Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Embedder-Policy: credentialless
   X-Content-Type-Options: nosniff
 EOF
 

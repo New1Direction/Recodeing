@@ -9,6 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
@@ -27,6 +28,15 @@ pub(crate) struct CheckpointEntry {
 }
 
 #[derive(Clone, Debug, Serialize)]
+struct DiffHunkView {
+    index: usize,
+    header: String,
+    added: usize,
+    removed: usize,
+    lines: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
 struct ChangedFileView {
     path: String,
     status: String,
@@ -35,6 +45,7 @@ struct ChangedFileView {
     removed: usize,
     diff: String,
     truncated: bool,
+    hunks: Vec<DiffHunkView>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -48,6 +59,12 @@ struct RevertFileRequest {
     path: String,
     #[serde(default)]
     untracked: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct RevertHunkRequest {
+    path: String,
+    hunk_index: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -141,6 +158,63 @@ fn count_diff_lines(diff: &str) -> (usize, usize) {
     (added, removed)
 }
 
+fn parse_diff_hunks(diff: &str) -> Vec<DiffHunkView> {
+    let mut hunks = Vec::new();
+    let mut cur_header: Option<String> = None;
+    let mut cur_lines: Vec<String> = Vec::new();
+    let mut cur_added = 0usize;
+    let mut cur_removed = 0usize;
+
+    let flush = |hunks: &mut Vec<DiffHunkView>,
+                 hdr: &mut Option<String>,
+                 lines: &mut Vec<String>,
+                 added: &mut usize,
+                 removed: &mut usize| {
+        if let Some(header) = hdr.take() {
+            let idx = hunks.len();
+            hunks.push(DiffHunkView {
+                index: idx,
+                header,
+                added: *added,
+                removed: *removed,
+                lines: std::mem::take(lines),
+            });
+            *added = 0;
+            *removed = 0;
+        }
+    };
+
+    for line in diff.lines() {
+        if line.starts_with("@@") {
+            flush(
+                &mut hunks,
+                &mut cur_header,
+                &mut cur_lines,
+                &mut cur_added,
+                &mut cur_removed,
+            );
+            cur_header = Some(line.to_string());
+            continue;
+        }
+        if cur_header.is_some() {
+            if line.starts_with('+') && !line.starts_with("+++") {
+                cur_added += 1;
+            } else if line.starts_with('-') && !line.starts_with("---") {
+                cur_removed += 1;
+            }
+            cur_lines.push(line.to_string());
+        }
+    }
+    flush(
+        &mut hunks,
+        &mut cur_header,
+        &mut cur_lines,
+        &mut cur_added,
+        &mut cur_removed,
+    );
+    hunks
+}
+
 async fn collect_changed_files(project: &Path) -> Result<(Vec<ChangedFileView>, bool), String> {
     let (ok, porcelain, err) = run_git(project, &["status", "--porcelain=v1", "-uall"]).await?;
     if !ok {
@@ -199,6 +273,7 @@ async fn collect_changed_files(project: &Path) -> Result<(Vec<ChangedFileView>, 
         let (redacted, _) = redact_string(&raw_diff);
         let (diff, truncated) = bounded_utf8(&redacted, MAX_FILE_DIFF_BYTES);
         let (added, removed) = count_diff_lines(&diff);
+        let hunks = parse_diff_hunks(&raw_diff);
 
         files.push(ChangedFileView {
             path: path_arg,
@@ -208,6 +283,7 @@ async fn collect_changed_files(project: &Path) -> Result<(Vec<ChangedFileView>, 
             removed,
             diff,
             truncated,
+            hunks,
         });
     }
 
@@ -485,6 +561,150 @@ pub(crate) async fn revert_file(
     }
 
     get_changes(State(state), headers).await
+}
+
+fn build_single_hunk_patch(raw_diff: &str, hunk_index: usize) -> Option<String> {
+    let mut header_lines = Vec::new();
+    let mut hunks: Vec<Vec<&str>> = Vec::new();
+    let mut current: Option<Vec<&str>> = None;
+
+    for line in raw_diff.lines() {
+        if line.starts_with("@@") {
+            if let Some(prev) = current.replace(vec![line]) {
+                hunks.push(prev);
+            }
+        } else if let Some(ref mut cur) = current {
+            cur.push(line);
+        } else {
+            header_lines.push(line);
+        }
+    }
+    if let Some(last) = current {
+        hunks.push(last);
+    }
+
+    let chosen = hunks.get(hunk_index)?;
+    let mut patch = String::new();
+    for l in header_lines {
+        patch.push_str(l);
+        patch.push('\n');
+    }
+    for l in chosen {
+        patch.push_str(l);
+        patch.push('\n');
+    }
+    Some(patch)
+}
+
+pub(crate) async fn revert_hunk(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    if body.len() > MAX_BODY_BYTES {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Request body too large." }),
+        );
+    }
+    let Ok(text) = std::str::from_utf8(&body) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Request body must be UTF-8 JSON." }),
+        );
+    };
+    let Ok(val) = recode_line::parse_unique_json(text) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Malformed JSON request." }),
+        );
+    };
+    let Ok(req) = serde_json::from_value::<RevertHunkRequest>(val) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Missing path or hunk_index." }),
+        );
+    };
+    let Some(rel_path) = safe_rel_path(&req.path) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Unsafe or invalid relative path." }),
+        );
+    };
+
+    let project = state.current_project();
+    if !is_git_repo(&project).await {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "not_git_repo", "message": "Reverting hunks requires a Git workspace." }),
+        );
+    }
+
+    let path_str = rel_path.to_string_lossy().into_owned();
+    let raw_diff = match run_git(&project, &["diff", "HEAD", "--", &path_str]).await {
+        Ok((true, d, _)) if !d.trim().is_empty() => d,
+        _ => match run_git(&project, &["diff", "--", &path_str]).await {
+            Ok((true, d, _)) if !d.trim().is_empty() => d,
+            _ => {
+                return json_response(
+                    &state,
+                    StatusCode::BAD_REQUEST,
+                    json!({ "error": "no_diff", "message": "No tracked diff hunks found for file." }),
+                );
+            }
+        },
+    };
+
+    let Some(patch) = build_single_hunk_patch(&raw_diff, req.hunk_index) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "invalid_hunk", "message": "Requested diff hunk index was not found." }),
+        );
+    };
+
+    let mut cmd = Command::new("git");
+    cmd.args(["apply", "--reverse", "--recount", "-"])
+        .current_dir(&project)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let Ok(mut child) = cmd.spawn() else {
+        return json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "revert_hunk_failed", "message": "Could not launch git apply." }),
+        );
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(patch.as_bytes()).await;
+    }
+    match tokio::time::timeout(GIT_TIMEOUT, child.wait_with_output()).await {
+        Ok(Ok(out)) if out.status.success() => get_changes(State(state), headers).await,
+        Ok(Ok(out)) => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            json_response(
+                &state,
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "revert_hunk_failed", "message": redact_string(err.trim()).0 }),
+            )
+        }
+        _ => json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "revert_hunk_failed", "message": "git apply timed out or failed." }),
+        ),
+    }
 }
 
 pub(crate) async fn rewind_checkpoint(

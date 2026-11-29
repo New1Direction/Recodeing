@@ -6,6 +6,7 @@ mod arena_api;
 mod aside_api;
 mod changes_api;
 mod cli_api;
+mod files_api;
 mod permissions_api;
 mod protein_api;
 mod providers_api;
@@ -65,6 +66,7 @@ const BROWSER_LINUX_JS: &str = include_str!("../ui/browser_linux.js");
 const BROWSER_OS_JS: &str = include_str!("../ui/browser_os.js");
 const WASM_JS: &str = include_str!("../ui/wasm/recode_wasm.js");
 const WASM_BG: &[u8] = include_bytes!("../ui/wasm/recode_wasm_bg.wasm");
+const MANIFEST: &str = include_str!("../ui/manifest.webmanifest");
 const RECEIPT_JS: &str = include_str!("../ui/receipt.js");
 
 /// A selectable provider and model pair exposed to live dashboards.
@@ -343,6 +345,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/browser_os.js", get(browser_os_js))
         .route("/wasm/recode_wasm.js", get(wasm_js))
         .route("/wasm/recode_wasm_bg.wasm", get(wasm_bg))
+        .route("/manifest.webmanifest", get(manifest_json))
         .route("/receipt.js", get(receipt_js))
         .route("/favicon.ico", get(favicon))
         .route("/session", get(upgrade))
@@ -374,7 +377,12 @@ fn router(state: Arc<Shared>) -> Router {
             post(changes_api::create_checkpoint),
         )
         .route("/api/changes/revert-file", post(changes_api::revert_file))
+        .route("/api/changes/revert-hunk", post(changes_api::revert_hunk))
         .route("/api/changes/rewind", post(changes_api::rewind_checkpoint))
+        .route("/api/files", get(files_api::list_files))
+        .route("/api/files/read", post(files_api::read_file))
+        .route("/api/files/write", post(files_api::write_file))
+        .route("/api/files/delete", post(files_api::delete_file))
         .route("/api/workspaces", get(workspace_api::get_workspaces))
         .route(
             "/api/workspaces/switch",
@@ -500,7 +508,7 @@ fn authenticated(headers: &HeaderMap, state: &Shared) -> bool {
 
 fn apply_security_headers(response: &mut Response, state: &Shared) {
     let csp = format!(
-        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' ws://{}; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' ws://{}; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         state.host
     );
     let headers = response.headers_mut();
@@ -627,6 +635,14 @@ async fn wasm_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Respon
 }
 async fn wasm_bg(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_bytes(&headers, &state, "application/wasm", WASM_BG)
+}
+async fn manifest_json(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset(
+        &headers,
+        &state,
+        "application/manifest+json; charset=utf-8",
+        MANIFEST,
+    )
 }
 async fn receipt_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset(
@@ -2222,6 +2238,153 @@ mod tests {
         );
         let wasm_bytes = wasm_res.bytes().await.unwrap();
         assert!(wasm_bytes.starts_with(b"\0asm"), "expected valid Wasm magic header");
+
+        let mf_res = client
+            .get(format!("{base}/manifest.webmanifest"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mf_res.status(), StatusCode::OK);
+        let mf_json: Value = mf_res.json().await.unwrap();
+        assert_eq!(mf_json["name"], "Recodeing");
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn files_api_crud_and_hunk_level_revert_work_safely() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("repo");
+        std::fs::create_dir(&project).unwrap();
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&project)
+                .env("GIT_AUTHOR_NAME", "Test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "Test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                .output()
+                .unwrap();
+            assert!(status.status.success(), "git {:?} failed", args);
+        };
+        git(&["init", "-b", "main"]);
+
+        let initial_lines: Vec<String> = (1..=24).map(|i| format!("row_{i} = {i}")).collect();
+        let sample_path = project.join("sample.py");
+        std::fs::write(&sample_path, initial_lines.join("\n") + "\n").unwrap();
+        git(&["add", "sample.py"]);
+        git(&["commit", "-q", "-m", "init"]);
+
+        let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        state.project_dir = std::sync::RwLock::new(project.clone());
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        // List files
+        let listed = client
+            .get(format!("{base}/api/files"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(listed.status(), StatusCode::OK);
+        let ljson: Value = listed.json().await.unwrap();
+        assert!(ljson["files"].as_array().unwrap().iter().any(|f| f["path"] == "sample.py"));
+
+        // Reject traversal
+        let bad = client
+            .post(format!("{base}/api/files/read"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "path": "../Cargo.toml" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+
+        // Write two separated hunks via /api/files/write
+        let mut modified = initial_lines;
+        modified[1] = "row_2 = 200".to_string();
+        modified[21] = "row_22 = 2200".to_string();
+        let written = client
+            .post(format!("{base}/api/files/write"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "path": "sample.py", "content": modified.join("\n") + "\n" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(written.status(), StatusCode::OK);
+
+        // Inspect hunks via GET /api/changes
+        let ch_res = client
+            .get(format!("{base}/api/changes"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ch_res.status(), StatusCode::OK);
+        let ch_json: Value = ch_res.json().await.unwrap();
+        let sample = ch_json["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["path"] == "sample.py")
+            .unwrap();
+        assert_eq!(sample["hunks"].as_array().unwrap().len(), 2);
+
+        // Revert only hunk 0
+        let rev_res = client
+            .post(format!("{base}/api/changes/revert-hunk"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "path": "sample.py", "hunk_index": 0 }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rev_res.status(), StatusCode::OK);
+        let rev_json: Value = rev_res.json().await.unwrap();
+        let sample_after = rev_json["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["path"] == "sample.py")
+            .unwrap();
+        assert_eq!(sample_after["hunks"].as_array().unwrap().len(), 1);
+
+        let read_back = client
+            .post(format!("{base}/api/files/read"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "path": "sample.py" }))
+            .send()
+            .await
+            .unwrap();
+        let rjson: Value = read_back.json().await.unwrap();
+        let body = rjson["content"].as_str().unwrap();
+        assert!(body.contains("row_2 = 2\n"));
+        assert!(body.contains("row_22 = 2200\n"));
+
+        // Create & delete nested file
+        let created = client
+            .post(format!("{base}/api/files/write"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "path": "nested/tmp.txt", "content": "hi\n" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::OK);
+        let deleted = client
+            .post(format!("{base}/api/files/delete"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "path": "nested/tmp.txt" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(deleted.status(), StatusCode::OK);
 
         server.abort();
     }

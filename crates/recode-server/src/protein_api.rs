@@ -777,6 +777,57 @@ pub(crate) async fn run_sweep(
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct EmpiricalObservation {
+    pub label: Option<String>,
+    pub mode: String,
+    pub confidence_threshold: f64,
+    pub verify_retries: u8,
+    pub handoff_pct: u8,
+    pub prefer_sandbox: bool,
+    pub score: f64,
+    pub cost_ms: f64,
+}
+
+pub(crate) fn record_empirical_observation(
+    project: &Path,
+    manager: &ProteinManager,
+    obs: EmpiricalObservation,
+) -> Result<Vec<ProteinTrial>, String> {
+    let mode_norm = obs.mode.trim().to_ascii_lowercase();
+    let mode_idx = idx_from_mode(&mode_norm);
+    let label = obs
+        .label
+        .unwrap_or_else(|| format!("{} · measured", mode_norm.to_ascii_uppercase()));
+    let mut inserted = ProteinTrial {
+        id: 0,
+        label: label.chars().take(64).collect(),
+        params: vec![
+            obs.confidence_threshold.clamp(0.50, 0.95),
+            f64::from(obs.verify_retries.clamp(1, 3)),
+            f64::from(obs.handoff_pct.clamp(55, 90)),
+            mode_idx,
+            if obs.prefer_sandbox { 1.0 } else { 0.0 },
+        ],
+        score: obs.score.clamp(0.0, 1.0),
+        cost_ms: obs.cost_ms.max(50.0),
+        source: "measured".to_string(),
+        mode: mode_norm,
+    };
+
+    let _guard = manager.lock.lock();
+    let mut trials = load_trials(project);
+    let next_id = trials.iter().map(|t| t.id).max().unwrap_or(0) + 1;
+    inserted.id = next_id;
+    trials.push(inserted);
+    if trials.len() > MAX_TRIALS {
+        let overflow = trials.len() - MAX_TRIALS;
+        trials.drain(0..overflow);
+    }
+    save_trials(project, &trials)?;
+    Ok(trials)
+}
+
 #[derive(Debug, Deserialize)]
 struct ObserveRequest {
     label: Option<String>,
@@ -825,40 +876,20 @@ pub(crate) async fn record_observation(
     }
 
     let project = state.current_project();
-    let mode_norm = req.mode.trim().to_ascii_lowercase();
-    let mode_idx = idx_from_mode(&mode_norm);
-    let label = req
-        .label
-        .unwrap_or_else(|| format!("{} · measured", mode_norm.to_ascii_uppercase()));
-    let trial_template = ProteinTrial {
-        id: 0,
-        label: label.chars().take(64).collect(),
-        params: vec![
-            req.confidence_threshold.clamp(0.50, 0.95),
-            f64::from(req.verify_retries.clamp(1, 3)),
-            f64::from(req.handoff_pct.clamp(55, 90)),
-            mode_idx,
-            if req.prefer_sandbox { 1.0 } else { 0.0 },
-        ],
-        score: req.score,
-        cost_ms: req.cost_ms,
-        source: "measured".to_string(),
-        mode: mode_norm,
-    };
-
-    let result = {
-        let _guard = state.protein_manager.lock.lock();
-        let mut trials = load_trials(&project);
-        let next_id = trials.iter().map(|t| t.id).max().unwrap_or(0) + 1;
-        let mut inserted = trial_template;
-        inserted.id = next_id;
-        trials.push(inserted);
-        if trials.len() > MAX_TRIALS {
-            let overflow = trials.len() - MAX_TRIALS;
-            trials.drain(0..overflow);
-        }
-        save_trials(&project, &trials).map(|()| trials)
-    };
+    let result = record_empirical_observation(
+        &project,
+        &state.protein_manager,
+        EmpiricalObservation {
+            label: req.label,
+            mode: req.mode,
+            confidence_threshold: req.confidence_threshold,
+            verify_retries: req.verify_retries,
+            handoff_pct: req.handoff_pct,
+            prefer_sandbox: req.prefer_sandbox,
+            score: req.score,
+            cost_ms: req.cost_ms,
+        },
+    );
 
     match result {
         Ok(trials) => json_response(
