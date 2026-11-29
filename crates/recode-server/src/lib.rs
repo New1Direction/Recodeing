@@ -61,6 +61,7 @@ const WEBMCP_JS: &str = include_str!("../ui/webmcp.js");
 const ASIDE_JS: &str = include_str!("../ui/aside.js");
 const RL_JS: &str = include_str!("../ui/rl.js");
 const WEBGPU_JS: &str = include_str!("../ui/webgpu.js");
+const BROWSER_LINUX_JS: &str = include_str!("../ui/browser_linux.js");
 const BROWSER_OS_JS: &str = include_str!("../ui/browser_os.js");
 const WASM_JS: &str = include_str!("../ui/wasm/recode_wasm.js");
 const WASM_BG: &[u8] = include_bytes!("../ui/wasm/recode_wasm_bg.wasm");
@@ -338,6 +339,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/aside.js", get(aside_js))
         .route("/rl.js", get(rl_js))
         .route("/webgpu.js", get(webgpu_js))
+        .route("/browser_linux.js", get(browser_linux_js))
         .route("/browser_os.js", get(browser_os_js))
         .route("/wasm/recode_wasm.js", get(wasm_js))
         .route("/wasm/recode_wasm_bg.wasm", get(wasm_bg))
@@ -602,6 +604,14 @@ async fn webgpu_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Resp
         &state,
         "text/javascript; charset=utf-8",
         WEBGPU_JS,
+    )
+}
+async fn browser_linux_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        BROWSER_LINUX_JS,
     )
 }
 async fn browser_os_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
@@ -2181,7 +2191,12 @@ mod tests {
         let (base, _token, server) = spawn_test_server(state).await;
         let client = reqwest::Client::new();
 
-        for path in ["/webgpu.js", "/browser_os.js", "/wasm/recode_wasm.js"] {
+        for path in [
+            "/webgpu.js",
+            "/browser_linux.js",
+            "/browser_os.js",
+            "/wasm/recode_wasm.js",
+        ] {
             let res = client.get(format!("{base}{path}")).send().await.unwrap();
             assert_eq!(res.status(), StatusCode::OK, "failed fetching {path}");
             let csp = res

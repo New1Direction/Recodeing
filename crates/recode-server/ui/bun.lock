@@ -7,9 +7,14 @@
       "dependencies": {
         "effect": "^4.1.0",
       },
+      "optionalDependencies": {
+        "unkernel": "0.3.0-261129-61519ce",
+      },
     },
   },
   "packages": {
     "effect": ["effect@4.1.7", "", {}, "sha512-8QUe2XO3auHF5r7+bfIDWxyXlLA0sso4Sia1QYP+vrYA7qb3sq1u2eJmhyXGmKc8yZ+TY2SNxPozeMdyKmWing=="],
+
+    "unkernel": ["unkernel@0.3.0-261129-61519ce", "", { "bin": { "unkernel": "dist/cli.mjs" } }, "sha512-a/zp2+09KMecgKzp7pSuV+W1VxuP6TJ4SerorpFXug9fq5tc9Nd1xBPjT0cUVLTGmgB3qOzcTk1cjBhqYlHIew=="],
   }
 }

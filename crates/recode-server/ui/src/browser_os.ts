@@ -1,5 +1,5 @@
 /**
- * Recodeing Standalone Browser OS Runtime (`recode-wasm` + OPFS + static API shim).
+ * Recodeing Standalone Browser OS Runtime (`recode-wasm` + OPFS + Unkernel Linux + ZIP export).
  * Compiled to ../browser_os.js via scripts/build-ui.sh (`bun build`).
  * Zero innerHTML, zero eval, strict CSP compliant.
  */
@@ -15,10 +15,12 @@ export interface BrowserOsStatus {
 export interface RecodeBrowserOsApi {
   ensureWasm(): Promise<any>;
   getStatus(): Promise<BrowserOsStatus>;
+  isStandalone(): boolean;
   shouldBootStandalone(): Promise<boolean>;
   installStandaloneFetch(): Promise<void>;
   syncOpfsFromWasm(): Promise<void>;
   runWasmTool(tool: string, args?: Record<string, unknown>): Promise<any>;
+  exportWorkspaceZip(): Promise<{ ok: boolean; filesCount: number; bytes: number }>;
 }
 
 declare global {
@@ -36,6 +38,10 @@ function resolveAssetPath(rel: string): string {
   } catch {
     return rel;
   }
+}
+
+export function isStandalone(): boolean {
+  return standaloneInstalled;
 }
 
 export async function ensureWasm(): Promise<any> {
@@ -193,6 +199,28 @@ export async function installStandaloneFetch(): Promise<void> {
     const bodyText = typeof init?.body === "string" ? init.body : "";
     const parsedBody = bodyText ? (() => { try { return JSON.parse(bodyText); } catch { return {}; } })() : {};
 
+    // Instant Sandbox -> Unkernel In-Tab Linux Box / wasm-sh
+    const linux = (globalThis as any).RecodeBrowserLinux;
+    if (pathname === "/api/sandbox" && linux) {
+      return jsonResp(linux.getStatus());
+    }
+    if (pathname === "/api/sandbox/start" && linux) {
+      const st = await linux.start(
+        String(parsedBody.preset || "unkernel-alpine"),
+        Boolean(parsedBody.network ?? parsedBody.allow_net),
+        mod,
+      );
+      return jsonResp(st);
+    }
+    if (pathname === "/api/sandbox/exec" && linux) {
+      const res = await linux.exec(String(parsedBody.command || ""), mod);
+      return jsonResp(res);
+    }
+    if (pathname === "/api/sandbox/stop" && linux) {
+      const st = await linux.stop();
+      return jsonResp(st);
+    }
+
     // Protein CARBS Pareto via recode-wasm
     if (pathname === "/api/protein/state") {
       return jsonResp(JSON.parse(mod.protein_state_json()));
@@ -333,13 +361,121 @@ export async function runWasmTool(
   return res;
 }
 
+// Pure-TS uncompressed PKZIP builder with IEEE 802.3 CRC32 (strict CSP safe, zero deps).
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    crc ^= bytes[i];
+    for (let b = 0; b < 8; b++) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function buildZipBytes(entries: { name: string; data: Uint8Array }[]): Uint8Array {
+  const enc = new TextEncoder();
+  const localParts: Uint8Array[] = [];
+  const centralParts: Uint8Array[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBytes = enc.encode(entry.name);
+    const data = entry.data;
+    const sum = crc32(data);
+
+    const lh = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true); // UTF-8 filename flag
+    lv.setUint16(8, 0, true); // Store method
+    lv.setUint32(14, sum, true);
+    lv.setUint32(18, data.length, true);
+    lv.setUint32(22, data.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lh.set(nameBytes, 30);
+
+    const ch = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(ch.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint32(16, sum, true);
+    cv.setUint32(20, data.length, true);
+    cv.setUint32(24, data.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint32(42, offset, true);
+    ch.set(nameBytes, 46);
+
+    localParts.push(lh, data);
+    centralParts.push(ch);
+    offset += lh.length + data.length;
+  }
+
+  const centralSize = centralParts.reduce((s, p) => s + p.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+
+  const totalLen = offset + centralSize + eocd.length;
+  const out = new Uint8Array(totalLen);
+  let pos = 0;
+  for (const p of localParts) {
+    out.set(p, pos);
+    pos += p.length;
+  }
+  for (const p of centralParts) {
+    out.set(p, pos);
+    pos += p.length;
+  }
+  out.set(eocd, pos);
+  return out;
+}
+
+export async function exportWorkspaceZip(): Promise<{
+  ok: boolean;
+  filesCount: number;
+  bytes: number;
+}> {
+  const mod = await ensureWasm();
+  const files: string[] = JSON.parse(mod.ws_list_files());
+  const enc = new TextEncoder();
+  const entries = files.map((path) => {
+    const read = JSON.parse(mod.ws_read_file(path));
+    return {
+      name: path,
+      data: enc.encode(String(read?.content || "")),
+    };
+  });
+  const zipBytes = buildZipBytes(entries);
+  const blob = new Blob([zipBytes as unknown as BlobPart], { type: "application/zip" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "recodeing-workspace.zip";
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return { ok: true, filesCount: entries.length, bytes: zipBytes.length };
+}
+
 const recodeBrowserOs: RecodeBrowserOsApi = {
   ensureWasm,
   getStatus,
+  isStandalone,
   shouldBootStandalone,
   installStandaloneFetch,
   syncOpfsFromWasm,
   runWasmTool,
+  exportWorkspaceZip,
 };
 
 globalThis.RecodeBrowserOS = recodeBrowserOs;

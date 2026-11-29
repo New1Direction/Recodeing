@@ -30,6 +30,11 @@ bun build crates/recode-server/ui/src/webgpu.ts \
   --target=browser \
   --format=iife \
   --minify
+bun build crates/recode-server/ui/src/browser_linux.ts \
+  --outfile=crates/recode-server/ui/browser_linux.js \
+  --target=browser \
+  --format=iife \
+  --minify
 bun build crates/recode-server/ui/src/browser_os.ts \
   --outfile=crates/recode-server/ui/browser_os.js \
   --target=browser \
@@ -41,4 +46,5 @@ node --check crates/recode-server/ui/webmcp.js
 node --check crates/recode-server/ui/aside.js
 node --check crates/recode-server/ui/rl.js
 node --check crates/recode-server/ui/webgpu.js
+node --check crates/recode-server/ui/browser_linux.js
 node --check crates/recode-server/ui/browser_os.js

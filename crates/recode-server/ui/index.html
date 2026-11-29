@@ -17,6 +17,7 @@
     <script src="/aside.js" defer></script>
     <script src="/rl.js" defer></script>
     <script src="/webgpu.js" defer></script>
+    <script src="/browser_linux.js" defer></script>
     <script src="/browser_os.js" defer></script>
     <script src="/dashboard.js" defer></script>
   </head>
@@ -2628,6 +2629,9 @@
             Verify recode-wasm
           </button>
         </div>
+        <div class="webgpu-progress-track" id="webgpu-progress-wrap" hidden>
+          <div class="webgpu-progress-bar" id="webgpu-progress-bar"></div>
+        </div>
         <div class="models-banner" id="webgpu-feedback" hidden></div>
       </div>
 
@@ -2687,6 +2691,18 @@
         />
         <button type="submit" class="button primary btn-xs">Open folder</button>
       </form>
+      <div class="theme-pop-section">
+        <div class="theme-pop-label">
+          <span>Browser OS &amp; Local Bridge</span>
+          <span class="theme-pop-hint">OPFS &lt;-&gt; Local</span>
+        </div>
+        <div class="workspace-bridge-row">
+          <button type="button" class="button secondary btn-xs" id="export-zip-btn">
+            Export Workspace (.zip)
+          </button>
+          <span class="theme-pop-hint">Local CLI: <code>recode dashboard</code></span>
+        </div>
+      </div>
     </aside>
 
     <aside
