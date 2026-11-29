@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="/dashboard.css" />
     <script src="/receipt.js" defer></script>
     <script src="/backdrop.js" defer></script>
+    <script src="/commands.js" defer></script>
     <script src="/dashboard.js" defer></script>
   </head>
   <body>
@@ -202,11 +203,50 @@
             </span>
             <span>Sandbox</span>
           </button>
+
+          <button
+            type="button"
+            class="rail-item"
+            id="nav-cli"
+            role="tab"
+            aria-selected="false"
+            aria-controls="cli-view"
+            aria-label="Claude &amp; Codex CLI"
+          >
+            <span class="rail-icon" aria-hidden="true">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <rect
+                  x="2.8"
+                  y="3.8"
+                  width="14.4"
+                  height="12.4"
+                  rx="2.6"
+                  fill="currentColor"
+                  fill-opacity="0.14"
+                />
+                <path d="M6.4 8l2.5 2-2.5 2M10.5 12h3.1M14.2 7.2h.01" />
+              </svg>
+            </span>
+            <span>Claude &amp; Codex</span>
+          </button>
         </nav>
 
-        <div
+        <button
+          type="button"
           class="rail-guard-pill"
-          title="Guarded execution: review edits and diffs before applying changes."
+          id="perm-trigger"
+          aria-haspopup="dialog"
+          aria-expanded="false"
+          title="Click to switch permission level (Guarded Ask, Workspace Auto, or Full Access)"
         >
           <span class="rail-note-icon" aria-hidden="true">
             <svg
@@ -227,8 +267,8 @@
               <path d="M7.6 10.1l1.7 1.7 3.3-3.5" />
             </svg>
           </span>
-          <span>Guarded · Review diffs</span>
-        </div>
+          <span id="perm-label">Guarded · Ask</span>
+        </button>
 
         <div class="rail-footer">
           <span class="status-dot" aria-hidden="true"></span> Local session
@@ -640,10 +680,17 @@
               </section>
 
               <form class="composer" id="composer">
+                <div
+                  class="slash-palette"
+                  id="slash-palette"
+                  role="listbox"
+                  aria-label="Slash commands"
+                  hidden
+                ></div>
                 <textarea
                   id="prompt"
                   rows="3"
-                  placeholder="Ask Recodeing to explore, plan, or edit code… (@ files)"
+                  placeholder="Ask Recodeing to explore, plan, or edit code… (/ commands, @ files)"
                   maxlength="12000"
                   required
                 ></textarea>
@@ -1360,6 +1407,126 @@
                 </form>
               </div>
             </section>
+
+            <section
+              class="conversation secondary-view"
+              id="cli-view"
+              role="tabpanel"
+              aria-labelledby="cli-title"
+              hidden
+            >
+              <div class="secondary-head">
+                <div>
+                  <h1 id="cli-title">Claude &amp; Codex CLI</h1>
+                  <p>
+                    Run local <code>claude</code> or <code>codex</code> directly inside
+                    this workspace with your active permission tier.
+                  </p>
+                </div>
+                <div class="secondary-actions">
+                  <span class="session-state" id="cli-perm-badge">Ask</span>
+                  <span class="session-state" id="cli-status-pill">Idle</span>
+                </div>
+              </div>
+
+              <div class="cli-toolbar">
+                <div class="cli-tool-switch" id="cli-tool-pills">
+                  <button
+                    type="button"
+                    class="font-pill active"
+                    id="cli-tool-claude"
+                    data-cli-tool="claude"
+                  >
+                    Claude Code
+                  </button>
+                  <button
+                    type="button"
+                    class="font-pill"
+                    id="cli-tool-codex"
+                    data-cli-tool="codex"
+                  >
+                    Codex CLI
+                  </button>
+                </div>
+
+                <div class="cli-mode-switch" id="cli-mode-pills">
+                  <button
+                    type="button"
+                    class="font-pill active"
+                    data-cli-mode="turn"
+                  >
+                    Prompt turn
+                  </button>
+                  <button
+                    type="button"
+                    class="font-pill"
+                    data-cli-mode="interactive"
+                  >
+                    Interactive PTY
+                  </button>
+                </div>
+
+                <div class="cli-toolbar-actions">
+                  <button
+                    type="button"
+                    class="button quiet btn-xs"
+                    id="cli-ctrlc-btn"
+                    disabled
+                  >
+                    Ctrl-C
+                  </button>
+                  <button
+                    type="button"
+                    class="button quiet btn-xs"
+                    id="cli-stop-btn"
+                    disabled
+                  >
+                    Stop
+                  </button>
+                  <button
+                    type="button"
+                    class="button quiet btn-xs"
+                    id="cli-clear-btn"
+                  >
+                    Clear
+                  </button>
+                  <button
+                    type="button"
+                    class="button secondary btn-xs"
+                    id="cli-send-thread-btn"
+                  >
+                    Send to thread
+                  </button>
+                </div>
+              </div>
+
+              <div class="cli-banner models-banner" id="cli-feedback" hidden></div>
+
+              <div class="sandbox-console-card cli-console-card">
+                <div class="sandbox-console-bar">
+                  <span class="sandbox-console-label" id="cli-cwd-label">Workspace ready</span>
+                  <span class="theme-pop-hint" id="cli-detected-hint">Checking local CLIs…</span>
+                </div>
+                <pre class="sandbox-output cli-console" id="cli-console">Choose Claude Code or Codex CLI above, type a prompt (or switch to Interactive PTY and click Start), and run directly in your active project.</pre>
+                <form class="sandbox-cmd-form cli-input-form" id="cli-form">
+                  <span class="sandbox-prompt-mark mono" aria-hidden="true">&gt;</span>
+                  <input
+                    id="cli-input"
+                    type="text"
+                    maxlength="16000"
+                    autocomplete="off"
+                    placeholder="Ask Claude/Codex a task, or press Run in Interactive PTY mode…"
+                  />
+                  <button
+                    type="submit"
+                    class="button primary"
+                    id="cli-run-btn"
+                  >
+                    Run
+                  </button>
+                </form>
+              </div>
+            </section>
           </div>
 
           <aside class="inspector" aria-label="Session details">
@@ -1763,6 +1930,90 @@
       <div class="changes-layout">
         <ul class="changes-file-list" id="changes-file-list"></ul>
         <pre class="changes-diff-preview" id="changes-diff-preview">Select a changed file to inspect its unified diff.</pre>
+      </div>
+    </aside>
+
+    <aside
+      class="models-modal perm-popover"
+      id="perm-popover"
+      role="dialog"
+      aria-label="Execution permissions"
+      hidden
+    >
+      <div class="theme-pop-head">
+        <div>
+          <strong>Execution Permissions</strong>
+          <small>Controls tool edits, terminal commands &amp; embedded CLI flags</small>
+        </div>
+        <button
+          type="button"
+          class="button quiet btn-xs"
+          id="perm-close"
+          aria-label="Close permissions settings"
+        >
+          ✕
+        </button>
+      </div>
+
+      <div class="models-banner" id="perm-feedback" hidden></div>
+
+      <div class="perm-options" id="perm-options">
+        <button
+          type="button"
+          class="perm-option active"
+          data-gate="ask"
+          aria-pressed="true"
+        >
+          <div class="perm-option-head">
+            <strong>Guarded (Ask)</strong>
+            <span class="perm-tier-tag">Default</span>
+          </div>
+          <span>Require approval before writing files, running commands, or mutating pages.</span>
+        </button>
+
+        <button
+          type="button"
+          class="perm-option"
+          data-gate="workspace"
+          aria-pressed="false"
+        >
+          <div class="perm-option-head">
+            <strong>Workspace Auto</strong>
+            <span class="perm-tier-tag">Project</span>
+          </div>
+          <span>Automatically apply edits inside the active workspace (`acceptEdits` / `--full-auto`).</span>
+        </button>
+
+        <button
+          type="button"
+          class="perm-option danger"
+          data-gate="free"
+          aria-pressed="false"
+        >
+          <div class="perm-option-head">
+            <strong>Full Access</strong>
+            <span class="perm-tier-tag warn">Unrestricted</span>
+          </div>
+          <span>Unrestricted tools, commands, and permissionless CLI execution (`--gate free`).</span>
+        </button>
+      </div>
+
+      <div class="perm-confirm-bar" id="perm-full-confirm" hidden>
+        <p>
+          <strong>Confirm Full Access?</strong> Agents and embedded CLIs can modify files and execute commands without prompts.
+        </p>
+        <div class="secondary-actions">
+          <button type="button" class="button secondary btn-xs" id="perm-full-confirm-btn">
+            Confirm Full Access
+          </button>
+          <button type="button" class="button quiet btn-xs" id="perm-full-cancel-btn">
+            Cancel
+          </button>
+        </div>
+      </div>
+
+      <div class="theme-pop-hint" id="perm-shortcut-hint">
+        Tip: Type <code>/perm ask</code>, <code>/perm workspace</code>, or <code>/perm full</code> anytime in chat.
       </div>
     </aside>
   </body>

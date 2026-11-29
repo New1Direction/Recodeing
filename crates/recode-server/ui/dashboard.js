@@ -203,6 +203,35 @@ const ui = Object.fromEntries(
     "theme-filter-pills",
     "backdrop-toggle",
     "scene-time-pills",
+    "nav-cli",
+    "cli-view",
+    "perm-trigger",
+    "perm-label",
+    "perm-popover",
+    "perm-close",
+    "perm-feedback",
+    "perm-options",
+    "perm-full-confirm",
+    "perm-full-confirm-btn",
+    "perm-full-cancel-btn",
+    "slash-palette",
+    "cli-perm-badge",
+    "cli-status-pill",
+    "cli-tool-pills",
+    "cli-tool-claude",
+    "cli-tool-codex",
+    "cli-mode-pills",
+    "cli-ctrlc-btn",
+    "cli-stop-btn",
+    "cli-clear-btn",
+    "cli-send-thread-btn",
+    "cli-feedback",
+    "cli-cwd-label",
+    "cli-detected-hint",
+    "cli-console",
+    "cli-form",
+    "cli-input",
+    "cli-run-btn",
   ].map((id) => [id, $(id)]),
 );
 const appShell = document.querySelector(".app-shell");
@@ -292,6 +321,14 @@ let themeFilter = "all";
 let backdropEnabled = true;
 let sceneTimeOverride = "auto";
 let latestMeterSnapshot = { pct: "--", tokens: "0", cost: "$0.00" };
+let currentPermissionMode = "ask";
+let selectedCliTool = "claude";
+let selectedCliMode = "turn";
+let cliRunning = false;
+let cliPollTimer = null;
+let cliLastOutputText = "";
+let slashSuggestions = [];
+let slashActiveIndex = 0;
 let streaming = {
   thinkingEl: null,
   thinkingText: "",
@@ -495,6 +532,7 @@ function switchView(view) {
     },
     swarm: { nav: ui["nav-swarm"], panel: ui["swarm-view"], label: "Orchestration" },
     sandbox: { nav: ui["nav-sandbox"], panel: ui["sandbox-view"], label: "Instant Sandbox" },
+    cli: { nav: ui["nav-cli"], panel: ui["cli-view"], label: "Claude & Codex CLI" },
   };
   for (const [key, item] of Object.entries(map)) {
     const selected = key === view;
@@ -507,13 +545,14 @@ function switchView(view) {
   if (ui["breadcrumb-view"] && map[view]) {
     ui["breadcrumb-view"].textContent = map[view].label;
   }
-  syncInspectorVisibility();
+syncInspectorVisibility();
   if (view === "sessions") loadSavedTakes();
   if (view === "swarm") {
     void loadOrchestratorConfig();
     void loadLearnSuggestions();
   }
   if (view === "sandbox") void loadSandboxStatus();
+  if (view === "cli") void loadCliStatus();
 }
 
 function appendInlineMarkdown(parent, rawText) {
@@ -1227,11 +1266,13 @@ function showReady(event) {
   syncModelSwitcher(provider, model, event.available_models);
   loadSavedTakes();
   loadThemes();
+  void loadPermissions();
+  void loadCliStatus();
   void loadProviders(true);
   void loadOrchestratorConfig();
   void loadWorkspaces();
   void loadChanges(false);
-  syncInspectorVisibility();
+syncInspectorVisibility();
   if (event.editor_context !== null && event.editor_context !== undefined)
     showEditorContext(event.editor_context);
   setStatus("Ready", "Send a task to start");
@@ -1746,6 +1787,7 @@ ui.composer.addEventListener("submit", async (event) => {
   event.preventDefault();
   closeOrchestratorMenu();
   closeDeliveryMenu();
+  hideSlashPalette();
   if (pendingAction) {
     try {
       await pendingAction;
@@ -1755,6 +1797,12 @@ ui.composer.addEventListener("submit", async (event) => {
   }
   const text = ui.prompt.value;
   if (!text.trim()) return;
+  const parsed = window.RecodeCommands?.parseInput(text);
+  if (parsed && parsed.kind === "command") {
+    ui.prompt.value = "";
+    await executeSlashCommand(parsed);
+    return;
+  }
   if (activeOrchestrator === "auto") {
     await routePromptIfAuto(text);
   }
@@ -1779,7 +1827,59 @@ ui.composer.addEventListener("submit", async (event) => {
   }
 });
 
+ui.prompt.addEventListener("input", () => {
+  updateSlashPalette();
+});
+
 ui.prompt.addEventListener("keydown", (event) => {
+  const palette = ui["slash-palette"];
+  const paletteOpen = Boolean(palette && !palette.hidden && slashSuggestions.length > 0);
+  if (paletteOpen) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      slashActiveIndex = (slashActiveIndex + 1) % slashSuggestions.length;
+      renderSlashPaletteSelection();
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      slashActiveIndex = (slashActiveIndex - 1 + slashSuggestions.length) % slashSuggestions.length;
+      renderSlashPaletteSelection();
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      hideSlashPalette();
+      return;
+    }
+    if (event.key === "Tab") {
+      event.preventDefault();
+      const chosen = slashSuggestions[slashActiveIndex] || slashSuggestions[0];
+      if (chosen) {
+        ui.prompt.value = chosen.argHint ? `/${chosen.name} ` : `/${chosen.name}`;
+        updateSlashPalette();
+      }
+      return;
+    }
+    if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+      const trimmed = ui.prompt.value.trim();
+      const hasArgs = /\s/.test(trimmed);
+      if (!hasArgs) {
+        event.preventDefault();
+        const chosen = slashSuggestions[slashActiveIndex] || slashSuggestions[0];
+        if (chosen) {
+          if (chosen.argHint) {
+            ui.prompt.value = `/${chosen.name} `;
+            updateSlashPalette();
+          } else {
+            ui.prompt.value = `/${chosen.name}`;
+            ui.composer.requestSubmit();
+          }
+        }
+        return;
+      }
+    }
+  }
   if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
     event.preventDefault();
     ui.composer.requestSubmit();
@@ -1870,6 +1970,7 @@ ui["nav-session"]?.addEventListener("click", () => switchView("session"));
 ui["nav-sessions"]?.addEventListener("click", () => switchView("sessions"));
 ui["nav-swarm"]?.addEventListener("click", () => switchView("swarm"));
 ui["nav-sandbox"]?.addEventListener("click", () => switchView("sandbox"));
+ui["nav-cli"]?.addEventListener("click", () => switchView("cli"));
 ui["saved-sessions-refresh"]?.addEventListener("click", () => loadSavedTakes());
 ui["saved-sessions-new"]?.addEventListener("click", () => {
   pendingAction = startNewSession();
@@ -1880,7 +1981,7 @@ ui["sidebar-new-session"]?.addEventListener("click", () => {
 ui["inspector-toggle"]?.addEventListener("click", () => {
   const currentlyShown = !appShell?.classList.contains("inspector-collapsed");
   inspectorPinned = !currentlyShown;
-  syncInspectorVisibility();
+syncInspectorVisibility();
 });
 ui["models-trigger"]?.addEventListener("click", (event) => {
   event.stopPropagation();
@@ -1991,6 +2092,15 @@ document.addEventListener("click", (event) => {
   if (cMod && !cMod.hidden && !cMod.contains(event.target) && !cBtn?.contains(event.target)) {
     closeChangesModal();
   }
+  const pPop = ui["perm-popover"];
+  const pBtn = ui["perm-trigger"];
+  if (pPop && !pPop.hidden && !pPop.contains(event.target) && !pBtn?.contains(event.target)) {
+    closePermPopover();
+  }
+  const sPal = ui["slash-palette"];
+  if (sPal && !sPal.hidden && !sPal.contains(event.target) && event.target !== ui.prompt) {
+    hideSlashPalette();
+  }
 });
 
 document.addEventListener("keydown", (event) => {
@@ -2001,6 +2111,8 @@ document.addEventListener("keydown", (event) => {
     closeModelsModal();
     closeWorkspacePopover();
     closeChangesModal();
+    closePermPopover();
+    hideSlashPalette();
   }
 });
 
@@ -4089,6 +4201,517 @@ setInterval(() => {
     );
   }
 }, 5 * 60 * 1000);
+
+function renderPermissionUi(data) {
+  const mode = typeof data?.gate_mode === "string" ? data.gate_mode : currentPermissionMode;
+  currentPermissionMode = mode;
+
+  const badgeText =
+    mode === "free"
+      ? "Full Access"
+      : mode === "workspace"
+        ? "Workspace Auto"
+        : "Guarded · Ask";
+
+  if (ui["perm-label"]) {
+    ui["perm-label"].textContent = badgeText;
+  }
+  if (ui["perm-trigger"]) {
+    ui["perm-trigger"].classList.toggle("is-workspace", mode === "workspace");
+    ui["perm-trigger"].classList.toggle("is-full", mode === "free");
+  }
+  if (ui["cli-perm-badge"]) {
+    ui["cli-perm-badge"].textContent = badgeText;
+  }
+  ui["perm-options"]?.querySelectorAll(".perm-option").forEach((btn) => {
+    const activeOpt = btn.dataset.gate === mode;
+    btn.classList.toggle("active", activeOpt);
+    btn.setAttribute("aria-pressed", activeOpt ? "true" : "false");
+  });
+}
+
+function closePermPopover() {
+  if (ui["perm-popover"]) ui["perm-popover"].hidden = true;
+  if (ui["perm-full-confirm"]) ui["perm-full-confirm"].hidden = true;
+  ui["perm-trigger"]?.setAttribute("aria-expanded", "false");
+}
+
+function openPermPopover() {
+  closeOrchestratorMenu();
+  closeDeliveryMenu();
+  closeThemePopover();
+  closeModelsModal();
+  closeWorkspacePopover();
+  closeChangesModal();
+  if (!ui["perm-popover"]) return;
+  ui["perm-popover"].hidden = false;
+  ui["perm-trigger"]?.setAttribute("aria-expanded", "true");
+  setBanner(ui["perm-feedback"], "");
+  void loadPermissions();
+}
+
+async function loadPermissions() {
+  try {
+    const res = await fetch("/api/permissions", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    renderPermissionUi(data);
+  } catch {
+    // Non-fatal in mock/unavailable state.
+  }
+}
+
+async function setPermissionMode(mode, confirmFullAccess = false) {
+  if (mode === "free" && !confirmFullAccess) {
+    if (ui["perm-full-confirm"]) ui["perm-full-confirm"].hidden = false;
+    return false;
+  }
+  try {
+    const res = await fetch("/api/permissions", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({
+        gate_mode: mode,
+        confirm_full_access: Boolean(confirmFullAccess),
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["perm-feedback"], safe(data.error || "Could not update permissions."), "error");
+      return false;
+    }
+    if (ui["perm-full-confirm"]) ui["perm-full-confirm"].hidden = true;
+    renderPermissionUi(data);
+    setBanner(
+      ui["perm-feedback"],
+      `Permissions switched to ${safe(data.label || mode)}${data.restarted ? " (session updated)" : ""}.`,
+      "ok",
+    );
+    void loadCliStatus();
+    return true;
+  } catch {
+    setBanner(ui["perm-feedback"], "Could not update permissions.", "error");
+    return false;
+  }
+}
+
+function hideSlashPalette() {
+  slashSuggestions = [];
+  slashActiveIndex = 0;
+  if (ui["slash-palette"]) {
+    ui["slash-palette"].hidden = true;
+    ui["slash-palette"].replaceChildren();
+  }
+}
+
+function renderSlashPaletteSelection() {
+  const box = ui["slash-palette"];
+  if (!box) return;
+  box.querySelectorAll(".slash-item").forEach((el, idx) => {
+    const isSelected = idx === slashActiveIndex;
+    el.classList.toggle("active", isSelected);
+    el.setAttribute("aria-selected", isSelected ? "true" : "false");
+  });
+}
+
+function updateSlashPalette() {
+  const box = ui["slash-palette"];
+  if (!box || !window.RecodeCommands) return;
+  const raw = ui.prompt.value;
+  const trimmed = raw.trimStart();
+  if (!trimmed.startsWith("/") || trimmed.includes("\n")) {
+    hideSlashPalette();
+    return;
+  }
+  const matches = window.RecodeCommands.suggest(raw, 8);
+  if (!matches || matches.length === 0) {
+    hideSlashPalette();
+    return;
+  }
+  slashSuggestions = matches;
+  if (slashActiveIndex >= matches.length) {
+    slashActiveIndex = 0;
+  }
+  box.replaceChildren();
+  matches.forEach((cmd, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `slash-item${idx === slashActiveIndex ? " active" : ""}`;
+    btn.setAttribute("role", "option");
+    btn.setAttribute("aria-selected", idx === slashActiveIndex ? "true" : "false");
+
+    const cmdSpan = document.createElement("span");
+    cmdSpan.className = "slash-cmd";
+    cmdSpan.textContent = safe(cmd.usage);
+
+    const descSpan = document.createElement("span");
+    descSpan.className = "slash-desc";
+    descSpan.textContent = safe(cmd.description);
+
+    const catSpan = document.createElement("span");
+    catSpan.className = "slash-cat";
+    catSpan.textContent = safe(cmd.category);
+
+    btn.append(cmdSpan, descSpan, catSpan);
+    btn.addEventListener("mousedown", (ev) => {
+      ev.preventDefault();
+      if (cmd.argHint) {
+        ui.prompt.value = `/${cmd.name} `;
+        updateSlashPalette();
+        ui.prompt.focus();
+      } else {
+        ui.prompt.value = `/${cmd.name}`;
+        hideSlashPalette();
+        ui.composer.requestSubmit();
+      }
+    });
+    box.append(btn);
+  });
+  box.hidden = false;
+}
+
+async function executeSlashCommand(parsed) {
+  const args = safe(parsed.args || "").trim();
+  switch (parsed.name) {
+    case "perm": {
+      if (!args) {
+        openPermPopover();
+        return;
+      }
+      const norm = window.RecodeCommands?.normalizePermissionTier(args);
+      if (!norm) {
+        entry(
+          "warning",
+          "Unknown permission tier",
+          args,
+          "Use `/perm ask`, `/perm workspace`, or `/perm full`.",
+        );
+        return;
+      }
+      if (norm === "free") {
+        openPermPopover();
+        if (ui["perm-full-confirm"]) ui["perm-full-confirm"].hidden = false;
+        return;
+      }
+      const ok = await setPermissionMode(norm, false);
+      if (ok) {
+        entry(
+          "status",
+          "Permissions updated",
+          norm === "workspace" ? "Workspace Auto" : "Guarded · Ask",
+          "Active agent and CLI permissions updated.",
+        );
+      }
+      return;
+    }
+    case "claude":
+    case "codex": {
+      selectedCliTool = parsed.name;
+      switchView("cli");
+      renderCliToolAndModeButtons();
+      if (args) {
+        selectedCliMode = "turn";
+        renderCliToolAndModeButtons();
+        await runCliCommand(selectedCliTool, "turn", args);
+      }
+      return;
+    }
+    case "browser":
+    case "webmcp": {
+      entry(
+        "status",
+        parsed.name === "webmcp" ? "WebMCP Tools" : "Recode Aside Browser",
+        "Coming in Phase 2 / 3",
+        "Phase 1 (Permissions, `/` Slash Commands & Claude/Codex CLI) is active; Recode Aside Browser & WebMCP land next.",
+      );
+      return;
+    }
+    case "mode": {
+      const target = args.toLowerCase();
+      if (!ORCHESTRATORS[target]) {
+        entry(
+          "warning",
+          "Unknown orchestrator mode",
+          args || "(missing)",
+          "Use `/mode fast`, `/mode plan`, `/mode auto`, or `/mode team`.",
+        );
+        return;
+      }
+      if (sessionMode === "live") {
+        await switchOrchestrator(target);
+      } else {
+        renderOrchestratorUi(target);
+      }
+      entry("status", "Mode switched", ORCHESTRATORS[target].label, ORCHESTRATORS[target].desc);
+      return;
+    }
+    case "model": {
+      openModelsModal();
+      return;
+    }
+    case "theme": {
+      if (args) {
+        const q = args.toLowerCase();
+        const found = loadedThemes.find(
+          (t) => t.id.toLowerCase() === q || t.name.toLowerCase().includes(q),
+        );
+        if (found) {
+          activeThemeId = found.id;
+          activeFontOverride = null;
+          applyTheme(found, null);
+          void persistThemeSelection(found.id, null);
+          entry("status", "Theme applied", safe(found.name), "Updated dashboard theme and backdrop.");
+          return;
+        }
+      }
+      const pop = ui["theme-popover"];
+      if (pop) {
+        pop.hidden = false;
+        ui["theme-trigger"]?.setAttribute("aria-expanded", "true");
+        if (loadedThemes.length === 0) void loadThemes();
+      }
+      return;
+    }
+    case "changes": {
+      openChangesModal();
+      return;
+    }
+    case "checkpoint": {
+      await createCheckpoint();
+      return;
+    }
+    case "rewind": {
+      await rewindToCheckpoint();
+      return;
+    }
+    case "sandbox": {
+      switchView("sandbox");
+      if (args && ui["sandbox-cmd-input"]) {
+        ui["sandbox-cmd-input"].value = args;
+      }
+      return;
+    }
+    case "new": {
+      await startNewSession();
+      return;
+    }
+    case "help": {
+      const list = (window.RecodeCommands?.commands || [])
+        .map((c) => `${c.usage} — ${c.description}`)
+        .join("\n");
+      entry("status", "Slash Commands (Effect 4)", `${window.RecodeCommands?.commands?.length || 0} available`, list);
+      return;
+    }
+  }
+}
+
+function renderCliToolAndModeButtons() {
+  ui["cli-tool-pills"]?.querySelectorAll("[data-cli-tool]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.cliTool === selectedCliTool);
+  });
+  ui["cli-mode-pills"]?.querySelectorAll("[data-cli-mode]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.cliMode === selectedCliMode);
+  });
+  if (ui["cli-run-btn"]) {
+    ui["cli-run-btn"].textContent =
+      cliRunning && selectedCliMode === "interactive" ? "Send" : "Run";
+  }
+}
+
+function renderCliState(data) {
+  if (!data || typeof data !== "object") return;
+  cliRunning = Boolean(data.running);
+  if (ui["cli-status-pill"]) {
+    ui["cli-status-pill"].textContent = cliRunning
+      ? `Running · ${safe(data.tool || selectedCliTool)}`
+      : data.exit_code !== null && data.exit_code !== undefined
+        ? `Exited (${data.exit_code})`
+        : "Idle";
+  }
+  if (ui["cli-cwd-label"] && data.project) {
+    ui["cli-cwd-label"].textContent = `Workspace: ${safe(data.project)}`;
+  }
+  if (ui["cli-perm-badge"] && data.gate_mode) {
+    ui["cli-perm-badge"].textContent =
+      data.gate_mode === "free"
+        ? "Full Access"
+        : data.gate_mode === "workspace"
+          ? "Workspace Auto"
+          : "Guarded · Ask";
+  }
+  if (Array.isArray(data.tools) && ui["cli-detected-hint"]) {
+    const summary = data.tools
+      .map((t) => `${safe(t.label)}: ${t.installed ? "installed" : "missing"}`)
+      .join(" · ");
+    ui["cli-detected-hint"].textContent = summary;
+  }
+  if (ui["cli-stop-btn"]) ui["cli-stop-btn"].disabled = !cliRunning;
+  if (ui["cli-ctrlc-btn"]) {
+    ui["cli-ctrlc-btn"].disabled = !cliRunning || data.mode !== "interactive";
+  }
+  renderCliToolAndModeButtons();
+
+  if (Array.isArray(data.lines) && data.lines.length > 0 && ui["cli-console"]) {
+    const rendered = data.lines
+      .map((l) => safe(l.text || ""))
+      .join("\n");
+    cliLastOutputText = rendered;
+    ui["cli-console"].textContent = rendered;
+    ui["cli-console"].scrollTop = ui["cli-console"].scrollHeight;
+  }
+
+  if (cliRunning && !cliPollTimer) {
+    cliPollTimer = setInterval(() => {
+      void loadCliStatus();
+    }, 650);
+  } else if (!cliRunning && cliPollTimer) {
+    clearInterval(cliPollTimer);
+    cliPollTimer = null;
+  }
+}
+
+async function loadCliStatus() {
+  try {
+    const res = await fetch("/api/cli/status", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    renderCliState(data);
+  } catch {
+    // Non-fatal in offline/unavailable state.
+  }
+}
+
+async function runCliCommand(tool, mode, prompt) {
+  setBanner(ui["cli-feedback"], "");
+  try {
+    const res = await fetch("/api/cli/run", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ tool, mode, prompt }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["cli-feedback"], safe(data.error || "Could not start CLI."), "error");
+      return;
+    }
+    if (ui["cli-input"]) ui["cli-input"].value = "";
+    renderCliState(data);
+  } catch {
+    setBanner(ui["cli-feedback"], "Could not start CLI process.", "error");
+  }
+}
+
+async function sendCliInput(input, signal = null) {
+  try {
+    const res = await fetch("/api/cli/input", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ data: input, signal }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["cli-feedback"], safe(data.error || "Could not send input."), "error");
+      return;
+    }
+    if (!signal && ui["cli-input"]) ui["cli-input"].value = "";
+    renderCliState(data);
+  } catch {
+    setBanner(ui["cli-feedback"], "Could not send input to CLI.", "error");
+  }
+}
+
+async function stopCliProcess() {
+  try {
+    const res = await fetch("/api/cli/stop", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    renderCliState(data);
+  } catch {
+    // Non-fatal.
+  }
+}
+
+async function clearCliConsole() {
+  cliLastOutputText = "";
+  if (ui["cli-console"]) {
+    ui["cli-console"].textContent = "Console cleared.";
+  }
+  try {
+    await fetch("/api/cli/clear", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+    });
+  } catch {
+    // Non-fatal.
+  }
+}
+
+ui["perm-trigger"]?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  if (ui["perm-popover"]?.hidden) openPermPopover();
+  else closePermPopover();
+});
+ui["perm-close"]?.addEventListener("click", closePermPopover);
+ui["perm-options"]?.querySelectorAll(".perm-option").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const gate = btn.dataset.gate;
+    if (!gate) return;
+    void setPermissionMode(gate, false);
+  });
+});
+ui["perm-full-confirm-btn"]?.addEventListener("click", () => {
+  void setPermissionMode("free", true);
+});
+ui["perm-full-cancel-btn"]?.addEventListener("click", () => {
+  if (ui["perm-full-confirm"]) ui["perm-full-confirm"].hidden = true;
+});
+
+ui["cli-tool-pills"]?.querySelectorAll("[data-cli-tool]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    selectedCliTool = btn.dataset.cliTool || "claude";
+    renderCliToolAndModeButtons();
+  });
+});
+ui["cli-mode-pills"]?.querySelectorAll("[data-cli-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    selectedCliMode = btn.dataset.cliMode || "turn";
+    renderCliToolAndModeButtons();
+  });
+});
+ui["cli-form"]?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const value = ui["cli-input"]?.value || "";
+  if (cliRunning && selectedCliMode === "interactive") {
+    void sendCliInput(value, null);
+  } else {
+    void runCliCommand(selectedCliTool, selectedCliMode, value);
+  }
+});
+ui["cli-stop-btn"]?.addEventListener("click", () => void stopCliProcess());
+ui["cli-ctrlc-btn"]?.addEventListener("click", () => void sendCliInput("", "ctrl_c"));
+ui["cli-clear-btn"]?.addEventListener("click", () => void clearCliConsole());
+ui["cli-send-thread-btn"]?.addEventListener("click", () => {
+  const snippet = (cliLastOutputText || ui["cli-console"]?.textContent || "").trim();
+  if (!snippet) return;
+  const bounded = snippet.length > 6000 ? snippet.slice(-6000) : snippet;
+  ui.prompt.value = `Review output from ${selectedCliTool} CLI:\n\`\`\`\n${bounded}\n\`\`\`\n`;
+  switchView("session");
+  ui.prompt.focus();
+});
 
 syncInspectorVisibility();
 syncArenaMixSelects([]);

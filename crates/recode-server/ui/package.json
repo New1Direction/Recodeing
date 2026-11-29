@@ -1,0 +1,10 @@
+{
+  "name": "recode-dashboard-ui",
+  "private": true,
+  "dependencies": {
+    "effect": "^4.1.0"
+  },
+  "scripts": {
+    "build": "bash ../../../scripts/build-ui.sh"
+  }
+}

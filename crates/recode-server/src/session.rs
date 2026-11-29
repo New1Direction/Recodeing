@@ -107,15 +107,17 @@ pub(crate) fn build_live_args(
     model: Option<&str>,
     orchestrator: &str,
     resume_take_id: Option<&str>,
+    gate_mode: Option<&str>,
 ) -> Vec<OsString> {
-    let mut out = Vec::with_capacity(base_args.len() + 12);
+    let mut out = Vec::with_capacity(base_args.len() + 14);
     let mut i = 0;
     while i < base_args.len() {
         let arg = &base_args[i];
         if (arg == "--provider"
             || arg == "--model"
             || arg == "--resume"
-            || arg == "--max-requests")
+            || arg == "--max-requests"
+            || arg == "--gate")
             && i + 1 < base_args.len()
         {
             i += 2;
@@ -139,6 +141,10 @@ pub(crate) fn build_live_args(
     if let Some(m) = model {
         out.push("--model".into());
         out.push(m.into());
+    }
+    if let Some(gate) = gate_mode {
+        out.push("--gate".into());
+        out.push(gate.into());
     }
     match orchestrator {
         "plan" => {
@@ -182,6 +188,7 @@ struct LiveChildState {
     subagent_model: Option<String>,
     orch_env: Option<RuntimeOrchEnv>,
     orchestrator: String,
+    gate_mode: Option<String>,
     active_take_id: Option<String>,
     history: Vec<String>,
     stream_thinking: String,
@@ -216,6 +223,7 @@ impl LiveSessionManager {
                 subagent_model,
                 orch_env: None,
                 orchestrator: "fast".into(),
+                gate_mode: None,
                 active_take_id: None,
                 history: Vec::new(),
                 stream_thinking: String::new(),
@@ -243,6 +251,7 @@ impl LiveSessionManager {
             guard.model.as_deref(),
             &guard.orchestrator,
             resume_take_id,
+            guard.gate_mode.as_deref(),
         );
         let mut cmd = Command::new(&shared.config.executable);
         cmd.args(&args)
@@ -393,6 +402,20 @@ impl LiveSessionManager {
         self.stop_current_child().await;
         let mut guard = self.inner.lock().await;
         guard.orchestrator = orchestrator;
+        guard.active_turn = false;
+        let resume_id = guard.active_take_id.clone();
+        Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;
+        Ok(resume_id)
+    }
+
+    pub(crate) async fn switch_gate_mode(
+        &self,
+        shared: &Arc<Shared>,
+        gate_mode: String,
+    ) -> Result<Option<String>, &'static str> {
+        self.stop_current_child().await;
+        let mut guard = self.inner.lock().await;
+        guard.gate_mode = Some(gate_mode);
         guard.active_turn = false;
         let resume_id = guard.active_take_id.clone();
         Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;

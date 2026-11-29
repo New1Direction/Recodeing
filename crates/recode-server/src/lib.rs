@@ -4,6 +4,8 @@
 
 mod arena_api;
 mod changes_api;
+mod cli_api;
+mod permissions_api;
 mod providers_api;
 mod router_api;
 mod sandbox_api;
@@ -51,6 +53,7 @@ const HTML: &str = include_str!("../ui/index.html");
 const CSS: &str = include_str!("../ui/dashboard.css");
 const JS: &str = include_str!("../ui/dashboard.js");
 const BACKDROP_JS: &str = include_str!("../ui/backdrop.js");
+const COMMANDS_JS: &str = include_str!("../ui/commands.js");
 const RECEIPT_JS: &str = include_str!("../ui/receipt.js");
 
 /// A selectable provider and model pair exposed to live dashboards.
@@ -171,6 +174,8 @@ pub(crate) struct Shared {
     pub(crate) routing_state: std::sync::Mutex<RoutingSelectionState>,
     pub(crate) last_route: std::sync::Mutex<Option<router_api::RouteDecisionView>>,
     pub(crate) checkpoints: std::sync::Mutex<Vec<changes_api::CheckpointEntry>>,
+    pub(crate) permission_state: std::sync::Mutex<permissions_api::PermissionState>,
+    pub(crate) cli_manager: Arc<cli_api::CliManager>,
     pub(crate) project_dir: std::sync::RwLock<PathBuf>,
     pub(crate) sandbox_manager: Arc<sandbox_api::SandboxManager>,
     pub(crate) dirs_override: Option<recode_core::paths::Dirs>,
@@ -236,6 +241,7 @@ impl Dashboard {
             subagent_model: config.initial_subagent_model.clone(),
         };
         let initial_project = config.project.clone();
+        let initial_perm = permissions_api::PermissionState::from_intro_gate(&config.intro.gate);
         let state = Arc::new(Shared {
             origin: format!("http://{host}"),
             host,
@@ -252,6 +258,8 @@ impl Dashboard {
             routing_state: std::sync::Mutex::new(routing_state),
             last_route: std::sync::Mutex::new(None),
             checkpoints: std::sync::Mutex::new(Vec::new()),
+            permission_state: std::sync::Mutex::new(initial_perm),
+            cli_manager: Arc::new(cli_api::CliManager::default()),
             project_dir: std::sync::RwLock::new(initial_project),
             sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
             dirs_override: None,
@@ -287,6 +295,7 @@ impl Dashboard {
                 if let Some(manager) = shutdown_state.live_manager.as_ref() {
                     manager.shutdown_graceful().await;
                 }
+                shutdown_state.cli_manager.stop().await;
                 let sb = shutdown_state.sandbox_manager.clone();
                 let _ = tokio::task::spawn_blocking(move || sb.stop()).await;
             })
@@ -306,6 +315,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/dashboard.css", get(css))
         .route("/dashboard.js", get(js))
         .route("/backdrop.js", get(backdrop_js))
+        .route("/commands.js", get(commands_js))
         .route("/receipt.js", get(receipt_js))
         .route("/favicon.ico", get(favicon))
         .route("/session", get(upgrade))
@@ -350,6 +360,15 @@ fn router(state: Arc<Shared>) -> Router {
         )
         .route("/api/learn/apply", post(arena_api::apply_learn_rules))
         .route("/api/arena/run", post(arena_api::run_arena))
+        .route(
+            "/api/permissions",
+            get(permissions_api::get_permissions).post(permissions_api::set_permissions),
+        )
+        .route("/api/cli/status", get(cli_api::get_status))
+        .route("/api/cli/run", post(cli_api::run_cli))
+        .route("/api/cli/input", post(cli_api::send_cli_input))
+        .route("/api/cli/stop", post(cli_api::stop_cli))
+        .route("/api/cli/clear", post(cli_api::clear_cli))
         .with_state(state)
 }
 
@@ -490,6 +509,14 @@ async fn backdrop_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Re
         &state,
         "text/javascript; charset=utf-8",
         BACKDROP_JS,
+    )
+}
+async fn commands_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        COMMANDS_JS,
     )
 }
 async fn receipt_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
@@ -755,6 +782,8 @@ mod tests {
             }),
             last_route: std::sync::Mutex::new(None),
             checkpoints: std::sync::Mutex::new(Vec::new()),
+            permission_state: std::sync::Mutex::new(permissions_api::PermissionState::from_intro_gate("ask")),
+            cli_manager: Arc::new(cli_api::CliManager::default()),
             project_dir: std::sync::RwLock::new(PathBuf::from("/tmp/project")),
             sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
             dirs_override: None,
@@ -1049,10 +1078,13 @@ mod tests {
             Some("claude-sonnet-5-5"),
             "team",
             Some("tk_abc"),
+            Some("workspace"),
         );
         assert!(built.iter().any(|a| a == "--delegate-readonly"));
         assert!(built.iter().any(|a| a == "--delegate-edit-parallel"));
         assert!(built.iter().any(|a| a == "--resume"));
+        let gate_pos = built.iter().position(|a| a == "--gate").unwrap();
+        assert_eq!(built[gate_pos + 1], "workspace");
 
         server.abort();
     }
@@ -1547,6 +1579,123 @@ mod tests {
         assert_eq!(ajson["mode"], "preview");
         assert!(ajson["arm_a"]["label"].as_str().unwrap().contains("fable-5.2"));
         assert!(ajson["arm_b"]["label"].as_str().unwrap().contains("claude-sonnet-5-5"));
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn api_permissions_enforces_auth_and_requires_full_access_confirmation() {
+        let state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        // Unauthenticated GET must fail closed
+        let unauth = client
+            .get(format!("{base}/api/permissions"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::FORBIDDEN);
+
+        // Initial mode is guarded (ask)
+        let get_ok = client
+            .get(format!("{base}/api/permissions"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(get_ok.status(), StatusCode::OK);
+        let init_json: Value = get_ok.json().await.unwrap();
+        assert_eq!(init_json["gate_mode"], "ask");
+
+        // Switching to free/full without confirmation must be rejected
+        let reject_full = client
+            .post(format!("{base}/api/permissions"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "gate_mode": "full" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(reject_full.status(), StatusCode::BAD_REQUEST);
+
+        // Workspace Auto succeeds cleanly
+        let ws = client
+            .post(format!("{base}/api/permissions"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "gate_mode": "workspace" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ws.status(), StatusCode::OK);
+        let ws_json: Value = ws.json().await.unwrap();
+        assert_eq!(ws_json["gate_mode"], "workspace");
+
+        // Confirmed Full Access succeeds cleanly
+        let full = client
+            .post(format!("{base}/api/permissions"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "gate_mode": "full", "confirm_full_access": true }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(full.status(), StatusCode::OK);
+        let full_json: Value = full.json().await.unwrap();
+        assert_eq!(full_json["gate_mode"], "free");
+        assert_eq!(full_json["full_access_confirmed"], true);
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn api_cli_status_and_run_enforce_auth_and_allowlist() {
+        let state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        // Unauthenticated status rejected
+        let unauth = client
+            .get(format!("{base}/api/cli/status"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::FORBIDDEN);
+
+        // Authenticated status returns tools list with claude + codex
+        let st = client
+            .get(format!("{base}/api/cli/status"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(st.status(), StatusCode::OK);
+        let st_json: Value = st.json().await.unwrap();
+        assert_eq!(st_json["tools"][0]["id"], "claude");
+        assert_eq!(st_json["tools"][1]["id"], "codex");
+
+        // Arbitrary shell tool names must be rejected by strict allowlist
+        let bad_tool = client
+            .post(format!("{base}/api/cli/run"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "tool": "bash", "mode": "turn", "prompt": "id" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_tool.status(), StatusCode::BAD_REQUEST);
+
+        // Turn mode with empty prompt rejected cleanly
+        let empty_prompt = client
+            .post(format!("{base}/api/cli/run"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "tool": "claude", "mode": "turn", "prompt": "  " }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(empty_prompt.status(), StatusCode::BAD_REQUEST);
 
         server.abort();
     }
