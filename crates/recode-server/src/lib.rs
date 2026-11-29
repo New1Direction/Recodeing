@@ -60,6 +60,10 @@ const COMMANDS_JS: &str = include_str!("../ui/commands.js");
 const WEBMCP_JS: &str = include_str!("../ui/webmcp.js");
 const ASIDE_JS: &str = include_str!("../ui/aside.js");
 const RL_JS: &str = include_str!("../ui/rl.js");
+const WEBGPU_JS: &str = include_str!("../ui/webgpu.js");
+const BROWSER_OS_JS: &str = include_str!("../ui/browser_os.js");
+const WASM_JS: &str = include_str!("../ui/wasm/recode_wasm.js");
+const WASM_BG: &[u8] = include_bytes!("../ui/wasm/recode_wasm_bg.wasm");
 const RECEIPT_JS: &str = include_str!("../ui/receipt.js");
 
 /// A selectable provider and model pair exposed to live dashboards.
@@ -333,6 +337,10 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/webmcp.js", get(webmcp_js))
         .route("/aside.js", get(aside_js))
         .route("/rl.js", get(rl_js))
+        .route("/webgpu.js", get(webgpu_js))
+        .route("/browser_os.js", get(browser_os_js))
+        .route("/wasm/recode_wasm.js", get(wasm_js))
+        .route("/wasm/recode_wasm_bg.wasm", get(wasm_bg))
         .route("/receipt.js", get(receipt_js))
         .route("/favicon.ico", get(favicon))
         .route("/session", get(upgrade))
@@ -490,7 +498,7 @@ fn authenticated(headers: &HeaderMap, state: &Shared) -> bool {
 
 fn apply_security_headers(response: &mut Response, state: &Shared) {
     let csp = format!(
-        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' ws://{}; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' ws://{}; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         state.host
     );
     let headers = response.headers_mut();
@@ -531,6 +539,15 @@ fn asset(
     state: &Shared,
     content_type: &'static str,
     body: &'static str,
+) -> Response {
+    asset_bytes(headers, state, content_type, body.as_bytes())
+}
+
+fn asset_bytes(
+    headers: &HeaderMap,
+    state: &Shared,
+    content_type: &'static str,
+    body: &'static [u8],
 ) -> Response {
     if !host_matches(headers, state) {
         return StatusCode::FORBIDDEN.into_response();
@@ -578,6 +595,28 @@ async fn aside_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Respo
 }
 async fn rl_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset(&headers, &state, "text/javascript; charset=utf-8", RL_JS)
+}
+async fn webgpu_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        WEBGPU_JS,
+    )
+}
+async fn browser_os_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        BROWSER_OS_JS,
+    )
+}
+async fn wasm_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset(&headers, &state, "text/javascript; charset=utf-8", WASM_JS)
+}
+async fn wasm_bg(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_bytes(&headers, &state, "application/wasm", WASM_BG)
 }
 async fn receipt_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset(
@@ -2132,6 +2171,42 @@ mod tests {
         let tjson: Value = tuned.json().await.unwrap();
         assert_eq!(tjson["trials"].as_array().unwrap().len(), 6);
         assert!(tjson["pareto_count"].as_u64().unwrap() >= 1);
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn assets_serve_wasm_and_webgpu_with_valid_mime_and_csp() {
+        let state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        let (base, _token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        for path in ["/webgpu.js", "/browser_os.js", "/wasm/recode_wasm.js"] {
+            let res = client.get(format!("{base}{path}")).send().await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "failed fetching {path}");
+            let csp = res
+                .headers()
+                .get("content-security-policy")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            assert!(csp.contains("script-src 'self' 'wasm-unsafe-eval'"));
+        }
+
+        let wasm_res = client
+            .get(format!("{base}/wasm/recode_wasm_bg.wasm"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(wasm_res.status(), StatusCode::OK);
+        assert_eq!(
+            wasm_res
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/wasm")
+        );
+        let wasm_bytes = wasm_res.bytes().await.unwrap();
+        assert!(wasm_bytes.starts_with(b"\0asm"), "expected valid Wasm magic header");
 
         server.abort();
     }

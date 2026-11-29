@@ -16,6 +16,8 @@
     <script src="/webmcp.js" defer></script>
     <script src="/aside.js" defer></script>
     <script src="/rl.js" defer></script>
+    <script src="/webgpu.js" defer></script>
+    <script src="/browser_os.js" defer></script>
     <script src="/dashboard.js" defer></script>
   </head>
   <body>
@@ -2601,6 +2603,32 @@
           <button type="submit" class="button secondary btn-xs">+ Add</button>
         </form>
         <div class="custom-models-chips" id="custom-models-chips"></div>
+      </div>
+
+      <div class="theme-pop-section" id="webgpu-card">
+        <div class="theme-pop-label">
+          <span>In-Browser WebGPU Brain &amp; Wasm OS</span>
+          <span class="provider-badge" id="webgpu-status-badge">Probing GPU</span>
+        </div>
+        <p class="provider-row-hint" id="webgpu-adapter-info">
+          Checking hardware WebGPU adapter (`navigator.gpu`) and `recode-wasm` OPFS harness…
+        </p>
+        <div class="webgpu-meta-row">
+          <select id="webgpu-model-select" aria-label="In-Browser WebGPU Model"></select>
+          <span class="provider-badge" id="wasm-runtime-badge">Wasm standby</span>
+        </div>
+        <div class="routing-actions webgpu-actions">
+          <button type="button" class="button secondary btn-xs" id="webgpu-bench-btn">
+            Run WGSL GPU Check
+          </button>
+          <button type="button" class="button primary btn-xs" id="webgpu-load-btn">
+            Load WebGPU Brain
+          </button>
+          <button type="button" class="button quiet btn-xs" id="wasm-check-btn">
+            Verify recode-wasm
+          </button>
+        </div>
+        <div class="models-banner" id="webgpu-feedback" hidden></div>
       </div>
 
       <div class="theme-pop-section">
