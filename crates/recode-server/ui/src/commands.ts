@@ -219,6 +219,24 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
     argHint: "[sweep | apply | reset]",
   },
   {
+    name: "webgpu",
+    aliases: ["gpu", "localbrain"],
+    usage: "/webgpu [status|bench|load]",
+    description:
+      "Inspect WebGPU GPU adapter, run WGSL compute check, or load local model",
+    category: "agents",
+    argHint: "[status | bench | load]",
+  },
+  {
+    name: "wasm",
+    aliases: ["browseros"],
+    usage: "/wasm [status|diff|checkpoint]",
+    description:
+      "Inspect recode-wasm runtime & OPFS browser workspace harness",
+    category: "workspace",
+    argHint: "[status | diff | checkpoint]",
+  },
+  {
     name: "help",
     aliases: ["commands"],
     usage: "/help",

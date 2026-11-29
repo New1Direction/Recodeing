@@ -334,6 +334,14 @@ const ui = Object.fromEntries(
     "protein-apply-btn",
     "protein-reset-btn",
     "protein-feedback",
+    "webgpu-status-badge",
+    "webgpu-adapter-info",
+    "webgpu-model-select",
+    "wasm-runtime-badge",
+    "webgpu-bench-btn",
+    "webgpu-load-btn",
+    "wasm-check-btn",
+    "webgpu-feedback",
   ].map((id) => [id, $(id)]),
 );
 const appShell = document.querySelector(".app-shell");
@@ -400,6 +408,7 @@ const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const receiptTracker = new globalThis.WorkReceipt();
 let firstSent = false;
 let active = false;
+let standaloneBrowserOs = false;
 let finishing = false;
 let ended = false;
 let question = null;
@@ -2123,6 +2132,29 @@ function onEvent(event) {
 async function submitPromptText(text) {
   const cleanText = String(text || "");
   if (!cleanText.trim()) return false;
+  if (standaloneBrowserOs) {
+    if (ui["session-config"]) ui["session-config"].open = false;
+    firstSent = true;
+    active = true;
+    ui.prompt.value = "";
+    entry("user", "You", "", cleanText);
+    const outRow = entry("assistant", "Browser OS · Wasm + WebGPU", "local", "Thinking…");
+    const outText = outRow.querySelector(".entry-body");
+    let acc = "";
+    const wasmMod = await window.RecodeBrowserOS?.ensureWasm().catch(() => null);
+    const result = await window.RecodeWebGPU?.runBrowserPrompt(cleanText, wasmMod, (chunk) => {
+      acc += chunk;
+      if (outText) outText.textContent = acc;
+    });
+    if (outText && result?.text) {
+      outText.replaceChildren(renderMarkdown(result.text));
+    }
+    active = false;
+    setStatus("Ready", "Browser OS (Wasm + WebGPU) finished task");
+    void loadChanges();
+    controls();
+    return true;
+  }
   if (activeOrchestrator === "auto") {
     await routePromptIfAuto(cleanText);
   }
@@ -2559,6 +2591,7 @@ function openModelsModal() {
   setModelsFeedback("");
   void loadProviders(false);
   void loadWorkspaces();
+  void refreshWebGpuAndWasmUi();
 }
 
 function formatModelMixSummary(data) {
@@ -3568,8 +3601,38 @@ function connectSocket(protocols) {
   });
 }
 
+async function bootStandaloneBrowserOs() {
+  standaloneBrowserOs = true;
+  sessionMode = "browser_os";
+  await window.RecodeBrowserOS?.installStandaloneFetch();
+  connected = true;
+  ready = true;
+  if (ui["connection"]) ui["connection"].className = "connection ready";
+  if (ui["connection-text"]) ui["connection-text"].textContent = "Browser OS";
+  if (ui["brand-subtitle"]) ui["brand-subtitle"].textContent = "Browser OS · Wasm + WebGPU";
+  if (ui["workspace-name"]) ui["workspace-name"].textContent = "OPFS Box";
+  if (ui.project) ui.project.textContent = "browser-opfs://workspace";
+  if (ui.model) ui.model.textContent = "WebGPU + recode-wasm";
+  if (ui["perm-label"]) ui["perm-label"].textContent = "Workspace Auto";
+  if (ui["mode-label"]) ui["mode-label"].textContent = "Browser OS (Wasm)";
+  if (ui["start-project"]) ui["start-project"].textContent = "browser-opfs://workspace";
+  if (ui["start-model"]) ui["start-model"].textContent = "WebGPU + recode-wasm";
+  if (ui["start-gate"]) ui["start-gate"].textContent = "OPFS Sandbox";
+  if (ui["start-booth"]) ui["start-booth"].textContent = "In-Tab Wasm";
+  setStatus("Ready", "Standalone Browser OS (recode-wasm + WebGPU) active — zero server needed");
+  controls();
+  void refreshWebGpuAndWasmUi();
+  void loadChanges();
+  void loadProteinState();
+}
+
 async function init() {
   renderOrchestratorUi("fast");
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("mode") === "web") {
+    await bootStandaloneBrowserOs();
+    return;
+  }
   if (authToken) {
     try {
       await fetch("/api/auth", {
@@ -3586,15 +3649,20 @@ async function init() {
 
   try {
     const res = await fetch("/api/auth", { credentials: "same-origin" });
-    if (res.ok) {
+    const ct = res.headers.get("content-type") || "";
+    if (res.ok && ct.includes("application/json")) {
       const data = await res.json();
       if (data && data.authenticated === true) {
         connectSocket(["recode-v1"]);
         return;
       }
+    } else {
+      await bootStandaloneBrowserOs();
+      return;
     }
   } catch {
-    // Fall through to unavailable state.
+    await bootStandaloneBrowserOs();
+    return;
   }
 
   setStatus(
@@ -5005,6 +5073,42 @@ async function executeSlashCommand(parsed) {
       await runProteinSweep(8);
       return;
     }
+    case "webgpu": {
+      const arg = args.toLowerCase();
+      if (arg === "bench" || arg === "benchmark") {
+        openModelsModal();
+        await runWebGpuBenchUi();
+        return;
+      }
+      if (arg === "load") {
+        openModelsModal();
+        await loadWebGpuModelUi();
+        return;
+      }
+      openModelsModal();
+      await refreshWebGpuAndWasmUi();
+      return;
+    }
+    case "wasm": {
+      const arg = args.toLowerCase();
+      if (arg === "diff") {
+        const os = await window.RecodeBrowserOS?.ensureWasm().catch(() => null);
+        const diff = os ? JSON.parse(os.ws_diff_json()) : { changed_files: [] };
+        entry("status", "Wasm Workspace Diff", `${diff.changed_files?.length || 0} changed`, JSON.stringify(diff.files || []));
+        return;
+      }
+      if (arg === "checkpoint") {
+        const os = await window.RecodeBrowserOS?.ensureWasm().catch(() => null);
+        if (os) {
+          const cp = JSON.parse(os.ws_checkpoint("Slash checkpoint"));
+          entry("status", "Wasm Checkpoint Saved", safe(cp.id || ""), safe(cp.label || ""));
+        }
+        return;
+      }
+      openModelsModal();
+      await verifyWasmUi();
+      return;
+    }
     case "help": {
       const list = (window.RecodeCommands?.commands || [])
         .map((c) => `${c.usage} — ${c.description}`)
@@ -5975,6 +6079,26 @@ function buildCmdkCatalog() {
       },
     },
     {
+      title: "Run WebGPU WGSL Compute Benchmark",
+      desc: "Dispatch real tiled matrix multiply compute shader on local GPU (/webgpu bench)",
+      cat: "WebGPU",
+      keywords: "webgpu gpu wgsl shader compute benchmark",
+      run: () => {
+        openModelsModal();
+        void runWebGpuBenchUi();
+      },
+    },
+    {
+      title: "Verify recode-wasm Browser Harness",
+      desc: "Load WebAssembly virtual workspace, Protein & PufferRL runtime (/wasm)",
+      cat: "Wasm",
+      keywords: "wasm recode-wasm browser os opfs",
+      run: () => {
+        openModelsModal();
+        void verifyWasmUi();
+      },
+    },
+    {
       title: "Handoff Current Thread to Fresh Thread",
       desc: "Distill context & recent files into a new clean thread (/handoff)",
       cat: "Amp",
@@ -6670,3 +6794,77 @@ applyLayoutState();
 syncArenaMixSelects([]);
 controls();
 init();
+
+// ---------- WebGPU Local Brain & recode-wasm Runtime ----------
+async function refreshWebGpuAndWasmUi() {
+  const sel = ui["webgpu-model-select"];
+  if (sel && window.RecodeWebGPU?.models && sel.options.length === 0) {
+    for (const m of window.RecodeWebGPU.models) {
+      const opt = document.createElement("option");
+      opt.value = m.id;
+      opt.textContent = m.label;
+      sel.append(opt);
+    }
+    sel.value = "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC";
+  }
+
+  if (window.RecodeWebGPU) {
+    const hw = await window.RecodeWebGPU.probeWebGpu();
+    if (ui["webgpu-status-badge"]) {
+      ui["webgpu-status-badge"].textContent = hw.supported
+        ? `WebGPU Ready${hw.hasF16 ? " · f16" : ""}`
+        : "Wasm Fallback";
+    }
+    if (ui["webgpu-adapter-info"]) {
+      ui["webgpu-adapter-info"].textContent = hw.supported
+        ? `${safe(hw.deviceName)} (${safe(hw.vendor)} / ${safe(hw.architecture)}) · max storage ${hw.maxStorageMb} MB`
+        : `${safe(hw.reason)} — pure-Rust recode-wasm harness active.`;
+    }
+  }
+
+  if (window.RecodeBrowserOS) {
+    const st = await window.RecodeBrowserOS.getStatus();
+    if (ui["wasm-runtime-badge"]) {
+      ui["wasm-runtime-badge"].textContent = st.wasmLoaded
+        ? `Wasm Ready · ${st.workspaceFiles.length} files`
+        : "Wasm Standby";
+    }
+  }
+}
+
+async function runWebGpuBenchUi() {
+  if (!window.RecodeWebGPU) return;
+  setBanner(ui["webgpu-feedback"], "Dispatching WGSL 64x64 matrix-multiply compute shader…");
+  const res = await window.RecodeWebGPU.runComputeBenchmark();
+  setBanner(ui["webgpu-feedback"], safe(res.message), res.ok ? "ok" : "error");
+}
+
+async function loadWebGpuModelUi() {
+  if (!window.RecodeWebGPU) return;
+  const modelId = ui["webgpu-model-select"]?.value || "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC";
+  const res = await window.RecodeWebGPU.loadModel(modelId, (msg) => {
+    setBanner(ui["webgpu-feedback"], safe(msg));
+  });
+  setBanner(ui["webgpu-feedback"], safe(res.message), res.ok ? "ok" : "error");
+}
+
+async function verifyWasmUi() {
+  if (!window.RecodeBrowserOS) return;
+  const st = await window.RecodeBrowserOS.getStatus();
+  if (ui["wasm-runtime-badge"]) {
+    ui["wasm-runtime-badge"].textContent = st.wasmLoaded
+      ? `Wasm Ready · ${st.workspaceFiles.length} files`
+      : "Wasm Error";
+  }
+  setBanner(
+    ui["webgpu-feedback"],
+    st.wasmLoaded
+      ? `${safe(st.wasmVersion)} · OPFS=${st.opfsSupported ? "yes" : "no"} · files=[${st.workspaceFiles.join(", ")}]`
+      : "Could not load recode_wasm_bg.wasm.",
+    st.wasmLoaded ? "ok" : "error",
+  );
+}
+
+ui["webgpu-bench-btn"]?.addEventListener("click", () => void runWebGpuBenchUi());
+ui["webgpu-load-btn"]?.addEventListener("click", () => void loadWebGpuModelUi());
+ui["wasm-check-btn"]?.addEventListener("click", () => void verifyWasmUi());

@@ -34,3 +34,4 @@ secrets.json
 /native/build/
 /engine/build/
 crates/recode-server/ui/node_modules/
+/dist-web/
