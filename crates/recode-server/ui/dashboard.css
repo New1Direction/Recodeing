@@ -3598,7 +3598,9 @@ input[type="checkbox"] {
 :root[data-backdrop-active="true"] .orch-subtabs,
 :root[data-backdrop-active="true"] .orch-live-feed,
 :root[data-backdrop-active="true"] .session-config,
-:root[data-backdrop-active="true"] .cli-console-card {
+:root[data-backdrop-active="true"] .cli-console-card,
+:root[data-backdrop-active="true"] .aside-stage-card,
+:root[data-backdrop-active="true"] .aside-drawer-card {
   background: var(--panel-glass, var(--panel));
   backdrop-filter: blur(14px) saturate(1.16);
   -webkit-backdrop-filter: blur(14px) saturate(1.16);
@@ -3973,5 +3975,242 @@ button.rail-guard-pill.is-full {
     right: 12px;
     bottom: 12px;
     width: auto;
+  }
+}
+
+/* Phase 2 & 3: Recode Aside Agent Browser & Bidirectional Google WebMCP */
+.aside-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.aside-nav-btns,
+.aside-hitl-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.aside-url-form {
+  flex: 1 1 240px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.aside-url-form input,
+.aside-type-form input,
+.aside-routine-form input {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.aside-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(260px, 0.95fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.aside-stage-card,
+.aside-drawer-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.aside-viewport-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 9px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.aside-viewport {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  cursor: crosshair;
+}
+
+.aside-empty-stage {
+  padding: 20px;
+  text-align: center;
+  max-width: 40ch;
+}
+
+.aside-empty-stage strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.aside-empty-stage p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.aside-stage-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.aside-type-form {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.aside-policy-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.aside-policy-pills {
+  display: inline-grid;
+  grid-template-columns: repeat(3, minmax(0, auto));
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg);
+  gap: 2px;
+}
+
+.aside-policy-pills .font-pill {
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 11px;
+}
+
+.aside-policy-pills .font-pill.active {
+  background: var(--mint-soft);
+  border-color: var(--mint-border);
+  color: var(--mint);
+}
+
+.aside-subtabs {
+  margin-top: 0;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.aside-drawer-panel {
+  display: grid;
+  gap: 10px;
+}
+
+.aside-tools-list {
+  display: grid;
+  gap: 7px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.webmcp-tool-card {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-soft);
+  background: var(--card);
+  display: grid;
+  gap: 6px;
+}
+
+.webmcp-tool-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.webmcp-tool-head strong {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--mint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.webmcp-tool-desc {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.webmcp-tool-invoke {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.webmcp-tool-invoke input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.aside-memory-text {
+  width: 100%;
+  min-height: 180px;
+  resize: vertical;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.aside-routine-form {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+@media (max-width: 980px) {
+  .aside-layout {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
