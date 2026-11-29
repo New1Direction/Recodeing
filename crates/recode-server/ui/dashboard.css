@@ -1822,7 +1822,8 @@ del.diff-del {
 #theme-close,
 #models-close,
 #workspace-close,
-#changes-close {
+#changes-close,
+#perm-close {
   width: 28px;
   min-width: 28px;
   height: 28px;
@@ -3596,7 +3597,8 @@ input[type="checkbox"] {
 :root[data-backdrop-active="true"] .orch-config-card,
 :root[data-backdrop-active="true"] .orch-subtabs,
 :root[data-backdrop-active="true"] .orch-live-feed,
-:root[data-backdrop-active="true"] .session-config {
+:root[data-backdrop-active="true"] .session-config,
+:root[data-backdrop-active="true"] .cli-console-card {
   background: var(--panel-glass, var(--panel));
   backdrop-filter: blur(14px) saturate(1.16);
   -webkit-backdrop-filter: blur(14px) saturate(1.16);
@@ -3611,7 +3613,8 @@ input[type="checkbox"] {
 :root[data-backdrop-active="true"] .theme-popover,
 :root[data-backdrop-active="true"] .models-modal,
 :root[data-backdrop-active="true"] .orch-menu,
-:root[data-backdrop-active="true"] .delivery-menu {
+:root[data-backdrop-active="true"] .delivery-menu,
+:root[data-backdrop-active="true"] .slash-palette {
   background: var(--modal-glass, var(--panel));
   backdrop-filter: blur(18px) saturate(1.2);
   -webkit-backdrop-filter: blur(18px) saturate(1.2);
@@ -3713,5 +3716,262 @@ input[type="checkbox"] {
   .bk-bubble,
   .bk-sway {
     animation: none !important;
+  }
+}
+
+/* Phase 1: Interactive Permissions Switcher, Effect 4 Slash Palette, & Embedded CLI View */
+button.rail-guard-pill {
+  width: 100%;
+  min-height: 32px;
+  justify-content: flex-start;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+button.rail-guard-pill:hover {
+  border-color: var(--mint-border);
+  background: var(--card);
+  color: var(--text);
+}
+
+button.rail-guard-pill.is-workspace {
+  border-color: var(--mint-border);
+  background: var(--mint-soft);
+  color: var(--mint);
+}
+
+button.rail-guard-pill.is-full {
+  border-color: var(--coral);
+  background: var(--coral-soft);
+  color: var(--coral);
+}
+
+.perm-popover {
+  top: auto;
+  bottom: 54px;
+  right: auto;
+  left: 16px;
+  width: min(360px, calc(100vw - 24px));
+}
+
+.perm-options {
+  display: grid;
+  gap: 7px;
+}
+
+.perm-option {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border-soft);
+  background: var(--card);
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.42;
+  text-align: left;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.perm-option:hover {
+  border-color: var(--border);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.perm-option.active {
+  border-color: var(--mint-border);
+  background: var(--mint-soft);
+  color: var(--text);
+}
+
+.perm-option.danger.active {
+  border-color: var(--coral);
+  background: var(--coral-soft);
+}
+
+.perm-option-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.perm-option-head strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.perm-tier-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.perm-tier-tag.warn {
+  border-color: var(--coral);
+  color: var(--coral);
+}
+
+.perm-confirm-bar {
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--coral);
+  background: var(--coral-soft);
+  display: grid;
+  gap: 8px;
+}
+
+.perm-confirm-bar p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.slash-palette {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: calc(100% + 8px);
+  z-index: 36;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 6px;
+  display: grid;
+  gap: 3px;
+  max-height: 270px;
+  overflow-y: auto;
+}
+
+.slash-item {
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.slash-item:hover,
+.slash-item.active {
+  background: var(--mint-soft);
+  border-color: var(--mint-border);
+}
+
+.slash-cmd {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mint);
+  white-space: nowrap;
+}
+
+.slash-desc {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.slash-cat {
+  font-size: 10px;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-soft);
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+.cli-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.cli-tool-switch,
+.cli-mode-switch {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, auto));
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg);
+  gap: 3px;
+}
+
+.cli-tool-switch .font-pill,
+.cli-mode-switch .font-pill {
+  min-height: 28px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border-color: transparent;
+  background: transparent;
+}
+
+.cli-tool-switch .font-pill.active,
+.cli-mode-switch .font-pill.active {
+  background: var(--mint-soft);
+  border-color: var(--mint-border);
+  color: var(--mint);
+}
+
+.cli-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.cli-console {
+  min-height: 300px;
+  max-height: 440px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.cli-input-form input {
+  height: 36px;
+}
+
+@media (max-width: 780px) {
+  .perm-popover {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    width: auto;
   }
 }

@@ -1,0 +1,291 @@
+/**
+ * Typed `/` Slash Command Registry & Parser powered by Effect 4.
+ * Compiled to ../commands.js via scripts/build-ui.sh (`bun build`).
+ * Zero innerHTML, zero eval, strict CSP compliant.
+ */
+
+import { Effect, Option, Schema } from "effect";
+
+export const SlashCommandCategorySchema = Schema.Literals([
+  "permissions",
+  "agents",
+  "browser",
+  "workspace",
+  "session",
+]);
+
+export type SlashCommandCategory = typeof SlashCommandCategorySchema.Type;
+
+export const PermissionTierSchema = Schema.Literals([
+  "ask",
+  "workspace",
+  "free",
+]);
+
+export type PermissionTier = typeof PermissionTierSchema.Type;
+
+export const SlashCommandDefSchema = Schema.Struct({
+  name: Schema.String,
+  aliases: Schema.Array(Schema.String),
+  usage: Schema.String,
+  description: Schema.String,
+  category: SlashCommandCategorySchema,
+  argHint: Schema.String,
+});
+
+export type SlashCommandDef = typeof SlashCommandDefSchema.Type;
+
+export type ParsedCommand =
+  | {
+      readonly kind: "command";
+      readonly name: string;
+      readonly args: string;
+      readonly raw: string;
+    }
+  | {
+      readonly kind: "prompt";
+      readonly text: string;
+    };
+
+export interface RecodeCommandsApi {
+  readonly commands: readonly SlashCommandDef[];
+  parseInput(input: string): ParsedCommand;
+  suggest(input: string, limit?: number): readonly SlashCommandDef[];
+  normalizePermissionTier(arg: string): PermissionTier | null;
+}
+
+declare global {
+  interface Window {
+    RecodeCommands?: RecodeCommandsApi;
+  }
+  var RecodeCommands: RecodeCommandsApi | undefined;
+}
+
+const RAW_COMMANDS: readonly SlashCommandDef[] = [
+  {
+    name: "perm",
+    aliases: ["permissions", "gate"],
+    usage: "/perm <ask|workspace|full>",
+    description: "Switch permission tier (Ask, Workspace Auto, or Full Access)",
+    category: "permissions",
+    argHint: "ask | workspace | full",
+  },
+  {
+    name: "claude",
+    aliases: [],
+    usage: "/claude [prompt]",
+    description: "Open embedded Claude Code CLI workspace (optional prompt)",
+    category: "agents",
+    argHint: "[prompt]",
+  },
+  {
+    name: "codex",
+    aliases: [],
+    usage: "/codex [prompt]",
+    description: "Open embedded Codex CLI workspace (optional prompt)",
+    category: "agents",
+    argHint: "[prompt]",
+  },
+  {
+    name: "browser",
+    aliases: ["aside"],
+    usage: "/browser [url]",
+    description: "Open Recode Aside safe Agent Browser workspace",
+    category: "browser",
+    argHint: "[url]",
+  },
+  {
+    name: "webmcp",
+    aliases: [],
+    usage: "/webmcp",
+    description: "Inspect or invoke WebMCP tools on the active page",
+    category: "browser",
+    argHint: "",
+  },
+  {
+    name: "mode",
+    aliases: ["orch"],
+    usage: "/mode <fast|plan|auto|team|pipeline>",
+    description: "Switch live orchestrator mode",
+    category: "agents",
+    argHint: "fast | plan | auto | team | pipeline",
+  },
+  {
+    name: "model",
+    aliases: ["models"],
+    usage: "/model",
+    description: "Open Models, Subscriptions & Agent Mix modal",
+    category: "agents",
+    argHint: "",
+  },
+  {
+    name: "theme",
+    aliases: ["style"],
+    usage: "/theme [name]",
+    description: "Open Style drawer or apply a theme / pixel-art scene",
+    category: "workspace",
+    argHint: "[name]",
+  },
+  {
+    name: "changes",
+    aliases: ["diff"],
+    usage: "/changes",
+    description: "Review modified workspace diffs and checkpoints",
+    category: "workspace",
+    argHint: "",
+  },
+  {
+    name: "checkpoint",
+    aliases: [],
+    usage: "/checkpoint [note]",
+    description: "Save a Git checkpoint snapshot before risky edits",
+    category: "workspace",
+    argHint: "[note]",
+  },
+  {
+    name: "rewind",
+    aliases: [],
+    usage: "/rewind",
+    description: "Rewind workspace to the latest saved checkpoint",
+    category: "workspace",
+    argHint: "",
+  },
+  {
+    name: "sandbox",
+    aliases: ["vm"],
+    usage: "/sandbox [cmd]",
+    description: "Open Linux VM sandbox or run a shell command inside it",
+    category: "workspace",
+    argHint: "[cmd]",
+  },
+  {
+    name: "new",
+    aliases: ["clear"],
+    usage: "/new",
+    description: "Start a fresh conversation thread",
+    category: "session",
+    argHint: "",
+  },
+  {
+    name: "help",
+    aliases: ["commands"],
+    usage: "/help",
+    description: "List available slash commands and keyboard shortcuts",
+    category: "session",
+    argHint: "",
+  },
+];
+
+const CommandListSchema = Schema.Array(SlashCommandDefSchema);
+
+const VALIDATED_COMMANDS: readonly SlashCommandDef[] = Effect.runSync(
+  Effect.sync(() => Schema.decodeUnknownSync(CommandListSchema)(RAW_COMMANDS)),
+);
+
+const ALIAS_MAP: ReadonlyMap<string, SlashCommandDef> = (() => {
+  const map = new Map<string, SlashCommandDef>();
+  for (const cmd of VALIDATED_COMMANDS) {
+    map.set(cmd.name, cmd);
+    for (const alias of cmd.aliases) {
+      map.set(alias, cmd);
+    }
+  }
+  return map;
+})();
+
+const decodePermissionTier = Schema.decodeUnknownOption(PermissionTierSchema);
+
+export function normalizePermissionTier(rawArg: string): PermissionTier | null {
+  return Effect.runSync(
+    Effect.sync(() => {
+      const cleaned = rawArg.trim().toLowerCase();
+      const mapped =
+        cleaned === "full" || cleaned === "unrestricted" || cleaned === "yolo"
+          ? "free"
+          : cleaned === "auto" || cleaned === "project"
+            ? "workspace"
+            : cleaned === "guarded"
+              ? "ask"
+              : cleaned;
+      const decoded = decodePermissionTier(mapped);
+      return Option.isSome(decoded) ? decoded.value : null;
+    }),
+  );
+}
+
+export function parseInput(input: string): ParsedCommand {
+  return Effect.runSync(
+    Effect.sync(() => {
+      const trimmed = input.trim();
+      if (!trimmed.startsWith("/")) {
+        return { kind: "prompt", text: input };
+      }
+      const match = /^\/([a-z0-9_-]+)(?:\s+([\s\S]*))?$/i.exec(trimmed);
+      if (!match) {
+        return { kind: "prompt", text: input };
+      }
+      const token = match[1].toLowerCase();
+      const args = (match[2] ?? "").trim();
+      const resolved = ALIAS_MAP.get(token);
+      if (!resolved) {
+        return { kind: "prompt", text: input };
+      }
+      return {
+        kind: "command",
+        name: resolved.name,
+        args,
+        raw: trimmed,
+      };
+    }),
+  );
+}
+
+export function suggest(input: string, limit = 8): readonly SlashCommandDef[] {
+  return Effect.runSync(
+    Effect.sync(() => {
+      const trimmed = input.trimStart();
+      if (!trimmed.startsWith("/")) {
+        return [];
+      }
+      const body = trimmed.slice(1);
+      // Once the user hits space and starts typing arguments, narrow to exact matching command if known.
+      const spaceIdx = body.search(/\s/);
+      const token = (spaceIdx >= 0 ? body.slice(0, spaceIdx) : body).toLowerCase();
+
+      if (!token) {
+        return VALIDATED_COMMANDS.slice(0, limit);
+      }
+
+      if (spaceIdx >= 0) {
+        const exact = ALIAS_MAP.get(token);
+        return exact ? [exact] : [];
+      }
+
+      const prefixMatches: SlashCommandDef[] = [];
+      const fuzzyMatches: SlashCommandDef[] = [];
+      for (const cmd of VALIDATED_COMMANDS) {
+        if (
+          cmd.name.startsWith(token) ||
+          cmd.aliases.some((alias) => alias.startsWith(token))
+        ) {
+          prefixMatches.push(cmd);
+        } else if (
+          cmd.name.includes(token) ||
+          cmd.description.toLowerCase().includes(token)
+        ) {
+          fuzzyMatches.push(cmd);
+        }
+      }
+      return [...prefixMatches, ...fuzzyMatches].slice(0, limit);
+    }),
+  );
+}
+
+const recodeCommands: RecodeCommandsApi = {
+  commands: VALIDATED_COMMANDS,
+  parseInput,
+  suggest,
+  normalizePermissionTier,
+};
+
+globalThis.RecodeCommands = recodeCommands;

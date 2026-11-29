@@ -33,3 +33,4 @@ secrets.json
 # Standalone C and C++ test builds
 /native/build/
 /engine/build/
+crates/recode-server/ui/node_modules/
