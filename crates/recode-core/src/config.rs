@@ -428,6 +428,12 @@ pub struct UiSettings {
     /// The leader key for chords.
     pub leader: String,
     pub keymap: Vec<KeyBinding>,
+    /// Active theme id (`builtin` or user/project file in `themes/`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+    /// Optional font preset override (`clean-sans`, `geometric`, `editorial`, `studio-mono`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
 }
 
 impl Default for UiSettings {
@@ -439,6 +445,8 @@ impl Default for UiSettings {
             sound: false,
             leader: "ctrl+x".to_string(),
             keymap: Vec::new(),
+            theme: None,
+            font: None,
         }
     }
 }

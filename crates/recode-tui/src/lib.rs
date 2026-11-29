@@ -16,4 +16,6 @@ pub struct TuiConfig {
     pub show_thinking: bool,
     pub initial_context: Option<String>,
     pub startup_notices: Vec<String>,
+    pub theme: recode_core::theme::ThemePack,
+    pub available_themes: Vec<recode_core::theme::ThemePack>,
 }

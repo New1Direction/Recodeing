@@ -1,0 +1,46 @@
+{
+  "$schema": "recode-theme@v1",
+  "id": "cyber-ascii",
+  "name": "Cyber Prism",
+  "description": "High-contrast electric cyan & hot magenta cyberdeck with custom ASCII art and quick prompts.",
+  "author": "Recodeing Community",
+  "mode": "dark",
+  "font": "studio-mono",
+  "radius": 8,
+  "colors": {
+    "bg": "#090b12",
+    "rail": "#06080e",
+    "panel": "#0f1320",
+    "card": "#151a2b",
+    "border": "#26314f",
+    "border_soft": "#1b2238",
+    "text": "#ecf4ff",
+    "muted": "#92a4c8",
+    "dim": "#5f6e91",
+    "accent": "#22d3ee",
+    "accent_ink": "#04161a",
+    "secondary": "#f472b6",
+    "danger": "#fb7185"
+  },
+  "ascii": {
+    "art": "   ╔═════════════════════════════════════╗\n   ║   ▲  RECODEING // CYBER PRISM DECK  ║\n   ║  ╱ ╲  [LOCAL]  [GATED]  [PARALLEL]  ║\n   ║ ╱___╲  READY FOR SIGNAL             ║\n   ╚═════════════════════════════════════╝",
+    "caption": "Custom community theme pack — cyber-ascii.json"
+  },
+  "ui": {
+    "brand_subtitle": "Cyber Deck",
+    "empty_title": "Deck armed. Drop your next task.",
+    "composer_placeholder": "Transmit task or pick a prompt mod below… (@ files)",
+    "tui_prompt_prefix": "⚡ ",
+    "tui_status_badge": "CYBER"
+  },
+  "prompts": [
+    {
+      "label": "Audit architecture",
+      "prompt": "Map the crate/module architecture and flag the top 3 structural improvements."
+    },
+    {
+      "label": "Security pass",
+      "prompt": "Review recent changes for input validation, auth checks, and edge-case panics."
+    }
+  ]
+}
