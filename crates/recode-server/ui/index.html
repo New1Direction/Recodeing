@@ -13,6 +13,8 @@
     <script src="/receipt.js" defer></script>
     <script src="/backdrop.js" defer></script>
     <script src="/commands.js" defer></script>
+    <script src="/webmcp.js" defer></script>
+    <script src="/aside.js" defer></script>
     <script src="/dashboard.js" defer></script>
   </head>
   <body>
@@ -237,6 +239,39 @@
               </svg>
             </span>
             <span>Claude &amp; Codex</span>
+          </button>
+
+          <button
+            type="button"
+            class="rail-item"
+            id="nav-aside"
+            role="tab"
+            aria-selected="false"
+            aria-controls="aside-view"
+            aria-label="Browser (Aside)"
+          >
+            <span class="rail-icon" aria-hidden="true">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle
+                  cx="10"
+                  cy="10"
+                  r="6.8"
+                  fill="currentColor"
+                  fill-opacity="0.14"
+                />
+                <path d="M3.6 10h12.8M10 3.2c2.2 2.4 2.2 11.2 0 13.6M10 3.2c-2.2 2.4-2.2 11.2 0 13.6" />
+              </svg>
+            </span>
+            <span>Browser (Aside)</span>
           </button>
         </nav>
 
@@ -1525,6 +1560,259 @@
                     Run
                   </button>
                 </form>
+              </div>
+            </section>
+
+            <section
+              class="conversation secondary-view"
+              id="aside-view"
+              role="tabpanel"
+              aria-labelledby="aside-title"
+              hidden
+            >
+              <div class="secondary-head">
+                <div>
+                  <h1 id="aside-title">Recode Aside</h1>
+                  <p>
+                    Isolated Chrome Agent Browser with human-in-the-loop Take Over,
+                    per-origin safety gates, local memory, and Google WebMCP.
+                  </p>
+                </div>
+                <div class="secondary-actions">
+                  <span class="session-state" id="aside-control-pill">Standby</span>
+                  <span class="session-state mono" id="aside-origin-badge">No origin</span>
+                  <button
+                    type="button"
+                    class="button primary btn-xs"
+                    id="aside-start-btn"
+                  >
+                    Launch Browser
+                  </button>
+                  <button
+                    type="button"
+                    class="button quiet btn-xs"
+                    id="aside-stop-btn"
+                    hidden
+                  >
+                    Stop
+                  </button>
+                </div>
+              </div>
+
+              <div class="aside-bar">
+                <div class="aside-nav-btns">
+                  <button
+                    type="button"
+                    class="button quiet btn-xs"
+                    id="aside-back-btn"
+                    aria-label="Back"
+                    disabled
+                  >
+                    ←
+                  </button>
+                  <button
+                    type="button"
+                    class="button quiet btn-xs"
+                    id="aside-fwd-btn"
+                    aria-label="Forward"
+                    disabled
+                  >
+                    →
+                  </button>
+                  <button
+                    type="button"
+                    class="button quiet btn-xs"
+                    id="aside-reload-btn"
+                    aria-label="Reload"
+                    disabled
+                  >
+                    ↻
+                  </button>
+                </div>
+                <form class="aside-url-form" id="aside-url-form">
+                  <input
+                    id="aside-url-input"
+                    type="text"
+                    maxlength="2048"
+                    autocomplete="off"
+                    placeholder="Enter http:// or https:// URL (e.g. localhost:3000)…"
+                  />
+                  <button type="submit" class="button primary btn-xs" id="aside-go-btn">
+                    Go
+                  </button>
+                </form>
+                <div class="aside-hitl-btns">
+                  <button
+                    type="button"
+                    class="button secondary btn-xs"
+                    id="aside-takeover-btn"
+                    disabled
+                  >
+                    Take Over
+                  </button>
+                  <button
+                    type="button"
+                    class="button quiet btn-xs"
+                    id="aside-pause-btn"
+                    disabled
+                  >
+                    Pause
+                  </button>
+                  <button
+                    type="button"
+                    class="button secondary btn-xs"
+                    id="aside-send-thread-btn"
+                    disabled
+                  >
+                    Send to thread
+                  </button>
+                </div>
+              </div>
+
+              <div class="models-banner" id="aside-feedback" hidden></div>
+
+              <div class="aside-layout">
+                <div class="aside-stage-card">
+                  <div class="aside-viewport-wrap" id="aside-viewport-wrap">
+                    <img
+                      id="aside-viewport"
+                      class="aside-viewport"
+                      alt="Recode Aside live browser viewport"
+                      hidden
+                    />
+                    <div class="aside-empty-stage" id="aside-empty-stage">
+                      <strong>No active Agent Tab</strong>
+                      <p>
+                        Enter any URL above and press Go (or run <code>/browser &lt;url&gt;</code>)
+                        to spin up an isolated browser tab. Your personal logins never leak to the model.
+                      </p>
+                    </div>
+                  </div>
+                  <div class="aside-stage-footer">
+                    <form class="aside-type-form" id="aside-type-form">
+                      <input
+                        id="aside-type-input"
+                        type="text"
+                        maxlength="2048"
+                        autocomplete="off"
+                        placeholder="Type text into focused page element & press Enter…"
+                        disabled
+                      />
+                    </form>
+                    <div class="aside-policy-bar">
+                      <span class="theme-pop-hint">Origin policy</span>
+                      <div class="font-pills aside-policy-pills" id="aside-origin-policy-pills">
+                        <button type="button" class="font-pill active" data-origin-policy="ask">
+                          Ask
+                        </button>
+                        <button type="button" class="font-pill" data-origin-policy="allow">
+                          Allow
+                        </button>
+                        <button type="button" class="font-pill" data-origin-policy="deny">
+                          Deny
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <aside class="aside-drawer-card" aria-label="Aside tools and memory">
+                  <div class="orch-subtabs aside-subtabs" role="tablist">
+                    <button
+                      type="button"
+                      class="orch-subtab active"
+                      id="aside-tab-webmcp"
+                      role="tab"
+                      aria-selected="true"
+                    >
+                      WebMCP
+                    </button>
+                    <button
+                      type="button"
+                      class="orch-subtab"
+                      id="aside-tab-memory"
+                      role="tab"
+                      aria-selected="false"
+                    >
+                      Memory
+                    </button>
+                    <button
+                      type="button"
+                      class="orch-subtab"
+                      id="aside-tab-routines"
+                      role="tab"
+                      aria-selected="false"
+                    >
+                      Routines
+                    </button>
+                  </div>
+
+                  <div id="aside-panel-webmcp" class="aside-drawer-panel">
+                    <div class="perm-confirm-bar" id="aside-approval-banner" hidden>
+                      <p id="aside-approval-text">Approve running WebMCP tool?</p>
+                      <div class="secondary-actions">
+                        <button type="button" class="button primary btn-xs" id="aside-approval-confirm">
+                          Approve &amp; Run
+                        </button>
+                        <button type="button" class="button quiet btn-xs" id="aside-approval-cancel">
+                          Deny
+                        </button>
+                      </div>
+                    </div>
+
+                    <div class="theme-pop-label">
+                      <span>Active Page WebMCP Tools</span>
+                      <button type="button" class="button quiet tiny" id="aside-webmcp-refresh">
+                        Scan
+                      </button>
+                    </div>
+                    <div class="aside-tools-list" id="aside-page-tools-list">
+                      <p class="mods-empty">Navigate to a site to discover <code>navigator.modelContext</code> or <code>toolname</code> forms.</p>
+                    </div>
+
+                    <div class="theme-pop-label">
+                      <span>Recodeing Dashboard WebMCP Server</span>
+                      <span class="theme-pop-hint">Live</span>
+                    </div>
+                    <div class="aside-tools-list" id="aside-dashboard-tools-list"></div>
+                  </div>
+
+                  <div id="aside-panel-memory" class="aside-drawer-panel" hidden>
+                    <div class="theme-pop-label">
+                      <span>Local Aside Memory</span>
+                      <button type="button" class="button secondary tiny" id="aside-memory-capture-btn">
+                        + Capture page
+                      </button>
+                    </div>
+                    <textarea
+                      id="aside-memory-text"
+                      class="aside-memory-text"
+                      rows="10"
+                      placeholder="Stored in .recode/aside/memory.md — notes about local apps, docs, and workflows…"
+                    ></textarea>
+                    <button type="button" class="button primary btn-xs" id="aside-memory-save-btn">
+                      Save memory.md
+                    </button>
+                  </div>
+
+                  <div id="aside-panel-routines" class="aside-drawer-panel" hidden>
+                    <div class="theme-pop-label">
+                      <span>Saved Browser Routines</span>
+                    </div>
+                    <form class="aside-routine-form" id="aside-routine-form">
+                      <input
+                        id="aside-routine-name"
+                        type="text"
+                        maxlength="80"
+                        placeholder="Routine name (e.g. Open Staging Docs)"
+                      />
+                      <button type="submit" class="button secondary btn-xs" id="aside-routine-save-btn">
+                        + Save page
+                      </button>
+                    </form>
+                    <div class="aside-tools-list" id="aside-routines-list"></div>
+                  </div>
+                </aside>
               </div>
             </section>
           </div>

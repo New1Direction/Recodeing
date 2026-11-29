@@ -3,6 +3,7 @@
 //! This is not a remote control service or a sandbox. See `docs/DASHBOARD.md` for its limits.
 
 mod arena_api;
+mod aside_api;
 mod changes_api;
 mod cli_api;
 mod permissions_api;
@@ -54,6 +55,8 @@ const CSS: &str = include_str!("../ui/dashboard.css");
 const JS: &str = include_str!("../ui/dashboard.js");
 const BACKDROP_JS: &str = include_str!("../ui/backdrop.js");
 const COMMANDS_JS: &str = include_str!("../ui/commands.js");
+const WEBMCP_JS: &str = include_str!("../ui/webmcp.js");
+const ASIDE_JS: &str = include_str!("../ui/aside.js");
 const RECEIPT_JS: &str = include_str!("../ui/receipt.js");
 
 /// A selectable provider and model pair exposed to live dashboards.
@@ -176,6 +179,7 @@ pub(crate) struct Shared {
     pub(crate) checkpoints: std::sync::Mutex<Vec<changes_api::CheckpointEntry>>,
     pub(crate) permission_state: std::sync::Mutex<permissions_api::PermissionState>,
     pub(crate) cli_manager: Arc<cli_api::CliManager>,
+    pub(crate) aside_manager: Arc<aside_api::AsideManager>,
     pub(crate) project_dir: std::sync::RwLock<PathBuf>,
     pub(crate) sandbox_manager: Arc<sandbox_api::SandboxManager>,
     pub(crate) dirs_override: Option<recode_core::paths::Dirs>,
@@ -260,6 +264,7 @@ impl Dashboard {
             checkpoints: std::sync::Mutex::new(Vec::new()),
             permission_state: std::sync::Mutex::new(initial_perm),
             cli_manager: Arc::new(cli_api::CliManager::default()),
+            aside_manager: Arc::new(aside_api::AsideManager::default()),
             project_dir: std::sync::RwLock::new(initial_project),
             sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
             dirs_override: None,
@@ -296,6 +301,7 @@ impl Dashboard {
                     manager.shutdown_graceful().await;
                 }
                 shutdown_state.cli_manager.stop().await;
+                shutdown_state.aside_manager.stop().await;
                 let sb = shutdown_state.sandbox_manager.clone();
                 let _ = tokio::task::spawn_blocking(move || sb.stop()).await;
             })
@@ -316,6 +322,8 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/dashboard.js", get(js))
         .route("/backdrop.js", get(backdrop_js))
         .route("/commands.js", get(commands_js))
+        .route("/webmcp.js", get(webmcp_js))
+        .route("/aside.js", get(aside_js))
         .route("/receipt.js", get(receipt_js))
         .route("/favicon.ico", get(favicon))
         .route("/session", get(upgrade))
@@ -369,6 +377,24 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/cli/input", post(cli_api::send_cli_input))
         .route("/api/cli/stop", post(cli_api::stop_cli))
         .route("/api/cli/clear", post(cli_api::clear_cli))
+        .route("/api/aside/status", get(aside_api::get_status))
+        .route("/api/aside/start", post(aside_api::start_browser))
+        .route("/api/aside/stop", post(aside_api::stop_browser))
+        .route("/api/aside/navigate", post(aside_api::navigate_browser))
+        .route("/api/aside/action", post(aside_api::perform_action))
+        .route("/api/aside/policy", post(aside_api::set_origin_policy))
+        .route("/api/aside/webmcp", get(aside_api::get_webmcp))
+        .route("/api/aside/webmcp/call", post(aside_api::call_webmcp))
+        .route(
+            "/api/aside/memory",
+            get(aside_api::get_memory).post(aside_api::save_memory),
+        )
+        .route(
+            "/api/aside/routines",
+            get(aside_api::get_routines).post(aside_api::save_routine),
+        )
+        .route("/api/aside/routines/delete", post(aside_api::delete_routine))
+        .route("/api/aside/routines/run", post(aside_api::run_routine))
         .with_state(state)
 }
 
@@ -518,6 +544,17 @@ async fn commands_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Re
         "text/javascript; charset=utf-8",
         COMMANDS_JS,
     )
+}
+async fn webmcp_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        WEBMCP_JS,
+    )
+}
+async fn aside_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset(&headers, &state, "text/javascript; charset=utf-8", ASIDE_JS)
 }
 async fn receipt_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset(
@@ -784,6 +821,7 @@ mod tests {
             checkpoints: std::sync::Mutex::new(Vec::new()),
             permission_state: std::sync::Mutex::new(permissions_api::PermissionState::from_intro_gate("ask")),
             cli_manager: Arc::new(cli_api::CliManager::default()),
+            aside_manager: Arc::new(aside_api::AsideManager::default()),
             project_dir: std::sync::RwLock::new(PathBuf::from("/tmp/project")),
             sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
             dirs_override: None,
@@ -1697,6 +1735,208 @@ mod tests {
             .unwrap();
         assert_eq!(empty_prompt.status(), StatusCode::BAD_REQUEST);
 
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn api_aside_enforces_auth_validates_urls_and_manages_memory_and_routines() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        state.project_dir = std::sync::RwLock::new(tmp.path().to_path_buf());
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        // Unauthenticated status rejected
+        let unauth = client.get(format!("{base}/api/aside/status")).send().await.unwrap();
+        assert_eq!(unauth.status(), StatusCode::FORBIDDEN);
+
+        // Unsafe schemes & metadata URLs blocked cleanly
+        assert!(aside_api::validate_safe_url("file:///etc/passwd").is_err());
+        assert!(aside_api::validate_safe_url("javascript:alert(1)").is_err());
+        assert!(aside_api::validate_safe_url("chrome://settings").is_err());
+        assert!(aside_api::validate_safe_url("http://169.254.169.254/latest/meta-data").is_err());
+        assert!(aside_api::validate_safe_url("http://127.0.0.1:3000/").is_ok());
+
+        let bad_nav = client
+            .post(format!("{base}/api/aside/navigate"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "url": "file:///etc/passwd" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_nav.status(), StatusCode::BAD_REQUEST);
+
+        // Save and read memory.md
+        let mem_save = client
+            .post(format!("{base}/api/aside/memory"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "content": "# Notes\n- Local app runs on 3000" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(mem_save.status(), StatusCode::OK);
+        let mem_get = client
+            .get(format!("{base}/api/aside/memory"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        let mjson: Value = mem_get.json().await.unwrap();
+        assert!(mjson["content"].as_str().unwrap().contains("3000"));
+
+        // Save, list, and delete routines
+        let save_rt = client
+            .post(format!("{base}/api/aside/routines"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({
+                "name": "Check Docs",
+                "description": "Open local docs and snapshot",
+                "steps": [{ "action": "navigate", "target": "http://127.0.0.1:8080/docs" }]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(save_rt.status(), StatusCode::OK);
+        let rjson: Value = save_rt.json().await.unwrap();
+        assert_eq!(rjson["routines"].as_array().unwrap().len(), 1);
+        let rt_id = rjson["routines"][0]["id"].as_str().unwrap().to_string();
+
+        let del_rt = client
+            .post(format!("{base}/api/aside/routines/delete"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "id": rt_id }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(del_rt.status(), StatusCode::OK);
+        let djson: Value = del_rt.json().await.unwrap();
+        assert!(djson["routines"].as_array().unwrap().is_empty());
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn api_aside_cdp_discovers_and_calls_webmcp_tools_with_approval_gate() {
+        let state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        let st: Value = client
+            .get(format!("{base}/api/aside/status"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if !st["chrome_available"].as_bool().unwrap_or(false) {
+            server.abort();
+            return;
+        }
+
+        // Local fixture page exposing both imperative & declarative Google WebMCP tools
+        let fixture_html = r#"<!doctype html>
+<html>
+  <head><title>WebMCP Fixture</title></head>
+  <body>
+    <h1>Local Test Fixture</h1>
+    <form toolname="search_docs" tooldescription="Search local docs" method="get">
+      <input name="query" type="text" required />
+    </form>
+    <script>
+      if (navigator.modelContext && typeof navigator.modelContext.registerTool === "function") {
+        navigator.modelContext.registerTool({
+          name: "sum_numbers",
+          description: "Add two numbers",
+          inputSchema: {
+            type: "object",
+            properties: { a: { type: "number" }, b: { type: "number" } },
+            required: ["a", "b"]
+          },
+          execute: async ({ a, b }) => ({ total: Number(a) + Number(b) })
+        });
+      }
+    </script>
+  </body>
+</html>"#;
+        let fixture_app = Router::new().route(
+            "/",
+            get(move || {
+                let html = fixture_html.to_string();
+                async move { axum::response::Html(html) }
+            }),
+        );
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let fixture_addr = listener.local_addr().unwrap();
+        let fixture_srv = tokio::spawn(async move {
+            let _ = axum::serve(listener, fixture_app).await;
+        });
+        let fixture_url = format!("http://127.0.0.1:{}/", fixture_addr.port());
+
+        let nav_resp = client
+            .post(format!("{base}/api/aside/navigate"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "url": fixture_url }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(nav_resp.status(), StatusCode::OK);
+        let nav_json: Value = nav_resp.json().await.unwrap();
+        assert_eq!(nav_json["running"], true);
+        assert_eq!(nav_json["title"], "WebMCP Fixture");
+        assert!(nav_json["screenshot"].as_str().unwrap().starts_with("data:image/jpeg;base64,"));
+
+        let tools = nav_json["webmcp_tools"].as_array().unwrap();
+        assert!(tools.iter().any(|t| t["name"] == "sum_numbers" && t["source"] == "imperative"));
+        assert!(tools.iter().any(|t| t["name"] == "search_docs" && t["source"] == "declarative"));
+
+        // Default Ask policy blocks unapproved call and returns approval prompt
+        let ask_call: Value = client
+            .post(format!("{base}/api/aside/webmcp/call"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "tool": "sum_numbers", "args": { "a": 19, "b": 23 } }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(ask_call["ok"], false);
+        assert_eq!(ask_call["requires_approval"], true);
+
+        // Approved call executes imperative WebMCP handler inside the live Chrome tab
+        let ok_call: Value = client
+            .post(format!("{base}/api/aside/webmcp/call"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "tool": "sum_numbers", "args": { "a": 19, "b": 23 }, "approved": true }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(ok_call["ok"], true);
+        assert_eq!(ok_call["result"]["output"]["total"], 42);
+
+        // Stop browser cleanly so Chrome shuts down
+        let stopped = client
+            .post(format!("{base}/api/aside/stop"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(stopped.status(), StatusCode::OK);
+
+        fixture_srv.abort();
         server.abort();
     }
 }

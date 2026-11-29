@@ -232,6 +232,48 @@ const ui = Object.fromEntries(
     "cli-form",
     "cli-input",
     "cli-run-btn",
+    "nav-aside",
+    "aside-view",
+    "aside-control-pill",
+    "aside-origin-badge",
+    "aside-start-btn",
+    "aside-stop-btn",
+    "aside-back-btn",
+    "aside-fwd-btn",
+    "aside-reload-btn",
+    "aside-url-form",
+    "aside-url-input",
+    "aside-go-btn",
+    "aside-takeover-btn",
+    "aside-pause-btn",
+    "aside-send-thread-btn",
+    "aside-feedback",
+    "aside-viewport-wrap",
+    "aside-viewport",
+    "aside-empty-stage",
+    "aside-type-form",
+    "aside-type-input",
+    "aside-origin-policy-pills",
+    "aside-tab-webmcp",
+    "aside-tab-memory",
+    "aside-tab-routines",
+    "aside-panel-webmcp",
+    "aside-panel-memory",
+    "aside-panel-routines",
+    "aside-approval-banner",
+    "aside-approval-text",
+    "aside-approval-confirm",
+    "aside-approval-cancel",
+    "aside-webmcp-refresh",
+    "aside-page-tools-list",
+    "aside-dashboard-tools-list",
+    "aside-memory-text",
+    "aside-memory-save-btn",
+    "aside-memory-capture-btn",
+    "aside-routine-form",
+    "aside-routine-name",
+    "aside-routine-save-btn",
+    "aside-routines-list",
   ].map((id) => [id, $(id)]),
 );
 const appShell = document.querySelector(".app-shell");
@@ -329,6 +371,8 @@ let cliPollTimer = null;
 let cliLastOutputText = "";
 let slashSuggestions = [];
 let slashActiveIndex = 0;
+let asideState = null;
+let asidePendingWebMcpCall = null;
 let streaming = {
   thinkingEl: null,
   thinkingText: "",
@@ -533,6 +577,7 @@ function switchView(view) {
     swarm: { nav: ui["nav-swarm"], panel: ui["swarm-view"], label: "Orchestration" },
     sandbox: { nav: ui["nav-sandbox"], panel: ui["sandbox-view"], label: "Instant Sandbox" },
     cli: { nav: ui["nav-cli"], panel: ui["cli-view"], label: "Claude & Codex CLI" },
+    aside: { nav: ui["nav-aside"], panel: ui["aside-view"], label: "Recode Aside" },
   };
   for (const [key, item] of Object.entries(map)) {
     const selected = key === view;
@@ -545,7 +590,7 @@ function switchView(view) {
   if (ui["breadcrumb-view"] && map[view]) {
     ui["breadcrumb-view"].textContent = map[view].label;
   }
-syncInspectorVisibility();
+  syncInspectorVisibility();
   if (view === "sessions") loadSavedTakes();
   if (view === "swarm") {
     void loadOrchestratorConfig();
@@ -553,6 +598,12 @@ syncInspectorVisibility();
   }
   if (view === "sandbox") void loadSandboxStatus();
   if (view === "cli") void loadCliStatus();
+  if (view === "aside") {
+    void loadAsideStatus();
+    void loadAsideMemory();
+    void loadAsideRoutines();
+    renderDashboardWebMcpTools();
+  }
 }
 
 function appendInlineMarkdown(parent, rawText) {
@@ -1971,6 +2022,7 @@ ui["nav-sessions"]?.addEventListener("click", () => switchView("sessions"));
 ui["nav-swarm"]?.addEventListener("click", () => switchView("swarm"));
 ui["nav-sandbox"]?.addEventListener("click", () => switchView("sandbox"));
 ui["nav-cli"]?.addEventListener("click", () => switchView("cli"));
+ui["nav-aside"]?.addEventListener("click", () => switchView("aside"));
 ui["saved-sessions-refresh"]?.addEventListener("click", () => loadSavedTakes());
 ui["saved-sessions-new"]?.addEventListener("click", () => {
   pendingAction = startNewSession();
@@ -4420,14 +4472,21 @@ async function executeSlashCommand(parsed) {
       }
       return;
     }
-    case "browser":
+    case "browser": {
+      switchView("aside");
+      if (args) {
+        const normalized = window.RecodeAside?.normalizeUrl(args) || args;
+        if (ui["aside-url-input"]) ui["aside-url-input"].value = normalized;
+        await navigateAside(normalized);
+      } else {
+        await startAsideBrowser();
+      }
+      return;
+    }
     case "webmcp": {
-      entry(
-        "status",
-        parsed.name === "webmcp" ? "WebMCP Tools" : "Recode Aside Browser",
-        "Coming in Phase 2 / 3",
-        "Phase 1 (Permissions, `/` Slash Commands & Claude/Codex CLI) is active; Recode Aside Browser & WebMCP land next.",
-      );
+      switchView("aside");
+      switchAsideDrawer("webmcp");
+      await scanAsideWebMcp();
       return;
     }
     case "mode": {
@@ -4711,6 +4770,580 @@ ui["cli-send-thread-btn"]?.addEventListener("click", () => {
   ui.prompt.value = `Review output from ${selectedCliTool} CLI:\n\`\`\`\n${bounded}\n\`\`\`\n`;
   switchView("session");
   ui.prompt.focus();
+});
+
+function switchAsideDrawer(tab) {
+  const mapping = {
+    webmcp: [ui["aside-tab-webmcp"], ui["aside-panel-webmcp"]],
+    memory: [ui["aside-tab-memory"], ui["aside-panel-memory"]],
+    routines: [ui["aside-tab-routines"], ui["aside-panel-routines"]],
+  };
+  for (const [k, [btn, panel]] of Object.entries(mapping)) {
+    const activeTab = k === tab;
+    if (btn) {
+      btn.classList.toggle("active", activeTab);
+      btn.setAttribute("aria-selected", activeTab ? "true" : "false");
+    }
+    if (panel) panel.hidden = !activeTab;
+  }
+}
+
+function renderDashboardWebMcpTools() {
+  const box = ui["aside-dashboard-tools-list"];
+  if (!box) return;
+  box.replaceChildren();
+  const tools = window.RecodeWebMCP?.listDashboardTools() || [];
+  if (tools.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "mods-empty";
+    empty.textContent = "Dashboard WebMCP registry initializing…";
+    box.append(empty);
+    return;
+  }
+  for (const tool of tools) {
+    const card = document.createElement("div");
+    card.className = "webmcp-tool-card";
+    const head = document.createElement("div");
+    head.className = "webmcp-tool-head";
+    const name = document.createElement("strong");
+    name.textContent = safe(tool.name);
+    const badge = document.createElement("span");
+    badge.className = "theme-swatch-badge";
+    badge.textContent = tool.readOnlyHint ? "read" : "action";
+    head.append(name, badge);
+    const desc = document.createElement("p");
+    desc.className = "webmcp-tool-desc";
+    desc.textContent = safe(tool.description);
+    card.append(head, desc);
+    box.append(card);
+  }
+}
+
+function renderAsidePageWebMcpTools(tools) {
+  const box = ui["aside-page-tools-list"];
+  if (!box) return;
+  box.replaceChildren();
+  if (!Array.isArray(tools) || tools.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "mods-empty";
+    empty.textContent = asideState?.running
+      ? "No WebMCP tools declared on this page yet (navigator.modelContext or form[toolname])."
+      : "Launch Recode Aside and visit any page to discover WebMCP tools.";
+    box.append(empty);
+    return;
+  }
+  for (const tool of tools) {
+    const card = document.createElement("div");
+    card.className = "webmcp-tool-card";
+
+    const head = document.createElement("div");
+    head.className = "webmcp-tool-head";
+    const name = document.createElement("strong");
+    name.textContent = safe(tool.name);
+    const badge = document.createElement("span");
+    badge.className = "theme-swatch-badge scene";
+    badge.textContent = safe(tool.source || "webmcp");
+    head.append(name, badge);
+
+    const desc = document.createElement("p");
+    desc.className = "webmcp-tool-desc";
+    desc.textContent = safe(tool.description || "Schema-described page tool");
+
+    const row = document.createElement("form");
+    row.className = "webmcp-tool-invoke";
+    const argsInput = document.createElement("input");
+    argsInput.type = "text";
+    argsInput.value = "{}";
+    argsInput.setAttribute("aria-label", `JSON arguments for ${safe(tool.name)}`);
+    const callBtn = document.createElement("button");
+    callBtn.type = "submit";
+    callBtn.className = "button secondary tiny";
+    callBtn.textContent = "Invoke";
+    row.append(argsInput, callBtn);
+
+    row.addEventListener("submit", (event) => {
+      event.preventDefault();
+      let parsedArgs = {};
+      try {
+        parsedArgs = JSON.parse(argsInput.value || "{}");
+      } catch {
+        setBanner(ui["aside-feedback"], "Invalid JSON arguments for WebMCP tool.", "error");
+        return;
+      }
+      void invokeAsideWebMcp(tool.name, parsedArgs, false);
+    });
+
+    card.append(head, desc, row);
+    box.append(card);
+  }
+}
+
+function renderAsideState(data) {
+  if (!data || typeof data !== "object") return;
+  asideState = data;
+  const running = Boolean(data.running);
+
+  if (ui["aside-start-btn"]) ui["aside-start-btn"].hidden = running;
+  if (ui["aside-stop-btn"]) ui["aside-stop-btn"].hidden = !running;
+  if (ui["aside-back-btn"]) ui["aside-back-btn"].disabled = !running;
+  if (ui["aside-fwd-btn"]) ui["aside-fwd-btn"].disabled = !running;
+  if (ui["aside-reload-btn"]) ui["aside-reload-btn"].disabled = !running;
+  if (ui["aside-takeover-btn"]) {
+    ui["aside-takeover-btn"].disabled = !running;
+    ui["aside-takeover-btn"].textContent =
+      data.control_mode === "takeover" ? "Release Takeover" : "Take Over";
+  }
+  if (ui["aside-pause-btn"]) {
+    ui["aside-pause-btn"].disabled = !running;
+    ui["aside-pause-btn"].textContent =
+      data.control_mode === "paused" ? "Resume" : "Pause";
+  }
+  if (ui["aside-send-thread-btn"]) ui["aside-send-thread-btn"].disabled = !running;
+  if (ui["aside-type-input"]) ui["aside-type-input"].disabled = !running;
+
+  const badge = window.RecodeAside?.formatControlBadge(data.control_mode || "idle") || {
+    label: running ? "Agent Active" : "Standby",
+    tone: running ? "agent" : "idle",
+  };
+  if (ui["aside-control-pill"]) {
+    ui["aside-control-pill"].textContent = badge.label;
+  }
+  if (ui["aside-origin-badge"]) {
+    ui["aside-origin-badge"].textContent = safe(data.origin || "No origin");
+  }
+  if (ui["aside-url-input"] && document.activeElement !== ui["aside-url-input"]) {
+    if (typeof data.url === "string" && data.url !== "about:blank") {
+      ui["aside-url-input"].value = data.url;
+    }
+  }
+  ui["aside-origin-policy-pills"]?.querySelectorAll("[data-origin-policy]").forEach((pill) => {
+    pill.classList.toggle("active", pill.dataset.originPolicy === data.origin_policy);
+  });
+
+  const img = ui["aside-viewport"];
+  const empty = ui["aside-empty-stage"];
+  if (img && empty) {
+    if (running && typeof data.screenshot === "string" && data.screenshot.startsWith("data:image/")) {
+      img.src = data.screenshot;
+      img.hidden = false;
+      empty.hidden = true;
+    } else {
+      img.hidden = true;
+      empty.hidden = false;
+    }
+  }
+  renderAsidePageWebMcpTools(data.webmcp_tools || []);
+}
+
+async function loadAsideStatus() {
+  try {
+    const res = await fetch("/api/aside/status", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return;
+    renderAsideState(await res.json());
+  } catch {
+    // Non-fatal.
+  }
+}
+
+async function startAsideBrowser(initialUrl = "") {
+  setBanner(ui["aside-feedback"], "");
+  try {
+    const res = await fetch("/api/aside/start", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ url: initialUrl }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["aside-feedback"], safe(data.error || "Could not start browser."), "error");
+      return;
+    }
+    renderAsideState(data);
+  } catch {
+    setBanner(ui["aside-feedback"], "Could not launch Recode Aside.", "error");
+  }
+}
+
+async function stopAsideBrowser() {
+  try {
+    const res = await fetch("/api/aside/stop", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+    });
+    if (!res.ok) return;
+    renderAsideState(await res.json());
+  } catch {
+    // Non-fatal.
+  }
+}
+
+async function navigateAside(rawUrl) {
+  const normalized = window.RecodeAside?.normalizeUrl(rawUrl);
+  if (!normalized) {
+    setBanner(
+      ui["aside-feedback"],
+      "Blocked or invalid URL — only http:// and https:// URLs are permitted.",
+      "error",
+    );
+    return;
+  }
+  setBanner(ui["aside-feedback"], "");
+  try {
+    const res = await fetch("/api/aside/navigate", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ url: normalized }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["aside-feedback"], safe(data.error || "Navigation failed."), "error");
+      return;
+    }
+    renderAsideState(data);
+  } catch {
+    setBanner(ui["aside-feedback"], "Could not navigate Recode Aside.", "error");
+  }
+}
+
+async function performAsideAction(payload) {
+  setBanner(ui["aside-feedback"], "");
+  try {
+    const res = await fetch("/api/aside/action", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["aside-feedback"], safe(data.error || "Browser action failed."), "error");
+      return;
+    }
+    renderAsideState(data);
+  } catch {
+    setBanner(ui["aside-feedback"], "Could not perform browser action.", "error");
+  }
+}
+
+async function scanAsideWebMcp() {
+  try {
+    const res = await fetch("/api/aside/webmcp", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return;
+    renderAsideState(await res.json());
+  } catch {
+    // Non-fatal.
+  }
+}
+
+async function invokeAsideWebMcp(toolName, args, approved) {
+  setBanner(ui["aside-feedback"], "");
+  try {
+    const res = await fetch("/api/aside/webmcp/call", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ tool: toolName, args, approved }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["aside-feedback"], safe(data.error || "WebMCP invocation failed."), "error");
+      return;
+    }
+    if (data.requires_approval) {
+      asidePendingWebMcpCall = { tool: toolName, args };
+      if (ui["aside-approval-text"]) {
+        ui["aside-approval-text"].textContent = safe(
+          data.message || `Approve WebMCP call ${toolName}?`,
+        );
+      }
+      if (ui["aside-approval-banner"]) ui["aside-approval-banner"].hidden = false;
+      return;
+    }
+    if (ui["aside-approval-banner"]) ui["aside-approval-banner"].hidden = true;
+    asidePendingWebMcpCall = null;
+    setBanner(
+      ui["aside-feedback"],
+      `WebMCP \`${safe(toolName)}\`: ${safe(JSON.stringify(data.result ?? data))}`,
+      "ok",
+    );
+    await scanAsideWebMcp();
+  } catch {
+    setBanner(ui["aside-feedback"], "WebMCP invocation error.", "error");
+  }
+}
+
+async function loadAsideMemory() {
+  try {
+    const res = await fetch("/api/aside/memory", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (ui["aside-memory-text"]) {
+      ui["aside-memory-text"].value = safe(data.content || "");
+    }
+  } catch {
+    // Non-fatal.
+  }
+}
+
+async function saveAsideMemory(content, append = false) {
+  try {
+    const res = await fetch("/api/aside/memory", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ content, append }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["aside-feedback"], safe(data.error || "Failed saving memory."), "error");
+      return;
+    }
+    if (ui["aside-memory-text"]) ui["aside-memory-text"].value = safe(data.content || "");
+    setBanner(ui["aside-feedback"], "Saved local Aside memory.md.", "ok");
+  } catch {
+    setBanner(ui["aside-feedback"], "Failed saving memory.md.", "error");
+  }
+}
+
+async function loadAsideRoutines() {
+  try {
+    const res = await fetch("/api/aside/routines", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    renderAsideRoutines(data.routines || []);
+  } catch {
+    // Non-fatal.
+  }
+}
+
+function renderAsideRoutines(routines) {
+  const box = ui["aside-routines-list"];
+  if (!box) return;
+  box.replaceChildren();
+  if (!Array.isArray(routines) || routines.length === 0) {
+    const p = document.createElement("p");
+    p.className = "mods-empty";
+    p.textContent = "No saved routines yet. Open a page and save a reusable routine above.";
+    box.append(p);
+    return;
+  }
+  for (const r of routines) {
+    const row = document.createElement("div");
+    row.className = "webmcp-tool-card";
+    const head = document.createElement("div");
+    head.className = "webmcp-tool-head";
+    const title = document.createElement("strong");
+    title.textContent = safe(r.name);
+    const acts = document.createElement("div");
+    acts.className = "secondary-actions";
+    const runBtn = document.createElement("button");
+    runBtn.type = "button";
+    runBtn.className = "button primary tiny";
+    runBtn.textContent = "Run";
+    runBtn.addEventListener("click", async () => {
+      const res = await fetch("/api/aside/routines/run", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: apiHeaders(true),
+        body: JSON.stringify({ id: r.id, approved: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        renderAsideState(data);
+        setBanner(ui["aside-feedback"], `Ran routine: ${safe(r.name)}`, "ok");
+      } else {
+        setBanner(ui["aside-feedback"], safe(data.error || "Routine failed."), "error");
+      }
+    });
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "button quiet tiny";
+    delBtn.textContent = "✕";
+    delBtn.addEventListener("click", async () => {
+      const res = await fetch("/api/aside/routines/delete", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: apiHeaders(true),
+        body: JSON.stringify({ id: r.id }),
+      });
+      if (res.ok) {
+        const d = await res.json();
+        renderAsideRoutines(d.routines || []);
+      }
+    });
+    acts.append(runBtn, delBtn);
+    head.append(title, acts);
+    const desc = document.createElement("p");
+    desc.className = "webmcp-tool-desc";
+    desc.textContent = safe(
+      r.description || `${Array.isArray(r.steps) ? r.steps.length : 0} step(s)`,
+    );
+    row.append(head, desc);
+    box.append(row);
+  }
+}
+
+ui["aside-start-btn"]?.addEventListener("click", () => {
+  void startAsideBrowser(ui["aside-url-input"]?.value || "");
+});
+ui["aside-stop-btn"]?.addEventListener("click", () => void stopAsideBrowser());
+ui["aside-back-btn"]?.addEventListener("click", () => void performAsideAction({ action: "back" }));
+ui["aside-fwd-btn"]?.addEventListener("click", () => void performAsideAction({ action: "forward" }));
+ui["aside-reload-btn"]?.addEventListener("click", () => void performAsideAction({ action: "reload" }));
+ui["aside-url-form"]?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void navigateAside(ui["aside-url-input"]?.value || "");
+});
+ui["aside-takeover-btn"]?.addEventListener("click", () => {
+  const mode = asideState?.control_mode === "takeover" ? "release" : "takeover";
+  void performAsideAction({ action: mode });
+});
+ui["aside-pause-btn"]?.addEventListener("click", () => {
+  const mode = asideState?.control_mode === "paused" ? "resume" : "pause";
+  void performAsideAction({ action: mode });
+});
+ui["aside-send-thread-btn"]?.addEventListener("click", () => {
+  if (!asideState) return;
+  const ctx = `Context from Recode Aside (${safe(asideState.url || "")} — "${safe(asideState.title || "")}"):\n${safe(asideState.excerpt || "").slice(0, 3000)}\n\n`;
+  ui.prompt.value = ctx + (ui.prompt.value || "");
+  switchView("session");
+  ui.prompt.focus();
+});
+ui["aside-viewport"]?.addEventListener("click", (event) => {
+  if (!asideState?.running) return;
+  const rect = ui["aside-viewport"].getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const x = Math.round(((event.clientX - rect.left) / rect.width) * 1280);
+  const y = Math.round(((event.clientY - rect.top) / rect.height) * 800);
+  void performAsideAction({ action: "click", x, y });
+});
+ui["aside-type-form"]?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const text = ui["aside-type-input"]?.value || "";
+  if (ui["aside-type-input"]) ui["aside-type-input"].value = "";
+  void performAsideAction({ action: "type", text, press_enter: true });
+});
+ui["aside-origin-policy-pills"]?.querySelectorAll("[data-origin-policy]").forEach((btn) => {
+  btn.addEventListener("click", async () => {
+    const policy = btn.dataset.originPolicy;
+    if (!policy) return;
+    const res = await fetch("/api/aside/policy", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ origin: asideState?.origin || "", policy }),
+    });
+    if (res.ok) {
+      renderAsideState(await res.json());
+    } else {
+      const err = await res.json().catch(() => ({}));
+      setBanner(ui["aside-feedback"], safe(err.error || "Could not update policy."), "error");
+    }
+  });
+});
+
+ui["aside-tab-webmcp"]?.addEventListener("click", () => switchAsideDrawer("webmcp"));
+ui["aside-tab-memory"]?.addEventListener("click", () => switchAsideDrawer("memory"));
+ui["aside-tab-routines"]?.addEventListener("click", () => switchAsideDrawer("routines"));
+ui["aside-webmcp-refresh"]?.addEventListener("click", () => void scanAsideWebMcp());
+ui["aside-approval-confirm"]?.addEventListener("click", () => {
+  if (!asidePendingWebMcpCall) return;
+  void invokeAsideWebMcp(asidePendingWebMcpCall.tool, asidePendingWebMcpCall.args, true);
+});
+ui["aside-approval-cancel"]?.addEventListener("click", () => {
+  asidePendingWebMcpCall = null;
+  if (ui["aside-approval-banner"]) ui["aside-approval-banner"].hidden = true;
+});
+ui["aside-memory-save-btn"]?.addEventListener("click", () => {
+  void saveAsideMemory(ui["aside-memory-text"]?.value || "", false);
+});
+ui["aside-memory-capture-btn"]?.addEventListener("click", () => {
+  const note = asideState?.url
+    ? `- Visited ${safe(asideState.url)} (${safe(asideState.title || "")})`
+    : "- Captured session note";
+  void saveAsideMemory(note, true);
+});
+ui["aside-routine-form"]?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const name = ui["aside-routine-name"]?.value?.trim() || "";
+  const url = asideState?.url && asideState.url !== "about:blank"
+    ? asideState.url
+    : window.RecodeAside?.normalizeUrl(ui["aside-url-input"]?.value || "");
+  if (!name || !url) {
+    setBanner(ui["aside-feedback"], "Enter a routine name and visit an http(s) URL first.", "error");
+    return;
+  }
+  const candidate = window.RecodeAside?.validateRoutine({
+    name,
+    description: `Open ${url}`,
+    steps: [{ action: "navigate", target: url }],
+  });
+  if (!candidate) {
+    setBanner(ui["aside-feedback"], "Invalid routine schema.", "error");
+    return;
+  }
+  const res = await fetch("/api/aside/routines", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: apiHeaders(true),
+    body: JSON.stringify(candidate),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.ok) {
+    if (ui["aside-routine-name"]) ui["aside-routine-name"].value = "";
+    renderAsideRoutines(data.routines || []);
+    setBanner(ui["aside-feedback"], `Saved routine "${safe(name)}".`, "ok");
+  } else {
+    setBanner(ui["aside-feedback"], safe(data.error || "Could not save routine."), "error");
+  }
+});
+
+window.RecodeWebMCP?.registerDashboardTools({
+  sendTask: (prompt) => {
+    ui.prompt.value = safe(prompt);
+    switchView("session");
+    ui.composer.requestSubmit();
+    return { queued: true };
+  },
+  setPermissionMode: (mode) => setPermissionMode(mode, mode === "free"),
+  openCli: (tool, prompt = "") => {
+    selectedCliTool = tool === "codex" ? "codex" : "claude";
+    switchView("cli");
+    renderCliToolAndModeButtons();
+    if (prompt) return runCliCommand(selectedCliTool, "turn", prompt);
+    return { opened: selectedCliTool };
+  },
+  asideNavigate: (url) => {
+    switchView("aside");
+    return navigateAside(url);
+  },
+  switchTheme: (themeId) => {
+    const chosen = loadedThemes.find((t) => t.id === themeId);
+    if (!chosen) return { ok: false };
+    activeThemeId = chosen.id;
+    applyTheme(chosen, null);
+    void persistThemeSelection(chosen.id, null);
+    return { ok: true, theme: chosen.id };
+  },
+  reviewChanges: () => {
+    openChangesModal();
+    return { opened: true };
+  },
 });
 
 syncInspectorVisibility();
