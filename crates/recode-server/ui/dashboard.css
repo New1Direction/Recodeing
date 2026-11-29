@@ -2549,3 +2549,159 @@ del.diff-del {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+
+/* Strands Labs Orchestration Config & Auto Router */
+.pipeline-extras {
+  margin-top: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg);
+  font-size: 11px;
+  color: var(--mint);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.pipeline-extras[hidden] {
+  display: none;
+}
+
+.orch-config-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.orch-config-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.orch-config-card h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.orch-config-sub {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.orch-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.orch-field-inline {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px;
+  align-items: end;
+}
+
+.orch-field input[type="text"],
+.orch-field input[type="url"],
+.orch-field select {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12.5px;
+  font-family: inherit;
+}
+
+.orch-range-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.orch-range-row input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--mint);
+}
+
+.orch-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.verify-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cli-worker-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cli-worker-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-soft);
+  background: var(--card);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.cli-worker-pill.installed {
+  border-color: rgba(110, 231, 183, 0.4);
+  color: var(--mint);
+}
+
+.orch-route-meta {
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  background: var(--card);
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.orch-save-bar {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 560px) {
+  .orch-config-grid,
+  .orch-field-inline {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

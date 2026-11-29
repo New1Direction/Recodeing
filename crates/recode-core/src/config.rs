@@ -452,6 +452,29 @@ pub struct UiSettings {
     /// Optional separate model for delegated helpers / sub-agents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent_model: Option<String>,
+    /// Post-condition verification command ("auto" or shell command) run before returning editable diffs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify_command: Option<String>,
+    /// Bounded self-correction attempts when a post-condition check fails (1..=3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify_max_retries: Option<u8>,
+    /// Prefer running verification in Instant Linux Sandbox when available.
+    pub verify_in_sandbox: bool,
+    /// Optional escalation provider when a sub-agent fails post-conditions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalation_provider: Option<String>,
+    /// Optional escalation model (e.g. `fable-5.2` or `gpt-6.2`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalation_model: Option<String>,
+    /// Optional external CLI runtime (`claude` or `codex`) for delegated workers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_cli_worker: Option<String>,
+    /// Loopback Strands Decider HTTP URL (defaults to `http://127.0.0.1:8000/v1/systemone`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decider_url: Option<String>,
+    /// Confidence threshold (0.50..=0.99) for `Auto` orchestrator routing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decider_threshold: Option<f64>,
 }
 
 impl Default for UiSettings {
@@ -468,6 +491,14 @@ impl Default for UiSettings {
             custom_models: Vec::new(),
             subagent_provider: None,
             subagent_model: None,
+            verify_command: None,
+            verify_max_retries: None,
+            verify_in_sandbox: false,
+            escalation_provider: None,
+            escalation_model: None,
+            external_cli_worker: None,
+            decider_url: None,
+            decider_threshold: None,
         }
     }
 }

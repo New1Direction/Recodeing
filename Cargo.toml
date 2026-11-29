@@ -26,6 +26,7 @@ recode-agent = { path = "crates/recode-agent" }
 recode-line = { path = "crates/recode-line" }
 recode-tui = { path = "crates/recode-tui" }
 recode-server = { path = "crates/recode-server" }
+recode-decider = { path = "crates/recode-decider" }
 
 # async runtime and HTTP
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "process", "signal", "io-util", "io-std", "fs", "time", "sync", "net"] }

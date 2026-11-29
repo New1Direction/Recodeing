@@ -15,6 +15,7 @@ mod ask_choice;
 pub use ask_choice::valid_choice_answer;
 mod batch_read;
 pub mod budget;
+pub mod cli_worker;
 mod compaction;
 mod delegate;
 pub mod eval;
@@ -282,6 +283,15 @@ impl ChoiceRequest {
 }
 
 /// A conversation with one provider and a fixed project root.
+/// Verification post-condition & bounded model escalation config for editable sub-agents.
+#[derive(Clone)]
+pub struct DelegateVerificationConfig {
+    pub command: String,
+    pub max_retries: u8,
+    pub escalation_backend: Option<(Arc<dyn Provider>, String)>,
+    pub use_sandbox: bool,
+}
+
 pub struct Agent {
     provider: Arc<dyn Provider>,
     model: String,
@@ -305,6 +315,8 @@ pub struct Agent {
     edit_delegate_dirs: Option<Dirs>,
     parallel_edit_delegation: bool,
     delegate_backend: Option<(Arc<dyn Provider>, String)>,
+    delegate_verification: Option<DelegateVerificationConfig>,
+    external_cli_worker: Option<cli_worker::ExternalCliWorkerConfig>,
     delegate_calls: AtomicUsize,
     mcp: Option<recode_mcp::Hub>,
     skills: skills::Skills,
@@ -488,6 +500,8 @@ impl Agent {
             edit_delegate_dirs: None,
             parallel_edit_delegation: false,
             delegate_backend: None,
+            delegate_verification: None,
+            external_cli_worker: None,
             delegate_calls: AtomicUsize::new(0),
             mcp: None,
             skills: skills::Skills::default(),
@@ -622,6 +636,18 @@ impl Agent {
     /// orchestrator on its own model.
     pub fn set_delegate_backend(&mut self, provider: Arc<dyn Provider>, model: impl Into<String>) {
         self.delegate_backend = Some((provider, model.into()));
+    }
+
+    /// Enable verified post-condition checks (with optional model escalation on failure) for
+    /// editable delegated sub-agents.
+    pub fn set_delegate_verification(&mut self, config: DelegateVerificationConfig) {
+        self.delegate_verification = Some(config);
+    }
+
+    /// Route delegated sub-agents to an installed external CLI worker (`claude` / `codex`)
+    /// inside isolated snapshot directories.
+    pub fn set_external_cli_worker(&mut self, config: cli_worker::ExternalCliWorkerConfig) {
+        self.external_cli_worker = Some(config);
     }
 
     /// Recover from a turn that stopped solely due to user cancellation, allowing follow-up

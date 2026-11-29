@@ -627,7 +627,7 @@ pub(crate) async fn switch_orchestrator(
         );
     };
     let orchestrator = req.orchestrator.trim().to_string();
-    if !matches!(orchestrator.as_str(), "fast" | "plan" | "team") {
+    if !matches!(orchestrator.as_str(), "auto" | "fast" | "plan" | "team") {
         return json_response(
             &state,
             StatusCode::BAD_REQUEST,

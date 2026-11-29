@@ -147,7 +147,7 @@ pub(crate) fn build_live_args(
             out.push("--max-requests".into());
             out.push("12".into());
         }
-        "team" => {
+        "team" | "auto" => {
             out.push("--delegate-readonly".into());
             out.push("--delegate-edit".into());
             out.push("--delegate-edit-parallel".into());
@@ -164,12 +164,23 @@ pub(crate) fn build_live_args(
     out
 }
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RuntimeOrchEnv {
+    pub(crate) verify_command: Option<String>,
+    pub(crate) verify_max_retries: Option<u8>,
+    pub(crate) verify_in_sandbox: bool,
+    pub(crate) escalation_provider: Option<String>,
+    pub(crate) escalation_model: Option<String>,
+    pub(crate) external_cli_worker: Option<String>,
+}
+
 struct LiveChildState {
     generation: u64,
     provider: Option<String>,
     model: Option<String>,
     subagent_provider: Option<String>,
     subagent_model: Option<String>,
+    orch_env: Option<RuntimeOrchEnv>,
     orchestrator: String,
     active_take_id: Option<String>,
     history: Vec<String>,
@@ -203,6 +214,7 @@ impl LiveSessionManager {
                 model,
                 subagent_provider,
                 subagent_model,
+                orch_env: None,
                 orchestrator: "fast".into(),
                 active_take_id: None,
                 history: Vec::new(),
@@ -245,6 +257,47 @@ impl LiveSessionManager {
         } else {
             cmd.env_remove("RECODE_SUBAGENT_PROVIDER")
                 .env_remove("RECODE_SUBAGENT_MODEL");
+        }
+        if let Some(orch_env) = &guard.orch_env {
+            match &orch_env.verify_command {
+                Some(v) => {
+                    cmd.env("RECODE_VERIFY_CMD", v);
+                }
+                None => {
+                    cmd.env_remove("RECODE_VERIFY_CMD");
+                }
+            }
+            match orch_env.verify_max_retries {
+                Some(r) => {
+                    cmd.env("RECODE_VERIFY_MAX_RETRIES", r.to_string());
+                }
+                None => {
+                    cmd.env_remove("RECODE_VERIFY_MAX_RETRIES");
+                }
+            }
+            if orch_env.verify_in_sandbox {
+                cmd.env("RECODE_VERIFY_SANDBOX", "1");
+            } else {
+                cmd.env_remove("RECODE_VERIFY_SANDBOX");
+            }
+            match (&orch_env.escalation_provider, &orch_env.escalation_model) {
+                (Some(p), Some(m)) => {
+                    cmd.env("RECODE_ESCALATION_PROVIDER", p)
+                        .env("RECODE_ESCALATION_MODEL", m);
+                }
+                _ => {
+                    cmd.env_remove("RECODE_ESCALATION_PROVIDER")
+                        .env_remove("RECODE_ESCALATION_MODEL");
+                }
+            }
+            match &orch_env.external_cli_worker {
+                Some(cli) => {
+                    cmd.env("RECODE_EXTERNAL_CLI_WORKER", cli);
+                }
+                None => {
+                    cmd.env_remove("RECODE_EXTERNAL_CLI_WORKER");
+                }
+            }
         }
         let mut child = cmd
             .spawn()
@@ -381,6 +434,24 @@ impl LiveSessionManager {
         let resume_id = guard.active_take_id.clone();
         Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;
         Ok(resume_id)
+    }
+
+    pub(crate) async fn update_orchestrator_config(
+        &self,
+        shared: &Arc<Shared>,
+        env: RuntimeOrchEnv,
+    ) {
+        let should_respawn = {
+            let mut guard = self.inner.lock().await;
+            guard.orch_env = Some(env);
+            !guard.active_turn && guard.child.is_some()
+        };
+        if should_respawn {
+            self.stop_current_child().await;
+            let mut guard = self.inner.lock().await;
+            let resume_id = guard.active_take_id.clone();
+            let _ = Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref());
+        }
     }
 
     pub(crate) async fn resume_take(

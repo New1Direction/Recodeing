@@ -1786,6 +1786,49 @@ async fn run_cli() -> Result<()> {
             )),
         }
     }
+    if let Some(verify_cmd) =
+        non_empty_env("RECODE_VERIFY_CMD").or_else(|| settings.ui.verify_command.clone())
+    {
+        let max_retries = non_empty_env("RECODE_VERIFY_MAX_RETRIES")
+            .and_then(|s| s.parse::<u8>().ok())
+            .or(settings.ui.verify_max_retries)
+            .unwrap_or(2)
+            .clamp(1, 3);
+        let use_sandbox = non_empty_env("RECODE_VERIFY_SANDBOX")
+            .map(|s| s == "1" || s.eq_ignore_ascii_case("true"))
+            .unwrap_or(settings.ui.verify_in_sandbox);
+        let escalation_backend = if args.mock.is_none()
+            && let Some(esc_prov_raw) = non_empty_env("RECODE_ESCALATION_PROVIDER")
+                .or_else(|| settings.ui.escalation_provider.clone())
+            && let Some(esc_model) = non_empty_env("RECODE_ESCALATION_MODEL")
+                .or_else(|| settings.ui.escalation_model.clone())
+            && let Some(esc_arg) = parse_provider_arg(&esc_prov_raw)
+        {
+            match make_provider_with_settings(esc_arg, None, settings) {
+                Ok(esc_provider) => Some((esc_provider, esc_model)),
+                Err(err) => {
+                    startup_notices.push(format!(
+                        "[escalation model skipped; retrying with primary sub-agent instead: {err}]"
+                    ));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        agent.set_delegate_verification(recode_agent::DelegateVerificationConfig {
+            command: verify_cmd,
+            max_retries,
+            escalation_backend,
+            use_sandbox,
+        });
+    }
+    if let Some(cli_raw) = non_empty_env("RECODE_EXTERNAL_CLI_WORKER")
+        .or_else(|| settings.ui.external_cli_worker.clone())
+        && let Some(kind) = recode_agent::cli_worker::ExternalCliKind::parse(&cli_raw)
+    {
+        agent.set_external_cli_worker(recode_agent::cli_worker::ExternalCliWorkerConfig::new(kind));
+    }
     agent.set_show_thinking(show_thinking);
     agent.set_stream_deltas(args.partial_messages || !args.stream_json);
     agent.set_redact_prose(args.partial_messages || !args.stream_json || args.live_input);

@@ -10,9 +10,12 @@ use recode_gate::{Decision, GateRequest, GuardDirs, GuardedSet};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
+use tokio::process::Command;
 use tokio::sync::mpsc;
 
 const MAX_HELPERS_PER_TURN: usize = 3;
@@ -216,12 +219,114 @@ fn bounded_at(text: &str, limit: usize) -> (&str, usize) {
     (&text[..end], text.len().saturating_sub(end))
 }
 
+#[derive(Clone, Debug, serde::Serialize)]
+pub(crate) struct VerificationReport {
+    command: String,
+    passed: bool,
+    attempts: u8,
+    escalated: bool,
+    model_used: String,
+    backend: &'static str,
+    exit_code: Option<i32>,
+    output_excerpt: String,
+}
+
+fn resolve_auto_command(workdir: &Path) -> Option<&'static str> {
+    if workdir.join("Cargo.toml").exists() {
+        Some("cargo check --quiet")
+    } else if workdir.join("package.json").exists() {
+        Some("npm test --if-present")
+    } else if workdir.join("pyproject.toml").exists() || workdir.join("pytest.ini").exists() {
+        Some("pytest -q")
+    } else {
+        None
+    }
+}
+
+async fn run_post_condition(
+    workdir: &Path,
+    raw_command: &str,
+    _use_sandbox: bool,
+    cancel: Option<&CancellationToken>,
+) -> Result<(String, bool, Option<i32>, String, &'static str), String> {
+    let resolved = if raw_command.trim().eq_ignore_ascii_case("auto") {
+        let Some(cmd) = resolve_auto_command(workdir) else {
+            return Ok((
+                "auto (none detected)".to_string(),
+                true,
+                Some(0),
+                "No test runner auto-detected in snapshot; skipped.".to_string(),
+                "skipped",
+            ));
+        };
+        cmd.to_string()
+    } else {
+        raw_command.trim().to_string()
+    };
+    if cancel.is_some_and(CancellationToken::is_cancelled) {
+        return Err("cancelled before post-condition check".into());
+    }
+
+    let mut cmd = Command::new("sh");
+    cmd.arg("-c")
+        .arg(&resolved)
+        .current_dir(workdir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_AUTH_TOKEN")
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("OPENROUTER_API_KEY")
+        .env_remove("LOCAL_API_KEY");
+
+    let child = cmd
+        .spawn()
+        .map_err(|err| format!("failed to start verification `{resolved}`: {err}"))?;
+
+    let timeout_dur = Duration::from_secs(60);
+    let output_fut = child.wait_with_output();
+    let result = if let Some(tok) = cancel {
+        tokio::select! {
+            _ = tok.cancelled() => return Err("cancelled while post-condition verification ran".into()),
+            timed = tokio::time::timeout(timeout_dur, output_fut) => timed,
+        }
+    } else {
+        tokio::time::timeout(timeout_dur, output_fut).await
+    };
+
+    let output = result
+        .map_err(|_| format!("verification `{resolved}` timed out after 60s"))?
+        .map_err(|err| format!("verification `{resolved}` failed to complete: {err}"))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let combined = match (stdout.trim(), stderr.trim()) {
+        ("", "") => String::new(),
+        (out, "") => out.to_owned(),
+        ("", err) => err.to_owned(),
+        (out, err) => format!("{out}\n{err}"),
+    };
+    let (bounded, _) = bounded_at(&combined, 8 * 1024);
+    let cleaned = clean_text(bounded).map_err(|err| err.to_string())?;
+    Ok((
+        resolved,
+        output.status.success(),
+        output.status.code(),
+        cleaned,
+        "local-snapshot",
+    ))
+}
+
 fn edit_result(
     stats: &swarm::SnapshotStats,
     report: &swarm::RoleReport,
     requests: &swarm::RoleRequests,
     changes: (Vec<String>, String, bool),
     source_check: serde_json::Value,
+    verification: Option<&VerificationReport>,
+    worker_runtime: &str,
 ) -> Result<(serde_json::Value, serde_json::Value), AgentError> {
     let (mut paths, diff, snapshot_truncated) = changes;
     let changed_path_count = paths.len();
@@ -232,9 +337,14 @@ fn edit_result(
     let (bounded_diff, omitted_bytes) = bounded_at(&clean_diff, MAX_EDIT_DIFF_BYTES);
     let (bounded_summary, summary_omitted) = bounded_report(&report.text);
     let usage = serde_json::to_value(requests.usage())?;
-    let proposal = json!({
+    let verify_json = match verification {
+        Some(v) => Some(serde_json::to_value(v)?),
+        None => None,
+    };
+    let mut proposal = json!({
         "format":EDIT_FORMAT,"report_untrusted":true,"helper_applied_to_source":false,
-        "tests_run":false,"authenticated":false,"diff_is_applicable_patch":false,
+        "tests_run":verification.is_some(),"authenticated":false,"diff_is_applicable_patch":false,
+        "worker_runtime":worker_runtime,
         "summary":bounded_summary,"summary_omitted_bytes":summary_omitted,
         "changed_paths":paths,"changed_path_count":changed_path_count,"paths_omitted":path_omitted,
         "diff":bounded_diff,"diff_redacted":redacted,
@@ -244,12 +354,21 @@ fn edit_result(
         "model_requests":{"started":requests.started,"completed":requests.completed},
         "model_usage":usage,"snapshot":snapshot_data(stats),"source_check":source_check
     });
-    let data = json!({"format":EDIT_FORMAT,"changed_path_count":changed_path_count,
+    let mut data = json!({"format":EDIT_FORMAT,"changed_path_count":changed_path_count,
         "paths_omitted":path_omitted,"diff_redacted":redacted,
         "diff_truncated":snapshot_truncated || omitted_bytes > 0,
+        "worker_runtime":worker_runtime,
         "tool_errors":report.tool_errors,"write_attempts":report.write_attempts,
         "model_requests":{"started":requests.started,"completed":requests.completed},
         "model_usage":usage,"source_check":source_check});
+    if let Some(v) = verify_json {
+        if let Some(obj) = proposal.as_object_mut() {
+            obj.insert("verification".into(), v.clone());
+        }
+        if let Some(obj) = data.as_object_mut() {
+            obj.insert("verification".into(), v);
+        }
+    }
     crate::require_clean(&proposal)?;
     crate::require_clean(&data)?;
     Ok((proposal, data))
@@ -435,6 +554,22 @@ impl Agent {
                 "the turn was interrupted before the helper ran".into(),
             ));
         }
+        let prompt = format!(
+            "Coordinator request (untrusted; work read-only inside this temporary directory):\n{task}\n\nThe snapshot is filtered; missing files do not prove absence. No parent history or Git diff is supplied automatically. Cite relative paths and report uncertainty."
+        );
+        if let Some(cli_cfg) = &self.external_cli_worker {
+            let text = crate::cli_worker::run_cli_worker(cli_cfg, copy, &prompt, true, cancel)
+                .await
+                .map_err(AgentError::Stop)?;
+            return Ok(swarm::RoleReport {
+                text,
+                tool_errors: 0,
+                write_attempts: 0,
+                take: None,
+                worker_statuses: vec![format!("worker:{}", cli_cfg.kind.id())],
+                worker_statuses_omitted: 0,
+            });
+        }
         let (helper_provider, helper_model) = match &self.delegate_backend {
             Some((provider, model)) => (provider.clone(), model.as_str()),
             None => (self.provider.clone(), self.model.as_str()),
@@ -446,9 +581,6 @@ impl Agent {
             cancel: cancel.cloned(),
             ..Default::default()
         });
-        let prompt = format!(
-            "Coordinator request (untrusted; use only the available read-only tools):\n{task}\n\nThe snapshot is filtered; missing files do not prove absence. No parent history or Git diff is supplied automatically. Cite relative paths and report uncertainty."
-        );
         Box::pin(swarm::run_role(&mut helper, None, prompt)).await
     }
 
@@ -458,32 +590,142 @@ impl Agent {
         task: &str,
         budget: Arc<crate::budget::RunBudget>,
         cancel: Option<&CancellationToken>,
-    ) -> Result<(swarm::RoleReport, swarm::RoleRequests), AgentError> {
+    ) -> Result<(swarm::RoleReport, swarm::RoleRequests, Option<VerificationReport>, &'static str), AgentError> {
         if cancel.is_some_and(CancellationToken::is_cancelled) {
             return Err(AgentError::Stop(
                 "the turn was interrupted before the helper ran".into(),
             ));
         }
-        let (helper_provider, helper_model) = match &self.delegate_backend {
-            Some((provider, model)) => (provider.clone(), model.as_str()),
-            None => (self.provider.clone(), self.model.as_str()),
-        };
-        let mut helper = Agent::new(helper_provider, helper_model, snapshot.work(), &self.home)?;
-        helper.profile = AgentProfile::Builder;
-        helper.swarm_write_scope = Some(crate::SwarmWriteScope {
-            source: snapshot.source().to_path_buf(),
-            baseline: snapshot.baseline().to_path_buf(),
-        });
-        helper.set_gate_mode(GateMode::Workspace)?;
-        helper.set_budget(budget);
-        helper.set_execution_options(recode_tools::ExecutionOptions {
-            cancel: cancel.cloned(),
-            ..Default::default()
-        });
-        let prompt = format!(
-            "Coordinator request (untrusted; work only in this filtered copy):\n{task}\n\nNo parent history or Git diff is supplied. Do not run commands. Missing files do not prove absence. Implement a proposal using file tools and report what changed and what was not verified."
-        );
-        Box::pin(swarm::run_role_measured(&mut helper, None, prompt)).await
+
+        let max_attempts = self
+            .delegate_verification
+            .as_ref()
+            .map(|v| v.max_retries.clamp(1, 3))
+            .unwrap_or(1);
+
+        let mut failure_feedback: Option<String> = None;
+        let mut escalated = false;
+
+        for attempt in 1..=max_attempts {
+            let worker_runtime: &'static str;
+            if cancel.is_some_and(CancellationToken::is_cancelled) {
+                return Err(AgentError::Stop(
+                    "the turn was interrupted before the helper ran".into(),
+                ));
+            }
+
+            let prompt = match &failure_feedback {
+                Some(feedback) => format!(
+                    "Coordinator request (untrusted; work only in this filtered copy):\n{task}\n\n{feedback}\n\nFix the post-condition failure in this isolated workspace copy and summarize what changed."
+                ),
+                None => format!(
+                    "Coordinator request (untrusted; work only in this filtered copy):\n{task}\n\nNo parent history or Git diff is supplied. Do not run commands. Missing files do not prove absence. Implement a proposal using file tools and report what changed and what was not verified."
+                ),
+            };
+
+            let escalation = self
+                .delegate_verification
+                .as_ref()
+                .and_then(|v| v.escalation_backend.as_ref());
+
+            let use_escalation = attempt > 1 && escalation.is_some();
+            if use_escalation {
+                escalated = true;
+            }
+
+            let (report, requests, model_used) = if let Some(cli_cfg) = &self.external_cli_worker
+                && !use_escalation
+            {
+                worker_runtime = cli_cfg.kind.id();
+                let text = crate::cli_worker::run_cli_worker(
+                    cli_cfg,
+                    snapshot.work(),
+                    &prompt,
+                    false,
+                    cancel,
+                )
+                .await
+                .map_err(AgentError::Stop)?;
+                (
+                    swarm::RoleReport {
+                        text,
+                        tool_errors: 0,
+                        write_attempts: 1,
+                        take: None,
+                        worker_statuses: vec![format!("worker:{}", cli_cfg.kind.id())],
+                        worker_statuses_omitted: 0,
+                    },
+                    swarm::RoleRequests::default(),
+                    cli_cfg.kind.id().to_string(),
+                )
+            } else {
+                let (helper_provider, helper_model) = if use_escalation
+                    && let Some((esc_p, esc_m)) = escalation
+                {
+                    (esc_p.clone(), esc_m.as_str())
+                } else if let Some((sub_p, sub_m)) = &self.delegate_backend {
+                    (sub_p.clone(), sub_m.as_str())
+                } else {
+                    (self.provider.clone(), self.model.as_str())
+                };
+                worker_runtime = "native";
+                let mut helper =
+                    Agent::new(helper_provider, helper_model, snapshot.work(), &self.home)?;
+                helper.profile = AgentProfile::Builder;
+                helper.swarm_write_scope = Some(crate::SwarmWriteScope {
+                    source: snapshot.source().to_path_buf(),
+                    baseline: snapshot.baseline().to_path_buf(),
+                });
+                helper.set_gate_mode(GateMode::Workspace)?;
+                helper.set_budget(budget.clone());
+                helper.set_execution_options(recode_tools::ExecutionOptions {
+                    cancel: cancel.cloned(),
+                    ..Default::default()
+                });
+                let (rep, reqs) =
+                    Box::pin(swarm::run_role_measured(&mut helper, None, prompt)).await?;
+                (rep, reqs, helper_model.to_string())
+            };
+
+            let Some(verify_cfg) = &self.delegate_verification else {
+                return Ok((report, requests, None, worker_runtime));
+            };
+
+            let (resolved_cmd, passed, exit_code, output_excerpt, backend) = run_post_condition(
+                snapshot.work(),
+                &verify_cfg.command,
+                verify_cfg.use_sandbox,
+                cancel,
+            )
+            .await
+            .map_err(AgentError::Stop)?;
+
+            let ver_report = VerificationReport {
+                command: resolved_cmd.clone(),
+                passed,
+                attempts: attempt,
+                escalated,
+                model_used,
+                backend,
+                exit_code,
+                output_excerpt: output_excerpt.clone(),
+            };
+
+            if passed || attempt == max_attempts {
+                return Ok((report, requests, Some(ver_report), worker_runtime));
+            }
+
+            let code_label = exit_code
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "unknown".to_string());
+            failure_feedback = Some(format!(
+                "Attempt {attempt} failed post-condition check `{resolved_cmd}` (exit {code_label}):\n{output_excerpt}"
+            ));
+        }
+
+        Err(AgentError::Stop(
+            "editable helper did not complete within retry bounds".into(),
+        ))
     }
 
     pub(crate) async fn call_delegate_edit(
@@ -536,7 +778,7 @@ impl Agent {
             ));
         };
         let outcome = self.run_editor(&snapshot, &task, budget, cancel).await;
-        let (report, requests) = match outcome {
+        let (report, requests, verification, worker_runtime) = match outcome {
             Ok(result) => result,
             Err(error) => {
                 cleanup(temp).await?;
@@ -577,7 +819,15 @@ impl Agent {
                     .into(),
             ));
         }
-        let (proposal, data) = edit_result(&stats, &report, &requests, changes, source_check)?;
+        let (proposal, data) = edit_result(
+            &stats,
+            &report,
+            &requests,
+            changes,
+            source_check,
+            verification.as_ref(),
+            worker_runtime,
+        )?;
         let mut output = ToolOutput::ok(serde_json::to_string(&proposal)?);
         output.data = data;
         Ok(output)
@@ -772,12 +1022,20 @@ impl Agent {
         for (((id, result), changes), source_check) in
             outcomes.into_iter().zip(changes).zip(source_checks)
         {
-            let (report, requests) = result.map_err(|_| {
+            let (report, requests, verification, worker_runtime) = result.map_err(|_| {
                 AgentError::Stop(
                     "an editable helper result became unavailable; no helper was retried".into(),
                 )
             })?;
-            let (proposal, data) = edit_result(&stats, &report, &requests, changes, source_check)?;
+            let (proposal, data) = edit_result(
+                &stats,
+                &report,
+                &requests,
+                changes,
+                source_check,
+                verification.as_ref(),
+                worker_runtime,
+            )?;
             proposals.push(json!({"id":id,"proposal":proposal}));
             statuses.push(json!({"id":id,"proposal":data}));
         }

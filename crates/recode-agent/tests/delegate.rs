@@ -1,5 +1,6 @@
 use recode_agent::budget::{RunBudget, RunLimits};
-use recode_agent::{Agent, Update};
+use recode_agent::cli_worker::{ExternalCliKind, ExternalCliWorkerConfig};
+use recode_agent::{Agent, DelegateVerificationConfig, Update};
 use recode_core::config::GateMode;
 use recode_core::paths::Dirs;
 use recode_core::{Answer, CancellationToken, Effect};
@@ -671,4 +672,144 @@ async fn delegated_helper_uses_separate_backend_when_configured() {
     assert_eq!(lead_provider.requests()[0].model, "fable-5.2");
     assert_eq!(sub_provider.request_count(), 1);
     assert_eq!(sub_provider.requests()[0].model, "gpt-6.2");
+}
+
+
+#[tokio::test]
+async fn editable_helper_runs_post_condition_and_escalates_on_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let home = temp.path().join("home");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&home).unwrap();
+    fs::write(root.join("status.txt"), "initial\n").unwrap();
+
+    let lead = Arc::new(MockProvider::with_steps(
+        "lead",
+        vec![
+            MockStep::tool(
+                "delegate_edit",
+                json!({"task":"Update status.txt to fixed"}),
+            ),
+            MockStep::text("Lead received verified proposal."),
+        ],
+    ));
+    let sub_primary = Arc::new(MockProvider::with_steps(
+        "openai",
+        vec![
+            MockStep::tool(
+                "write_file",
+                json!({"path":"status.txt","content":"broken\n"}),
+            ),
+            MockStep::text("Initial builder attempt."),
+        ],
+    ));
+    let sub_escalate = Arc::new(MockProvider::with_steps(
+        "openrouter",
+        vec![
+            MockStep::tool(
+                "write_file",
+                json!({"path":"status.txt","content":"fixed\n"}),
+            ),
+            MockStep::text("Escalated model repaired the failure."),
+        ],
+    ));
+
+    let mut agent = Agent::new(lead.clone(), "claude-sonnet", &root, &home).unwrap();
+    agent.set_budget(budget(12));
+    agent.enable_edit_delegation(dirs(&home, &root));
+    agent.set_delegate_backend(sub_primary.clone(), "gpt-mini");
+    agent.set_delegate_verification(DelegateVerificationConfig {
+        command: "grep -qx fixed status.txt".into(),
+        max_retries: 2,
+        escalation_backend: Some((sub_escalate.clone(), "fable-5.2".into())),
+        use_sandbox: false,
+    });
+
+    let mut tool_json: Option<serde_json::Value> = None;
+    agent
+        .turn("Fix status.txt", |update| {
+            if let Update::ToolResult(output) = update {
+                tool_json = serde_json::from_str(&output.text()).ok();
+            }
+        })
+        .await
+        .unwrap();
+
+    let proposal = tool_json.expect("delegate_edit JSON proposal");
+    assert_eq!(proposal["tests_run"], true);
+    assert_eq!(proposal["worker_runtime"], "native");
+    assert_eq!(proposal["verification"]["passed"], true);
+    assert_eq!(proposal["verification"]["attempts"], 2);
+    assert_eq!(proposal["verification"]["escalated"], true);
+    assert_eq!(proposal["verification"]["model_used"], "fable-5.2");
+    assert_eq!(sub_primary.request_count(), 2);
+    assert_eq!(sub_escalate.request_count(), 2);
+    assert_eq!(fs::read_to_string(root.join("status.txt")).unwrap(), "initial\n");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn external_cli_worker_executes_in_isolated_snapshot_and_produces_reviewable_diff() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    let home = temp.path().join("home");
+    let bin_dir = temp.path().join("bin");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&home).unwrap();
+    fs::create_dir(&bin_dir).unwrap();
+    fs::write(root.join("hello.txt"), "before\n").unwrap();
+
+    let script = bin_dir.join("mock-claude");
+    fs::write(
+        &script,
+        "#!/bin/sh\necho 'after' > hello.txt\necho 'CLI worker updated hello.txt cleanly.'\n",
+    )
+    .unwrap();
+    let mut perms = fs::metadata(&script).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&script, perms).unwrap();
+
+    let lead = Arc::new(MockProvider::with_steps(
+        "anthropic",
+        vec![
+            MockStep::tool(
+                "delegate_edit",
+                json!({"task":"Set hello.txt to after"}),
+            ),
+            MockStep::text("Reviewed external CLI diff."),
+        ],
+    ));
+
+    let mut agent = Agent::new(lead.clone(), "claude-sonnet", &root, &home).unwrap();
+    agent.set_budget(budget(6));
+    agent.enable_edit_delegation(dirs(&home, &root));
+    let mut cli_cfg = ExternalCliWorkerConfig::new(ExternalCliKind::Claude);
+    cli_cfg.binary_override = Some(script);
+    agent.set_external_cli_worker(cli_cfg);
+
+    let mut tool_json: Option<serde_json::Value> = None;
+    agent
+        .turn("Run CLI worker", |update| {
+            if let Update::ToolResult(output) = update {
+                tool_json = serde_json::from_str(&output.text()).ok();
+            }
+        })
+        .await
+        .unwrap();
+
+    let proposal = tool_json.expect("delegate_edit JSON proposal");
+    assert_eq!(proposal["worker_runtime"], "claude");
+    assert!(
+        proposal["changed_paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p == "hello.txt")
+    );
+    assert!(proposal["diff"].as_str().unwrap().contains("+after"));
+    // Real project root must remain untouched until user approves.
+    assert_eq!(fs::read_to_string(root.join("hello.txt")).unwrap(), "before\n");
 }
