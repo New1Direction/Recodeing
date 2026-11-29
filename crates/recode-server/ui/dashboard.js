@@ -1,8 +1,10 @@
 "use strict";
 
-// The fragment is a one-use local capability. Do not put it in the address bar or storage.
-const token = location.hash.slice(1);
+// The fragment is a one-use local capability. Keep it out of the address bar and storage.
+const hashToken = location.hash.slice(1);
 history.replaceState(null, "", location.pathname);
+const authToken = /^[0-9a-f]{64}$/.test(hashToken) ? hashToken : null;
+
 const $ = (id) => document.getElementById(id);
 const ui = Object.fromEntries(
   [
@@ -57,11 +59,26 @@ const ui = Object.fromEntries(
     "editor-preview",
     "editor-add",
     "editor-dismiss",
+    "nav-session",
+    "nav-sessions",
+    "nav-swarm",
+    "session-view",
+    "saved-sessions-view",
+    "swarm-view",
+    "breadcrumb-view",
+    "model-switcher",
+    "model-select",
+    "saved-takes-card",
+    "saved-takes-list",
+    "saved-sessions-refresh",
+    "saved-sessions-full-list",
   ].map((id) => [id, $(id)]),
 );
+
 let socket;
 let connected = false;
 let ready = false;
+let sessionMode = "unknown";
 let pendingEditor = null;
 const receiptTracker = new globalThis.WorkReceipt();
 let firstSent = false;
@@ -73,6 +90,14 @@ let answerLine = null;
 let linesSent = 0;
 let entries = 0;
 let trimmed = false;
+let availableModels = [];
+let pendingAction = null;
+let streaming = {
+  thinkingEl: null,
+  thinkingText: "",
+  textEl: null,
+  textContent: "",
+};
 
 function safe(value) {
   return Array.from(String(value ?? ""), (ch) => {
@@ -92,6 +117,24 @@ function displayText(value, limit = 32000) {
     : text;
 }
 
+function apiHeaders(isJson = false) {
+  const headers = {};
+  if (authToken) headers.Authorization = `Bearer ${authToken}`;
+  if (isJson) headers["Content-Type"] = "application/json";
+  return headers;
+}
+
+function resetStreaming() {
+  if (streaming.thinkingEl) streaming.thinkingEl.classList.remove("streaming");
+  if (streaming.textEl) streaming.textEl.classList.remove("streaming");
+  streaming = {
+    thinkingEl: null,
+    thinkingText: "",
+    textEl: null,
+    textContent: "",
+  };
+}
+
 function setStatus(label, description = "One local agent session") {
   ui.state.textContent = label;
   ui["summary-state"].textContent = label;
@@ -105,6 +148,366 @@ function controls() {
   ui.delivery.disabled = !connected || !ready || finishing || ended;
   ui.prompt.disabled = !connected || !ready || finishing || ended;
 }
+
+function switchView(view) {
+  const map = {
+    session: { nav: ui["nav-session"], panel: ui["session-view"], label: "Live studio" },
+    sessions: {
+      nav: ui["nav-sessions"],
+      panel: ui["saved-sessions-view"],
+      label: "Saved sessions",
+    },
+    swarm: { nav: ui["nav-swarm"], panel: ui["swarm-view"], label: "Swarm" },
+  };
+  for (const [key, item] of Object.entries(map)) {
+    const selected = key === view;
+    if (item.nav) {
+      item.nav.classList.toggle("active", selected);
+      item.nav.setAttribute("aria-selected", selected ? "true" : "false");
+    }
+    if (item.panel) item.panel.hidden = !selected;
+  }
+  if (ui["breadcrumb-view"] && map[view]) {
+    ui["breadcrumb-view"].textContent = map[view].label;
+  }
+  if (view === "sessions") loadSavedTakes();
+}
+
+function appendInlineMarkdown(parent, rawText) {
+  const tokenRe = /`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\s]+)\)|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g;
+  let last = 0;
+  let match;
+  while ((match = tokenRe.exec(rawText)) !== null) {
+    if (match.index > last) {
+      parent.append(document.createTextNode(rawText.slice(last, match.index)));
+    }
+    if (match[1] !== undefined) {
+      const code = document.createElement("code");
+      code.textContent = match[1];
+      parent.append(code);
+    } else if (match[2] !== undefined && match[3] !== undefined) {
+      let safeHref = null;
+      try {
+        const rawUrl = match[3];
+        if (/^https?:\/\//i.test(rawUrl)) {
+          const parsed = new URL(rawUrl);
+          if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+            safeHref = rawUrl;
+          }
+        }
+      } catch {
+        safeHref = null;
+      }
+      if (safeHref) {
+        const a = document.createElement("a");
+        a.href = safeHref;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.textContent = match[2];
+        parent.append(a);
+      } else {
+        parent.append(document.createTextNode(match[0]));
+      }
+    } else if (match[4] !== undefined) {
+      const strong = document.createElement("strong");
+      strong.textContent = match[4];
+      parent.append(strong);
+    } else if (match[5] !== undefined) {
+      const em = document.createElement("em");
+      em.textContent = match[5];
+      parent.append(em);
+    }
+    last = tokenRe.lastIndex;
+  }
+  if (last < rawText.length) {
+    parent.append(document.createTextNode(rawText.slice(last)));
+  }
+}
+
+function renderMarkdown(rawText) {
+  const frag = document.createDocumentFragment();
+  const text = displayText(rawText);
+  const lines = text.split("\n");
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+
+    // Fenced code block
+    if (/^\s*```/.test(line)) {
+      const lang = line.replace(/^\s*```/, "").trim();
+      const codeLines = [];
+      i++;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++;
+      const pre = document.createElement("pre");
+      pre.className = "md-code";
+      if (lang) pre.dataset.lang = lang.slice(0, 32);
+      const code = document.createElement("code");
+      code.textContent = codeLines.join("\n");
+      pre.append(code);
+      frag.append(pre);
+      continue;
+    }
+
+    // Blank line
+    if (!line.trim()) {
+      i++;
+      continue;
+    }
+
+    // Headings h1-h3
+    const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      const h = document.createElement(`h${level}`);
+      appendInlineMarkdown(h, headingMatch[2]);
+      frag.append(h);
+      i++;
+      continue;
+    }
+
+    // Unordered list
+    if (/^\s*[-*+]\s+/.test(line)) {
+      const ul = document.createElement("ul");
+      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+        const li = document.createElement("li");
+        appendInlineMarkdown(li, lines[i].replace(/^\s*[-*+]\s+/, ""));
+        ul.append(li);
+        i++;
+      }
+      frag.append(ul);
+      continue;
+    }
+
+    // Ordered list
+    if (/^\s*\d+\.\s+/.test(line)) {
+      const ol = document.createElement("ol");
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        const li = document.createElement("li");
+        appendInlineMarkdown(li, lines[i].replace(/^\s*\d+\.\s+/, ""));
+        ol.append(li);
+        i++;
+      }
+      frag.append(ol);
+      continue;
+    }
+
+    // Paragraph (stop at blank line, fence, heading, or list)
+    const paraLines = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^\s*```/.test(lines[i]) &&
+      !/^#{1,3}\s+/.test(lines[i]) &&
+      !/^\s*[-*+]\s+/.test(lines[i]) &&
+      !/^\s*\d+\.\s+/.test(lines[i])
+    ) {
+      paraLines.push(lines[i]);
+      i++;
+    }
+    const p = document.createElement("p");
+    paraLines.forEach((pLine, idx) => {
+      if (idx > 0) p.append(document.createElement("br"));
+      appendInlineMarkdown(p, pLine);
+    });
+    frag.append(p);
+  }
+
+  return frag;
+}
+
+function renderDiff(diff) {
+  const wrap = document.createElement("div");
+  wrap.className = "diff-view";
+  wrap.dataset.diff = "true";
+
+  const header = document.createElement("div");
+  header.className = "diff-header";
+  const pathEl = document.createElement("span");
+  pathEl.className = "diff-path";
+  pathEl.textContent = safe(diff.path || "File diff");
+  const counts = document.createElement("span");
+  counts.className = "diff-counts";
+  const added = Number.isSafeInteger(diff.added) ? diff.added : 0;
+  const removed = Number.isSafeInteger(diff.removed) ? diff.removed : 0;
+  counts.textContent = `+${added} -${removed}`;
+  header.append(pathEl, counts);
+
+  const body = document.createElement("div");
+  body.className = "diff-body";
+  const text = displayText(diff.unified || "");
+  for (const line of text.split("\n")) {
+    let el;
+    if (line.startsWith("+++") || line.startsWith("---")) {
+      el = document.createElement("div");
+      el.className = "diff-line diff-meta";
+    } else if (line.startsWith("@@")) {
+      el = document.createElement("div");
+      el.className = "diff-line diff-hunk";
+    } else if (line.startsWith("+")) {
+      el = document.createElement("ins");
+      el.className = "diff-line diff-add";
+    } else if (line.startsWith("-")) {
+      el = document.createElement("del");
+      el.className = "diff-line diff-del";
+    } else {
+      el = document.createElement("div");
+      el.className = "diff-line diff-ctx";
+    }
+    el.textContent = line;
+    body.append(el);
+  }
+
+  wrap.append(header, body);
+  return wrap;
+}
+
+function scrollIfFollowing(follow) {
+  ui["thread-caption"].textContent = trimmed
+    ? "Older entries removed from this view"
+    : follow
+      ? "Your work, in order"
+      : "New activity below";
+  if (follow) ui.timeline.scrollTop = ui.timeline.scrollHeight;
+}
+
+function createEntryElement(kind, title, tag, text, detail, options = {}) {
+  ui["empty-state"].hidden = true;
+  const row = document.createElement("article");
+  row.className = `entry ${kind}`;
+  const icon = document.createElement("div");
+  icon.className = "entry-icon";
+  icon.setAttribute("aria-hidden", "true");
+  icon.textContent =
+    { user: "+", assistant: "✳", thinking: "◐", tool: "◇", warning: "!" }[kind] || "·";
+  const body = document.createElement("div");
+  body.className = "entry-main";
+  const head = document.createElement("div");
+  head.className = "entry-head";
+  const name = document.createElement("span");
+  name.textContent = safe(title);
+  head.append(name);
+  if (tag) {
+    const label = document.createElement("span");
+    label.className = "entry-tag";
+    label.textContent = safe(tag);
+    head.append(label);
+  }
+  body.append(head);
+
+  if (options.diff && options.diff.kind === "diff" && typeof options.diff.unified === "string") {
+    const content = document.createElement("div");
+    content.className = "entry-body";
+    content.append(renderDiff(options.diff));
+    body.append(content);
+  } else if (text) {
+    const content = document.createElement("div");
+    content.className = "entry-body";
+    if (options.markdown) {
+      content.append(renderMarkdown(text));
+    } else {
+      content.textContent = displayText(text);
+    }
+    body.append(content);
+  }
+
+  if (detail) {
+    const fold = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "View details";
+    const pre = document.createElement("pre");
+    pre.textContent = displayText(detail);
+    fold.append(summary, pre);
+    body.append(fold);
+  }
+
+  row.append(icon, body);
+  return row;
+}
+
+function entry(kind, title, tag, text, detail, options = {}) {
+  const follow =
+    ui.timeline.scrollHeight -
+      ui.timeline.scrollTop -
+      ui.timeline.clientHeight <
+    80;
+  const row = createEntryElement(kind, title, tag, text, detail, options);
+  ui.timeline.append(row);
+  entries++;
+  if (entries > 400) {
+    const oldest = ui.timeline.querySelector(".entry");
+    if (oldest) oldest.remove();
+    entries--;
+    trimmed = true;
+  }
+  scrollIfFollowing(follow);
+  return row;
+}
+
+function clearTimelineEntries() {
+  for (const el of ui.timeline.querySelectorAll(".entry")) el.remove();
+  entries = 0;
+  trimmed = false;
+  resetStreaming();
+  ui["empty-state"].hidden = false;
+}
+
+function updateLiveStreamingEntry(type, chunk) {
+  const follow =
+    ui.timeline.scrollHeight -
+      ui.timeline.scrollTop -
+      ui.timeline.clientHeight <
+    80;
+  if (type === "thinking") {
+    streaming.thinkingText += chunk;
+    if (!streaming.thinkingEl) {
+      streaming.thinkingEl = entry(
+        "thinking",
+        "Thinking",
+        "reasoning",
+        streaming.thinkingText,
+      );
+      streaming.thinkingEl.classList.add("streaming");
+    } else {
+      const content = streaming.thinkingEl.querySelector(".entry-body");
+      if (content) content.textContent = displayText(streaming.thinkingText);
+      scrollIfFollowing(follow);
+    }
+  } else {
+    streaming.textContent += chunk;
+    if (!streaming.textEl) {
+      streaming.textEl = entry(
+        "assistant",
+        "Recode",
+        "agent",
+        streaming.textContent,
+        "",
+        { markdown: true },
+      );
+      streaming.textEl.classList.add("streaming");
+    } else {
+      const content = streaming.textEl.querySelector(".entry-body");
+      if (content) content.replaceChildren(renderMarkdown(streaming.textContent));
+      scrollIfFollowing(follow);
+    }
+  }
+}
+
+ui.timeline.addEventListener("scroll", () => {
+  if (
+    !trimmed &&
+    ui.timeline.scrollHeight -
+      ui.timeline.scrollTop -
+      ui.timeline.clientHeight <
+      80
+  ) {
+    ui["thread-caption"].textContent = "Your work, in order";
+  }
+});
 
 function showEditorContext(value) {
   if (
@@ -151,6 +554,152 @@ function showEditorContext(value) {
   ui["editor-note"].textContent = notes.join(" ");
 }
 
+function syncModelSwitcher(provider, model, options) {
+  if (!ui["model-switcher"] || !ui["model-select"]) return;
+  if (sessionMode !== "live" || !Array.isArray(options) || options.length === 0) {
+    ui["model-switcher"].hidden = true;
+    return;
+  }
+  availableModels = options;
+  ui["model-select"].replaceChildren();
+  let matchedIndex = 0;
+  options.forEach((opt, idx) => {
+    const el = document.createElement("option");
+    el.value = String(idx);
+    el.textContent = safe(opt.label || `${opt.provider} / ${opt.model}`);
+    if (opt.provider === provider && opt.model === model) matchedIndex = idx;
+    ui["model-select"].append(el);
+  });
+  ui["model-select"].selectedIndex = matchedIndex;
+  ui["model-switcher"].hidden = false;
+}
+
+async function loadSavedTakes() {
+  if (sessionMode !== "live") {
+    if (ui["saved-takes-card"]) ui["saved-takes-card"].hidden = true;
+    return;
+  }
+  if (ui["saved-takes-card"]) ui["saved-takes-card"].hidden = false;
+  try {
+    const res = await fetch("/api/takes", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const takes = Array.isArray(data.takes) ? data.takes : [];
+    renderTakesInto(ui["saved-takes-list"], takes, true);
+    renderTakesInto(ui["saved-sessions-full-list"], takes, false);
+  } catch {
+    // Non-fatal UI refresh failure.
+  }
+}
+
+function renderTakesInto(listEl, takes, compact) {
+  if (!listEl) return;
+  listEl.replaceChildren();
+  if (takes.length === 0) {
+    const li = document.createElement("li");
+    li.className = "saved-takes-empty";
+    li.textContent = "No saved conversations yet.";
+    listEl.append(li);
+    return;
+  }
+  for (const take of takes) {
+    const li = document.createElement("li");
+    li.className = "saved-take-item";
+    li.dataset.takeId = take.id;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "saved-take-btn";
+    const titleSpan = document.createElement("span");
+    titleSpan.className = "saved-take-title";
+    titleSpan.textContent = safe(take.title || take.preview || "Saved conversation");
+    const metaSpan = document.createElement("span");
+    metaSpan.className = "saved-take-meta";
+    metaSpan.textContent = compact
+      ? `Resume · ${safe(take.model || "")}`
+      : `Resume · ${safe(take.model || "")} · ${Number(take.message_count || 0)} messages`;
+    btn.append(titleSpan, metaSpan);
+    btn.addEventListener("click", () => {
+      pendingAction = resumeTake(take.id);
+    });
+    li.append(btn);
+    listEl.append(li);
+  }
+}
+
+async function resumeTake(takeId) {
+  if (sessionMode !== "live" || !takeId) return;
+  try {
+    const res = await fetch(`/api/takes/${encodeURIComponent(takeId)}/resume`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+    });
+    if (!res.ok) {
+      entry(
+        "warning",
+        "Could not load saved session",
+        `HTTP ${res.status}`,
+        "The selected conversation could not be loaded.",
+      );
+      return;
+    }
+    const data = await res.json();
+    clearTimelineEntries();
+    const msgs = Array.isArray(data.messages) ? data.messages : [];
+    for (const msg of msgs) {
+      renderStoredOrLiveMessage(msg);
+    }
+    ended = false;
+    finishing = false;
+    active = false;
+    firstSent = false;
+    switchView("session");
+    setStatus("Ready", "Resumed saved session");
+    controls();
+  } finally {
+    pendingAction = null;
+  }
+}
+
+async function switchModel(provider, model) {
+  if (sessionMode !== "live") return;
+  try {
+    setStatus("Switching model", `${safe(provider)} / ${safe(model)}`);
+    const res = await fetch("/api/model", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ provider, model }),
+    });
+    if (!res.ok) {
+      entry(
+        "warning",
+        "Model switch rejected",
+        `HTTP ${res.status}`,
+        "Could not switch provider or model.",
+      );
+      setStatus("Ready", "Waiting for your next instruction");
+      return;
+    }
+    const data = await res.json();
+    const source = `${safe(data.provider)} / ${safe(data.model)}`;
+    ui["start-model"].textContent = source;
+    ui.model.textContent = source;
+    ended = false;
+    finishing = false;
+    active = false;
+    firstSent = false;
+    setStatus("Ready", `Using ${source}`);
+    controls();
+  } finally {
+    pendingAction = null;
+  }
+}
+
 function showReady(event) {
   if (
     ready ||
@@ -163,6 +712,7 @@ function showReady(event) {
     throw new Error("unsupported dashboard startup");
   }
   ready = true;
+  sessionMode = event.mode;
   const project =
     typeof event.project === "string" && event.project
       ? safe(event.project)
@@ -212,9 +762,13 @@ function showReady(event) {
   ui["demo-note"].hidden = event.mode !== "demo";
   if (event.mode === "demo") {
     const suggestion = document.querySelector(".suggestion");
-    suggestion.dataset.prompt = "Help me choose a database";
-    suggestion.firstChild.textContent = "Try the demo ";
+    if (suggestion) {
+      suggestion.dataset.prompt = "Help me choose a database";
+      suggestion.firstChild.textContent = "Try the demo ";
+    }
   }
+  syncModelSwitcher(provider, model, event.available_models);
+  loadSavedTakes();
   if (event.editor_context !== null && event.editor_context !== undefined)
     showEditorContext(event.editor_context);
   setStatus("Ready", "Send a task to start the agent");
@@ -269,77 +823,6 @@ function renderReceipt(receipt) {
     ui["receipt-tools"].append(li);
   }
 }
-
-function entry(kind, title, tag, text, detail) {
-  const follow =
-    ui.timeline.scrollHeight -
-      ui.timeline.scrollTop -
-      ui.timeline.clientHeight <
-    80;
-  ui["empty-state"].hidden = true;
-  const row = document.createElement("article");
-  row.className = `entry ${kind}`;
-  const icon = document.createElement("div");
-  icon.className = "entry-icon";
-  icon.setAttribute("aria-hidden", "true");
-  icon.textContent =
-    { user: "+", assistant: "✳", tool: "◇", warning: "!" }[kind] || "·";
-  const body = document.createElement("div");
-  const head = document.createElement("div");
-  head.className = "entry-head";
-  const name = document.createElement("span");
-  name.textContent = safe(title);
-  head.append(name);
-  if (tag) {
-    const label = document.createElement("span");
-    label.className = "entry-tag";
-    label.textContent = safe(tag);
-    head.append(label);
-  }
-  body.append(head);
-  if (text) {
-    const content = document.createElement("div");
-    content.className = "entry-body";
-    content.textContent = displayText(text);
-    body.append(content);
-  }
-  if (detail) {
-    const fold = document.createElement("details");
-    const summary = document.createElement("summary");
-    summary.textContent = "View details";
-    const pre = document.createElement("pre");
-    pre.textContent = displayText(detail);
-    fold.append(summary, pre);
-    body.append(fold);
-  }
-  row.append(icon, body);
-  ui.timeline.append(row);
-  entries++;
-  if (entries > 400) {
-    const oldest = ui.timeline.querySelector(".entry");
-    if (oldest) oldest.remove();
-    entries--;
-    trimmed = true;
-  }
-  ui["thread-caption"].textContent = trimmed
-    ? "Older entries removed from this view"
-    : follow
-      ? "Your work, in order"
-      : "New activity below";
-  if (follow) ui.timeline.scrollTop = ui.timeline.scrollHeight;
-}
-
-ui.timeline.addEventListener("scroll", () => {
-  if (
-    !trimmed &&
-    ui.timeline.scrollHeight -
-      ui.timeline.scrollTop -
-      ui.timeline.clientHeight <
-      80
-  ) {
-    ui["thread-caption"].textContent = "Your work, in order";
-  }
-});
 
 function send(value) {
   if (!connected || !socket || socket.readyState !== WebSocket.OPEN)
@@ -505,6 +988,96 @@ function showMeter(event) {
       : "0%";
 }
 
+function renderStoredOrLiveMessage(event) {
+  if (
+    event.type === "user" &&
+    event.message &&
+    Array.isArray(event.message.content)
+  ) {
+    for (const block of event.message.content) {
+      if (block.type === "text" && typeof block.text === "string") {
+        entry(
+          "user",
+          "You",
+          event.delivery === "punch_in" ? "steering" : "task",
+          block.text,
+        );
+        firstSent = true;
+        active = true;
+        controls();
+      } else if (block.type === "tool_result") {
+        const content = textBlocks(block.content);
+        const diff =
+          event.tool?.display?.kind === "diff" &&
+          typeof event.tool.display.unified === "string"
+            ? event.tool.display
+            : null;
+        entry(
+          block.is_error ? "warning" : "tool",
+          event.tool?.name || "Tool result",
+          block.is_error ? "error" : "complete",
+          "",
+          content || "No text result reported.",
+          { diff },
+        );
+      }
+    }
+  } else if (
+    event.type === "assistant" &&
+    event.message &&
+    Array.isArray(event.message.content)
+  ) {
+    let usedThinkingEl = false;
+    let usedTextEl = false;
+    for (const block of event.message.content) {
+      if (
+        block.type === "thinking" &&
+        typeof block.thinking === "string" &&
+        block.thinking
+      ) {
+        if (!usedThinkingEl && streaming.thinkingEl) {
+          const content = streaming.thinkingEl.querySelector(".entry-body");
+          if (content) content.textContent = displayText(block.thinking);
+          streaming.thinkingEl.classList.remove("streaming");
+          streaming.thinkingEl = null;
+          streaming.thinkingText = "";
+          usedThinkingEl = true;
+        } else {
+          entry("thinking", "Thinking", "reasoning", block.thinking);
+        }
+      } else if (block.type === "text" && typeof block.text === "string") {
+        if (!usedTextEl && streaming.textEl) {
+          const content = streaming.textEl.querySelector(".entry-body");
+          if (content) content.replaceChildren(renderMarkdown(block.text));
+          streaming.textEl.classList.remove("streaming");
+          streaming.textEl = null;
+          streaming.textContent = "";
+          usedTextEl = true;
+        } else {
+          entry("assistant", "Recode", "agent", block.text, "", {
+            markdown: true,
+          });
+        }
+      } else if (block.type === "tool_use") {
+        entry(
+          "tool",
+          block.name || "Tool",
+          "proposed",
+          "",
+          block.input ? JSON.stringify(block.input, null, 2) : "",
+        );
+      }
+    }
+    resetStreaming();
+  } else if (
+    event.type === "system" &&
+    event.subtype === "notice" &&
+    typeof event.text === "string"
+  ) {
+    entry("tool", "Session", event.level || "notice", event.text);
+  }
+}
+
 function onEvent(event) {
   if (!event || typeof event !== "object") return;
   renderReceipt(receiptTracker.observe(event));
@@ -513,15 +1086,18 @@ function onEvent(event) {
       showReady(event);
     } else if (event.subtype === "input_rejected") {
       entry("warning", "Input not accepted", "not sent", event.message);
-      finishing = true;
-      for (const input of ui.question.querySelectorAll("button, input"))
-        input.disabled = true;
-      setStatus(
-        "Session needs attention",
-        "Stop the turn or close this session",
-      );
+      if (sessionMode !== "live") {
+        finishing = true;
+        for (const input of ui.question.querySelectorAll("button, input"))
+          input.disabled = true;
+        setStatus(
+          "Session needs attention",
+          "Stop the turn or close this session",
+        );
+      }
       controls();
     } else if (event.subtype === "error") {
+      resetStreaming();
       entry(
         "warning",
         "Session interrupted",
@@ -535,10 +1111,31 @@ function onEvent(event) {
       setStatus("Interrupted");
       controls();
     } else if (event.subtype === "closed") {
+      resetStreaming();
       ended = true;
       active = false;
       setStatus("Session ended", "Start a new dashboard for another session");
       controls();
+    }
+    return;
+  }
+  if (event.type === "stream_event") {
+    if (event.parent_tool_use_id) return;
+    const inner = event.event;
+    if (inner && inner.type === "content_block_delta" && inner.delta) {
+      if (
+        inner.delta.type === "thinking_delta" &&
+        typeof inner.delta.thinking === "string" &&
+        inner.delta.thinking
+      ) {
+        updateLiveStreamingEntry("thinking", inner.delta.thinking);
+      } else if (
+        inner.delta.type === "text_delta" &&
+        typeof inner.delta.text === "string" &&
+        inner.delta.text
+      ) {
+        updateLiveStreamingEntry("text", inner.delta.text);
+      }
     }
     return;
   }
@@ -559,9 +1156,11 @@ function onEvent(event) {
         }
         break;
       case "idle":
+        resetStreaming();
         active = false;
         setStatus("Ready", "Waiting for your next instruction");
         controls();
+        loadSavedTakes();
         break;
       case "pending":
         ui.queued.textContent = numberOrUnknown(event.count);
@@ -592,6 +1191,7 @@ function onEvent(event) {
           entry("tool", "Session", event.level || "notice", event.text);
         break;
       case "turn_failed":
+        resetStreaming();
         entry(
           "warning",
           "Turn failed",
@@ -601,13 +1201,18 @@ function onEvent(event) {
         setStatus("Turn failed");
         break;
       case "turn_finished":
-        if (event.stop_reason === "cancelled")
+        resetStreaming();
+        if (event.stop_reason === "cancelled") {
+          active = false;
           entry(
             "warning",
             "Turn stopped",
             "cancellation requested",
             "Earlier actions may still have had effects. Inspect the project before retrying.",
           );
+          setStatus("Stopped", "Turn cancelled");
+          controls();
+        }
         break;
       case "input_error":
         entry(
@@ -627,50 +1232,10 @@ function onEvent(event) {
     }
     return;
   }
-  if (
-    event.type === "user" &&
-    event.message &&
-    Array.isArray(event.message.content)
-  ) {
-    for (const block of event.message.content) {
-      if (block.type === "text" && typeof block.text === "string") {
-        entry(
-          "user",
-          "You",
-          event.delivery === "punch_in" ? "steering" : "task",
-          block.text,
-        );
-        active = true;
-        controls();
-      } else if (block.type === "tool_result") {
-        const content = textBlocks(block.content);
-        entry(
-          block.is_error ? "warning" : "tool",
-          event.tool?.name || "Tool result",
-          block.is_error ? "error" : "complete",
-          "",
-          content || "No text result reported.",
-        );
-      }
-    }
-  } else if (
-    event.type === "assistant" &&
-    event.message &&
-    Array.isArray(event.message.content)
-  ) {
-    for (const block of event.message.content) {
-      if (block.type === "text" && typeof block.text === "string")
-        entry("assistant", "Recode", "agent", block.text);
-      else if (block.type === "tool_use")
-        entry(
-          "tool",
-          block.name || "Tool",
-          "proposed",
-          "",
-          block.input ? JSON.stringify(block.input, null, 2) : "",
-        );
-    }
+  if (event.type === "user" || event.type === "assistant") {
+    renderStoredOrLiveMessage(event);
   } else if (event.type === "result") {
+    resetStreaming();
     if (event.subtype === "error_cancelled")
       entry(
         "warning",
@@ -691,8 +1256,15 @@ function onEvent(event) {
   }
 }
 
-ui.composer.addEventListener("submit", (event) => {
+ui.composer.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (pendingAction) {
+    try {
+      await pendingAction;
+    } catch {
+      // Ignore; handled by action caller.
+    }
+  }
   const text = ui.prompt.value;
   if (!text.trim()) return;
   if (
@@ -702,8 +1274,6 @@ ui.composer.addEventListener("submit", (event) => {
       message: { content: text },
     })
   ) {
-    // Record a locally sent task even if the connection closes before its echo arrives.
-    // Queued messages are attributed when the agent actually accepts them.
     if (!active)
       receiptTracker.observe({
         type: "user",
@@ -716,6 +1286,7 @@ ui.composer.addEventListener("submit", (event) => {
     controls();
   }
 });
+
 ui.prompt.addEventListener("keydown", (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
     event.preventDefault();
@@ -761,12 +1332,14 @@ ui["editor-add"].addEventListener("click", () => {
   ui["compose-hint"].textContent = "Selection added · review before sending";
   ui.prompt.focus();
 });
+
 window.addEventListener("beforeunload", (event) => {
-  if (connected && !ended) {
+  if (connected && !ended && (sessionMode !== "live" || active)) {
     event.preventDefault();
     event.returnValue = "";
   }
 });
+
 document.querySelectorAll(".suggestion").forEach((button) =>
   button.addEventListener("click", () => {
     ui.prompt.value = button.dataset.prompt;
@@ -801,19 +1374,24 @@ ui["other-answer"].addEventListener("submit", (event) => {
     answer(value);
 });
 
-if (!/^[0-9a-f]{64}$/.test(token)) {
-  setStatus(
-    "Link unavailable",
-    "Open the single-use link from the launching terminal",
-  );
-  ui["connection-text"].textContent = "No access link";
-  controls();
-} else {
-  socket = new WebSocket(`ws://${location.host}/session`, [
-    `recode-v1.${token}`,
-  ]);
+ui["nav-session"]?.addEventListener("click", () => switchView("session"));
+ui["nav-sessions"]?.addEventListener("click", () => switchView("sessions"));
+ui["nav-swarm"]?.addEventListener("click", () => switchView("swarm"));
+ui["saved-sessions-refresh"]?.addEventListener("click", () => loadSavedTakes());
+ui["model-select"]?.addEventListener("change", () => {
+  const idx = Number(ui["model-select"].value);
+  const chosen = availableModels[idx];
+  if (chosen) {
+    pendingAction = switchModel(chosen.provider, chosen.model);
+  }
+});
+
+function connectSocket(protocols) {
+  socket = new WebSocket(`ws://${location.host}/session`, protocols);
   socket.addEventListener("open", () => {
+    ready = false;
     connected = true;
+    ui.connection.classList.remove("offline");
     ui.connection.classList.add("online");
     ui["connection-text"].textContent = "Connected";
     setStatus("Preparing", "Waiting for the local session details");
@@ -858,4 +1436,42 @@ if (!/^[0-9a-f]{64}$/.test(token)) {
     controls();
   });
 }
+
+async function init() {
+  if (authToken) {
+    try {
+      await fetch("/api/auth", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: apiHeaders(false),
+      });
+    } catch {
+      // Fall back to direct token WS handshake if cookie call fails.
+    }
+    connectSocket([`recode-v1.${authToken}`]);
+    return;
+  }
+
+  try {
+    const res = await fetch("/api/auth", { credentials: "same-origin" });
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.authenticated === true) {
+        connectSocket(["recode-v1"]);
+        return;
+      }
+    }
+  } catch {
+    // Fall through to unavailable state.
+  }
+
+  setStatus(
+    "Link unavailable",
+    "Open the single-use link from the launching terminal",
+  );
+  ui["connection-text"].textContent = "No access link";
+  controls();
+}
+
 controls();
+init();

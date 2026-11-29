@@ -5,22 +5,56 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
     <title>Recodeing — Live studio</title>
+    <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/dashboard.css" />
     <script src="/receipt.js" defer></script>
     <script src="/dashboard.js" defer></script>
   </head>
   <body>
     <div class="app-shell">
-      <aside class="rail" aria-label="Studio information">
+      <aside class="rail" aria-label="Studio navigation">
         <div class="brand">
           <span class="brand-mark" aria-hidden="true"><span></span></span
           ><span>recodeing<small>LIVE STUDIO</small></span>
         </div>
         <div class="rail-label">YOUR WORKSPACE</div>
-        <div class="rail-item active">
-          <span class="rail-icon" aria-hidden="true">◈</span
-          ><span>Live session</span><span class="rail-live"></span>
-        </div>
+        <nav class="rail-nav" role="tablist" aria-label="Dashboard views">
+          <button
+            type="button"
+            class="rail-item active"
+            id="nav-session"
+            role="tab"
+            aria-selected="true"
+            aria-controls="session-view"
+          >
+            <span class="rail-icon" aria-hidden="true">◈</span
+            ><span>Live session</span><span class="rail-live"></span>
+          </button>
+          <button
+            type="button"
+            class="rail-item"
+            id="nav-sessions"
+            role="tab"
+            aria-selected="false"
+            aria-controls="saved-sessions-view"
+            aria-label="Saved sessions"
+          >
+            <span class="rail-icon" aria-hidden="true">▤</span
+            ><span>Saved sessions</span>
+          </button>
+          <button
+            type="button"
+            class="rail-item"
+            id="nav-swarm"
+            role="tab"
+            aria-selected="false"
+            aria-controls="swarm-view"
+            aria-label="Swarm"
+          >
+            <span class="rail-icon" aria-hidden="true">◇</span
+            ><span>Swarm</span>
+          </button>
+        </nav>
         <div class="rail-note">
           <span class="mini-orb" aria-hidden="true"></span>
           <div>
@@ -38,7 +72,7 @@
         <header class="topbar">
           <div class="breadcrumb">
             <span>WORKSPACE</span><span class="slash">/</span
-            ><strong>Live studio</strong>
+            ><strong id="breadcrumb-view">Live studio</strong>
           </div>
           <div class="top-actions">
             <span class="connection" id="connection"
@@ -51,239 +85,334 @@
         </header>
 
         <div class="workspace">
-          <section class="conversation" aria-labelledby="session-title">
-            <div class="conversation-heading">
-              <div>
-                <div class="eyebrow">
-                  <span class="eyebrow-dot"></span> YOUR CODING SESSION
-                  <span class="rule"></span> 01
-                </div>
-                <h1 id="session-title">Space to make <em>things.</em></h1>
-                <p>Give your agent a task. Follow the work as it happens.</p>
-              </div>
-              <span class="session-state" id="state">Starting</span>
-            </div>
-
+          <div class="workspace-views">
             <section
-              class="session-config"
-              aria-label="Session settings"
-              id="session-config"
+              class="conversation"
+              id="session-view"
+              role="tabpanel"
+              aria-labelledby="session-title"
             >
-              <div class="session-config-heading">
-                <span class="eyebrow">BEFORE YOU START</span
-                ><span id="mode-label">Preparing session</span>
+              <div class="conversation-heading">
+                <div>
+                  <div class="eyebrow">
+                    <span class="eyebrow-dot"></span> YOUR CODING SESSION
+                    <span class="rule"></span> 01
+                  </div>
+                  <h1 id="session-title">Space to make <em>things.</em></h1>
+                  <p>Give your agent a task. Follow the work as it happens.</p>
+                </div>
+                <span class="session-state" id="state">Starting</span>
               </div>
-              <dl class="session-config-grid">
-                <div>
-                  <dt>Project</dt>
-                  <dd id="start-project">Unknown</dd>
-                </div>
-                <div>
-                  <dt>Provider / model</dt>
-                  <dd id="start-model">Unknown</dd>
-                </div>
-                <div>
-                  <dt>Permissions</dt>
-                  <dd id="start-gate">Unknown</dd>
-                </div>
-                <div>
-                  <dt>Command sandbox</dt>
-                  <dd id="start-booth">Unknown</dd>
-                </div>
-              </dl>
-              <p id="start-note">
-                Waiting for the local session configuration.
-              </p>
-            </section>
 
-            <section class="demo-note" id="demo-note" hidden>
-              <strong>Try the offline demo</strong>
-              <p>
-                This is a fixed, scripted conversation in a temporary project.
-                No AI provider is contacted. Send “Help me choose a database”,
-                then answer the question.
-              </p>
-            </section>
+              <section
+                class="session-config"
+                aria-label="Session settings"
+                id="session-config"
+              >
+                <div class="session-config-heading">
+                  <span class="eyebrow">BEFORE YOU START</span
+                  ><span id="mode-label">Preparing session</span>
+                </div>
+                <dl class="session-config-grid">
+                  <div>
+                    <dt>Project</dt>
+                    <dd id="start-project">Unknown</dd>
+                  </div>
+                  <div>
+                    <dt>Provider / model</dt>
+                    <dd id="start-model">Unknown</dd>
+                  </div>
+                  <div>
+                    <dt>Permissions</dt>
+                    <dd id="start-gate">Unknown</dd>
+                  </div>
+                  <div>
+                    <dt>Command sandbox</dt>
+                    <dd id="start-booth">Unknown</dd>
+                  </div>
+                </dl>
+                <p id="start-note">
+                  Waiting for the local session configuration.
+                </p>
+              </section>
 
-            <section
-              class="review-card"
-              id="question"
-              aria-label="Decision required"
-              aria-live="polite"
-              hidden
-            >
-              <div class="review-header">
-                <span class="review-icon" aria-hidden="true">✳</span>
-                <div>
-                  <span class="eyebrow" id="question-kind"
-                    >DECISION REQUIRED</span
+              <section class="demo-note" id="demo-note" hidden>
+                <strong>Try the offline demo</strong>
+                <p>
+                  This is a fixed, scripted conversation in a temporary project.
+                  No AI provider is contacted. Send “Help me choose a database”,
+                  then answer the question.
+                </p>
+              </section>
+
+              <section
+                class="review-card"
+                id="question"
+                aria-label="Decision required"
+                aria-live="polite"
+                hidden
+              >
+                <div class="review-header">
+                  <span class="review-icon" aria-hidden="true">✳</span>
+                  <div>
+                    <span class="eyebrow" id="question-kind"
+                      >DECISION REQUIRED</span
+                    >
+                    <h2 id="question-title"></h2>
+                  </div>
+                </div>
+                <pre id="question-detail" class="review-detail" hidden></pre>
+                <p class="review-hint" id="question-hint"></p>
+                <div class="review-actions" id="question-options"></div>
+                <form class="other-answer" id="other-answer" hidden>
+                  <label for="other-value">Another answer</label>
+                  <div>
+                    <input
+                      id="other-value"
+                      maxlength="2048"
+                      autocomplete="off"
+                    /><button class="button secondary" type="submit">
+                      Answer
+                    </button>
+                  </div>
+                </form>
+              </section>
+
+              <section
+                class="receipt-card"
+                id="receipt"
+                aria-label="Latest work receipt"
+                aria-live="polite"
+                hidden
+              >
+                <div class="receipt-heading">
+                  <div>
+                    <span class="eyebrow">LATEST TURN</span>
+                    <h2 id="receipt-status">Outcome unknown</h2>
+                  </div>
+                  <span class="receipt-mark" aria-hidden="true">◇</span>
+                </div>
+                <p id="receipt-description">
+                  The agent's reported activity is shown below.
+                </p>
+                <ul id="receipt-tools"></ul>
+                <p class="receipt-limit">
+                  Checks are not independently identified. Tool reports can be
+                  incomplete and commands may change other files.
+                </p>
+                <button type="button" class="button secondary" id="view-activity">
+                  View activity and results
+                </button>
+              </section>
+
+              <div class="timeline-frame">
+                <div class="section-title">
+                  <span>THE THREAD</span
+                  ><span class="section-right" id="thread-caption"
+                    >Your work, in order</span
                   >
-                  <h2 id="question-title"></h2>
+                </div>
+                <div
+                  id="timeline"
+                  class="timeline"
+                  role="log"
+                  aria-live="polite"
+                  aria-relevant="additions"
+                  tabindex="-1"
+                >
+                  <div class="empty-state" id="empty-state">
+                    <div class="orb-scene" aria-hidden="true">
+                      <div class="orb-ring ring-one"></div>
+                      <div class="orb-ring ring-two"></div>
+                      <div class="orb-core"><span class="orb-shine"></span></div>
+                      <i class="spark s1"></i><i class="spark s2"></i
+                      ><i class="spark s3"></i>
+                    </div>
+                    <div class="empty-kicker">A LITTLE ROOM TO THINK</div>
+                    <h2>Start with an idea.</h2>
+                    <p>
+                      Ask a question, explore a codebase, or describe a change.
+                      You’ll see the agent’s completed replies and tool activity
+                      here.
+                    </p>
+                    <div class="suggestions">
+                      <button
+                        type="button"
+                        class="suggestion"
+                        data-prompt="Explain the structure of this project."
+                      >
+                        Explore this project
+                        <span class="arrow" aria-hidden="true"></span></button
+                      ><button
+                        type="button"
+                        class="suggestion"
+                        data-prompt="Review this project and suggest the most valuable next improvement."
+                      >
+                        Find what’s next
+                        <span class="arrow" aria-hidden="true"></span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
-              <pre id="question-detail" class="review-detail" hidden></pre>
-              <p class="review-hint" id="question-hint"></p>
-              <div class="review-actions" id="question-options"></div>
-              <form class="other-answer" id="other-answer" hidden>
-                <label for="other-value">Another answer</label>
-                <div>
-                  <input
-                    id="other-value"
-                    maxlength="2048"
-                    autocomplete="off"
-                  /><button class="button secondary" type="submit">
-                    Answer
+
+              <section
+                class="editor-context"
+                id="editor-context"
+                aria-label="Editor selection"
+                hidden
+              >
+                <div class="editor-context-heading">
+                  <div>
+                    <span class="eyebrow">FROM YOUR EDITOR</span>
+                    <h2 id="editor-path"></h2>
+                  </div>
+                  <button type="button" class="button quiet" id="editor-dismiss">
+                    Dismiss
                   </button>
                 </div>
-              </form>
-            </section>
-
-            <section
-              class="receipt-card"
-              id="receipt"
-              aria-label="Latest work receipt"
-              aria-live="polite"
-              hidden
-            >
-              <div class="receipt-heading">
-                <div>
-                  <span class="eyebrow">LATEST TURN</span>
-                  <h2 id="receipt-status">Outcome unknown</h2>
+                <p id="editor-note"></p>
+                <pre id="editor-preview"></pre>
+                <div class="editor-actions">
+                  <button type="button" class="button secondary" id="editor-add">
+                    Add selection to task</button
+                  ><span>Review the task before sending it.</span>
                 </div>
-                <span class="receipt-mark" aria-hidden="true">◇</span>
-              </div>
-              <p id="receipt-description">
-                The agent's reported activity is shown below.
-              </p>
-              <ul id="receipt-tools"></ul>
-              <p class="receipt-limit">
-                Checks are not independently identified. Tool reports can be
-                incomplete and commands may change other files.
-              </p>
-              <button type="button" class="button secondary" id="view-activity">
-                View activity and results
-              </button>
-            </section>
+              </section>
 
-            <div class="timeline-frame">
-              <div class="section-title">
-                <span>THE THREAD</span
-                ><span class="section-right" id="thread-caption"
-                  >Your work, in order</span
-                >
-              </div>
-              <div
-                id="timeline"
-                class="timeline"
-                role="log"
-                aria-live="polite"
-                aria-relevant="additions"
-                tabindex="-1"
-              >
-                <div class="empty-state" id="empty-state">
-                  <div class="orb-scene" aria-hidden="true">
-                    <div class="orb-ring ring-one"></div>
-                    <div class="orb-ring ring-two"></div>
-                    <div class="orb-core"><span class="orb-shine"></span></div>
-                    <i class="spark s1"></i><i class="spark s2"></i
-                    ><i class="spark s3"></i>
+              <form class="composer" id="composer">
+                <div class="compose-top">
+                  <label for="prompt">YOUR INSTRUCTION</label
+                  ><span id="compose-hint">Ctrl / ⌘ + Enter to send</span>
+                </div>
+                <textarea
+                  id="prompt"
+                  rows="3"
+                  placeholder="What would you like to work on?"
+                  maxlength="12000"
+                  required
+                ></textarea>
+                <div class="compose-bottom">
+                  <div class="delivery">
+                    <label for="delivery">DELIVERY</label
+                    ><select id="delivery">
+                      <option value="line_up">Queue a turn</option>
+                      <option value="punch_in">Steer current turn</option>
+                    </select>
                   </div>
-                  <div class="empty-kicker">A LITTLE ROOM TO THINK</div>
-                  <h2>Start with an idea.</h2>
-                  <p>
-                    Ask a question, explore a codebase, or describe a change.
-                    You’ll see the agent’s completed replies and tool activity
-                    here.
-                  </p>
-                  <div class="suggestions">
+                  <div class="compose-actions">
                     <button
                       type="button"
-                      class="suggestion"
-                      data-prompt="Explain the structure of this project."
+                      class="button quiet stop"
+                      id="cut"
+                      disabled
                     >
-                      Explore this project
-                      <span class="arrow" aria-hidden="true"></span></button
+                      Stop turn</button
                     ><button
-                      type="button"
-                      class="suggestion"
-                      data-prompt="Review this project and suggest the most valuable next improvement."
+                      type="submit"
+                      class="button primary"
+                      id="send"
+                      disabled
                     >
-                      Find what’s next
-                      <span class="arrow" aria-hidden="true"></span>
+                      Send task <span class="arrow" aria-hidden="true"></span>
                     </button>
                   </div>
                 </div>
-              </div>
-            </div>
-
-            <section
-              class="editor-context"
-              id="editor-context"
-              aria-label="Editor selection"
-              hidden
-            >
-              <div class="editor-context-heading">
-                <div>
-                  <span class="eyebrow">FROM YOUR EDITOR</span>
-                  <h2 id="editor-path"></h2>
-                </div>
-                <button type="button" class="button quiet" id="editor-dismiss">
-                  Dismiss
-                </button>
-              </div>
-              <p id="editor-note"></p>
-              <pre id="editor-preview"></pre>
-              <div class="editor-actions">
-                <button type="button" class="button secondary" id="editor-add">
-                  Add selection to task</button
-                ><span>Review the task before sending it.</span>
-              </div>
+              </form>
+              <p class="bottom-note">
+                <span>✳</span> Saved conversations persist locally in SQLite.
+                Actions already started may remain.
+              </p>
             </section>
 
-            <form class="composer" id="composer">
-              <div class="compose-top">
-                <label for="prompt">YOUR INSTRUCTION</label
-                ><span id="compose-hint">Ctrl / ⌘ + Enter to send</span>
-              </div>
-              <textarea
-                id="prompt"
-                rows="3"
-                placeholder="What would you like to work on?"
-                maxlength="12000"
-                required
-              ></textarea>
-              <div class="compose-bottom">
-                <div class="delivery">
-                  <label for="delivery">DELIVERY</label
-                  ><select id="delivery">
-                    <option value="line_up">Queue a turn</option>
-                    <option value="punch_in">Steer current turn</option>
-                  </select>
+            <section
+              class="conversation secondary-view"
+              id="saved-sessions-view"
+              role="tabpanel"
+              aria-labelledby="saved-sessions-title"
+              hidden
+            >
+              <div class="conversation-heading">
+                <div>
+                  <div class="eyebrow">
+                    <span class="eyebrow-dot"></span> LOCAL ARCHIVE
+                    <span class="rule"></span> HISTORY
+                  </div>
+                  <h1 id="saved-sessions-title">Saved <em>sessions.</em></h1>
+                  <p>Resume a previous conversation from your project store.</p>
                 </div>
-                <div class="compose-actions">
-                  <button
-                    type="button"
-                    class="button quiet stop"
-                    id="cut"
-                    disabled
-                  >
-                    Stop turn</button
-                  ><button
-                    type="submit"
-                    class="button primary"
-                    id="send"
-                    disabled
-                  >
-                    Send task <span class="arrow" aria-hidden="true"></span>
-                  </button>
-                </div>
+                <button type="button" class="button quiet" id="saved-sessions-refresh">
+                  Refresh
+                </button>
               </div>
-            </form>
-            <p class="bottom-note">
-              <span>✳</span> Refreshing or closing interrupts this session.
-              Actions already started may remain.
-            </p>
-          </section>
+              <ul id="saved-sessions-full-list" class="saved-sessions-full-list"></ul>
+            </section>
+
+            <section
+              class="conversation secondary-view"
+              id="swarm-view"
+              role="tabpanel"
+              aria-labelledby="swarm-title"
+              hidden
+            >
+              <div class="conversation-heading">
+                <div>
+                  <div class="eyebrow">
+                    <span class="eyebrow-dot"></span> ORCHESTRATION OVERVIEW
+                    <span class="rule"></span> SWARM
+                  </div>
+                  <h1 id="swarm-title">Swarm <em>roles.</em></h1>
+                  <p>
+                    Structured multi-agent roles and verification gates. Launch an active
+                    swarm from the CLI with <code>recode --swarm</code>.
+                  </p>
+                </div>
+                <span class="session-state">Standby</span>
+              </div>
+
+              <div class="swarm-grid">
+                <article class="swarm-card">
+                  <div class="card-label">ROLE 01 <span class="swarm-badge">Idle</span></div>
+                  <h2>Investigator</h2>
+                  <p>Maps project architecture, files, dependencies, and assumptions read-only.</p>
+                </article>
+                <article class="swarm-card">
+                  <div class="card-label">ROLE 02 <span class="swarm-badge">Idle</span></div>
+                  <h2>Test Scout</h2>
+                  <p>Locates existing test harnesses, fixtures, and acceptance invariants.</p>
+                </article>
+                <article class="swarm-card">
+                  <div class="card-label">ROLE 03 <span class="swarm-badge">Idle</span></div>
+                  <h2>Builder</h2>
+                  <p>Implements targeted changes inside an isolated workspace copy.</p>
+                </article>
+                <article class="swarm-card">
+                  <div class="card-label">ROLE 04 <span class="swarm-badge">Idle</span></div>
+                  <h2>Reviewer</h2>
+                  <p>Verifies diffs, lint checks, and test results before handoff.</p>
+                </article>
+              </div>
+
+              <div class="swarm-sections">
+                <section class="swarm-panel">
+                  <div class="card-label">PLAN</div>
+                  <p>No active swarm plan in this dashboard session.</p>
+                </section>
+                <section class="swarm-panel">
+                  <div class="card-label">STATUS</div>
+                  <p>Local dashboard runs a single conversation session; swarm execution uses <code>recode --swarm</code>.</p>
+                </section>
+                <section class="swarm-panel">
+                  <div class="card-label">DIFF</div>
+                  <p>Proposed edits appear inline in the live thread and can be previewed before applying.</p>
+                </section>
+                <section class="swarm-panel">
+                  <div class="card-label">CHECK</div>
+                  <p>Command and verification checks are gated by workspace and booth policy.</p>
+                </section>
+              </div>
+            </section>
+          </div>
 
           <aside class="inspector" aria-label="Session details">
             <div class="inspector-head">
@@ -319,6 +448,11 @@
                   <dd id="queued">Unknown</dd>
                 </div>
               </dl>
+              <div class="model-switcher" id="model-switcher" hidden>
+                <div class="divider"></div>
+                <label for="model-select">Provider / Model</label>
+                <select id="model-select" aria-label="Switch provider or model"></select>
+              </div>
             </div>
             <div class="inspector-card">
               <div class="card-label">
@@ -353,6 +487,12 @@
                   <dd id="cost">Unknown</dd>
                 </div>
               </dl>
+            </div>
+            <div class="inspector-card" id="saved-takes-card">
+              <div class="card-label">
+                SAVED SESSIONS <span class="card-index">03</span>
+              </div>
+              <ul id="saved-takes-list" class="saved-takes-list"></ul>
             </div>
             <div class="boundary-card">
               <span class="boundary-icon" aria-hidden="true">◇</span>

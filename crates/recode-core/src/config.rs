@@ -30,6 +30,7 @@ pub struct Settings {
     pub tape: TapeSettings,
     pub ui: UiSettings,
     pub limits: Limits,
+    pub anthropic: AnthropicSettings,
     /// Named agent definitions. Key is the player's name.
     pub players: BTreeMap<String, Player>,
     /// Extra directories searched for riffs, after the built-in locations.
@@ -473,6 +474,37 @@ impl Default for Limits {
     }
 }
 
+/// Anthropic-specific provider settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnthropicThinkingMode {
+    Adaptive,
+    #[serde(alias = "enabled")]
+    BudgetTokens,
+    #[serde(alias = "disabled")]
+    Off,
+}
+
+/// Thinking configuration for Anthropic Messages requests.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AnthropicThinkingSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<AnthropicThinkingMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_tokens: Option<u32>,
+}
+
+/// Optional settings for Anthropic connections.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AnthropicSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<AnthropicThinkingSettings>,
+}
+
 /// A named agent definition.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -567,5 +599,23 @@ mod tests {
         assert_eq!(settings.gate.rules.len(), 2);
         assert_eq!(settings.gate.rules[0].action, RuleAction::Ask);
         assert_eq!(settings.gate.rules[1].context.as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn anthropic_settings_parse() {
+        let settings = Settings::from_value(json!({
+            "anthropic": {
+                "api_version": "2024-06-20",
+                "thinking": {
+                    "mode": "budget_tokens",
+                    "budget_tokens": 2048
+                }
+            }
+        }))
+        .unwrap();
+        assert_eq!(settings.anthropic.api_version.as_deref(), Some("2024-06-20"));
+        let thinking = settings.anthropic.thinking.unwrap();
+        assert_eq!(thinking.mode, Some(AnthropicThinkingMode::BudgetTokens));
+        assert_eq!(thinking.budget_tokens, Some(2048));
     }
 }

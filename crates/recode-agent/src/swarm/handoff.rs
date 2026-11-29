@@ -607,12 +607,14 @@ fn clean_path(path: &Path) -> Result<&str, HandoffError> {
 
 fn guarded(project: &Path, home: &Path, dirs: Option<&Dirs>) -> Result<GuardedSet, HandoffError> {
     let guard_dirs = GuardDirs {
-        home: vec![home.to_path_buf()],
-        roots: vec![project.to_path_buf()],
+        home: crate::guard_forms(home, project),
+        roots: crate::guard_forms(project, project),
         config: dirs
-            .map(|dirs| vec![dirs.config.clone()])
+            .map(|dirs| crate::guard_forms(&dirs.config, project))
             .unwrap_or_default(),
-        data: dirs.map(|dirs| vec![dirs.data.clone()]).unwrap_or_default(),
+        data: dirs
+            .map(|dirs| crate::guard_forms(&dirs.data, project))
+            .unwrap_or_default(),
     };
     GuardedSet::new(&GateSettings::default(), &guard_dirs, true)
         .map_err(|_| invalid("cannot build protected-file rules"))
@@ -755,8 +757,8 @@ fn plan_inner(
     after_changes: impl FnOnce(),
     after_work_comparison: impl FnOnce(),
 ) -> Result<Plan, HandoffError> {
-    if !cfg!(target_os = "linux") {
-        return Err(invalid("handoff currently requires Linux metadata checks"));
+    if !cfg!(unix) {
+        return Err(invalid("handoff currently requires Unix metadata checks"));
     }
     let workspace = workspace
         .canonicalize()
@@ -1096,15 +1098,18 @@ fn check_target(project: &Path, change: &Change) -> Result<Option<ExistingMetada
                 reason: "the original file changed while being inspected",
             });
         }
-        match recode_ffi::file_has_visible_xattrs(&file) {
-            Ok(false) => {}
-            Ok(true) => {
+        match (
+            recode_ffi::file_has_visible_xattrs(&file),
+            recode_ffi::file_has_acls(&file),
+        ) {
+            (Ok(false), Ok(false)) => {}
+            (Ok(true), _) | (_, Ok(true)) => {
                 return Err(HandoffError::Conflict {
                     path: change.path.clone(),
                     reason: "visible extended attributes or ACLs are unsupported",
                 });
             }
-            Err(_) => {
+            (Err(_), _) | (_, Err(_)) => {
                 return Err(HandoffError::Conflict {
                     path: change.path.clone(),
                     reason: "cannot verify extended attributes",
@@ -1358,12 +1363,17 @@ fn apply_one(project: &Path, change: &Change) -> Result<(), String> {
             if metadata.uid() != existing.uid || metadata.gid() != existing.gid {
                 return Err("cannot preserve the original file ownership".into());
             }
-            match recode_ffi::file_has_visible_xattrs(temp.as_file()) {
-                Ok(false) => {}
-                Ok(true) => {
+            match (
+                recode_ffi::file_has_visible_xattrs(temp.as_file()),
+                recode_ffi::file_has_acls(temp.as_file()),
+            ) {
+                (Ok(false), Ok(false)) => {}
+                (Ok(true), _) | (_, Ok(true)) => {
                     return Err("the temporary file inherited extended attributes or ACLs".into());
                 }
-                Err(_) => return Err("cannot verify temporary file attributes".into()),
+                (Err(_), _) | (_, Err(_)) => {
+                    return Err("cannot verify temporary file attributes".into());
+                }
             }
         }
         temp.as_file()
@@ -2921,12 +2931,20 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn targets_with_visible_extended_attributes_are_refused() {
         let f = Fixture::new(None);
         f.put("base", "file", "old");
         f.put("work", "file", "new");
         f.put("project", "file", "old");
+        #[cfg(target_os = "macos")]
+        let outcome = std::process::Command::new("/usr/bin/xattr")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .args(["-w", "user.recode_test", "value"])
+            .arg(f.project.join("file"))
+            .output();
+        #[cfg(target_os = "linux")]
         let outcome = std::process::Command::new("/usr/bin/python3")
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
@@ -2936,7 +2954,34 @@ mod tests {
             .arg(f.project.join("file"))
             .output();
         if !outcome.as_ref().is_ok_and(|output| output.status.success()) {
-            eprintln!("skipped: Python or user extended attributes are unavailable");
+            eprintln!("skipped: extended attributes tool unavailable on this filesystem");
+            return;
+        }
+        assert!(matches!(
+            f.plan(),
+            Err(HandoffError::Conflict {
+                reason: "visible extended attributes or ACLs are unsupported",
+                ..
+            })
+        ));
+        assert_eq!(fs::read_to_string(f.project.join("file")).unwrap(), "old");
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn targets_with_extended_acls_are_refused() {
+        let f = Fixture::new(None);
+        f.put("base", "file", "old");
+        f.put("work", "file", "new");
+        f.put("project", "file", "old");
+        let outcome = std::process::Command::new("/bin/chmod")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .args(["+a", "everyone deny write"])
+            .arg(f.project.join("file"))
+            .output();
+        if !outcome.as_ref().is_ok_and(|output| output.status.success()) {
+            eprintln!("skipped: chmod +a ACLs unavailable on this filesystem");
             return;
         }
         assert!(matches!(

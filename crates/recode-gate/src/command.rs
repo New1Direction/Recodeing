@@ -1715,42 +1715,36 @@ impl Inspector<'_> {
         }
 
         match name {
-            "echo" => {
-                if args.iter().all(|arg| arg.exact) {
-                    let body: Vec<&str> = args
-                        .iter()
-                        .map(|arg| arg.text.as_str())
-                        .skip_while(|text| is_echo_flag(text))
-                        .collect();
-                    let raw = body.join(" ");
-                    // Whether `\n` is a line break depends on the shell and on `-e`. Both
-                    // readings are kept; either may be what the next stage gets.
-                    let mut readings = vec![unescape(&raw, false)];
-                    if readings[0] != raw {
-                        readings.push(raw);
-                    }
-                    info.printed = Some(readings);
+            "echo" if args.iter().all(|arg| arg.exact) => {
+                let body: Vec<&str> = args
+                    .iter()
+                    .map(|arg| arg.text.as_str())
+                    .skip_while(|text| is_echo_flag(text))
+                    .collect();
+                let raw = body.join(" ");
+                // Whether `\n` is a line break depends on the shell and on `-e`. Both
+                // readings are kept; either may be what the next stage gets.
+                let mut readings = vec![unescape(&raw, false)];
+                if readings[0] != raw {
+                    readings.push(raw);
                 }
+                info.printed = Some(readings);
             }
-            "printf" => {
-                if args.iter().all(|arg| arg.exact) {
-                    let texts: Vec<&str> = args.iter().map(|arg| arg.text.as_str()).collect();
-                    let texts = match texts.split_first() {
-                        Some((&"--", rest)) => rest,
-                        _ => &texts[..],
-                    };
-                    // A format this reader does not model leaves the output unknown.
-                    info.printed = texts
-                        .split_first()
-                        .and_then(|(format, operands)| render_printf(format, operands))
-                        .map(|text| vec![text]);
-                }
+            "printf" if args.iter().all(|arg| arg.exact) => {
+                let texts: Vec<&str> = args.iter().map(|arg| arg.text.as_str()).collect();
+                let texts = match texts.split_first() {
+                    Some((&"--", rest)) => rest,
+                    _ => &texts[..],
+                };
+                // A format this reader does not model leaves the output unknown.
+                info.printed = texts
+                    .split_first()
+                    .and_then(|(format, operands)| render_printf(format, operands))
+                    .map(|text| vec![text]);
             }
-            "cat" => {
-                if positional.is_empty() {
-                    info.printed = stdin_text.map(|text| vec![text.to_string()]);
-                    info.passes_stdin = true;
-                }
+            "cat" if positional.is_empty() => {
+                info.printed = stdin_text.map(|text| vec![text.to_string()]);
+                info.passes_stdin = true;
             }
             "cd" | "pushd" => {
                 // `-P`, `-L`, `-e`, `-@` and `--` come before the directory.
@@ -2070,20 +2064,19 @@ impl Inspector<'_> {
                     self.find(CommandClass::Outward, "deploy", DEPLOY, &label);
                 }
             }
-            "ansible-playbook" => {
+            "ansible-playbook"
                 if !(has("--check")
                     || has("-C")
                     || has("--syntax-check")
                     || has("--list-tasks")
-                    || has("--list-hosts"))
-                {
-                    self.find(
-                        CommandClass::Outward,
-                        "deploy",
-                        "it runs a playbook against other machines",
-                        &label,
-                    );
-                }
+                    || has("--list-hosts")) =>
+            {
+                self.find(
+                    CommandClass::Outward,
+                    "deploy",
+                    "it runs a playbook against other machines",
+                    &label,
+                );
             }
             "cap"
                 if positional
@@ -2095,20 +2088,20 @@ impl Inspector<'_> {
             "surge" | "gh-pages" => {
                 self.find(CommandClass::Outward, "deploy", DEPLOY, &label);
             }
-            "mvn" | "mvnw" => {
+            "mvn" | "mvnw"
                 if positional.iter().any(|p| {
                     *p == "deploy" || p.starts_with("release:") || p.starts_with("deploy:")
-                }) {
-                    self.find(CommandClass::Outward, "publish", PUBLISH, &label);
-                }
+                }) =>
+            {
+                self.find(CommandClass::Outward, "publish", PUBLISH, &label);
             }
-            "gradle" | "gradlew" => {
+            "gradle" | "gradlew"
                 if positional.iter().any(|p| {
                     let task = p.rsplit(':').next().unwrap_or(p);
                     task.starts_with("publish") && !task.contains("Local")
-                }) {
-                    self.find(CommandClass::Outward, "publish", PUBLISH, &label);
-                }
+                }) =>
+            {
+                self.find(CommandClass::Outward, "publish", PUBLISH, &label);
             }
             "sbt"
                 if positional.iter().any(|p| {
@@ -2120,37 +2113,33 @@ impl Inspector<'_> {
             {
                 self.find(CommandClass::Outward, "publish", PUBLISH, &label);
             }
-            "ssh" => {
-                if !positional.is_empty() && !has("-V") {
-                    self.find(
-                        CommandClass::Outward,
-                        "remote",
-                        "it runs on another machine",
-                        &label,
-                    );
-                }
+            "ssh" if !positional.is_empty() && !has("-V") => {
+                self.find(
+                    CommandClass::Outward,
+                    "remote",
+                    "it runs on another machine",
+                    &label,
+                );
             }
-            "scp" | "sftp" | "rsync" => {
-                if positional.iter().any(|p| is_remote_spec(p)) {
-                    self.find(
-                        CommandClass::Outward,
-                        "remote",
-                        "it copies files to or from another machine",
-                        &label,
-                    );
-                }
+            "scp" | "sftp" | "rsync" if positional.iter().any(|p| is_remote_spec(p)) => {
+                self.find(
+                    CommandClass::Outward,
+                    "remote",
+                    "it copies files to or from another machine",
+                    &label,
+                );
             }
-            "redis-cli" => {
+            "redis-cli"
                 if positional.iter().any(|p| {
                     p.eq_ignore_ascii_case("flushall") || p.eq_ignore_ascii_case("flushdb")
-                }) {
-                    self.find(
-                        CommandClass::Destructive,
-                        "database",
-                        "it deletes every key in a Redis database",
-                        &label,
-                    );
-                }
+                }) =>
+            {
+                self.find(
+                    CommandClass::Destructive,
+                    "database",
+                    "it deletes every key in a Redis database",
+                    &label,
+                );
             }
             "mysqladmin" if positional.contains(&"drop") => {
                 self.find(
@@ -2447,21 +2436,19 @@ impl Inspector<'_> {
             inspector.find(CommandClass::Destructive, "git", reason, label);
         };
         match sub.text.as_str() {
-            "push" => {
-                if !(has("--dry-run") || short('n')) {
-                    let forced = has("--force")
-                        || has("--force-with-lease")
-                        || short('f')
-                        || has("--mirror")
-                        || has("--delete")
-                        || operands.iter().any(|operand| operand.starts_with('+'));
-                    let reason = if forced {
-                        "it pushes to a remote repository and may overwrite or delete history there"
-                    } else {
-                        "it sends commits to a remote repository, where others will see them"
-                    };
-                    self.find(CommandClass::Outward, "git", reason, label);
-                }
+            "push" if !(has("--dry-run") || short('n')) => {
+                let forced = has("--force")
+                    || has("--force-with-lease")
+                    || short('f')
+                    || has("--mirror")
+                    || has("--delete")
+                    || operands.iter().any(|operand| operand.starts_with('+'));
+                let reason = if forced {
+                    "it pushes to a remote repository and may overwrite or delete history there"
+                } else {
+                    "it sends commits to a remote repository, where others will see them"
+                };
+                self.find(CommandClass::Outward, "git", reason, label);
             }
             "send-email" => self.find(
                 CommandClass::Outward,
@@ -2507,14 +2494,14 @@ impl Inspector<'_> {
             "stash" if matches!(operands.first(), Some(&"drop") | Some(&"clear")) => {
                 lose(self, "it deletes stashed changes");
             }
-            "branch" => {
-                if short('D') || ((short('d') || has("--delete")) && (has("--force") || short('f')))
-                {
-                    lose(
-                        self,
-                        "it deletes a branch even if its commits are not merged anywhere",
-                    );
-                }
+            "branch"
+                if short('D')
+                    || ((short('d') || has("--delete")) && (has("--force") || short('f'))) =>
+            {
+                lose(
+                    self,
+                    "it deletes a branch even if its commits are not merged anywhere",
+                );
             }
             "reflog" if matches!(operands.first(), Some(&"expire") | Some(&"delete")) => {
                 lose(

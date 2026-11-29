@@ -237,7 +237,7 @@ impl Env {
             .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
         if let (Some(pid), Some(start)) = (owner["pid"].as_i64(), owner["start"].as_u64()) {
             let expected = format!("ORBD_HOME={}", self.home.display());
-            let environment = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+            let environment = common::pid_environ(pid as i32);
             if orbd::procs::is_same_process(pid as i32, start) && environment.split(|b| *b == 0).any(|v| v == expected.as_bytes()) {
                 unsafe { libc::kill(pid as i32, libc::SIGKILL); }
                 for _ in 0..100 {
@@ -325,7 +325,8 @@ fn kill_loops(env: &Env) {
     // (matched by their environment, never by command line alone).
     let o = Command::new("pgrep").args(["-f", "agent-loop.ts|engine-driver.ts|engine-broker.ts|claude"]).output().unwrap();
     for pid in String::from_utf8_lossy(&o.stdout).lines() {
-        let environ = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+        let Ok(pid_num) = pid.trim().parse::<i32>() else { continue };
+        let environ = common::pid_environ(pid_num);
         if String::from_utf8_lossy(&environ).contains(&env.home.to_string_lossy().to_string()) {
             let _ = Command::new("kill").args(["-9", pid]).status();
         }
@@ -740,7 +741,9 @@ fn agent_budgets_permissions_and_fail_closed() {
     assert!(s2["reason"].as_str().unwrap().contains("deadline"), "{s2}");
     let loops = Command::new("pgrep").args(["-f", "agent-loop.ts"]).output().unwrap();
     let mine = String::from_utf8_lossy(&loops.stdout).lines().filter(|pid| {
-        String::from_utf8_lossy(&std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default()).contains(&env.home.to_string_lossy().to_string())
+        pid.trim().parse::<i32>().ok().is_some_and(|p| {
+            String::from_utf8_lossy(&common::pid_environ(p)).contains(&env.home.to_string_lossy().to_string())
+        })
     }).count();
     assert_eq!(mine, 0, "agent loops must be stopped for finished runs");
     matrix("agent: cancel mid-command; 4s wall-clock deadline | PASS | Cancelled / Failed(deadline); loop processes stopped");
@@ -1152,7 +1155,8 @@ fn agent_credentials_stay_on_host() {
     let run = env.ok(&["agent", "start", &orb, "--goal", "inspect", "--model", "scripted/creds", "--verify", "test -f note.txt"]).trim().to_string();
     env.wait_event(&run, "first dispatch", 60, |e| e["type"] == "tool_dispatched");
     let loop_pid = std::fs::read_to_string(env.home.join("agent").join(&run).join("loop.pid")).unwrap();
-    let loop_env = String::from_utf8_lossy(&std::fs::read(format!("/proc/{}/environ", loop_pid.trim())).unwrap_or_default()).to_string();
+    let loop_pid_num: i32 = loop_pid.trim().parse().unwrap();
+    let loop_env = String::from_utf8_lossy(&common::pid_environ(loop_pid_num)).to_string();
     assert!(!loop_env.is_empty() && !loop_env.contains(KEY) && !loop_env.contains("OPENROUTER"), "loop env: {loop_env}");
     let s = env.wait_state(&run, &["Completed", "Failed"], 120);
     assert_eq!(s["state"], "Completed", "{s}");
@@ -2169,7 +2173,7 @@ fn claude_code_engine_resumes_after_crash_without_reexecuting() {
     env.kill_agentd();
     let pid: i32 = std::fs::read_to_string(env.home.join("agent").join(&run).join("loop.pid")).unwrap().trim().parse().unwrap();
     let started = orbd::procs::start_time(pid).expect("driver must be alive before the crash");
-    let environ = std::fs::read(format!("/proc/{pid}/environ")).unwrap();
+    let environ = common::pid_environ(pid);
     let socket = format!("ORBD_AGENTD_SOCK={}", env.home.join("agentd.sock").display());
     assert!(environ.split(|b| *b == 0).any(|v| v == socket.as_bytes()), "driver belongs to this test home");
     assert!(pid > 1 && unsafe { libc::getsid(pid) } == pid, "driver owns its session");

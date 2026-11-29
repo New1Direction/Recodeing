@@ -135,3 +135,39 @@ fn native_errors_expose_stable_codes() {
     };
     assert_eq!(unknown.code(), "outcome_unknown");
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn file_metadata_queries_detect_clean_and_marked_regular_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample.txt");
+    std::fs::write(&path, "hello").unwrap();
+    let file = std::fs::File::open(&path).unwrap();
+    assert!(!recode_ffi::file_has_visible_xattrs(&file).unwrap());
+    assert!(!recode_ffi::file_has_acls(&file).unwrap());
+
+    #[cfg(target_os = "macos")]
+    {
+        let xattr_status = std::process::Command::new("/usr/bin/xattr")
+            .args(["-w", "user.recode_test", "value"])
+            .arg(&path)
+            .status()
+            .unwrap();
+        if xattr_status.success() {
+            assert!(recode_ffi::file_has_visible_xattrs(&file).unwrap());
+        }
+
+        let acl_path = dir.path().join("acl.txt");
+        std::fs::write(&acl_path, "acl").unwrap();
+        let acl_file = std::fs::File::open(&acl_path).unwrap();
+        assert!(!recode_ffi::file_has_acls(&acl_file).unwrap());
+        let chmod_status = std::process::Command::new("/bin/chmod")
+            .args(["+a", "everyone deny write"])
+            .arg(&acl_path)
+            .status()
+            .unwrap();
+        if chmod_status.success() {
+            assert!(recode_ffi::file_has_acls(&acl_file).unwrap());
+        }
+    }
+}

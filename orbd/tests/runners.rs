@@ -458,10 +458,50 @@ fn delegation_survives_partition_crash_and_offline() {
     evidence("runnerd.log", &std::fs::read_to_string(ctl.dir.join("runnerd.log")).unwrap_or_default());
 }
 
+#[cfg(target_os = "linux")]
 fn unsafe_kill0(pgid: i32) -> bool {
     // true when the process group is gone
     !Path::new(&format!("/proc/{pgid}")).exists()
         || std::fs::read_to_string(format!("/proc/{pgid}/stat")).map(|s| s.contains(") Z")).unwrap_or(true)
+}
+
+#[cfg(target_os = "macos")]
+fn unsafe_kill0(pgid: i32) -> bool {
+    // true when the process group is gone (no live non-zombie process in pgid)
+    if pgid <= 0 {
+        return true;
+    }
+    if unsafe { libc::kill(-pgid, 0) } != 0 {
+        return true;
+    }
+    let est = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    if est <= 0 {
+        return false;
+    }
+    let mut pids = vec![0 as libc::pid_t; (est as usize).saturating_add(256)];
+    let bytes = (pids.len() * std::mem::size_of::<libc::pid_t>()).min(libc::c_int::MAX as usize) as libc::c_int;
+    let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+    if count <= 0 {
+        return false;
+    }
+    let count = (count as usize).min(pids.len());
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    !pids[..count].iter().copied().any(|pid| {
+        if pid <= 0 {
+            return false;
+        }
+        let mut bsd: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let ret = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&raw mut bsd).cast(),
+                size,
+            )
+        };
+        ret == size && bsd.pbi_pgid == pgid as u32 && bsd.pbi_status != libc::SZOMB
+    })
 }
 
 /// Native Swift on a runner (Linux toolchain here; macOS uses the same path).

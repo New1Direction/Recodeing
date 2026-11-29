@@ -1,6 +1,9 @@
-//! A loopback-only, single-use browser client for one live `recode-line@v1` session.
+//! A loopback-only browser client for local `recode-line@v1` sessions.
 //!
 //! This is not a remote control service or a sandbox. See `docs/DASHBOARD.md` for its limits.
+
+mod session;
+mod store_api;
 
 use axum::{
     Router,
@@ -8,13 +11,13 @@ use axum::{
         State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
-use futures_util::StreamExt;
 use recode_core::Coded;
 use recode_line::{InBlock, InMessage};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     ffi::OsString,
@@ -28,21 +31,31 @@ use std::{
 use tokio::{
     io::{AsyncWrite, AsyncWriteExt},
     net::TcpListener,
-    process::Command,
+    sync::Notify,
 };
-use tokio_util::codec::{FramedRead, LinesCodec};
 
-const MAX_INPUT_LINE: usize = 16 * 1024;
-const MAX_INPUT_TOTAL: usize = 256 * 1024;
-const MAX_OUTPUT_LINE: usize = 1024 * 1024;
-const MAX_EVENTS: usize = 10_000;
-const CUT_LINE: &[u8] = b"{\"type\":\"cut\"}\n";
-const INPUT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
-const SOCKET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+pub(crate) const MAX_INPUT_LINE: usize = 16 * 1024;
+pub(crate) const MAX_INPUT_TOTAL: usize = 256 * 1024;
+pub(crate) const MAX_OUTPUT_LINE: usize = 1024 * 1024;
+pub(crate) const CUT_LINE: &[u8] = b"{\"type\":\"cut\"}\n";
+pub(crate) const INPUT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+pub(crate) const SOCKET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const SESSION_COOKIE: &str = "recode_session";
 const HTML: &str = include_str!("../ui/index.html");
 const CSS: &str = include_str!("../ui/dashboard.css");
 const JS: &str = include_str!("../ui/dashboard.js");
 const RECEIPT_JS: &str = include_str!("../ui/receipt.js");
+
+/// A selectable provider and model pair exposed to live dashboards.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelOption {
+    /// Provider name (e.g. `anthropic`, `openai`, `openrouter`, `local`).
+    pub provider: String,
+    /// Model identifier passed via `--model`.
+    pub model: String,
+    /// Human-readable display label.
+    pub label: String,
+}
 
 /// Startup settings selected by the local operator, not by the browser.
 pub struct DashboardConfig {
@@ -54,6 +67,10 @@ pub struct DashboardConfig {
     pub child_args: Vec<OsString>,
     /// Display information supplied by the local launcher, not verified provider status.
     pub intro: SessionIntro,
+    /// Optional path to the persistent SQLite store (`recode.db`) in live mode.
+    pub db_path: Option<PathBuf>,
+    /// Selectable model options in live mode.
+    pub available_models: Vec<ModelOption>,
     /// Port on 127.0.0.1, or zero for an available port.
     pub port: u16,
     /// Stop listening after the one permitted session ends.
@@ -114,13 +131,15 @@ impl Coded for DashboardError {
     }
 }
 
-struct Shared {
-    host: String,
-    origin: String,
-    protocol: String,
-    config: DashboardConfig,
-    claimed: AtomicBool,
-    session_done: tokio::sync::Notify,
+pub(crate) struct Shared {
+    pub(crate) host: String,
+    pub(crate) origin: String,
+    pub(crate) token: String,
+    pub(crate) protocol: String,
+    pub(crate) config: DashboardConfig,
+    pub(crate) active_client: AtomicBool,
+    pub(crate) session_done: Notify,
+    pub(crate) live_manager: Option<Arc<session::LiveSessionManager>>,
 }
 
 /// A bound dashboard, before its serving loop begins.
@@ -141,13 +160,23 @@ impl Dashboard {
         getrandom::fill(&mut secret).map_err(|_| DashboardError::Random)?;
         let token = hex::encode(secret);
         let host = format!("127.0.0.1:{}", address.port());
+        let live_manager = if config.intro.mode == "live" {
+            Some(Arc::new(session::LiveSessionManager::new(
+                config.intro.provider.clone(),
+                config.intro.model.clone(),
+            )))
+        } else {
+            None
+        };
         let state = Arc::new(Shared {
             origin: format!("http://{host}"),
             host,
             protocol: format!("recode-v1.{token}"),
+            token: token.clone(),
             config,
-            claimed: AtomicBool::new(false),
-            session_done: tokio::sync::Notify::new(),
+            active_client: AtomicBool::new(false),
+            session_done: Notify::new(),
+            live_manager,
         });
         Ok(Self {
             listener,
@@ -161,16 +190,24 @@ impl Dashboard {
         format!("{}/#{}", self.state.origin, self.token)
     }
 
-    /// Serve until interrupted. A successful WebSocket connection consumes this instance.
+    /// Serve until interrupted.
     pub async fn serve(self) -> Result<(), DashboardError> {
         let state = self.state;
+        let shutdown_state = state.clone();
         let app = router(state.clone());
         axum::serve(self.listener, app)
             .with_graceful_shutdown(async move {
-                if state.config.exit_after_session {
-                    tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = state.session_done.notified() => {} }
+                if shutdown_state.config.exit_after_session && shutdown_state.live_manager.is_none()
+                {
+                    tokio::select! {
+                        _ = tokio::signal::ctrl_c() => {},
+                        _ = shutdown_state.session_done.notified() => {},
+                    }
                 } else {
                     let _ = tokio::signal::ctrl_c().await;
+                }
+                if let Some(manager) = shutdown_state.live_manager.as_ref() {
+                    manager.shutdown_graceful().await;
                 }
             })
             .await
@@ -189,21 +226,122 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/dashboard.css", get(css))
         .route("/dashboard.js", get(js))
         .route("/receipt.js", get(receipt_js))
+        .route("/favicon.ico", get(favicon))
         .route("/session", get(upgrade))
+        .route("/api/auth", get(get_auth).post(post_auth))
+        .route("/api/takes", get(store_api::list_takes))
+        .route("/api/takes/{id}", get(store_api::get_take))
+        .route("/api/takes/{id}/resume", post(store_api::resume_take))
+        .route("/api/model", post(store_api::switch_model))
         .with_state(state)
 }
 
-fn host_matches(headers: &HeaderMap, state: &Shared) -> bool {
+pub(crate) fn host_matches(headers: &HeaderMap, state: &Shared) -> bool {
     headers.get(header::HOST).and_then(|v| v.to_str().ok()) == Some(state.host.as_str())
 }
 
-fn authenticated(headers: &HeaderMap, state: &Shared) -> bool {
+fn origin_matches(headers: &HeaderMap, state: &Shared) -> bool {
+    headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) == Some(state.origin.as_str())
+}
+
+fn has_valid_bearer(headers: &HeaderMap, state: &Shared) -> bool {
+    let Some(raw) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    raw.strip_prefix("Bearer ")
+        .is_some_and(|candidate| candidate.trim() == state.token)
+}
+
+fn has_valid_cookie(headers: &HeaderMap, state: &Shared) -> bool {
+    let Some(cookie_header) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    cookie_header.split(';').any(|part| {
+        part.trim()
+            .split_once('=')
+            .is_some_and(|(k, v)| k.trim() == SESSION_COOKIE && v.trim() == state.token)
+    })
+}
+
+pub(crate) fn api_authenticated(
+    headers: &HeaderMap,
+    state: &Shared,
+    require_origin: bool,
+) -> bool {
     host_matches(headers, state)
-        && headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) == Some(state.origin.as_str())
-        && headers
-            .get(header::SEC_WEBSOCKET_PROTOCOL)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|protocols| protocols.split(',').any(|p| p.trim() == state.protocol))
+        && (!require_origin || origin_matches(headers, state))
+        && (has_valid_bearer(headers, state) || has_valid_cookie(headers, state))
+}
+
+#[derive(Clone, Copy)]
+enum WsAuth {
+    TokenProtocol,
+    CookieProtocol,
+}
+
+fn authenticate_ws(headers: &HeaderMap, state: &Shared) -> Option<WsAuth> {
+    if !host_matches(headers, state) || !origin_matches(headers, state) {
+        return None;
+    }
+    let protocols = headers
+        .get(header::SEC_WEBSOCKET_PROTOCOL)
+        .and_then(|v| v.to_str().ok())?;
+    if protocols.split(',').any(|p| p.trim() == state.protocol) {
+        return Some(WsAuth::TokenProtocol);
+    }
+    if state.live_manager.is_some()
+        && has_valid_cookie(headers, state)
+        && protocols.split(',').any(|p| p.trim() == "recode-v1")
+    {
+        return Some(WsAuth::CookieProtocol);
+    }
+    None
+}
+
+#[cfg(test)]
+fn authenticated(headers: &HeaderMap, state: &Shared) -> bool {
+    authenticate_ws(headers, state).is_some()
+}
+
+fn apply_security_headers(response: &mut Response, state: &Shared) {
+    let csp = format!(
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' ws://{}; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        state.host
+    );
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    if let Ok(value) = csp.parse() {
+        headers.insert(header::CONTENT_SECURITY_POLICY, value);
+    }
+}
+
+pub(crate) fn status_response(state: &Shared, status: StatusCode) -> Response {
+    let mut response = status.into_response();
+    apply_security_headers(&mut response, state);
+    response
+}
+
+pub(crate) fn json_response(state: &Shared, status: StatusCode, body: Value) -> Response {
+    let mut response = (
+        status,
+        [(header::CONTENT_TYPE, "application/json; charset=utf-8")],
+        body.to_string(),
+    )
+        .into_response();
+    apply_security_headers(&mut response, state);
+    response
 }
 
 fn asset(
@@ -215,26 +353,8 @@ fn asset(
     if !host_matches(headers, state) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let csp = format!(
-        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' ws://{}; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-        state.host
-    );
-    let mut response = (
-        [
-            (header::CONTENT_TYPE, content_type),
-            (header::CACHE_CONTROL, "no-store"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::X_FRAME_OPTIONS, "DENY"),
-            (header::REFERRER_POLICY, "no-referrer"),
-        ],
-        body,
-    )
-        .into_response();
-    if let Ok(value) = csp.parse() {
-        response
-            .headers_mut()
-            .insert(header::CONTENT_SECURITY_POLICY, value);
-    }
+    let mut response = ([(header::CONTENT_TYPE, content_type)], body).into_response();
+    apply_security_headers(&mut response, state);
     response
 }
 
@@ -247,7 +367,6 @@ async fn css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
 async fn js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset(&headers, &state, "text/javascript; charset=utf-8", JS)
 }
-
 async fn receipt_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset(
         &headers,
@@ -256,29 +375,65 @@ async fn receipt_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Res
         RECEIPT_JS,
     )
 }
+async fn favicon(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    if !host_matches(&headers, &state) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    status_response(&state, StatusCode::NO_CONTENT)
+}
+
+async fn get_auth(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    if !host_matches(&headers, &state) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    let ok = has_valid_bearer(&headers, &state) || has_valid_cookie(&headers, &state);
+    json_response(&state, StatusCode::OK, json!({ "authenticated": ok }))
+}
+
+async fn post_auth(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    if !host_matches(&headers, &state)
+        || !origin_matches(&headers, &state)
+        || !has_valid_bearer(&headers, &state)
+    {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    let mut response = json_response(&state, StatusCode::OK, json!({ "authenticated": true }));
+    let cookie = format!(
+        "{SESSION_COOKIE}={}; HttpOnly; SameSite=Strict; Path=/",
+        state.token
+    );
+    if let Ok(value) = HeaderValue::from_str(&cookie) {
+        response.headers_mut().insert(header::SET_COOKIE, value);
+    }
+    response
+}
 
 async fn upgrade(
     State(state): State<Arc<Shared>>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
-    if !authenticated(&headers, &state) {
+    let Some(auth_mode) = authenticate_ws(&headers, &state) else {
         return StatusCode::FORBIDDEN.into_response();
-    }
+    };
     if state
-        .claimed
+        .active_client
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
         return StatusCode::CONFLICT.into_response();
     }
+    let selected_protocol = match auth_mode {
+        WsAuth::TokenProtocol => state.protocol.clone(),
+        WsAuth::CookieProtocol => "recode-v1".to_string(),
+    };
     ws.max_message_size(MAX_INPUT_LINE)
         .max_frame_size(MAX_INPUT_LINE)
-        .protocols([state.protocol.clone()])
-        .on_upgrade(move |socket| session(socket, state))
+        .protocols([selected_protocol])
+        .on_upgrade(move |socket| session::handle_socket(socket, state))
 }
 
-fn valid_input(line: &str, first_sent: bool) -> bool {
+pub(crate) fn valid_input(line: &str, first_sent: bool) -> bool {
     let Ok(Some(input)) = recode_line::parse_in_line(line, 1) else {
         return false;
     };
@@ -295,77 +450,14 @@ fn valid_input(line: &str, first_sent: bool) -> bool {
     }
 }
 
-fn fits_input_budget(sent: usize, next: usize, is_cut: bool) -> bool {
+pub(crate) fn fits_input_budget(sent: usize, next: usize, is_cut: bool) -> bool {
     let reserve = if is_cut { 0 } else { CUT_LINE.len() };
     sent.checked_add(next)
         .and_then(|size| size.checked_add(reserve))
         .is_some_and(|size| size <= MAX_INPUT_TOTAL)
 }
 
-struct StreamCheck {
-    started: bool,
-    session_id: Value,
-    result: bool,
-    events: usize,
-}
-
-impl StreamCheck {
-    fn new() -> Self {
-        Self {
-            started: false,
-            session_id: Value::Null,
-            result: false,
-            events: 0,
-        }
-    }
-
-    fn accept(&mut self, line: &str) -> bool {
-        self.events += 1;
-        if self.events > MAX_EVENTS || self.result {
-            return false;
-        }
-        let Ok(value) = serde_json::from_str::<Value>(line) else {
-            return false;
-        };
-        let Some(object) = value.as_object() else {
-            return false;
-        };
-        let Some(kind) = object.get("type").and_then(Value::as_str) else {
-            return false;
-        };
-        if !self.started {
-            if kind != "system"
-                || object.get("subtype").and_then(Value::as_str) != Some("init")
-                || object.get("protocol").and_then(Value::as_str) != Some("recode-line@v1")
-            {
-                return false;
-            }
-            let Some(session_id) = object.get("session_id") else {
-                return false;
-            };
-            if !session_id.is_null() && !session_id.is_string() {
-                return false;
-            }
-            self.session_id = session_id.clone();
-            self.started = true;
-            return true;
-        }
-        if object.get("session_id") != Some(&self.session_id)
-            || object
-                .get("parent_tool_use_id")
-                .is_some_and(|v| !v.is_null())
-            || (kind == "system" && object.get("subtype").and_then(Value::as_str) == Some("init"))
-        {
-            return false;
-        }
-        if kind == "result" {
-            self.result = true;
-        }
-        true
-    }
-}
-
-fn display_field(value: &str, max_bytes: usize) -> Option<(String, bool)> {
+pub(crate) fn display_field(value: &str, max_bytes: usize) -> Option<(String, bool)> {
     if value.len() > max_bytes {
         return None;
     }
@@ -376,20 +468,21 @@ fn display_field(value: &str, max_bytes: usize) -> Option<(String, bool)> {
     Some((clean, !findings.is_empty()))
 }
 
-fn ready_event(config: &DashboardConfig) -> Value {
+pub(crate) fn ready_event(
+    config: &DashboardConfig,
+    override_provider: Option<&str>,
+    override_model: Option<&str>,
+    take_id: Option<&str>,
+) -> Value {
     let project = config
         .project
         .to_str()
         .and_then(|value| display_field(value, 4096));
-    let provider = config
-        .intro
-        .provider
-        .as_deref()
+    let provider = override_provider
+        .or(config.intro.provider.as_deref())
         .and_then(|value| display_field(value, 1024));
-    let model = config
-        .intro
-        .model
-        .as_deref()
+    let model = override_model
+        .or(config.intro.model.as_deref())
         .and_then(|value| display_field(value, 1024));
     let editor = config.intro.editor.as_ref().and_then(|selection| {
         if recode_core::paths::sensitive_project_path(std::path::Path::new(&selection.path)) {
@@ -397,11 +490,14 @@ fn ready_event(config: &DashboardConfig) -> Value {
         }
         let (path, path_redacted) = display_field(&selection.path, 1024)?;
         let (text, text_redacted) = display_field(&selection.text, 8192)?;
-        Some(
-            json!({"path":path, "text":text, "first_line":selection.first_line,
-            "last_line":selection.last_line, "unsaved":selection.unsaved,
-            "redacted":selection.redacted || path_redacted || text_redacted}),
-        )
+        Some(json!({
+            "path": path,
+            "text": text,
+            "first_line": selection.first_line,
+            "last_line": selection.last_line,
+            "unsaved": selection.unsaved,
+            "redacted": selection.redacted || path_redacted || text_redacted,
+        }))
     });
     let mode = match config.intro.mode.as_str() {
         "live" | "mock" | "demo" => config.intro.mode.as_str(),
@@ -415,18 +511,42 @@ fn ready_event(config: &DashboardConfig) -> Value {
         "required" | "auto" | "off" => config.intro.booth.as_str(),
         _ => "unknown",
     };
-    json!({"type":"dashboard", "format":"recode-dashboard@v2", "subtype":"ready",
-        "project":project.as_ref().map(|item| &item.0),
-        "project_redacted":project.as_ref().is_some_and(|item| item.1),
-        "provider":provider.as_ref().map(|item| &item.0),
-        "model":model.as_ref().map(|item| &item.0),
-        "model_redacted":model.as_ref().is_some_and(|item| item.1),
-        "mode":mode, "gate":gate, "booth":booth,
-        "provider_verified":false, "editor_context":editor})
+    let available_models: Vec<Value> = config
+        .available_models
+        .iter()
+        .filter_map(|item| {
+            let p = display_field(&item.provider, 128)?.0;
+            let m = display_field(&item.model, 256)?.0;
+            let l = display_field(&item.label, 384)?.0;
+            Some(json!({ "provider": p, "model": m, "label": l }))
+        })
+        .collect();
+    json!({
+        "type": "dashboard",
+        "format": "recode-dashboard@v2",
+        "subtype": "ready",
+        "project": project.as_ref().map(|item| &item.0),
+        "project_redacted": project.as_ref().is_some_and(|item| item.1),
+        "provider": provider.as_ref().map(|item| &item.0),
+        "model": model.as_ref().map(|item| &item.0),
+        "model_redacted": model.as_ref().is_some_and(|item| item.1),
+        "take_id": take_id,
+        "available_models": available_models,
+        "mode": mode,
+        "gate": gate,
+        "booth": booth,
+        "provider_verified": false,
+        "editor_context": editor,
+    })
 }
 
-async fn notice(socket: &mut WebSocket, subtype: &str, message: &str) {
-    let value = json!({"type":"dashboard", "format":"recode-dashboard@v2", "subtype":subtype, "message":message});
+pub(crate) async fn notice(socket: &mut WebSocket, subtype: &str, message: &str) {
+    let value = json!({
+        "type": "dashboard",
+        "format": "recode-dashboard@v2",
+        "subtype": subtype,
+        "message": message,
+    });
     let _ = tokio::time::timeout(
         SOCKET_TIMEOUT,
         socket.send(Message::Text(value.to_string().into())),
@@ -434,7 +554,7 @@ async fn notice(socket: &mut WebSocket, subtype: &str, message: &str) {
     .await;
 }
 
-async fn write_input<W: AsyncWrite + Unpin>(
+pub(crate) async fn write_input<W: AsyncWrite + Unpin>(
     input: &mut W,
     line: &[u8],
     timeout: std::time::Duration,
@@ -450,147 +570,66 @@ async fn write_input<W: AsyncWrite + Unpin>(
     )
 }
 
-struct SessionEnded(Arc<Shared>);
-impl Drop for SessionEnded {
-    fn drop(&mut self) {
-        self.0.session_done.notify_one();
-    }
-}
-
-async fn session(mut socket: WebSocket, state: Arc<Shared>) {
-    let _ended = SessionEnded(state.clone());
-    let mut child = match Command::new(&state.config.executable)
-        .args(&state.config.child_args)
-        .current_dir(&state.config.project)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::inherit())
-        .kill_on_drop(true)
-        .spawn()
-    {
-        Ok(child) => child,
-        Err(_) => {
-            notice(
-                &mut socket,
-                "error",
-                "Could not start Recode. Check the launching terminal.",
-            )
-            .await;
-            return;
-        }
-    };
-    let (Some(mut input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
-        notice(&mut socket, "error", "Could not open the agent session.").await;
-        return;
-    };
-    if !matches!(
-        tokio::time::timeout(
-            SOCKET_TIMEOUT,
-            socket.send(Message::Text(ready_event(&state.config).to_string().into()))
-        )
-        .await,
-        Ok(Ok(()))
-    ) {
-        return;
-    }
-    let mut output = FramedRead::new(output, LinesCodec::new_with_max_length(MAX_OUTPUT_LINE));
-    let mut check = StreamCheck::new();
-    let mut first_sent = false;
-    let mut sent_bytes = 0_usize;
-    let mut disconnected = false;
-    let mut uncertain_input = false;
-    loop {
-        tokio::select! {
-            incoming = socket.next() => match incoming {
-                Some(Ok(Message::Text(line))) => {
-                    let size = line.len().saturating_add(1);
-                    let is_cut = matches!(recode_line::parse_in_line(&line, 1), Ok(Some(InMessage::Cut)));
-                    if size > MAX_INPUT_LINE || !fits_input_budget(sent_bytes, size, is_cut)
-                        || !valid_input(&line, first_sent) {
-                        notice(&mut socket, "input_rejected", "Input is unsupported or exceeds the session limit. Stop the turn or close the session, then inspect the project.").await;
-                        continue;
-                    }
-                    if !write_input(&mut input, line.as_bytes(), INPUT_TIMEOUT).await {
-                        uncertain_input = true;
-                        notice(&mut socket, "error", "The agent's input outcome is unknown; inspect the project before retrying.").await;
-                        break;
-                    }
-                    sent_bytes += size;
-                    first_sent = true;
-                }
-                Some(Ok(Message::Ping(_))) | Some(Ok(Message::Pong(_))) => {}
-                Some(Ok(Message::Binary(_))) => notice(&mut socket, "input_rejected", "Only text messages are supported.").await,
-                _ => { disconnected = true; break; }
-            },
-            line = output.next() => match line {
-                Some(Ok(line)) if check.accept(&line) => {
-                    if !matches!(tokio::time::timeout(SOCKET_TIMEOUT, socket.send(Message::Text(line.into()))).await, Ok(Ok(()))) { disconnected = true; break; }
-                }
-                Some(_) => {
-                    notice(&mut socket, "error", "The agent returned an invalid or oversized event; inspect the project before retrying.").await;
-                    break;
-                }
-                None => {
-                    if !check.result {
-                        notice(&mut socket, "error", "The agent ended without a result. Check the launching terminal and inspect the project before retrying.").await;
-                    } else {
-                        notice(&mut socket, "closed", "Session ended. Start a new dashboard for another session.").await;
-                    }
-                    break;
-                }
-            }
-        }
-    }
-    if disconnected || !check.result {
-        if first_sent && !uncertain_input && fits_input_budget(sent_bytes, CUT_LINE.len(), true) {
-            let _ = write_input(&mut input, &CUT_LINE[..CUT_LINE.len() - 1], INPUT_TIMEOUT).await;
-        }
-        eprintln!(
-            "Dashboard session interrupted; inspect the project and any running work before retrying."
-        );
-    }
-    drop(input);
-    if tokio::time::timeout(std::time::Duration::from_secs(2), child.wait())
-        .await
-        .is_err()
-    {
-        let _ = child.kill().await;
-        let _ = child.wait().await;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use recode_core::{Gain, Message, ModelRef};
+    use recode_store::{NewTake, Store};
 
-    fn state() -> Shared {
-        Shared {
+    fn test_state(mode: &str, db_path: Option<PathBuf>) -> Arc<Shared> {
+        let live_manager = if mode == "live" {
+            Some(Arc::new(session::LiveSessionManager::new(
+                Some("anthropic".into()),
+                Some("claude-sonnet-5-5".into()),
+            )))
+        } else {
+            None
+        };
+        Arc::new(Shared {
             host: "127.0.0.1:1234".into(),
             origin: "http://127.0.0.1:1234".into(),
+            token: "secret".into(),
             protocol: "recode-v1.secret".into(),
             config: DashboardConfig {
                 executable: PathBuf::new(),
-                project: PathBuf::new(),
+                project: PathBuf::from("/tmp/project"),
                 child_args: vec![],
                 intro: SessionIntro {
-                    mode: "mock".into(),
-                    provider: None,
-                    model: None,
+                    mode: mode.into(),
+                    provider: Some("anthropic".into()),
+                    model: Some("claude-sonnet-5-5".into()),
                     gate: "ask".into(),
                     booth: "required".into(),
                     editor: None,
                 },
+                db_path,
+                available_models: vec![],
                 port: 0,
                 exit_after_session: false,
             },
-            claimed: AtomicBool::new(false),
-            session_done: tokio::sync::Notify::new(),
-        }
+            active_client: AtomicBool::new(false),
+            session_done: Notify::new(),
+            live_manager,
+        })
+    }
+
+    async fn spawn_test_server(mut state: Shared) -> (String, String, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let host = format!("127.0.0.1:{}", addr.port());
+        let origin = format!("http://{host}");
+        state.host = host;
+        state.origin = origin.clone();
+        let app = router(Arc::new(state));
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (origin, "secret".into(), handle)
     }
 
     #[test]
     fn session_requires_exact_host_origin_and_secret() {
-        let state = state();
+        let state = test_state("mock", None);
         let mut headers = HeaderMap::new();
         headers.insert(header::HOST, "127.0.0.1:1234".parse().unwrap());
         headers.insert(header::ORIGIN, "http://127.0.0.1:1234".parse().unwrap());
@@ -613,8 +652,24 @@ mod tests {
     }
 
     #[test]
+    fn live_ws_accepts_cookie_protocol_only_with_valid_cookie() {
+        let live = test_state("live", None);
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, "127.0.0.1:1234".parse().unwrap());
+        headers.insert(header::ORIGIN, "http://127.0.0.1:1234".parse().unwrap());
+        headers.insert(header::SEC_WEBSOCKET_PROTOCOL, "recode-v1".parse().unwrap());
+        assert!(!authenticated(&headers, &live));
+        headers.insert(header::COOKIE, "recode_session=secret".parse().unwrap());
+        assert!(authenticated(&headers, &live));
+
+        // Mock mode still rejects cookie-only auth.
+        let mock = test_state("mock", None);
+        assert!(!authenticated(&headers, &mock));
+    }
+
+    #[test]
     fn ready_metadata_is_unverified_redacted_and_excludes_sensitive_paths() {
-        let mut state = state();
+        let mut state = Arc::try_unwrap(test_state("mock", None)).ok().unwrap();
         state.config.project = PathBuf::from("/tmp/project");
         state.config.intro.mode = "live".into();
         state.config.intro.provider = Some("openai".into());
@@ -628,14 +683,14 @@ mod tests {
             unsaved: true,
             redacted: false,
         });
-        let ready = ready_event(&state.config);
+        let ready = ready_event(&state.config, None, None, None);
         assert_eq!(ready["format"], "recode-dashboard@v2");
         assert_eq!(ready["project"], "/tmp/project");
         assert_eq!(ready["provider_verified"], false);
         assert_eq!(ready["editor_context"]["redacted"], true);
         assert!(!ready.to_string().contains(&secret));
         state.config.intro.editor.as_mut().unwrap().path = ".env".into();
-        assert!(ready_event(&state.config)["editor_context"].is_null());
+        assert!(ready_event(&state.config, None, None, None)["editor_context"].is_null());
     }
 
     #[test]
@@ -676,13 +731,136 @@ mod tests {
 
     #[test]
     fn output_requires_init_and_consistent_session() {
-        let mut stream = StreamCheck::new();
-        assert!(!stream.accept(r#"{"type":"assistant","session_id":null}"#));
-        assert!(stream.accept(
-            r#"{"type":"system","subtype":"init","protocol":"recode-line@v1","session_id":null}"#
-        ));
-        assert!(!stream.accept(r#"{"type":"assistant","session_id":"other"}"#));
-        assert!(stream.accept(r#"{"type":"result","session_id":null}"#));
-        assert!(!stream.accept(r#"{"type":"assistant","session_id":null}"#));
+        assert!(session::stream_check_test_helper());
+    }
+
+    #[tokio::test]
+    async fn api_takes_empty_does_not_create_db_and_returns_404_on_missing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_path = tmp.path().join("data/recode.db");
+        let state = Arc::try_unwrap(test_state("live", Some(db_path.clone())))
+            .ok()
+            .unwrap();
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        // Missing auth -> 403
+        let unauth = client.get(format!("{base}/api/takes")).send().await.unwrap();
+        assert_eq!(unauth.status(), StatusCode::FORBIDDEN);
+
+        // Authorized GET /api/takes returns empty without creating DB file
+        let resp = client
+            .get(format!("{base}/api/takes"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: Value = resp.json().await.unwrap();
+        assert_eq!(body["takes"], json!([]));
+        assert!(!db_path.exists());
+
+        // Nonexistent take returns 404
+        let missing = client
+            .post(format!(
+                "{base}/api/takes/00000000-0000-0000-0000-000000000000/resume"
+            ))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn api_takes_lists_and_reads_stored_project_sessions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("proj");
+        std::fs::create_dir_all(&project).unwrap();
+        let project = project.canonicalize().unwrap();
+        let db_path = tmp.path().join("data/recode.db");
+        {
+            let store = Store::open(&db_path).unwrap();
+            let model = ModelRef::new("anthropic", "claude-sonnet-5-5");
+            let take = store
+                .create_take(&NewTake::new(
+                    project.to_string_lossy().as_ref(),
+                    project.to_string_lossy().as_ref(),
+                    Gain::Warm,
+                    model,
+                ))
+                .unwrap();
+            store
+                .append_message(&take.id, &Message::user("Persistent prompt hello"))
+                .unwrap();
+            store
+                .append_message(
+                    &take.id,
+                    &Message::assistant(vec![recode_core::Block::text("Stored reply ok")]),
+                )
+                .unwrap();
+        }
+        let mut state = Arc::try_unwrap(test_state("live", Some(db_path)))
+            .ok()
+            .unwrap();
+        state.config.project = project;
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        let resp = client
+            .get(format!("{base}/api/takes"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let parsed: Value = resp.json().await.unwrap();
+        let takes = parsed["takes"].as_array().unwrap();
+        assert_eq!(takes.len(), 1);
+        assert!(
+            takes[0]["title"]
+                .as_str()
+                .unwrap()
+                .contains("Persistent prompt hello")
+        );
+        let take_id = takes[0]["id"].as_str().unwrap();
+
+        let detail = client
+            .get(format!("{base}/api/takes/{take_id}"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(detail.status(), StatusCode::OK);
+        let dparsed: Value = detail.json().await.unwrap();
+        assert!(dparsed.to_string().contains("Stored reply ok"));
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn api_model_validates_provider_and_flags() {
+        let state = Arc::try_unwrap(test_state("live", None)).ok().unwrap();
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+        for payload in [
+            r#"{"provider":"bogus","model":"gpt-5"}"#,
+            r#"{"provider":"openai","model":"--bad-flag"}"#,
+            r#"{"provider":"openai","model":""}"#,
+        ] {
+            let resp = client
+                .post(format!("{base}/api/model"))
+                .header("Origin", &base)
+                .bearer_auth(&token)
+                .body(payload)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        }
+        server.abort();
     }
 }

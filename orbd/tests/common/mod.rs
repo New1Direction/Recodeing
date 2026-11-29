@@ -274,14 +274,21 @@ impl Drop for Sup {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub fn pid_alive(pid: i64) -> bool {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
     !stat.is_empty() && !stat.rsplit(')').next().unwrap_or("").trim_start().starts_with('Z')
 }
 
+#[cfg(target_os = "macos")]
+pub fn pid_alive(pid: i64) -> bool {
+    i32::try_from(pid)
+        .ok()
+        .is_some_and(|p| orbd::procs::start_time(p).is_some())
+}
+
 pub fn sha256(path: &Path) -> String {
-    let o = Command::new("sha256sum").arg(path).output().unwrap();
-    String::from_utf8_lossy(&o.stdout).split_whitespace().next().unwrap_or("").to_string()
+    orbd::util::sha256_file(path).unwrap()
 }
 
 pub fn write_payload(name: &str, content: &str, sleep_ms: u64) -> String {
@@ -302,6 +309,7 @@ pub fn matrix(row: &str) {
 
 /// PIDs whose argv is exactly `argv` (no substring matching: a shell whose
 /// command text merely mentions the command must not count).
+#[cfg(target_os = "linux")]
 pub fn pids_with_argv(argv: &[&str]) -> Vec<i32> {
     let want: Vec<u8> = argv.iter().flat_map(|a| a.bytes().chain(std::iter::once(0))).collect();
     std::fs::read_dir("/proc").unwrap().flatten().filter_map(|e| {
@@ -313,10 +321,132 @@ pub fn pids_with_argv(argv: &[&str]) -> Vec<i32> {
 
 /// Like `pids_with_argv`, restricted to processes whose working directory is `cwd`
 /// (other orbs, e.g. sandboxed ones, run the same command elsewhere).
+#[cfg(target_os = "linux")]
 pub fn pids_with_argv_in(argv: &[&str], cwd: &Path) -> Vec<i32> {
     let want = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
     pids_with_argv(argv)
         .into_iter()
         .filter(|pid| std::fs::read_link(format!("/proc/{pid}/cwd")).map(|c| c == want).unwrap_or(false))
         .collect()
+}
+
+#[cfg(target_os = "linux")]
+pub fn pid_environ(pid: i32) -> Vec<u8> {
+    std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default()
+}
+
+#[cfg(target_os = "macos")]
+fn macos_proc_args_raw(pid: i32) -> Option<Vec<u8>> {
+    if pid <= 0 {
+        return None;
+    }
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let mut size: libc::size_t = 0;
+    if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) } != 0
+        || size < 4
+    {
+        return None;
+    }
+    let mut buf = vec![0u8; size];
+    if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, buf.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) } != 0 {
+        return None;
+    }
+    buf.truncate(size);
+    Some(buf)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_parse_procargs2(pid: i32) -> Option<(Vec<Vec<u8>>, Vec<u8>)> {
+    let raw = macos_proc_args_raw(pid)?;
+    if raw.len() < 4 {
+        return None;
+    }
+    let argc = i32::from_ne_bytes(raw[..4].try_into().ok()?);
+    if argc < 0 {
+        return None;
+    }
+    let mut pos = 4usize;
+    let exec_nul = raw[pos..].iter().position(|&b| b == 0)?;
+    pos += exec_nul + 1;
+    while pos < raw.len() && raw[pos] == 0 {
+        pos += 1;
+    }
+    let mut argv = Vec::with_capacity(argc as usize);
+    for _ in 0..argc {
+        let nul = raw[pos..].iter().position(|&b| b == 0)?;
+        argv.push(raw[pos..pos + nul].to_vec());
+        pos += nul + 1;
+    }
+    Some((argv, raw[pos..].to_vec()))
+}
+
+#[cfg(target_os = "macos")]
+fn macos_pid_cwd(pid: i32) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
+    let ret = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDVNODEPATHINFO,
+            0,
+            (&raw mut info).cast(),
+            size,
+        )
+    };
+    if ret != size {
+        return None;
+    }
+    let raw_bytes: &[u8] = unsafe {
+        std::slice::from_raw_parts(
+            info.pvi_cdir.vip_path.as_ptr().cast::<u8>(),
+            std::mem::size_of_val(&info.pvi_cdir.vip_path),
+        )
+    };
+    let len = raw_bytes.iter().position(|&b| b == 0).unwrap_or(raw_bytes.len());
+    let bytes = &raw_bytes[..len];
+    if bytes.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(std::ffi::OsStr::from_bytes(bytes));
+    Some(path.canonicalize().unwrap_or(path))
+}
+
+#[cfg(target_os = "macos")]
+pub fn pids_with_argv(argv: &[&str]) -> Vec<i32> {
+    let want: Vec<&[u8]> = argv.iter().map(|a| a.as_bytes()).collect();
+    let est = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    if est <= 0 {
+        return vec![];
+    }
+    let mut pids = vec![0 as libc::pid_t; (est as usize).saturating_add(256)];
+    let bytes = (pids.len() * std::mem::size_of::<libc::pid_t>()).min(libc::c_int::MAX as usize) as libc::c_int;
+    let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+    if count <= 0 {
+        return vec![];
+    }
+    let count = (count as usize).min(pids.len());
+    pids[..count]
+        .iter()
+        .copied()
+        .filter(|&pid| {
+            pid > 0
+                && macos_parse_procargs2(pid)
+                    .is_some_and(|(args, _)| args.iter().map(Vec::as_slice).eq(want.iter().copied()))
+        })
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+pub fn pids_with_argv_in(argv: &[&str], cwd: &Path) -> Vec<i32> {
+    let want = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    pids_with_argv(argv)
+        .into_iter()
+        .filter(|&pid| macos_pid_cwd(pid).is_some_and(|c| c == want))
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+pub fn pid_environ(pid: i32) -> Vec<u8> {
+    macos_parse_procargs2(pid).map(|(_, env)| env).unwrap_or_default()
 }

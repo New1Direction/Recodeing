@@ -1,0 +1,634 @@
+//! Pure headless TUI state machine: key handling, slash commands, transcript, and events.
+
+use crate::sanitize::{redact_and_sanitize, sanitize_terminal_text};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use recode_core::{
+    Answer, Block, Display, Message, Question, QuestionKind, ToolCall, ToolOutput, Usage,
+};
+use std::collections::HashMap;
+
+const MAX_DIFF_LINES: usize = 200;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolStatus {
+    Running,
+    Done,
+    Error,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiffView {
+    pub path: String,
+    pub lines: Vec<String>,
+    pub added: u32,
+    pub removed: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    User,
+    Thinking,
+    Assistant,
+    ToolCall {
+        name: String,
+        status: ToolStatus,
+        detail: Option<String>,
+        diff: Option<DiffView>,
+    },
+    Notice {
+        is_error: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TranscriptEntry {
+    pub kind: EntryKind,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModalPrompt {
+    pub question: Question,
+    pub selected: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusInfo {
+    pub model: String,
+    pub provider: String,
+    pub gate_mode: String,
+    pub take_id: String,
+    pub context_used: Option<u64>,
+    pub context_window: Option<u64>,
+    pub total_input_tokens: u64,
+    pub total_output_tokens: u64,
+    pub running: bool,
+    pub show_thinking: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UiAction {
+    None,
+    SubmitPrompt(String),
+    Handoff(Option<String>),
+    CancelTurn,
+    AnswerModal(Answer),
+    Quit,
+}
+
+#[derive(Debug)]
+pub struct AppState {
+    pub entries: Vec<TranscriptEntry>,
+    pub input: String,
+    pub cursor: usize,
+    pub scroll_from_bottom: u16,
+    pub status: StatusInfo,
+    pub modal: Option<ModalPrompt>,
+    pub should_quit: bool,
+    active_thinking_idx: Option<usize>,
+    active_text_idx: Option<usize>,
+    active_tools: HashMap<String, usize>,
+    pending_submit: Option<String>,
+}
+
+impl AppState {
+    pub fn new(status: StatusInfo, startup_notices: Vec<String>) -> Self {
+        let mut state = Self {
+            entries: Vec::new(),
+            input: String::new(),
+            cursor: 0,
+            scroll_from_bottom: 0,
+            status,
+            modal: None,
+            should_quit: false,
+            active_thinking_idx: None,
+            active_text_idx: None,
+            active_tools: HashMap::new(),
+            pending_submit: None,
+        };
+        for notice in startup_notices {
+            state.push_notice(&notice, false);
+        }
+        state
+    }
+
+    pub fn push_notice(&mut self, text: &str, is_error: bool) {
+        let clean = redact_and_sanitize(text);
+        if clean.trim().is_empty() {
+            return;
+        }
+        self.active_thinking_idx = None;
+        self.active_text_idx = None;
+        self.entries.push(TranscriptEntry {
+            kind: EntryKind::Notice { is_error },
+            text: clean,
+        });
+    }
+
+    pub fn handle_key(&mut self, key: KeyEvent) -> UiAction {
+        if key.kind != KeyEventKind::Press {
+            return UiAction::None;
+        }
+        if self.modal.is_some() {
+            return self.handle_modal_key(key);
+        }
+
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let shift_or_alt = key.modifiers.contains(KeyModifiers::SHIFT)
+            || key.modifiers.contains(KeyModifiers::ALT);
+
+        if ctrl {
+            match key.code {
+                KeyCode::Char('c') | KeyCode::Char('C') => {
+                    if self.status.running {
+                        return UiAction::CancelTurn;
+                    }
+                    if !self.input.is_empty() {
+                        self.input.clear();
+                        self.cursor = 0;
+                    } else {
+                        self.push_notice("Enter /quit or press Ctrl-D to exit.", false);
+                    }
+                    return UiAction::None;
+                }
+                KeyCode::Char('d') | KeyCode::Char('D') => {
+                    if !self.status.running && self.input.is_empty() {
+                        self.should_quit = true;
+                        return UiAction::Quit;
+                    }
+                    return UiAction::None;
+                }
+                KeyCode::Char('u') | KeyCode::Char('U') => {
+                    self.input.clear();
+                    self.cursor = 0;
+                    return UiAction::None;
+                }
+                KeyCode::Char('a') | KeyCode::Char('A') => {
+                    self.cursor = 0;
+                    return UiAction::None;
+                }
+                KeyCode::Char('e') | KeyCode::Char('E') => {
+                    self.cursor = self.input.len();
+                    return UiAction::None;
+                }
+                _ => {}
+            }
+        }
+
+        match key.code {
+            KeyCode::PageUp => {
+                self.scroll_from_bottom = self.scroll_from_bottom.saturating_add(5);
+                UiAction::None
+            }
+            KeyCode::PageDown => {
+                self.scroll_from_bottom = self.scroll_from_bottom.saturating_sub(5);
+                UiAction::None
+            }
+            KeyCode::Enter if shift_or_alt => {
+                self.insert_char('\n');
+                UiAction::None
+            }
+            KeyCode::Enter => {
+                let raw = std::mem::take(&mut self.input);
+                self.cursor = 0;
+                if self.status.running {
+                    if raw.trim() == "/quit" {
+                        self.should_quit = true;
+                        return UiAction::Quit;
+                    }
+                    if !raw.trim().is_empty() {
+                        self.pending_submit = Some(raw);
+                    }
+                    UiAction::None
+                } else {
+                    self.submit_text(raw)
+                }
+            }
+            KeyCode::Backspace => {
+                self.backspace();
+                UiAction::None
+            }
+            KeyCode::Delete => {
+                self.delete_at_cursor();
+                UiAction::None
+            }
+            KeyCode::Left => {
+                self.move_left();
+                UiAction::None
+            }
+            KeyCode::Right => {
+                self.move_right();
+                UiAction::None
+            }
+            KeyCode::Home => {
+                self.cursor = 0;
+                UiAction::None
+            }
+            KeyCode::End => {
+                self.cursor = self.input.len();
+                UiAction::None
+            }
+            KeyCode::Char(c) => {
+                if !ctrl && !c.is_control() {
+                    self.insert_char(c);
+                }
+                UiAction::None
+            }
+            _ => UiAction::None,
+        }
+    }
+
+    fn handle_modal_key(&mut self, key: KeyEvent) -> UiAction {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if ctrl && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C')) {
+            self.modal = None;
+            return UiAction::CancelTurn;
+        }
+        let Some(modal) = &mut self.modal else {
+            return UiAction::None;
+        };
+        let len = modal.question.options.len();
+        match key.code {
+            KeyCode::Esc => {
+                self.modal = None;
+                UiAction::AnswerModal(Answer::Dismissed)
+            }
+            KeyCode::Up | KeyCode::Left | KeyCode::BackTab => {
+                if len > 0 {
+                    modal.selected = if modal.selected == 0 {
+                        len - 1
+                    } else {
+                        modal.selected - 1
+                    };
+                }
+                UiAction::None
+            }
+            KeyCode::Down | KeyCode::Right | KeyCode::Tab => {
+                if len > 0 {
+                    modal.selected = (modal.selected + 1) % len;
+                }
+                UiAction::None
+            }
+            KeyCode::Enter => {
+                let value = modal
+                    .question
+                    .options
+                    .get(modal.selected)
+                    .cloned()
+                    .unwrap_or_default();
+                self.modal = None;
+                if value.is_empty() {
+                    UiAction::AnswerModal(Answer::Dismissed)
+                } else {
+                    UiAction::AnswerModal(Answer::Chose { value })
+                }
+            }
+            KeyCode::Char(c) if modal.question.kind == QuestionKind::Permission => {
+                let wanted = match c {
+                    'y' | 'Y' => Some("allow"),
+                    'n' | 'N' => Some("deny"),
+                    _ => None,
+                };
+                if let Some(needle) = wanted
+                    && let Some(choice) = modal
+                        .question
+                        .options
+                        .iter()
+                        .find(|o| o.to_ascii_lowercase().contains(needle))
+                        .cloned()
+                {
+                    self.modal = None;
+                    return UiAction::AnswerModal(Answer::Chose { value: choice });
+                }
+                if let Some(digit) = c.to_digit(10)
+                    && let Some(idx) = digit.checked_sub(1)
+                    && let Some(choice) = modal.question.options.get(idx as usize).cloned()
+                {
+                    self.modal = None;
+                    return UiAction::AnswerModal(Answer::Chose { value: choice });
+                }
+                UiAction::None
+            }
+            KeyCode::Char(c) => {
+                if let Some(digit) = c.to_digit(10)
+                    && let Some(idx) = digit.checked_sub(1)
+                    && let Some(choice) = modal.question.options.get(idx as usize).cloned()
+                {
+                    self.modal = None;
+                    return UiAction::AnswerModal(Answer::Chose { value: choice });
+                }
+                UiAction::None
+            }
+            _ => UiAction::None,
+        }
+    }
+
+    pub fn submit_text(&mut self, raw: String) -> UiAction {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return UiAction::None;
+        }
+        if trimmed == "/quit" {
+            self.should_quit = true;
+            return UiAction::Quit;
+        }
+        if trimmed == "/help" {
+            self.push_notice(
+                "Commands: /help, /handoff [goal], /quit | Keys: Enter send, Shift+Enter newline, PageUp/PageDown scroll, Ctrl-C cancel",
+                false,
+            );
+            return UiAction::None;
+        }
+        if trimmed == "/handoff" {
+            return UiAction::Handoff(None);
+        }
+        if let Some(rest) = trimmed.strip_prefix("/handoff ") {
+            let goal = rest.trim();
+            return UiAction::Handoff((!goal.is_empty()).then(|| goal.to_owned()));
+        }
+        if let Some(word) = trimmed.strip_prefix('/')
+            && !word.is_empty()
+            && word.bytes().all(|b| b.is_ascii_alphabetic())
+        {
+            self.push_notice(
+                &format!(
+                    "Unknown command `{}`. Enter /help for available commands.",
+                    sanitize_terminal_text(trimmed)
+                ),
+                true,
+            );
+            return UiAction::None;
+        }
+
+        self.active_thinking_idx = None;
+        self.active_text_idx = None;
+        self.scroll_from_bottom = 0;
+        self.entries.push(TranscriptEntry {
+            kind: EntryKind::User,
+            text: redact_and_sanitize(trimmed),
+        });
+        UiAction::SubmitPrompt(trimmed.to_owned())
+    }
+
+    pub fn on_thinking_delta(&mut self, delta: &str) {
+        let clean = redact_and_sanitize(delta);
+        if clean.is_empty() {
+            return;
+        }
+        self.active_text_idx = None;
+        if let Some(idx) = self.active_thinking_idx
+            && let Some(entry) = self.entries.get_mut(idx)
+        {
+            entry.text.push_str(&clean);
+            return;
+        }
+        self.entries.push(TranscriptEntry {
+            kind: EntryKind::Thinking,
+            text: clean,
+        });
+        self.active_thinking_idx = Some(self.entries.len() - 1);
+    }
+
+    pub fn on_text_delta(&mut self, delta: &str) {
+        let clean = redact_and_sanitize(delta);
+        if clean.is_empty() {
+            return;
+        }
+        self.active_thinking_idx = None;
+        if let Some(idx) = self.active_text_idx
+            && let Some(entry) = self.entries.get_mut(idx)
+        {
+            entry.text.push_str(&clean);
+            return;
+        }
+        self.entries.push(TranscriptEntry {
+            kind: EntryKind::Assistant,
+            text: clean,
+        });
+        self.active_text_idx = Some(self.entries.len() - 1);
+    }
+
+    pub fn on_assistant_message(&mut self, message: &Message) {
+        let had_streamed = self.active_thinking_idx.is_some() || self.active_text_idx.is_some();
+        if !had_streamed {
+            for block in &message.blocks {
+                match block {
+                    Block::Thinking { text } => self.on_thinking_delta(text),
+                    Block::Text { text } => self.on_text_delta(text),
+                    _ => {}
+                }
+            }
+        }
+        self.active_thinking_idx = None;
+        self.active_text_idx = None;
+    }
+
+    pub fn on_tool_started(&mut self, call: &ToolCall) {
+        self.active_thinking_idx = None;
+        self.active_text_idx = None;
+        let name = sanitize_terminal_text(&call.name);
+        let detail = tool_detail(call);
+        let idx = self.entries.len();
+        self.entries.push(TranscriptEntry {
+            kind: EntryKind::ToolCall {
+                name,
+                status: ToolStatus::Running,
+                detail,
+                diff: None,
+            },
+            text: String::new(),
+        });
+        self.active_tools.insert(call.id.clone(), idx);
+    }
+
+    pub fn on_tool_finished(&mut self, call: &ToolCall, output: &ToolOutput, duration_ms: u64) {
+        let new_status = if output.is_error {
+            ToolStatus::Error
+        } else {
+            ToolStatus::Done
+        };
+        let diff = match &output.display {
+            Some(Display::Diff {
+                path,
+                unified,
+                added,
+                removed,
+            }) => {
+                let mut lines: Vec<String> = unified
+                    .lines()
+                    .take(MAX_DIFF_LINES)
+                    .map(redact_and_sanitize)
+                    .collect();
+                if unified.lines().count() > MAX_DIFF_LINES {
+                    lines.push("[diff truncated]".to_owned());
+                }
+                Some(DiffView {
+                    path: redact_and_sanitize(path),
+                    lines,
+                    added: *added,
+                    removed: *removed,
+                })
+            }
+            _ => None,
+        };
+        let summary = redact_and_sanitize(output.text().trim());
+        let first_line = summary.lines().next().unwrap_or("").to_owned();
+        let summary_line = if first_line.is_empty() {
+            format!("{duration_ms}ms")
+        } else {
+            first_line
+        };
+
+        if let Some(&idx) = self.active_tools.get(&call.id)
+            && let Some(entry) = self.entries.get_mut(idx)
+        {
+            if let EntryKind::ToolCall {
+                status,
+                diff: slot_diff,
+                ..
+            } = &mut entry.kind
+            {
+                *status = new_status;
+                *slot_diff = diff;
+            }
+            entry.text = summary_line;
+            return;
+        }
+
+        let name = sanitize_terminal_text(&call.name);
+        self.entries.push(TranscriptEntry {
+            kind: EntryKind::ToolCall {
+                name,
+                status: new_status,
+                detail: tool_detail(call),
+                diff,
+            },
+            text: summary_line,
+        });
+    }
+
+    pub fn on_model_completed(&mut self, usage: Usage, context_window: Option<u64>) {
+        if let Some(input) = usage.input {
+            self.status.total_input_tokens = self.status.total_input_tokens.saturating_add(input);
+        }
+        if let Some(output) = usage.output {
+            self.status.total_output_tokens =
+                self.status.total_output_tokens.saturating_add(output);
+        }
+        let mut observed = false;
+        let mut used = 0u64;
+        for v in [usage.input, usage.cache_read, usage.cache_write]
+            .into_iter()
+            .flatten()
+        {
+            observed = true;
+            used = used.saturating_add(v);
+        }
+        if observed {
+            self.status.context_used = Some(used);
+        }
+        if let Some(win) = context_window.filter(|w| *w > 0) {
+            self.status.context_window = Some(win);
+        }
+    }
+
+    pub fn on_bounced(&mut self, before: Option<u64>, after: Option<u64>) {
+        let msg = match (before, after) {
+            (Some(b), Some(a)) => {
+                format!("Context compacted automatically ({b} -> {a} tokens).")
+            }
+            _ => "Context compacted automatically.".to_owned(),
+        };
+        self.push_notice(&msg, false);
+    }
+
+    pub fn open_modal(&mut self, question: Question) {
+        self.modal = Some(ModalPrompt {
+            question,
+            selected: 0,
+        });
+    }
+
+    pub fn finish_turn(&mut self) -> Option<UiAction> {
+        self.status.running = false;
+        self.active_thinking_idx = None;
+        self.active_text_idx = None;
+        self.pending_submit
+            .take()
+            .map(|pending| self.submit_text(pending))
+            .filter(|action| !matches!(action, UiAction::None))
+    }
+
+    fn insert_char(&mut self, ch: char) {
+        if self.cursor > self.input.len() || !self.input.is_char_boundary(self.cursor) {
+            self.cursor = self.input.len();
+        }
+        self.input.insert(self.cursor, ch);
+        self.cursor += ch.len_utf8();
+    }
+
+    fn backspace(&mut self) {
+        if self.cursor == 0 || self.input.is_empty() {
+            return;
+        }
+        let mut prev = self.cursor.saturating_sub(1);
+        while prev > 0 && !self.input.is_char_boundary(prev) {
+            prev -= 1;
+        }
+        self.input.drain(prev..self.cursor);
+        self.cursor = prev;
+    }
+
+    fn delete_at_cursor(&mut self) {
+        if self.cursor >= self.input.len() {
+            return;
+        }
+        let mut next = self.cursor + 1;
+        while next < self.input.len() && !self.input.is_char_boundary(next) {
+            next += 1;
+        }
+        self.input.drain(self.cursor..next);
+    }
+
+    fn move_left(&mut self) {
+        if self.cursor == 0 {
+            return;
+        }
+        let mut prev = self.cursor.saturating_sub(1);
+        while prev > 0 && !self.input.is_char_boundary(prev) {
+            prev -= 1;
+        }
+        self.cursor = prev;
+    }
+
+    fn move_right(&mut self) {
+        if self.cursor >= self.input.len() {
+            return;
+        }
+        let mut next = self.cursor + 1;
+        while next < self.input.len() && !self.input.is_char_boundary(next) {
+            next += 1;
+        }
+        self.cursor = next;
+    }
+}
+
+fn tool_detail(call: &ToolCall) -> Option<String> {
+    if call.name == "execute_command" {
+        return call
+            .input
+            .get("command")
+            .and_then(|v| v.as_str())
+            .map(redact_and_sanitize)
+            .map(|s| s.chars().take(80).collect());
+    }
+    if let Some(path) = call.input.get("path").and_then(|v| v.as_str()) {
+        return Some(redact_and_sanitize(path));
+    }
+    if let Some(from) = call.input.get("from").and_then(|v| v.as_str())
+        && let Some(to) = call.input.get("to").and_then(|v| v.as_str())
+    {
+        return Some(redact_and_sanitize(&format!("{from} -> {to}")));
+    }
+    None
+}

@@ -119,42 +119,56 @@ pub fn run(conn: &Connection, p: &OrbPaths, project: &Path, call: HookCall) -> R
         call.epoch.unwrap_or(0)
     ));
     let log = std::fs::File::create(&log_path)?;
-    let mut cmd = Command::new("timeout");
-    cmd.arg("--kill-after=3s")
-        .arg(format!("{:.3}s", call.timeout_ms as f64 / 1000.0))
-        .arg(&script)
-        .current_dir(project)
-        .env_clear()
-        .stdin(Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log);
-    for k in ENV_ALLOWLIST {
-        if let Ok(v) = std::env::var(k) {
+    let build_cmd = |with_timeout: bool| -> Result<Command> {
+        let mut cmd = if with_timeout {
+            let mut c = Command::new("timeout");
+            c.arg("--kill-after=3s")
+                .arg(format!("{:.3}s", call.timeout_ms as f64 / 1000.0))
+                .arg(&script);
+            c
+        } else {
+            Command::new(&script)
+        };
+        cmd.current_dir(project)
+            .env_clear()
+            .stdin(Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log.try_clone()?);
+        for k in ENV_ALLOWLIST {
+            if let Ok(v) = std::env::var(k) {
+                cmd.env(k, v);
+            }
+        }
+        cmd.env("ORB_HOOK", call.kind)
+            .env("ORB_PROJECT_DIR", project)
+            .env("ORB_HOOK_ATTEMPT", attempt.to_string());
+        if crate::worker::local_mode() {
+            let path = p.runtime().join("egress.json");
+            if path.exists() {
+                let env: std::collections::HashMap<String, String> = serde_json::from_slice(&std::fs::read(path)?)?;
+                cmd.envs(env);
+            }
+        }
+        for (k, v) in &call.extra_env {
             cmd.env(k, v);
         }
-    }
-    cmd.env("ORB_HOOK", call.kind)
-        .env("ORB_PROJECT_DIR", project)
-        .env("ORB_HOOK_ATTEMPT", attempt.to_string());
-    if crate::worker::local_mode() {
-        let path = p.runtime().join("egress.json");
-        if path.exists() {
-            let env: std::collections::HashMap<String, String> = serde_json::from_slice(&std::fs::read(path)?)?;
-            cmd.envs(env);
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
         }
-    }
-    for (k, v) in &call.extra_env {
-        cmd.env(k, v);
-    }
-    unsafe {
-        cmd.pre_exec(|| {
-            if libc::setsid() < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let mut child = cmd.spawn().context("spawn hook")?;
+        Ok(cmd)
+    };
+    let (mut child, using_external_timeout) = match build_cmd(true)?.spawn() {
+        Ok(c) => (c, true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            (build_cmd(false)?.spawn().context("spawn hook")?, false)
+        }
+        Err(e) => return Err(e).context("spawn hook"),
+    };
     let pid = child.id() as i32;
     let start = procs::start_time(pid).map(|s| s as i64);
     conn.execute(
@@ -166,13 +180,27 @@ pub fn run(conn: &Connection, p: &OrbPaths, project: &Path, call: HookCall) -> R
     let id = conn.last_insert_rowid();
     crash::point(if call.kind == "setup" { "setup.running" } else { "resume.running" });
 
-    // Supervisor-side bound (coreutils timeout is the independent one).
-    let hard_deadline = now + call.timeout_ms + 5_000;
+    // Supervisor-side bound (and primary deadline when coreutils `timeout` is absent).
+    let soft_deadline = now + call.timeout_ms;
+    let hard_deadline = if using_external_timeout {
+        now + call.timeout_ms + 5_000
+    } else {
+        soft_deadline + 3_000
+    };
+    let mut sent_term = false;
+    let mut did_timeout = false;
     let status = loop {
         if let Some(s) = child.try_wait()? {
             break Some(s);
         }
-        if now_ms() > hard_deadline {
+        let t = now_ms();
+        if !using_external_timeout && !sent_term && t >= soft_deadline {
+            procs::kill_group(pid, libc::SIGTERM);
+            sent_term = true;
+            did_timeout = true;
+        }
+        if t > hard_deadline {
+            did_timeout = true;
             procs::kill_group(pid, libc::SIGKILL);
             break child.wait().ok();
         }
@@ -189,7 +217,7 @@ pub fn run(conn: &Connection, p: &OrbPaths, project: &Path, call: HookCall) -> R
         None => (None, Some(libc::SIGKILL)),
     };
     // coreutils timeout exits 124 on SIGTERM timeout, 137 if it had to SIGKILL.
-    let timed_out = elapsed >= call.timeout_ms && matches!(exit_code, Some(124) | Some(137) | None);
+    let timed_out = did_timeout || (elapsed >= call.timeout_ms && matches!(exit_code, Some(124) | Some(137) | None));
     let st = if timed_out {
         "TimedOut"
     } else if exit_code == Some(0) {
@@ -222,4 +250,62 @@ pub fn runtime_secrets() -> Vec<(String, String)> {
         }
     }
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn hook_run_enforces_timeout_and_success() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("orbd-hooks-unit-{}-{nanos}", std::process::id()));
+        let orb_dir = root.join("orb");
+        let project = root.join("project");
+        std::fs::create_dir_all(project.join(".agents")).unwrap();
+        let paths = OrbPaths::new(&orb_dir);
+        paths.ensure().unwrap();
+        let conn = crate::db::open(&paths.db()).unwrap();
+
+        let setup_script = project.join(".agents/setup");
+        std::fs::write(&setup_script, "#!/bin/sh\necho hook-ok\n").unwrap();
+        std::fs::set_permissions(&setup_script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ok_res = run(
+            &conn,
+            &paths,
+            &project,
+            HookCall {
+                kind: "setup",
+                epoch: None,
+                timeout_ms: 5_000,
+                extra_env: vec![],
+            },
+        )
+        .unwrap();
+        assert_eq!(ok_res.status, "Succeeded");
+        assert_eq!(ok_res.exit_code, Some(0));
+
+        let resume_script = project.join(".agents/resume");
+        std::fs::write(&resume_script, "#!/bin/sh\nsleep 30\n").unwrap();
+        std::fs::set_permissions(&resume_script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let to_res = run(
+            &conn,
+            &paths,
+            &project,
+            HookCall {
+                kind: "resume",
+                epoch: Some(1),
+                timeout_ms: 250,
+                extra_env: vec![],
+            },
+        )
+        .unwrap();
+        assert_eq!(to_res.status, "TimedOut");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

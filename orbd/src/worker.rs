@@ -194,15 +194,101 @@ fn record_created(conn: &Connection, generation: i64, id: &str) -> Result<()> {
 
 impl docker::Container {
     pub fn started_at_ms(&self) -> i64 {
-        // RFC3339 with nanoseconds; we only need a lower bound, so parse coarsely via `date`.
-        std::process::Command::new("date")
-            .args(["-d", &self.started_at, "+%s%3N"])
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .and_then(|s| s.trim().parse().ok())
-            .unwrap_or(0)
+        parse_rfc3339_utc_ms(&self.started_at).unwrap_or(0)
     }
+}
+
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = y - if m <= 2 { 1 } else { 0 };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let m = m as i64;
+    let d = d as i64;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn is_leap_year(y: i64) -> bool {
+    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+fn days_in_month(y: i64, m: u32) -> u32 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap_year(y) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+fn parse_ascii_digits<T: std::str::FromStr>(slice: &str) -> Option<T> {
+    if !slice.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    slice.parse().ok()
+}
+
+fn parse_rfc3339_utc_ms(raw: &str) -> Option<i64> {
+    let s = raw.trim();
+    if !s.is_ascii() || s.len() < 20 {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    if bytes[4] != b'-' || bytes[7] != b'-' || !matches!(bytes[10], b'T' | b't') || bytes[13] != b':' || bytes[16] != b':' {
+        return None;
+    }
+    let year: i64 = parse_ascii_digits(&s[0..4])?;
+    let month: u32 = parse_ascii_digits(&s[5..7])?;
+    let day: u32 = parse_ascii_digits(&s[8..10])?;
+    let hour: i64 = parse_ascii_digits(&s[11..13])?;
+    let min: i64 = parse_ascii_digits(&s[14..16])?;
+    let sec: i64 = parse_ascii_digits(&s[17..19])?;
+    if !(1..=12).contains(&month)
+        || !(1..=days_in_month(year, month)).contains(&day)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&min)
+        || !(0..=60).contains(&sec)
+    {
+        return None;
+    }
+    let mut rest = &s[19..];
+    let mut millis: i64 = 0;
+    if let Some(after_dot) = rest.strip_prefix('.') {
+        let frac_len = after_dot.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if frac_len == 0 {
+            return None;
+        }
+        let frac = &after_dot[..frac_len];
+        let padded: String = frac.chars().chain(std::iter::repeat('0')).take(3).collect();
+        millis = padded.parse().ok()?;
+        rest = &after_dot[frac_len..];
+    }
+    let offset_secs: i64 = if rest.eq_ignore_ascii_case("Z") {
+        0
+    } else if (rest.starts_with('+') || rest.starts_with('-')) && rest.len() == 6 && rest.as_bytes()[3] == b':' {
+        let sign = if rest.starts_with('+') { 1 } else { -1 };
+        let oh: i64 = parse_ascii_digits(&rest[1..3])?;
+        let om: i64 = parse_ascii_digits(&rest[4..6])?;
+        if !(0..=23).contains(&oh) || !(0..=59).contains(&om) {
+            return None;
+        }
+        sign * (oh * 3600 + om * 60)
+    } else {
+        return None;
+    };
+    let days = days_from_civil(year, month, day);
+    let secs = days
+        .checked_mul(86_400)?
+        .checked_add(hour * 3600 + min * 60 + sec)?
+        .checked_sub(offset_secs)?;
+    secs.checked_mul(1000)?.checked_add(millis)
 }
 
 /// Wait until a worker boot newer than `since_ms` is heartbeating.
@@ -318,5 +404,49 @@ pub fn kill(p: &OrbPaths, id: &str) {
         let _ = p;
     } else {
         let _ = docker(&["kill", id]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn container_with_started_at(started_at: &str) -> docker::Container {
+        docker::Container {
+            id: "cid".into(),
+            name: "name".into(),
+            running: true,
+            paused: false,
+            started_at: started_at.into(),
+            exit_code: 0,
+            labels: HashMap::new(),
+            image: "img".into(),
+        }
+    }
+
+    #[test]
+    fn started_at_ms_parses_rfc3339_timestamps_without_date_binary() {
+        assert_eq!(
+            container_with_started_at("1970-01-01T00:00:00Z").started_at_ms(),
+            0
+        );
+        assert_eq!(
+            container_with_started_at("2026-11-29T07:47:16.123456789Z").started_at_ms(),
+            1_795_938_436_123
+        );
+        assert_eq!(
+            container_with_started_at("2024-02-29T23:59:59.5Z").started_at_ms(),
+            1_709_251_199_500
+        );
+        assert_eq!(
+            container_with_started_at("2026-11-29T09:47:16+02:00").started_at_ms(),
+            1_795_938_436_000
+        );
+        assert_eq!(container_with_started_at("invalid").started_at_ms(), 0);
+        assert_eq!(parse_rfc3339_utc_ms("2024-01-01T00:00:0éZ"), None);
+        assert_eq!(parse_rfc3339_utc_ms("+202-01-01T00:00:00Z"), None);
+        assert_eq!(parse_rfc3339_utc_ms("2024-+1-01T00:00:00Z"), None);
+        assert_eq!(parse_rfc3339_utc_ms("2024-01-01T00:00:00++1:00"), None);
     }
 }

@@ -1,4 +1,4 @@
-use recode_core::{CancellationToken, ToolCall};
+use recode_core::{CancellationToken, Display, ToolCall};
 use recode_tools::ExecutionOptions;
 use serde_json::{Value, json};
 use std::fs;
@@ -810,13 +810,21 @@ fn special_permission_bits_are_refused_without_changing_files() {
     );
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn visible_extended_attributes_on_a_later_target_are_not_silently_lost() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     fs::write(root.join("a"), "first").unwrap();
     fs::write(root.join("b"), "second").unwrap();
+    #[cfg(target_os = "macos")]
+    let outcome = std::process::Command::new("/usr/bin/xattr")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .args(["-w", "user.recode_test", "value"])
+        .arg(root.join("b"))
+        .output();
+    #[cfg(target_os = "linux")]
     let outcome = std::process::Command::new("/usr/bin/python3")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -826,7 +834,37 @@ fn visible_extended_attributes_on_a_later_target_are_not_silently_lost() {
         .arg(root.join("b"))
         .output();
     if !outcome.as_ref().is_ok_and(|output| output.status.success()) {
-        eprintln!("skipped: Python or user extended attributes are unavailable");
+        eprintln!("skipped: extended attributes tool unavailable on this filesystem");
+        return;
+    }
+    let output = run(
+        &root,
+        json!([
+            {"path":"a", "old_text":"first", "new_text":"one"},
+            {"path":"b", "old_text":"second", "new_text":"two"}
+        ]),
+    );
+    assert!(output.is_error);
+    assert_eq!(output.data["outcome_unknown"], false);
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
+    assert_eq!(fs::read_to_string(root.join("b")).unwrap(), "second");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn extended_acls_on_a_later_target_are_not_silently_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a"), "first").unwrap();
+    fs::write(root.join("b"), "second").unwrap();
+    let outcome = std::process::Command::new("/bin/chmod")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .args(["+a", "everyone deny write"])
+        .arg(root.join("b"))
+        .output();
+    if !outcome.as_ref().is_ok_and(|output| output.status.success()) {
+        eprintln!("skipped: chmod +a ACLs unavailable on this filesystem");
         return;
     }
     let output = run(
@@ -968,4 +1006,63 @@ fn large_diff_is_marked_as_truncated_after_a_successful_edit() {
         fs::read_to_string(root.join("a")).unwrap(),
         "b".repeat(30_000)
     );
+}
+
+#[test]
+fn create_with_credential_and_combo_rollback_leave_disk_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("clean.txt"), "before\n").unwrap();
+    fs::write(root.join("gone.txt"), "remove\n").unwrap();
+
+    // Reject create with credential before mutating clean.txt.
+    let secret = format!("TOKEN=ghp_{}", "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8");
+    let bad_prepare = recode_tools::prepare(
+        &call(json!([
+            {"path": "clean.txt", "old_text": "before", "new_text": "after"},
+            {"path": "leaked.txt", "op": "create", "content": secret}
+        ])),
+        &root,
+    );
+    assert!(bad_prepare.is_err());
+    assert_eq!(fs::read_to_string(root.join("clean.txt")).unwrap(), "before\n");
+    assert!(!root.join("leaked.txt").exists());
+
+    // Combo create + update + delete preview -> apply emits Display::Diff and binds review_id.
+    let combo_edits = json!([
+        {"path": "created/new.txt", "op": "create", "content": "new line\n"},
+        {"path": "clean.txt", "old_text": "before", "new_text": "after"},
+        {"path": "gone.txt", "op": "delete"}
+    ]);
+    let preview = recode_tools::prepare(
+        &ToolCall {
+            id: "prev".into(),
+            name: "preview_patch".into(),
+            input: json!({"edits": combo_edits}),
+        },
+        &root,
+    )
+    .unwrap()
+    .run(&root);
+    assert!(!preview.is_error, "{}", preview.text());
+    let review_id = preview.data["review_id"].as_str().unwrap().to_owned();
+
+    let applied = recode_tools::prepare(
+        &ToolCall {
+            id: "apply".into(),
+            name: "patch_files".into(),
+            input: json!({"edits": combo_edits, "review_id": review_id}),
+        },
+        &root,
+    )
+    .unwrap()
+    .run(&root);
+    assert!(!applied.is_error, "{}", applied.text());
+    assert!(matches!(
+        applied.display,
+        Some(Display::Diff { added, removed, .. }) if added > 0 && removed > 0
+    ));
+    assert_eq!(fs::read_to_string(root.join("created/new.txt")).unwrap(), "new line\n");
+    assert_eq!(fs::read_to_string(root.join("clean.txt")).unwrap(), "after\n");
+    assert!(!root.join("gone.txt").exists());
 }

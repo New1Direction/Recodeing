@@ -936,8 +936,9 @@ fn workbench_app_connect_and_provider_setup_are_private_and_explicit() {
     let bin = dir.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let opened = dir.join("opened-url");
-    std::fs::write(bin.join("xdg-open"), "#!/bin/sh\nprintf '%s' \"$1\" > \"$OPENED_URL\"\n").unwrap();
-    std::fs::set_permissions(bin.join("xdg-open"), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+    std::fs::write(bin.join(opener), "#!/bin/sh\nprintf '%s' \"$1\" > \"$OPENED_URL\"\n").unwrap();
+    std::fs::set_permissions(bin.join(opener), std::fs::Permissions::from_mode(0o700)).unwrap();
     let reopened = Command::new(env!("CARGO_BIN_EXE_orbd")).args(["app", "--home"]).arg(&home)
         .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()))
         .env("OPENED_URL", &opened).output().unwrap();

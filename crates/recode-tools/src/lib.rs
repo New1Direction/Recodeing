@@ -21,7 +21,7 @@ pub use command::{Booth, ExecutionOptions, ReadPolicy};
 pub use files::{
     PATCH_MAX_DIFF_BYTES, PATCH_MAX_EDITS, PATCH_MAX_FILE_BYTES, PATCH_MAX_INPUT_BYTES,
     PATCH_MAX_REPLACEMENTS, PATCH_PREVIEW_DEFAULT_BYTES, PATCH_PREVIEW_MIN_BYTES,
-    PATCH_REVIEW_FORMAT, PreparedCall, prepare, specs,
+    PATCH_REVIEW_FORMAT, PreparedCall, detect_valid_image, prepare, specs,
 };
 pub use vm::{VmConfig, VmError, run_vm_check};
 

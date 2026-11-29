@@ -7,24 +7,37 @@
 //! the existing process runner enforces a wall-clock timeout. Model-written code is never run when
 //! asset verification, VM startup, or the guest result protocol fails.
 
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 use ignore::WalkBuilder;
 use recode_core::{Coded, Display, ToolOutput};
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use recode_ffi::{NativeError, ProcessOptions};
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::BTreeSet;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use std::ffi::OsString;
-use std::fs::{self, File};
-use std::io::{Read, Write};
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
+use std::fs;
+use std::fs::File;
+use std::io::Read;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 use std::time::{Duration, Instant};
 
 const FORMAT: &str = "recode-vm@v1";
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 const MAX_FILE_BYTES: u64 = 256 * 1024;
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 const MAX_PROJECT_BYTES: u64 = 64 * 1024 * 1024;
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 const MAX_ENTRIES: usize = 10_000;
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 const MAX_DEPTH: usize = 32;
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 const PACK_DEADLINE: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, Deserialize)]
@@ -261,7 +274,7 @@ fn execute(
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     {
         let _ = (config, root, cwd, command, timeout_ms, cancel);
-        return Err(VmError::Config);
+        Err(VmError::Config)
     }
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
@@ -368,6 +381,7 @@ fn execute(
     }
 }
 
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 fn parse_result(output: &str, marker: &str) -> Option<(i32, String)> {
     let needle = format!("{marker}:");
     let position = output.rfind(&needle)?;
@@ -383,11 +397,13 @@ fn parse_result(output: &str, marker: &str) -> Option<(i32, String)> {
     Some((code, output[..position].trim_end().to_string()))
 }
 
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 struct Cpio {
     bytes: Vec<u8>,
     inode: u32,
 }
 
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 impl Cpio {
     fn new() -> Self {
         Self {
@@ -424,6 +440,7 @@ impl Cpio {
     }
 }
 
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 fn same_project_directory(path: &Path, opened: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
 
@@ -443,6 +460,7 @@ fn same_project_directory(path: &Path, opened: &fs::Metadata) -> bool {
     })
 }
 
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 fn same_project_file(first: &fs::Metadata, second: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
 
@@ -462,6 +480,7 @@ fn same_project_file(first: &fs::Metadata, second: &fs::Metadata) -> bool {
         && first.ctime_nsec() == second.ctime_nsec()
 }
 
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 fn open_project_directory(root: &File, relative: &Path) -> Result<File, VmError> {
     let mut current = root.try_clone().map_err(|_| VmError::Project)?;
     for part in relative.components() {
@@ -473,11 +492,13 @@ fn open_project_directory(root: &File, relative: &Path) -> Result<File, VmError>
     Ok(current)
 }
 
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 fn credential_like(bytes: &[u8]) -> bool {
     let text = String::from_utf8_lossy(bytes);
     !recode_tape::redact::scan(&serde_json::Value::String(text.into_owned())).is_empty()
 }
 
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 fn build_archive(
     root: &Path,
     busybox: &[u8],
@@ -488,6 +509,7 @@ fn build_archive(
     build_archive_with_hooks(root, busybox, command, marker, guest_files, |_| {}, |_| {})
 }
 
+#[cfg(any(all(target_os = "linux", target_arch = "x86_64"), test))]
 fn build_archive_with_hooks(
     root: &Path,
     busybox: &[u8],

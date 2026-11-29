@@ -192,7 +192,11 @@ fn listing_escapes_and_filters_untrusted_names_and_protected_entries() {
     let fake_token = format!("ghp_{}", "a".repeat(36));
     std::fs::write(root.join(&fake_token), "").unwrap();
     let non_utf8 = std::ffi::OsString::from_vec(vec![b'b', b'a', b'd', 0xff]);
-    std::fs::write(root.join(non_utf8), "").unwrap();
+    match std::fs::write(root.join(non_utf8), "") {
+        Ok(()) => {}
+        Err(err) if cfg!(target_os = "macos") && err.raw_os_error() == Some(92) => {}
+        Err(err) => panic!("unexpected error creating non-UTF-8 entry: {err}"),
+    }
     let call = ToolCall {
         id: "list".into(),
         name: "list_files".into(),
@@ -411,7 +415,11 @@ fn search_escapes_untrusted_paths_and_lines_and_skips_sensitive_names() {
     let fake_token = format!("ghp_{}", "a".repeat(36));
     std::fs::write(root.join(&fake_token), "SEARCH_MARK sensitive-path\n").unwrap();
     let non_utf8 = std::ffi::OsString::from_vec(vec![b'b', b'a', b'd', 0xff]);
-    std::fs::write(root.join(non_utf8), "SEARCH_MARK non-utf8-path\n").unwrap();
+    match std::fs::write(root.join(non_utf8), "SEARCH_MARK non-utf8-path\n") {
+        Ok(()) => {}
+        Err(err) if cfg!(target_os = "macos") && err.raw_os_error() == Some(92) => {}
+        Err(err) => panic!("unexpected error creating non-UTF-8 entry: {err}"),
+    }
     let call = ToolCall {
         id: "search".into(),
         name: "search_code".into(),
@@ -709,9 +717,11 @@ fn find_files_respects_globs_ignore_rules_limits_and_read_policy() {
     std::fs::write(root.join("private/secret.rs"), "").unwrap();
     let fake_token = format!("ghp_{}", "a".repeat(36));
     std::fs::write(root.join("src").join(format!("{fake_token}.rs")), "").unwrap();
+    let allowed_root = root.clone();
     let options = ExecutionOptions {
-        read_allowed: Some(Arc::new(|path| {
-            !path.components().any(|c| c.as_os_str() == "private")
+        read_allowed: Some(Arc::new(move |path| {
+            path.strip_prefix(&allowed_root)
+                .is_ok_and(|rel| !rel.components().any(|c| c.as_os_str() == "private"))
         })),
         ..ExecutionOptions::default()
     };
@@ -783,11 +793,13 @@ fn find_files_ranks_only_allowed_candidates_and_reports_omissions() {
     symlink(outside.join("main.rs"), root.join("src/linkmain.rs")).unwrap();
     std::fs::write(root.join(".gitignore"), "src/ignored/\n").unwrap();
     let root = root.canonicalize().unwrap();
+    let allowed_root = root.clone();
     let options = ExecutionOptions {
-        read_allowed: Some(Arc::new(|path| {
-            !path
-                .components()
-                .any(|component| component.as_os_str() == "private")
+        read_allowed: Some(Arc::new(move |path| {
+            path.strip_prefix(&allowed_root).is_ok_and(|rel| {
+                !rel.components()
+                    .any(|component| component.as_os_str() == "private")
+            })
         })),
         ..ExecutionOptions::default()
     };

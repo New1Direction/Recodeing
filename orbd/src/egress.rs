@@ -163,12 +163,50 @@ fn public_ip(ip: IpAddr) -> bool {
         || a == 192 && b == 0 && c == 0 || a == 198 && (18..=19).contains(&b))
 }
 
+#[cfg(target_os = "linux")]
 fn local_addresses() -> Result<Vec<IpAddr>> {
     let o = std::process::Command::new("ip").args(["-j", "address", "show"]).output()?;
     if !o.status.success() { bail!("cannot inspect host addresses"); }
     let v: serde_json::Value = serde_json::from_slice(&o.stdout)?;
     Ok(v.as_array().context("host addresses")?.iter().flat_map(|a| a["addr_info"].as_array().into_iter().flatten())
         .filter_map(|a| a["local"].as_str()?.parse().ok()).collect())
+}
+
+#[cfg(target_os = "macos")]
+fn local_addresses() -> Result<Vec<IpAddr>> {
+    let mut addrs: *mut libc::ifaddrs = std::ptr::null_mut();
+    if unsafe { libc::getifaddrs(&mut addrs) } != 0 {
+        return Err(std::io::Error::last_os_error()).context("cannot inspect host addresses");
+    }
+    struct Guard(*mut libc::ifaddrs);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { libc::freeifaddrs(self.0) };
+            }
+        }
+    }
+    let _guard = Guard(addrs);
+    let mut out = Vec::new();
+    let mut cur = addrs;
+    while !cur.is_null() {
+        let ifa = unsafe { &*cur };
+        if !ifa.ifa_addr.is_null() {
+            let addr = ifa.ifa_addr;
+            let family = unsafe { (*addr).sa_family } as libc::c_int;
+            if family == libc::AF_INET {
+                // SAFETY: `getifaddrs` provides a valid `sockaddr_in` for `AF_INET`; `read_unaligned` avoids alignment assumptions.
+                let sin = unsafe { std::ptr::read_unaligned(addr.cast::<libc::sockaddr_in>()) };
+                out.push(IpAddr::V4(std::net::Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr))));
+            } else if family == libc::AF_INET6 {
+                // SAFETY: `getifaddrs` provides a valid `sockaddr_in6` for `AF_INET6`; `read_unaligned` avoids alignment assumptions.
+                let sin6 = unsafe { std::ptr::read_unaligned(addr.cast::<libc::sockaddr_in6>()) };
+                out.push(IpAddr::V6(std::net::Ipv6Addr::from(sin6.sin6_addr.s6_addr)));
+            }
+        }
+        cur = ifa.ifa_next;
+    }
+    Ok(out)
 }
 
 fn splice(a: TcpStream, b: TcpStream) -> (u64, u64) {
@@ -337,5 +375,14 @@ mod tests {
         assert!(!allowed(&allow, "npmjs.org.evil.com"));
         assert!(!allowed(&allow, "githubusercontent.com.evil.com"));
         assert!(!allowed(&[], "registry.npmjs.org"));
+    }
+
+    #[test]
+    fn local_addresses_includes_loopback() {
+        let addrs = local_addresses().expect("local_addresses must succeed");
+        assert!(
+            addrs.iter().any(|ip| ip.is_loopback()),
+            "expected a loopback address in {addrs:?}"
+        );
     }
 }

@@ -6,15 +6,16 @@ use recode_agent::budget::{CostReservation, RunBudget, RunLimits, RunUsage};
 use recode_agent::eval::{self, EvalOptions, EvalOutcome};
 use recode_agent::swarm::{self, SwarmCheck, SwarmOptions, SwarmProviders, SwarmUpdate};
 use recode_agent::{Agent, Update};
-use recode_core::config::{ConnectionKind, GateMode};
+use recode_core::config::{AnthropicThinkingMode, Connection, ConnectionKind, GateMode, Settings, WebSearchBackend};
 use recode_core::paths::{Dirs, find_project_root};
 use recode_core::{
     Answer, Block, CancellationToken, Coded, Delivery, MessageKind, Provider, Question,
-    QuestionKind, Role,
+    QuestionKind, Role, ServerTool,
 };
+use recode_ext::settings::{self, LoadedSettings};
 use recode_llm::{
-    AnthropicProvider, ConnectionSpec, HttpOptions, MockProvider, OpenAiChatProvider,
-    OpenAiResponsesProvider,
+    AnthropicOptions, AnthropicProvider, ConnectionSpec, HttpOptions, MockProvider,
+    OpenAiChatProvider, OpenAiResponsesProvider, ThinkingConfig,
 };
 use recode_store::{ReelEntry, ReelPage, ReelQuery, Store};
 use recode_tools::{Booth, ExecutionOptions};
@@ -61,6 +62,15 @@ struct Args {
     /// Emit recode-line@v1 JSON lines for one or more prompts.
     #[arg(long, requires = "prompt_source", conflicts_with = "swarm")]
     stream_json: bool,
+    /// Emit incremental `stream_event` deltas with `--stream-json`.
+    #[arg(long, requires = "stream_json")]
+    partial_messages: bool,
+    /// Enable extended thinking summaries and thinking output blocks.
+    #[arg(long)]
+    thinking: bool,
+    /// Use the plain line-oriented REPL instead of the terminal UI.
+    #[arg(long)]
+    no_tui: bool,
     /// Model ID. Can also be set with RECODE_MODEL.
     #[arg(long, env = "RECODE_MODEL")]
     model: Option<String>,
@@ -354,53 +364,149 @@ fn local_chat_base_url() -> Result<String> {
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
+fn non_empty_env(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+fn apply_connection_headers(
+    mut spec: ConnectionSpec,
+    connection: Option<&Connection>,
+) -> Result<ConnectionSpec> {
+    if let Some(connection) = connection
+        && !connection.headers.is_empty()
+    {
+        let expanded = settings::expand_env_map(&connection.headers, &|name| {
+            std::env::var(name).ok()
+        })
+        .context("invalid header in connection settings")?;
+        for (name, value) in expanded {
+            spec = spec.with_header(name, value);
+        }
+    }
+    Ok(spec)
+}
+
+fn parse_thinking_budget() -> Result<Option<u32>> {
+    let raw = non_empty_env("RECODE_THINKING_BUDGET")
+        .or_else(|| non_empty_env("ANTHROPIC_THINKING_BUDGET"));
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let budget: u32 = raw
+        .parse()
+        .with_context(|| format!("invalid thinking token budget `{raw}`"))?;
+    Ok(Some(budget))
+}
+
+fn resolve_anthropic_thinking(settings: &Settings) -> Result<Option<ThinkingConfig>> {
+    let mode_env = non_empty_env("RECODE_ANTHROPIC_THINKING")
+        .or_else(|| non_empty_env("RECODE_THINKING"));
+    let budget_env = parse_thinking_budget()?;
+    if let Some(raw_mode) = mode_env {
+        let normalized = raw_mode.to_ascii_lowercase();
+        return match normalized.as_str() {
+            "adaptive" => Ok(Some(ThinkingConfig::Adaptive)),
+            "budget_tokens" | "budget" | "enabled" => {
+                let budget = budget_env
+                    .or_else(|| settings.anthropic.thinking.as_ref().and_then(|t| t.budget_tokens))
+                    .context("budget_tokens thinking mode requires a budget")?;
+                Ok(Some(ThinkingConfig::BudgetTokens(budget)))
+            }
+            "off" | "disabled" | "none" | "false" | "0" => Ok(Some(ThinkingConfig::Disabled)),
+            _ => bail!("invalid Anthropic thinking mode `{raw_mode}`"),
+        };
+    }
+    if let Some(budget) = budget_env {
+        return Ok(Some(ThinkingConfig::BudgetTokens(budget)));
+    }
+    let Some(cfg) = &settings.anthropic.thinking else {
+        return Ok(None);
+    };
+    match cfg.mode {
+        Some(AnthropicThinkingMode::Adaptive) => Ok(Some(ThinkingConfig::Adaptive)),
+        Some(AnthropicThinkingMode::BudgetTokens) => {
+            let budget = cfg
+                .budget_tokens
+                .context("anthropic.thinking.budget_tokens must be set for budget_tokens mode")?;
+            Ok(Some(ThinkingConfig::BudgetTokens(budget)))
+        }
+        Some(AnthropicThinkingMode::Off) => Ok(Some(ThinkingConfig::Disabled)),
+        None => Ok(cfg.budget_tokens.map(ThinkingConfig::BudgetTokens)),
+    }
+}
+
 fn make_provider(provider: ProviderArg, mock: Option<&Path>) -> Result<Arc<dyn Provider>> {
+    make_provider_with_settings(provider, mock, &Settings::default())
+}
+
+fn make_provider_with_settings(
+    provider: ProviderArg,
+    mock: Option<&Path>,
+    settings: &Settings,
+) -> Result<Arc<dyn Provider>> {
     if let Some(path) = mock {
         return Ok(Arc::new(
             MockProvider::from_file("mock", path).context("cannot load mock script")?,
         ));
     }
+    let http = HttpOptions::from_settings(settings);
     if matches!(provider, ProviderArg::Anthropic) {
-        let key = std::env::var("ANTHROPIC_API_KEY")
-            .ok()
-            .filter(|key| !key.trim().is_empty())
-            .or_else(|| {
-                std::env::var("ANTHROPIC_AUTH_TOKEN")
-                    .ok()
-                    .filter(|key| !key.trim().is_empty())
-            });
-        if key.is_none() {
+        let conn = settings.routing.connections.get("anthropic");
+        let base_url = non_empty_env("ANTHROPIC_BASE_URL")
+            .or_else(|| conn.and_then(|c| c.base_url.clone()).filter(|u| !u.trim().is_empty()))
+            .unwrap_or_else(|| "https://api.anthropic.com".to_owned());
+        let api_key = non_empty_env("ANTHROPIC_API_KEY");
+        let auth_token = non_empty_env("ANTHROPIC_AUTH_TOKEN");
+        let conn_key_env = conn.and_then(|c| c.key_env.as_deref());
+        let conn_key = conn_key_env.and_then(non_empty_env);
+        if api_key.is_none() && auth_token.is_none() && conn_key.is_none() {
             bail!(
                 "set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN, or use --mock with a local script"
             );
         }
-        let spec = ConnectionSpec::new(
-            "anthropic",
-            ConnectionKind::Anthropic,
-            "https://api.anthropic.com",
-        )
-        .with_key("ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN", key.as_deref());
-        Ok(Arc::new(AnthropicProvider::new(
-            spec,
-            &HttpOptions::default(),
-        )?))
+        let mut spec = ConnectionSpec::new("anthropic", ConnectionKind::Anthropic, base_url)
+            .with_key("ANTHROPIC_API_KEY", api_key.as_deref())
+            .with_key("ANTHROPIC_AUTH_TOKEN", auth_token.as_deref());
+        if let Some(key_env) = conn_key_env {
+            spec = spec.with_key(key_env, conn_key.as_deref());
+        }
+        spec = apply_connection_headers(spec, conn)?;
+        let api_version =
+            non_empty_env("ANTHROPIC_API_VERSION").or_else(|| settings.anthropic.api_version.clone());
+        let thinking = resolve_anthropic_thinking(settings)?;
+        let refusal_fallback =
+            non_empty_env(recode_llm::routing::REFUSAL_FALLBACK_ENV).is_some_and(|v| {
+                matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes")
+            });
+        let options = AnthropicOptions {
+            refusal_fallback,
+            api_version,
+            thinking,
+        };
+        Ok(Arc::new(
+            AnthropicProvider::new(spec, &http)?.with_options(options),
+        ))
     } else if matches!(provider, ProviderArg::Openai) {
-        let key = std::env::var("OPENAI_API_KEY")
-            .ok()
-            .filter(|key| !key.trim().is_empty());
-        if key.is_none() {
+        let conn = settings.routing.connections.get("openai");
+        let base_url = non_empty_env("OPENAI_BASE_URL")
+            .or_else(|| conn.and_then(|c| c.base_url.clone()).filter(|u| !u.trim().is_empty()))
+            .unwrap_or_else(|| "https://api.openai.com".to_owned());
+        let api_key = non_empty_env("OPENAI_API_KEY");
+        let conn_key_env = conn.and_then(|c| c.key_env.as_deref());
+        let conn_key = conn_key_env.and_then(non_empty_env);
+        if api_key.is_none() && conn_key.is_none() {
             bail!("set OPENAI_API_KEY to use the OpenAI provider");
         }
-        let spec = ConnectionSpec::new(
-            "openai",
-            ConnectionKind::OpenaiResponses,
-            "https://api.openai.com",
-        )
-        .with_key("OPENAI_API_KEY", key.as_deref());
-        Ok(Arc::new(OpenAiResponsesProvider::new(
-            spec,
-            &HttpOptions::default(),
-        )?))
+        let mut spec = ConnectionSpec::new("openai", ConnectionKind::OpenaiResponses, base_url)
+            .with_key("OPENAI_API_KEY", api_key.as_deref());
+        if let Some(key_env) = conn_key_env {
+            spec = spec.with_key(key_env, conn_key.as_deref());
+        }
+        spec = apply_connection_headers(spec, conn)?;
+        Ok(Arc::new(OpenAiResponsesProvider::new(spec, &http)?))
     } else {
         let spec = match provider {
             ProviderArg::Local => {
@@ -450,18 +556,18 @@ async fn run_cli() -> Result<()> {
     {
         bail!("--booth required cannot confine MCP servers; no server was started");
     }
-    let mut queued_prompts = None;
+    let mut queued_prompts: Option<Vec<(Vec<Block>, Delivery)>> = None;
     let mut live_input = None;
     if args.stream_input {
         let prompts = line::read_prompts().await?;
-        args.prompt = prompts.first().map(|(text, _)| text.clone());
+        args.prompt = prompts.first().map(|(blocks, _)| blocks_text(blocks));
         queued_prompts = Some(prompts);
     }
     if args.live_input {
         let mut input = live_input::LiveInput::stdin(line::MAX_INPUT_BYTES)
             .context("could not start live JSON input")?;
         let prompt = line::read_live_first(&mut input).await?;
-        args.prompt = Some(prompt.0.clone());
+        args.prompt = Some(blocks_text(&prompt.0));
         queued_prompts = Some(vec![prompt]);
         live_input = Some(input);
     }
@@ -531,6 +637,39 @@ async fn run_cli() -> Result<()> {
                 } else {
                     "live"
                 };
+                let mut available_models = Vec::new();
+                if mode == "live" {
+                    let mut push_model = |prov: &str, m: &str| {
+                        if !available_models.iter().any(|item: &recode_server::ModelOption| {
+                            item.provider == prov && item.model == m
+                        }) {
+                            available_models.push(recode_server::ModelOption {
+                                provider: prov.to_string(),
+                                model: m.to_string(),
+                                label: format!("{prov} / {m}"),
+                            });
+                        }
+                    };
+                    if let Some(m) = model.as_deref() {
+                        push_model(provider_name, m);
+                    }
+                    if env_has_value("ANTHROPIC_API_KEY") || env_has_value("ANTHROPIC_AUTH_TOKEN") {
+                        push_model("anthropic", "claude-sonnet-5-5");
+                        push_model("anthropic", "claude-opus-4-6");
+                    }
+                    if env_has_value("OPENAI_API_KEY") {
+                        push_model("openai", "gpt-5");
+                        push_model("openai", "gpt-5-mini");
+                    }
+                    if env_has_value("OPENROUTER_API_KEY") {
+                        push_model("openrouter", "anthropic/claude-sonnet-4");
+                    }
+                }
+                let db_path = if mode == "live" {
+                    Dirs::from_env().ok().map(|dirs| dirs.db_file())
+                } else {
+                    None
+                };
                 let intro = recode_server::SessionIntro {
                     mode: mode.into(),
                     provider: if mode == "live" {
@@ -543,17 +682,22 @@ async fn run_cli() -> Result<()> {
                     booth: "required".into(),
                     editor,
                 };
-                let mut child_args = vec![
-                    "--no-save".into(),
+                let mut child_args: Vec<std::ffi::OsString> = Vec::new();
+                if demo || mock.is_some() {
+                    child_args.push("--no-save".into());
+                }
+                child_args.extend([
                     "--gate".into(),
                     "ask".into(),
                     "--booth".into(),
                     "required".into(),
                     "--live-input".into(),
                     "--stream-json".into(),
+                    "--partial-messages".into(),
+                    "--thinking".into(),
                     "--provider".into(),
                     provider_name.into(),
-                ];
+                ]);
                 if let Some(model) = model {
                     child_args.extend(["--model".into(), model.into()]);
                 }
@@ -571,6 +715,8 @@ async fn run_cli() -> Result<()> {
                     project,
                     child_args,
                     intro,
+                    db_path,
+                    available_models,
                     port,
                     exit_after_session,
                 })
@@ -1114,8 +1260,17 @@ async fn run_cli() -> Result<()> {
         }
         return Ok(());
     }
-    let provider = make_provider(args.provider, args.mock.as_deref())?;
     let cwd = std::env::current_dir().context("cannot find the current directory")?;
+    let loaded_settings: Option<LoadedSettings> = Dirs::from_env()
+        .ok()
+        .map(|dirs| settings::load(&dirs, Some(&cwd), None))
+        .transpose()
+        .context("cannot load settings")?;
+    let default_settings = Settings::default();
+    let settings = loaded_settings
+        .as_ref()
+        .map_or(&default_settings, |loaded| &loaded.settings);
+    let provider = make_provider_with_settings(args.provider, args.mock.as_deref(), settings)?;
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| cwd.clone());
@@ -1525,7 +1680,42 @@ async fn run_cli() -> Result<()> {
     let line_model = args
         .stream_json
         .then(|| format!("{}/{}", provider.connection(), model));
+    let use_tui = args.prompt.is_none()
+        && !args.no_tui
+        && io::stdin().is_terminal()
+        && io::stdout().is_terminal()
+        && std::env::var("TERM")
+            .ok()
+            .is_some_and(|term| !term.is_empty() && term != "dumb");
+    let tui_provider = provider.connection().to_owned();
+    let tui_model = model.clone();
+    let tui_show_thinking = args.thinking || settings.ui.show_thinking;
+    let mut startup_notices: Vec<String> = Vec::new();
+    let show_thinking = args.thinking
+        || loaded_settings.as_ref().is_some_and(|loaded| {
+            loaded.origin_of(&["ui", "show_thinking"]).is_some()
+                && loaded.settings.ui.show_thinking
+        });
     let mut agent = Agent::new(provider, model, &cwd, &home)?;
+    agent.set_show_thinking(show_thinking);
+    agent.set_stream_deltas(args.partial_messages || !args.stream_json);
+    agent.set_redact_prose(args.partial_messages || !args.stream_json || args.live_input);
+    let bounce_explicit = loaded_settings.as_ref().is_some_and(|loaded| {
+        loaded.origin_of(&["bounce", "enabled"]).is_some()
+            || loaded.origin_of(&["bounce", "threshold_percent"]).is_some()
+    });
+    if args.mock.is_none() || bounce_explicit {
+        agent.set_bounce(settings.bounce.clone());
+    }
+    agent.set_max_parallel_tools(
+        usize::try_from(settings.limits.max_parallel_tools).unwrap_or(8),
+    );
+    if loaded_settings.as_ref().is_some_and(|loaded| {
+        loaded.origin_of(&["web", "search"]).is_some()
+            && loaded.settings.web.search == WebSearchBackend::Provider
+    }) {
+        agent.set_server_tools(vec![ServerTool::WebSearch { max_uses: None }]);
+    }
     let history_store = if args.allow_history_search {
         let path = Dirs::from_env()?.db_file();
         let store = tokio::task::spawn_blocking(move || -> Result<Store> {
@@ -1647,20 +1837,37 @@ async fn run_cli() -> Result<()> {
                 tokio::task::spawn_blocking(move || store.resolve_take(lookup.as_str())).await??;
             line_take = Some(line::SavedTake { record, resumed });
         }
-        eprintln!("[saved conversation: {take}]");
+        if use_tui {
+            startup_notices.push(format!("[saved conversation: {take}]"));
+        } else {
+            eprintln!("[saved conversation: {take}]");
+        }
     }
     match Dirs::from_env() {
         Ok(dirs) => {
-            for warning in agent.load_initial_guidance(dirs).await? {
-                eprintln!("[guidance: {}]", terminal_safe(&warning));
+            for warning in agent.load_guidance_book(dirs).await? {
+                if use_tui {
+                    startup_notices.push(format!("[guidance: {warning}]"));
+                } else {
+                    eprintln!("[guidance: {}]", terminal_safe(&warning));
+                }
             }
         }
-        Err(_) => eprintln!("[guidance unavailable: no home directory is configured]"),
+        Err(_) => {
+            if use_tui {
+                startup_notices
+                    .push("[guidance unavailable: no home directory is configured]".into());
+            } else {
+                eprintln!("[guidance unavailable: no home directory is configured]");
+            }
+        }
     }
-    eprintln!(
-        "Recodeing: permission mode: {:?}; command booth: {:?}.",
-        args.gate, args.booth
-    );
+    if !use_tui {
+        eprintln!(
+            "Recodeing: permission mode: {:?}; command booth: {:?}.",
+            args.gate, args.booth
+        );
+    }
     let interrupts = install_interrupts()?;
     let can_ask = args.prompt.is_none() && io::stdin().is_terminal();
     let mut active_hub = None;
@@ -1689,14 +1896,14 @@ async fn run_cli() -> Result<()> {
             .await?;
         }
         if let Some(prompt) = args.prompt {
-            let prompt = add_context(&prompt, context.take())?;
             let prompts = if let Some(mut queued) = queued_prompts {
                 if let Some(first) = queued.first_mut() {
-                    first.0 = prompt;
+                    add_context_blocks(&mut first.0, context.take())?;
                 }
                 queued
             } else {
-                vec![(prompt, Delivery::PunchIn)]
+                let prompt = add_context(&prompt, context.take())?;
+                vec![(vec![Block::Text { text: prompt }], Delivery::PunchIn)]
             };
             let result = if args.stream_json {
                 line::run(
@@ -1710,13 +1917,16 @@ async fn run_cli() -> Result<()> {
                         budget: budget.as_deref().context("JSON usage meter unavailable")?,
                         live_input,
                         mcp_hub: active_hub.as_ref(),
+                        partial_messages: args.partial_messages,
+                        thinking: show_thinking,
                     },
                 )
                 .await
             } else {
                 let mut result = Ok(());
-                for (prompt, _) in &prompts {
-                    result = run(&mut agent, prompt, can_ask, &interrupts).await;
+                for (blocks, _) in &prompts {
+                    let prompt = blocks_text(blocks);
+                    result = run(&mut agent, &prompt, can_ask, &interrupts).await;
                     if result.is_err() {
                         break;
                     }
@@ -1727,6 +1937,32 @@ async fn run_cli() -> Result<()> {
                 print_usage(&budget.usage()?);
             }
             result?;
+        } else if use_tui {
+            let initial_context = if context.is_some() {
+                let with_ctx = add_context("", context.take())?;
+                let trimmed = with_ctx.trim().to_owned();
+                (!trimmed.is_empty()).then_some(trimmed)
+            } else {
+                None
+            };
+            let gate_label = match args.gate {
+                GateArg::Free => "free",
+                GateArg::Workspace => "workspace",
+                GateArg::Ask => "ask",
+            };
+            recode_tui::run(
+                &mut agent,
+                recode_tui::TuiConfig {
+                    model: tui_model,
+                    provider: tui_provider,
+                    gate_mode: gate_label.into(),
+                    show_thinking: tui_show_thinking,
+                    initial_context,
+                    startup_notices,
+                },
+            )
+            .await
+            .map_err(|error| anyhow::anyhow!("{error}"))?;
         } else {
             eprintln!("Enter a prompt, /help for commands, or /quit to exit.");
             loop {
@@ -1741,6 +1977,38 @@ async fn run_cli() -> Result<()> {
                     PromptCommand::Quit => break,
                     PromptCommand::Help => {
                         eprintln!("{PROMPT_HELP}");
+                        continue;
+                    }
+                    PromptCommand::Handoff(goal) => {
+                        let cancel = CancellationToken::new();
+                        *interrupts
+                            .active
+                            .lock()
+                            .map_err(|_| anyhow::anyhow!("interrupt controller unavailable"))? =
+                            Some(cancel.clone());
+                        let outcome = agent.handoff(goal.as_deref(), &cancel).await;
+                        *interrupts
+                            .active
+                            .lock()
+                            .map_err(|_| anyhow::anyhow!("interrupt controller unavailable"))? =
+                            None;
+                        match outcome {
+                            Ok(outcome) => {
+                                if let Some(take) = outcome.take {
+                                    eprintln!("[handed off to new conversation: {}]", take.id);
+                                } else {
+                                    eprintln!(
+                                        "[handed off to a fresh in-memory conversation: {}]",
+                                        agent.current_take_id()
+                                    );
+                                }
+                            }
+                            Err(err) => {
+                                let safe = recode_tape::redact::redact_string(&err.to_string()).0;
+                                eprintln!("[handoff error: {}]", terminal_safe(&safe));
+                            }
+                        }
+                        io::stderr().flush()?;
                         continue;
                     }
                     PromptCommand::Unknown => {
@@ -1888,6 +2156,7 @@ const PROMPT_HELP: &str = "\
 Commands, each on its own line:
   /help   Show this list. Nothing is sent to the model.
   /paste  Enter several lines as one prompt; finish with /end, or discard with /cancel.
+  /handoff [goal]  Summarize the conversation into a fresh thread.
   /quit   Leave the conversation.
 Any other line is sent to the model as a prompt. A single word that starts with a slash is
 treated as a mistyped command and is not sent; use /paste to send it as text.";
@@ -1898,6 +2167,7 @@ enum PromptCommand {
     Quit,
     Help,
     Paste,
+    Handoff(Option<String>),
     /// One slash-prefixed word that is not a command. It is not sent to the model.
     Unknown,
     Text,
@@ -1906,6 +2176,13 @@ enum PromptCommand {
 /// Classify a trimmed interactive line. Only a slash followed by ASCII letters is a command, so
 /// paths such as `/src/main.rs` and ordinary sentences remain prompts.
 fn prompt_command(line: &str) -> PromptCommand {
+    if line == "/handoff" {
+        return PromptCommand::Handoff(None);
+    }
+    if let Some(rest) = line.strip_prefix("/handoff ") {
+        let goal = rest.trim();
+        return PromptCommand::Handoff((!goal.is_empty()).then(|| goal.to_owned()));
+    }
     match line {
         "/quit" => PromptCommand::Quit,
         "/help" => PromptCommand::Help,
@@ -2000,6 +2277,32 @@ fn read_context_file(path: &Path) -> Result<PromptContext> {
         redacted: !findings.is_empty(),
         source: "context file",
     })
+}
+
+fn add_context_blocks(blocks: &mut Vec<Block>, context: Option<PromptContext>) -> Result<()> {
+    let Some(context) = context else {
+        return Ok(());
+    };
+    if let Some(Block::Text { text }) = blocks.first_mut() {
+        *text = add_context(text, Some(context))?;
+    } else {
+        let prefix = add_context("", Some(context))?;
+        blocks.insert(0, Block::Text { text: prefix });
+    }
+    Ok(())
+}
+
+fn blocks_text(blocks: &[Block]) -> String {
+    let mut out = String::new();
+    for block in blocks {
+        if let Block::Text { text } = block {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(text);
+        }
+    }
+    out
 }
 
 fn add_context(prompt: &str, context: Option<PromptContext>) -> Result<String> {
@@ -2221,6 +2524,7 @@ async fn run(
     interrupts: &InterruptState,
 ) -> Result<()> {
     let mut active_tool = None;
+    let mut streamed_text = false;
     let cancel = CancellationToken::new();
     let prompt_cancel = cancel.clone();
     *interrupts
@@ -2231,11 +2535,19 @@ async fn run(
         .turn_asking_with_cancel(
             prompt,
             |update| match update {
-                Update::Text(text) => {
+                Update::TextDelta(text) => {
+                    streamed_text = true;
                     print!("{}", terminal_safe(text));
                     let _ = io::stdout().flush();
                 }
+                Update::Text(text) => {
+                    if !streamed_text {
+                        print!("{}", terminal_safe(text));
+                        let _ = io::stdout().flush();
+                    }
+                }
                 Update::ToolCall(call) => {
+                    streamed_text = false;
                     active_tool = Some(call.name.clone());
                     if call.name == "execute_command" {
                         if let Some(command) =
@@ -2353,6 +2665,8 @@ async fn run(
                                     | "write_file"
                                     | "patch_files"
                                     | "preview_patch"
+                                    | "delete_file"
+                                    | "move_file"
                                     | "execute_command"
                             )
                         )

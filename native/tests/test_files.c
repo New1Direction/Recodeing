@@ -8,6 +8,9 @@
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/xattr.h>
+#elif defined(__APPLE__)
+#include <sys/acl.h>
+#include <sys/xattr.h>
 #endif
 
 static void test_file_attributes(void) {
@@ -30,11 +33,73 @@ static void test_file_attributes(void) {
   } else {
     CHECK(status == RCN_E_SYS && (rcn_last_errno() == ENOTSUP || rcn_last_errno() == EOPNOTSUPP));
   }
+  int acl_status = rcn_file_has_acls(fd, &result);
+  if (acl_status == RCN_OK) {
+    CHECK(result == 0 || result == 1);
+  } else {
+    CHECK(acl_status == RCN_E_SYS &&
+          (rcn_last_errno() == ENOTSUP || rcn_last_errno() == EOPNOTSUPP));
+  }
+#elif defined(__APPLE__)
+  int status = rcn_file_has_xattrs(fd, &result);
+  if (status == RCN_OK) {
+    CHECK_EQ_INT(result, 0);
+    int set_result = fsetxattr(fd, "user.recode_test", "value", 5, 0, 0);
+    if (set_result == 0) {
+      CHECK_EQ_INT(rcn_file_has_xattrs(fd, &result), RCN_OK);
+      CHECK_EQ_INT(result, 1);
+    } else {
+      CHECK(errno == ENOTSUP || errno == EOPNOTSUPP || errno == EPERM);
+    }
+  } else {
+    CHECK(status == RCN_E_SYS && (rcn_last_errno() == ENOTSUP || rcn_last_errno() == EOPNOTSUPP));
+  }
+
+  char acl_path[] = "/tmp/recode-acl-test-XXXXXX";
+  int acl_fd = mkstemp(acl_path);
+  CHECK(acl_fd >= 0);
+  if (acl_fd >= 0) {
+    int acl_status = rcn_file_has_acls(acl_fd, &result);
+    if (acl_status == RCN_OK) {
+      CHECK_EQ_INT(result, 0);
+      acl_t acl = acl_init(1);
+      acl_entry_t entry = NULL;
+      acl_permset_t perms = NULL;
+      const unsigned char everyone_uuid[16] = {
+        0xab, 0xcd, 0xef, 0xab, 0xcd, 0xef, 0xab, 0xcd,
+        0xef, 0xab, 0xcd, 0xef, 0x00, 0x00, 0x00, 0x0c
+      };
+      if (acl != NULL &&
+          acl_create_entry(&acl, &entry) == 0 &&
+          acl_set_tag_type(entry, ACL_EXTENDED_DENY) == 0 &&
+          acl_set_qualifier(entry, everyone_uuid) == 0 &&
+          acl_get_permset(entry, &perms) == 0 &&
+          acl_add_perm(perms, ACL_WRITE_DATA) == 0) {
+        if (acl_set_fd_np(acl_fd, acl, ACL_TYPE_EXTENDED) == 0) {
+          CHECK_EQ_INT(rcn_file_has_acls(acl_fd, &result), RCN_OK);
+          CHECK_EQ_INT(result, 1);
+        } else {
+          CHECK(errno == ENOTSUP || errno == EOPNOTSUPP || errno == EPERM);
+        }
+      } else {
+        CHECK(0);
+      }
+      if (acl != NULL) acl_free(acl);
+    } else {
+      CHECK(acl_status == RCN_E_SYS &&
+            (rcn_last_errno() == ENOTSUP || rcn_last_errno() == EOPNOTSUPP));
+    }
+    close(acl_fd);
+    unlink(acl_path);
+  }
 #else
   CHECK_EQ_INT(rcn_file_has_xattrs(fd, &result), RCN_E_UNSUPPORTED);
+  CHECK_EQ_INT(rcn_file_has_acls(fd, &result), RCN_E_UNSUPPORTED);
 #endif
   CHECK_EQ_INT(rcn_file_has_xattrs(fd, NULL), RCN_E_INVAL);
   CHECK_EQ_INT(rcn_file_has_xattrs(-1, &result), RCN_E_INVAL);
+  CHECK_EQ_INT(rcn_file_has_acls(fd, NULL), RCN_E_INVAL);
+  CHECK_EQ_INT(rcn_file_has_acls(-1, &result), RCN_E_INVAL);
   close(fd);
   unlink(path);
 }

@@ -26,6 +26,7 @@ recode-ffi.workspace = true
 recode-tools.workspace = true
 recode-store.workspace = true
 recode-tape.workspace = true
+recode-tui.workspace = true
 recode-server.workspace = true
 anyhow.workspace = true
 serde.workspace = true

@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAX_BYTES, MAX_FILES, MAX_SKILLS, sha256, skillResource, skillResources } from "./skills.ts";
 
 test("discovers project and user Agent Skills with relative resources, without executing them", async () => {
   const { discoverSkills, skillResource } = await import("./skills.ts");
-  const root = mkdtempSync(join(tmpdir(), "imorb-skills-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "imorb-skills-")));
   try {
     const project = join(root, "project"), user = join(root, "user");
     for (const base of [join(project, ".agents/skills/checking"), join(user, "checking")]) {
@@ -38,7 +38,7 @@ test("discovers project and user Agent Skills with relative resources, without e
 });
 
 test("admitted reads bind exact bytes and SKILL metadata, authorize roots, and preserve whitespace", () => {
-  const home = mkdtempSync(join(tmpdir(), "imorb-admission-"));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "imorb-admission-")));
   try {
     const base = join(home, ".agents/skills/checking"), file = join(base, "SKILL.md");
     mkdirSync(join(base, "features"), { recursive: true });
@@ -84,7 +84,7 @@ test("admitted reads bind exact bytes and SKILL metadata, authorize roots, and p
 
 test("resource admission hashes raw binary bytes, bounds input, and ignores symlinks", async () => {
   const { discoverSkills } = await import("./skills.ts");
-  const root = mkdtempSync(join(tmpdir(), "imorb-skill-limits-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "imorb-skill-limits-")));
   try {
     writeFileSync(join(root, "SKILL.md"), "instructions");
     for (const path of ["", "../SKILL.md", "a/../SKILL.md", "./SKILL.md", "a//b", "/etc/passwd", "a\\b", "bad\0name"]) {

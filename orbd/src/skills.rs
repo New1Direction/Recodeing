@@ -215,9 +215,22 @@ fn host_resource(base: &std::path::Path, resource: &str) -> Result<String> {
 fn host_resource_bytes(base: &std::path::Path, resource: &str) -> Result<Vec<u8>> {
     resource_name(resource)?;
     if !base.is_absolute() { bail!("absolute skill base required"); }
+    // On macOS, /var -> private/var and /tmp -> private/tmp are OS root symlinks;
+    // remap only those leading OS prefixes so user/skill directory symlinks
+    // remain strictly fail-closed under O_NOFOLLOW traversal from '/'.
+    #[cfg(target_os = "macos")]
+    let resolved_base = if let Ok(rest) = base.strip_prefix("/var") {
+        std::path::Path::new("/private/var").join(rest)
+    } else if let Ok(rest) = base.strip_prefix("/tmp") {
+        std::path::Path::new("/private/tmp").join(rest)
+    } else {
+        base.to_path_buf()
+    };
+    #[cfg(not(target_os = "macos"))]
+    let resolved_base = base.to_path_buf();
     // Pin every directory with openat + NOFOLLOW. A concurrent rename/symlink
     // swap must not turn an authorized discovery read into an escaped read.
-    let path = base.join(resource);
+    let path = resolved_base.join(resource);
     let parts: Vec<_> = path.components().collect();
     let mut file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY).open("/")?;
     for (i, part) in parts.iter().enumerate() {
@@ -459,6 +472,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("imorb-skill-unit-{}-{}", std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         std::fs::create_dir_all(root.join("features")).unwrap();
+        let root = root.canonicalize().unwrap();
         let result = (|| -> Result<()> {
             std::fs::write(root.join("SKILL.md"), "instructions\n")?;
             std::fs::write(root.join("features/README.md"), "feature map\n")?;
