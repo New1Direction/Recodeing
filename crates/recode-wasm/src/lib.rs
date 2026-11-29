@@ -80,25 +80,179 @@ fn sanitize_rel_path(raw: &str) -> Result<String, &'static str> {
     Ok(cleaned.to_string())
 }
 
-fn build_unified_diff(path: &str, old: Option<&str>, new: Option<&str>) -> String {
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WasmDiffHunk {
+    pub index: usize,
+    pub header: String,
+    pub old_start: usize,
+    pub old_len: usize,
+    pub new_start: usize,
+    pub new_len: usize,
+    pub added: usize,
+    pub removed: usize,
+    pub lines: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DiffOp {
+    Equal(usize, usize),
+    Delete(usize),
+    Insert(usize),
+}
+
+fn compute_line_ops<'a>(old_lines: &[&'a str], new_lines: &[&'a str]) -> Vec<DiffOp> {
+    let n = old_lines.len();
+    let m = new_lines.len();
+    // Bound DP table for very large files; fall back to coarse diff beyond 1200x1200.
+    if n.saturating_mul(m) > 1_440_000 {
+        let mut ops = Vec::with_capacity(n + m);
+        for i in 0..n {
+            ops.push(DiffOp::Delete(i));
+        }
+        for j in 0..m {
+            ops.push(DiffOp::Insert(j));
+        }
+        return ops;
+    }
+    let cols = m + 1;
+    let mut dp = vec![0_u32; (n + 1) * cols];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            dp[i * cols + j] = if old_lines[i] == new_lines[j] {
+                dp[(i + 1) * cols + (j + 1)] + 1
+            } else {
+                dp[(i + 1) * cols + j].max(dp[i * cols + (j + 1)])
+            };
+        }
+    }
+    let mut ops = Vec::with_capacity(n + m);
+    let mut i = 0;
+    let mut j = 0;
+    while i < n && j < m {
+        if old_lines[i] == new_lines[j] {
+            ops.push(DiffOp::Equal(i, j));
+            i += 1;
+            j += 1;
+        } else if dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)] {
+            ops.push(DiffOp::Delete(i));
+            i += 1;
+        } else {
+            ops.push(DiffOp::Insert(j));
+            j += 1;
+        }
+    }
+    while i < n {
+        ops.push(DiffOp::Delete(i));
+        i += 1;
+    }
+    while j < m {
+        ops.push(DiffOp::Insert(j));
+        j += 1;
+    }
+    ops
+}
+
+fn build_diff_hunks(old: Option<&str>, new: Option<&str>) -> Vec<WasmDiffHunk> {
     let old_lines: Vec<&str> = old.map(|s| s.lines().collect()).unwrap_or_default();
     let new_lines: Vec<&str> = new.map(|s| s.lines().collect()).unwrap_or_default();
-    let mut out = format!("--- a/{path}\n+++ b/{path}\n@@ -1,{} +1,{} @@\n", old_lines.len(), new_lines.len());
-    for line in old_lines {
-        if !new_lines.contains(&line) {
-            out.push('-');
-            out.push_str(line);
+    let ops = compute_line_ops(&old_lines, &new_lines);
+    let change_indices: Vec<usize> = ops
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, op)| (!matches!(op, DiffOp::Equal(_, _))).then_some(idx))
+        .collect();
+    if change_indices.is_empty() {
+        return Vec::new();
+    }
+
+    const CONTEXT: usize = 3;
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    for idx in change_indices {
+        let start = idx.saturating_sub(CONTEXT);
+        let end = (idx + CONTEXT + 1).min(ops.len());
+        if let Some((_, last_end)) = ranges.last_mut()
+            && start <= *last_end
+        {
+            *last_end = (*last_end).max(end);
+        } else {
+            ranges.push((start, end));
+        }
+    }
+
+    let mut hunks = Vec::with_capacity(ranges.len());
+    for (h_idx, (start, end)) in ranges.into_iter().enumerate() {
+        let slice = &ops[start..end];
+        let mut old_start = None;
+        let mut new_start = None;
+        let mut old_len = 0usize;
+        let mut new_len = 0usize;
+        let mut added = 0usize;
+        let mut removed = 0usize;
+        let mut lines = Vec::with_capacity(slice.len());
+
+        for op in slice {
+            match *op {
+                DiffOp::Equal(oi, ni) => {
+                    old_start.get_or_insert(oi + 1);
+                    new_start.get_or_insert(ni + 1);
+                    old_len += 1;
+                    new_len += 1;
+                    lines.push(format!(" {}", old_lines[oi]));
+                }
+                DiffOp::Delete(oi) => {
+                    old_start.get_or_insert(oi + 1);
+                    old_len += 1;
+                    removed += 1;
+                    lines.push(format!("-{}", old_lines[oi]));
+                }
+                DiffOp::Insert(ni) => {
+                    new_start.get_or_insert(ni + 1);
+                    new_len += 1;
+                    added += 1;
+                    lines.push(format!("+{}", new_lines[ni]));
+                }
+            }
+        }
+        let os = old_start.unwrap_or(0);
+        let ns = new_start.unwrap_or(0);
+        let header = format!("@@ -{os},{old_len} +{ns},{new_len} @@");
+        hunks.push(WasmDiffHunk {
+            index: h_idx,
+            header,
+            old_start: os,
+            old_len,
+            new_start: ns,
+            new_len,
+            added,
+            removed,
+            lines,
+        });
+    }
+    hunks
+}
+
+fn build_unified_diff(path: &str, old: Option<&str>, new: Option<&str>) -> (String, Vec<WasmDiffHunk>) {
+    let old_label = if old.is_none() {
+        "/dev/null".to_string()
+    } else {
+        format!("a/{path}")
+    };
+    let new_label = if new.is_none() {
+        "/dev/null".to_string()
+    } else {
+        format!("b/{path}")
+    };
+    let hunks = build_diff_hunks(old, new);
+    let mut out = format!("--- {old_label}\n+++ {new_label}\n");
+    for h in &hunks {
+        out.push_str(&h.header);
+        out.push('\n');
+        for ln in &h.lines {
+            out.push_str(ln);
             out.push('\n');
         }
     }
-    for line in new_lines {
-        if old.is_none_or(|o| !o.lines().any(|ol| ol == line)) {
-            out.push('+');
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    out
+    (out, hunks)
 }
 
 impl WasmWorkspaceHarness {
@@ -196,12 +350,109 @@ impl WasmWorkspaceHarness {
         Ok(cp.label.clone())
     }
 
+    pub fn delete_file(&mut self, raw_path: &str) -> Result<String, &'static str> {
+        let path = sanitize_rel_path(raw_path)?;
+        if self.files.remove(&path).is_none() {
+            return Err("File not found in workspace.");
+        }
+        Ok(path)
+    }
+
+    pub fn replace_workspace(&mut self, raw_files: BTreeMap<String, String>) -> usize {
+        let mut clean = BTreeMap::new();
+        for (raw_path, content) in raw_files {
+            if let Ok(path) = sanitize_rel_path(&raw_path) {
+                clean.insert(path, content);
+            }
+        }
+        let count = clean.len();
+        self.baseline = clean.clone();
+        self.files = clean;
+        self.checkpoints.clear();
+        count
+    }
+
     pub fn revert_file(&mut self, raw_path: &str) -> Result<String, &'static str> {
         let path = sanitize_rel_path(raw_path)?;
         if let Some(orig) = self.baseline.get(&path) {
             self.files.insert(path.clone(), orig.clone());
         } else {
             self.files.remove(&path);
+        }
+        Ok(path)
+    }
+
+    pub fn revert_hunk(&mut self, raw_path: &str, hunk_index: usize) -> Result<String, &'static str> {
+        let path = sanitize_rel_path(raw_path)?;
+        let old = self.baseline.get(&path).cloned();
+        let new = self.files.get(&path).cloned();
+        match (old.as_deref(), new.as_deref()) {
+            (None, None) => return Err("File not found in workspace."),
+            (None, Some(_)) => {
+                if hunk_index != 0 {
+                    return Err("Hunk index out of range.");
+                }
+                self.files.remove(&path);
+                return Ok(path);
+            }
+            (Some(old_str), None) => {
+                if hunk_index != 0 {
+                    return Err("Hunk index out of range.");
+                }
+                self.files.insert(path.clone(), old_str.to_string());
+                return Ok(path);
+            }
+            (Some(old_str), Some(new_str)) => {
+                let old_lines: Vec<&str> = old_str.lines().collect();
+                let new_lines: Vec<&str> = new_str.lines().collect();
+                let ops = compute_line_ops(&old_lines, &new_lines);
+                let change_indices: Vec<usize> = ops
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, op)| (!matches!(op, DiffOp::Equal(_, _))).then_some(idx))
+                    .collect();
+                if change_indices.is_empty() {
+                    return Err("No diff hunks exist for this file.");
+                }
+                const CONTEXT: usize = 3;
+                let mut ranges: Vec<(usize, usize)> = Vec::new();
+                for idx in change_indices {
+                    let start = idx.saturating_sub(CONTEXT);
+                    let end = (idx + CONTEXT + 1).min(ops.len());
+                    if let Some((_, last_end)) = ranges.last_mut()
+                        && start <= *last_end
+                    {
+                        *last_end = (*last_end).max(end);
+                    } else {
+                        ranges.push((start, end));
+                    }
+                }
+                let Some(&(t_start, t_end)) = ranges.get(hunk_index) else {
+                    return Err("Hunk index out of range.");
+                };
+                let mut out_lines: Vec<&str> = Vec::with_capacity(new_lines.len().max(old_lines.len()));
+                for (op_idx, op) in ops.iter().enumerate() {
+                    let in_target = op_idx >= t_start && op_idx < t_end;
+                    match *op {
+                        DiffOp::Equal(_, ni) => out_lines.push(new_lines[ni]),
+                        DiffOp::Delete(oi) => {
+                            if in_target {
+                                out_lines.push(old_lines[oi]);
+                            }
+                        }
+                        DiffOp::Insert(ni) => {
+                            if !in_target {
+                                out_lines.push(new_lines[ni]);
+                            }
+                        }
+                    }
+                }
+                let mut rebuilt = out_lines.join("\n");
+                if new_str.ends_with('\n') && !rebuilt.is_empty() {
+                    rebuilt.push('\n');
+                }
+                self.files.insert(path.clone(), rebuilt);
+            }
         }
         Ok(path)
     }
@@ -227,15 +478,16 @@ impl WasmWorkspaceHarness {
                 (Some(_), None) => "deleted",
                 _ => "modified",
             };
-            let diff = build_unified_diff(&path, old, new);
-            let additions = new.map_or(0, |s| s.lines().count());
-            let deletions = old.map_or(0, |s| s.lines().count());
+            let (diff, hunks) = build_unified_diff(&path, old, new);
+            let additions: usize = hunks.iter().map(|h| h.added).sum();
+            let deletions: usize = hunks.iter().map(|h| h.removed).sum();
             changed.push(json!({
                 "path": path,
                 "status": status,
                 "additions": additions,
                 "deletions": deletions,
                 "diff": diff,
+                "hunks": hunks,
             }));
         }
 
@@ -277,6 +529,13 @@ impl WasmWorkspaceHarness {
                 let replacement = args["replacement"].as_str().unwrap_or("");
                 match self.edit_file(path, target, replacement) {
                     Ok(saved) => json!({ "ok": true, "path": saved }),
+                    Err(msg) => json!({ "ok": false, "error": msg }),
+                }
+            }
+            "delete_file" => {
+                let path = args["path"].as_str().unwrap_or("");
+                match self.delete_file(path) {
+                    Ok(deleted) => json!({ "ok": true, "path": deleted }),
                     Err(msg) => json!({ "ok": false, "error": msg }),
                 }
             }
@@ -557,6 +816,41 @@ impl WasmProteinEngine {
                 mode: mode.to_string(),
             });
         }
+    }
+
+    pub fn observe(
+        &mut self,
+        label: &str,
+        score: f64,
+        cost_ms: f64,
+        threshold: f64,
+        retries: u8,
+        prefer_sandbox: bool,
+    ) -> Value {
+        let next_id = self.trials.iter().map(|t| t.id).max().unwrap_or(0) + 1;
+        let thr = threshold.clamp(0.50, 0.95);
+        let ret = f64::from(retries.clamp(1, 3));
+        let clean_score = score.clamp(0.0, 1.0);
+        let clean_cost = cost_ms.max(50.0);
+        let clean_label = if label.trim().is_empty() {
+            format!("MEASURED · thr {thr:.2} · r{}", ret as u8)
+        } else {
+            label.trim().chars().take(64).collect()
+        };
+        self.trials.push(ProteinTrial {
+            id: next_id,
+            label: clean_label,
+            params: vec![thr, ret, 75.0, 2.0, if prefer_sandbox { 1.0 } else { 0.0 }],
+            score: (clean_score * 1000.0).round() / 1000.0,
+            cost_ms: clean_cost.round(),
+            source: "measured".to_string(),
+            mode: "auto".to_string(),
+        });
+        if self.trials.len() > 64 {
+            let overflow = self.trials.len() - 64;
+            self.trials.drain(0..overflow);
+        }
+        self.state_json()
     }
 
     pub fn reset(&mut self) {
@@ -1035,8 +1329,38 @@ pub fn ws_edit_file(path: &str, target: &str, replacement: &str) -> String {
 }
 
 #[wasm_bindgen]
+pub fn ws_delete_file(path: &str) -> String {
+    RUNTIME.with(|rt| match rt.borrow_mut().workspace.delete_file(path) {
+        Ok(deleted) => json!({ "ok": true, "path": deleted }).to_string(),
+        Err(msg) => json!({ "ok": false, "error": msg }).to_string(),
+    })
+}
+
+#[wasm_bindgen]
+pub fn ws_replace_workspace(files_json: &str) -> String {
+    RUNTIME.with(|rt| {
+        let parsed: Result<BTreeMap<String, String>, _> = serde_json::from_str(files_json);
+        match parsed {
+            Ok(map) => {
+                let count = rt.borrow_mut().workspace.replace_workspace(map);
+                json!({ "ok": true, "files_count": count, "files": rt.borrow().workspace.list_files() }).to_string()
+            }
+            Err(_) => json!({ "ok": false, "error": "Invalid workspace files JSON." }).to_string(),
+        }
+    })
+}
+
+#[wasm_bindgen]
 pub fn ws_revert_file(path: &str) -> String {
     RUNTIME.with(|rt| match rt.borrow_mut().workspace.revert_file(path) {
+        Ok(saved) => json!({ "ok": true, "path": saved }).to_string(),
+        Err(msg) => json!({ "ok": false, "error": msg }).to_string(),
+    })
+}
+
+#[wasm_bindgen]
+pub fn ws_revert_hunk(path: &str, hunk_index: usize) -> String {
+    RUNTIME.with(|rt| match rt.borrow_mut().workspace.revert_hunk(path, hunk_index) {
         Ok(saved) => json!({ "ok": true, "path": saved }).to_string(),
         Err(msg) => json!({ "ok": false, "error": msg }).to_string(),
     })
@@ -1084,6 +1408,23 @@ pub fn protein_sweep(iterations: usize) -> String {
         let mut borrow = rt.borrow_mut();
         borrow.protein.sweep(iterations);
         borrow.protein.state_json().to_string()
+    })
+}
+
+#[wasm_bindgen]
+pub fn protein_observe(
+    label: &str,
+    score: f64,
+    cost_ms: f64,
+    threshold: f64,
+    retries: u8,
+    prefer_sandbox: bool,
+) -> String {
+    RUNTIME.with(|rt| {
+        rt.borrow_mut()
+            .protein
+            .observe(label, score, cost_ms, threshold, retries, prefer_sandbox)
+            .to_string()
     })
 }
 
@@ -1157,11 +1498,43 @@ mod tests {
     }
 
     #[test]
-    fn wasm_protein_sweep_produces_pareto_frontier() {
+    fn wasm_workspace_multi_hunk_diff_and_single_hunk_revert() {
+        let mut ws = WasmWorkspaceHarness::default();
+        let mut init = BTreeMap::new();
+        let lines: Vec<String> = (1..=24).map(|i| format!("line {i}")).collect();
+        init.insert("app.py".to_string(), lines.join("\n") + "\n");
+        assert_eq!(ws.replace_workspace(init), 1);
+
+        let mut modified = lines;
+        modified[1] = "line 2 edited".to_string();
+        modified[20] = "line 21 edited".to_string();
+        ws.write_file("app.py", &(modified.join("\n") + "\n")).unwrap();
+
+        let diff = ws.diff_json();
+        let hunks = diff["changed_files"][0]["hunks"].as_array().unwrap();
+        assert_eq!(hunks.len(), 2);
+
+        ws.revert_hunk("app.py", 0).unwrap();
+        let after = ws.read_file("app.py").unwrap();
+        assert!(!after.contains("line 2 edited"));
+        assert!(after.contains("line 2\n"));
+        assert!(after.contains("line 21 edited"));
+
+        let diff_after = ws.diff_json();
+        assert_eq!(diff_after["changed_files"][0]["hunks"].as_array().unwrap().len(), 1);
+
+        assert!(ws.delete_file("app.py").is_ok());
+        assert!(!ws.list_files().contains(&"app.py".to_string()));
+    }
+
+    #[test]
+    fn wasm_protein_sweep_and_observe_produce_pareto_frontier() {
         let mut protein = WasmProteinEngine::default();
-        protein.sweep(8);
-        let state = protein.state_json();
-        assert_eq!(state["trials"].as_array().unwrap().len(), 8);
+        protein.sweep(6);
+        let state = protein.observe("Arena real run", 0.99, 720.0, 0.80, 2, true);
+        let trials = state["trials"].as_array().unwrap();
+        assert_eq!(trials.len(), 7);
+        assert_eq!(trials.last().unwrap()["source"], "measured");
         assert!(!state["pareto_ids"].as_array().unwrap().is_empty());
     }
 

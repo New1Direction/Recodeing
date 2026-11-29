@@ -9,6 +9,7 @@
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%231b1a25'/%3E%3Cpolygon points='20,6 32,13 32,27 20,34 8,27 8,13' fill='%23a7f3d0' fill-opacity='0.14' stroke='%23c4b5fd' stroke-width='1.8' stroke-linejoin='round'/%3E%3Cpath d='M15.5 26V13.5h5.8a3.6 3.6 0 0 1 0 7.2h-5.8M20.5 20.7L25 26' fill='none' stroke='%23f3f1f8' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='26.5' cy='13' r='2.2' fill='%23a7f3d0'/%3E%3C/svg%3E"
     />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="stylesheet" href="/dashboard.css" />
     <script src="/receipt.js" defer></script>
     <script src="/backdrop.js" defer></script>
@@ -322,6 +323,36 @@
             </span>
             <span>RL Studio</span>
           </button>
+
+          <button
+            type="button"
+            class="rail-item"
+            id="nav-files"
+            role="tab"
+            aria-selected="false"
+            aria-controls="files-view"
+            aria-label="Files"
+          >
+            <span class="rail-icon" aria-hidden="true">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path
+                  d="M3 5.2A1.8 1.8 0 0 1 4.8 3.4h3.6l1.7 1.9h5.1A1.8 1.8 0 0 1 17 7.1v7.7a1.8 1.8 0 0 1-1.8 1.8H4.8A1.8 1.8 0 0 1 3 14.8V5.2z"
+                  fill="currentColor"
+                  fill-opacity="0.14"
+                />
+              </svg>
+            </span>
+            <span>Files</span>
+          </button>
         </nav>
 
         <button
@@ -431,6 +462,15 @@
                 aria-label="Split workspace side-by-side"
                 hidden
               >
+                <button
+                  type="button"
+                  class="split-choice"
+                  role="menuitem"
+                  data-split-target="files"
+                >
+                  <strong>Files &amp; Editor</strong>
+                  <span>Browse files &amp; edit code side-by-side</span>
+                </button>
                 <button
                   type="button"
                   class="split-choice"
@@ -1704,6 +1744,28 @@
                 </div>
               </div>
 
+              <details class="sandbox-advanced" id="sandbox-advanced">
+                <summary>Distro Rootfs &amp; Wisp Network Settings (Unkernel Browser OS)</summary>
+                <div class="sandbox-advanced-grid">
+                  <label class="orch-field">
+                    <span>Custom Distro .erofs URL (optional)</span>
+                    <input
+                      id="sandbox-distro-url"
+                      type="url"
+                      placeholder="https://.../alpine.erofs"
+                    />
+                  </label>
+                  <label class="orch-field">
+                    <span>Wisp Proxy wss:// URL (optional)</span>
+                    <input
+                      id="sandbox-wisp-url"
+                      type="url"
+                      placeholder="wss://wisp.example/"
+                    />
+                  </label>
+                </div>
+              </details>
+
               <div class="sandbox-console-card">
                 <div class="sandbox-console-bar">
                   <span class="sandbox-console-label">Workspace mounted at <code>/work</code></span>
@@ -2286,6 +2348,111 @@
                 </aside>
               </div>
             </section>
+
+            <section
+              class="panel"
+              id="files-view"
+              role="tabpanel"
+              aria-labelledby="nav-files"
+              hidden
+            >
+              <div class="panel-card files-panel-card">
+                <div class="panel-header files-header">
+                  <div>
+                    <h2 id="files-root-label">Workspace Files &amp; Editor</h2>
+                    <p class="files-subtitle">
+                      Browse, edit, save, import real projects (Local Folder / GitHub / .zip), or test directly inside Instant Sandbox.
+                    </p>
+                  </div>
+                  <div class="files-header-actions">
+                    <span class="session-state" id="files-count-pill">0 files</span>
+                    <button type="button" class="button secondary btn-xs" id="files-new-btn">
+                      + New File
+                    </button>
+                    <button type="button" class="button quiet btn-xs" id="files-import-toggle">
+                      Import
+                    </button>
+                    <button type="button" class="button quiet btn-xs" id="files-export-btn">
+                      Export .zip
+                    </button>
+                    <button type="button" class="button quiet btn-xs" id="files-refresh-btn">
+                      Refresh
+                    </button>
+                  </div>
+                </div>
+
+                <div class="files-import-bar" id="files-import-bar" hidden>
+                  <div class="files-import-actions">
+                    <button type="button" class="button secondary btn-xs" id="import-folder-btn">
+                      Open Local Folder
+                    </button>
+                    <button type="button" class="button secondary btn-xs" id="import-zip-btn">
+                      Import .zip
+                    </button>
+                    <input type="file" id="import-zip-input" accept=".zip" hidden />
+                    <div class="files-gh-wrap">
+                      <input
+                        type="text"
+                        id="import-gh-input"
+                        placeholder="owner/repo (e.g. pithings/unkernel)"
+                        aria-label="GitHub repository owner/repo"
+                      />
+                      <button type="button" class="button primary btn-xs" id="import-gh-btn">
+                        Load GitHub Repo
+                      </button>
+                    </div>
+                  </div>
+                  <div class="files-import-status" id="files-import-status">
+                    Tip: drop a .zip archive here or load any public GitHub repo into Browser OS OPFS &amp; /work.
+                  </div>
+                </div>
+
+                <div class="files-ide-grid">
+                  <aside class="files-tree-pane" aria-label="Workspace file tree">
+                    <input
+                      type="search"
+                      id="files-filter"
+                      placeholder="Filter files…"
+                      aria-label="Filter files"
+                    />
+                    <ul id="files-tree" class="files-tree-list"></ul>
+                  </aside>
+
+                  <div class="files-editor-pane">
+                    <div class="files-editor-head">
+                      <div class="files-editor-title">
+                        <code id="ide-editor-path">Select a file…</code>
+                        <span class="editor-dirty-pill" id="editor-dirty-pill" hidden>Modified</span>
+                        <span class="editor-meta" id="editor-meta">0 lines · 0 B</span>
+                      </div>
+                      <div class="files-editor-actions">
+                        <button type="button" class="button primary btn-xs" id="editor-save-btn" disabled>
+                          Save
+                        </button>
+                        <button type="button" class="button secondary btn-xs" id="editor-run-btn" disabled>
+                          Run in Sandbox
+                        </button>
+                        <button type="button" class="button quiet btn-xs" id="editor-delete-btn" disabled>
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                    <div class="editor-wrap">
+                      <pre class="editor-gutter" id="editor-gutter" aria-hidden="true">1</pre>
+                      <textarea
+                        id="editor-textarea"
+                        class="editor-textarea"
+                        spellcheck="false"
+                        autocomplete="off"
+                        autocapitalize="off"
+                        placeholder="Select a file from the explorer or click + New File to start editing…"
+                        aria-label="Code editor"
+                      ></textarea>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
             <div
               class="splitter splitter-pane"
               id="splitter-pane"
@@ -2633,6 +2800,12 @@
           <div class="webgpu-progress-bar" id="webgpu-progress-bar"></div>
         </div>
         <div class="models-banner" id="webgpu-feedback" hidden></div>
+        <div class="native-install-row">
+          <code class="native-install-cmd" id="native-install-cmd">curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh</code>
+          <button type="button" class="button quiet btn-xs" id="copy-install-cmd-btn">
+            Copy CLI Install
+          </button>
+        </div>
       </div>
 
       <div class="theme-pop-section">
@@ -2757,7 +2930,7 @@
       </div>
       <div class="changes-layout">
         <ul class="changes-file-list" id="changes-file-list"></ul>
-        <pre class="changes-diff-preview" id="changes-diff-preview">Select a changed file to inspect its unified diff.</pre>
+        <div class="changes-diff-preview" id="changes-diff-preview">Select a changed file to inspect its unified diff.</div>
       </div>
     </aside>
 

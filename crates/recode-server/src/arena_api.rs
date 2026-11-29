@@ -486,6 +486,36 @@ pub(crate) async fn run_arena(
         run_arena_arm(&exe, &project, &task, verify_cmd.as_deref(), &req.mix_b)
     );
 
+    let mut recorded_count = 0usize;
+    for (arm, mix) in [(&arm_a, &req.mix_a), (&arm_b, &req.mix_b)] {
+        let ok = arm["ok"].as_bool().unwrap_or(false);
+        let elapsed = arm["elapsed_ms"].as_f64().unwrap_or(1000.0).max(50.0);
+        let mode = if mix.subagent_model.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+            "team"
+        } else {
+            "fast"
+        };
+        let label = format!("Arena · {}", arm["label"].as_str().unwrap_or("mix"));
+        if crate::protein_api::record_empirical_observation(
+            &project,
+            &state.protein_manager,
+            crate::protein_api::EmpiricalObservation {
+                label: Some(label),
+                mode: mode.to_string(),
+                confidence_threshold: 0.78,
+                verify_retries: if verify_cmd.is_some() { 2 } else { 1 },
+                handoff_pct: 75,
+                prefer_sandbox: false,
+                score: if ok { 1.0 } else { 0.15 },
+                cost_ms: elapsed,
+            },
+        )
+        .is_ok()
+        {
+            recorded_count += 1;
+        }
+    }
+
     json_response(
         &state,
         StatusCode::OK,
@@ -494,6 +524,8 @@ pub(crate) async fn run_arena(
             "verify_command": verify_cmd,
             "arm_a": arm_a,
             "arm_b": arm_b,
+            "protein_recorded": recorded_count > 0,
+            "recorded_trials": recorded_count,
         }),
     )
 }

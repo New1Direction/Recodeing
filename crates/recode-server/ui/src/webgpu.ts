@@ -43,6 +43,7 @@ export interface RecodeWebGpuApi {
   readonly activeModelId: string | null;
   isMlcLoaded(): boolean;
   lastTokPerSec(): number;
+  resetHistory(): void;
   unloadModel(): Promise<void>;
   probeWebGpu(): Promise<WebGpuHardwareStatus>;
   runComputeBenchmark(): Promise<WebGpuBenchResult>;
@@ -56,7 +57,7 @@ export interface RecodeWebGpuApi {
     wasmApi: Record<string, (...args: never[]) => string> | null,
     onDelta?: (chunk: string) => void,
     linuxExec?: LinuxExecFn | null,
-  ): Promise<{ text: string; toolsUsed: string[]; tokPerSec: number }>;
+  ): Promise<{ text: string; toolsUsed: string[]; tokPerSec: number; steps: number }>;
 }
 
 declare global {
@@ -105,6 +106,7 @@ let mlcEngine: any = null;
 let mlcLive = false;
 let lastTokS = 0;
 let lastProbe: WebGpuHardwareStatus | null = null;
+const chatHistory: Array<{ role: "user" | "assistant"; content: string }> = [];
 
 export function isMlcLoaded(): boolean {
   return Boolean(mlcEngine && mlcLive);
@@ -112,6 +114,10 @@ export function isMlcLoaded(): boolean {
 
 export function lastTokPerSec(): number {
   return lastTokS;
+}
+
+export function resetHistory(): void {
+  chatHistory.length = 0;
 }
 
 export async function unloadModel(): Promise<void> {
@@ -388,39 +394,116 @@ export async function loadModel(
   return { ok: true, modelId: chosen.id, mlcLive: false, message: msg };
 }
 
-function parseToolBlocks(
+interface ToolExecutionResult {
+  readonly summary: string;
+  readonly output: string;
+  readonly ok: boolean;
+}
+
+function truncateToolText(text: string, limit = 2400): string {
+  const s = String(text || "");
+  return s.length > limit ? `${s.slice(0, limit)}\n...[truncated]` : s;
+}
+
+async function parseToolBlocks(
   rawText: string,
   wasmApi: any,
   linuxExec?: LinuxExecFn | null,
-): Promise<string[]> {
-  return (async () => {
-    const used: string[] = [];
-    const blockRe = /```tool\s*\n([\s\S]*?)```/g;
-    let match: RegExpExecArray | null;
-    while ((match = blockRe.exec(rawText)) !== null) {
-      try {
-        const call = JSON.parse(match[1]);
-        const name = String(call.tool || "");
-        if (name === "write_file" && wasmApi?.ws_write_file && call.path) {
-          wasmApi.ws_write_file(String(call.path), String(call.content || ""));
-          used.push(`wasm.write_file(${call.path})`);
-        } else if (name === "edit_file" && wasmApi?.ws_edit_file && call.path) {
+): Promise<ToolExecutionResult[]> {
+  const results: ToolExecutionResult[] = [];
+  const blockRe = /```tool\s*\n([\s\S]*?)```/g;
+  let match: RegExpExecArray | null;
+  let mutated = false;
+  while ((match = blockRe.exec(rawText)) !== null) {
+    try {
+      const call = JSON.parse(match[1]);
+      const name = String(call.tool || "").trim();
+      if (name === "read_file" && wasmApi?.ws_read_file && call.path) {
+        const res = JSON.parse(wasmApi.ws_read_file(String(call.path)));
+        results.push({
+          summary: `wasm.read_file(${call.path})`,
+          ok: Boolean(res?.ok),
+          output: res?.ok
+            ? truncateToolText(String(res.content || ""))
+            : String(res?.error || "read_file failed"),
+        });
+      } else if (name === "write_file" && wasmApi?.ws_write_file && call.path) {
+        const res = JSON.parse(
+          wasmApi.ws_write_file(String(call.path), String(call.content || "")),
+        );
+        mutated = mutated || Boolean(res?.ok);
+        results.push({
+          summary: `wasm.write_file(${call.path})`,
+          ok: Boolean(res?.ok),
+          output: res?.ok
+            ? `Saved ${call.path}`
+            : String(res?.error || "write_file failed"),
+        });
+      } else if (name === "edit_file" && wasmApi?.ws_edit_file && call.path) {
+        const res = JSON.parse(
           wasmApi.ws_edit_file(
             String(call.path),
             String(call.target || ""),
             String(call.replacement || ""),
-          );
-          used.push(`wasm.edit_file(${call.path})`);
-        } else if (name === "exec_linux" && linuxExec && call.command) {
-          await linuxExec(String(call.command));
-          used.push(`linux.exec(${String(call.command).slice(0, 32)})`);
-        }
-      } catch {
-        // Ignore malformed tool fences from small local models.
+          ),
+        );
+        mutated = mutated || Boolean(res?.ok);
+        results.push({
+          summary: `wasm.edit_file(${call.path})`,
+          ok: Boolean(res?.ok),
+          output: res?.ok
+            ? `Edited ${call.path}`
+            : String(res?.error || "edit_file failed"),
+        });
+      } else if (name === "delete_file" && wasmApi?.ws_delete_file && call.path) {
+        const res = JSON.parse(wasmApi.ws_delete_file(String(call.path)));
+        mutated = mutated || Boolean(res?.ok);
+        results.push({
+          summary: `wasm.delete_file(${call.path})`,
+          ok: Boolean(res?.ok),
+          output: res?.ok
+            ? `Deleted ${call.path}`
+            : String(res?.error || "delete_file failed"),
+        });
+      } else if (name === "search_files" && wasmApi?.ws_run_tool && call.query) {
+        const res = JSON.parse(
+          wasmApi.ws_run_tool(
+            "search_files",
+            JSON.stringify({ query: String(call.query) }),
+          ),
+        );
+        results.push({
+          summary: `wasm.search_files(${call.query})`,
+          ok: true,
+          output: truncateToolText(JSON.stringify(res?.hits || [])),
+        });
+      } else if (name === "exec_linux" && linuxExec && call.command) {
+        const cmd = String(call.command);
+        const execOut = await linuxExec(cmd);
+        const combined = [execOut.stdout, execOut.stderr]
+          .filter(Boolean)
+          .join("\n")
+          .trim();
+        results.push({
+          summary: `linux.exec(${cmd.slice(0, 32)})`,
+          ok: Boolean(execOut.ok),
+          output: truncateToolText(
+            `exit=${execOut.exit_code}\n${combined || "(no output)"}`,
+          ),
+        });
       }
+    } catch {
+      // Ignore malformed tool fences from small local models.
     }
-    return used;
-  })();
+  }
+  if (mutated) {
+    try {
+      await (globalThis as any).RecodeBrowserOS?.syncOpfsFromWasm?.();
+    } catch {
+      // Ignore OPFS sync errors.
+    }
+  }
+  return results;
 }
 
 export async function runBrowserPrompt(
@@ -428,12 +511,12 @@ export async function runBrowserPrompt(
   wasmApi: Record<string, (...args: never[]) => string> | null,
   onDelta?: (chunk: string) => void,
   linuxExec?: LinuxExecFn | null,
-): Promise<{ text: string; toolsUsed: string[]; tokPerSec: number }> {
+): Promise<{ text: string; toolsUsed: string[]; tokPerSec: number; steps: number }> {
   const clean = prompt.trim();
   const lower = clean.toLowerCase();
   const toolsUsed: string[] = [];
 
-  // 1. If a real @mlc-ai/web-llm GPU engine is loaded, run genuine streaming GPU inference!
+  // 1. Live @mlc-ai/web-llm WebGPU multi-step autonomous agent loop (up to 4 turns)
   if (mlcEngine && mlcLive) {
     let filesList: string[] = [];
     if (wasmApi) {
@@ -445,42 +528,81 @@ export async function runBrowserPrompt(
     }
     const sysPrompt =
       `You are Recodeing running inside the user's browser on WebGPU with access to \`/work\` files: ${filesList.join(", ")}. ` +
-      `To modify a file or run a command, you may emit a \`\`\`tool JSON block with ` +
-      `{"tool":"write_file","path":"...","content":"..."} or {"tool":"exec_linux","command":"..."}. Keep answers crisp and accurate.`;
+      `You may invoke tools using \`\`\`tool JSON blocks: ` +
+      `{"tool":"read_file","path":"..."}, {"tool":"write_file","path":"...","content":"..."}, ` +
+      `{"tool":"edit_file","path":"...","target":"...","replacement":"..."}, ` +
+      `{"tool":"delete_file","path":"..."}, {"tool":"search_files","query":"..."}, ` +
+      `or {"tool":"exec_linux","command":"..."}. Tool outputs will be returned in the next turn so you can verify edits and fix failures. Keep answers crisp.`;
+
+    const messages: Array<{ role: string; content: string }> = [
+      { role: "system", content: sysPrompt },
+      ...chatHistory.slice(-10),
+      { role: "user", content: clean },
+    ];
+    let fullTranscript = "";
+    let stepCount = 0;
+
     try {
-      const t0 = performance.now();
-      let tokens = 0;
-      let acc = "";
-      const stream = await mlcEngine.chat.completions.create({
-        messages: [
-          { role: "system", content: sysPrompt },
-          { role: "user", content: clean },
-        ],
-        stream: true,
-        temperature: 0.25,
-        max_tokens: 512,
-      });
-      for await (const chunk of stream) {
-        const delta = chunk?.choices?.[0]?.delta?.content || "";
-        if (delta) {
-          tokens += 1;
-          acc += delta;
-          onDelta?.(delta);
+      for (let step = 1; step <= 4; step++) {
+        stepCount = step;
+        const t0 = performance.now();
+        let tokens = 0;
+        let acc = "";
+        const stream = await mlcEngine.chat.completions.create({
+          messages,
+          stream: true,
+          temperature: 0.25,
+          max_tokens: 512,
+        });
+        for await (const chunk of stream) {
+          const delta = chunk?.choices?.[0]?.delta?.content || "";
+          if (delta) {
+            tokens += 1;
+            acc += delta;
+            onDelta?.(delta);
+          }
         }
+        const secs = Math.max(0.05, (performance.now() - t0) / 1000);
+        lastTokS = Number((tokens / secs).toFixed(1));
+        fullTranscript += (fullTranscript ? "\n\n" : "") + acc;
+
+        const executed = await parseToolBlocks(acc, wasmApi, linuxExec);
+        if (executed.length === 0 || step === 4) {
+          for (const ex of executed) toolsUsed.push(ex.summary);
+          break;
+        }
+
+        const obsLines: string[] = [];
+        for (const ex of executed) {
+          toolsUsed.push(ex.summary);
+          obsLines.push(
+            `### ${ex.summary} (${ex.ok ? "ok" : "error"})\n\`\`\`text\n${ex.output}\n\`\`\``,
+          );
+        }
+        const divider = `\n\n> **Step ${step} tool observation**\n\n${obsLines.join("\n\n")}\n\n`;
+        fullTranscript += divider;
+        onDelta?.(divider);
+
+        messages.push({ role: "assistant", content: acc });
+        messages.push({
+          role: "user",
+          content: `Tool outputs from step ${step}:\n${obsLines.join("\n\n")}\nContinue and verify, or provide the concise final answer.`,
+        });
       }
-      const secs = Math.max(0.05, (performance.now() - t0) / 1000);
-      lastTokS = Number((tokens / secs).toFixed(1));
-      const executed = await parseToolBlocks(acc, wasmApi, linuxExec);
-      toolsUsed.push(...executed);
-      return { text: acc, toolsUsed, tokPerSec: lastTokS };
+
+      chatHistory.push({ role: "user", content: clean });
+      chatHistory.push({ role: "assistant", content: fullTranscript.slice(-2400) });
+      while (chatHistory.length > 16) chatHistory.shift();
+      return { text: fullTranscript, toolsUsed, tokPerSec: lastTokS, steps: stepCount };
     } catch (err) {
       mlcLive = false;
       onDelta?.(`\n(WebGPU stream interrupted: ${String(err)})\n`);
     }
   }
 
-  // 2. Zero-download local Wasm + In-Tab Linux harness
+  // 2. Zero-download local Wasm + In-Tab Linux harness (with 2-step edit -> verify loop)
   const replyParts: string[] = [];
+  let steps = 1;
   if (wasmApi) {
     const filesRaw = (wasmApi as any).ws_list_files?.();
     const files = filesRaw ? JSON.parse(filesRaw) : [];
@@ -525,7 +647,7 @@ export async function runBrowserPrompt(
       );
       toolsUsed.push("wasm.read_file(main.py)");
       const content = String(mainRes.content || "");
-      if (!content.includes("format_title")) {
+      if (mainRes.ok && !content.includes("format_title")) {
         const addition =
           "\n\ndef format_title(items):\n    return \", \".join(str(x).strip().title() for x in items)\n";
         (wasmApi as any).ws_write_file?.(
@@ -538,16 +660,32 @@ export async function runBrowserPrompt(
           "from main import format_items, format_title\n\ndef test_format_items():\n    assert format_items([\" a \", \"b\"]) == \"a, b\"\n\ndef test_format_title():\n    assert format_title([\"hello\", \" world\"]) == \"Hello, World\"\n",
         );
         toolsUsed.push("wasm.write_file(test_main.py)");
+        try {
+          await (globalThis as any).RecodeBrowserOS?.syncOpfsFromWasm?.();
+        } catch {
+          // Ignore OPFS sync errors.
+        }
       }
+
+      let verifyNote = "";
+      if (linuxExec) {
+        steps = 2;
+        const verifyCmd = files.includes("main.py") ? "python3 main.py" : "ls -l";
+        const out = await linuxExec(verifyCmd);
+        toolsUsed.push(`linux.exec(${verifyCmd})`);
+        const combined = [out.stdout, out.stderr].filter(Boolean).join("\n").trim();
+        verifyNote = `\n\n**Step 2 verification (\`${verifyCmd}\`, exit ${out.exit_code}):**\n\`\`\`text\n${combined || "(ok)"}\n\`\`\``;
+      }
+
       const diffData = JSON.parse((wasmApi as any).ws_diff_json?.() || "{}");
       const changed = diffData.changed_files?.length || 0;
       replyParts.push(
-        `Edited \`main.py\` and updated \`test_main.py\` inside your **in-browser OPFS + recode-wasm sandbox** (${changed} changed file(s) ready in **Changes**).\n\nExecuted using ${loadedModelId || "local WebGPU + recode-wasm coding harness"} with zero server roundtrips.`,
+        `Edited workspace files inside your **in-browser OPFS + recode-wasm sandbox** (${changed} changed file(s) ready in **Changes**).\n\nExecuted using ${loadedModelId || "local WebGPU + recode-wasm coding harness"} with zero server roundtrips.${verifyNote}`,
       );
     } else {
       const fileList = files.map((f: string) => "`" + f + "`").join(", ");
       replyParts.push(
-        `**Recodeing Browser OS** (Wasm harness + WebGPU ready)\n- Model profile: \`${loadedModelId || VALIDATED_MODELS[1].id}\`\n- Workspace files (${files.length}): ${fileList}\n\nTry asking to **edit \`main.py\`**, **run \`uname -srm\`** in the Linux box, **create a checkpoint**, **open RL Studio**, or **load live WebGPU weights** in **Models**.`,
+        `**Recodeing Browser OS** (Wasm harness + WebGPU ready)\n- Model profile: \`${loadedModelId || VALIDATED_MODELS[1].id}\`\n- Workspace files (${files.length}): ${fileList}\n\nTry asking to **edit \`main.py\`**, **run \`uname -srm\`** in the Linux box, **open Files & Editor**, **create a checkpoint**, or **load live WebGPU weights** in **Models**.`,
       );
     }
   } else {
@@ -557,6 +695,10 @@ export async function runBrowserPrompt(
   }
 
   const fullText = replyParts.join("\n\n");
+  chatHistory.push({ role: "user", content: clean });
+  chatHistory.push({ role: "assistant", content: fullText.slice(-2400) });
+  while (chatHistory.length > 16) chatHistory.shift();
+
   if (onDelta) {
     const words = fullText.split(" ");
     for (let i = 0; i < words.length; i += 6) {
@@ -564,7 +706,7 @@ export async function runBrowserPrompt(
       await new Promise((r) => setTimeout(r, 12));
     }
   }
-  return { text: fullText, toolsUsed, tokPerSec: lastTokS };
+  return { text: fullText, toolsUsed, tokPerSec: lastTokS, steps };
 }
 
 const recodeWebGpu: RecodeWebGpuApi = {
@@ -574,6 +716,7 @@ const recodeWebGpu: RecodeWebGpuApi = {
   },
   isMlcLoaded,
   lastTokPerSec,
+  resetHistory,
   unloadModel,
   probeWebGpu,
   runComputeBenchmark,

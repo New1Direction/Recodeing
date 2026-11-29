@@ -12,6 +12,13 @@ export interface BrowserOsStatus {
   readonly workspaceFiles: readonly string[];
 }
 
+export interface ImportWorkspaceResult {
+  readonly ok: boolean;
+  readonly filesCount: number;
+  readonly source: string;
+  readonly error?: string;
+}
+
 export interface RecodeBrowserOsApi {
   ensureWasm(): Promise<any>;
   getStatus(): Promise<BrowserOsStatus>;
@@ -21,6 +28,9 @@ export interface RecodeBrowserOsApi {
   syncOpfsFromWasm(): Promise<void>;
   runWasmTool(tool: string, args?: Record<string, unknown>): Promise<any>;
   exportWorkspaceZip(): Promise<{ ok: boolean; filesCount: number; bytes: number }>;
+  importLocalFolder(): Promise<ImportWorkspaceResult>;
+  importGithubRepo(repoSpec: string): Promise<ImportWorkspaceResult>;
+  importZipFile(file: File | Blob): Promise<ImportWorkspaceResult>;
 }
 
 declare global {
@@ -64,6 +74,33 @@ export async function ensureWasm(): Promise<any> {
   return wasmModPromise;
 }
 
+async function writeOpfsFile(
+  rootDir: FileSystemDirectoryHandle,
+  relPath: string,
+  content: string,
+): Promise<void> {
+  const parts = relPath.split("/").filter(Boolean);
+  if (parts.length === 0) return;
+  let cur = rootDir;
+  for (let i = 0; i < parts.length - 1; i++) {
+    cur = await cur.getDirectoryHandle(parts[i], { create: true });
+  }
+  const fh = await cur.getFileHandle(parts[parts.length - 1], { create: true });
+  const writable = await fh.createWritable();
+  await writable.write(content);
+  await writable.close();
+}
+
+async function clearOpfsWorkspace(): Promise<void> {
+  try {
+    if (!navigator.storage?.getDirectory) return;
+    const root = await navigator.storage.getDirectory();
+    await (root as any).removeEntry("recode-workspace", { recursive: true });
+  } catch {
+    // Ignore missing OPFS folder.
+  }
+}
+
 export async function syncOpfsFromWasm(): Promise<void> {
   try {
     if (!wasmApi || !navigator.storage?.getDirectory) return;
@@ -73,16 +110,28 @@ export async function syncOpfsFromWasm(): Promise<void> {
     });
     const files: string[] = JSON.parse(wasmApi.ws_list_files());
     for (const rel of files) {
-      if (rel.includes("/")) continue;
       const read = JSON.parse(wasmApi.ws_read_file(rel));
       if (!read?.ok) continue;
-      const fh = await dir.getFileHandle(rel, { create: true });
-      const writable = await fh.createWritable();
-      await writable.write(String(read.content || ""));
-      await writable.close();
+      await writeOpfsFile(dir, rel, String(read.content || ""));
     }
   } catch {
     // OPFS is optional in restricted/private browser contexts.
+  }
+}
+
+async function restoreOpfsDir(
+  dir: FileSystemDirectoryHandle,
+  prefix: string,
+): Promise<void> {
+  for await (const [name, handle] of (dir as any).entries()) {
+    const rel = prefix ? `${prefix}/${name}` : name;
+    if (handle?.kind === "file") {
+      const f = await handle.getFile();
+      const text = await f.text();
+      wasmApi.ws_write_file(rel, text);
+    } else if (handle?.kind === "directory") {
+      await restoreOpfsDir(handle, rel);
+    }
   }
 }
 
@@ -93,13 +142,7 @@ async function restoreOpfsIntoWasm(): Promise<void> {
     const dir = await root.getDirectoryHandle("recode-workspace", {
       create: true,
     });
-    for await (const [name, handle] of (dir as any).entries()) {
-      if (handle?.kind === "file") {
-        const f = await handle.getFile();
-        const text = await f.text();
-        wasmApi.ws_write_file(name, text);
-      }
-    }
+    await restoreOpfsDir(dir, "");
   } catch {
     // Ignore empty or restricted OPFS.
   }
@@ -159,6 +202,7 @@ function formatWasmChanges(raw: any) {
       removed: Number(f.deletions || 0),
       untracked: f.status === "added",
       diff: String(f.diff || ""),
+      hunks: Array.isArray(f.hunks) ? f.hunks : [],
     })),
     checkpoints: (Array.isArray(raw?.checkpoints) ? raw.checkpoints : []).map(
       (cp: any) => ({
@@ -176,6 +220,256 @@ let wasmRlParams = { lr: 0.0025, gamma: 0.96, ent_coef: 0.02, num_envs: 32 };
 let standalonePerm = "workspace";
 let standaloneThreshold = 0.75;
 let standaloneRetries = 2;
+let activeWorkspaceLabel = "OPFS Browser Box";
+
+const SKIP_IMPORT_DIRS = new Set([
+  ".git",
+  "node_modules",
+  "target",
+  "dist",
+  "dist-web",
+  ".next",
+  ".venv",
+  "__pycache__",
+  "__MACOSX",
+]);
+
+function isLikelyTextBytes(bytes: Uint8Array): boolean {
+  const sampleLen = Math.min(bytes.length, 4096);
+  for (let i = 0; i < sampleLen; i++) {
+    if (bytes[i] === 0) return false;
+  }
+  return true;
+}
+
+async function applyImportedWorkspace(
+  filesMap: Record<string, string>,
+  label: string,
+): Promise<ImportWorkspaceResult> {
+  const mod = await ensureWasm();
+  const res = JSON.parse(mod.ws_replace_workspace(JSON.stringify(filesMap)));
+  if (!res?.ok) {
+    return {
+      ok: false,
+      filesCount: 0,
+      source: label,
+      error: res?.error || "Failed to load workspace into recode-wasm.",
+    };
+  }
+  activeWorkspaceLabel = label;
+  await clearOpfsWorkspace();
+  await syncOpfsFromWasm();
+  return {
+    ok: true,
+    filesCount: Number(res.files_count || Object.keys(filesMap).length),
+    source: label,
+  };
+}
+
+export async function importLocalFolder(): Promise<ImportWorkspaceResult> {
+  const picker = (window as any).showDirectoryPicker;
+  if (typeof picker !== "function") {
+    return {
+      ok: false,
+      filesCount: 0,
+      source: "folder",
+      error: "File System Access API (showDirectoryPicker) is unavailable in this browser; use Import .zip or GitHub URL.",
+    };
+  }
+  try {
+    const dirHandle = await picker();
+    const collected: Record<string, string> = {};
+    let total = 0;
+    const walk = async (dir: any, prefix: string): Promise<void> => {
+      for await (const [name, handle] of dir.entries()) {
+        if (total >= 200) break;
+        if (handle.kind === "directory") {
+          if (SKIP_IMPORT_DIRS.has(name)) continue;
+          await walk(handle, prefix ? `${prefix}/${name}` : name);
+        } else if (handle.kind === "file") {
+          const f = await handle.getFile();
+          if (f.size > 256 * 1024) continue;
+          const buf = new Uint8Array(await f.arrayBuffer());
+          if (!isLikelyTextBytes(buf)) continue;
+          const rel = prefix ? `${prefix}/${name}` : name;
+          collected[rel] = new TextDecoder("utf-8", { fatal: false }).decode(buf);
+          total += 1;
+        }
+      }
+    };
+    await walk(dirHandle, "");
+    return await applyImportedWorkspace(collected, `folder:${dirHandle.name || "local"}`);
+  } catch (err) {
+    return {
+      ok: false,
+      filesCount: 0,
+      source: "folder",
+      error: String(err || "Folder selection cancelled."),
+    };
+  }
+}
+
+export async function importGithubRepo(repoSpec: string): Promise<ImportWorkspaceResult> {
+  const cleaned = String(repoSpec || "")
+    .trim()
+    .replace(/^https?:\/\/github\.com\//i, "")
+    .replace(/\.git$/i, "")
+    .replace(/\/+$/, "");
+  const parts = cleaned.split("/").filter(Boolean);
+  if (parts.length < 2) {
+    return {
+      ok: false,
+      filesCount: 0,
+      source: "github",
+      error: "Enter owner/repo or a https://github.com/owner/repo URL.",
+    };
+  }
+  const owner = parts[0];
+  const repo = parts[1];
+  const rawFetch = nativeFetch || window.fetch.bind(window);
+  try {
+    const metaRes = await rawFetch(`https://api.github.com/repos/${owner}/${repo}`);
+    if (!metaRes.ok) {
+      return {
+        ok: false,
+        filesCount: 0,
+        source: `github:${owner}/${repo}`,
+        error: `GitHub API returned ${metaRes.status} for ${owner}/${repo}.`,
+      };
+    }
+    const meta = await metaRes.json();
+    const branch = String(meta.default_branch || "main");
+    const treeRes = await rawFetch(
+      `https://api.github.com/repos/${owner}/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
+    );
+    if (!treeRes.ok) {
+      return {
+        ok: false,
+        filesCount: 0,
+        source: `github:${owner}/${repo}`,
+        error: `Could not read repository tree (${treeRes.status}).`,
+      };
+    }
+    const treeJson = await treeRes.json();
+    const blobs = (Array.isArray(treeJson.tree) ? treeJson.tree : [])
+      .filter(
+        (n: any) =>
+          n?.type === "blob" &&
+          typeof n.path === "string" &&
+          Number(n.size || 0) <= 200 * 1024 &&
+          !n.path.split("/").some((seg: string) => SKIP_IMPORT_DIRS.has(seg)),
+      )
+      .slice(0, 60);
+
+    const collected: Record<string, string> = {};
+    const dec = new TextDecoder("utf-8", { fatal: false });
+    await Promise.all(
+      blobs.map(async (node: any) => {
+        try {
+          const r = await rawFetch(
+            `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(branch)}/${node.path}`,
+          );
+          if (!r.ok) return;
+          const bytes = new Uint8Array(await r.arrayBuffer());
+          if (!isLikelyTextBytes(bytes)) return;
+          collected[node.path] = dec.decode(bytes);
+        } catch {
+          // Skip individual unreadable files.
+        }
+      }),
+    );
+    return await applyImportedWorkspace(collected, `github:${owner}/${repo}`);
+  } catch (err) {
+    return {
+      ok: false,
+      filesCount: 0,
+      source: `github:${owner}/${repo}`,
+      error: String(err || "GitHub import failed."),
+    };
+  }
+}
+
+async function parseZipEntries(buf: ArrayBuffer): Promise<Record<string, string>> {
+  const bytes = new Uint8Array(buf);
+  const view = new DataView(buf);
+  const dec = new TextDecoder("utf-8", { fatal: false });
+  const collected: Record<string, string> = {};
+  let eocdOffset = -1;
+  for (let i = Math.max(0, bytes.length - 65557); i <= bytes.length - 22; i++) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+    }
+  }
+  if (eocdOffset < 0) {
+    throw new Error("Invalid ZIP archive (missing EOCD record).");
+  }
+  const cdOffset = view.getUint32(eocdOffset + 16, true);
+  const totalEntries = view.getUint16(eocdOffset + 10, true);
+  let ptr = cdOffset;
+  let count = 0;
+
+  for (let e = 0; e < totalEntries && ptr + 46 <= bytes.length && count < 200; e++) {
+    if (view.getUint32(ptr, true) !== 0x02014b50) break;
+    const method = view.getUint16(ptr + 10, true);
+    const compSize = view.getUint32(ptr + 20, true);
+    const uncompSize = view.getUint32(ptr + 24, true);
+    const nameLen = view.getUint16(ptr + 28, true);
+    const extraLen = view.getUint16(ptr + 30, true);
+    const commentLen = view.getUint16(ptr + 32, true);
+    const localHeaderOff = view.getUint32(ptr + 42, true);
+    const name = dec.decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen));
+    ptr += 46 + nameLen + extraLen + commentLen;
+
+    if (
+      !name ||
+      name.endsWith("/") ||
+      uncompSize > 256 * 1024 ||
+      name.split("/").some((seg) => SKIP_IMPORT_DIRS.has(seg))
+    ) {
+      continue;
+    }
+    if (localHeaderOff + 30 > bytes.length || view.getUint32(localHeaderOff, true) !== 0x04034b50) {
+      continue;
+    }
+    const lhNameLen = view.getUint16(localHeaderOff + 26, true);
+    const lhExtraLen = view.getUint16(localHeaderOff + 28, true);
+    const dataStart = localHeaderOff + 30 + lhNameLen + lhExtraLen;
+    const compSlice = bytes.subarray(dataStart, dataStart + compSize);
+
+    let payload: Uint8Array | null = null;
+    if (method === 0) {
+      payload = compSlice;
+    } else if (method === 8 && typeof (globalThis as any).DecompressionStream === "function") {
+      try {
+        const ds = new (globalThis as any).DecompressionStream("deflate-raw");
+        const stream = new Blob([compSlice]).stream().pipeThrough(ds);
+        payload = new Uint8Array(await new Response(stream).arrayBuffer());
+      } catch {
+        payload = null;
+      }
+    }
+    if (!payload || !isLikelyTextBytes(payload)) continue;
+    collected[name] = dec.decode(payload);
+    count += 1;
+  }
+  return collected;
+}
+
+export async function importZipFile(file: File | Blob): Promise<ImportWorkspaceResult> {
+  try {
+    const buf = await file.arrayBuffer();
+    const collected = await parseZipEntries(buf);
+    const fileName = (file as File).name || "archive.zip";
+    return await applyImportedWorkspace(collected, `zip:${fileName}`);
+  } catch (err) {
+    return {
+      ok: false,
+      filesCount: 0,
+      source: "zip",
+      error: String(err || "Could not read ZIP file."),
+    };
+  }
+}
 
 export async function installStandaloneFetch(): Promise<void> {
   if (standaloneInstalled) return;
@@ -209,6 +503,10 @@ export async function installStandaloneFetch(): Promise<void> {
         String(parsedBody.preset || "unkernel-alpine"),
         Boolean(parsedBody.network ?? parsedBody.allow_net),
         mod,
+        {
+          distroUrl: parsedBody.distro_url ? String(parsedBody.distro_url) : undefined,
+          wispUrl: parsedBody.wisp_url ? String(parsedBody.wisp_url) : undefined,
+        },
       );
       return jsonResp(st);
     }
@@ -228,6 +526,19 @@ export async function installStandaloneFetch(): Promise<void> {
     if (pathname === "/api/protein/sweep") {
       const iters = Number(parsedBody.iterations || 8);
       return jsonResp(JSON.parse(mod.protein_sweep(iters)));
+    }
+    if (pathname === "/api/protein/observe") {
+      const res = JSON.parse(
+        mod.protein_observe(
+          String(parsedBody.label || "Browser Run"),
+          Number(parsedBody.score ?? 1),
+          Number(parsedBody.cost_ms ?? 500),
+          Number(parsedBody.confidence_threshold ?? standaloneThreshold),
+          Number(parsedBody.verify_retries ?? standaloneRetries),
+          Boolean(parsedBody.prefer_sandbox ?? true),
+        ),
+      );
+      return jsonResp(res);
     }
     if (pathname === "/api/protein/reset") {
       return jsonResp(JSON.parse(mod.protein_reset()));
@@ -315,10 +626,88 @@ export async function installStandaloneFetch(): Promise<void> {
       await syncOpfsFromWasm();
       return jsonResp(formatWasmChanges(JSON.parse(mod.ws_diff_json())));
     }
+    if (pathname === "/api/changes/revert-hunk") {
+      const res = JSON.parse(
+        mod.ws_revert_hunk(
+          String(parsedBody.path || ""),
+          Number(parsedBody.hunk_index ?? 0),
+        ),
+      );
+      if (!res?.ok) {
+        return jsonResp(
+          { error: "revert_hunk_failed", message: res?.error || "Could not revert hunk." },
+          400,
+        );
+      }
+      await syncOpfsFromWasm();
+      return jsonResp(formatWasmChanges(JSON.parse(mod.ws_diff_json())));
+    }
     if (pathname === "/api/changes/rewind") {
       mod.ws_rewind(String(parsedBody.id || ""));
       await syncOpfsFromWasm();
       return jsonResp(formatWasmChanges(JSON.parse(mod.ws_diff_json())));
+    }
+
+    // Virtual Files & Inline Editor via recode-wasm + OPFS
+    if (pathname === "/api/files") {
+      const paths: string[] = JSON.parse(mod.ws_list_files());
+      const files = paths.map((p) => {
+        const read = JSON.parse(mod.ws_read_file(p));
+        const len = typeof read?.content === "string" ? read.content.length : 0;
+        return { path: p, size: len };
+      });
+      return jsonResp({
+        root: "browser-opfs://workspace",
+        project_name: activeWorkspaceLabel,
+        files,
+      });
+    }
+    if (pathname === "/api/files/read") {
+      const targetPath = String(parsedBody.path || "");
+      const read = JSON.parse(mod.ws_read_file(targetPath));
+      if (!read?.ok) {
+        return jsonResp(
+          { error: "not_found", message: read?.error || "File not found." },
+          400,
+        );
+      }
+      const content = String(read.content || "");
+      return jsonResp({
+        path: targetPath,
+        content,
+        size: content.length,
+        lines: Math.max(1, content.split("\n").length),
+      });
+    }
+    if (pathname === "/api/files/write") {
+      const targetPath = String(parsedBody.path || "");
+      const content = String(parsedBody.content ?? "");
+      const saved = JSON.parse(mod.ws_write_file(targetPath, content));
+      if (!saved?.ok) {
+        return jsonResp(
+          { error: "write_failed", message: saved?.error || "Could not write file." },
+          400,
+        );
+      }
+      await syncOpfsFromWasm();
+      return jsonResp({
+        ok: true,
+        path: String(saved.path || targetPath),
+        size: content.length,
+        lines: Math.max(1, content.split("\n").length),
+      });
+    }
+    if (pathname === "/api/files/delete") {
+      const targetPath = String(parsedBody.path || "");
+      const del = JSON.parse(mod.ws_delete_file(targetPath));
+      if (!del?.ok) {
+        return jsonResp(
+          { error: "delete_failed", message: del?.error || "Could not delete file." },
+          400,
+        );
+      }
+      await syncOpfsFromWasm();
+      return jsonResp({ ok: true, path: String(del.path || targetPath) });
     }
 
     if (pathname === "/api/permissions") {
@@ -476,6 +865,9 @@ const recodeBrowserOs: RecodeBrowserOsApi = {
   syncOpfsFromWasm,
   runWasmTool,
   exportWorkspaceZip,
+  importLocalFolder,
+  importGithubRepo,
+  importZipFile,
 };
 
 globalThis.RecodeBrowserOS = recodeBrowserOs;

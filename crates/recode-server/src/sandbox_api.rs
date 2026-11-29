@@ -79,6 +79,8 @@ struct ExecSandboxRequest {
     command: String,
     #[serde(default)]
     timeout_ms: Option<u64>,
+    #[serde(default)]
+    record_protein: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -288,20 +290,49 @@ pub(crate) async fn exec_sandbox(
     };
 
     let cmd = req.command;
+    let cmd_preview = cmd.trim().chars().take(36).collect::<String>();
     let timeout = req.timeout_ms.unwrap_or(60_000).clamp(1_000, 300_000);
+    let should_record = req.record_protein.unwrap_or_else(|| {
+        let low = cmd.to_ascii_lowercase();
+        low.contains("test")
+            || low.contains("pytest")
+            || low.contains("cargo check")
+            || low.contains("cargo test")
+            || low.contains("npm run")
+    });
     let result = tokio::task::spawn_blocking(move || handle.exec(&cmd, Some("/work"), timeout)).await;
 
     match result {
-        Ok(Ok(res)) => json_response(
-            &state,
-            StatusCode::OK,
-            json!({
-                "stdout": redact_string(&res.stdout).0,
-                "stderr": redact_string(&res.stderr).0,
-                "exit_code": res.exit_code,
-                "duration_ms": res.duration_ms,
-            }),
-        ),
+        Ok(Ok(res)) => {
+            if should_record {
+                let project = state.current_project();
+                let _ = crate::protein_api::record_empirical_observation(
+                    &project,
+                    &state.protein_manager,
+                    crate::protein_api::EmpiricalObservation {
+                        label: Some(format!("Sandbox · {cmd_preview}")),
+                        mode: "auto".to_string(),
+                        confidence_threshold: 0.78,
+                        verify_retries: 2,
+                        handoff_pct: 75,
+                        prefer_sandbox: true,
+                        score: if res.exit_code == 0 { 1.0 } else { 0.1 },
+                        cost_ms: (res.duration_ms as f64).max(50.0),
+                    },
+                );
+            }
+            json_response(
+                &state,
+                StatusCode::OK,
+                json!({
+                    "stdout": redact_string(&res.stdout).0,
+                    "stderr": redact_string(&res.stderr).0,
+                    "exit_code": res.exit_code,
+                    "duration_ms": res.duration_ms,
+                    "protein_recorded": should_record,
+                }),
+            )
+        }
         Ok(Err(message)) => json_response(
             &state,
             StatusCode::BAD_REQUEST,

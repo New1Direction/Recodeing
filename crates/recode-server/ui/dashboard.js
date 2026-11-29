@@ -345,6 +345,35 @@ const ui = Object.fromEntries(
     "webgpu-progress-bar",
     "webgpu-feedback",
     "export-zip-btn",
+    "native-install-cmd",
+    "copy-install-cmd-btn",
+    "sandbox-distro-url",
+    "sandbox-wisp-url",
+    "nav-files",
+    "files-view",
+    "files-root-label",
+    "files-count-pill",
+    "files-new-btn",
+    "files-import-toggle",
+    "files-export-btn",
+    "files-refresh-btn",
+    "files-import-bar",
+    "import-folder-btn",
+    "import-zip-btn",
+    "import-zip-input",
+    "import-gh-input",
+    "import-gh-btn",
+    "files-import-status",
+    "files-filter",
+    "files-tree",
+    "ide-editor-path",
+    "editor-dirty-pill",
+    "editor-meta",
+    "editor-save-btn",
+    "editor-run-btn",
+    "editor-delete-btn",
+    "editor-gutter",
+    "editor-textarea",
   ].map((id) => [id, $(id)]),
 );
 const appShell = document.querySelector(".app-shell");
@@ -694,6 +723,7 @@ function getViewMap() {
     cli: { nav: ui["nav-cli"], panel: ui["cli-view"], label: "Claude & Codex CLI", shortLabel: "CLI" },
     aside: { nav: ui["nav-aside"], panel: ui["aside-view"], label: "Recode Aside", shortLabel: "Aside" },
     rl: { nav: ui["nav-rl"], panel: ui["rl-view"], label: "RL Studio", shortLabel: "RL Studio" },
+    files: { nav: ui["nav-files"], panel: ui["files-view"], label: "Files & Editor", shortLabel: "Files" },
   };
 }
 
@@ -714,6 +744,9 @@ function ensureViewLoaded(view) {
   }
   if (view === "rl") {
     void loadRlStatus();
+  }
+  if (view === "files") {
+    void loadFilesList();
   }
 }
 
@@ -1411,6 +1444,7 @@ async function startNewSession() {
       return;
     }
     clearTimelineEntries();
+    window.RecodeWebGPU?.resetHistory?.();
     if (ui["session-config"]) ui["session-config"].open = false;
     ended = false;
     finishing = false;
@@ -2359,6 +2393,7 @@ ui["nav-sandbox"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("
 ui["nav-cli"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("cli") : switchView("cli")));
 ui["nav-aside"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("aside") : switchView("aside")));
 ui["nav-rl"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("rl") : switchView("rl")));
+ui["nav-files"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("files") : switchView("files")));
 ui["saved-sessions-refresh"]?.addEventListener("click", () => loadSavedTakes());
 ui["saved-sessions-new"]?.addEventListener("click", () => {
   pendingAction = startNewSession();
@@ -2542,8 +2577,8 @@ document.addEventListener("keydown", (event) => {
     setSplitView(layoutState.splitView ? "off" : "aside");
     return;
   }
-  if (hasMod && !event.shiftKey && ui["cmdk-modal"]?.hidden && ["1", "2", "3", "4", "5", "6", "7"].includes(event.key)) {
-    const viewOrder = ["session", "sessions", "swarm", "sandbox", "cli", "aside", "rl"];
+  if (hasMod && !event.shiftKey && ui["cmdk-modal"]?.hidden && ["1", "2", "3", "4", "5", "6", "7", "8"].includes(event.key)) {
+    const viewOrder = ["session", "sessions", "swarm", "sandbox", "cli", "aside", "rl", "files"];
     const target = viewOrder[Number(event.key) - 1];
     if (target) {
       event.preventDefault();
@@ -3425,6 +3460,9 @@ async function loadSandboxStatus() {
     if (!res.ok) return;
     const data = await res.json();
     sandboxPresets = Array.isArray(data.presets) ? data.presets : [];
+    if (window.RecodeBrowserOS?.isStandalone?.() && selectedSandboxPreset === "quick" && !data.active) {
+      selectedSandboxPreset = sandboxPresets[0]?.id || "unkernel-base";
+    }
     if (!sandboxPresets.some((p) => p.id === selectedSandboxPreset) && sandboxPresets[0]) {
       selectedSandboxPreset = sandboxPresets[0].id;
     }
@@ -3455,11 +3493,26 @@ async function startSandbox() {
   renderSandboxControls(null);
   try {
     const net = Boolean(ui["sandbox-net-toggle"]?.checked);
+    const distroUrl = safe(ui["sandbox-distro-url"]?.value || "").trim();
+    const wispUrl = safe(ui["sandbox-wisp-url"]?.value || "").trim();
+    try {
+      if (distroUrl) window.localStorage?.setItem("recode.unkernel.distroUrl", distroUrl);
+      else window.localStorage?.removeItem("recode.unkernel.distroUrl");
+      if (wispUrl) window.localStorage?.setItem("recode.unkernel.wispUrl", wispUrl);
+      else window.localStorage?.removeItem("recode.unkernel.wispUrl");
+    } catch {
+      // Ignore storage errors.
+    }
     const res = await fetch("/api/sandbox/start", {
       method: "POST",
       credentials: "same-origin",
       headers: apiHeaders(true),
-      body: JSON.stringify({ preset: selectedSandboxPreset, network: net }),
+      body: JSON.stringify({
+        preset: selectedSandboxPreset,
+        network: net,
+        distro_url: distroUrl || null,
+        wisp_url: wispUrl || null,
+      }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -3532,6 +3585,9 @@ async function runSandboxCommand(command) {
     if (data.stderr) appendSandboxOutput(data.stderr);
     if (Number(data.exit_code) !== 0) {
       appendSandboxOutput(`[exit ${Number(data.exit_code)}]`);
+    }
+    if (data.protein_recorded) {
+      void loadProteinState();
     }
   } catch (err) {
     appendSandboxOutput(`[error: ${safe(err?.message || "Request failed")}]`);
@@ -4222,7 +4278,49 @@ function renderChangesUi(data) {
   const activeFile = files.find((f) => f.path === selectedDiffPath) || files[0];
   if (preview && activeFile) {
     preview.classList.remove("is-empty");
-    preview.textContent = safe(activeFile.diff || "(binary or empty diff)");
+    const hunks = Array.isArray(activeFile.hunks) ? activeFile.hunks : [];
+    if (hunks.length > 0 && !activeFile.untracked) {
+      preview.classList.add("has-hunks");
+      preview.replaceChildren();
+      for (const h of hunks) {
+        const card = document.createElement("div");
+        card.className = "diff-hunk";
+
+        const head = document.createElement("div");
+        head.className = "diff-hunk-head";
+        const hdrSpan = document.createElement("span");
+        hdrSpan.className = "diff-hunk-hdr-text";
+        hdrSpan.textContent = safe(`${h.header || "@@"} (+${Number(h.added || 0)}/-${Number(h.removed || 0)})`);
+
+        const hRevBtn = document.createElement("button");
+        hRevBtn.type = "button";
+        hRevBtn.className = "button quiet btn-xs";
+        hRevBtn.textContent = "Revert hunk";
+        hRevBtn.addEventListener("click", () => {
+          pendingAction = revertChangedHunk(activeFile.path, Number(h.index ?? 0));
+        });
+        head.append(hdrSpan, hRevBtn);
+
+        const body = document.createElement("div");
+        body.className = "diff-hunk-body";
+        for (const ln of Array.isArray(h.lines) ? h.lines : []) {
+          const lineEl = document.createElement("span");
+          const s = safe(ln);
+          lineEl.className = s.startsWith("+")
+            ? "diff-line diff-line-add"
+            : s.startsWith("-")
+              ? "diff-line diff-line-del"
+              : "diff-line diff-line-ctx";
+          lineEl.textContent = s;
+          body.append(lineEl);
+        }
+        card.append(head, body);
+        preview.append(card);
+      }
+    } else {
+      preview.classList.remove("has-hunks");
+      preview.textContent = safe(activeFile.diff || "(binary or empty diff)");
+    }
   }
 }
 
@@ -4281,8 +4379,37 @@ async function revertChangedFile(path, untracked) {
     }
     renderChangesUi(data);
     setBanner(ui["changes-feedback"], `Reverted ${path}.`, "ok");
+    if (typeof currentEditorPath === "string" && currentEditorPath === path) {
+      void openEditorFile(path, true);
+    }
   } catch {
     setBanner(ui["changes-feedback"], "Network error while reverting file.", "error");
+  } finally {
+    pendingAction = null;
+  }
+}
+
+async function revertChangedHunk(path, hunkIndex) {
+  try {
+    setBanner(ui["changes-feedback"], `Reverting hunk #${hunkIndex + 1} in ${path}...`);
+    const res = await fetch("/api/changes/revert-hunk", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ path, hunk_index: hunkIndex }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["changes-feedback"], data.message || "Could not revert hunk.", "error");
+      return;
+    }
+    renderChangesUi(data);
+    setBanner(ui["changes-feedback"], `Reverted hunk #${hunkIndex + 1} in ${path}.`, "ok");
+    if (typeof currentEditorPath === "string" && currentEditorPath === path) {
+      void openEditorFile(path, true);
+    }
+  } catch {
+    setBanner(ui["changes-feedback"], "Network error while reverting hunk.", "error");
   } finally {
     pendingAction = null;
   }
@@ -4507,9 +4634,15 @@ async function runArenaComparison() {
     }
     setBanner(
       ui["arena-feedback"],
-      data.note || "Comparison completed.",
+      data.note ||
+        (data.protein_recorded
+          ? "Comparison completed & empirical trials recorded to Protein Pareto."
+          : "Comparison completed."),
       data.mode === "live" ? "ok" : "",
     );
+    if (data.protein_recorded) {
+      void loadProteinState();
+    }
   } catch {
     setBanner(ui["arena-feedback"], "Network error while running Arena comparison.", "error");
   } finally {
@@ -4971,6 +5104,22 @@ async function executeSlashCommand(parsed) {
       }
       return;
     }
+    case "files": {
+      switchView("files");
+      if (args) {
+        void loadFilesList().then(() => openEditorFile(args.trim()));
+      }
+      return;
+    }
+    case "import": {
+      switchView("files");
+      if (ui["files-import-bar"]) ui["files-import-bar"].hidden = false;
+      if (args && ui["import-gh-input"]) {
+        ui["import-gh-input"].value = args.trim();
+        void importGithubRepoUi();
+      }
+      return;
+    }
     case "changes": {
       openChangesModal();
       return;
@@ -5012,7 +5161,7 @@ async function executeSlashCommand(parsed) {
         setSplitView("off");
         return;
       }
-      if (["aside", "cli", "sandbox", "swarm", "sessions", "session", "rl", "swap", "off"].includes(target)) {
+      if (["files", "aside", "cli", "sandbox", "swarm", "sessions", "session", "rl", "swap", "off"].includes(target)) {
         setSplitView(target);
         return;
       }
@@ -5020,7 +5169,7 @@ async function executeSlashCommand(parsed) {
         "warning",
         "Unknown split target",
         args,
-        "Use `/split aside`, `/split rl`, `/split cli`, `/split sandbox`, `/split swarm`, `/split sessions`, `/split swap`, or `/split off`.",
+        "Use `/split files`, `/split aside`, `/split rl`, `/split cli`, `/split sandbox`, `/split swarm`, `/split sessions`, `/split swap`, or `/split off`.",
       );
       return;
     }
@@ -6112,6 +6261,31 @@ function buildCmdkCatalog() {
       },
     },
     {
+      title: "Open Files & Editor",
+      desc: "Browse workspace files, edit code, or import GitHub repos & folders (/files)",
+      cat: "Files",
+      keywords: "files editor tree code import github zip",
+      run: () => switchView("files"),
+    },
+    {
+      title: "Split with Files & Editor",
+      desc: "Inspect & edit code files side-by-side with your thread (/split files)",
+      cat: "Split",
+      keywords: "split files editor side by side",
+      run: () => setSplitView("files"),
+    },
+    {
+      title: "Import Project into Browser OS",
+      desc: "Open local folder, public GitHub repo, or .zip archive (/import)",
+      cat: "Files",
+      keywords: "import github repo folder zip clone",
+      run: () => {
+        switchView("files");
+        if (ui["files-import-bar"]) ui["files-import-bar"].hidden = false;
+        ui["import-gh-input"]?.focus();
+      },
+    },
+    {
       title: "Export Browser Workspace (.zip)",
       desc: "Download all OPFS / recode-wasm workspace files locally (/export)",
       cat: "Workspace",
@@ -6159,6 +6333,7 @@ function buildCmdkCatalog() {
     ["cli", "Claude & Codex CLI", "⌘5"],
     ["aside", "Recode Aside", "⌘6"],
     ["rl", "RL Studio", "⌘7"],
+    ["files", "Files & Editor", "⌘8"],
   ];
   for (const [id, label, keyHint] of viewEntries) {
     items.push({
@@ -6405,8 +6580,10 @@ function renderProteinState(data) {
   const chosen = trials.find((t) => t.id === selectedProteinTrialId);
   if (ui["protein-selected-summary"]) {
     if (chosen) {
+      const srcTag = chosen.source === "measured" ? "Measured" : "Surrogate";
+      const rateVerb = chosen.source === "measured" ? "measured" : "est. pass";
       ui["protein-selected-summary"].textContent =
-        `Selected #${chosen.id} (${safe(chosen.label)}): ${chosen.pass_rate_pct}% est. pass rate · ${Math.round(chosen.cost_ms)}ms · retries=${chosen.params.verify_retries} · handoff=${chosen.params.handoff_pct}% · sandbox=${chosen.params.prefer_sandbox ? "on" : "off"}`;
+        `Selected #${chosen.id} [${srcTag}] (${safe(chosen.label)}): ${chosen.pass_rate_pct}% ${rateVerb} · ${Math.round(chosen.cost_ms)}ms · retries=${chosen.params.verify_retries} · handoff=${chosen.params.handoff_pct}% · sandbox=${chosen.params.prefer_sandbox ? "on" : "off"}`;
     } else {
       ui["protein-selected-summary"].textContent =
         "Select any dot on the Pareto curve or run a sweep to inspect configurations.";
@@ -6927,3 +7104,394 @@ ui["webgpu-bench-btn"]?.addEventListener("click", () => void runWebGpuBenchUi())
 ui["webgpu-load-btn"]?.addEventListener("click", () => void loadWebGpuModelUi());
 ui["wasm-check-btn"]?.addEventListener("click", () => void verifyWasmUi());
 ui["export-zip-btn"]?.addEventListener("click", () => void exportBrowserZipUi());
+
+// ---------- Native CLI Install Copy & Sandbox Advanced Settings Hydration ----------
+try {
+  const savedDistro = window.localStorage?.getItem("recode.unkernel.distroUrl") || "";
+  const savedWisp = window.localStorage?.getItem("recode.unkernel.wispUrl") || "";
+  if (ui["sandbox-distro-url"] && savedDistro) ui["sandbox-distro-url"].value = savedDistro;
+  if (ui["sandbox-wisp-url"] && savedWisp) ui["sandbox-wisp-url"].value = savedWisp;
+} catch {
+  // Ignore localStorage restrictions.
+}
+
+ui["copy-install-cmd-btn"]?.addEventListener("click", async () => {
+  const cmd = ui["native-install-cmd"]?.textContent?.trim() ||
+    "curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh";
+  try {
+    await navigator.clipboard?.writeText(cmd);
+    if (ui["copy-install-cmd-btn"]) {
+      ui["copy-install-cmd-btn"].textContent = "Copied!";
+      setTimeout(() => {
+        if (ui["copy-install-cmd-btn"]) ui["copy-install-cmd-btn"].textContent = "Copy CLI Install";
+      }, 1600);
+    }
+  } catch {
+    setBanner(ui["webgpu-feedback"], cmd, "ok");
+  }
+});
+
+// ---------- Workspace File Explorer, Code Editor & Project Importers ----------
+let workspaceFilesList = [];
+let currentEditorPath = null;
+let currentEditorSavedContent = "";
+let editorDirty = false;
+
+function formatBytes(n) {
+  const bytes = Number(n || 0);
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function updateEditorDirtyState() {
+  const ta = ui["editor-textarea"];
+  if (!ta) return;
+  editorDirty = Boolean(currentEditorPath && ta.value !== currentEditorSavedContent);
+  if (ui["editor-dirty-pill"]) ui["editor-dirty-pill"].hidden = !editorDirty;
+  if (ui["editor-save-btn"]) ui["editor-save-btn"].disabled = !currentEditorPath || !editorDirty;
+  if (ui["editor-run-btn"]) ui["editor-run-btn"].disabled = !currentEditorPath;
+  if (ui["editor-delete-btn"]) ui["editor-delete-btn"].disabled = !currentEditorPath;
+  updateEditorGutter();
+}
+
+function updateEditorGutter() {
+  const ta = ui["editor-textarea"];
+  const gutter = ui["editor-gutter"];
+  if (!ta || !gutter) return;
+  const val = ta.value || "";
+  const lines = Math.max(1, val.split("\n").length);
+  const nums = [];
+  for (let i = 1; i <= Math.min(lines, 4000); i++) nums.push(String(i));
+  gutter.textContent = nums.join("\n");
+  if (ui["editor-meta"]) {
+    ui["editor-meta"].textContent = `${lines} lines · ${formatBytes(val.length)}`;
+  }
+}
+
+function renderFilesTree() {
+  const list = ui["files-tree"];
+  if (!list) return;
+  const q = safe(ui["files-filter"]?.value || "").trim().toLowerCase();
+  const filtered = q
+    ? workspaceFilesList.filter((f) => String(f.path || "").toLowerCase().includes(q))
+    : workspaceFilesList;
+
+  list.replaceChildren();
+  if (filtered.length === 0) {
+    const li = document.createElement("li");
+    li.className = "saved-takes-empty";
+    li.textContent = workspaceFilesList.length === 0 ? "No files in workspace." : "No matching files.";
+    list.append(li);
+    return;
+  }
+
+  for (const f of filtered) {
+    const li = document.createElement("li");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `files-tree-item${f.path === currentEditorPath ? " active" : ""}`;
+    btn.title = safe(f.path);
+
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "files-tree-name";
+    nameSpan.textContent = safe(f.path);
+
+    const sizeSpan = document.createElement("span");
+    sizeSpan.className = "files-tree-size";
+    sizeSpan.textContent = formatBytes(f.size);
+
+    btn.append(nameSpan, sizeSpan);
+    btn.addEventListener("click", () => void openEditorFile(f.path));
+    li.append(btn);
+    list.append(li);
+  }
+}
+
+async function loadFilesList() {
+  try {
+    const res = await fetch("/api/files", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    workspaceFilesList = Array.isArray(data.files) ? data.files : [];
+    if (ui["files-root-label"] && data.project_name) {
+      ui["files-root-label"].textContent = `${safe(data.project_name)} — Files & Editor`;
+    }
+    if (ui["files-count-pill"]) {
+      ui["files-count-pill"].textContent = `${workspaceFilesList.length} files`;
+    }
+    renderFilesTree();
+    if (!currentEditorPath && workspaceFilesList.length > 0) {
+      const preferred =
+        workspaceFilesList.find((f) => f.path === "main.py" || f.path === "README.md") ||
+        workspaceFilesList[0];
+      if (preferred) void openEditorFile(preferred.path);
+    }
+  } catch {
+    // Non-fatal in disconnected views.
+  }
+}
+
+async function openEditorFile(path, force = false) {
+  if (!path) return;
+  if (!force && editorDirty && currentEditorPath !== path) {
+    if (!window.confirm(`Discard unsaved edits in ${currentEditorPath}?`)) return;
+  }
+  try {
+    const res = await fetch("/api/files/read", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ path }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (ui["files-import-status"]) {
+        ui["files-import-status"].textContent = safe(data.message || "Could not open file.");
+      }
+      return;
+    }
+    currentEditorPath = String(data.path || path);
+    currentEditorSavedContent = String(data.content || "");
+    if (ui["ide-editor-path"]) ui["ide-editor-path"].textContent = safe(currentEditorPath);
+    if (ui["editor-textarea"]) {
+      ui["editor-textarea"].value = currentEditorSavedContent;
+      ui["editor-textarea"].scrollTop = 0;
+    }
+    renderFilesTree();
+    updateEditorDirtyState();
+  } catch {
+    // Ignore read errors.
+  }
+}
+
+async function saveEditorFile() {
+  if (!currentEditorPath || !ui["editor-textarea"]) return;
+  const content = ui["editor-textarea"].value;
+  if (ui["editor-save-btn"]) ui["editor-save-btn"].disabled = true;
+  try {
+    const res = await fetch("/api/files/write", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ path: currentEditorPath, content }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      window.alert(safe(data.message || "Could not save file."));
+      return;
+    }
+    currentEditorSavedContent = content;
+    updateEditorDirtyState();
+    await loadFilesList();
+    void loadChanges(false);
+    if (ui["files-import-status"]) {
+      ui["files-import-status"].textContent = `Saved ${safe(currentEditorPath)} (${formatBytes(content.length)}).`;
+    }
+  } finally {
+    updateEditorDirtyState();
+  }
+}
+
+async function createNewEditorFile() {
+  const raw = window.prompt("New relative file path (e.g. src/utils.py):", "notes.md");
+  const clean = safe(raw || "").trim();
+  if (!clean) return;
+  const res = await fetch("/api/files/write", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: apiHeaders(true),
+    body: JSON.stringify({ path: clean, content: "" }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    window.alert(safe(data.message || "Could not create file."));
+    return;
+  }
+  await loadFilesList();
+  await openEditorFile(data.path || clean, true);
+  void loadChanges(false);
+  ui["editor-textarea"]?.focus();
+}
+
+async function deleteCurrentEditorFile() {
+  if (!currentEditorPath) return;
+  if (!window.confirm(`Delete ${currentEditorPath}?`)) return;
+  const target = currentEditorPath;
+  const res = await fetch("/api/files/delete", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: apiHeaders(true),
+    body: JSON.stringify({ path: target }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    window.alert(safe(data.message || "Could not delete file."));
+    return;
+  }
+  currentEditorPath = null;
+  currentEditorSavedContent = "";
+  if (ui["ide-editor-path"]) ui["ide-editor-path"].textContent = "Select a file…";
+  if (ui["editor-textarea"]) ui["editor-textarea"].value = "";
+  updateEditorDirtyState();
+  await loadFilesList();
+  void loadChanges(false);
+}
+
+function runCurrentFileInSandbox() {
+  if (!currentEditorPath) return;
+  const p = currentEditorPath;
+  let cmd = `head -n 40 ${p}`;
+  if (p.endsWith(".py")) cmd = p.includes("test") ? `python3 -m pytest ${p}` : `python3 ${p}`;
+  else if (p.endsWith(".js") || p.endsWith(".mjs")) cmd = `node ${p}`;
+  else if (p.endsWith(".sh")) cmd = `sh ${p}`;
+  if (ui["files-import-status"] && editorDirty) {
+    void saveEditorFile();
+  }
+  if (currentView === "files") {
+    setSplitView("sandbox");
+  } else {
+    switchView("sandbox");
+  }
+  void runSandboxCommand(cmd);
+}
+
+async function importLocalFolderUi() {
+  if (!window.RecodeBrowserOS?.isStandalone?.()) {
+    if (ui["files-import-status"]) {
+      ui["files-import-status"].textContent =
+        "Running in Local Studio — use the workspace switcher in the header to open a local folder directly on disk.";
+    }
+    return;
+  }
+  if (ui["files-import-status"]) ui["files-import-status"].textContent = "Opening folder picker…";
+  const res = await window.RecodeBrowserOS.importLocalFolder();
+  if (res.ok) {
+    currentEditorPath = null;
+    if (ui["files-import-status"]) {
+      ui["files-import-status"].textContent = `Loaded ${res.filesCount} files from ${safe(res.source)} into OPFS + /work.`;
+    }
+    await loadFilesList();
+    void loadChanges(false);
+  } else if (ui["files-import-status"]) {
+    ui["files-import-status"].textContent = safe(res.error || "Folder import failed.");
+  }
+}
+
+async function importGithubRepoUi() {
+  const repoSpec = safe(ui["import-gh-input"]?.value || "").trim();
+  if (!repoSpec) return;
+  if (!window.RecodeBrowserOS?.isStandalone?.()) {
+    if (ui["files-import-status"]) {
+      ui["files-import-status"].textContent =
+        "GitHub browser import runs in Standalone Browser OS mode (?mode=web or GitHub Pages); locally, clone into your repo folder.";
+    }
+    return;
+  }
+  if (ui["import-gh-btn"]) ui["import-gh-btn"].disabled = true;
+  if (ui["files-import-status"]) ui["files-import-status"].textContent = `Fetching ${safe(repoSpec)} from GitHub…`;
+  try {
+    const res = await window.RecodeBrowserOS.importGithubRepo(repoSpec);
+    if (res.ok) {
+      currentEditorPath = null;
+      if (ui["files-import-status"]) {
+        ui["files-import-status"].textContent = `Loaded ${res.filesCount} files from ${safe(res.source)} into Browser OS OPFS.`;
+      }
+      await loadFilesList();
+      void loadChanges(false);
+    } else if (ui["files-import-status"]) {
+      ui["files-import-status"].textContent = safe(res.error || "GitHub import failed.");
+    }
+  } finally {
+    if (ui["import-gh-btn"]) ui["import-gh-btn"].disabled = false;
+  }
+}
+
+async function importZipFileUi(file) {
+  if (!file) return;
+  if (!window.RecodeBrowserOS?.isStandalone?.()) {
+    if (ui["files-import-status"]) {
+      ui["files-import-status"].textContent =
+        "ZIP browser import runs in Standalone Browser OS mode (?mode=web or GitHub Pages).";
+    }
+    return;
+  }
+  if (ui["files-import-status"]) ui["files-import-status"].textContent = `Extracting ${safe(file.name)}…`;
+  const res = await window.RecodeBrowserOS.importZipFile(file);
+  if (res.ok) {
+    currentEditorPath = null;
+    if (ui["files-import-status"]) {
+      ui["files-import-status"].textContent = `Loaded ${res.filesCount} files from ${safe(res.source)} into OPFS.`;
+    }
+    await loadFilesList();
+    void loadChanges(false);
+  } else if (ui["files-import-status"]) {
+    ui["files-import-status"].textContent = safe(res.error || "ZIP import failed.");
+  }
+}
+
+ui["files-refresh-btn"]?.addEventListener("click", () => void loadFilesList());
+ui["files-new-btn"]?.addEventListener("click", () => void createNewEditorFile());
+ui["files-export-btn"]?.addEventListener("click", () => void exportBrowserZipUi());
+ui["files-import-toggle"]?.addEventListener("click", () => {
+  if (!ui["files-import-bar"]) return;
+  ui["files-import-bar"].hidden = !ui["files-import-bar"].hidden;
+  if (!ui["files-import-bar"].hidden) ui["import-gh-input"]?.focus();
+});
+ui["import-folder-btn"]?.addEventListener("click", () => void importLocalFolderUi());
+ui["import-zip-btn"]?.addEventListener("click", () => ui["import-zip-input"]?.click());
+ui["import-zip-input"]?.addEventListener("change", (ev) => {
+  const file = ev.target?.files?.[0];
+  if (file) void importZipFileUi(file);
+  if (ui["import-zip-input"]) ui["import-zip-input"].value = "";
+});
+ui["import-gh-btn"]?.addEventListener("click", () => void importGithubRepoUi());
+ui["import-gh-input"]?.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    void importGithubRepoUi();
+  }
+});
+ui["files-filter"]?.addEventListener("input", () => renderFilesTree());
+ui["editor-save-btn"]?.addEventListener("click", () => void saveEditorFile());
+ui["editor-run-btn"]?.addEventListener("click", () => runCurrentFileInSandbox());
+ui["editor-delete-btn"]?.addEventListener("click", () => void deleteCurrentEditorFile());
+
+ui["editor-textarea"]?.addEventListener("input", () => updateEditorDirtyState());
+ui["editor-textarea"]?.addEventListener("scroll", () => {
+  if (ui["editor-gutter"] && ui["editor-textarea"]) {
+    ui["editor-gutter"].scrollTop = ui["editor-textarea"].scrollTop;
+  }
+});
+ui["editor-textarea"]?.addEventListener("keydown", (ev) => {
+  const ta = ui["editor-textarea"];
+  if (!ta) return;
+  if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "s") {
+    ev.preventDefault();
+    void saveEditorFile();
+    return;
+  }
+  if (ev.key === "Tab") {
+    ev.preventDefault();
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    ta.value = ta.value.slice(0, start) + "  " + ta.value.slice(end);
+    ta.selectionStart = ta.selectionEnd = start + 2;
+    updateEditorDirtyState();
+  }
+});
+
+ui["files-view"]?.addEventListener("dragover", (ev) => {
+  ev.preventDefault();
+});
+ui["files-view"]?.addEventListener("drop", (ev) => {
+  const file = ev.dataTransfer?.files?.[0];
+  if (file && file.name.toLowerCase().endsWith(".zip")) {
+    ev.preventDefault();
+    if (ui["files-import-bar"]) ui["files-import-bar"].hidden = false;
+    void importZipFileUi(file);
+  }
+});

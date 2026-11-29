@@ -1,0 +1,17 @@
+{
+  "name": "Recodeing",
+  "short_name": "Recodeing",
+  "description": "Zero-server Browser OS & local agent workbench with WebGPU LLM inference and in-tab Unkernel Linux",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#111018",
+  "theme_color": "#111018",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='28' fill='%231b1a25'/%3E%3Cpolygon points='64,18 104,40 104,88 64,110 24,88 24,40' fill='%23a7f3d0' fill-opacity='0.14' stroke='%23c4b5fd' stroke-width='5' stroke-linejoin='round'/%3E%3Cpath d='M48 84V44h19a12 12 0 0 1 0 24H48M65 68l15 16' fill='none' stroke='%23f3f1f8' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='85' cy='42' r='6' fill='%23a7f3d0'/%3E%3C/svg%3E",
+      "sizes": "128x128",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

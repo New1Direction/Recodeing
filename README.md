@@ -4,7 +4,11 @@
 
 **Build software with a coding assistant you can follow.**
 
-> **Zero-Install Browser OS (WebGPU + Wasm + Linux):** [Launch Recodeing in your browser](https://new1direction.github.io/Recodeing/) — runs small local WebGPU coding models (`Qwen2.5-Coder` via `@mlc-ai/web-llm`), our pure-Rust `recode-wasm` OPFS coding harness, an in-tab Linux sandbox (`unkernel` Linux 7.x Wasm kernel), **PufferLib RL Studio**, **Protein Pareto Harness Optimizer**, and side-by-side split panes directly inside Chrome. Or run `./scripts/build-web.sh` locally to serve `dist-web/` offline.
+> **Zero-Install Browser OS (WebGPU + Wasm + Linux + PWA):** [Launch Recodeing in your browser](https://new1direction.github.io/Recodeing/) — installable as a PWA and includes multi-step WebGPU tool-loop coding (`@mlc-ai/web-llm`), pure-Rust `recode-wasm` OPFS harness, interactive **Files & Editor** split-pane with **Local Folder / GitHub Repo / `.zip` Import**, **Unkernel** Linux 7.x / Alpine + Wisp sandbox, hunk-level diff revert, **PufferLib RL Studio**, and empirical **Protein Pareto Harness Optimizer**. Or install the native CLI in one line:
+>
+> ```sh
+> curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
+> ```
 
 Recodeing is an early-stage coding assistant with a terminal, a local dashboard, and a team of
 agents. Give it a task and its agents can investigate, build a proposal, and review it. Recodeing
