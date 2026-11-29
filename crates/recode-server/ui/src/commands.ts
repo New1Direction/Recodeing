@@ -167,6 +167,40 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
     argHint: "",
   },
   {
+    name: "handoff",
+    aliases: ["branch", "carry"],
+    usage: "/handoff [next goal]",
+    description: "Distill current thread context into a fresh clean thread",
+    category: "session",
+    argHint: "[next goal]",
+  },
+  {
+    name: "oracle",
+    aliases: ["reason", "deep"],
+    usage: "/oracle <question>",
+    description:
+      "Escalate a complex debugging or architecture question to deep reasoning",
+    category: "agents",
+    argHint: "<question>",
+  },
+  {
+    name: "split",
+    aliases: ["pane"],
+    usage: "/split <aside|cli|sandbox|swarm|sessions|swap|off>",
+    description: "Open, swap, or close a side-by-side split workspace tab",
+    category: "workspace",
+    argHint: "aside | cli | sandbox | off",
+  },
+  {
+    name: "sidebar",
+    aliases: ["layout", "focus"],
+    usage: "/sidebar [left|right|focus|reset]",
+    description:
+      "Toggle sidebars, toggle distraction-free Focus Mode, or reset pane sizes",
+    category: "workspace",
+    argHint: "left | right | focus | reset",
+  },
+  {
     name: "help",
     aliases: ["commands"],
     usage: "/help",

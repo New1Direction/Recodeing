@@ -55,6 +55,16 @@
           >
         </div>
 
+        <button
+          type="button"
+          class="rail-cmdk-btn"
+          id="rail-cmdk-btn"
+          title="Open Command Palette (⌘K)"
+        >
+          <span>Commands &amp; panes</span>
+          <kbd>⌘K</kbd>
+        </button>
+
         <nav class="rail-nav" role="tablist" aria-label="Dashboard views">
           <button
             type="button"
@@ -309,15 +319,157 @@
           <span class="status-dot" aria-hidden="true"></span> Local session
         </div>
       </aside>
+      <div
+        class="splitter splitter-rail"
+        id="splitter-rail"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize navigation sidebar"
+        tabindex="0"
+        title="Drag to resize · Double-click to reset"
+      ></div>
 
       <main class="main">
         <header class="topbar">
           <div class="breadcrumb">
+            <button
+              class="button quiet icon-btn"
+              id="rail-toggle"
+              type="button"
+              aria-expanded="true"
+              aria-label="Toggle navigation sidebar"
+              title="Toggle sidebar (⌘B)"
+            >
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="2.8" y="3.8" width="14.4" height="12.4" rx="2.4" />
+                <path d="M7.6 3.8v12.4" />
+              </svg>
+            </button>
             <strong id="breadcrumb-view">Current thread</strong>
             <span class="orch-pill" id="top-orch-pill" hidden>Fast</span>
             <span class="session-state" id="state">Starting</span>
           </div>
           <div class="top-actions">
+            <div class="split-wrap" id="split-wrap">
+              <button
+                class="button quiet theme-trigger"
+                id="split-trigger"
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded="false"
+                title="Open a workspace tab side-by-side (⌘\)"
+              >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <rect x="2.8" y="3.8" width="14.4" height="12.4" rx="2.4" />
+                  <path d="M10 3.8v12.4" />
+                </svg>
+                <span id="split-label">Split</span>
+              </button>
+              <div
+                class="split-menu"
+                id="split-menu"
+                role="menu"
+                aria-label="Split workspace side-by-side"
+                hidden
+              >
+                <button
+                  type="button"
+                  class="split-choice"
+                  role="menuitem"
+                  data-split-target="aside"
+                >
+                  <strong>Browser (Aside)</strong>
+                  <span>Open Recode Aside alongside the current tab</span>
+                </button>
+                <button
+                  type="button"
+                  class="split-choice"
+                  role="menuitem"
+                  data-split-target="cli"
+                >
+                  <strong>Claude &amp; Codex CLI</strong>
+                  <span>Run embedded CLI right next to your thread</span>
+                </button>
+                <button
+                  type="button"
+                  class="split-choice"
+                  role="menuitem"
+                  data-split-target="sandbox"
+                >
+                  <strong>Instant Sandbox</strong>
+                  <span>Inspect isolated VM runs side-by-side</span>
+                </button>
+                <button
+                  type="button"
+                  class="split-choice"
+                  role="menuitem"
+                  data-split-target="swarm"
+                >
+                  <strong>Orchestration</strong>
+                  <span>Tune routing &amp; live harness side-by-side</span>
+                </button>
+                <button
+                  type="button"
+                  class="split-choice"
+                  role="menuitem"
+                  data-split-target="sessions"
+                >
+                  <strong>Saved sessions</strong>
+                  <span>Browse past threads without leaving chat</span>
+                </button>
+                <button
+                  type="button"
+                  class="split-choice"
+                  role="menuitem"
+                  data-split-target="session"
+                >
+                  <strong>Current thread</strong>
+                  <span>Pin the live thread to the right pane</span>
+                </button>
+                <button
+                  type="button"
+                  class="split-choice"
+                  id="split-swap-choice"
+                  role="menuitem"
+                  data-split-target="swap"
+                  hidden
+                >
+                  <strong>Swap left / right</strong>
+                  <span>Flip primary and split panes</span>
+                </button>
+                <button
+                  type="button"
+                  class="split-choice split-choice-close"
+                  id="split-close-choice"
+                  role="menuitem"
+                  data-split-target="off"
+                  hidden
+                >
+                  <strong>Close split pane</strong>
+                  <span>Return to single full-width workspace</span>
+                </button>
+              </div>
+            </div>
             <button
               class="button quiet theme-trigger"
               id="workspace-trigger"
@@ -439,7 +591,36 @@
         </header>
 
         <div class="workspace">
-          <div class="workspace-views">
+          <div class="workspace-views" id="workspace-views">
+            <div class="split-bar" id="split-bar" hidden>
+              <span class="split-bar-label" id="split-bar-label">Split view</span>
+              <div class="split-bar-actions">
+                <button
+                  type="button"
+                  class="button quiet tiny"
+                  id="split-equal-btn"
+                  title="Reset split panes to 50 / 50"
+                >
+                  50/50
+                </button>
+                <button
+                  type="button"
+                  class="button quiet tiny"
+                  id="split-swap-btn"
+                  title="Swap left and right panes"
+                >
+                  Swap
+                </button>
+                <button
+                  type="button"
+                  class="button quiet tiny"
+                  id="split-close-btn"
+                  title="Close split pane (⌘\)"
+                >
+                  ✕ Close
+                </button>
+              </div>
+            </div>
             <section
               class="conversation"
               id="session-view"
@@ -1671,7 +1852,7 @@
 
               <div class="models-banner" id="aside-feedback" hidden></div>
 
-              <div class="aside-layout">
+              <div class="aside-layout" id="aside-layout">
                 <div class="aside-stage-card">
                   <div class="aside-viewport-wrap" id="aside-viewport-wrap">
                     <img
@@ -1715,6 +1896,16 @@
                     </div>
                   </div>
                 </div>
+
+                <div
+                  class="splitter splitter-aside"
+                  id="splitter-aside"
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="Resize browser viewport and tools drawer"
+                  tabindex="0"
+                  title="Drag to resize · Double-click to reset"
+                ></div>
 
                 <aside class="aside-drawer-card" aria-label="Aside tools and memory">
                   <div class="orch-subtabs aside-subtabs" role="tablist">
@@ -1815,12 +2006,40 @@
                 </aside>
               </div>
             </section>
+            <div
+              class="splitter splitter-pane"
+              id="splitter-pane"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize split panes"
+              tabindex="0"
+              title="Drag to resize panes · Double-click to reset 50/50"
+              hidden
+            ></div>
           </div>
+
+          <div
+            class="splitter splitter-inspector"
+            id="splitter-inspector"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize session details drawer"
+            tabindex="0"
+            title="Drag to resize · Double-click to reset"
+          ></div>
 
           <aside class="inspector" aria-label="Session details">
             <div class="inspector-card">
               <div class="card-label">
                 <span>Session status</span>
+                <button
+                  type="button"
+                  class="button quiet btn-xs"
+                  id="sidebar-handoff-session"
+                  title="Distill current thread context into a fresh thread (/handoff)"
+                >
+                  Handoff
+                </button>
               </div>
               <div class="status-line">
                 <span class="status-ring" aria-hidden="true"></span>
@@ -2304,5 +2523,36 @@
         Tip: Type <code>/perm ask</code>, <code>/perm workspace</code>, or <code>/perm full</code> anytime in chat.
       </div>
     </aside>
+
+    <div
+      class="cmdk-backdrop"
+      id="cmdk-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Command palette"
+      hidden
+    >
+      <div class="cmdk-dialog">
+        <div class="cmdk-head">
+          <input
+            id="cmdk-input"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Type a command, view, split tab, theme, or permission…"
+            aria-label="Search commands"
+          />
+          <kbd>ESC</kbd>
+        </div>
+        <div class="cmdk-list" id="cmdk-list" role="listbox" aria-label="Command results"></div>
+        <div class="cmdk-foot">
+          <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
+          <span><kbd>↵</kbd> Run</span>
+          <span><kbd>⌘B</kbd> Sidebar</span>
+          <span><kbd>⌘I</kbd> Details</span>
+          <span><kbd>⌘\</kbd> Split</span>
+        </div>
+      </div>
+    </div>
   </body>
 </html>
