@@ -105,15 +105,28 @@ pub(crate) fn build_live_args(
     base_args: &[OsString],
     provider: Option<&str>,
     model: Option<&str>,
+    orchestrator: &str,
     resume_take_id: Option<&str>,
 ) -> Vec<OsString> {
-    let mut out = Vec::with_capacity(base_args.len() + 6);
+    let mut out = Vec::with_capacity(base_args.len() + 12);
     let mut i = 0;
     while i < base_args.len() {
         let arg = &base_args[i];
-        if (arg == "--provider" || arg == "--model" || arg == "--resume") && i + 1 < base_args.len()
+        if (arg == "--provider"
+            || arg == "--model"
+            || arg == "--resume"
+            || arg == "--max-requests")
+            && i + 1 < base_args.len()
         {
             i += 2;
+            continue;
+        }
+        if arg == "--delegate-readonly"
+            || arg == "--delegate-edit"
+            || arg == "--delegate-edit-parallel"
+            || arg == "--local-workers"
+        {
+            i += 1;
             continue;
         }
         out.push(arg.clone());
@@ -127,6 +140,23 @@ pub(crate) fn build_live_args(
         out.push("--model".into());
         out.push(m.into());
     }
+    match orchestrator {
+        "plan" => {
+            out.push("--delegate-readonly".into());
+            out.push("--local-workers".into());
+            out.push("--max-requests".into());
+            out.push("12".into());
+        }
+        "team" => {
+            out.push("--delegate-readonly".into());
+            out.push("--delegate-edit".into());
+            out.push("--delegate-edit-parallel".into());
+            out.push("--local-workers".into());
+            out.push("--max-requests".into());
+            out.push("20".into());
+        }
+        _ => {}
+    }
     if let Some(take_id) = resume_take_id {
         out.push("--resume".into());
         out.push(take_id.into());
@@ -138,6 +168,7 @@ struct LiveChildState {
     generation: u64,
     provider: Option<String>,
     model: Option<String>,
+    orchestrator: String,
     active_take_id: Option<String>,
     history: Vec<String>,
     stream_thinking: String,
@@ -163,6 +194,7 @@ impl LiveSessionManager {
                 generation: 0,
                 provider,
                 model,
+                orchestrator: "fast".into(),
                 active_take_id: None,
                 history: Vec::new(),
                 stream_thinking: String::new(),
@@ -188,6 +220,7 @@ impl LiveSessionManager {
             &shared.config.child_args,
             guard.provider.as_deref(),
             guard.model.as_deref(),
+            &guard.orchestrator,
             resume_take_id,
         );
         let mut child = Command::new(&shared.config.executable)
@@ -282,6 +315,20 @@ impl LiveSessionManager {
         Ok(resume_id)
     }
 
+    pub(crate) async fn switch_orchestrator(
+        &self,
+        shared: &Arc<Shared>,
+        orchestrator: String,
+    ) -> Result<Option<String>, &'static str> {
+        self.stop_current_child().await;
+        let mut guard = self.inner.lock().await;
+        guard.orchestrator = orchestrator;
+        guard.active_turn = false;
+        let resume_id = guard.active_take_id.clone();
+        Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;
+        Ok(resume_id)
+    }
+
     pub(crate) async fn resume_take(
         &self,
         shared: &Arc<Shared>,
@@ -321,6 +368,7 @@ impl LiveSessionManager {
         Ok(LiveSnapshot {
             provider: guard.provider.clone(),
             model: guard.model.clone(),
+            orchestrator: guard.orchestrator.clone(),
             take_id: guard.active_take_id.clone(),
             history: guard.history.clone(),
             stream_thinking: guard.stream_thinking.clone(),
@@ -402,6 +450,7 @@ impl LiveSessionManager {
 struct LiveSnapshot {
     provider: Option<String>,
     model: Option<String>,
+    orchestrator: String,
     take_id: Option<String>,
     history: Vec<String>,
     stream_thinking: String,
@@ -570,6 +619,7 @@ async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>) {
         &state.config,
         snapshot.provider.as_deref(),
         snapshot.model.as_deref(),
+        Some(snapshot.orchestrator.as_str()),
         snapshot.take_id.as_deref(),
     );
     if !matches!(
@@ -710,6 +760,7 @@ async fn run_single_session(mut socket: WebSocket, state: Arc<Shared>) {
         &state.config,
         state.config.intro.provider.as_deref(),
         state.config.intro.model.as_deref(),
+        None,
         None,
     );
     if !matches!(

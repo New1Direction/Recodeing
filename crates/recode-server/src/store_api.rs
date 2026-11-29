@@ -37,6 +37,20 @@ struct ModelSwitchRequest {
     model: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct OrchestratorSwitchRequest {
+    orchestrator: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ThemeSwitchRequest {
+    theme: String,
+    #[serde(default)]
+    font: Option<String>,
+    #[serde(default)]
+    save: Option<bool>,
+}
+
 fn project_matches(take: &Take, project: &Path) -> bool {
     let target = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
     for candidate in [&take.project_root, &take.cwd] {
@@ -543,4 +557,323 @@ pub(crate) async fn switch_model(
             json!({ "error": "switch_failed", "message": msg }),
         ),
     }
+}
+
+pub(crate) async fn switch_orchestrator(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    let Some(manager) = state.live_manager.clone() else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "unsupported_mode", "message": "Switching orchestrators is only available in live mode." }),
+        );
+    };
+    if body.len() > MAX_MODEL_BODY_BYTES {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Request body too large." }),
+        );
+    }
+    let Ok(text) = std::str::from_utf8(&body) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Request body must be UTF-8 JSON." }),
+        );
+    };
+    let Ok(parsed) = recode_line::parse_unique_json(text) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Malformed JSON request." }),
+        );
+    };
+    let Ok(req) = serde_json::from_value::<OrchestratorSwitchRequest>(parsed) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Missing orchestrator." }),
+        );
+    };
+    let orchestrator = req.orchestrator.trim().to_string();
+    if !matches!(orchestrator.as_str(), "fast" | "plan" | "team") {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Unsupported orchestrator mode." }),
+        );
+    }
+
+    match manager
+        .switch_orchestrator(&state, orchestrator.clone())
+        .await
+    {
+        Ok(take_id) => json_response(
+            &state,
+            StatusCode::OK,
+            json!({
+                "orchestrator": orchestrator,
+                "take_id": take_id,
+            }),
+        ),
+        Err(msg) => json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "switch_failed", "message": msg }),
+        ),
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct PresetSummary {
+    name: String,
+    summary: String,
+    source: String,
+}
+
+#[derive(Debug, Serialize)]
+struct RiffSummary {
+    name: String,
+    description: String,
+    source: String,
+}
+
+#[derive(Debug, Serialize)]
+struct DiscoveredThemeView {
+    #[serde(flatten)]
+    theme: recode_core::theme::ThemePack,
+    source: recode_ext::themes::ThemeSource,
+}
+
+fn discover_themes_and_mods_sync(project: &Path) -> (Vec<DiscoveredThemeView>, Vec<String>, String, String, Vec<PresetSummary>, Vec<RiffSummary>) {
+    let project_themes = recode_core::paths::project_themes_dir(project).display().to_string();
+    let Ok(dirs) = recode_core::paths::Dirs::from_env() else {
+        let builtins = recode_core::theme::builtin_themes()
+            .into_iter()
+            .map(|theme| DiscoveredThemeView {
+                theme,
+                source: recode_ext::themes::ThemeSource::Builtin,
+            })
+            .collect();
+        return (
+            builtins,
+            Vec::new(),
+            "~/.config/recode/themes".to_string(),
+            project_themes,
+            Vec::new(),
+            Vec::new(),
+        );
+    };
+
+    let user_themes_dir = dirs.user_themes().display().to_string();
+    let theme_set = recode_ext::themes::discover(&dirs, Some(project));
+    let themes = theme_set
+        .themes
+        .into_iter()
+        .map(|item| DiscoveredThemeView {
+            theme: item.theme,
+            source: item.source,
+        })
+        .collect();
+    let warnings = theme_set
+        .warnings
+        .into_iter()
+        .take(16)
+        .map(|w| w.to_string())
+        .collect();
+
+    let presets = recode_ext::presets::discover(&dirs, Some(project))
+        .presets
+        .into_iter()
+        .take(24)
+        .map(|p| PresetSummary {
+            summary: p.summary(),
+            name: p.name,
+            source: match p.source {
+                recode_ext::presets::PresetSource::Project => "project".to_string(),
+                recode_ext::presets::PresetSource::User => "user".to_string(),
+            },
+        })
+        .collect();
+
+    let riffs = recode_ext::riffs::discover(&dirs, Some(project), &[])
+        .riffs
+        .into_iter()
+        .take(24)
+        .map(|r| RiffSummary {
+            name: r.name,
+            description: r.description,
+            source: format!("{:?}", r.source).to_ascii_lowercase(),
+        })
+        .collect();
+
+    (themes, warnings, user_themes_dir, project_themes, presets, riffs)
+}
+
+pub(crate) async fn get_themes(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Response {
+    if !api_authenticated(&headers, &state, false) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+
+    let project = state.config.project.clone();
+    let loaded = tokio::task::spawn_blocking(move || discover_themes_and_mods_sync(&project)).await;
+    let Ok((themes, warnings, themes_dir, project_themes_dir, presets, riffs)) = loaded else {
+        return json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "themes_unavailable", "message": "Could not load themes." }),
+        );
+    };
+
+    let (active_theme, active_font) = match state.theme_state.lock() {
+        Ok(guard) => {
+            let valid = if themes.iter().any(|t| t.theme.id == guard.theme_id) {
+                guard.theme_id.clone()
+            } else {
+                "prism".to_string()
+            };
+            (valid, guard.font_override.clone())
+        }
+        Err(_) => ("prism".to_string(), None),
+    };
+
+    json_response(
+        &state,
+        StatusCode::OK,
+        json!({
+            "active_theme": active_theme,
+            "active_font": active_font,
+            "themes_dir": themes_dir,
+            "project_themes_dir": project_themes_dir,
+            "themes": themes,
+            "warnings": warnings,
+            "mods": {
+                "presets": presets,
+                "riffs": riffs,
+            }
+        }),
+    )
+}
+
+pub(crate) async fn set_theme(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    if body.len() > MAX_MODEL_BODY_BYTES {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Request body too large." }),
+        );
+    }
+    let Ok(text) = std::str::from_utf8(&body) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Request body must be UTF-8 JSON." }),
+        );
+    };
+    let Ok(parsed) = recode_line::parse_unique_json(text) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Malformed JSON request." }),
+        );
+    };
+    let Ok(req) = serde_json::from_value::<ThemeSwitchRequest>(parsed) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Missing theme id." }),
+        );
+    };
+
+    let wanted_id = req.theme.trim().to_ascii_lowercase();
+    let font_override = match req.font.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => match recode_core::theme::FontPreset::parse(raw) {
+            Some(preset) => Some(preset.as_str().to_string()),
+            None => {
+                return json_response(
+                    &state,
+                    StatusCode::BAD_REQUEST,
+                    json!({ "error": "bad_request", "message": "Unsupported typography preset." }),
+                );
+            }
+        },
+        None => None,
+    };
+
+    let project = state.config.project.clone();
+    let should_save = req.save.unwrap_or(false) && state.config.intro.mode != "demo";
+    let font_for_save = font_override.clone();
+    let lookup_id = wanted_id.clone();
+
+    let result = tokio::task::spawn_blocking(move || {
+        if let Ok(dirs) = recode_core::paths::Dirs::from_env() {
+            let set = recode_ext::themes::discover(&dirs, Some(&project));
+            let picked = set.get(&lookup_id).map(|d| d.theme.clone());
+            let mut saved = false;
+            if picked.is_some() && should_save {
+                let settings_file = dirs.settings_file();
+                let theme_val = Value::String(lookup_id.clone());
+                let res_theme = recode_ext::settings::write_setting(
+                    &settings_file,
+                    &["ui", "theme"],
+                    Some(&theme_val),
+                );
+                let font_val = font_for_save.as_ref().map(|f| Value::String(f.clone()));
+                let res_font = recode_ext::settings::write_setting(
+                    &settings_file,
+                    &["ui", "font"],
+                    font_val.as_ref(),
+                );
+                saved = res_theme.is_ok() && res_font.is_ok();
+            }
+            (picked, saved)
+        } else {
+            let picked = recode_core::theme::builtin_themes()
+                .into_iter()
+                .find(|t| t.id == lookup_id);
+            (picked, false)
+        }
+    })
+    .await;
+
+    let Ok((Some(theme), saved)) = result else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "unknown_theme", "message": "Requested theme was not found." }),
+        );
+    };
+
+    if let Ok(mut guard) = state.theme_state.lock() {
+        guard.theme_id = theme.id.clone();
+        guard.font_override = font_override.clone();
+    }
+
+    json_response(
+        &state,
+        StatusCode::OK,
+        json!({
+            "active_theme": theme.id,
+            "active_font": font_override,
+            "saved": saved,
+            "theme": theme,
+        }),
+    )
 }

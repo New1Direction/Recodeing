@@ -29,6 +29,7 @@ pub mod ids;
 pub mod model;
 pub mod names;
 pub mod paths;
+pub mod theme;
 pub mod tool;
 
 pub use content::{Block, ImageSource, Message, MessageKind, MessageMeta, Origin, Part, Role};

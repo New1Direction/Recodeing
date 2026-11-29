@@ -30,6 +30,7 @@ pub mod jsonc;
 pub mod presets;
 pub mod riffs;
 pub mod settings;
+pub mod themes;
 
 mod frontmatter;
 mod fsutil;

@@ -13,6 +13,7 @@ const ui = Object.fromEntries(
     "state",
     "summary-state",
     "summary-detail",
+    "session-config",
     "mode-label",
     "start-project",
     "start-model",
@@ -66,20 +67,87 @@ const ui = Object.fromEntries(
     "saved-sessions-view",
     "swarm-view",
     "breadcrumb-view",
+    "top-orch-pill",
+    "orchestrator-wrap",
+    "orchestrator-btn",
+    "orchestrator-label",
+    "orchestrator-menu",
+    "insp-orch-tag",
+    "insp-orch-desc",
+    "insp-orch-roles",
     "model-switcher",
     "model-select",
     "saved-takes-card",
     "saved-takes-list",
     "saved-sessions-refresh",
     "saved-sessions-full-list",
+    "brand-subtitle",
+    "empty-logo",
+    "empty-title",
+    "ascii-banner",
+    "ascii-caption",
+    "suggestions",
+    "theme-trigger",
+    "theme-popover",
+    "theme-reload",
+    "theme-close",
+    "theme-active-summary",
+    "theme-count",
+    "theme-grid",
+    "font-pills",
+    "ascii-toggle",
+    "mods-count",
+    "mods-list",
+    "themes-path-hint",
   ].map((id) => [id, $(id)]),
 );
+
+const ORCHESTRATORS = {
+  fast: {
+    label: "Fast",
+    desc: "Direct agent loop — fast single-stream answers and file edits.",
+    roles: [{ name: "Primary Agent", desc: "Answers & runs gated tools directly" }],
+  },
+  plan: {
+    label: "Plan",
+    desc: "Maps the codebase first with read-only scouts before proposing changes.",
+    roles: [
+      { name: "Read-Only Scouts", desc: "Parallel exploration across snapshots" },
+      { name: "Primary Agent", desc: "Synthesizes plan & edits with Ask gate" },
+    ],
+  },
+  team: {
+    label: "Team",
+    desc: "Parallel specialist helpers propose isolated diffs for your review.",
+    roles: [
+      { name: "Investigator & Scouts", desc: "Parallel codebase research" },
+      { name: "Parallel Builders", desc: "Isolated edit proposals" },
+      { name: "Gate & Diff Review", desc: "Side-by-side approval before write" },
+    ],
+  },
+};
 
 let socket;
 let connected = false;
 let ready = false;
 let sessionMode = "unknown";
+let activeOrchestrator = "fast";
 let pendingEditor = null;
+let loadedThemes = [];
+let loadedMods = { presets: [], riffs: [] };
+let activeThemeId = "prism";
+let activeFontOverride = null;
+let showAsciiBanner = true;
+const DEFAULT_SUBTITLE = "Local Studio";
+const DEFAULT_EMPTY_TITLE = "What would you like to build?";
+const DEFAULT_PLACEHOLDER = "Ask Recodeing to explore, plan, or edit code… (@ files)";
+const FONT_LABELS = {
+  "clean-sans": "Clean Sans",
+  geometric: "Geometric",
+  editorial: "Editorial",
+  "studio-mono": "Studio Mono",
+};
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const receiptTracker = new globalThis.WorkReceipt();
 let firstSent = false;
 let active = false;
@@ -124,6 +192,59 @@ function apiHeaders(isJson = false) {
   return headers;
 }
 
+function createEntryIconSvg(kind) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.8");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+
+  const add = (tag, attrs) => {
+    const el = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    svg.append(el);
+  };
+
+  if (kind === "user") {
+    add("circle", { cx: "10", cy: "7", r: "3.2", fill: "currentColor", "fill-opacity": "0.14" });
+    add("path", { d: "M4.5 16.5c1.1-2.5 3.1-3.8 5.5-3.8s4.4 1.3 5.5 3.8" });
+  } else if (kind === "assistant") {
+    add("polygon", {
+      points: "10,2.6 16.2,6.2 16.2,13.8 10,17.4 3.8,13.8 3.8,6.2",
+      fill: "currentColor",
+      "fill-opacity": "0.14",
+    });
+    add("path", { d: "M7.5 13V7h3a2 2 0 0 1 0 4h-3M10.2 11l2.4 2" });
+  } else if (kind === "thinking") {
+    add("circle", { cx: "10", cy: "10", r: "6.5", fill: "currentColor", "fill-opacity": "0.12" });
+    add("path", { d: "M10 6.5v3.8l2.5 1.5" });
+  } else if (kind === "warning") {
+    add("path", {
+      d: "M10 3L17 16H3L10 3z",
+      fill: "currentColor",
+      "fill-opacity": "0.15",
+    });
+    add("path", { d: "M10 8.5v3.4M10 14h.01" });
+  } else {
+    add("rect", {
+      x: "3.2",
+      y: "4",
+      width: "13.6",
+      height: "12",
+      rx: "2.4",
+      fill: "currentColor",
+      "fill-opacity": "0.12",
+    });
+    add("path", { d: "M6.5 8.5L9 10.3l-2.5 1.7M10.5 12h3" });
+  }
+  return svg;
+}
+
 function resetStreaming() {
   if (streaming.thinkingEl) streaming.thinkingEl.classList.remove("streaming");
   if (streaming.textEl) streaming.textEl.classList.remove("streaming");
@@ -147,17 +268,62 @@ function controls() {
   ui.finish.disabled = !connected || !firstSent || finishing || ended;
   ui.delivery.disabled = !connected || !ready || finishing || ended;
   ui.prompt.disabled = !connected || !ready || finishing || ended;
+  if (ui["orchestrator-btn"]) {
+    ui["orchestrator-btn"].disabled = !connected || !ready || finishing || ended || active;
+  }
+}
+
+function renderOrchestratorUi(mode) {
+  const key = ORCHESTRATORS[mode] ? mode : "fast";
+  activeOrchestrator = key;
+  const spec = ORCHESTRATORS[key];
+
+  if (ui["orchestrator-label"]) ui["orchestrator-label"].textContent = spec.label;
+  if (ui["top-orch-pill"]) {
+    ui["top-orch-pill"].textContent = spec.label;
+    ui["top-orch-pill"].hidden = sessionMode !== "live";
+  }
+  if (ui["insp-orch-tag"]) ui["insp-orch-tag"].textContent = spec.label;
+  if (ui["insp-orch-desc"]) ui["insp-orch-desc"].textContent = spec.desc;
+
+  if (ui["insp-orch-roles"]) {
+    ui["insp-orch-roles"].replaceChildren();
+    for (const role of spec.roles) {
+      const li = document.createElement("li");
+      li.className = "pipeline-role-item";
+      const textWrap = document.createElement("div");
+      const name = document.createElement("strong");
+      name.textContent = role.name;
+      const desc = document.createElement("span");
+      desc.textContent = role.desc;
+      textWrap.append(name, desc);
+      li.append(textWrap);
+      ui["insp-orch-roles"].append(li);
+    }
+  }
+
+  document.querySelectorAll(".orch-choice").forEach((btn) => {
+    const selected = btn.dataset.orch === key;
+    btn.classList.toggle("active", selected);
+    btn.setAttribute("aria-checked", selected ? "true" : "false");
+  });
+}
+
+function closeOrchestratorMenu() {
+  if (!ui["orchestrator-menu"] || !ui["orchestrator-btn"]) return;
+  ui["orchestrator-menu"].hidden = true;
+  ui["orchestrator-btn"].setAttribute("aria-expanded", "false");
 }
 
 function switchView(view) {
   const map = {
-    session: { nav: ui["nav-session"], panel: ui["session-view"], label: "Live studio" },
+    session: { nav: ui["nav-session"], panel: ui["session-view"], label: "Current thread" },
     sessions: {
       nav: ui["nav-sessions"],
       panel: ui["saved-sessions-view"],
       label: "Saved sessions",
     },
-    swarm: { nav: ui["nav-swarm"], panel: ui["swarm-view"], label: "Swarm" },
+    swarm: { nav: ui["nav-swarm"], panel: ui["swarm-view"], label: "Orchestration" },
   };
   for (const [key, item] of Object.entries(map)) {
     const selected = key === view;
@@ -233,7 +399,6 @@ function renderMarkdown(rawText) {
   while (i < lines.length) {
     const line = lines[i];
 
-    // Fenced code block
     if (/^\s*```/.test(line)) {
       const lang = line.replace(/^\s*```/, "").trim();
       const codeLines = [];
@@ -253,13 +418,11 @@ function renderMarkdown(rawText) {
       continue;
     }
 
-    // Blank line
     if (!line.trim()) {
       i++;
       continue;
     }
 
-    // Headings h1-h3
     const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
     if (headingMatch) {
       const level = headingMatch[1].length;
@@ -270,7 +433,6 @@ function renderMarkdown(rawText) {
       continue;
     }
 
-    // Unordered list
     if (/^\s*[-*+]\s+/.test(line)) {
       const ul = document.createElement("ul");
       while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
@@ -283,7 +445,6 @@ function renderMarkdown(rawText) {
       continue;
     }
 
-    // Ordered list
     if (/^\s*\d+\.\s+/.test(line)) {
       const ol = document.createElement("ol");
       while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
@@ -296,7 +457,6 @@ function renderMarkdown(rawText) {
       continue;
     }
 
-    // Paragraph (stop at blank line, fence, heading, or list)
     const paraLines = [];
     while (
       i < lines.length &&
@@ -328,17 +488,17 @@ function renderDiff(diff) {
   const header = document.createElement("div");
   header.className = "diff-header";
   const pathEl = document.createElement("span");
-  pathEl.className = "diff-path";
+  pathEl.className = "diff-path mono";
   pathEl.textContent = safe(diff.path || "File diff");
   const counts = document.createElement("span");
-  counts.className = "diff-counts";
+  counts.className = "diff-counts mono";
   const added = Number.isSafeInteger(diff.added) ? diff.added : 0;
   const removed = Number.isSafeInteger(diff.removed) ? diff.removed : 0;
   counts.textContent = `+${added} -${removed}`;
   header.append(pathEl, counts);
 
   const body = document.createElement("div");
-  body.className = "diff-body";
+  body.className = "diff-body mono";
   const text = displayText(diff.unified || "");
   for (const line of text.split("\n")) {
     let el;
@@ -368,9 +528,9 @@ function renderDiff(diff) {
 
 function scrollIfFollowing(follow) {
   ui["thread-caption"].textContent = trimmed
-    ? "Older entries removed from this view"
+    ? "Older entries trimmed"
     : follow
-      ? "Your work, in order"
+      ? "In order"
       : "New activity below";
   if (follow) ui.timeline.scrollTop = ui.timeline.scrollHeight;
 }
@@ -382,8 +542,8 @@ function createEntryElement(kind, title, tag, text, detail, options = {}) {
   const icon = document.createElement("div");
   icon.className = "entry-icon";
   icon.setAttribute("aria-hidden", "true");
-  icon.textContent =
-    { user: "+", assistant: "✳", thinking: "◐", tool: "◇", warning: "!" }[kind] || "·";
+  icon.append(createEntryIconSvg(kind));
+
   const body = document.createElement("div");
   body.className = "entry-main";
   const head = document.createElement("div");
@@ -467,7 +627,7 @@ function updateLiveStreamingEntry(type, chunk) {
     if (!streaming.thinkingEl) {
       streaming.thinkingEl = entry(
         "thinking",
-        "Thinking",
+        "Thought",
         "reasoning",
         streaming.thinkingText,
       );
@@ -505,7 +665,7 @@ ui.timeline.addEventListener("scroll", () => {
       ui.timeline.clientHeight <
       80
   ) {
-    ui["thread-caption"].textContent = "Your work, in order";
+    ui["thread-caption"].textContent = "In order";
   }
 });
 
@@ -653,6 +813,9 @@ async function resumeTake(takeId) {
     for (const msg of msgs) {
       renderStoredOrLiveMessage(msg);
     }
+    if (ui["session-config"] && msgs.length > 0) {
+      ui["session-config"].open = false;
+    }
     ended = false;
     finishing = false;
     active = false;
@@ -694,6 +857,40 @@ async function switchModel(provider, model) {
     active = false;
     firstSent = false;
     setStatus("Ready", `Using ${source}`);
+    controls();
+  } finally {
+    pendingAction = null;
+  }
+}
+
+async function switchOrchestrator(mode) {
+  if (sessionMode !== "live" || !ORCHESTRATORS[mode]) return;
+  const previous = activeOrchestrator;
+  renderOrchestratorUi(mode);
+  try {
+    setStatus("Switching mode", ORCHESTRATORS[mode].label);
+    const res = await fetch("/api/orchestrator", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ orchestrator: mode }),
+    });
+    if (!res.ok) {
+      renderOrchestratorUi(previous);
+      entry(
+        "warning",
+        "Orchestrator switch rejected",
+        `HTTP ${res.status}`,
+        "Could not switch orchestrator mode.",
+      );
+      setStatus("Ready", "Waiting for your next instruction");
+      return;
+    }
+    ended = false;
+    finishing = false;
+    active = false;
+    firstSent = false;
+    setStatus("Ready", `${ORCHESTRATORS[mode].label} orchestrator active`);
     controls();
   } finally {
     pendingAction = null;
@@ -751,10 +948,10 @@ function showReady(event) {
   }[event.booth];
   ui["mode-label"].textContent =
     event.mode === "demo"
-      ? "OFFLINE DEMO"
+      ? "Offline demo"
       : event.mode === "mock"
-        ? "SCRIPTED MOCK"
-        : "LOCAL SESSION";
+        ? "Scripted mock"
+        : "Local session";
   ui["start-note"].textContent =
     event.mode === "live"
       ? "Project content may be sent to the selected provider and calls may cost money. Provider and model availability have not been verified; configured gate rules may allow calls."
@@ -764,14 +961,21 @@ function showReady(event) {
     const suggestion = document.querySelector(".suggestion");
     if (suggestion) {
       suggestion.dataset.prompt = "Help me choose a database";
-      suggestion.firstChild.textContent = "Try the demo ";
+      suggestion.textContent = "Try the demo";
     }
   }
+  if (ui["orchestrator-wrap"]) {
+    ui["orchestrator-wrap"].hidden = event.mode !== "live";
+  }
+  renderOrchestratorUi(
+    typeof event.orchestrator === "string" ? event.orchestrator : "fast",
+  );
   syncModelSwitcher(provider, model, event.available_models);
   loadSavedTakes();
+  loadThemes();
   if (event.editor_context !== null && event.editor_context !== undefined)
     showEditorContext(event.editor_context);
-  setStatus("Ready", "Send a task to start the agent");
+  setStatus("Ready", "Send a task to start");
   controls();
 }
 
@@ -996,6 +1200,7 @@ function renderStoredOrLiveMessage(event) {
   ) {
     for (const block of event.message.content) {
       if (block.type === "text" && typeof block.text === "string") {
+        if (ui["session-config"]) ui["session-config"].open = false;
         entry(
           "user",
           "You",
@@ -1043,7 +1248,7 @@ function renderStoredOrLiveMessage(event) {
           streaming.thinkingText = "";
           usedThinkingEl = true;
         } else {
-          entry("thinking", "Thinking", "reasoning", block.thinking);
+          entry("thinking", "Thought", "reasoning", block.thinking);
         }
       } else if (block.type === "text" && typeof block.text === "string") {
         if (!usedTextEl && streaming.textEl) {
@@ -1091,7 +1296,7 @@ function onEvent(event) {
         for (const input of ui.question.querySelectorAll("button, input"))
           input.disabled = true;
         setStatus(
-          "Session needs attention",
+          "Needs attention",
           "Stop the turn or close this session",
         );
       }
@@ -1173,7 +1378,7 @@ function onEvent(event) {
           "tool",
           event.name || "Tool",
           "started",
-          "The tool passed the gate and started.",
+          "Passed gate checks and started.",
           event.input ? JSON.stringify(event.input, null, 2) : "",
         );
         break;
@@ -1258,11 +1463,12 @@ function onEvent(event) {
 
 ui.composer.addEventListener("submit", async (event) => {
   event.preventDefault();
+  closeOrchestratorMenu();
   if (pendingAction) {
     try {
       await pendingAction;
     } catch {
-      // Ignore; handled by action caller.
+      // Handled by caller.
     }
   }
   const text = ui.prompt.value;
@@ -1274,6 +1480,7 @@ ui.composer.addEventListener("submit", async (event) => {
       message: { content: text },
     })
   ) {
+    if (ui["session-config"]) ui["session-config"].open = false;
     if (!active)
       receiptTracker.observe({
         type: "user",
@@ -1329,7 +1536,7 @@ ui["editor-add"].addEventListener("click", () => {
   pendingEditor = null;
   ui["editor-context"].hidden = true;
   ui["editor-preview"].textContent = "";
-  ui["compose-hint"].textContent = "Selection added · review before sending";
+  ui["compose-hint"].textContent = "Selection added";
   ui.prompt.focus();
 });
 
@@ -1340,12 +1547,12 @@ window.addEventListener("beforeunload", (event) => {
   }
 });
 
-document.querySelectorAll(".suggestion").forEach((button) =>
-  button.addEventListener("click", () => {
-    ui.prompt.value = button.dataset.prompt;
-    ui.prompt.focus();
-  }),
-);
+ui.suggestions?.addEventListener("click", (event) => {
+  const button = event.target?.closest?.(".suggestion");
+  if (!button || !button.dataset.prompt) return;
+  ui.prompt.value = button.dataset.prompt;
+  ui.prompt.focus();
+});
 ui.cut.addEventListener("click", () => {
   if (
     confirm(
@@ -1383,6 +1590,345 @@ ui["model-select"]?.addEventListener("change", () => {
   const chosen = availableModels[idx];
   if (chosen) {
     pendingAction = switchModel(chosen.provider, chosen.model);
+  }
+});
+
+ui["orchestrator-btn"]?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  const menu = ui["orchestrator-menu"];
+  if (!menu) return;
+  const open = menu.hidden;
+  menu.hidden = !open;
+  ui["orchestrator-btn"].setAttribute("aria-expanded", open ? "true" : "false");
+});
+
+document.querySelectorAll(".orch-choice").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const mode = btn.dataset.orch;
+    closeOrchestratorMenu();
+    if (mode && mode !== activeOrchestrator) {
+      pendingAction = switchOrchestrator(mode);
+    }
+  });
+});
+
+document.addEventListener("click", (event) => {
+  const menu = ui["orchestrator-menu"];
+  const btn = ui["orchestrator-btn"];
+  if (menu && !menu.hidden && !menu.contains(event.target) && !btn?.contains(event.target)) {
+    closeOrchestratorMenu();
+  }
+  const tPop = ui["theme-popover"];
+  const tBtn = ui["theme-trigger"];
+  if (tPop && !tPop.hidden && !tPop.contains(event.target) && !tBtn?.contains(event.target)) {
+    closeThemePopover();
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    closeOrchestratorMenu();
+    closeThemePopover();
+  }
+});
+
+function hexToRgba(hex, alpha) {
+  if (!HEX_COLOR_RE.test(hex)) return "";
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function closeThemePopover() {
+  const pop = ui["theme-popover"];
+  if (pop) pop.hidden = true;
+  if (ui["theme-trigger"]) {
+    ui["theme-trigger"].setAttribute("aria-expanded", "false");
+  }
+}
+
+function applyTheme(theme, fontOverride) {
+  if (!theme || !theme.colors) return;
+  const root = document.documentElement;
+  const c = theme.colors;
+  const resolvedFont = fontOverride || theme.font || "clean-sans";
+  root.dataset.themeMode = theme.mode === "light" ? "light" : "dark";
+  root.dataset.font = FONT_LABELS[resolvedFont] ? resolvedFont : "clean-sans";
+
+  const pairs = [
+    ["--bg", c.bg],
+    ["--rail", c.rail],
+    ["--panel", c.panel],
+    ["--card", c.card],
+    ["--border", c.border],
+    ["--border-soft", c.border_soft],
+    ["--text", c.text],
+    ["--muted", c.muted],
+    ["--dim", c.dim],
+    ["--mint", c.accent],
+    ["--mint-ink", c.accent_ink],
+    ["--violet", c.secondary],
+    ["--coral", c.danger],
+  ];
+  for (const [prop, val] of pairs) {
+    if (typeof val === "string" && HEX_COLOR_RE.test(val)) {
+      root.style.setProperty(prop, val);
+    }
+  }
+  if (HEX_COLOR_RE.test(c.accent)) {
+    root.style.setProperty("--mint-soft", hexToRgba(c.accent, 0.12));
+    root.style.setProperty("--mint-border", hexToRgba(c.accent, 0.36));
+  }
+  if (HEX_COLOR_RE.test(c.secondary)) {
+    root.style.setProperty("--violet-soft", hexToRgba(c.secondary, 0.12));
+  }
+  if (HEX_COLOR_RE.test(c.danger)) {
+    root.style.setProperty("--coral-soft", hexToRgba(c.danger, 0.12));
+  }
+  const rad = Number(theme.radius);
+  if (Number.isFinite(rad) && rad >= 0 && rad <= 20) {
+    root.style.setProperty("--radius", `${rad}px`);
+  }
+
+  const themeUi = theme.ui || {};
+  if (ui["brand-subtitle"]) {
+    ui["brand-subtitle"].textContent = safe(themeUi.brand_subtitle || DEFAULT_SUBTITLE);
+  }
+  if (ui["empty-title"]) {
+    ui["empty-title"].textContent = safe(themeUi.empty_title || DEFAULT_EMPTY_TITLE);
+  }
+  if (ui.prompt) {
+    ui.prompt.placeholder = safe(themeUi.composer_placeholder || DEFAULT_PLACEHOLDER);
+  }
+
+  const ascii = theme.ascii && typeof theme.ascii.art === "string" ? safe(theme.ascii.art) : "";
+  const showArt = Boolean(showAsciiBanner && ascii);
+  if (ui["ascii-banner"]) {
+    ui["ascii-banner"].hidden = !showArt;
+    ui["ascii-banner"].textContent = showArt ? ascii : "";
+  }
+  if (ui["ascii-caption"]) {
+    const caption = showArt && theme.ascii?.caption ? safe(theme.ascii.caption) : "";
+    ui["ascii-caption"].hidden = !caption;
+    ui["ascii-caption"].textContent = caption;
+  }
+  if (ui["empty-logo"]) {
+    ui["empty-logo"].hidden = showArt;
+  }
+
+  if (ui.suggestions) {
+    ui.suggestions.querySelectorAll(".mod-prompt").forEach((el) => el.remove());
+    if (Array.isArray(theme.prompts)) {
+      for (const p of theme.prompts) {
+        if (!p || !p.label || !p.prompt) continue;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "suggestion mod-prompt";
+        btn.dataset.prompt = safe(p.prompt);
+        btn.textContent = safe(p.label);
+        ui.suggestions.append(btn);
+      }
+    }
+  }
+
+  if (ui["theme-active-summary"]) {
+    const fontName = FONT_LABELS[root.dataset.font] || "Clean Sans";
+    ui["theme-active-summary"].textContent = `${safe(theme.name)} · ${fontName}`;
+  }
+  renderThemePopoverControls();
+}
+
+function renderThemePopoverControls() {
+  const grid = ui["theme-grid"];
+  if (grid) {
+    grid.replaceChildren();
+    for (const theme of loadedThemes) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `theme-swatch${theme.id === activeThemeId ? " active" : ""}`;
+      btn.dataset.themeId = theme.id;
+
+      const top = document.createElement("div");
+      top.className = "theme-swatch-top";
+      const dots = document.createElement("span");
+      dots.className = "theme-dots";
+      for (const hex of [theme.colors?.bg, theme.colors?.accent, theme.colors?.secondary]) {
+        const dot = document.createElement("span");
+        dot.className = "theme-dot";
+        if (typeof hex === "string" && HEX_COLOR_RE.test(hex)) {
+          dot.style.background = hex;
+        }
+        dots.append(dot);
+      }
+      const tag = document.createElement("span");
+      tag.className = "theme-tag";
+      tag.textContent = theme.ascii?.art ? "ASCII" : safe(theme.source || "builtin");
+      top.append(dots, tag);
+
+      const name = document.createElement("span");
+      name.className = "theme-swatch-name";
+      name.textContent = safe(theme.name);
+
+      const meta = document.createElement("span");
+      meta.className = "theme-swatch-meta";
+      meta.textContent = safe(
+        theme.source && theme.source !== "builtin"
+          ? `${theme.source} · ${FONT_LABELS[theme.font] || "Sans"}`
+          : FONT_LABELS[theme.font] || "Clean Sans",
+      );
+
+      btn.append(top, name, meta);
+      btn.addEventListener("click", () => {
+        const chosen = loadedThemes.find((t) => t.id === theme.id);
+        if (!chosen) return;
+        activeThemeId = chosen.id;
+        activeFontOverride = null;
+        applyTheme(chosen, null);
+        void persistThemeSelection(chosen.id, null);
+      });
+      grid.append(btn);
+    }
+  }
+
+  if (ui["theme-count"]) {
+    const customCount = loadedThemes.filter((t) => t.source && t.source !== "builtin").length;
+    ui["theme-count"].textContent =
+      customCount > 0
+        ? `${loadedThemes.length} total (${customCount} custom)`
+        : `${loadedThemes.length} built-in`;
+  }
+
+  const currentTheme = loadedThemes.find((t) => t.id === activeThemeId) || loadedThemes[0];
+  const currentFont = activeFontOverride || currentTheme?.font || "clean-sans";
+  ui["font-pills"]?.querySelectorAll(".font-pill").forEach((pill) => {
+    pill.classList.toggle("active", pill.dataset.font === currentFont);
+  });
+
+  if (ui["mods-list"]) {
+    const list = ui["mods-list"];
+    list.replaceChildren();
+    const presets = Array.isArray(loadedMods.presets) ? loadedMods.presets : [];
+    const riffs = Array.isArray(loadedMods.riffs) ? loadedMods.riffs : [];
+    const total = presets.length + riffs.length;
+    if (ui["mods-count"]) {
+      ui["mods-count"].textContent = `${total} active`;
+    }
+    if (total === 0) {
+      const p = document.createElement("p");
+      p.className = "mods-empty";
+      p.textContent = "Add .md files to .recode/presets/ or SKILL.md under .recode/riffs/.";
+      list.append(p);
+    } else {
+      for (const preset of presets) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "mod-chip";
+        chip.title = safe(preset.summary || preset.name);
+        const kind = document.createElement("span");
+        kind.textContent = "cmd";
+        chip.append(kind, document.createTextNode(`/${safe(preset.name)}`));
+        chip.addEventListener("click", () => {
+          ui.prompt.value = `/${safe(preset.name)} `;
+          closeThemePopover();
+          ui.prompt.focus();
+        });
+        list.append(chip);
+      }
+      for (const riff of riffs) {
+        const chip = document.createElement("span");
+        chip.className = "mod-chip";
+        chip.title = safe(riff.description || riff.name);
+        const kind = document.createElement("span");
+        kind.textContent = "riff";
+        chip.append(kind, document.createTextNode(safe(riff.name)));
+        list.append(chip);
+      }
+    }
+  }
+}
+
+async function persistThemeSelection(themeId, fontOverride) {
+  try {
+    await fetch("/api/theme", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({
+        theme: themeId,
+        font: fontOverride,
+        save: sessionMode !== "demo",
+      }),
+    });
+  } catch {
+    // Visual state is already updated cleanly.
+  }
+}
+
+async function loadThemes() {
+  try {
+    const res = await fetch("/api/themes", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data || !Array.isArray(data.themes)) return;
+    loadedThemes = data.themes;
+    loadedMods = data.mods || { presets: [], riffs: [] };
+    activeThemeId = typeof data.active_theme === "string" ? data.active_theme : "prism";
+    activeFontOverride = typeof data.active_font === "string" ? data.active_font : null;
+    if (ui["themes-path-hint"]) {
+      const userDir = safe(data.themes_dir || "~/.config/recode/themes");
+      ui["themes-path-hint"].textContent = `${userDir}/*.json · .recode/themes/*.json`;
+    }
+    const current = loadedThemes.find((t) => t.id === activeThemeId) || loadedThemes[0];
+    if (current) {
+      applyTheme(current, activeFontOverride);
+    } else {
+      renderThemePopoverControls();
+    }
+  } catch {
+    // Non-fatal in mock/unavailable state.
+  }
+}
+
+ui["theme-trigger"]?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  const pop = ui["theme-popover"];
+  if (!pop) return;
+  const open = pop.hidden;
+  pop.hidden = !open;
+  ui["theme-trigger"].setAttribute("aria-expanded", open ? "true" : "false");
+  if (open && loadedThemes.length === 0) {
+    void loadThemes();
+  }
+});
+
+ui["theme-close"]?.addEventListener("click", closeThemePopover);
+ui["theme-reload"]?.addEventListener("click", () => void loadThemes());
+
+ui["font-pills"]?.querySelectorAll(".font-pill").forEach((pill) => {
+  pill.addEventListener("click", () => {
+    const font = pill.dataset.font;
+    if (!font || !FONT_LABELS[font]) return;
+    activeFontOverride = font;
+    const current = loadedThemes.find((t) => t.id === activeThemeId);
+    if (current) {
+      applyTheme(current, activeFontOverride);
+    } else {
+      document.documentElement.dataset.font = font;
+      renderThemePopoverControls();
+    }
+    void persistThemeSelection(activeThemeId, activeFontOverride);
+  });
+});
+
+ui["ascii-toggle"]?.addEventListener("change", () => {
+  showAsciiBanner = Boolean(ui["ascii-toggle"].checked);
+  const current = loadedThemes.find((t) => t.id === activeThemeId);
+  if (current) {
+    applyTheme(current, activeFontOverride);
   }
 });
 
@@ -1438,6 +1984,7 @@ function connectSocket(protocols) {
 }
 
 async function init() {
+  renderOrchestratorUi("fast");
   if (authToken) {
     try {
       await fetch("/api/auth", {

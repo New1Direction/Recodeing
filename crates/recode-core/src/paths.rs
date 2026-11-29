@@ -109,6 +109,10 @@ impl Dirs {
         self.config.join("pedals")
     }
 
+    pub fn user_themes(&self) -> PathBuf {
+        self.config.join("themes")
+    }
+
     /// Records which project MCP servers the person has approved.
     pub fn mcp_approvals_file(&self) -> PathBuf {
         self.data.join("mcp-approvals.json")
@@ -128,6 +132,11 @@ pub fn project_dir(root: &Path) -> PathBuf {
 /// `<root>/.recode/settings.json`.
 pub fn project_settings_file(root: &Path) -> PathBuf {
     project_dir(root).join(SETTINGS_FILE)
+}
+
+/// `<root>/.recode/themes`.
+pub fn project_themes_dir(root: &Path) -> PathBuf {
+    project_dir(root).join("themes")
 }
 
 /// Recognize project path components that commonly contain private configuration or keys.

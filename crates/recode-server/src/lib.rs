@@ -75,6 +75,10 @@ pub struct DashboardConfig {
     pub port: u16,
     /// Stop listening after the one permitted session ends.
     pub exit_after_session: bool,
+    /// Optional initial theme id from settings.
+    pub initial_theme: Option<String>,
+    /// Optional initial font preset override from settings.
+    pub initial_font: Option<String>,
 }
 
 /// The locally selected model settings and optional editor selection.
@@ -131,6 +135,11 @@ impl Coded for DashboardError {
     }
 }
 
+pub(crate) struct ThemeSelection {
+    pub(crate) theme_id: String,
+    pub(crate) font_override: Option<String>,
+}
+
 pub(crate) struct Shared {
     pub(crate) host: String,
     pub(crate) origin: String,
@@ -140,6 +149,7 @@ pub(crate) struct Shared {
     pub(crate) active_client: AtomicBool,
     pub(crate) session_done: Notify,
     pub(crate) live_manager: Option<Arc<session::LiveSessionManager>>,
+    pub(crate) theme_state: std::sync::Mutex<ThemeSelection>,
 }
 
 /// A bound dashboard, before its serving loop begins.
@@ -168,6 +178,16 @@ impl Dashboard {
         } else {
             None
         };
+        let initial_theme = config
+            .initial_theme
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "prism".to_string());
+        let initial_font = config
+            .initial_font
+            .clone()
+            .and_then(|s| recode_core::theme::FontPreset::parse(&s))
+            .map(|f| f.as_str().to_string());
         let state = Arc::new(Shared {
             origin: format!("http://{host}"),
             host,
@@ -177,6 +197,10 @@ impl Dashboard {
             active_client: AtomicBool::new(false),
             session_done: Notify::new(),
             live_manager,
+            theme_state: std::sync::Mutex::new(ThemeSelection {
+                theme_id: initial_theme,
+                font_override: initial_font,
+            }),
         });
         Ok(Self {
             listener,
@@ -233,6 +257,9 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/takes/{id}", get(store_api::get_take))
         .route("/api/takes/{id}/resume", post(store_api::resume_take))
         .route("/api/model", post(store_api::switch_model))
+        .route("/api/orchestrator", post(store_api::switch_orchestrator))
+        .route("/api/themes", get(store_api::get_themes))
+        .route("/api/theme", post(store_api::set_theme))
         .with_state(state)
 }
 
@@ -472,6 +499,7 @@ pub(crate) fn ready_event(
     config: &DashboardConfig,
     override_provider: Option<&str>,
     override_model: Option<&str>,
+    orchestrator: Option<&str>,
     take_id: Option<&str>,
 ) -> Value {
     let project = config
@@ -530,6 +558,7 @@ pub(crate) fn ready_event(
         "provider": provider.as_ref().map(|item| &item.0),
         "model": model.as_ref().map(|item| &item.0),
         "model_redacted": model.as_ref().is_some_and(|item| item.1),
+        "orchestrator": orchestrator.unwrap_or("fast"),
         "take_id": take_id,
         "available_models": available_models,
         "mode": mode,
@@ -606,10 +635,16 @@ mod tests {
                 available_models: vec![],
                 port: 0,
                 exit_after_session: false,
+                initial_theme: None,
+                initial_font: None,
             },
             active_client: AtomicBool::new(false),
             session_done: Notify::new(),
             live_manager,
+            theme_state: std::sync::Mutex::new(ThemeSelection {
+                theme_id: "prism".into(),
+                font_override: None,
+            }),
         })
     }
 
@@ -683,14 +718,14 @@ mod tests {
             unsaved: true,
             redacted: false,
         });
-        let ready = ready_event(&state.config, None, None, None);
+        let ready = ready_event(&state.config, None, None, None, None);
         assert_eq!(ready["format"], "recode-dashboard@v2");
         assert_eq!(ready["project"], "/tmp/project");
         assert_eq!(ready["provider_verified"], false);
         assert_eq!(ready["editor_context"]["redacted"], true);
         assert!(!ready.to_string().contains(&secret));
         state.config.intro.editor.as_mut().unwrap().path = ".env".into();
-        assert!(ready_event(&state.config, None, None, None)["editor_context"].is_null());
+        assert!(ready_event(&state.config, None, None, None, None)["editor_context"].is_null());
     }
 
     #[test]
@@ -861,6 +896,102 @@ mod tests {
                 .unwrap();
             assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
         }
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn api_orchestrator_validates_modes_and_auth() {
+        let state = Arc::try_unwrap(test_state("live", None)).ok().unwrap();
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        let unauth = client
+            .post(format!("{base}/api/orchestrator"))
+            .header("Origin", &base)
+            .body(r#"{"orchestrator":"plan"}"#)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::FORBIDDEN);
+
+        for payload in [
+            r#"{"orchestrator":"bogus"}"#,
+            r#"{"orchestrator":""}"#,
+            r#"{"wrong":"plan"}"#,
+        ] {
+            let resp = client
+                .post(format!("{base}/api/orchestrator"))
+                .header("Origin", &base)
+                .bearer_auth(&token)
+                .body(payload)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        }
+
+        let built = session::build_live_args(
+            &["--gate".into(), "ask".into()],
+            Some("anthropic"),
+            Some("claude-sonnet-5-5"),
+            "team",
+            Some("tk_abc"),
+        );
+        assert!(built.iter().any(|a| a == "--delegate-readonly"));
+        assert!(built.iter().any(|a| a == "--delegate-edit-parallel"));
+        assert!(built.iter().any(|a| a == "--resume"));
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn api_themes_get_and_post_validate_auth_and_selection() {
+        let state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        let unauth = client
+            .get(format!("{base}/api/themes"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::FORBIDDEN);
+
+        let listed = client
+            .get(format!("{base}/api/themes"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(listed.status(), StatusCode::OK);
+        let body: Value = listed.json().await.unwrap();
+        assert_eq!(body["active_theme"], "prism");
+        assert!(body["themes"].as_array().unwrap().len() >= 6);
+
+        let bad = client
+            .post(format!("{base}/api/theme"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .body(r#"{"theme":"nonexistent-theme"}"#)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+
+        let switched = client
+            .post(format!("{base}/api/theme"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .body(r#"{"theme":"amber-crt","font":"studio-mono","save":false}"#)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(switched.status(), StatusCode::OK);
+        let switched_json: Value = switched.json().await.unwrap();
+        assert_eq!(switched_json["active_theme"], "amber-crt");
+        assert_eq!(switched_json["active_font"], "studio-mono");
+        assert_eq!(switched_json["theme"]["id"], "amber-crt");
+
         server.abort();
     }
 }

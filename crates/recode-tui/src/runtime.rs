@@ -141,7 +141,7 @@ fn drain_and_draw_agent_msgs(
 pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiError> {
     let mut guard = TerminalGuard::enter()?;
     let take_id = agent.current_take_id().as_str().to_owned();
-    let mut state = AppState::new(
+    let mut state = AppState::with_themes(
         StatusInfo {
             model: config.model.clone(),
             provider: config.provider.clone(),
@@ -155,6 +155,8 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
             show_thinking: config.show_thinking,
         },
         config.startup_notices.clone(),
+        config.theme.clone(),
+        config.available_themes.clone(),
     );
 
     guard.terminal.draw(|frame| draw(frame, &state))?;

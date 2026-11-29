@@ -4,20 +4,52 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
-    <title>Recodeing — Live studio</title>
-    <link rel="icon" href="data:," />
+    <title>Recodeing</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%231b1a25'/%3E%3Cpolygon points='20,6 32,13 32,27 20,34 8,27 8,13' fill='%23a7f3d0' fill-opacity='0.14' stroke='%23c4b5fd' stroke-width='1.8' stroke-linejoin='round'/%3E%3Cpath d='M15.5 26V13.5h5.8a3.6 3.6 0 0 1 0 7.2h-5.8M20.5 20.7L25 26' fill='none' stroke='%23f3f1f8' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='26.5' cy='13' r='2.2' fill='%23a7f3d0'/%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="/dashboard.css" />
     <script src="/receipt.js" defer></script>
     <script src="/dashboard.js" defer></script>
   </head>
   <body>
     <div class="app-shell">
-      <aside class="rail" aria-label="Studio navigation">
+      <aside class="rail" aria-label="Workspace navigation">
         <div class="brand">
-          <span class="brand-mark" aria-hidden="true"><span></span></span
-          ><span>recodeing<small>LIVE STUDIO</small></span>
+          <span class="brand-logo" aria-hidden="true">
+            <svg width="30" height="30" viewBox="0 0 40 40" fill="none">
+              <rect
+                width="40"
+                height="40"
+                rx="11"
+                fill="#1b1a25"
+                stroke="#36344a"
+                stroke-width="1.5"
+              />
+              <polygon
+                points="20,6 32,13 32,27 20,34 8,27 8,13"
+                fill="#a7f3d0"
+                fill-opacity="0.12"
+                stroke="#c4b5fd"
+                stroke-width="1.7"
+                stroke-linejoin="round"
+              />
+              <path
+                d="M15.5 26V13.5h5.8a3.6 3.6 0 0 1 0 7.2h-5.8M20.5 20.7L25 26"
+                stroke="#f3f1f8"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+              <circle cx="26.5" cy="13" r="2.1" fill="#a7f3d0" />
+            </svg>
+          </span>
+          <span class="brand-text"
+            >Recodeing<small id="brand-subtitle">Local Studio</small></span
+          >
         </div>
-        <div class="rail-label">YOUR WORKSPACE</div>
+
         <nav class="rail-nav" role="tablist" aria-label="Dashboard views">
           <button
             type="button"
@@ -27,9 +59,33 @@
             aria-selected="true"
             aria-controls="session-view"
           >
-            <span class="rail-icon" aria-hidden="true">◈</span
-            ><span>Live session</span><span class="rail-live"></span>
+            <span class="rail-icon" aria-hidden="true">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <rect
+                  x="2.5"
+                  y="3.5"
+                  width="15"
+                  height="11"
+                  rx="2.5"
+                  fill="currentColor"
+                  fill-opacity="0.14"
+                />
+                <path d="M6.5 8h7M6.5 11h4.5M7 17l3-2.5L13 17" />
+              </svg>
+            </span>
+            <span>Current thread</span>
+            <span class="rail-live"></span>
           </button>
+
           <button
             type="button"
             class="rail-item"
@@ -39,9 +95,30 @@
             aria-controls="saved-sessions-view"
             aria-label="Saved sessions"
           >
-            <span class="rail-icon" aria-hidden="true">▤</span
-            ><span>Saved sessions</span>
+            <span class="rail-icon" aria-hidden="true">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle
+                  cx="10"
+                  cy="10"
+                  r="6.8"
+                  fill="currentColor"
+                  fill-opacity="0.14"
+                />
+                <path d="M10 6.3v4l2.7 1.6" />
+              </svg>
+            </span>
+            <span>Saved sessions</span>
           </button>
+
           <button
             type="button"
             class="rail-item"
@@ -51,35 +128,119 @@
             aria-controls="swarm-view"
             aria-label="Swarm"
           >
-            <span class="rail-icon" aria-hidden="true">◇</span
-            ><span>Swarm</span>
+            <span class="rail-icon" aria-hidden="true">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle
+                  cx="10"
+                  cy="4.2"
+                  r="2"
+                  fill="currentColor"
+                  fill-opacity="0.14"
+                />
+                <circle
+                  cx="4.8"
+                  cy="15.2"
+                  r="2"
+                  fill="currentColor"
+                  fill-opacity="0.14"
+                />
+                <circle
+                  cx="15.2"
+                  cy="15.2"
+                  r="2"
+                  fill="currentColor"
+                  fill-opacity="0.14"
+                />
+                <path d="M9 6L5.8 13.3M11 6l3.2 7.3M6.8 15.2h6.4" />
+              </svg>
+            </span>
+            <span>Orchestration</span>
           </button>
         </nav>
+
         <div class="rail-note">
-          <span class="mini-orb" aria-hidden="true"></span>
+          <span class="rail-note-icon" aria-hidden="true">
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path
+                d="M10 2.5L16.2 5v4.8c0 3.9-2.6 6.7-6.2 7.8C6.4 16.5 3.8 13.7 3.8 9.8V5L10 2.5z"
+                fill="currentColor"
+                fill-opacity="0.14"
+              />
+              <path d="M7.6 10.1l1.7 1.7 3.3-3.5" />
+            </svg>
+          </span>
           <div>
-            <strong>Human in the loop.</strong>
-            <p>Review the work, then decide what happens next.</p>
+            <strong>Guarded execution</strong>
+            <p>Review edits and diffs before applying changes.</p>
           </div>
         </div>
+
         <div class="rail-footer">
-          <span class="status-dot" aria-hidden="true"></span> LOCAL SESSION
-          <span class="rail-version">01</span>
+          <span class="status-dot" aria-hidden="true"></span> Local session
         </div>
       </aside>
 
       <main class="main">
         <header class="topbar">
           <div class="breadcrumb">
-            <span>WORKSPACE</span><span class="slash">/</span
-            ><strong id="breadcrumb-view">Live studio</strong>
+            <strong id="breadcrumb-view">Current thread</strong>
+            <span class="orch-pill" id="top-orch-pill" hidden>Fast</span>
+            <span class="session-state" id="state">Starting</span>
           </div>
           <div class="top-actions">
+            <button
+              class="button quiet theme-trigger"
+              id="theme-trigger"
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded="false"
+              title="Themes, typography & mods"
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path
+                  d="M10 2.7a7.3 7.3 0 1 0 0 14.6c1.2 0 1.9-.7 1.9-1.6 0-.5-.2-.9-.5-1.3-.3-.4-.4-.7-.4-1.1 0-.9.7-1.5 1.7-1.5h1.8a3.2 3.2 0 0 0 3.2-3.2c0-3.4-3.4-5.9-7.7-5.9z"
+                  fill="currentColor"
+                  fill-opacity="0.14"
+                />
+                <circle cx="6.7" cy="9.2" r="1" fill="currentColor" />
+                <circle cx="9.6" cy="6.6" r="1" fill="currentColor" />
+                <circle cx="13.2" cy="7.6" r="1" fill="currentColor" />
+              </svg>
+              <span>Style</span>
+            </button>
             <span class="connection" id="connection"
               ><span class="status-dot"></span
               ><span id="connection-text">Connecting</span></span
             ><button class="button quiet" id="finish" type="button" disabled>
-              End session <span class="arrow" aria-hidden="true"></span>
+              End session
             </button>
           </div>
         </header>
@@ -90,58 +251,49 @@
               class="conversation"
               id="session-view"
               role="tabpanel"
-              aria-labelledby="session-title"
+              aria-label="Conversation"
             >
-              <div class="conversation-heading">
-                <div>
-                  <div class="eyebrow">
-                    <span class="eyebrow-dot"></span> YOUR CODING SESSION
-                    <span class="rule"></span> 01
-                  </div>
-                  <h1 id="session-title">Space to make <em>things.</em></h1>
-                  <p>Give your agent a task. Follow the work as it happens.</p>
-                </div>
-                <span class="session-state" id="state">Starting</span>
-              </div>
-
-              <section
+              <details
                 class="session-config"
                 aria-label="Session settings"
                 id="session-config"
+                open
               >
-                <div class="session-config-heading">
-                  <span class="eyebrow">BEFORE YOU START</span
-                  ><span id="mode-label">Preparing session</span>
+                <summary class="session-config-heading">
+                  <span>Session setup</span>
+                  <span id="mode-label">Preparing session</span>
+                </summary>
+                <div class="session-config-body">
+                  <dl class="session-config-grid">
+                    <div>
+                      <dt>Project</dt>
+                      <dd id="start-project">Unknown</dd>
+                    </div>
+                    <div>
+                      <dt>Provider / model</dt>
+                      <dd id="start-model">Unknown</dd>
+                    </div>
+                    <div>
+                      <dt>Permissions</dt>
+                      <dd id="start-gate">Unknown</dd>
+                    </div>
+                    <div>
+                      <dt>Sandbox</dt>
+                      <dd id="start-booth">Unknown</dd>
+                    </div>
+                  </dl>
+                  <p id="start-note">
+                    Waiting for the local session configuration.
+                  </p>
                 </div>
-                <dl class="session-config-grid">
-                  <div>
-                    <dt>Project</dt>
-                    <dd id="start-project">Unknown</dd>
-                  </div>
-                  <div>
-                    <dt>Provider / model</dt>
-                    <dd id="start-model">Unknown</dd>
-                  </div>
-                  <div>
-                    <dt>Permissions</dt>
-                    <dd id="start-gate">Unknown</dd>
-                  </div>
-                  <div>
-                    <dt>Command sandbox</dt>
-                    <dd id="start-booth">Unknown</dd>
-                  </div>
-                </dl>
-                <p id="start-note">
-                  Waiting for the local session configuration.
-                </p>
-              </section>
+              </details>
 
               <section class="demo-note" id="demo-note" hidden>
-                <strong>Try the offline demo</strong>
+                <strong>Offline Demo</strong>
                 <p>
-                  This is a fixed, scripted conversation in a temporary project.
-                  No AI provider is contacted. Send “Help me choose a database”,
-                  then answer the question.
+                  Fixed scripted conversation in a temporary project — no AI
+                  provider is contacted. Send “Help me choose a database”, then
+                  answer the prompt.
                 </p>
               </section>
 
@@ -153,7 +305,25 @@
                 hidden
               >
                 <div class="review-header">
-                  <span class="review-icon" aria-hidden="true">✳</span>
+                  <span class="review-icon" aria-hidden="true">
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 20 20"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.8"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    >
+                      <path
+                        d="M10 2.5L16.2 5v4.8c0 3.9-2.6 6.7-6.2 7.8C6.4 16.5 3.8 13.7 3.8 9.8V5L10 2.5z"
+                        fill="currentColor"
+                        fill-opacity="0.16"
+                      />
+                      <path d="M10 7.5v3.5M10 13.8h.01" />
+                    </svg>
+                  </span>
                   <div>
                     <span class="eyebrow" id="question-kind"
                       >DECISION REQUIRED</span
@@ -178,38 +348,65 @@
                 </form>
               </section>
 
-              <section
+              <details
                 class="receipt-card"
                 id="receipt"
-                aria-label="Latest work receipt"
+                aria-label="Latest turn summary"
                 aria-live="polite"
                 hidden
               >
-                <div class="receipt-heading">
-                  <div>
-                    <span class="eyebrow">LATEST TURN</span>
-                    <h2 id="receipt-status">Outcome unknown</h2>
+                <summary class="receipt-heading">
+                  <div class="receipt-summary-left">
+                    <span class="receipt-mark" aria-hidden="true">
+                      <svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 20 20"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.75"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      >
+                        <circle
+                          cx="10"
+                          cy="10"
+                          r="7.2"
+                          fill="currentColor"
+                          fill-opacity="0.14"
+                        />
+                        <path d="M7.2 10.2l2 2 3.8-4" />
+                      </svg>
+                    </span>
+                    <span>Latest turn:</span>
+                    <strong id="receipt-status">Outcome unknown</strong>
                   </div>
-                  <span class="receipt-mark" aria-hidden="true">◇</span>
+                  <span class="receipt-expand-hint">Details</span>
+                </summary>
+                <div class="receipt-body">
+                  <p id="receipt-description">
+                    The agent's reported activity is shown below.
+                  </p>
+                  <ul id="receipt-tools"></ul>
+                  <p class="receipt-limit">
+                    Checks are not independently identified. Tool reports can be
+                    incomplete and commands may change other files.
+                  </p>
+                  <button
+                    type="button"
+                    class="button secondary"
+                    id="view-activity"
+                  >
+                    Jump to thread
+                  </button>
                 </div>
-                <p id="receipt-description">
-                  The agent's reported activity is shown below.
-                </p>
-                <ul id="receipt-tools"></ul>
-                <p class="receipt-limit">
-                  Checks are not independently identified. Tool reports can be
-                  incomplete and commands may change other files.
-                </p>
-                <button type="button" class="button secondary" id="view-activity">
-                  View activity and results
-                </button>
-              </section>
+              </details>
 
               <div class="timeline-frame">
                 <div class="section-title">
-                  <span>THE THREAD</span
+                  <span>Thread</span
                   ><span class="section-right" id="thread-caption"
-                    >Your work, in order</span
+                    >In order</span
                   >
                 </div>
                 <div
@@ -221,35 +418,61 @@
                   tabindex="-1"
                 >
                   <div class="empty-state" id="empty-state">
-                    <div class="orb-scene" aria-hidden="true">
-                      <div class="orb-ring ring-one"></div>
-                      <div class="orb-ring ring-two"></div>
-                      <div class="orb-core"><span class="orb-shine"></span></div>
-                      <i class="spark s1"></i><i class="spark s2"></i
-                      ><i class="spark s3"></i>
+                    <pre class="ascii-banner" id="ascii-banner" hidden></pre>
+                    <p class="ascii-caption" id="ascii-caption" hidden></p>
+                    <div class="empty-logo" id="empty-logo" aria-hidden="true">
+                      <svg
+                        width="48"
+                        height="48"
+                        viewBox="0 0 40 40"
+                        fill="none"
+                      >
+                        <rect
+                          width="40"
+                          height="40"
+                          rx="11"
+                          fill="#1b1a25"
+                          stroke="#36344a"
+                          stroke-width="1.4"
+                        />
+                        <polygon
+                          points="20,6 32,13 32,27 20,34 8,27 8,13"
+                          fill="#a7f3d0"
+                          fill-opacity="0.12"
+                          stroke="#c4b5fd"
+                          stroke-width="1.6"
+                          stroke-linejoin="round"
+                        />
+                        <path
+                          d="M15.5 26V13.5h5.8a3.6 3.6 0 0 1 0 7.2h-5.8M20.5 20.7L25 26"
+                          stroke="#f3f1f8"
+                          stroke-width="2.1"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        />
+                        <circle cx="26.5" cy="13" r="2.1" fill="#a7f3d0" />
+                      </svg>
                     </div>
-                    <div class="empty-kicker">A LITTLE ROOM TO THINK</div>
-                    <h2>Start with an idea.</h2>
+                    <h2 id="empty-title">What would you like to build?</h2>
                     <p>
-                      Ask a question, explore a codebase, or describe a change.
-                      You’ll see the agent’s completed replies and tool activity
-                      here.
+                      Pick <strong>Fast</strong> for quick edits,
+                      <strong>Plan</strong> to map things out safely first, or
+                      <strong>Team</strong> for parallel helpers and review.
                     </p>
-                    <div class="suggestions">
+                    <div class="suggestions" id="suggestions">
                       <button
                         type="button"
                         class="suggestion"
                         data-prompt="Explain the structure of this project."
                       >
-                        Explore this project
-                        <span class="arrow" aria-hidden="true"></span></button
-                      ><button
+                        Explore codebase
+                      </button>
+                      <button
                         type="button"
                         class="suggestion"
                         data-prompt="Review this project and suggest the most valuable next improvement."
                       >
-                        Find what’s next
-                        <span class="arrow" aria-hidden="true"></span>
+                        Suggest next step
                       </button>
                     </div>
                   </div>
@@ -275,54 +498,140 @@
                 <pre id="editor-preview"></pre>
                 <div class="editor-actions">
                   <button type="button" class="button secondary" id="editor-add">
-                    Add selection to task</button
-                  ><span>Review the task before sending it.</span>
+                    Add selection to task
+                  </button>
+                  <span>Review the task before sending it.</span>
                 </div>
               </section>
 
               <form class="composer" id="composer">
-                <div class="compose-top">
-                  <label for="prompt">YOUR INSTRUCTION</label
-                  ><span id="compose-hint">Ctrl / ⌘ + Enter to send</span>
-                </div>
                 <textarea
                   id="prompt"
                   rows="3"
-                  placeholder="What would you like to work on?"
+                  placeholder="Ask Recodeing to explore, plan, or edit code… (@ files)"
                   maxlength="12000"
                   required
                 ></textarea>
+
+                <div
+                  class="orch-menu"
+                  id="orchestrator-menu"
+                  role="menu"
+                  aria-label="Select orchestrator"
+                  hidden
+                >
+                  <div class="orch-menu-title">Choose how Recodeing works</div>
+                  <button
+                    type="button"
+                    class="orch-choice active"
+                    data-orch="fast"
+                    role="menuitemradio"
+                    aria-checked="true"
+                  >
+                    <div class="orch-choice-head">
+                      <strong>Fast</strong>
+                      <span>Direct loop</span>
+                    </div>
+                    <p>One agent answers and edits directly.</p>
+                  </button>
+                  <button
+                    type="button"
+                    class="orch-choice"
+                    data-orch="plan"
+                    role="menuitemradio"
+                    aria-checked="false"
+                  >
+                    <div class="orch-choice-head">
+                      <strong>Plan</strong>
+                      <span>Scouts + steps</span>
+                    </div>
+                    <p>Explores read-only in parallel and maps steps cleanly.</p>
+                  </button>
+                  <button
+                    type="button"
+                    class="orch-choice"
+                    data-orch="team"
+                    role="menuitemradio"
+                    aria-checked="false"
+                  >
+                    <div class="orch-choice-head">
+                      <strong>Team</strong>
+                      <span>Parallel helpers</span>
+                    </div>
+                    <p>
+                      Scouts + isolated edit proposals reviewed before apply.
+                    </p>
+                  </button>
+                </div>
+
                 <div class="compose-bottom">
-                  <div class="delivery">
-                    <label for="delivery">DELIVERY</label
-                    ><select id="delivery">
-                      <option value="line_up">Queue a turn</option>
-                      <option value="punch_in">Steer current turn</option>
-                    </select>
+                  <div class="compose-controls">
+                    <div class="orch-wrap" id="orchestrator-wrap" hidden>
+                      <button
+                        type="button"
+                        class="pill-btn"
+                        id="orchestrator-btn"
+                        aria-haspopup="menu"
+                        aria-expanded="false"
+                      >
+                        <svg
+                          width="13"
+                          height="13"
+                          viewBox="0 0 20 20"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.8"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        >
+                          <circle cx="10" cy="4.2" r="2" />
+                          <circle cx="4.8" cy="15.2" r="2" />
+                          <circle cx="15.2" cy="15.2" r="2" />
+                          <path d="M9 6L5.8 13.3M11 6l3.2 7.3M6.8 15.2h6.4" />
+                        </svg>
+                        <span id="orchestrator-label">Fast</span>
+                        <span class="caret" aria-hidden="true">▾</span>
+                      </button>
+                    </div>
+
+                    <div class="model-switcher" id="model-switcher" hidden>
+                      <select
+                        id="model-select"
+                        aria-label="Provider and model"
+                      ></select>
+                    </div>
+
+                    <div class="delivery">
+                      <select id="delivery" aria-label="Message delivery">
+                        <option value="line_up">Queue turn</option>
+                        <option value="punch_in">Steer turn</option>
+                      </select>
+                    </div>
                   </div>
+
                   <div class="compose-actions">
+                    <span id="compose-hint" class="compose-hint"
+                      >⌘/Ctrl+Enter</span
+                    >
                     <button
                       type="button"
                       class="button quiet stop"
                       id="cut"
                       disabled
                     >
-                      Stop turn</button
-                    ><button
+                      Stop turn
+                    </button>
+                    <button
                       type="submit"
                       class="button primary"
                       id="send"
                       disabled
                     >
-                      Send task <span class="arrow" aria-hidden="true"></span>
+                      Send task
                     </button>
                   </div>
                 </div>
               </form>
-              <p class="bottom-note">
-                <span>✳</span> Saved conversations persist locally in SQLite.
-                Actions already started may remain.
-              </p>
             </section>
 
             <section
@@ -332,20 +641,23 @@
               aria-labelledby="saved-sessions-title"
               hidden
             >
-              <div class="conversation-heading">
+              <div class="secondary-head">
                 <div>
-                  <div class="eyebrow">
-                    <span class="eyebrow-dot"></span> LOCAL ARCHIVE
-                    <span class="rule"></span> HISTORY
-                  </div>
-                  <h1 id="saved-sessions-title">Saved <em>sessions.</em></h1>
-                  <p>Resume a previous conversation from your project store.</p>
+                  <h1 id="saved-sessions-title">Saved sessions</h1>
+                  <p>Resume any earlier conversation saved in SQLite.</p>
                 </div>
-                <button type="button" class="button quiet" id="saved-sessions-refresh">
+                <button
+                  type="button"
+                  class="button quiet"
+                  id="saved-sessions-refresh"
+                >
                   Refresh
                 </button>
               </div>
-              <ul id="saved-sessions-full-list" class="saved-sessions-full-list"></ul>
+              <ul
+                id="saved-sessions-full-list"
+                class="saved-sessions-full-list"
+              ></ul>
             </section>
 
             <section
@@ -355,16 +667,12 @@
               aria-labelledby="swarm-title"
               hidden
             >
-              <div class="conversation-heading">
+              <div class="secondary-head">
                 <div>
-                  <div class="eyebrow">
-                    <span class="eyebrow-dot"></span> ORCHESTRATION OVERVIEW
-                    <span class="rule"></span> SWARM
-                  </div>
-                  <h1 id="swarm-title">Swarm <em>roles.</em></h1>
+                  <h1 id="swarm-title">Orchestration &amp; Swarm roles</h1>
                   <p>
-                    Structured multi-agent roles and verification gates. Launch an active
-                    swarm from the CLI with <code>recode --swarm</code>.
+                    Switch live modes from the composer bar, or run a full
+                    multi-role CLI swarm with <code>recode --swarm</code>.
                   </p>
                 </div>
                 <span class="session-state">Standby</span>
@@ -372,65 +680,91 @@
 
               <div class="swarm-grid">
                 <article class="swarm-card">
-                  <div class="card-label">ROLE 01 <span class="swarm-badge">Idle</span></div>
+                  <div class="card-label">
+                    Role 01 <span class="swarm-badge">Idle</span>
+                  </div>
                   <h2>Investigator</h2>
-                  <p>Maps project architecture, files, dependencies, and assumptions read-only.</p>
+                  <p>
+                    Maps project architecture, files, dependencies, and
+                    assumptions read-only.
+                  </p>
                 </article>
                 <article class="swarm-card">
-                  <div class="card-label">ROLE 02 <span class="swarm-badge">Idle</span></div>
+                  <div class="card-label">
+                    Role 02 <span class="swarm-badge">Idle</span>
+                  </div>
                   <h2>Test Scout</h2>
-                  <p>Locates existing test harnesses, fixtures, and acceptance invariants.</p>
+                  <p>
+                    Locates existing test harnesses, fixtures, and acceptance
+                    invariants.
+                  </p>
                 </article>
                 <article class="swarm-card">
-                  <div class="card-label">ROLE 03 <span class="swarm-badge">Idle</span></div>
+                  <div class="card-label">
+                    Role 03 <span class="swarm-badge">Idle</span>
+                  </div>
                   <h2>Builder</h2>
-                  <p>Implements targeted changes inside an isolated workspace copy.</p>
+                  <p>
+                    Implements targeted changes inside an isolated workspace
+                    copy.
+                  </p>
                 </article>
                 <article class="swarm-card">
-                  <div class="card-label">ROLE 04 <span class="swarm-badge">Idle</span></div>
+                  <div class="card-label">
+                    Role 04 <span class="swarm-badge">Idle</span>
+                  </div>
                   <h2>Reviewer</h2>
-                  <p>Verifies diffs, lint checks, and test results before handoff.</p>
+                  <p>
+                    Verifies diffs, lint checks, and test results before
+                    handoff.
+                  </p>
                 </article>
               </div>
 
               <div class="swarm-sections">
                 <section class="swarm-panel">
-                  <div class="card-label">PLAN</div>
-                  <p>No active swarm plan in this dashboard session.</p>
+                  <div class="card-label">Plan</div>
+                  <p>
+                    Choose <strong>Plan</strong> or <strong>Team</strong> in
+                    the composer bar to enable read-only scouts and parallel
+                    proposals.
+                  </p>
                 </section>
                 <section class="swarm-panel">
-                  <div class="card-label">STATUS</div>
-                  <p>Local dashboard runs a single conversation session; swarm execution uses <code>recode --swarm</code>.</p>
+                  <div class="card-label">Status</div>
+                  <p>
+                    Full isolated swarm pipeline runs on the CLI via
+                    <code>recode --swarm</code>.
+                  </p>
                 </section>
                 <section class="swarm-panel">
-                  <div class="card-label">DIFF</div>
-                  <p>Proposed edits appear inline in the live thread and can be previewed before applying.</p>
+                  <div class="card-label">Diff</div>
+                  <p>
+                    Edits appear inline in the thread with approval gates before
+                    writing.
+                  </p>
                 </section>
                 <section class="swarm-panel">
-                  <div class="card-label">CHECK</div>
-                  <p>Command and verification checks are gated by workspace and booth policy.</p>
+                  <div class="card-label">Check</div>
+                  <p>
+                    Commands and verification checks follow workspace &amp; booth
+                    policy.
+                  </p>
                 </section>
               </div>
             </section>
           </div>
 
           <aside class="inspector" aria-label="Session details">
-            <div class="inspector-head">
-              <div>
-                <span class="eyebrow">AT A GLANCE</span>
-                <h2>Session details</h2>
-              </div>
-              <span class="inspector-symbol" aria-hidden="true">✳</span>
-            </div>
             <div class="inspector-card">
               <div class="card-label">
-                SESSION STATUS <span class="card-index">01</span>
+                <span>Session status</span>
               </div>
               <div class="status-line">
-                <span class="orb-indicator" aria-hidden="true"></span>
+                <span class="status-ring" aria-hidden="true"></span>
                 <div>
-                  <strong id="summary-state">Waiting for connection</strong
-                  ><small id="summary-detail">One local agent session</small>
+                  <strong id="summary-state">Waiting for connection</strong>
+                  <small id="summary-detail">One local agent session</small>
                 </div>
               </div>
               <div class="divider"></div>
@@ -448,26 +782,39 @@
                   <dd id="queued">Unknown</dd>
                 </div>
               </dl>
-              <div class="model-switcher" id="model-switcher" hidden>
-                <div class="divider"></div>
-                <label for="model-select">Provider / Model</label>
-                <select id="model-select" aria-label="Switch provider or model"></select>
-              </div>
             </div>
+
+            <div class="inspector-card" id="pipeline-card">
+              <div class="card-label">
+                <span>Orchestrator</span>
+                <span class="orch-mode-tag" id="insp-orch-tag">Fast</span>
+              </div>
+              <p class="pipeline-desc" id="insp-orch-desc">
+                Single direct agent answering and editing step by step.
+              </p>
+              <ul class="pipeline-roles" id="insp-orch-roles"></ul>
+            </div>
+
+            <div class="inspector-card" id="saved-takes-card">
+              <div class="card-label">
+                <span>Saved sessions</span>
+              </div>
+              <ul id="saved-takes-list" class="saved-takes-list"></ul>
+            </div>
+
             <div class="inspector-card">
               <div class="card-label">
-                CONTEXT &amp; USAGE <span class="card-index">02</span>
+                <span>Context &amp; usage</span>
               </div>
               <div class="meter-top">
-                <strong id="context">Unknown</strong
-                ><span id="context-label">context used</span>
+                <strong id="context">Unknown</strong>
+                <span id="context-label">context</span>
               </div>
               <div class="meter-track"><span id="context-bar"></span></div>
-              <p class="muted">The provider may not report every count.</p>
               <div class="divider"></div>
               <dl class="facts">
                 <div>
-                  <dt>Fresh input</dt>
+                  <dt>Input</dt>
                   <dd id="input-tokens">Unknown</dd>
                 </div>
                 <div>
@@ -479,7 +826,7 @@
                   <dd id="cache-write">Unknown</dd>
                 </div>
                 <div>
-                  <dt>Output tokens</dt>
+                  <dt>Output</dt>
                   <dd id="output-tokens">Unknown</dd>
                 </div>
                 <div>
@@ -488,28 +835,85 @@
                 </div>
               </dl>
             </div>
-            <div class="inspector-card" id="saved-takes-card">
-              <div class="card-label">
-                SAVED SESSIONS <span class="card-index">03</span>
-              </div>
-              <ul id="saved-takes-list" class="saved-takes-list"></ul>
-            </div>
-            <div class="boundary-card">
-              <span class="boundary-icon" aria-hidden="true">◇</span>
-              <div>
-                <strong>Review stays with you</strong>
-                <p>
-                  Changing tool calls can ask for approval. Commands require the
-                  configured sandbox.
-                </p>
-              </div>
-            </div>
-            <div class="inspector-footer">
-              MADE FOR THE WORK IN BETWEEN <span>✳</span>
-            </div>
           </aside>
         </div>
       </main>
     </div>
+
+    <aside
+      class="theme-popover"
+      id="theme-popover"
+      role="dialog"
+      aria-label="Appearance and mods"
+      hidden
+    >
+      <div class="theme-pop-head">
+        <div>
+          <strong>Appearance &amp; Mods</strong>
+          <small id="theme-active-summary">Prism Craft · Clean Sans</small>
+        </div>
+        <div class="theme-pop-actions">
+          <button type="button" class="button quiet btn-xs" id="theme-reload">
+            Reload
+          </button>
+          <button
+            type="button"
+            class="button quiet btn-xs"
+            id="theme-close"
+            aria-label="Close appearance menu"
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+
+      <div class="theme-pop-section">
+        <div class="theme-pop-label">
+          <span>Themes</span>
+          <span class="theme-pop-hint" id="theme-count">6 built-in</span>
+        </div>
+        <div class="theme-grid" id="theme-grid"></div>
+      </div>
+
+      <div class="theme-pop-section">
+        <div class="theme-pop-label">
+          <span>Typography</span>
+        </div>
+        <div class="font-pills" id="font-pills">
+          <button type="button" class="font-pill active" data-font="clean-sans">
+            Clean Sans
+          </button>
+          <button type="button" class="font-pill" data-font="geometric">
+            Geometric
+          </button>
+          <button type="button" class="font-pill" data-font="editorial">
+            Editorial
+          </button>
+          <button type="button" class="font-pill" data-font="studio-mono">
+            Studio Mono
+          </button>
+        </div>
+      </div>
+
+      <label class="ascii-toggle-row">
+        <input type="checkbox" id="ascii-toggle" checked />
+        <span>Show custom ASCII banner when idle</span>
+      </label>
+
+      <div class="theme-pop-section">
+        <div class="theme-pop-label">
+          <span>Loaded mods</span>
+          <span class="theme-pop-hint" id="mods-count">0 active</span>
+        </div>
+        <div class="mods-list" id="mods-list">
+          <p class="mods-empty">Drop themes or prompt presets below.</p>
+        </div>
+      </div>
+
+      <div class="theme-pop-footer">
+        <span class="theme-pop-label">Add custom themes &amp; ASCIIs</span>
+        <code class="themes-path" id="themes-path-hint">~/.config/recode/themes/*.json</code>
+      </div>
+    </aside>
   </body>
 </html>

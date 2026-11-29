@@ -7,8 +7,16 @@ use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use recode_core::theme::parse_hex_rgb;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+
+fn theme_color(hex: &str, fallback: Color) -> Color {
+    match parse_hex_rgb(hex) {
+        Some((r, g, b)) => Color::Rgb(r, g, b),
+        None => fallback,
+    }
+}
 
 pub fn draw(frame: &mut Frame<'_>, state: &AppState) {
     let area = frame.area();
@@ -39,12 +47,13 @@ pub fn draw(frame: &mut Frame<'_>, state: &AppState) {
     draw_input(frame, chunks[2], state, compact);
 
     if let Some(modal) = &state.modal {
-        draw_modal(frame, area, modal);
+        draw_modal(frame, area, modal, state);
     }
 }
 
 fn draw_status_bar(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
     let s = &state.status;
+    let c = &state.theme.colors;
     let activity = if s.running { "Working..." } else { "Idle" };
     let meter = match (s.context_used, s.context_window) {
         (Some(used), Some(win)) => format!("ctx {used}/{win}"),
@@ -55,26 +64,59 @@ fn draw_status_bar(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
     } else {
         format!(" | {}", sanitize_terminal_text(&s.take_id))
     };
+    let badge_part = match &state.theme.ui.tui_status_badge {
+        Some(badge) if !badge.is_empty() => format!(" [{}]", sanitize_terminal_text(badge)),
+        _ => String::new(),
+    };
     let line_text = sanitize_terminal_text(&format!(
-        " Recode | {} | gate:{} | {}{} | {}",
-        s.model, s.gate_mode, meter, take_part, activity
+        " Recode{} | {} | gate:{} | {}{} | {}",
+        badge_part, s.model, s.gate_mode, meter, take_part, activity
     ));
     let bar = Paragraph::new(Line::from(Span::styled(
         line_text,
         Style::default()
-            .fg(Color::Black)
-            .bg(Color::Cyan)
+            .fg(theme_color(&c.accent_ink, Color::Black))
+            .bg(theme_color(&c.accent, Color::Cyan))
             .add_modifier(Modifier::BOLD),
     )));
     frame.render_widget(bar, area);
 }
 
-fn build_transcript_lines(state: &AppState) -> Vec<Line<'static>> {
+fn build_transcript_lines(
+    state: &AppState,
+    inner_width: u16,
+    inner_height: u16,
+) -> Vec<Line<'static>> {
+    let c = &state.theme.colors;
+    let accent = theme_color(&c.accent, Color::Cyan);
+    let secondary = theme_color(&c.secondary, Color::Magenta);
+    let muted = theme_color(&c.muted, Color::DarkGray);
+    let danger = theme_color(&c.danger, Color::Red);
+    let text_fg = theme_color(&c.text, Color::Reset);
+
     let mut lines = Vec::new();
     if state.entries.is_empty() {
+        if inner_height >= 14
+            && inner_width >= 52
+            && let Some(ascii) = &state.theme.ascii
+        {
+            for art_line in sanitize_terminal_text(&ascii.art).lines() {
+                lines.push(Line::from(Span::styled(
+                    art_line.to_owned(),
+                    Style::default().fg(accent),
+                )));
+            }
+            if let Some(caption) = &ascii.caption {
+                lines.push(Line::from(Span::styled(
+                    sanitize_terminal_text(caption),
+                    Style::default().fg(muted),
+                )));
+            }
+            lines.push(Line::from(""));
+        }
         lines.push(Line::from(Span::styled(
             "Enter a prompt below, /help for commands, or /quit to exit.",
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(muted),
         )));
         return lines;
     }
@@ -87,15 +129,16 @@ fn build_transcript_lines(state: &AppState) -> Vec<Line<'static>> {
                     lines.push(Line::from(vec![
                         Span::styled(
                             "You: ",
-                            Style::default()
-                                .fg(Color::Cyan)
-                                .add_modifier(Modifier::BOLD),
+                            Style::default().fg(accent).add_modifier(Modifier::BOLD),
                         ),
-                        Span::raw(first.to_owned()),
+                        Span::styled(first.to_owned(), Style::default().fg(text_fg)),
                     ]));
                 }
                 for cont in iter {
-                    lines.push(Line::from(Span::raw(format!("     {cont}"))));
+                    lines.push(Line::from(Span::styled(
+                        format!("     {cont}"),
+                        Style::default().fg(text_fg),
+                    )));
                 }
             }
             EntryKind::Thinking => {
@@ -106,15 +149,16 @@ fn build_transcript_lines(state: &AppState) -> Vec<Line<'static>> {
                     let prefix = if i == 0 { "[thinking] " } else { "           " };
                     lines.push(Line::from(Span::styled(
                         format!("{prefix}{part}"),
-                        Style::default()
-                            .fg(Color::DarkGray)
-                            .add_modifier(Modifier::ITALIC),
+                        Style::default().fg(muted).add_modifier(Modifier::ITALIC),
                     )));
                 }
             }
             EntryKind::Assistant => {
                 for part in entry.text.split('\n') {
-                    lines.push(Line::from(Span::raw(part.to_owned())));
+                    lines.push(Line::from(Span::styled(
+                        part.to_owned(),
+                        Style::default().fg(text_fg),
+                    )));
                 }
             }
             EntryKind::ToolCall {
@@ -124,9 +168,9 @@ fn build_transcript_lines(state: &AppState) -> Vec<Line<'static>> {
                 diff,
             } => {
                 let (label, color) = match status {
-                    ToolStatus::Running => ("running", Color::Yellow),
-                    ToolStatus::Done => ("ok", Color::Green),
-                    ToolStatus::Error => ("error", Color::Red),
+                    ToolStatus::Running => ("running", secondary),
+                    ToolStatus::Done => ("ok", accent),
+                    ToolStatus::Error => ("error", danger),
                 };
                 let mut spans = vec![Span::styled(
                     format!("[tool {name} ({label})]"),
@@ -139,7 +183,7 @@ fn build_transcript_lines(state: &AppState) -> Vec<Line<'static>> {
                 if !entry.text.is_empty() {
                     lines.push(Line::from(Span::styled(
                         format!("  {}", entry.text),
-                        Style::default().fg(Color::Gray),
+                        Style::default().fg(muted),
                     )));
                 }
                 if let Some(diff_view) = diff {
@@ -148,24 +192,24 @@ fn build_transcript_lines(state: &AppState) -> Vec<Line<'static>> {
                             "  diff {} (+{}/-{})",
                             diff_view.path, diff_view.added, diff_view.removed
                         ),
-                        Style::default().fg(Color::Magenta),
+                        Style::default().fg(secondary),
                     )));
                     for dline in &diff_view.lines {
                         let style = if dline.starts_with('+') && !dline.starts_with("+++") {
-                            Style::default().fg(Color::Green)
+                            Style::default().fg(accent)
                         } else if dline.starts_with('-') && !dline.starts_with("---") {
-                            Style::default().fg(Color::Red)
+                            Style::default().fg(danger)
                         } else if dline.starts_with("@@") {
-                            Style::default().fg(Color::Cyan)
+                            Style::default().fg(secondary)
                         } else {
-                            Style::default().fg(Color::DarkGray)
+                            Style::default().fg(muted)
                         };
                         lines.push(Line::from(Span::styled(format!("  {dline}"), style)));
                     }
                 }
             }
             EntryKind::Notice { is_error } => {
-                let color = if *is_error { Color::Red } else { Color::Yellow };
+                let color = if *is_error { danger } else { secondary };
                 for part in entry.text.split('\n') {
                     lines.push(Line::from(Span::styled(
                         format!("[notice] {part}"),
@@ -220,11 +264,14 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &AppState, compact:
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let lines = build_transcript_lines(state);
+    let border_fg = theme_color(&state.theme.colors.border, Color::Gray);
     let inner = if compact {
         area
     } else {
-        let block = Block::default().borders(Borders::ALL).title("Transcript");
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(border_fg))
+            .title("Transcript");
         let inner = block.inner(area);
         frame.render_widget(block, area);
         inner
@@ -232,6 +279,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &AppState, compact:
     if inner.width == 0 || inner.height == 0 {
         return;
     }
+    let lines = build_transcript_lines(state, inner.width, inner.height);
 
     let wrapped = wrap_lines(lines, inner.width);
     let total_lines = wrapped.len();
@@ -247,10 +295,18 @@ fn draw_input(frame: &mut Frame<'_>, area: Rect, state: &AppState, compact: bool
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let prefix = "> ";
+    let custom_prefix = state
+        .theme
+        .ui
+        .tui_prompt_prefix
+        .as_deref()
+        .map(sanitize_terminal_text)
+        .filter(|s| !s.is_empty());
+    let prefix = custom_prefix.as_deref().unwrap_or("> ");
     let clean_input = redact_and_sanitize(&state.input);
     let display = format!("{prefix}{clean_input}");
 
+    let border_fg = theme_color(&state.theme.colors.border, Color::Gray);
     let inner = if compact {
         area
     } else {
@@ -259,7 +315,10 @@ fn draw_input(frame: &mut Frame<'_>, area: Rect, state: &AppState, compact: bool
         } else {
             "Prompt"
         };
-        let block = Block::default().borders(Borders::ALL).title(title);
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(border_fg))
+            .title(title);
         let inner = block.inner(area);
         frame.render_widget(block, area);
         inner
@@ -287,7 +346,12 @@ fn draw_input(frame: &mut Frame<'_>, area: Rect, state: &AppState, compact: bool
     }
 }
 
-fn draw_modal(frame: &mut Frame<'_>, area: Rect, modal: &crate::state::ModalPrompt) {
+fn draw_modal(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    modal: &crate::state::ModalPrompt,
+    state: &AppState,
+) {
     if area.width < 12 || area.height < 6 {
         return;
     }
@@ -300,11 +364,16 @@ fn draw_modal(frame: &mut Frame<'_>, area: Rect, modal: &crate::state::ModalProm
         height,
     };
 
+    let c = &state.theme.colors;
+    let accent = theme_color(&c.accent, Color::Yellow);
+    let accent_ink = theme_color(&c.accent_ink, Color::Black);
+    let secondary = theme_color(&c.secondary, Color::Yellow);
+
     frame.render_widget(Clear, popup);
     let block = Block::default()
         .borders(Borders::ALL)
         .title("Action Required")
-        .style(Style::default().fg(Color::Yellow));
+        .style(Style::default().fg(secondary));
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
     if inner.width == 0 || inner.height == 0 {
@@ -330,11 +399,11 @@ fn draw_modal(frame: &mut Frame<'_>, area: Rect, modal: &crate::state::ModalProm
         let marker = if selected { "> " } else { "  " };
         let style = if selected {
             Style::default()
-                .fg(Color::Black)
-                .bg(Color::Yellow)
+                .fg(accent_ink)
+                .bg(accent)
                 .add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(Color::White)
+            Style::default().fg(theme_color(&c.text, Color::White))
         };
         lines.push(Line::from(Span::styled(
             format!("{marker}{}. {}", idx + 1, redact_and_sanitize(option)),

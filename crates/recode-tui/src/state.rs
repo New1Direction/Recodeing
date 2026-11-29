@@ -4,6 +4,7 @@ use crate::sanitize::{redact_and_sanitize, sanitize_terminal_text};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use recode_core::{
     Answer, Block, Display, Message, Question, QuestionKind, ToolCall, ToolOutput, Usage,
+    theme::{ThemePack, builtin_themes},
 };
 use std::collections::HashMap;
 
@@ -85,6 +86,8 @@ pub struct AppState {
     pub status: StatusInfo,
     pub modal: Option<ModalPrompt>,
     pub should_quit: bool,
+    pub theme: ThemePack,
+    pub available_themes: Vec<ThemePack>,
     active_thinking_idx: Option<usize>,
     active_text_idx: Option<usize>,
     active_tools: HashMap<String, usize>,
@@ -93,6 +96,20 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(status: StatusInfo, startup_notices: Vec<String>) -> Self {
+        Self::with_themes(
+            status,
+            startup_notices,
+            ThemePack::builtin_default(),
+            builtin_themes(),
+        )
+    }
+
+    pub fn with_themes(
+        status: StatusInfo,
+        startup_notices: Vec<String>,
+        theme: ThemePack,
+        available_themes: Vec<ThemePack>,
+    ) -> Self {
         let mut state = Self {
             entries: Vec::new(),
             input: String::new(),
@@ -101,6 +118,8 @@ impl AppState {
             status,
             modal: None,
             should_quit: false,
+            theme,
+            available_themes,
             active_thinking_idx: None,
             active_text_idx: None,
             active_tools: HashMap::new(),
@@ -334,9 +353,55 @@ impl AppState {
         }
         if trimmed == "/help" {
             self.push_notice(
-                "Commands: /help, /handoff [goal], /quit | Keys: Enter send, Shift+Enter newline, PageUp/PageDown scroll, Ctrl-C cancel",
+                "Commands: /help, /theme [name], /handoff [goal], /quit | Keys: Enter send, Shift+Enter newline, PageUp/PageDown scroll, Ctrl-C cancel",
                 false,
             );
+            return UiAction::None;
+        }
+        if trimmed == "/theme" || trimmed == "/themes" {
+            let names: Vec<String> = self
+                .available_themes
+                .iter()
+                .map(|t| {
+                    if t.id == self.theme.id {
+                        format!("*{}", t.id)
+                    } else {
+                        t.id.clone()
+                    }
+                })
+                .collect();
+            self.push_notice(
+                &format!(
+                    "Themes (* active): {} | Drop custom JSONs in ~/.config/recode/themes/ or .recode/themes/",
+                    names.join(", ")
+                ),
+                false,
+            );
+            return UiAction::None;
+        }
+        if let Some(rest) = trimmed.strip_prefix("/theme ") {
+            let wanted = rest.trim().to_ascii_lowercase();
+            if let Some(found) = self
+                .available_themes
+                .iter()
+                .find(|t| t.id == wanted)
+                .cloned()
+            {
+                let name = found.name.clone();
+                let id = found.id.clone();
+                self.theme = found;
+                self.push_notice(&format!("Switched theme to {name} ({id})."), false);
+            } else {
+                let ids: Vec<&str> = self.available_themes.iter().map(|t| t.id.as_str()).collect();
+                self.push_notice(
+                    &format!(
+                        "Unknown theme `{}`. Available: {}",
+                        sanitize_terminal_text(&wanted),
+                        ids.join(", ")
+                    ),
+                    true,
+                );
+            }
             return UiAction::None;
         }
         if trimmed == "/handoff" {
@@ -631,4 +696,40 @@ fn tool_detail(call: &ToolCall) -> Option<String> {
         return Some(redact_and_sanitize(&format!("{from} -> {to}")));
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_status() -> StatusInfo {
+        StatusInfo {
+            model: "claude-sonnet-5-5".into(),
+            provider: "anthropic".into(),
+            gate_mode: "ask".into(),
+            take_id: "tk_01".into(),
+            context_used: None,
+            context_window: None,
+            total_input_tokens: 0,
+            total_output_tokens: 0,
+            running: false,
+            show_thinking: false,
+        }
+    }
+
+    #[test]
+    fn theme_slash_command_lists_and_switches_active_theme() {
+        let mut state = AppState::new(test_status(), Vec::new());
+        assert_eq!(state.theme.id, "prism");
+
+        assert_eq!(state.submit_text("/themes".into()), UiAction::None);
+        assert!(state.entries.last().unwrap().text.contains("*prism"));
+
+        assert_eq!(state.submit_text("/theme amber-crt".into()), UiAction::None);
+        assert_eq!(state.theme.id, "amber-crt");
+        assert!(state.entries.last().unwrap().text.contains("Amber CRT"));
+
+        assert_eq!(state.submit_text("/theme missing".into()), UiAction::None);
+        assert_eq!(state.theme.id, "amber-crt");
+    }
 }

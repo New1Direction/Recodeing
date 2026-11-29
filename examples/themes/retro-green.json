@@ -1,0 +1,41 @@
+{
+  "$schema": "recode-theme@v1",
+  "id": "retro-green",
+  "name": "Phosphor Green",
+  "description": "Classic mainframe P39 green terminal theme for dashboard and TUI.",
+  "author": "Recodeing Community",
+  "mode": "dark",
+  "font": "studio-mono",
+  "radius": 4,
+  "colors": {
+    "bg": "#080f0a",
+    "rail": "#050a07",
+    "panel": "#0d1810",
+    "card": "#122116",
+    "border": "#23422b",
+    "border_soft": "#182e1e",
+    "text": "#dcfce7",
+    "muted": "#86efac",
+    "dim": "#4d7c59",
+    "accent": "#4ade80",
+    "accent_ink": "#052e16",
+    "secondary": "#a3e635",
+    "danger": "#f87171"
+  },
+  "ascii": {
+    "art": "  +--------------------------------------+\n  | >_ RECODEING TERMINAL v1             |\n  |    P39 PHOSPHOR · ZERO EXTERNAL IO   |\n  +--------------------------------------+",
+    "caption": "Mainframe console active"
+  },
+  "ui": {
+    "brand_subtitle": "Phosphor P39",
+    "empty_title": "Terminal ready.",
+    "tui_prompt_prefix": "$ ",
+    "tui_status_badge": "P39"
+  },
+  "prompts": [
+    {
+      "label": "Run diagnostics",
+      "prompt": "Inspect the project build setup and summarize failing or flaky checks."
+    }
+  ]
+}

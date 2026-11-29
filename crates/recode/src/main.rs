@@ -665,10 +665,20 @@ async fn run_cli() -> Result<()> {
                         push_model("openrouter", "anthropic/claude-sonnet-4");
                     }
                 }
-                let db_path = if mode == "live" {
-                    Dirs::from_env().ok().map(|dirs| dirs.db_file())
+                let (db_path, initial_theme, initial_font) = if !demo
+                    && let Ok(dirs) = Dirs::from_env()
+                {
+                    let db = if mode == "live" {
+                        Some(dirs.db_file())
+                    } else {
+                        None
+                    };
+                    let loaded = settings::load(&dirs, Some(&project), None).ok();
+                    let theme = loaded.as_ref().and_then(|l| l.settings.ui.theme.clone());
+                    let font = loaded.as_ref().and_then(|l| l.settings.ui.font.clone());
+                    (db, theme, font)
                 } else {
-                    None
+                    (None, None, None)
                 };
                 let intro = recode_server::SessionIntro {
                     mode: mode.into(),
@@ -719,6 +729,8 @@ async fn run_cli() -> Result<()> {
                     available_models,
                     port,
                     exit_after_session,
+                    initial_theme,
+                    initial_font,
                 })
                 .await?;
                 println!(
@@ -1950,6 +1962,17 @@ async fn run_cli() -> Result<()> {
                 GateArg::Workspace => "workspace",
                 GateArg::Ask => "ask",
             };
+            let (tui_theme, available_themes) = if let Ok(dirs) = Dirs::from_env() {
+                let set = recode_ext::themes::discover(&dirs, Some(&cwd));
+                let active = set.resolve(settings.ui.theme.as_deref());
+                let all = set.themes.into_iter().map(|t| t.theme).collect();
+                (active, all)
+            } else {
+                (
+                    recode_core::theme::ThemePack::builtin_default(),
+                    recode_core::theme::builtin_themes(),
+                )
+            };
             recode_tui::run(
                 &mut agent,
                 recode_tui::TuiConfig {
@@ -1959,6 +1982,8 @@ async fn run_cli() -> Result<()> {
                     show_thinking: tui_show_thinking,
                     initial_context,
                     startup_notices,
+                    theme: tui_theme,
+                    available_themes,
                 },
             )
             .await
