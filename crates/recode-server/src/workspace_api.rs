@@ -1,0 +1,346 @@
+//! Workspace switcher, onboarding readiness check, and `dogu` MCP Code Mode integration.
+
+use crate::{Shared, api_authenticated, json_response, status_response};
+use axum::{body::Bytes, extract::State, http::{HeaderMap, StatusCode}, response::Response};
+use recode_ext::{secrets, settings};
+use recode_tape::redact::redact_string;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::process::Command;
+
+const MAX_BODY_BYTES: usize = 8 * 1024;
+const MAX_RECENT_WORKSPACES: usize = 12;
+const DOGU_INSTALL_CMD: &str =
+    "curl -fsSL https://raw.githubusercontent.com/New1Direction/dogu/main/install.sh | sh";
+
+#[derive(Debug, Deserialize)]
+struct SwitchWorkspaceRequest {
+    path: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct DoguToggleRequest {
+    enabled: bool,
+    #[serde(default)]
+    sync: Option<bool>,
+}
+
+fn dir_display_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
+
+pub(crate) async fn get_workspaces(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Response {
+    if !api_authenticated(&headers, &state, false) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+
+    let current = state.current_project();
+    let dirs_opt = state.resolve_dirs();
+    let current_clone = current.clone();
+
+    let loaded = tokio::task::spawn_blocking(move || {
+        let loaded = dirs_opt
+            .as_ref()
+            .and_then(|d| settings::load(d, Some(&current_clone), None).ok());
+        let recent = loaded
+            .as_ref()
+            .map(|l| l.settings.ui.recent_workspaces.clone())
+            .unwrap_or_default();
+        let dogu_enabled = loaded.as_ref().is_some_and(|l| {
+            l.settings
+                .mcp
+                .servers
+                .get("dogu")
+                .is_some_and(|srv| !srv.disabled)
+        });
+        let dogu_bin = which::which("dogu").ok();
+        let installed_clis: Vec<&'static str> = ["claude", "codex"]
+            .into_iter()
+            .filter(|name| which::which(name).is_ok())
+            .collect();
+        let has_provider_key = [
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+            "OPENROUTER_API_KEY",
+        ]
+        .into_iter()
+        .any(|k| secrets::resolve(dirs_opt.as_ref(), k).is_some());
+
+        (
+            recent,
+            dogu_enabled,
+            dogu_bin,
+            installed_clis,
+            has_provider_key,
+        )
+    })
+    .await;
+
+    let Ok((recent_raw, dogu_enabled, dogu_bin, installed_clis, has_provider_key)) = loaded else {
+        return json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "workspaces_unavailable", "message": "Could not inspect workspaces." }),
+        );
+    };
+
+    let current_str = current.to_string_lossy().into_owned();
+    let mut recent = vec![json!({
+        "path": current_str,
+        "name": dir_display_name(&current),
+        "current": true,
+    })];
+    for p in recent_raw {
+        let trimmed = p.trim();
+        if trimmed.is_empty() || trimmed == current_str {
+            continue;
+        }
+        let pb = PathBuf::from(trimmed);
+        recent.push(json!({
+            "path": trimmed,
+            "name": dir_display_name(&pb),
+            "current": false,
+        }));
+    }
+
+    let needs_setup = !has_provider_key && installed_clis.is_empty();
+
+    json_response(
+        &state,
+        StatusCode::OK,
+        json!({
+            "current": current_str,
+            "current_name": dir_display_name(&current),
+            "recent": recent,
+            "onboarding": {
+                "has_provider_key": has_provider_key,
+                "installed_clis": installed_clis,
+                "needs_setup": needs_setup,
+            },
+            "dogu": {
+                "installed": dogu_bin.is_some(),
+                "enabled": dogu_enabled,
+                "binary_path": dogu_bin.map(|p| p.to_string_lossy().into_owned()),
+                "install_cmd": DOGU_INSTALL_CMD,
+            }
+        }),
+    )
+}
+
+pub(crate) async fn switch_workspace(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    if body.len() > MAX_BODY_BYTES {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Request body too large." }),
+        );
+    }
+    let Ok(text) = std::str::from_utf8(&body) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Request body must be UTF-8 JSON." }),
+        );
+    };
+    let Ok(val) = recode_line::parse_unique_json(text) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Malformed JSON request." }),
+        );
+    };
+    let Ok(req) = serde_json::from_value::<SwitchWorkspaceRequest>(val) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Missing workspace path." }),
+        );
+    };
+    let raw = req.path.trim();
+    if raw.is_empty() || raw.len() > 1024 || raw.chars().any(char::is_control) {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Invalid workspace directory path." }),
+        );
+    }
+    let candidate = PathBuf::from(raw);
+    let Ok(canonical) = std::fs::canonicalize(&candidate) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "not_found", "message": "Directory does not exist." }),
+        );
+    };
+    if !canonical.is_dir() {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "not_directory", "message": "Path must be a directory." }),
+        );
+    }
+
+    let canonical_str = canonical.to_string_lossy().into_owned();
+    let prev = state.current_project();
+    let prev_str = prev.to_string_lossy().into_owned();
+    let dirs_opt = state.resolve_dirs();
+    let c_save = canonical.clone();
+
+    let _ = tokio::task::spawn_blocking(move || {
+        let Some(dirs) = dirs_opt else {
+            return;
+        };
+        let mut recent = settings::load(&dirs, Some(&c_save), None)
+            .map(|l| l.settings.ui.recent_workspaces)
+            .unwrap_or_default();
+        recent.retain(|p| p != &canonical_str && p != &prev_str);
+        if prev_str != canonical_str && PathBuf::from(&prev_str).is_dir() {
+            recent.insert(0, prev_str);
+        }
+        recent.insert(0, canonical_str);
+        recent.truncate(MAX_RECENT_WORKSPACES);
+        if let Ok(val) = serde_json::to_value(&recent) {
+            let _ = settings::write_setting(
+                &dirs.settings_file(),
+                &["ui", "recent_workspaces"],
+                Some(&val),
+            );
+        }
+    })
+    .await;
+
+    if let Ok(mut guard) = state.project_dir.write() {
+        *guard = canonical;
+    }
+    if let Ok(mut cp_guard) = state.checkpoints.lock() {
+        cp_guard.clear();
+    }
+    if let Some(manager) = state.live_manager.clone() {
+        let _ = manager.start_fresh_take(&state).await;
+    }
+
+    get_workspaces(State(state), headers).await
+}
+
+pub(crate) async fn toggle_dogu(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    if body.len() > MAX_BODY_BYTES {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Request body too large." }),
+        );
+    }
+    let Ok(text) = std::str::from_utf8(&body) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Request body must be UTF-8 JSON." }),
+        );
+    };
+    let Ok(val) = recode_line::parse_unique_json(text) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Malformed JSON request." }),
+        );
+    };
+    let Ok(req) = serde_json::from_value::<DoguToggleRequest>(val) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Invalid dogu toggle payload." }),
+        );
+    };
+
+    if req.enabled && which::which("dogu").is_err() {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "dogu_not_installed",
+                "message": format!("`dogu` was not found in PATH. Install it first: {DOGU_INSTALL_CMD}"),
+                "install_cmd": DOGU_INSTALL_CMD,
+            }),
+        );
+    }
+
+    let dirs_opt = state.resolve_dirs();
+    let enabled = req.enabled;
+    let saved = tokio::task::spawn_blocking(move || -> Result<(), String> {
+        let dirs = dirs_opt.ok_or_else(|| "User directories are unavailable.".to_string())?;
+        let file = dirs.settings_file();
+        let entry: Option<Value> = if enabled {
+            Some(json!({
+                "command": "dogu",
+                "args": ["serve"],
+                "deferred": true,
+            }))
+        } else {
+            None
+        };
+        settings::write_setting(&file, &["mcp", "servers", "dogu"], entry.as_ref())
+            .map_err(|e| format!("Could not update settings: {e}"))
+    })
+    .await;
+
+    match saved {
+        Ok(Ok(())) => {}
+        Ok(Err(msg)) => {
+            return json_response(
+                &state,
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "dogu_config_failed", "message": msg }),
+            );
+        }
+        Err(_) => {
+            return json_response(
+                &state,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "dogu_config_failed", "message": "Could not update dogu settings." }),
+            );
+        }
+    }
+
+    if enabled && req.sync.unwrap_or(false) {
+        let project = state.current_project();
+        if let Ok(mut child) = Command::new("dogu")
+            .arg("sync")
+            .current_dir(project)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+        {
+            let _ = tokio::time::timeout(Duration::from_secs(15), child.wait()).await;
+            let _ = redact_string("dogu sync attempted");
+        }
+    }
+
+    get_workspaces(State(state), headers).await
+}

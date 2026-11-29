@@ -475,6 +475,9 @@ pub struct UiSettings {
     /// Confidence threshold (0.50..=0.99) for `Auto` orchestrator routing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decider_threshold: Option<f64>,
+    /// Recently opened project directories shown in the Dashboard workspace switcher.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_workspaces: Vec<String>,
 }
 
 impl Default for UiSettings {
@@ -499,6 +502,7 @@ impl Default for UiSettings {
             external_cli_worker: None,
             decider_url: None,
             decider_threshold: None,
+            recent_workspaces: Vec::new(),
         }
     }
 }

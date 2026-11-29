@@ -246,7 +246,7 @@ impl LiveSessionManager {
         );
         let mut cmd = Command::new(&shared.config.executable);
         cmd.args(&args)
-            .current_dir(&shared.config.project)
+            .current_dir(shared.current_project())
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::inherit())
@@ -859,7 +859,7 @@ async fn run_live_session(mut socket: WebSocket, state: Arc<Shared>) {
 async fn run_single_session(mut socket: WebSocket, state: Arc<Shared>) {
     let mut child = match Command::new(&state.config.executable)
         .args(&state.config.child_args)
-        .current_dir(&state.config.project)
+        .current_dir(state.current_project())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::inherit())

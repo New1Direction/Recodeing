@@ -243,6 +243,44 @@
           <div class="top-actions">
             <button
               class="button quiet theme-trigger"
+              id="workspace-trigger"
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded="false"
+              title="Switch project workspace folder"
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path
+                  d="M2.8 5.2h4.7l1.8 1.9h7.9v8.2a1.4 1.4 0 0 1-1.4 1.4H4.2a1.4 1.4 0 0 1-1.4-1.4V5.2z"
+                  fill="currentColor"
+                  fill-opacity="0.14"
+                />
+              </svg>
+              <span id="workspace-name">Project</span>
+            </button>
+            <button
+              class="button quiet theme-trigger"
+              id="changes-trigger"
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded="false"
+              title="Review uncommitted diffs, revert files & restore checkpoints"
+            >
+              <span>Changes</span>
+              <span class="changes-badge" id="changes-count-badge" hidden>0</span>
+            </button>
+            <button
+              class="button quiet theme-trigger"
               id="models-trigger"
               type="button"
               aria-haspopup="dialog"
@@ -552,6 +590,24 @@
                         Suggest next step
                       </button>
                     </div>
+                    <div class="onboarding-card" id="onboarding-card" hidden>
+                      <div class="onboarding-head">
+                        <strong>Quick start in 10 seconds</strong>
+                        <button
+                          type="button"
+                          class="button quiet tiny"
+                          id="onboarding-dismiss"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                      <p class="orch-config-sub" id="onboarding-desc">
+                        Connect Claude / OpenAI / OpenRouter keys or use your
+                        already-installed CLI tools directly in isolated
+                        snapshots.
+                      </p>
+                      <div class="onboarding-actions" id="onboarding-actions"></div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -790,46 +846,97 @@
               <div class="swarm-grid">
                 <article class="swarm-card">
                   <div class="card-label">
-                    Role 01 <span class="swarm-badge">Idle</span>
+                    Role 01
+                    <span class="swarm-badge" id="role-badge-investigator"
+                      >Idle</span
+                    >
                   </div>
                   <h2>Investigator</h2>
-                  <p>
+                  <p id="role-status-investigator">
                     Maps project architecture, files, dependencies, and
                     assumptions read-only.
                   </p>
                 </article>
                 <article class="swarm-card">
                   <div class="card-label">
-                    Role 02 <span class="swarm-badge">Idle</span>
+                    Role 02
+                    <span class="swarm-badge" id="role-badge-scout">Idle</span>
                   </div>
                   <h2>Test Scout</h2>
-                  <p>
+                  <p id="role-status-scout">
                     Locates existing test harnesses, fixtures, and acceptance
                     invariants.
                   </p>
                 </article>
                 <article class="swarm-card">
                   <div class="card-label">
-                    Role 03 <span class="swarm-badge">Idle</span>
+                    Role 03
+                    <span class="swarm-badge" id="role-badge-builder"
+                      >Idle</span
+                    >
                   </div>
                   <h2>Builder</h2>
-                  <p>
+                  <p id="role-status-builder">
                     Implements targeted changes inside an isolated workspace
                     copy.
                   </p>
                 </article>
                 <article class="swarm-card">
                   <div class="card-label">
-                    Role 04 <span class="swarm-badge">Idle</span>
+                    Role 04
+                    <span class="swarm-badge" id="role-badge-reviewer"
+                      >Idle</span
+                    >
                   </div>
                   <h2>Reviewer</h2>
-                  <p>
+                  <p id="role-status-reviewer">
                     Verifies diffs, lint checks, and test results before
                     handoff.
                   </p>
                 </article>
               </div>
 
+              <div class="orch-live-feed" id="orch-live-feed">
+                <div class="orch-live-feed-item">
+                  <span>Live activity feed standing by — run a task in Plan, Team, or Auto mode.</span>
+                  <span class="orch-live-feed-meta">Standby</span>
+                </div>
+              </div>
+
+              <div class="orch-subtabs" role="tablist" aria-label="Orchestration tools">
+                <button
+                  type="button"
+                  class="orch-subtab active"
+                  id="orch-tab-routing"
+                  data-orch-tab="routing"
+                  role="tab"
+                  aria-selected="true"
+                >
+                  Routing &amp; Workers
+                </button>
+                <button
+                  type="button"
+                  class="orch-subtab"
+                  id="orch-tab-arena"
+                  data-orch-tab="arena"
+                  role="tab"
+                  aria-selected="false"
+                >
+                  A/B Model Arena
+                </button>
+                <button
+                  type="button"
+                  class="orch-subtab"
+                  id="orch-tab-learn"
+                  data-orch-tab="learn"
+                  role="tab"
+                  aria-selected="false"
+                >
+                  Learn Rules
+                </button>
+              </div>
+
+              <div id="orch-panel-routing">
               <div class="orch-config-grid">
                 <section class="orch-config-card">
                   <div class="card-label">
@@ -992,6 +1099,94 @@
                   id="orch-config-feedback"
                   hidden
                 ></div>
+              </div>
+              </div>
+
+              <div id="orch-panel-arena" hidden>
+                <div class="orch-config-card orch-panel-card">
+                  <div class="card-label">
+                    <span>A/B Benchmark Arena</span>
+                    <span class="provider-badge">Isolated comparison</span>
+                  </div>
+                  <h3>Compare Two Model Mixes Side-by-Side</h3>
+                  <p class="orch-config-sub">
+                    Benchmark a coding task across Mix A vs Mix B (optionally
+                    with a post-condition test check) and compare speed,
+                    pass/fail, and output side-by-side.
+                  </p>
+                  <label class="orch-field">
+                    <span>Benchmark task prompt</span>
+                    <input
+                      id="arena-task-input"
+                      type="text"
+                      maxlength="2048"
+                      placeholder="e.g. Find the bug in auth middleware and suggest a minimal fix"
+                    />
+                  </label>
+                  <div class="routing-grid">
+                    <label class="orch-field">
+                      <span>Mix A (Lead Model)</span>
+                      <select id="arena-mix-a"></select>
+                    </label>
+                    <label class="orch-field">
+                      <span>Mix B (Challenger Model)</span>
+                      <select id="arena-mix-b"></select>
+                    </label>
+                  </div>
+                  <div class="orch-save-bar">
+                    <button
+                      type="button"
+                      class="button primary"
+                      id="arena-run-btn"
+                    >
+                      Run A/B Comparison
+                    </button>
+                    <div
+                      class="models-banner"
+                      id="arena-feedback"
+                      hidden
+                    ></div>
+                  </div>
+                  <div class="arena-results" id="arena-results"></div>
+                </div>
+              </div>
+
+              <div id="orch-panel-learn" hidden>
+                <div class="orch-config-card orch-panel-card">
+                  <div class="card-label">
+                    <span>Harness Optimizer</span>
+                    <span class="provider-badge" id="learn-takes-badge"
+                      >0 sessions scanned</span
+                    >
+                  </div>
+                  <h3>Self-Improving Project Rules (<code>.recode/rules.md</code>)</h3>
+                  <p class="orch-config-sub">
+                    Analyzes your project stack and recent sessions to suggest
+                    high-leverage rules preventing repeated errors.
+                  </p>
+                  <div class="learn-list" id="learn-suggestions-list"></div>
+                  <div class="orch-save-bar">
+                    <button
+                      type="button"
+                      class="button primary"
+                      id="learn-apply-btn"
+                    >
+                      Apply selected rules
+                    </button>
+                    <button
+                      type="button"
+                      class="button quiet"
+                      id="learn-refresh-btn"
+                    >
+                      Refresh suggestions
+                    </button>
+                    <div
+                      class="models-banner"
+                      id="learn-feedback"
+                      hidden
+                    ></div>
+                  </div>
+                </div>
               </div>
             </section>
 
@@ -1349,6 +1544,119 @@
           <button type="submit" class="button secondary btn-xs">+ Add</button>
         </form>
         <div class="custom-models-chips" id="custom-models-chips"></div>
+      </div>
+
+      <div class="theme-pop-section">
+        <div class="theme-pop-label">
+          <span>MCP Code Mode (dogu)</span>
+          <span class="provider-badge" id="dogu-status-badge">Checking</span>
+        </div>
+        <p class="provider-row-hint" id="dogu-hint">
+          Run MCP servers as TypeScript code-mode tools via New1Direction/dogu
+          to cut token usage up to 74%.
+        </p>
+        <div class="routing-actions">
+          <button type="button" class="button secondary btn-xs" id="dogu-toggle-btn">
+            Enable dogu MCP
+          </button>
+          <span class="theme-pop-hint">Zero unused tool manuals in context</span>
+        </div>
+      </div>
+    </aside>
+
+    <aside
+      class="models-modal"
+      id="workspace-popover"
+      role="dialog"
+      aria-label="Workspace switcher"
+      hidden
+    >
+      <div class="theme-pop-head">
+        <div>
+          <strong>Switch Workspace</strong>
+          <small>Open another local project folder without restarting</small>
+        </div>
+        <button
+          type="button"
+          class="button quiet btn-xs"
+          id="workspace-close"
+          aria-label="Close workspace switcher"
+        >
+          ✕
+        </button>
+      </div>
+      <div class="models-banner" id="workspace-feedback" hidden></div>
+      <div class="theme-pop-section">
+        <div class="theme-pop-label">
+          <span>Recent Projects</span>
+        </div>
+        <ul class="workspace-list" id="workspace-recent-list"></ul>
+      </div>
+      <form class="workspace-form" id="workspace-path-form">
+        <input
+          id="workspace-path-input"
+          type="text"
+          maxlength="1024"
+          placeholder="/path/to/your/project"
+          required
+        />
+        <button type="submit" class="button primary btn-xs">Open folder</button>
+      </form>
+    </aside>
+
+    <aside
+      class="models-modal changes-modal"
+      id="changes-modal"
+      role="dialog"
+      aria-label="Review changes and checkpoints"
+      hidden
+    >
+      <div class="theme-pop-head">
+        <div>
+          <strong>Review Changes &amp; Checkpoints</strong>
+          <small>Inspect diffs per file, revert individual edits, or rewind to a checkpoint</small>
+        </div>
+        <button
+          type="button"
+          class="button quiet btn-xs"
+          id="changes-close"
+          aria-label="Close review changes"
+        >
+          ✕
+        </button>
+      </div>
+      <div class="models-banner" id="changes-feedback" hidden></div>
+      <div class="changes-toolbar">
+        <div class="secondary-actions">
+          <button
+            type="button"
+            class="button primary btn-xs"
+            id="checkpoint-save-btn"
+          >
+            + Save checkpoint
+          </button>
+          <button
+            type="button"
+            class="button quiet btn-xs"
+            id="changes-refresh-btn"
+          >
+            Refresh
+          </button>
+        </div>
+        <div class="changes-checkpoint-bar">
+          <select id="checkpoint-select" aria-label="Saved checkpoints"></select>
+          <button
+            type="button"
+            class="button secondary btn-xs"
+            id="checkpoint-rewind-btn"
+          >
+            Rewind
+          </button>
+        </div>
+      </div>
+      <div class="changes-layout">
+        <ul class="changes-file-list" id="changes-file-list"></ul>
+        <pre class="changes-diff-preview" id="changes-diff-preview">Select a changed file to inspect its unified diff.</pre>
       </div>
     </aside>
   </body>
