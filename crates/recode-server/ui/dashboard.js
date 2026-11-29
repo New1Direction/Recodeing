@@ -274,6 +274,28 @@ const ui = Object.fromEntries(
     "aside-routine-name",
     "aside-routine-save-btn",
     "aside-routines-list",
+    "rail-toggle",
+    "rail-cmdk-btn",
+    "workspace-views",
+    "splitter-rail",
+    "splitter-inspector",
+    "splitter-pane",
+    "splitter-aside",
+    "aside-layout",
+    "split-trigger",
+    "split-label",
+    "split-menu",
+    "split-swap-choice",
+    "split-close-choice",
+    "split-bar",
+    "split-bar-label",
+    "split-equal-btn",
+    "split-swap-btn",
+    "split-close-btn",
+    "sidebar-handoff-session",
+    "cmdk-modal",
+    "cmdk-input",
+    "cmdk-list",
   ].map((id) => [id, $(id)]),
 );
 const appShell = document.querySelector(".app-shell");
@@ -368,6 +390,61 @@ let selectedCliTool = "claude";
 let selectedCliMode = "turn";
 let cliRunning = false;
 let cliPollTimer = null;
+
+const LAYOUT_STORAGE_KEY = "recode.layout.v1";
+const LAYOUT_DEFAULTS = {
+  railWidth: 224,
+  railCollapsed: false,
+  inspectorWidth: 276,
+  inspectorPinned: null,
+  splitView: null,
+  splitRatio: 52,
+  asideRatio: 60,
+};
+let layoutState = loadLayoutState();
+inspectorPinned = layoutState.inspectorPinned;
+let cmdkItems = [];
+let cmdkActiveIndex = 0;
+
+function clampNumber(val, min, max, fallback) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function loadLayoutState() {
+  try {
+    const raw = window.localStorage?.getItem(LAYOUT_STORAGE_KEY);
+    if (!raw) return { ...LAYOUT_DEFAULTS };
+    const parsed = JSON.parse(raw);
+    const validViews = new Set(["session", "sessions", "swarm", "sandbox", "cli", "aside"]);
+    return {
+      railWidth: clampNumber(parsed.railWidth, 176, 360, LAYOUT_DEFAULTS.railWidth),
+      railCollapsed: Boolean(parsed.railCollapsed),
+      inspectorWidth: clampNumber(parsed.inspectorWidth, 220, 440, LAYOUT_DEFAULTS.inspectorWidth),
+      inspectorPinned: typeof parsed.inspectorPinned === "boolean" ? parsed.inspectorPinned : null,
+      splitView: validViews.has(parsed.splitView) ? parsed.splitView : null,
+      splitRatio: clampNumber(parsed.splitRatio, 28, 72, LAYOUT_DEFAULTS.splitRatio),
+      asideRatio: clampNumber(parsed.asideRatio, 35, 75, LAYOUT_DEFAULTS.asideRatio),
+    };
+  } catch {
+    return { ...LAYOUT_DEFAULTS };
+  }
+}
+
+function saveLayoutState() {
+  try {
+    window.localStorage?.setItem(
+      LAYOUT_STORAGE_KEY,
+      JSON.stringify({
+        ...layoutState,
+        inspectorPinned,
+      }),
+    );
+  } catch {
+    // Ignore storage quota/private mode errors.
+  }
+}
 let cliLastOutputText = "";
 let slashSuggestions = [];
 let slashActiveIndex = 0;
@@ -553,44 +630,23 @@ function syncDeliveryUi(value) {
   });
 }
 
-function syncInspectorVisibility() {
-  const show = inspectorPinned === null ? currentView === "session" : inspectorPinned;
-  if (appShell) appShell.classList.toggle("inspector-collapsed", !show);
-  if (ui["inspector-toggle"]) {
-    ui["inspector-toggle"].setAttribute("aria-expanded", show ? "true" : "false");
-    ui["inspector-toggle"].classList.toggle("active", show);
-  }
-}
-
-function switchView(view) {
-  if (view !== currentView) {
-    inspectorPinned = null;
-  }
-  currentView = view;
-  const map = {
-    session: { nav: ui["nav-session"], panel: ui["session-view"], label: "Current thread" },
+function getViewMap() {
+  return {
+    session: { nav: ui["nav-session"], panel: ui["session-view"], label: "Current thread", shortLabel: "Thread" },
     sessions: {
       nav: ui["nav-sessions"],
       panel: ui["saved-sessions-view"],
       label: "Saved sessions",
+      shortLabel: "Sessions",
     },
-    swarm: { nav: ui["nav-swarm"], panel: ui["swarm-view"], label: "Orchestration" },
-    sandbox: { nav: ui["nav-sandbox"], panel: ui["sandbox-view"], label: "Instant Sandbox" },
-    cli: { nav: ui["nav-cli"], panel: ui["cli-view"], label: "Claude & Codex CLI" },
-    aside: { nav: ui["nav-aside"], panel: ui["aside-view"], label: "Recode Aside" },
+    swarm: { nav: ui["nav-swarm"], panel: ui["swarm-view"], label: "Orchestration", shortLabel: "Orchestrator" },
+    sandbox: { nav: ui["nav-sandbox"], panel: ui["sandbox-view"], label: "Instant Sandbox", shortLabel: "Sandbox" },
+    cli: { nav: ui["nav-cli"], panel: ui["cli-view"], label: "Claude & Codex CLI", shortLabel: "CLI" },
+    aside: { nav: ui["nav-aside"], panel: ui["aside-view"], label: "Recode Aside", shortLabel: "Aside" },
   };
-  for (const [key, item] of Object.entries(map)) {
-    const selected = key === view;
-    if (item.nav) {
-      item.nav.classList.toggle("active", selected);
-      item.nav.setAttribute("aria-selected", selected ? "true" : "false");
-    }
-    if (item.panel) item.panel.hidden = !selected;
-  }
-  if (ui["breadcrumb-view"] && map[view]) {
-    ui["breadcrumb-view"].textContent = map[view].label;
-  }
-  syncInspectorVisibility();
+}
+
+function ensureViewLoaded(view) {
   if (view === "sessions") loadSavedTakes();
   if (view === "swarm") {
     void loadOrchestratorConfig();
@@ -604,6 +660,193 @@ function switchView(view) {
     void loadAsideRoutines();
     renderDashboardWebMcpTools();
   }
+}
+
+function closeSplitMenu() {
+  if (!ui["split-menu"] || !ui["split-trigger"]) return;
+  ui["split-menu"].hidden = true;
+  ui["split-trigger"].setAttribute("aria-expanded", "false");
+}
+
+function syncRailVisibility() {
+  const collapsed = Boolean(layoutState.railCollapsed);
+  if (appShell) appShell.classList.toggle("rail-collapsed", collapsed);
+  if (ui["rail-toggle"]) {
+    ui["rail-toggle"].setAttribute("aria-expanded", collapsed ? "false" : "true");
+    ui["rail-toggle"].classList.toggle("active", !collapsed);
+  }
+}
+
+function syncInspectorVisibility() {
+  const show = inspectorPinned === null ? currentView === "session" : inspectorPinned;
+  if (appShell) appShell.classList.toggle("inspector-collapsed", !show);
+  if (ui["inspector-toggle"]) {
+    ui["inspector-toggle"].setAttribute("aria-expanded", show ? "true" : "false");
+    ui["inspector-toggle"].classList.toggle("active", show);
+  }
+}
+
+function syncSplitLayout() {
+  const map = getViewMap();
+  const canSplit = window.innerWidth > 980;
+  let secondary = canSplit && layoutState.splitView && layoutState.splitView !== currentView
+    ? layoutState.splitView
+    : null;
+  if (layoutState.splitView === currentView && canSplit) {
+    secondary = null;
+  }
+  const viewsEl = ui["workspace-views"];
+  if (viewsEl) {
+    viewsEl.classList.toggle("is-split", Boolean(secondary));
+  }
+  if (ui["split-bar"]) ui["split-bar"].hidden = !secondary;
+  if (ui["splitter-pane"]) ui["splitter-pane"].hidden = !secondary;
+  if (ui["split-swap-choice"]) ui["split-swap-choice"].hidden = !secondary;
+  if (ui["split-close-choice"]) ui["split-close-choice"].hidden = !secondary;
+
+  for (const [key, item] of Object.entries(map)) {
+    const isPrimary = key === currentView;
+    const isSecondary = key === secondary;
+    if (item.nav) {
+      item.nav.classList.toggle("active", isPrimary);
+      item.nav.setAttribute("aria-selected", isPrimary ? "true" : "false");
+      item.nav.classList.toggle("is-split-secondary", isSecondary);
+    }
+    if (item.panel) {
+      item.panel.hidden = !(isPrimary || isSecondary);
+      item.panel.classList.toggle("pane-primary", isPrimary && Boolean(secondary));
+      item.panel.classList.toggle("pane-secondary", isSecondary);
+    }
+  }
+
+  if (ui["split-label"]) {
+    ui["split-label"].textContent = secondary ? `Split: ${map[secondary]?.shortLabel || secondary}` : "Split";
+  }
+  if (ui["split-trigger"]) {
+    ui["split-trigger"].classList.toggle("active", Boolean(secondary));
+  }
+  if (ui["split-bar-label"] && secondary) {
+    const leftName = map[currentView]?.label || currentView;
+    const rightName = map[secondary]?.label || secondary;
+    ui["split-bar-label"].textContent = `${leftName}  |  ${rightName}`;
+  }
+  document.querySelectorAll(".split-choice").forEach((btn) => {
+    btn.classList.toggle("active", Boolean(secondary && btn.dataset.splitTarget === secondary));
+  });
+}
+
+function applyLayoutState() {
+  const root = document.documentElement;
+  root.style.setProperty("--rail-width", `${layoutState.railWidth}px`);
+  root.style.setProperty("--inspector-width", `${layoutState.inspectorWidth}px`);
+  root.style.setProperty("--split-ratio", `${layoutState.splitRatio}%`);
+  root.style.setProperty("--aside-ratio", `${layoutState.asideRatio}%`);
+  syncRailVisibility();
+  syncInspectorVisibility();
+  syncSplitLayout();
+}
+
+function toggleRail() {
+  layoutState.railCollapsed = !layoutState.railCollapsed;
+  applyLayoutState();
+  saveLayoutState();
+}
+
+function toggleInspector() {
+  const currentlyShown = !appShell?.classList.contains("inspector-collapsed");
+  inspectorPinned = !currentlyShown;
+  layoutState.inspectorPinned = inspectorPinned;
+  syncInspectorVisibility();
+  saveLayoutState();
+}
+
+function toggleFocusMode() {
+  const bothHidden = layoutState.railCollapsed && appShell?.classList.contains("inspector-collapsed");
+  if (bothHidden) {
+    layoutState.railCollapsed = false;
+    inspectorPinned = true;
+  } else {
+    layoutState.railCollapsed = true;
+    inspectorPinned = false;
+  }
+  layoutState.inspectorPinned = inspectorPinned;
+  applyLayoutState();
+  saveLayoutState();
+}
+
+function resetLayoutSizes() {
+  layoutState.railWidth = LAYOUT_DEFAULTS.railWidth;
+  layoutState.railCollapsed = false;
+  layoutState.inspectorWidth = LAYOUT_DEFAULTS.inspectorWidth;
+  layoutState.splitRatio = LAYOUT_DEFAULTS.splitRatio;
+  layoutState.asideRatio = LAYOUT_DEFAULTS.asideRatio;
+  inspectorPinned = null;
+  layoutState.inspectorPinned = null;
+  applyLayoutState();
+  saveLayoutState();
+}
+
+function setSplitView(targetView) {
+  closeSplitMenu();
+  if (!targetView || targetView === "off" || targetView === "none") {
+    layoutState.splitView = null;
+    syncSplitLayout();
+    saveLayoutState();
+    return;
+  }
+  if (targetView === "swap") {
+    swapSplitPanes();
+    return;
+  }
+  if (targetView === currentView) {
+    if (layoutState.splitView && layoutState.splitView !== currentView) {
+      swapSplitPanes();
+    } else {
+      setStatus("Split pane", "Choose a different tab to open side-by-side");
+    }
+    return;
+  }
+  layoutState.splitView = targetView;
+  syncSplitLayout();
+  ensureViewLoaded(targetView);
+  saveLayoutState();
+}
+
+function swapSplitPanes() {
+  if (!layoutState.splitView || layoutState.splitView === currentView) return;
+  const oldPrimary = currentView;
+  const oldSecondary = layoutState.splitView;
+  currentView = oldSecondary;
+  layoutState.splitView = oldPrimary;
+  const map = getViewMap();
+  if (ui["breadcrumb-view"] && map[currentView]) {
+    ui["breadcrumb-view"].textContent = map[currentView].label;
+  }
+  syncInspectorVisibility();
+  syncSplitLayout();
+  saveLayoutState();
+}
+
+function switchView(view) {
+  const previousView = currentView;
+  if (view !== currentView) {
+    inspectorPinned = layoutState.inspectorPinned;
+  }
+  if (layoutState.splitView === view && previousView !== view) {
+    layoutState.splitView = previousView;
+  }
+  currentView = view;
+  const map = getViewMap();
+  if (ui["breadcrumb-view"] && map[view]) {
+    ui["breadcrumb-view"].textContent = map[view].label;
+  }
+  syncInspectorVisibility();
+  syncSplitLayout();
+  ensureViewLoaded(view);
+  if (layoutState.splitView && layoutState.splitView !== view) {
+    ensureViewLoaded(layoutState.splitView);
+  }
+  saveLayoutState();
 }
 
 function appendInlineMarkdown(parent, rawText) {
@@ -1834,6 +2077,35 @@ function onEvent(event) {
   }
 }
 
+async function submitPromptText(text) {
+  const cleanText = String(text || "");
+  if (!cleanText.trim()) return false;
+  if (activeOrchestrator === "auto") {
+    await routePromptIfAuto(cleanText);
+  }
+  if (
+    send({
+      type: "user",
+      delivery: ui.delivery.value,
+      message: { content: cleanText },
+    })
+  ) {
+    if (ui["session-config"]) ui["session-config"].open = false;
+    if (!active)
+      receiptTracker.observe({
+        type: "user",
+        message: { content: [{ type: "text", text: cleanText }] },
+      });
+    firstSent = true;
+    active = true;
+    ui.prompt.value = "";
+    setStatus("Working", "Waiting for the agent to accept your task");
+    controls();
+    return true;
+  }
+  return false;
+}
+
 ui.composer.addEventListener("submit", async (event) => {
   event.preventDefault();
   closeOrchestratorMenu();
@@ -1854,28 +2126,7 @@ ui.composer.addEventListener("submit", async (event) => {
     await executeSlashCommand(parsed);
     return;
   }
-  if (activeOrchestrator === "auto") {
-    await routePromptIfAuto(text);
-  }
-  if (
-    send({
-      type: "user",
-      delivery: ui.delivery.value,
-      message: { content: text },
-    })
-  ) {
-    if (ui["session-config"]) ui["session-config"].open = false;
-    if (!active)
-      receiptTracker.observe({
-        type: "user",
-        message: { content: [{ type: "text", text }] },
-      });
-    firstSent = true;
-    active = true;
-    ui.prompt.value = "";
-    setStatus("Working", "Waiting for the agent to accept your task");
-    controls();
-  }
+  await submitPromptText(text);
 });
 
 ui.prompt.addEventListener("input", () => {
@@ -2017,12 +2268,12 @@ ui["other-answer"].addEventListener("submit", (event) => {
     answer(value);
 });
 
-ui["nav-session"]?.addEventListener("click", () => switchView("session"));
-ui["nav-sessions"]?.addEventListener("click", () => switchView("sessions"));
-ui["nav-swarm"]?.addEventListener("click", () => switchView("swarm"));
-ui["nav-sandbox"]?.addEventListener("click", () => switchView("sandbox"));
-ui["nav-cli"]?.addEventListener("click", () => switchView("cli"));
-ui["nav-aside"]?.addEventListener("click", () => switchView("aside"));
+ui["nav-session"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("session") : switchView("session")));
+ui["nav-sessions"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("sessions") : switchView("sessions")));
+ui["nav-swarm"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("swarm") : switchView("swarm")));
+ui["nav-sandbox"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("sandbox") : switchView("sandbox")));
+ui["nav-cli"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("cli") : switchView("cli")));
+ui["nav-aside"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("aside") : switchView("aside")));
 ui["saved-sessions-refresh"]?.addEventListener("click", () => loadSavedTakes());
 ui["saved-sessions-new"]?.addEventListener("click", () => {
   pendingAction = startNewSession();
@@ -2030,11 +2281,34 @@ ui["saved-sessions-new"]?.addEventListener("click", () => {
 ui["sidebar-new-session"]?.addEventListener("click", () => {
   pendingAction = startNewSession();
 });
-ui["inspector-toggle"]?.addEventListener("click", () => {
-  const currentlyShown = !appShell?.classList.contains("inspector-collapsed");
-  inspectorPinned = !currentlyShown;
-syncInspectorVisibility();
+ui["sidebar-handoff-session"]?.addEventListener("click", () => {
+  pendingAction = performThreadHandoff("");
 });
+ui["rail-toggle"]?.addEventListener("click", toggleRail);
+ui["inspector-toggle"]?.addEventListener("click", toggleInspector);
+ui["rail-cmdk-btn"]?.addEventListener("click", () => openCmdk());
+ui["split-trigger"]?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  closeOrchestratorMenu();
+  closeDeliveryMenu();
+  const menu = ui["split-menu"];
+  if (!menu) return;
+  const open = menu.hidden;
+  menu.hidden = !open;
+  ui["split-trigger"].setAttribute("aria-expanded", open ? "true" : "false");
+});
+document.querySelectorAll(".split-choice").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    setSplitView(btn.dataset.splitTarget || "off");
+  });
+});
+ui["split-equal-btn"]?.addEventListener("click", () => {
+  layoutState.splitRatio = 50;
+  applyLayoutState();
+  saveLayoutState();
+});
+ui["split-swap-btn"]?.addEventListener("click", swapSplitPanes);
+ui["split-close-btn"]?.addEventListener("click", () => setSplitView("off"));
 ui["models-trigger"]?.addEventListener("click", (event) => {
   event.stopPropagation();
   if (ui["models-modal"]?.hidden) openModelsModal();
@@ -2149,6 +2423,11 @@ document.addEventListener("click", (event) => {
   if (pPop && !pPop.hidden && !pPop.contains(event.target) && !pBtn?.contains(event.target)) {
     closePermPopover();
   }
+  const sMenu = ui["split-menu"];
+  const sBtn = ui["split-trigger"];
+  if (sMenu && !sMenu.hidden && !sMenu.contains(event.target) && !sBtn?.contains(event.target)) {
+    closeSplitMenu();
+  }
   const sPal = ui["slash-palette"];
   if (sPal && !sPal.hidden && !sPal.contains(event.target) && event.target !== ui.prompt) {
     hideSlashPalette();
@@ -2156,7 +2435,40 @@ document.addEventListener("click", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  const hasMod = (event.metaKey || event.ctrlKey) && !event.altKey;
+  if (hasMod && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    if (ui["cmdk-modal"]?.hidden) openCmdk();
+    else closeCmdk();
+    return;
+  }
+  if (hasMod && !event.shiftKey && event.key.toLowerCase() === "b") {
+    event.preventDefault();
+    toggleRail();
+    return;
+  }
+  if (hasMod && !event.shiftKey && event.key.toLowerCase() === "i") {
+    event.preventDefault();
+    toggleInspector();
+    return;
+  }
+  if (hasMod && !event.shiftKey && event.key === "\\") {
+    event.preventDefault();
+    setSplitView(layoutState.splitView ? "off" : "aside");
+    return;
+  }
+  if (hasMod && !event.shiftKey && ui["cmdk-modal"]?.hidden && ["1", "2", "3", "4", "5", "6"].includes(event.key)) {
+    const viewOrder = ["session", "sessions", "swarm", "sandbox", "cli", "aside"];
+    const target = viewOrder[Number(event.key) - 1];
+    if (target) {
+      event.preventDefault();
+      switchView(target);
+      return;
+    }
+  }
   if (event.key === "Escape") {
+    closeCmdk();
+    closeSplitMenu();
     closeOrchestratorMenu();
     closeDeliveryMenu();
     closeThemePopover();
@@ -4558,6 +4870,57 @@ async function executeSlashCommand(parsed) {
       await startNewSession();
       return;
     }
+    case "handoff": {
+      await performThreadHandoff(args);
+      return;
+    }
+    case "oracle": {
+      await runOracleConsultation(args);
+      return;
+    }
+    case "split": {
+      const target = args.toLowerCase();
+      if (!target) {
+        setSplitView(layoutState.splitView ? "off" : "aside");
+        return;
+      }
+      if (target === "close" || target === "none") {
+        setSplitView("off");
+        return;
+      }
+      if (["aside", "cli", "sandbox", "swarm", "sessions", "session", "swap", "off"].includes(target)) {
+        setSplitView(target);
+        return;
+      }
+      entry(
+        "warning",
+        "Unknown split target",
+        args,
+        "Use `/split aside`, `/split cli`, `/split sandbox`, `/split swarm`, `/split sessions`, `/split swap`, or `/split off`.",
+      );
+      return;
+    }
+    case "sidebar": {
+      const sub = args.toLowerCase();
+      if (!sub || sub === "left" || sub === "rail") {
+        toggleRail();
+        return;
+      }
+      if (sub === "right" || sub === "details" || sub === "inspector") {
+        toggleInspector();
+        return;
+      }
+      if (sub === "focus" || sub === "zen") {
+        toggleFocusMode();
+        return;
+      }
+      if (sub === "reset") {
+        resetLayoutSizes();
+        return;
+      }
+      entry("warning", "Unknown sidebar action", args, "Use `/sidebar left`, `/sidebar right`, `/sidebar focus`, or `/sidebar reset`.");
+      return;
+    }
     case "help": {
       const list = (window.RecodeCommands?.commands || [])
         .map((c) => `${c.usage} — ${c.description}`)
@@ -5346,7 +5709,429 @@ window.RecodeWebMCP?.registerDashboardTools({
   },
 });
 
-syncInspectorVisibility();
+function collectHandoffBrief(nextGoal) {
+  const project = safe(ui.project?.textContent || "Current workspace");
+  const model = safe(ui.model?.textContent || "Default model");
+  const perm = safe(ui["perm-label"]?.textContent || currentPermissionMode);
+  const changedCount = Array.isArray(changesState?.files) ? changesState.files.length : 0;
+  const snippets = [];
+  if (ui.timeline) {
+    const items = Array.from(ui.timeline.querySelectorAll(".entry"));
+    for (const el of items.slice(-6)) {
+      const heading = el.querySelector(".entry-head")?.textContent?.trim() || "";
+      const body = el.querySelector(".entry-main > :not(.entry-head)")?.textContent?.trim() || "";
+      const combined = [heading, body].filter(Boolean).join(": ").replace(/\s+/g, " ").trim();
+      if (combined) {
+        snippets.push(`- ${combined.slice(0, 220)}`);
+      }
+    }
+  }
+  const lines = [
+    "Handoff from previous thread:",
+    `- Project: ${project} | Model: ${model} | Permissions: ${perm}`,
+  ];
+  if (changedCount > 0) {
+    lines.push(`- Uncommitted workspace changes: ${changedCount} file(s)`);
+  }
+  if (asideState?.url && asideState.url !== "about:blank") {
+    lines.push(`- Active Aside tab: ${safe(asideState.url)}`);
+  }
+  if (snippets.length > 0) {
+    lines.push("Recent thread context:", ...snippets);
+  }
+  lines.push(
+    "",
+    `Next goal: ${nextGoal || "[Describe the next milestone you want to tackle in this fresh thread]"}`,
+  );
+  return lines.join("\n").slice(0, 2200);
+}
+
+async function performThreadHandoff(goalText) {
+  const brief = collectHandoffBrief(safe(goalText || "").trim());
+  await startNewSession();
+  if (ui.prompt) {
+    ui.prompt.value = brief;
+    ui.prompt.focus();
+    ui.prompt.setSelectionRange(brief.length, brief.length);
+  }
+  if (ui["compose-hint"]) {
+    ui["compose-hint"].textContent = "Thread handoff brief ready — review & press Send";
+  }
+  setStatus("Handoff ready", "Fresh thread initialized with distilled context");
+}
+
+async function runOracleConsultation(questionText) {
+  const q = safe(questionText || "").trim();
+  if (!q) {
+    switchView("session");
+    if (ui.prompt) {
+      ui.prompt.value = "/oracle ";
+      ui.prompt.focus();
+    }
+    setStatus("Oracle deep reasoning", "Enter a question after /oracle to escalate reasoning");
+    return;
+  }
+  switchView("session");
+  const oraclePrompt = `[Oracle Deep Reasoning]\nAnalyze carefully before proposing edits: inspect root causes, edge cases, architectural trade-offs, and exact file impact.\n\nQuestion: ${q}`;
+  await submitPromptText(oraclePrompt);
+}
+
+function attachSplitter({ el, onDrag, onReset, onNudge }) {
+  if (!el) return;
+  let dragging = false;
+  const finishDrag = (event) => {
+    if (!dragging) return;
+    dragging = false;
+    el.classList.remove("is-dragging");
+    document.body.classList.remove("is-resizing");
+    if (event && el.hasPointerCapture?.(event.pointerId)) {
+      el.releasePointerCapture(event.pointerId);
+    }
+    saveLayoutState();
+  };
+  el.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    dragging = true;
+    el.classList.add("is-dragging");
+    document.body.classList.add("is-resizing");
+    el.setPointerCapture?.(event.pointerId);
+  });
+  el.addEventListener("pointermove", (event) => {
+    if (!dragging) return;
+    onDrag(event);
+    applyLayoutState();
+  });
+  el.addEventListener("pointerup", finishDrag);
+  el.addEventListener("pointercancel", finishDrag);
+  el.addEventListener("dblclick", () => {
+    onReset();
+    applyLayoutState();
+    saveLayoutState();
+  });
+  el.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      onNudge(event.key === "ArrowRight" ? 1 : -1);
+      applyLayoutState();
+      saveLayoutState();
+    }
+  });
+}
+
+function buildCmdkCatalog() {
+  const items = [
+    {
+      title: layoutState.railCollapsed ? "Show Navigation Sidebar" : "Hide Navigation Sidebar",
+      desc: "Toggle left navigation rail (⌘B)",
+      cat: "Layout",
+      keywords: "sidebar left rail collapse toggle",
+      run: () => toggleRail(),
+    },
+    {
+      title: appShell?.classList.contains("inspector-collapsed")
+        ? "Show Details Inspector"
+        : "Hide Details Inspector",
+      desc: "Toggle right session details drawer (⌘I)",
+      cat: "Layout",
+      keywords: "inspector right details drawer toggle",
+      run: () => toggleInspector(),
+    },
+    {
+      title: "Toggle Focus Mode (Hide Both Sidebars)",
+      desc: "Collapse or restore both left rail and right inspector",
+      cat: "Layout",
+      keywords: "focus zen fullscreen collapse sidebars",
+      run: () => toggleFocusMode(),
+    },
+    {
+      title: "Reset All Pane Sizes",
+      desc: "Restore default sidebar widths and split ratios",
+      cat: "Layout",
+      keywords: "reset width resize splitter default",
+      run: () => resetLayoutSizes(),
+    },
+    {
+      title: "Split Right: Browser (Recode Aside)",
+      desc: "Pin safe Agent Browser + WebMCP side-by-side (⌘\\)",
+      cat: "Split",
+      keywords: "split aside browser webmcp tab side",
+      run: () => setSplitView("aside"),
+    },
+    {
+      title: "Split Right: Claude & Codex CLI",
+      desc: "Run embedded CLI side-by-side with your thread",
+      cat: "Split",
+      keywords: "split claude codex cli terminal side",
+      run: () => setSplitView("cli"),
+    },
+    {
+      title: "Split Right: Instant Sandbox",
+      desc: "View Linux VM sandbox side-by-side with your thread",
+      cat: "Split",
+      keywords: "split sandbox vm side",
+      run: () => setSplitView("sandbox"),
+    },
+    {
+      title: "Handoff Current Thread to Fresh Thread",
+      desc: "Distill context & recent files into a new clean thread (/handoff)",
+      cat: "Amp",
+      keywords: "handoff new thread compact carry branch",
+      run: () => void performThreadHandoff(""),
+    },
+    {
+      title: "Ask Oracle (Deep Reasoning)",
+      desc: "Seed /oracle consultation prompt in composer (/oracle)",
+      cat: "Amp",
+      keywords: "oracle deep reason architecture debug",
+      run: () => void runOracleConsultation(""),
+    },
+  ];
+  if (layoutState.splitView) {
+    items.unshift(
+      {
+        title: "Close Split Pane",
+        desc: "Return to single full-width view",
+        cat: "Split",
+        keywords: "close off single unsplit",
+        run: () => setSplitView("off"),
+      },
+      {
+        title: "Swap Split Panes Left / Right",
+        desc: "Swap active primary and secondary split tabs",
+        cat: "Split",
+        keywords: "swap flip panes",
+        run: () => swapSplitPanes(),
+      },
+    );
+  }
+  const viewEntries = [
+    ["session", "Current thread", "⌘1"],
+    ["sessions", "Saved sessions", "⌘2"],
+    ["swarm", "Orchestration", "⌘3"],
+    ["sandbox", "Instant Sandbox", "⌘4"],
+    ["cli", "Claude & Codex CLI", "⌘5"],
+    ["aside", "Recode Aside", "⌘6"],
+  ];
+  for (const [id, label, keyHint] of viewEntries) {
+    items.push({
+      title: `Switch to ${label}`,
+      desc: `Open ${label} workspace (${keyHint})`,
+      cat: "View",
+      keywords: `view tab switch ${id} ${label}`,
+      run: () => switchView(id),
+    });
+  }
+  for (const cmd of window.RecodeCommands?.commands || []) {
+    items.push({
+      title: cmd.usage,
+      desc: cmd.description,
+      cat: `/${cmd.name}`,
+      keywords: `${cmd.name} ${cmd.aliases.join(" ")} ${cmd.category}`,
+      run: () => {
+        if (cmd.argHint) {
+          switchView("session");
+          if (ui.prompt) {
+            ui.prompt.value = `/${cmd.name} `;
+            updateSlashPalette();
+            ui.prompt.focus();
+          }
+        } else {
+          void executeSlashCommand({ kind: "command", name: cmd.name, args: "", raw: `/${cmd.name}` });
+        }
+      },
+    });
+  }
+  for (const t of loadedThemes.slice(0, 14)) {
+    items.push({
+      title: `Theme: ${t.name}`,
+      desc: t.tagline || t.category || "Apply theme & backdrop",
+      cat: "Theme",
+      keywords: `theme style ${t.id} ${t.name}`,
+      run: () => {
+        activeThemeId = t.id;
+        activeFontOverride = null;
+        applyTheme(t, null);
+        void persistThemeSelection(t.id, null);
+      },
+    });
+  }
+  return items;
+}
+
+function renderCmdkList() {
+  const list = ui["cmdk-list"];
+  if (!list) return;
+  const q = safe(ui["cmdk-input"]?.value || "").trim().toLowerCase();
+  const catalog = buildCmdkCatalog();
+  cmdkItems = q
+    ? catalog.filter((item) =>
+        `${item.title} ${item.desc} ${item.cat} ${item.keywords}`.toLowerCase().includes(q),
+      )
+    : catalog;
+  if (cmdkActiveIndex >= cmdkItems.length) cmdkActiveIndex = 0;
+  list.replaceChildren();
+  if (cmdkItems.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "cmdk-empty";
+    empty.textContent = "No matching commands, panes, or themes.";
+    list.append(empty);
+    return;
+  }
+  cmdkItems.slice(0, 24).forEach((item, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `cmdk-item${idx === cmdkActiveIndex ? " active" : ""}`;
+    btn.setAttribute("role", "option");
+    btn.setAttribute("aria-selected", idx === cmdkActiveIndex ? "true" : "false");
+
+    const main = document.createElement("div");
+    main.className = "cmdk-item-main";
+    const strong = document.createElement("strong");
+    strong.textContent = safe(item.title);
+    const sub = document.createElement("span");
+    sub.textContent = safe(item.desc);
+    main.append(strong, sub);
+
+    const cat = document.createElement("span");
+    cat.className = "cmdk-cat";
+    cat.textContent = safe(item.cat);
+
+    btn.append(main, cat);
+    btn.addEventListener("click", () => {
+      closeCmdk();
+      item.run();
+    });
+    list.append(btn);
+  });
+}
+
+function openCmdk() {
+  const modal = ui["cmdk-modal"];
+  if (!modal) return;
+  closeSplitMenu();
+  closeOrchestratorMenu();
+  closeDeliveryMenu();
+  cmdkActiveIndex = 0;
+  if (ui["cmdk-input"]) ui["cmdk-input"].value = "";
+  renderCmdkList();
+  modal.hidden = false;
+  ui["cmdk-input"]?.focus();
+}
+
+function closeCmdk() {
+  if (!ui["cmdk-modal"]) return;
+  ui["cmdk-modal"].hidden = true;
+}
+
+function initLayoutInteractions() {
+  attachSplitter({
+    el: ui["splitter-rail"],
+    onDrag: (e) => {
+      if (e.clientX < 115) {
+        layoutState.railCollapsed = true;
+      } else {
+        layoutState.railCollapsed = false;
+        layoutState.railWidth = clampNumber(e.clientX, 176, 360, LAYOUT_DEFAULTS.railWidth);
+      }
+    },
+    onReset: () => {
+      layoutState.railCollapsed = false;
+      layoutState.railWidth = LAYOUT_DEFAULTS.railWidth;
+    },
+    onNudge: (dir) => {
+      layoutState.railWidth = clampNumber(layoutState.railWidth + dir * 14, 176, 360, LAYOUT_DEFAULTS.railWidth);
+    },
+  });
+  attachSplitter({
+    el: ui["splitter-inspector"],
+    onDrag: (e) => {
+      const w = window.innerWidth - e.clientX;
+      if (w < 140) {
+        inspectorPinned = false;
+        layoutState.inspectorPinned = false;
+      } else {
+        inspectorPinned = true;
+        layoutState.inspectorPinned = true;
+        layoutState.inspectorWidth = clampNumber(w, 220, 440, LAYOUT_DEFAULTS.inspectorWidth);
+      }
+    },
+    onReset: () => {
+      inspectorPinned = true;
+      layoutState.inspectorPinned = true;
+      layoutState.inspectorWidth = LAYOUT_DEFAULTS.inspectorWidth;
+    },
+    onNudge: (dir) => {
+      layoutState.inspectorWidth = clampNumber(
+        layoutState.inspectorWidth - dir * 14,
+        220,
+        440,
+        LAYOUT_DEFAULTS.inspectorWidth,
+      );
+    },
+  });
+  attachSplitter({
+    el: ui["splitter-pane"],
+    onDrag: (e) => {
+      const rect = ui["workspace-views"]?.getBoundingClientRect();
+      if (!rect || rect.width <= 0) return;
+      const pct = ((e.clientX - rect.left) / rect.width) * 100;
+      layoutState.splitRatio = clampNumber(pct, 28, 72, LAYOUT_DEFAULTS.splitRatio);
+    },
+    onReset: () => {
+      layoutState.splitRatio = 50;
+    },
+    onNudge: (dir) => {
+      layoutState.splitRatio = clampNumber(layoutState.splitRatio + dir * 2, 28, 72, LAYOUT_DEFAULTS.splitRatio);
+    },
+  });
+  attachSplitter({
+    el: ui["splitter-aside"],
+    onDrag: (e) => {
+      const rect = ui["aside-layout"]?.getBoundingClientRect();
+      if (!rect || rect.width <= 0) return;
+      const pct = ((e.clientX - rect.left) / rect.width) * 100;
+      layoutState.asideRatio = clampNumber(pct, 35, 75, LAYOUT_DEFAULTS.asideRatio);
+    },
+    onReset: () => {
+      layoutState.asideRatio = LAYOUT_DEFAULTS.asideRatio;
+    },
+    onNudge: (dir) => {
+      layoutState.asideRatio = clampNumber(layoutState.asideRatio + dir * 2, 35, 75, LAYOUT_DEFAULTS.asideRatio);
+    },
+  });
+
+  ui["cmdk-modal"]?.addEventListener("click", (event) => {
+    if (event.target === ui["cmdk-modal"]) closeCmdk();
+  });
+  ui["cmdk-input"]?.addEventListener("input", () => {
+    cmdkActiveIndex = 0;
+    renderCmdkList();
+  });
+  ui["cmdk-input"]?.addEventListener("keydown", (event) => {
+    const shownCount = Math.min(cmdkItems.length, 24);
+    if (event.key === "ArrowDown" && shownCount > 0) {
+      event.preventDefault();
+      cmdkActiveIndex = (cmdkActiveIndex + 1) % shownCount;
+      renderCmdkList();
+    } else if (event.key === "ArrowUp" && shownCount > 0) {
+      event.preventDefault();
+      cmdkActiveIndex = (cmdkActiveIndex - 1 + shownCount) % shownCount;
+      renderCmdkList();
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const chosen = cmdkItems[cmdkActiveIndex] || cmdkItems[0];
+      if (chosen) {
+        closeCmdk();
+        chosen.run();
+      }
+    }
+  });
+  window.addEventListener("resize", () => syncSplitLayout());
+}
+
+initLayoutInteractions();
+applyLayoutState();
 syncArenaMixSelects([]);
 controls();
 init();
