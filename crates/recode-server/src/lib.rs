@@ -74,6 +74,8 @@ static WASM_BG_ASSET: CachedAsset =
 static MANIFEST_ASSET: CachedAsset =
     CachedAsset::new(include_bytes!("../ui/manifest.webmanifest"));
 static ORB_PNG_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/orb.png"));
+static SPACE_GROTESK_FONT_ASSET: CachedAsset =
+    CachedAsset::new(include_bytes!("../ui/space-grotesk.woff2"));
 static RECEIPT_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/receipt.js"));
 
 struct CachedAsset {
@@ -399,6 +401,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/wasm/recode_wasm_bg.wasm", get(wasm_bg))
         .route("/manifest.webmanifest", get(manifest_json))
         .route("/orb.png", get(orb_png))
+        .route("/space-grotesk.woff2", get(space_grotesk_font))
         .route("/receipt.js", get(receipt_js))
         .route("/favicon.ico", get(favicon))
         .route("/session", get(upgrade))
@@ -612,7 +615,7 @@ fn authenticated(headers: &HeaderMap, state: &Shared) -> bool {
 
 fn apply_security_headers(response: &mut Response, state: &Shared) {
     let csp = format!(
-        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' ws://{}; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; connect-src 'self' ws://{}; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         state.host
     );
     let headers = response.headers_mut();
@@ -804,6 +807,9 @@ async fn manifest_json(State(state): State<Arc<Shared>>, headers: HeaderMap) -> 
 }
 async fn orb_png(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, "image/png", &ORB_PNG_ASSET)
+}
+async fn space_grotesk_font(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, "font/woff2", &SPACE_GROTESK_FONT_ASSET)
 }
 async fn receipt_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(
@@ -2713,6 +2719,22 @@ mod tests {
         );
         let orb_bytes = orb_res.bytes().await.unwrap();
         assert!(orb_bytes.starts_with(b"\x89PNG"), "expected valid PNG magic header");
+
+        let font_res = client
+            .get(format!("{base}/space-grotesk.woff2"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(font_res.status(), StatusCode::OK);
+        assert_eq!(
+            font_res
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("font/woff2")
+        );
+        let font_bytes = font_res.bytes().await.unwrap();
+        assert!(font_bytes.starts_with(b"wOF2"), "expected valid WOFF2 magic header");
 
         server.abort();
     }

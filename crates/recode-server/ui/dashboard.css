@@ -1,3 +1,11 @@
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("./space-grotesk.woff2") format("woff2");
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   color-scheme: dark;
   --bg: #0b0c10;
@@ -24,19 +32,19 @@
   --shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
   --radius: 12px;
   --font-ui:
-    "Inter",
+    "Space Grotesk",
+    "Avenir Next",
     -apple-system,
     BlinkMacSystemFont,
     "SF Pro Text",
-    "Segoe UI",
     system-ui,
     sans-serif;
   --font-display:
-    "Inter",
+    "Space Grotesk",
+    "Avenir Next",
     -apple-system,
     BlinkMacSystemFont,
     "SF Pro Display",
-    "Segoe UI",
     system-ui,
     sans-serif;
   --font-prose: var(--font-ui);
@@ -50,8 +58,8 @@
     monospace;
   --body-size: 14px;
   --body-leading: 1.6;
-  --ui-tracking: -0.011em;
-  --display-tracking: -0.024em;
+  --ui-tracking: -0.012em;
+  --display-tracking: -0.03em;
   font-family: var(--font-ui);
   font-synthesis: none;
 }
@@ -334,31 +342,28 @@ pre,
 }
 
 .rail-icon {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  flex: 0 0 22px;
+  display: block;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
   border-radius: 999px;
   background: url("./orb.png") center / cover no-repeat;
-  color: rgba(255, 255, 255, 0.86);
-  opacity: 0.78;
-  filter: saturate(0.88) brightness(0.92);
+  opacity: 0.8;
+  filter: saturate(0.92) brightness(0.95);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  will-change: transform;
   transition:
-    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 180ms ease,
-    filter 180ms ease,
-    box-shadow 180ms ease,
-    color 180ms ease;
+    transform 520ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease,
+    filter 200ms ease,
+    box-shadow 200ms ease;
 }
 
 .rail-item.active .rail-icon {
   opacity: 1;
-  color: #ffffff;
-  filter: saturate(1.25) brightness(1.18);
+  filter: saturate(1.22) brightness(1.16);
   box-shadow:
-    0 0 12px rgba(196, 224, 255, 0.28),
+    0 0 10px rgba(196, 224, 255, 0.3),
     0 2px 6px rgba(0, 0, 0, 0.55);
 }
 
@@ -8209,44 +8214,109 @@ body.is-resizing * {
 }
 
 /* ================================================================
-   Crystal Glass Orb Medallion Icons (Sidebar, Brand & Hero)
+   Pure Crystal Glass Orbs, Spin Physics & Grok-Bot Typography
    ================================================================ */
-.rail-icon svg {
-  width: 11px;
-  height: 11px;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.92));
+.brand-text,
+.empty-state h2,
+.secondary-head h1 {
+  font-weight: 500;
+  letter-spacing: -0.03em;
 }
 
-.rail-item:hover .rail-icon {
-  opacity: 0.96;
-  filter: saturate(1.1) brightness(1.08);
-  transform: scale(1.06);
-  color: #ffffff;
+.rail-group-label,
+.saved-sessions-section-head,
+.threads-count-pill,
+.rail-count-badge {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.brand-orb-img,
+.hero-orb-img {
+  will-change: transform;
+  cursor: pointer;
+  transition:
+    transform 560ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 220ms ease;
 }
 
 .rail-note-icon {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  flex: 0 0 20px;
+  display: block;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
   border-radius: 999px;
   background: url("./orb.png") center / cover no-repeat;
-  color: rgba(255, 255, 255, 0.92);
+  opacity: 0.85;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  will-change: transform;
+  transition:
+    transform 520ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease,
+    filter 200ms ease,
+    box-shadow 200ms ease;
 }
 
-.rail-note-icon svg {
-  width: 10px;
-  height: 10px;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.92));
+.rail-item:hover .rail-icon,
+.rail-guard-pill:hover .rail-note-icon,
+.brand:hover .brand-orb-img,
+.empty-logo:hover .hero-orb-img {
+  opacity: 1;
+  filter: saturate(1.18) brightness(1.12);
+  transform: rotate(95deg) scale(1.08);
+}
+
+.rail-item:active .rail-icon,
+.rail-guard-pill:active .rail-note-icon,
+.brand:active .brand-orb-img,
+.empty-logo:active .hero-orb-img {
+  transform: rotate(175deg) scale(0.96);
+  transition-duration: 160ms;
+}
+
+@keyframes orb-click-spin {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  45% {
+    transform: rotate(210deg) scale(1.1);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
+}
+
+.orb-spinning {
+  animation: orb-click-spin 560ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (max-width: 1100px) {
   .rail-item .rail-icon {
-    width: 22px;
-    height: 22px;
-    flex: 0 0 22px;
+    width: 18px;
+    height: 18px;
+    flex: 0 0 18px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail-icon,
+  .rail-note-icon,
+  .brand-orb-img,
+  .hero-orb-img {
+    transition: opacity 150ms ease, filter 150ms ease;
+  }
+  .rail-item:hover .rail-icon,
+  .rail-guard-pill:hover .rail-note-icon,
+  .brand:hover .brand-orb-img,
+  .empty-logo:hover .hero-orb-img,
+  .rail-item:active .rail-icon,
+  .rail-guard-pill:active .rail-note-icon,
+  .brand:active .brand-orb-img,
+  .empty-logo:active .hero-orb-img {
+    transform: none;
+  }
+  .orb-spinning {
+    animation: none;
   }
 }
 
