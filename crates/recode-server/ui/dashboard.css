@@ -4049,16 +4049,179 @@ button.rail-guard-pill.is-full {
   color: var(--mint);
 }
 
+.aside-launch-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+  padding: 4px 8px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--bg);
+  cursor: pointer;
+  user-select: none;
+}
+
+.aside-launch-opt input {
+  margin: 0;
+  accent-color: var(--mint);
+}
+
+.aside-blocker-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.1);
+}
+
+.aside-blocker-copy {
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.aside-tabs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.aside-tabs-list {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.aside-tab-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 7px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg);
+  max-width: 190px;
+}
+
+.aside-tab-pill.active {
+  border-color: var(--mint-border);
+  background: var(--mint-soft);
+}
+
+.aside-tab-select {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+  padding: 4px 7px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.aside-tab-close {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 2px 6px 2px 2px;
+  cursor: pointer;
+}
+
+.aside-quick-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.aside-inline-input {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.aside-elements-list {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.aside-elem-card {
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--bg);
+  padding: 7px 8px;
+  display: grid;
+  gap: 6px;
+}
+
+.aside-elem-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.aside-diag-row {
+  font-size: 10.5px;
+  color: var(--muted);
+  padding: 5px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg);
+  word-break: break-word;
+}
+
+.aside-extract-preview {
+  margin: 0;
+  padding: 8px;
+  max-height: 180px;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .aside-subtabs {
   margin-top: 0;
   width: 100%;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.aside-subtabs .orch-subtab {
+  padding: 6px 4px;
+  font-size: 11px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .aside-drawer-panel {
   display: grid;
   gap: 10px;
+  min-width: 0;
 }
 
 .aside-tools-list {
@@ -4066,6 +4229,8 @@ button.rail-guard-pill.is-full {
   gap: 7px;
   max-height: 220px;
   overflow-y: auto;
+  overflow-x: hidden;
+  min-width: 0;
 }
 
 .webmcp-tool-card {
@@ -4075,6 +4240,7 @@ button.rail-guard-pill.is-full {
   background: var(--card);
   display: grid;
   gap: 6px;
+  min-width: 0;
 }
 
 .webmcp-tool-head {
@@ -4082,6 +4248,7 @@ button.rail-guard-pill.is-full {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
 }
 
 .webmcp-tool-head strong {
@@ -4089,6 +4256,9 @@ button.rail-guard-pill.is-full {
   font-size: 11.5px;
   font-weight: 600;
   color: var(--mint);
+  min-width: 0;
+  flex: 1 1 auto;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }

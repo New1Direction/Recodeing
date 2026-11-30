@@ -505,6 +505,10 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/aside/stop", post(aside_api::stop_browser))
         .route("/api/aside/navigate", post(aside_api::navigate_browser))
         .route("/api/aside/action", post(aside_api::perform_action))
+        .route(
+            "/api/aside/tabs",
+            get(aside_api::list_tabs).post(aside_api::manage_tabs),
+        )
         .route("/api/aside/policy", post(aside_api::set_origin_policy))
         .route("/api/aside/webmcp", get(aside_api::get_webmcp))
         .route("/api/aside/webmcp/call", post(aside_api::call_webmcp))
@@ -2178,6 +2182,296 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(stopped.status(), StatusCode::OK);
+
+        fixture_srv.abort();
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn api_aside_cdp_supports_refs_fill_select_wait_extract_tabs_dialogs_and_blocker_detection() {
+        let state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        let st: Value = client
+            .get(format!("{base}/api/aside/status"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if !st["chrome_available"].as_bool().unwrap_or(false) {
+            server.abort();
+            return;
+        }
+
+        let main_html = r#"<!doctype html>
+<html>
+  <head><title>Aside Pro Fixture</title></head>
+  <body>
+    <h1>Agent Workbench</h1>
+    <input id="name-input" type="text" placeholder="Your name" />
+    <select id="tier-select">
+      <option value="free">Free</option>
+      <option value="pro">Pro</option>
+    </select>
+    <button id="apply-btn" type="button">Apply Now</button>
+    <button id="alert-btn" type="button">Trigger Alert</button>
+    <button id="err-btn" type="button">Trigger Console Error</button>
+    <div id="status-out">Idle</div>
+    <div id="shadow-host"></div>
+    <div id="shadow-out"></div>
+    <table>
+      <tr><th>ColA</th><th>ColB</th></tr>
+      <tr><td>Alpha</td><td>Beta</td></tr>
+    </table>
+    <a href="/second">Go Second</a>
+    <script>
+      const host = document.getElementById("shadow-host");
+      const sr = host.attachShadow({ mode: "open" });
+      const sbtn = document.createElement("button");
+      sbtn.id = "shadow-btn";
+      sbtn.textContent = "Shadow Ping";
+      sbtn.addEventListener("click", () => {
+        document.getElementById("shadow-out").textContent = "ShadowClicked";
+      });
+      sr.appendChild(sbtn);
+
+      document.getElementById("apply-btn").addEventListener("click", () => {
+        const name = document.getElementById("name-input").value;
+        const tier = document.getElementById("tier-select").value;
+        setTimeout(() => {
+          document.getElementById("status-out").textContent = "Applied:" + name + ":" + tier;
+        }, 120);
+      });
+      document.getElementById("alert-btn").addEventListener("click", () => {
+        alert("aside-dialog-ok");
+      });
+      document.getElementById("err-btn").addEventListener("click", () => {
+        console.error("aside-test-error");
+      });
+    </script>
+  </body>
+</html>"#;
+        let second_html = "<!doctype html><html><head><title>Tab Two</title></head><body><h1>Second Tab Body</h1></body></html>";
+        let challenge_html = r#"<!doctype html><html><head><title>Security Check</title></head><body><h1>Verify you are human</h1><div class="g-recaptcha">Challenge</div></body></html>"#;
+
+        let fixture_app = Router::new()
+            .route(
+                "/",
+                get(move || async move { axum::response::Html(main_html.to_string()) }),
+            )
+            .route(
+                "/second",
+                get(move || async move { axum::response::Html(second_html.to_string()) }),
+            )
+            .route(
+                "/challenge",
+                get(move || async move { axum::response::Html(challenge_html.to_string()) }),
+            );
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let fixture_addr = listener.local_addr().unwrap();
+        let fixture_srv = tokio::spawn(async move {
+            let _ = axum::serve(listener, fixture_app).await;
+        });
+        let origin = format!("http://127.0.0.1:{}", fixture_addr.port());
+
+        // 1. Navigate to workbench fixture and verify deep @ref + Shadow DOM discovery
+        let nav: Value = client
+            .post(format!("{base}/api/aside/navigate"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "url": format!("{origin}/") }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(nav["running"], true);
+        let interactive = nav["interactive"].as_array().unwrap();
+        let shadow_item = interactive
+            .iter()
+            .find(|el| el["label"] == "Shadow Ping")
+            .expect("expected Shadow DOM button in @ref index");
+        let shadow_ref = shadow_item["ref"].as_str().unwrap().to_string();
+
+        // 2. Click Shadow DOM button by @ref and wait_for result
+        let click_shadow: Value = client
+            .post(format!("{base}/api/aside/action"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "action": "click_ref", "ref": shadow_ref }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(click_shadow["excerpt"].as_str().unwrap().contains("ShadowClicked"));
+
+        // 3. Fill input + select option + click Apply + wait_for delayed update
+        let _ = client
+            .post(format!("{base}/api/aside/action"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "action": "fill", "selector": "#name-input", "value": "Ada" }))
+            .send()
+            .await
+            .unwrap();
+        let _ = client
+            .post(format!("{base}/api/aside/action"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "action": "select", "selector": "#tier-select", "value": "pro" }))
+            .send()
+            .await
+            .unwrap();
+        let _ = client
+            .post(format!("{base}/api/aside/action"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "action": "click_ref", "selector": "#apply-btn" }))
+            .send()
+            .await
+            .unwrap();
+        let waited: Value = client
+            .post(format!("{base}/api/aside/action"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "action": "wait_for", "text": "Applied:Ada:pro", "timeout_ms": 3000 }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(waited["excerpt"].as_str().unwrap().contains("Applied:Ada:pro"));
+
+        // 4. Non-blocking JS alert dialog + console error capture
+        let _ = client
+            .post(format!("{base}/api/aside/action"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "action": "click_ref", "selector": "#alert-btn" }))
+            .send()
+            .await
+            .unwrap();
+        let diag_res: Value = client
+            .post(format!("{base}/api/aside/action"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "action": "click_ref", "selector": "#err-btn" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(
+            diag_res["dialogs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["message"] == "aside-dialog-ok")
+        );
+        assert!(
+            diag_res["console_errors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["text"].as_str().unwrap_or("").contains("aside-test-error"))
+        );
+
+        // 5. Structured extract + press key
+        let extracted: Value = client
+            .post(format!("{base}/api/aside/action"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "action": "extract" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(extracted["extract"]["headings"][0]["text"], "Agent Workbench");
+        assert_eq!(extracted["extract"]["tables"][0][1][0], "Alpha");
+
+        // 6. Multi-tab open, switch, and close
+        let tab2: Value = client
+            .post(format!("{base}/api/aside/tabs"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "action": "new", "url": format!("{origin}/second") }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(tab2["title"], "Tab Two");
+        let tabs_arr = tab2["tabs"].as_array().unwrap();
+        assert!(tabs_arr.len() >= 2);
+        let tab1_id = tabs_arr
+            .iter()
+            .find(|t| t["title"] == "Aside Pro Fixture")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let tab2_id = tab2["active_target_id"].as_str().unwrap().to_string();
+
+        let switched: Value = client
+            .post(format!("{base}/api/aside/tabs"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "action": "switch", "target_id": tab1_id }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(switched["title"], "Aside Pro Fixture");
+
+        let closed: Value = client
+            .post(format!("{base}/api/aside/tabs"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "action": "close", "target_id": tab2_id }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(closed["tabs"].as_array().unwrap().len(), 1);
+
+        // 7. Blocker detection (human_verification switches control_mode -> needs_human without bypassing)
+        let challenged: Value = client
+            .post(format!("{base}/api/aside/navigate"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "url": format!("{origin}/challenge") }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(challenged["blocker"]["kind"], "human_verification");
+        assert_eq!(challenged["control_mode"], "needs_human");
+
+        let _ = client
+            .post(format!("{base}/api/aside/stop"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
 
         fixture_srv.abort();
         server.abort();

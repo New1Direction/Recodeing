@@ -1976,6 +1976,14 @@
                   </p>
                 </div>
                 <div class="secondary-actions">
+                  <label class="aside-launch-opt" title="Open a visible desktop Chrome window for interactive sign-ins">
+                    <input type="checkbox" id="aside-visible-toggle" />
+                    <span>Visible</span>
+                  </label>
+                  <label class="aside-launch-opt" title="Persist cookies & sessions in .recode/aside/chrome-profile">
+                    <input type="checkbox" id="aside-persist-toggle" />
+                    <span>Keep session</span>
+                  </label>
                   <span class="session-state" id="aside-control-pill">Standby</span>
                   <span class="session-state mono" id="aside-origin-badge">No origin</span>
                   <button
@@ -2068,8 +2076,29 @@
 
               <div class="models-banner" id="aside-feedback" hidden></div>
 
+              <div class="aside-blocker-banner" id="aside-blocker-banner" hidden>
+                <div class="aside-blocker-copy">
+                  <strong id="aside-blocker-title">Human action needed</strong>
+                  <span id="aside-blocker-text">Complete sign-in or verification directly, then resume.</span>
+                </div>
+                <div class="secondary-actions">
+                  <button type="button" class="button secondary btn-xs" id="aside-blocker-takeover-btn">
+                    Take Over
+                  </button>
+                  <button type="button" class="button primary btn-xs" id="aside-blocker-resume-btn">
+                    I'm Done · Resume
+                  </button>
+                </div>
+              </div>
+
               <div class="aside-layout" id="aside-layout">
                 <div class="aside-stage-card">
+                  <div class="aside-tabs-bar" id="aside-tabs-bar">
+                    <div class="aside-tabs-list" id="aside-tabs-list" role="tablist" aria-label="Browser tabs"></div>
+                    <button type="button" class="button quiet tiny" id="aside-new-tab-btn" disabled>
+                      + Tab
+                    </button>
+                  </div>
                   <div class="aside-viewport-wrap" id="aside-viewport-wrap">
                     <img
                       id="aside-viewport"
@@ -2096,6 +2125,14 @@
                         disabled
                       />
                     </form>
+                    <div class="aside-quick-bar" role="group" aria-label="Page quick actions">
+                      <button type="button" class="button quiet tiny" id="aside-key-enter" disabled>Enter</button>
+                      <button type="button" class="button quiet tiny" id="aside-key-esc" disabled>Esc</button>
+                      <button type="button" class="button quiet tiny" id="aside-key-tab" disabled>Tab</button>
+                      <button type="button" class="button quiet tiny" id="aside-scroll-up" disabled>Up</button>
+                      <button type="button" class="button quiet tiny" id="aside-scroll-down" disabled>Down</button>
+                      <button type="button" class="button secondary tiny" id="aside-extract-btn" disabled>Extract</button>
+                    </div>
                     <div class="aside-policy-bar">
                       <span class="theme-pop-hint">Origin policy</span>
                       <div class="font-pills aside-policy-pills" id="aside-origin-policy-pills">
@@ -2137,6 +2174,15 @@
                     <button
                       type="button"
                       class="orch-subtab"
+                      id="aside-tab-inspect"
+                      role="tab"
+                      aria-selected="false"
+                    >
+                      Inspect
+                    </button>
+                    <button
+                      type="button"
+                      class="orch-subtab"
                       id="aside-tab-memory"
                       role="tab"
                       aria-selected="false"
@@ -2152,6 +2198,37 @@
                     >
                       Routines
                     </button>
+                  </div>
+
+                  <div id="aside-panel-inspect" class="aside-drawer-panel" hidden>
+                    <div class="theme-pop-label">
+                      <span>Interactive Elements (@ref)</span>
+                      <span class="theme-pop-hint" id="aside-elem-count">0</span>
+                    </div>
+                    <input
+                      id="aside-elements-filter"
+                      class="aside-inline-input"
+                      type="text"
+                      maxlength="120"
+                      placeholder="Filter @e1, button, input, label…"
+                    />
+                    <div class="aside-tools-list aside-elements-list" id="aside-elements-list">
+                      <p class="mods-empty">Open a page to index interactive DOM, Shadow DOM, and iframe elements.</p>
+                    </div>
+
+                    <div class="theme-pop-label">
+                      <span>Diagnostics <span class="mono" id="aside-diag-count">0</span></span>
+                      <button type="button" class="button quiet tiny" id="aside-diag-clear">Clear</button>
+                    </div>
+                    <div class="aside-tools-list" id="aside-diagnostics-list">
+                      <p class="mods-empty">No console, network, or dialog events recorded.</p>
+                    </div>
+
+                    <div class="theme-pop-label">
+                      <span>Extracted Structure</span>
+                      <button type="button" class="button secondary tiny" id="aside-extract-send-btn" disabled>Send to Chat</button>
+                    </div>
+                    <pre class="aside-extract-preview mono" id="aside-extract-preview">Click Extract to capture structured headings, links, tables, forms, and text.</pre>
                   </div>
 
                   <div id="aside-panel-webmcp" class="aside-drawer-panel">

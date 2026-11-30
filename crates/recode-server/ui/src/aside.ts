@@ -3,11 +3,24 @@
  * Compiled to ../aside.js via scripts/build-ui.sh (`bun build`).
  */
 
-export type AsideControlMode = "idle" | "agent" | "paused" | "takeover";
+export type AsideControlMode = "idle" | "agent" | "paused" | "takeover" | "needs_human";
 export type OriginPolicy = "ask" | "allow" | "deny";
 
 export interface RoutineStep {
-  readonly action: "navigate" | "snapshot" | "webmcp_call";
+  readonly action:
+    | "navigate"
+    | "snapshot"
+    | "webmcp_call"
+    | "wait_for"
+    | "click_ref"
+    | "click"
+    | "double_click"
+    | "hover"
+    | "fill"
+    | "select"
+    | "press"
+    | "scroll"
+    | "extract";
   readonly target: string;
   readonly args?: Record<string, unknown>;
 }
@@ -23,7 +36,21 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === "object" && val !== null && !Array.isArray(val);
 }
 
-const VALID_ROUTINE_ACTIONS = new Set(["navigate", "snapshot", "webmcp_call"]);
+const VALID_ROUTINE_ACTIONS = new Set([
+  "navigate",
+  "snapshot",
+  "webmcp_call",
+  "wait_for",
+  "click_ref",
+  "click",
+  "double_click",
+  "hover",
+  "fill",
+  "select",
+  "press",
+  "scroll",
+  "extract",
+]);
 
 export interface RecodeAsideApi {
   normalizeUrl(raw: string): string | null;
@@ -80,6 +107,8 @@ export function extractOrigin(raw: string): string {
 
 export function formatControlBadge(mode: string): { label: string; tone: string } {
   switch (mode) {
+    case "needs_human":
+      return { label: "Human Action Needed", tone: "needs_human" };
     case "takeover":
       return { label: "Manual Takeover", tone: "takeover" };
     case "paused":
