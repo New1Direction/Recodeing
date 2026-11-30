@@ -25,6 +25,21 @@ jobs:
           node-version: '24'
       - run: scripts/check.sh
 
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: scripts/lint.sh
+
   minimum-rust:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
