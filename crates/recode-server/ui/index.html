@@ -991,6 +991,13 @@
                   aria-label="Slash commands"
                   hidden
                 ></div>
+                <div
+                  class="slash-palette at-palette"
+                  id="at-palette"
+                  role="listbox"
+                  aria-label="Mention workspace files"
+                  hidden
+                ></div>
                 <textarea
                   id="prompt"
                   rows="3"
@@ -1787,9 +1794,23 @@
                     <button
                       type="button"
                       class="sandbox-quick-btn"
+                      data-sb-cmd="python3 main.py"
+                    >
+                      Run main.py
+                    </button>
+                    <button
+                      type="button"
+                      class="sandbox-quick-btn"
                       data-sb-cmd="which sh python3 node apk apt-get 2>/dev/null || true"
                     >
                       Check tools
+                    </button>
+                    <button
+                      type="button"
+                      class="button quiet btn-xs"
+                      id="sandbox-clear-btn"
+                    >
+                      Clear
                     </button>
                   </div>
                 </div>
@@ -2419,6 +2440,7 @@
                   </aside>
 
                   <div class="files-editor-pane">
+                    <div class="editor-tabs" id="editor-tabs" role="tablist" aria-label="Open files" hidden></div>
                     <div class="files-editor-head">
                       <div class="files-editor-title">
                         <code id="ide-editor-path">Select a file…</code>
@@ -2439,15 +2461,18 @@
                     </div>
                     <div class="editor-wrap">
                       <pre class="editor-gutter" id="editor-gutter" aria-hidden="true">1</pre>
-                      <textarea
-                        id="editor-textarea"
-                        class="editor-textarea"
-                        spellcheck="false"
-                        autocomplete="off"
-                        autocapitalize="off"
-                        placeholder="Select a file from the explorer or click + New File to start editing…"
-                        aria-label="Code editor"
-                      ></textarea>
+                      <div class="editor-stage">
+                        <pre class="editor-highlight" id="editor-highlight" aria-hidden="true"></pre>
+                        <textarea
+                          id="editor-textarea"
+                          class="editor-textarea"
+                          spellcheck="false"
+                          autocomplete="off"
+                          autocapitalize="off"
+                          placeholder="Select a file from the explorer or click + New File to start editing…"
+                          aria-label="Code editor"
+                        ></textarea>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -2800,6 +2825,48 @@
           <div class="webgpu-progress-bar" id="webgpu-progress-bar"></div>
         </div>
         <div class="models-banner" id="webgpu-feedback" hidden></div>
+        <div class="byok-section" id="byok-section">
+          <div class="theme-pop-label">
+            <span>Browser OS Frontier Key (BYOK · Zero Server)</span>
+            <span class="provider-badge" id="byok-status-badge">Off</span>
+          </div>
+          <p class="provider-row-hint">
+            Use OpenRouter, Anthropic, or OpenAI directly from Browser OS in the same 4-step edit → Unkernel test loop. Keys stay only in your browser.
+          </p>
+          <div class="byok-grid">
+            <select id="byok-provider" aria-label="BYOK provider">
+              <option value="openrouter">OpenRouter</option>
+              <option value="anthropic">Anthropic</option>
+              <option value="openai">OpenAI</option>
+            </select>
+            <input
+              id="byok-model"
+              type="text"
+              placeholder="anthropic/claude-sonnet-4"
+              aria-label="BYOK model ID"
+            />
+            <input
+              id="byok-key"
+              type="password"
+              placeholder="API Key (sk-or-... / sk-ant-... / sk-...)"
+              aria-label="BYOK API Key"
+            />
+          </div>
+          <div class="byok-actions">
+            <label class="byok-remember-label">
+              <input type="checkbox" id="byok-persist" />
+              <span>Remember in localStorage</span>
+            </label>
+            <div class="byok-btn-group">
+              <button type="button" class="button primary btn-xs" id="byok-save-btn">
+                Enable BYOK
+              </button>
+              <button type="button" class="button quiet btn-xs" id="byok-clear-btn">
+                Clear Key
+              </button>
+            </div>
+          </div>
+        </div>
         <div class="native-install-row">
           <code class="native-install-cmd" id="native-install-cmd">curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh</code>
           <button type="button" class="button quiet btn-xs" id="copy-install-cmd-btn">
@@ -2927,6 +2994,22 @@
             Rewind
           </button>
         </div>
+      </div>
+      <div class="changes-commit-bar" id="changes-commit-bar">
+        <span class="session-state changes-branch-pill" id="changes-branch-pill">main</span>
+        <input
+          type="text"
+          id="changes-commit-msg"
+          maxlength="200"
+          placeholder="Commit message (stages modified/new files)…"
+          aria-label="Git commit message"
+        />
+        <button type="button" class="button primary btn-xs" id="changes-commit-btn">
+          Commit
+        </button>
+        <button type="button" class="button secondary btn-xs" id="changes-push-btn">
+          Push
+        </button>
       </div>
       <div class="changes-layout">
         <ul class="changes-file-list" id="changes-file-list"></ul>

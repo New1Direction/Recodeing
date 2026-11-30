@@ -55,8 +55,231 @@ declare global {
   var RecodeBrowserLinux: RecodeBrowserLinuxApi | undefined;
 }
 
+const LOCAL_ALPINE_DISTRO_URL = "./distros/alpine.erofs";
 const DEFAULT_ALPINE_DISTRO_URL =
   "https://github.com/pithings/unkernel/releases/download/v0.3.0-261129-61519ce/alpine.erofs";
+
+let pyodidePromise: Promise<any> | null = null;
+
+async function ensurePyodide(): Promise<any> {
+  if (!pyodidePromise) {
+    pyodidePromise = (async () => {
+      const url = "https://cdn.jsdelivr.net/pyodide/v0.27.4/full/pyodide.mjs";
+      const mod = await import(/* webpackIgnore: true */ url);
+      return await mod.loadPyodide({
+        indexURL: "https://cdn.jsdelivr.net/pyodide/v0.27.4/full/",
+      });
+    })().catch((err) => {
+      pyodidePromise = null;
+      throw err;
+    });
+  }
+  return pyodidePromise;
+}
+
+async function execPyodidePython(
+  command: string,
+  wasmApi: any,
+): Promise<BrowserSandboxExecResult> {
+  try {
+    const py = await ensurePyodide();
+    const FS = py.FS;
+    try {
+      FS.mkdirTree("/work");
+    } catch {
+      // Already exists.
+    }
+    const staged: string[] = wasmApi ? JSON.parse(wasmApi.ws_list_files()) : [];
+    for (const rel of staged) {
+      const read = JSON.parse(wasmApi.ws_read_file(rel));
+      if (!read?.ok) continue;
+      const parts = rel.split("/");
+      if (parts.length > 1) {
+        FS.mkdirTree(`/work/${parts.slice(0, -1).join("/")}`);
+      }
+      FS.writeFile(`/work/${rel}`, String(read.content || ""), { encoding: "utf8" });
+    }
+
+    const args = command.trim().split(/\s+/).slice(1);
+    let inlineCode = "";
+    if (args[0] === "-c" && args.length > 1) {
+      inlineCode = command.replace(/^.*?\s-c\s+/, "").replace(/^["']|["']$/g, "");
+    } else if (args[0] === "-m" && args[1] === "pytest") {
+      const target = args[2] || "";
+      inlineCode = `
+import glob, importlib.util, os, sys, traceback
+sys.path.insert(0, '/work')
+passed = failed = 0
+targets = [os.path.join('/work', '${target}')] if '${target}' else sorted(glob.glob('/work/**/test_*.py', recursive=True) + glob.glob('/work/test_*.py'))
+for tf in targets:
+    if not os.path.exists(tf):
+        print(f"MISSING {tf}", file=sys.stderr); failed += 1; continue
+    spec = importlib.util.spec_from_file_location("test_mod", tf)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    for name in sorted(dir(mod)):
+        if name.startswith("test_") and callable(getattr(mod, name)):
+            try:
+                getattr(mod, name)()
+                print(f"PASS {os.path.relpath(tf, '/work')}::{name}")
+                passed += 1
+            except Exception as e:
+                print(f"FAIL {os.path.relpath(tf, '/work')}::{name}: {e}", file=sys.stderr)
+                traceback.print_exc()
+                failed += 1
+print(f"{passed} passed, {failed} failed")
+if failed: sys.exit(1)
+`;
+    } else if (args[0] && !args[0].startsWith("-")) {
+      const scriptPath = args[0].replace(/^\/work\//, "");
+      const read = wasmApi ? JSON.parse(wasmApi.ws_read_file(scriptPath)) : null;
+      if (!read?.ok) {
+        return {
+          ok: false,
+          exit_code: 2,
+          stdout: "",
+          stderr: `python3: can't open file '${scriptPath}': No such file or directory`,
+          command,
+          engine: activeEngine,
+        };
+      }
+      inlineCode = String(read.content || "");
+    } else {
+      inlineCode = "import sys; print('Python', sys.version.split()[0], '(Pyodide Wasm)')";
+    }
+
+    py.globals.set("__recode_script", inlineCode);
+    py.runPython(`
+import io, os, sys
+os.chdir('/work')
+if '/work' not in sys.path: sys.path.insert(0, '/work')
+__recode_out = io.StringIO()
+__recode_err = io.StringIO()
+__orig_out, __orig_err = sys.stdout, sys.stderr
+sys.stdout, sys.stderr = __recode_out, __recode_err
+__recode_code = 0
+try:
+    exec(compile(__recode_script, '/work/script.py', 'exec'), {'__name__': '__main__'})
+except SystemExit as e:
+    __recode_code = e.code if isinstance(e.code, int) else (1 if e.code else 0)
+except Exception:
+    import traceback
+    traceback.print_exc()
+    __recode_code = 1
+finally:
+    sys.stdout, sys.stderr = __orig_out, __orig_err
+`);
+    const stdout = String(py.runPython("__recode_out.getvalue()") || "");
+    const stderr = String(py.runPython("__recode_err.getvalue()") || "");
+    const code = Number(py.runPython("__recode_code") ?? 0);
+    return { ok: code === 0, exit_code: code, stdout, stderr, command, engine: activeEngine };
+  } catch (err) {
+    return {
+      ok: false,
+      exit_code: 1,
+      stdout: "",
+      stderr: `Pyodide unavailable (${String(err).slice(0, 100)})`,
+      command,
+      engine: activeEngine,
+    };
+  }
+}
+
+async function execBrowserJsWorker(
+  command: string,
+  wasmApi: any,
+): Promise<BrowserSandboxExecResult> {
+  try {
+    const rest = command.trim().replace(/^node\s+/, "");
+    let source = "";
+    if (rest.startsWith("-e ")) {
+      source = rest.slice(3).replace(/^["']|["']$/g, "");
+    } else {
+      const target = rest.split(/\s+/)[0].replace(/^\/work\//, "");
+      const read = wasmApi ? JSON.parse(wasmApi.ws_read_file(target)) : null;
+      if (!read?.ok) {
+        return {
+          ok: false,
+          exit_code: 1,
+          stdout: "",
+          stderr: `node: cannot find module '${target}'`,
+          command,
+          engine: activeEngine,
+        };
+      }
+      source = String(read.content || "");
+    }
+
+    const runner = `
+const logs = [];
+const errs = [];
+const fmt = (a) => a.map((x) => typeof x === 'string' ? x : JSON.stringify(x)).join(' ');
+console.log = (...a) => logs.push(fmt(a));
+console.info = (...a) => logs.push(fmt(a));
+console.error = (...a) => errs.push(fmt(a));
+console.warn = (...a) => errs.push(fmt(a));
+try {
+${source}
+self.postMessage({ ok: true, stdout: logs.join('\\n'), stderr: errs.join('\\n') });
+} catch (err) {
+errs.push(String(err && err.stack ? err.stack : err));
+self.postMessage({ ok: false, stdout: logs.join('\\n'), stderr: errs.join('\\n') });
+}
+`;
+    const blobUrl = URL.createObjectURL(new Blob([runner], { type: "text/javascript" }));
+    return await new Promise<BrowserSandboxExecResult>((resolve) => {
+      const worker = new Worker(blobUrl);
+      const timer = setTimeout(() => {
+        worker.terminate();
+        URL.revokeObjectURL(blobUrl);
+        resolve({
+          ok: false,
+          exit_code: 124,
+          stdout: "",
+          stderr: "JavaScript worker timed out after 6s.",
+          command,
+          engine: activeEngine,
+        });
+      }, 6000);
+      worker.onmessage = (ev) => {
+        clearTimeout(timer);
+        worker.terminate();
+        URL.revokeObjectURL(blobUrl);
+        const ok = Boolean(ev.data?.ok);
+        resolve({
+          ok,
+          exit_code: ok ? 0 : 1,
+          stdout: String(ev.data?.stdout || ""),
+          stderr: String(ev.data?.stderr || ""),
+          command,
+          engine: activeEngine,
+        });
+      };
+      worker.onerror = (err) => {
+        clearTimeout(timer);
+        worker.terminate();
+        URL.revokeObjectURL(blobUrl);
+        resolve({
+          ok: false,
+          exit_code: 1,
+          stdout: "",
+          stderr: String(err.message || "Worker execution error"),
+          command,
+          engine: activeEngine,
+        });
+      };
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      exit_code: 1,
+      stdout: "",
+      stderr: String(err),
+      command,
+      engine: activeEngine,
+    };
+  }
+}
 
 const PRESETS = [
   {
@@ -257,7 +480,16 @@ async function start(
       let distroFallbackReason = "";
 
       if (activePreset === "unkernel-alpine") {
-        const candidateDistro = cfg.distroUrl || DEFAULT_ALPINE_DISTRO_URL;
+        let candidateDistro = cfg.distroUrl;
+        if (!candidateDistro) {
+          const sameOriginUrl = resolveUrl(LOCAL_ALPINE_DISTRO_URL);
+          try {
+            const probe = await fetch(sameOriginUrl, { method: "HEAD" });
+            candidateDistro = probe.ok ? sameOriginUrl : DEFAULT_ALPINE_DISTRO_URL;
+          } catch {
+            candidateDistro = DEFAULT_ALPINE_DISTRO_URL;
+          }
+        }
         try {
           vm = await mod.createKernel({
             distro: candidateDistro,
@@ -461,6 +693,9 @@ async function exec(
     };
   }
 
+  const isPyCmd = /^(python3?|pytest)\b/.test(clean);
+  const isNodeCmd = /^node\b/.test(clean);
+
   if (activeEngine === "unkernel" && unkernelVm) {
     try {
       syncHostToMemFs(wasmApi);
@@ -468,6 +703,12 @@ async function exec(
         timeout: 20000,
       });
       const exitCode = Number(res?.exitCode ?? 0);
+      if (exitCode === 127 && isPyCmd) {
+        return await execPyodidePython(clean, wasmApi);
+      }
+      if (exitCode === 127 && isNodeCmd) {
+        return await execBrowserJsWorker(clean, wasmApi);
+      }
       return {
         ok: exitCode === 0,
         exit_code: exitCode,
@@ -477,6 +718,8 @@ async function exec(
         engine: "unkernel",
       };
     } catch (err) {
+      if (isPyCmd) return await execPyodidePython(clean, wasmApi);
+      if (isNodeCmd) return await execBrowserJsWorker(clean, wasmApi);
       // Fall back to wasm-sh if VM connection drops.
       return {
         ok: false,
@@ -488,6 +731,9 @@ async function exec(
       };
     }
   }
+
+  if (isPyCmd) return await execPyodidePython(clean, wasmApi);
+  if (isNodeCmd) return await execBrowserJsWorker(clean, wasmApi);
 
   const segments = clean.split("&&").map((s) => s.trim()).filter(Boolean);
   const outAll: string[] = [];

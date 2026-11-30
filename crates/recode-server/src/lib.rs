@@ -379,6 +379,8 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/changes/revert-file", post(changes_api::revert_file))
         .route("/api/changes/revert-hunk", post(changes_api::revert_hunk))
         .route("/api/changes/rewind", post(changes_api::rewind_checkpoint))
+        .route("/api/changes/commit", post(changes_api::commit_changes))
+        .route("/api/changes/push", post(changes_api::push_changes))
         .route("/api/files", get(files_api::list_files))
         .route("/api/files/read", post(files_api::read_file))
         .route("/api/files/write", post(files_api::write_file))
@@ -2385,6 +2387,31 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(deleted.status(), StatusCode::OK);
+
+        // Configure git identity locally in temp repo and commit changes cleanly
+        let _ = std::process::Command::new("git")
+            .args(["config", "user.email", "test@example.com"])
+            .current_dir(&project)
+            .status();
+        let _ = std::process::Command::new("git")
+            .args(["config", "user.name", "Test"])
+            .current_dir(&project)
+            .status();
+        std::fs::write(project.join("committed.txt"), "v1\n").unwrap();
+        let c_ok = client
+            .post(format!("{base}/api/changes/commit"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "message": "Commit sample changes" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(c_ok.status(), StatusCode::OK);
+        let cjson: Value = c_ok.json().await.unwrap();
+        assert_eq!(cjson["committed"], true);
+        assert_eq!(cjson["branch"], "main");
+        assert!(!cjson["commit_sha"].as_str().unwrap_or("").is_empty());
+        assert!(cjson["files"].as_array().unwrap().is_empty());
 
         server.abort();
     }

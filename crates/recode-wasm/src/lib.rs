@@ -337,6 +337,16 @@ impl WasmWorkspaceHarness {
         cp
     }
 
+    pub fn commit(&mut self, message: &str) -> Result<WasmCheckpoint, &'static str> {
+        let clean = message.trim();
+        if clean.is_empty() || clean.chars().any(char::is_control) {
+            return Err("Commit message must be non-empty clean text.");
+        }
+        let cp = self.checkpoint(&format!("Commit: {clean}"));
+        self.baseline = self.files.clone();
+        Ok(cp)
+    }
+
     pub fn rewind(&mut self, id: &str) -> Result<String, &'static str> {
         let found = if id.trim().is_empty() {
             self.checkpoints.last()
@@ -1377,6 +1387,14 @@ pub fn ws_checkpoint(note: &str) -> String {
 }
 
 #[wasm_bindgen]
+pub fn ws_commit(message: &str) -> String {
+    RUNTIME.with(|rt| match rt.borrow_mut().workspace.commit(message) {
+        Ok(cp) => json!({ "ok": true, "checkpoint": cp }).to_string(),
+        Err(msg) => json!({ "ok": false, "error": msg }).to_string(),
+    })
+}
+
+#[wasm_bindgen]
 pub fn ws_rewind(id: &str) -> String {
     RUNTIME.with(|rt| match rt.borrow_mut().workspace.rewind(id) {
         Ok(label) => json!({ "ok": true, "restored": label }).to_string(),
@@ -1525,6 +1543,16 @@ mod tests {
 
         assert!(ws.delete_file("app.py").is_ok());
         assert!(!ws.list_files().contains(&"app.py".to_string()));
+    }
+
+    #[test]
+    fn wasm_workspace_commit_clears_diff_and_records_checkpoint() {
+        let mut ws = WasmWorkspaceHarness::default();
+        ws.write_file("main.py", "print('v2')\n").unwrap();
+        assert_eq!(ws.diff_json()["changed_files"].as_array().unwrap().len(), 1);
+        let cp = ws.commit("Update main.py").unwrap();
+        assert!(cp.label.contains("Commit: Update main.py"));
+        assert_eq!(ws.diff_json()["changed_files"].as_array().unwrap().len(), 0);
     }
 
     #[test]

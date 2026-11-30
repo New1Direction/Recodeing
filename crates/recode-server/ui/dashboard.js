@@ -373,7 +373,22 @@ const ui = Object.fromEntries(
     "editor-run-btn",
     "editor-delete-btn",
     "editor-gutter",
+    "editor-tabs",
+    "editor-highlight",
     "editor-textarea",
+    "at-palette",
+    "sandbox-clear-btn",
+    "byok-status-badge",
+    "byok-provider",
+    "byok-model",
+    "byok-key",
+    "byok-persist",
+    "byok-save-btn",
+    "byok-clear-btn",
+    "changes-branch-pill",
+    "changes-commit-msg",
+    "changes-commit-btn",
+    "changes-push-btn",
   ].map((id) => [id, $(id)]),
 );
 const appShell = document.querySelector(".app-shell");
@@ -2169,18 +2184,43 @@ function onEvent(event) {
 async function submitPromptText(text) {
   const cleanText = String(text || "");
   if (!cleanText.trim()) return false;
+  hideAtPalette();
   if (standaloneBrowserOs) {
     if (ui["session-config"]) ui["session-config"].open = false;
     firstSent = true;
     active = true;
     ui.prompt.value = "";
     entry("user", "You", "", cleanText);
-    const outRow = entry("assistant", "Browser OS · Wasm + WebGPU", "local", "Thinking…");
+    const byok = window.RecodeWebGPU?.getByokConfig?.();
+    const isByok = Boolean(window.RecodeWebGPU?.isByokActive?.());
+    const assistantLabel = isByok
+      ? `Browser OS · BYOK ${safe(byok?.provider)}/${safe(byok?.model)}`
+      : "Browser OS · Wasm + WebGPU";
+    const outRow = entry("assistant", assistantLabel, isByok ? "byok" : "local", "Thinking…");
     const outText = outRow.querySelector(".entry-body");
     let acc = "";
     const wasmMod = await window.RecodeBrowserOS?.ensureWasm().catch(() => null);
+    let enrichedPrompt = cleanText;
+    if (wasmMod) {
+      try {
+        const mentioned = Array.from(cleanText.matchAll(/@([A-Za-z0-9_./-]+)/g)).map((m) => m[1]);
+        const unique = Array.from(new Set(mentioned)).slice(0, 4);
+        const blocks = [];
+        for (const p of unique) {
+          const rd = JSON.parse(wasmMod.ws_read_file(p));
+          if (rd?.ok && typeof rd.content === "string") {
+            blocks.push(`Referenced @${p}:\n\`\`\`\n${rd.content.slice(0, 2400)}\n\`\`\``);
+          }
+        }
+        if (blocks.length > 0) {
+          enrichedPrompt = `${cleanText}\n\n${blocks.join("\n\n")}`;
+        }
+      } catch {
+        // Ignore read error on non-existent mentions.
+      }
+    }
     const linuxExec = async (cmd) => window.RecodeBrowserLinux?.exec(cmd, wasmMod);
-    const result = await window.RecodeWebGPU?.runBrowserPrompt(cleanText, wasmMod, (chunk) => {
+    const result = await window.RecodeWebGPU?.runBrowserPrompt(enrichedPrompt, wasmMod, (chunk) => {
       acc += chunk;
       if (outText) outText.textContent = acc;
     }, linuxExec);
@@ -2191,8 +2231,8 @@ async function submitPromptText(text) {
     setStatus(
       "Ready",
       result?.tokPerSec
-        ? `WebGPU streamed @ ${result.tokPerSec} tok/s`
-        : "Browser OS (Wasm + WebGPU) finished task",
+        ? `${assistantLabel} @ ${result.tokPerSec} tok/s`
+        : `${assistantLabel} finished task`,
     );
     void loadChanges();
     controls();
@@ -2247,11 +2287,124 @@ ui.composer.addEventListener("submit", async (event) => {
   await submitPromptText(text);
 });
 
+let atSuggestions = [];
+let atActiveIndex = 0;
+let atFilesLoaded = false;
+
+function hideAtPalette() {
+  const pal = ui["at-palette"];
+  if (!pal) return;
+  pal.hidden = true;
+  pal.replaceChildren();
+  atSuggestions = [];
+  atActiveIndex = 0;
+}
+
+function activeAtToken() {
+  const ta = ui.prompt;
+  if (!ta) return null;
+  const cursor = typeof ta.selectionStart === "number" ? ta.selectionStart : ta.value.length;
+  const before = ta.value.slice(0, cursor);
+  const m = /(?:^|\s)@([A-Za-z0-9_./-]*)$/.exec(before);
+  if (!m) return null;
+  const start = cursor - m[1].length - 1;
+  return { start, end: cursor, query: m[1].toLowerCase() };
+}
+
+function applyAtSelection(path) {
+  const ta = ui.prompt;
+  const tok = activeAtToken();
+  if (!ta || !tok || !path) return;
+  ta.value = `${ta.value.slice(0, tok.start)}@${path} ${ta.value.slice(tok.end)}`;
+  const nextPos = tok.start + path.length + 2;
+  ta.selectionStart = ta.selectionEnd = nextPos;
+  hideAtPalette();
+  ta.focus();
+}
+
+function renderAtPalette() {
+  const pal = ui["at-palette"];
+  if (!pal) return;
+  if (atSuggestions.length === 0) {
+    hideAtPalette();
+    return;
+  }
+  pal.replaceChildren();
+  atSuggestions.forEach((f, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `slash-item${idx === atActiveIndex ? " active" : ""}`;
+    btn.setAttribute("role", "option");
+    btn.setAttribute("aria-selected", idx === atActiveIndex ? "true" : "false");
+
+    const nameEl = document.createElement("strong");
+    nameEl.textContent = `@${safe(f.path)}`;
+    const sizeEl = document.createElement("span");
+    sizeEl.textContent = formatBytes(f.size);
+    btn.append(nameEl, sizeEl);
+
+    btn.addEventListener("mousedown", (ev) => {
+      ev.preventDefault();
+      applyAtSelection(f.path);
+    });
+    pal.append(btn);
+  });
+  pal.hidden = false;
+}
+
+function updateAtPalette() {
+  const tok = activeAtToken();
+  if (!tok) {
+    hideAtPalette();
+    return;
+  }
+  if (!atFilesLoaded && (!workspaceFilesList || workspaceFilesList.length === 0)) {
+    atFilesLoaded = true;
+    void loadFilesList().then(() => updateAtPalette());
+    return;
+  }
+  const q = tok.query;
+  atSuggestions = (workspaceFilesList || [])
+    .filter((f) => !q || String(f.path || "").toLowerCase().includes(q))
+    .slice(0, 8);
+  atActiveIndex = 0;
+  renderAtPalette();
+}
+
 ui.prompt.addEventListener("input", () => {
   updateSlashPalette();
+  updateAtPalette();
 });
 
 ui.prompt.addEventListener("keydown", (event) => {
+  const atPal = ui["at-palette"];
+  const atOpen = Boolean(atPal && !atPal.hidden && atSuggestions.length > 0);
+  if (atOpen) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      atActiveIndex = (atActiveIndex + 1) % atSuggestions.length;
+      renderAtPalette();
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      atActiveIndex = (atActiveIndex - 1 + atSuggestions.length) % atSuggestions.length;
+      renderAtPalette();
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      hideAtPalette();
+      return;
+    }
+    if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey)) {
+      event.preventDefault();
+      const chosen = atSuggestions[atActiveIndex] || atSuggestions[0];
+      if (chosen) applyAtSelection(chosen.path);
+      return;
+    }
+  }
+
   const palette = ui["slash-palette"];
   const paletteOpen = Boolean(palette && !palette.hidden && slashSuggestions.length > 0);
   if (paletteOpen) {
@@ -3370,18 +3523,69 @@ function setSandboxBanner(text, isError = false) {
   banner.textContent = safe(text);
 }
 
+const sandboxCmdHistory = [];
+let sandboxHistoryCursor = -1;
+
+function createAnsiFragment(text) {
+  const frag = document.createDocumentFragment();
+  const sgrRe = /\x1b\[([0-9;]*)m/g;
+  let last = 0;
+  let classes = [];
+  let m;
+  const emit = (chunk) => {
+    if (!chunk) return;
+    if (classes.length === 0) {
+      frag.append(document.createTextNode(chunk));
+    } else {
+      const sp = document.createElement("span");
+      sp.className = classes.join(" ");
+      sp.textContent = chunk;
+      frag.append(sp);
+    }
+  };
+  while ((m = sgrRe.exec(text)) !== null) {
+    emit(text.slice(last, m.index));
+    last = sgrRe.lastIndex;
+    const codes = (m[1] || "0").split(";").map((x) => Number(x || 0));
+    for (const c of codes) {
+      if (c === 0) {
+        classes = [];
+      } else if (c === 1) {
+        if (!classes.includes("ansi-bold")) classes.push("ansi-bold");
+      } else if (c === 2) {
+        if (!classes.includes("ansi-dim")) classes.push("ansi-dim");
+      } else if ((c >= 30 && c <= 37) || (c >= 90 && c <= 97)) {
+        classes = classes.filter((cl) => !/^ansi-\d+$/.test(cl));
+        classes.push(`ansi-${c}`);
+      } else if (c === 39) {
+        classes = classes.filter((cl) => !/^ansi-\d+$/.test(cl));
+      }
+    }
+  }
+  emit(text.slice(last));
+  return frag;
+}
+
 function appendSandboxOutput(text) {
   const out = ui["sandbox-output"];
   if (!out) return;
-  const clean = safe(text);
-  if (!clean) return;
+  const raw = String(text || "").replace(/\r\n/g, "\n").replace(/\x1b\[[0-9;?]*[A-Za-ln-z]/g, "");
+  if (!raw.trim()) return;
   if (out.dataset.touched !== "1") {
-    out.textContent = clean;
+    out.replaceChildren();
     out.dataset.touched = "1";
   } else {
-    out.textContent = `${out.textContent.replace(/\n+$/, "")}\n${clean}`;
+    out.append(document.createTextNode("\n"));
   }
+  out.append(createAnsiFragment(raw.replace(/\n+$/, "")));
   out.scrollTop = out.scrollHeight;
+}
+
+function clearSandboxOutput() {
+  const out = ui["sandbox-output"];
+  if (!out) return;
+  out.textContent = "";
+  out.dataset.touched = "1";
 }
 
 function renderSandboxControls(activeInfo) {
@@ -3601,11 +3805,45 @@ async function runSandboxCommand(command) {
 ui["sandbox-start-btn"]?.addEventListener("click", () => void startSandbox());
 ui["sandbox-reset-btn"]?.addEventListener("click", () => void startSandbox());
 ui["sandbox-stop-btn"]?.addEventListener("click", () => void stopSandbox());
+ui["sandbox-clear-btn"]?.addEventListener("click", () => clearSandboxOutput());
+ui["sandbox-cmd-input"]?.addEventListener("keydown", (event) => {
+  const input = ui["sandbox-cmd-input"];
+  if (!input) return;
+  if (event.key === "ArrowUp") {
+    if (sandboxCmdHistory.length === 0) return;
+    event.preventDefault();
+    if (sandboxHistoryCursor < sandboxCmdHistory.length - 1) sandboxHistoryCursor += 1;
+    input.value = sandboxCmdHistory[sandboxCmdHistory.length - 1 - sandboxHistoryCursor] || "";
+  } else if (event.key === "ArrowDown") {
+    if (sandboxCmdHistory.length === 0) return;
+    event.preventDefault();
+    if (sandboxHistoryCursor > 0) {
+      sandboxHistoryCursor -= 1;
+      input.value = sandboxCmdHistory[sandboxCmdHistory.length - 1 - sandboxHistoryCursor] || "";
+    } else {
+      sandboxHistoryCursor = -1;
+      input.value = "";
+    }
+  } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "l") {
+    event.preventDefault();
+    clearSandboxOutput();
+  } else if (event.ctrlKey && event.key.toLowerCase() === "c") {
+    event.preventDefault();
+    appendSandboxOutput("^C");
+    input.value = "";
+    sandboxHistoryCursor = -1;
+  }
+});
 ui["sandbox-cmd-form"]?.addEventListener("submit", (event) => {
   event.preventDefault();
   const input = ui["sandbox-cmd-input"];
   if (!input) return;
   const cmd = input.value;
+  if (cmd.trim() && sandboxCmdHistory[sandboxCmdHistory.length - 1] !== cmd.trim()) {
+    sandboxCmdHistory.push(cmd.trim());
+    if (sandboxCmdHistory.length > 50) sandboxCmdHistory.shift();
+  }
+  sandboxHistoryCursor = -1;
   input.value = "";
   void runSandboxCommand(cmd);
 });
@@ -4192,6 +4430,15 @@ function renderChangesUi(data) {
     badge.hidden = files.length === 0;
     badge.textContent = String(files.length);
   }
+  if (ui["changes-branch-pill"]) {
+    ui["changes-branch-pill"].textContent = safe(data.branch || (standaloneBrowserOs ? "browser-opfs" : "HEAD"));
+  }
+  if (ui["changes-push-btn"]) {
+    ui["changes-push-btn"].hidden = Boolean(standaloneBrowserOs);
+  }
+  if (ui["changes-commit-btn"]) {
+    ui["changes-commit-btn"].disabled = !data.is_git_repo || files.length === 0;
+  }
 
   const cpSel = ui["checkpoint-select"];
   if (cpSel) {
@@ -4414,6 +4661,71 @@ async function revertChangedHunk(path, hunkIndex) {
     pendingAction = null;
   }
 }
+
+async function commitChangesUi() {
+  const msg = safe(ui["changes-commit-msg"]?.value || "").trim();
+  if (!msg) {
+    setBanner(ui["changes-feedback"], "Enter a commit message first.", "error");
+    ui["changes-commit-msg"]?.focus();
+    return;
+  }
+  try {
+    setBanner(ui["changes-feedback"], "Committing workspace changes...");
+    const res = await fetch("/api/changes/commit", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ message: msg }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["changes-feedback"], safe(data.message || "Commit failed."), "error");
+      return;
+    }
+    if (ui["changes-commit-msg"]) ui["changes-commit-msg"].value = "";
+    renderChangesUi(data);
+    const sha = data.commit_sha ? ` (${safe(data.commit_sha)})` : "";
+    setBanner(ui["changes-feedback"], `Committed${sha}: ${safe(msg)}`, "ok");
+  } catch {
+    setBanner(ui["changes-feedback"], "Network error while committing.", "error");
+  } finally {
+    pendingAction = null;
+  }
+}
+
+async function pushChangesUi() {
+  try {
+    setBanner(ui["changes-feedback"], "Pushing to remote...");
+    const res = await fetch("/api/changes/push", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["changes-feedback"], safe(data.message || "git push failed."), "error");
+      return;
+    }
+    setBanner(ui["changes-feedback"], safe(data.output || "Pushed to remote."), "ok");
+  } catch {
+    setBanner(ui["changes-feedback"], "Network error while pushing.", "error");
+  } finally {
+    pendingAction = null;
+  }
+}
+
+ui["changes-commit-btn"]?.addEventListener("click", () => {
+  pendingAction = commitChangesUi();
+});
+ui["changes-commit-msg"]?.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    pendingAction = commitChangesUi();
+  }
+});
+ui["changes-push-btn"]?.addEventListener("click", () => {
+  pendingAction = pushChangesUi();
+});
 
 async function rewindToCheckpoint() {
   const cpId = ui["checkpoint-select"]?.value || "";
@@ -7027,7 +7339,66 @@ async function refreshWebGpuAndWasmUi() {
         : "Wasm Standby";
     }
   }
+  refreshByokUi();
 }
+
+function refreshByokUi() {
+  const cfg = window.RecodeWebGPU?.getByokConfig?.();
+  if (!cfg) return;
+  if (ui["byok-provider"]) ui["byok-provider"].value = cfg.provider || "openrouter";
+  if (ui["byok-model"] && !ui["byok-model"].matches(":focus")) {
+    ui["byok-model"].value = cfg.model || "";
+  }
+  if (ui["byok-key"] && !ui["byok-key"].matches(":focus")) {
+    ui["byok-key"].value = cfg.apiKey || "";
+  }
+  if (ui["byok-persist"]) ui["byok-persist"].checked = Boolean(cfg.persistLocal);
+  if (ui["byok-status-badge"]) {
+    ui["byok-status-badge"].textContent = cfg.enabled ? `${cfg.provider} Active` : "Off";
+  }
+}
+
+ui["byok-provider"]?.addEventListener("change", () => {
+  const defaults = {
+    openrouter: "anthropic/claude-sonnet-4",
+    anthropic: "claude-sonnet-4-20250514",
+    openai: "gpt-4.1-mini",
+  };
+  const prov = ui["byok-provider"]?.value || "openrouter";
+  if (ui["byok-model"]) ui["byok-model"].value = defaults[prov] || defaults.openrouter;
+});
+
+ui["byok-save-btn"]?.addEventListener("click", () => {
+  if (!window.RecodeWebGPU?.setByokConfig) return;
+  const prov = ui["byok-provider"]?.value || "openrouter";
+  const model = safe(ui["byok-model"]?.value || "").trim();
+  const apiKey = String(ui["byok-key"]?.value || "").trim();
+  const persistLocal = Boolean(ui["byok-persist"]?.checked);
+  if (!apiKey) {
+    setBanner(ui["webgpu-feedback"], "Enter an API key first to enable Browser OS BYOK.", "error");
+    return;
+  }
+  const saved = window.RecodeWebGPU.setByokConfig({
+    enabled: true,
+    provider: prov,
+    model,
+    apiKey,
+    persistLocal,
+  });
+  refreshByokUi();
+  setBanner(
+    ui["webgpu-feedback"],
+    `Browser OS BYOK enabled: ${safe(saved.provider)} / ${safe(saved.model)} (${persistLocal ? "saved locally" : "session only"}).`,
+    "ok",
+  );
+});
+
+ui["byok-clear-btn"]?.addEventListener("click", () => {
+  window.RecodeWebGPU?.clearByokConfig?.();
+  if (ui["byok-key"]) ui["byok-key"].value = "";
+  refreshByokUi();
+  setBanner(ui["webgpu-feedback"], "Cleared Browser OS BYOK API key.", "ok");
+});
 
 async function runWebGpuBenchUi() {
   if (!window.RecodeWebGPU) return;
@@ -7133,6 +7504,7 @@ ui["copy-install-cmd-btn"]?.addEventListener("click", async () => {
 
 // ---------- Workspace File Explorer, Code Editor & Project Importers ----------
 let workspaceFilesList = [];
+const openEditorTabs = new Map(); // path -> { saved: string, draft: string }
 let currentEditorPath = null;
 let currentEditorSavedContent = "";
 let editorDirty = false;
@@ -7144,15 +7516,156 @@ function formatBytes(n) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function renderSyntaxHighlight(text, path) {
+  const pre = ui["editor-highlight"];
+  if (!pre) return;
+  const src = String(text || "");
+  if (!src) {
+    pre.replaceChildren();
+    return;
+  }
+  if (src.length > 120000) {
+    pre.textContent = src.endsWith("\n") ? `${src} ` : src;
+    return;
+  }
+  const ext = String(path || "").split(".").pop()?.toLowerCase() || "";
+  const tokenRe =
+    ext === "py" || ext === "sh"
+      ? /(#[^\n]*|"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:def|class|return|import|from|as|if|elif|else|for|while|in|try|except|finally|with|async|await|yield|pass|break|continue|raise|assert|lambda|True|False|None|and|or|not|is|export|local|then|fi|done|esac)\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*(?=\s*\())/g
+      : /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|<\/?[A-Za-z][\w-]*\b[^>]*>|\b(?:fn|let|mut|pub|struct|enum|impl|trait|match|use|mod|crate|const|static|async|await|function|return|if|else|for|while|loop|in|of|switch|case|break|continue|class|extends|import|from|export|type|interface|true|false|null|undefined|None|self|Self)\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*(?=\s*\())/g;
+  const frag = document.createDocumentFragment();
+  let last = 0;
+  let m;
+  while ((m = tokenRe.exec(src)) !== null) {
+    if (m.index > last) {
+      frag.append(document.createTextNode(src.slice(last, m.index)));
+    }
+    const tok = m[0];
+    const span = document.createElement("span");
+    if (tok.startsWith("#") || tok.startsWith("//") || tok.startsWith("/*")) {
+      span.className = "tok-com";
+    } else if (tok.startsWith('"') || tok.startsWith("'") || tok.startsWith("`")) {
+      span.className = "tok-str";
+    } else if (tok.startsWith("<")) {
+      span.className = "tok-tag";
+    } else if (/^\d/.test(tok)) {
+      span.className = "tok-num";
+    } else if (
+      /^(?:def|class|fn|let|mut|pub|struct|enum|impl|trait|match|use|mod|crate|function|return|if|elif|else|for|while|loop|in|of|switch|case|break|continue|import|from|export|async|await|try|except|finally|with|yield|pass|raise|assert|const|static|type|interface|True|False|None|true|false|null|undefined|and|or|not|is|local|then|fi|done|esac)$/.test(
+        tok,
+      )
+    ) {
+      span.className = "tok-kw";
+    } else {
+      span.className = "tok-fn";
+    }
+    span.textContent = tok;
+    frag.append(span);
+    last = tokenRe.lastIndex;
+  }
+  if (last < src.length) {
+    frag.append(document.createTextNode(src.slice(last)));
+  }
+  if (src.endsWith("\n")) {
+    frag.append(document.createTextNode(" "));
+  }
+  pre.replaceChildren(frag);
+}
+
+function renderEditorTabs() {
+  const bar = ui["editor-tabs"];
+  if (!bar) return;
+  const entries = Array.from(openEditorTabs.entries());
+  bar.hidden = entries.length === 0;
+  bar.replaceChildren();
+  for (const [path, info] of entries) {
+    const tab = document.createElement("div");
+    tab.className = `editor-tab${path === currentEditorPath ? " active" : ""}`;
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-selected", path === currentEditorPath ? "true" : "false");
+    tab.title = safe(path);
+
+    if (info.draft !== info.saved) {
+      const dot = document.createElement("span");
+      dot.className = "editor-tab-dirty";
+      dot.setAttribute("aria-label", "Modified");
+      tab.append(dot);
+    }
+
+    const label = document.createElement("span");
+    label.textContent = safe(path.split("/").pop() || path);
+    tab.append(label);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "editor-tab-close";
+    closeBtn.setAttribute("aria-label", `Close ${safe(path)}`);
+    closeBtn.textContent = "×";
+    closeBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      closeEditorTab(path);
+    });
+    tab.append(closeBtn);
+
+    tab.addEventListener("click", () => activateEditorTab(path));
+    bar.append(tab);
+  }
+}
+
+function activateEditorTab(path) {
+  const info = openEditorTabs.get(path);
+  if (!info) return;
+  currentEditorPath = path;
+  currentEditorSavedContent = info.saved;
+  if (ui["ide-editor-path"]) ui["ide-editor-path"].textContent = safe(path);
+  if (ui["editor-textarea"]) {
+    ui["editor-textarea"].value = info.draft;
+    ui["editor-textarea"].scrollTop = 0;
+    ui["editor-textarea"].scrollLeft = 0;
+  }
+  renderFilesTree();
+  updateEditorDirtyState();
+}
+
+function closeEditorTab(path) {
+  const info = openEditorTabs.get(path);
+  if (info && info.draft !== info.saved) {
+    if (!window.confirm(`Discard unsaved edits in ${path}?`)) return;
+  }
+  openEditorTabs.delete(path);
+  if (currentEditorPath === path) {
+    const next = Array.from(openEditorTabs.keys()).pop() || null;
+    if (next) {
+      activateEditorTab(next);
+    } else {
+      currentEditorPath = null;
+      currentEditorSavedContent = "";
+      if (ui["ide-editor-path"]) ui["ide-editor-path"].textContent = "Select a file…";
+      if (ui["editor-textarea"]) ui["editor-textarea"].value = "";
+      renderFilesTree();
+      updateEditorDirtyState();
+    }
+  } else {
+    renderEditorTabs();
+  }
+}
+
 function updateEditorDirtyState() {
   const ta = ui["editor-textarea"];
   if (!ta) return;
+  if (currentEditorPath && openEditorTabs.has(currentEditorPath)) {
+    const tab = openEditorTabs.get(currentEditorPath);
+    tab.draft = ta.value;
+    currentEditorSavedContent = tab.saved;
+  }
   editorDirty = Boolean(currentEditorPath && ta.value !== currentEditorSavedContent);
   if (ui["editor-dirty-pill"]) ui["editor-dirty-pill"].hidden = !editorDirty;
   if (ui["editor-save-btn"]) ui["editor-save-btn"].disabled = !currentEditorPath || !editorDirty;
   if (ui["editor-run-btn"]) ui["editor-run-btn"].disabled = !currentEditorPath;
   if (ui["editor-delete-btn"]) ui["editor-delete-btn"].disabled = !currentEditorPath;
   updateEditorGutter();
+  renderSyntaxHighlight(ta.value, currentEditorPath);
+  renderEditorTabs();
 }
 
 function updateEditorGutter() {
@@ -7237,8 +7750,9 @@ async function loadFilesList() {
 
 async function openEditorFile(path, force = false) {
   if (!path) return;
-  if (!force && editorDirty && currentEditorPath !== path) {
-    if (!window.confirm(`Discard unsaved edits in ${currentEditorPath}?`)) return;
+  if (!force && openEditorTabs.has(path)) {
+    activateEditorTab(path);
+    return;
   }
   try {
     const res = await fetch("/api/files/read", {
@@ -7254,15 +7768,10 @@ async function openEditorFile(path, force = false) {
       }
       return;
     }
-    currentEditorPath = String(data.path || path);
-    currentEditorSavedContent = String(data.content || "");
-    if (ui["ide-editor-path"]) ui["ide-editor-path"].textContent = safe(currentEditorPath);
-    if (ui["editor-textarea"]) {
-      ui["editor-textarea"].value = currentEditorSavedContent;
-      ui["editor-textarea"].scrollTop = 0;
-    }
-    renderFilesTree();
-    updateEditorDirtyState();
+    const canonicalPath = String(data.path || path);
+    const body = String(data.content || "");
+    openEditorTabs.set(canonicalPath, { saved: body, draft: body });
+    activateEditorTab(canonicalPath);
   } catch {
     // Ignore read errors.
   }
@@ -7285,6 +7794,11 @@ async function saveEditorFile() {
       return;
     }
     currentEditorSavedContent = content;
+    if (openEditorTabs.has(currentEditorPath)) {
+      const tab = openEditorTabs.get(currentEditorPath);
+      tab.saved = content;
+      tab.draft = content;
+    }
     updateEditorDirtyState();
     await loadFilesList();
     void loadChanges(false);
@@ -7332,11 +7846,17 @@ async function deleteCurrentEditorFile() {
     window.alert(safe(data.message || "Could not delete file."));
     return;
   }
-  currentEditorPath = null;
-  currentEditorSavedContent = "";
-  if (ui["ide-editor-path"]) ui["ide-editor-path"].textContent = "Select a file…";
-  if (ui["editor-textarea"]) ui["editor-textarea"].value = "";
-  updateEditorDirtyState();
+  openEditorTabs.delete(target);
+  const nextTab = Array.from(openEditorTabs.keys()).pop() || null;
+  if (nextTab) {
+    activateEditorTab(nextTab);
+  } else {
+    currentEditorPath = null;
+    currentEditorSavedContent = "";
+    if (ui["ide-editor-path"]) ui["ide-editor-path"].textContent = "Select a file…";
+    if (ui["editor-textarea"]) ui["editor-textarea"].value = "";
+    updateEditorDirtyState();
+  }
   await loadFilesList();
   void loadChanges(false);
 }
@@ -7359,6 +7879,21 @@ function runCurrentFileInSandbox() {
   void runSandboxCommand(cmd);
 }
 
+async function finishWorkspaceImportUi(res) {
+  openEditorTabs.clear();
+  currentEditorPath = null;
+  currentEditorSavedContent = "";
+  if (ui["ide-editor-path"]) ui["ide-editor-path"].textContent = "Select a file…";
+  if (ui["editor-textarea"]) ui["editor-textarea"].value = "";
+  renderEditorTabs();
+  renderSyntaxHighlight("", "");
+  if (ui["files-import-status"]) {
+    ui["files-import-status"].textContent = `Loaded ${res.filesCount} files from ${safe(res.source)} into OPFS + /work.`;
+  }
+  await loadFilesList();
+  void loadChanges(false);
+}
+
 async function importLocalFolderUi() {
   if (!window.RecodeBrowserOS?.isStandalone?.()) {
     if (ui["files-import-status"]) {
@@ -7370,12 +7905,7 @@ async function importLocalFolderUi() {
   if (ui["files-import-status"]) ui["files-import-status"].textContent = "Opening folder picker…";
   const res = await window.RecodeBrowserOS.importLocalFolder();
   if (res.ok) {
-    currentEditorPath = null;
-    if (ui["files-import-status"]) {
-      ui["files-import-status"].textContent = `Loaded ${res.filesCount} files from ${safe(res.source)} into OPFS + /work.`;
-    }
-    await loadFilesList();
-    void loadChanges(false);
+    await finishWorkspaceImportUi(res);
   } else if (ui["files-import-status"]) {
     ui["files-import-status"].textContent = safe(res.error || "Folder import failed.");
   }
@@ -7396,12 +7926,7 @@ async function importGithubRepoUi() {
   try {
     const res = await window.RecodeBrowserOS.importGithubRepo(repoSpec);
     if (res.ok) {
-      currentEditorPath = null;
-      if (ui["files-import-status"]) {
-        ui["files-import-status"].textContent = `Loaded ${res.filesCount} files from ${safe(res.source)} into Browser OS OPFS.`;
-      }
-      await loadFilesList();
-      void loadChanges(false);
+      await finishWorkspaceImportUi(res);
     } else if (ui["files-import-status"]) {
       ui["files-import-status"].textContent = safe(res.error || "GitHub import failed.");
     }
@@ -7422,12 +7947,7 @@ async function importZipFileUi(file) {
   if (ui["files-import-status"]) ui["files-import-status"].textContent = `Extracting ${safe(file.name)}…`;
   const res = await window.RecodeBrowserOS.importZipFile(file);
   if (res.ok) {
-    currentEditorPath = null;
-    if (ui["files-import-status"]) {
-      ui["files-import-status"].textContent = `Loaded ${res.filesCount} files from ${safe(res.source)} into OPFS.`;
-    }
-    await loadFilesList();
-    void loadChanges(false);
+    await finishWorkspaceImportUi(res);
   } else if (ui["files-import-status"]) {
     ui["files-import-status"].textContent = safe(res.error || "ZIP import failed.");
   }
@@ -7462,8 +7982,12 @@ ui["editor-delete-btn"]?.addEventListener("click", () => void deleteCurrentEdito
 
 ui["editor-textarea"]?.addEventListener("input", () => updateEditorDirtyState());
 ui["editor-textarea"]?.addEventListener("scroll", () => {
-  if (ui["editor-gutter"] && ui["editor-textarea"]) {
-    ui["editor-gutter"].scrollTop = ui["editor-textarea"].scrollTop;
+  const ta = ui["editor-textarea"];
+  if (!ta) return;
+  if (ui["editor-gutter"]) ui["editor-gutter"].scrollTop = ta.scrollTop;
+  if (ui["editor-highlight"]) {
+    ui["editor-highlight"].scrollTop = ta.scrollTop;
+    ui["editor-highlight"].scrollLeft = ta.scrollLeft;
   }
 });
 ui["editor-textarea"]?.addEventListener("keydown", (ev) => {

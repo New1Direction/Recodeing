@@ -35,3 +35,4 @@ secrets.json
 /engine/build/
 crates/recode-server/ui/node_modules/
 /dist-web/
+/.cache/

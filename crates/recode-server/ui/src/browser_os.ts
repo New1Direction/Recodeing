@@ -195,6 +195,7 @@ function formatWasmChanges(raw: any) {
   const changed = Array.isArray(raw?.changed_files) ? raw.changed_files : [];
   return {
     is_git_repo: true,
+    branch: "browser-opfs",
     files: changed.map((f: any) => ({
       path: String(f.path || ""),
       status: f.status === "added" ? "A" : f.status === "deleted" ? "D" : "M",
@@ -477,6 +478,9 @@ export async function installStandaloneFetch(): Promise<void> {
   await restoreOpfsIntoWasm();
   nativeFetch = window.fetch.bind(window);
   standaloneInstalled = true;
+  if (window.location.protocol !== "file:" && navigator.serviceWorker?.register) {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  }
 
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -646,6 +650,30 @@ export async function installStandaloneFetch(): Promise<void> {
       mod.ws_rewind(String(parsedBody.id || ""));
       await syncOpfsFromWasm();
       return jsonResp(formatWasmChanges(JSON.parse(mod.ws_diff_json())));
+    }
+    if (pathname === "/api/changes/commit") {
+      const msg = String(parsedBody.message || "");
+      const committed = JSON.parse(mod.ws_commit(msg));
+      if (!committed?.ok) {
+        return jsonResp(
+          { error: "commit_failed", message: committed?.error || "Commit failed." },
+          400,
+        );
+      }
+      await syncOpfsFromWasm();
+      const payload: any = formatWasmChanges(JSON.parse(mod.ws_diff_json()));
+      payload.committed = true;
+      payload.commit_sha = String(committed.checkpoint?.id || "wasm");
+      return jsonResp(payload);
+    }
+    if (pathname === "/api/changes/push") {
+      return jsonResp(
+        {
+          ok: false,
+          message: "Browser OS runs locally in OPFS — export .zip or use native Recode CLI to git push.",
+        },
+        400,
+      );
     }
 
     // Virtual Files & Inline Editor via recode-wasm + OPFS

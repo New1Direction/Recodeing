@@ -10,9 +10,21 @@ mkdir -p dist-web/wasm
 cp crates/recode-server/ui/index.html dist-web/
 cp crates/recode-server/ui/dashboard.css dist-web/
 cp crates/recode-server/ui/manifest.webmanifest dist-web/
+cp crates/recode-server/ui/sw.js dist-web/
 cp crates/recode-server/ui/*.js dist-web/
 cp crates/recode-server/ui/wasm/recode_wasm.js dist-web/wasm/
 cp crates/recode-server/ui/wasm/recode_wasm_bg.wasm dist-web/wasm/
+
+# Bundle same-origin Unkernel Alpine rootfs (3.86 MB) for zero-CORS python3/git/apk in Browser OS.
+mkdir -p .cache/distros dist-web/distros
+if [ ! -f .cache/distros/alpine.erofs ]; then
+  curl -fsSL --retry 2 \
+    "https://github.com/pithings/unkernel/releases/download/v0.3.0-261129-61519ce/alpine.erofs" \
+    -o .cache/distros/alpine.erofs || rm -f .cache/distros/alpine.erofs
+fi
+if [ -f .cache/distros/alpine.erofs ]; then
+  cp .cache/distros/alpine.erofs dist-web/distros/alpine.erofs
+fi
 
 # Rewrite root-relative paths to relative `./` so `dist-web/` works on subpath hosts (e.g. GitHub Pages).
 python3 - <<'PY'
