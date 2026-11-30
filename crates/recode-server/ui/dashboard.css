@@ -233,6 +233,69 @@ pre,
   gap: 4px;
 }
 
+.rail-group-label {
+  padding: 10px 10px 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  opacity: 0.7;
+}
+
+.rail-group-label:first-child {
+  padding-top: 2px;
+}
+
+.rail-labs-toggle {
+  margin-top: 8px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.rail-labs-toggle:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.rail-labs-chevron {
+  display: inline-block;
+  font-size: 10px;
+  line-height: 1;
+  transition: transform 0.16s ease;
+}
+
+.rail-labs-toggle[aria-expanded="true"] .rail-labs-chevron {
+  transform: rotate(90deg);
+}
+
+.rail-labs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 2px;
+}
+
+.rail-labs-list[hidden] {
+  display: none;
+}
+
 .rail-item {
   width: 100%;
   min-height: 36px;
@@ -1757,11 +1820,17 @@ del.diff-del {
     padding: 14px 8px;
   }
   .brand-text,
+  .rail-group-label,
   .rail-item span:not(.rail-icon),
+  .rail-labs-toggle span:not(.rail-labs-chevron),
   .rail-note,
   .rail-guard-pill,
   .rail-footer {
     display: none;
+  }
+  .rail-labs-toggle {
+    justify-content: center;
+    padding: 8px;
   }
   .rail-item {
     justify-content: center;
@@ -1823,13 +1892,28 @@ del.diff-del {
     flex-wrap: wrap;
     gap: 4px;
   }
+  .rail-group-label {
+    display: none;
+  }
+  .rail-labs-toggle {
+    width: auto;
+    margin-top: 0;
+    padding: 6px 8px;
+  }
+  .rail-labs-list:not([hidden]) {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding-top: 0;
+  }
   .rail-item {
     width: auto;
     padding: 6px 9px;
     font-size: 12px;
     gap: 6px;
   }
-  .rail-item span:not(.rail-icon) {
+  .rail-item span:not(.rail-icon),
+  .rail-labs-toggle span:not(.rail-labs-chevron) {
     display: inline;
   }
   .rail-item .rail-live {
@@ -5898,6 +5982,10 @@ body.is-resizing * {
   color: var(--mint);
   border-color: var(--mint-border);
   background: var(--mint-soft);
+}
+
+#orch-panel-toolbox > .orch-panel-card {
+  margin-top: 14px;
 }
 
 

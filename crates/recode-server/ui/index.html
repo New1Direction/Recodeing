@@ -73,6 +73,7 @@
         </button>
 
         <nav class="rail-nav" role="tablist" aria-label="Dashboard views">
+          <div class="rail-group-label">Workspace</div>
           <button
             type="button"
             class="rail-item active"
@@ -106,6 +107,36 @@
             </span>
             <span>Chat</span>
             <span class="rail-live"></span>
+          </button>
+
+          <button
+            type="button"
+            class="rail-item"
+            id="nav-files"
+            role="tab"
+            aria-selected="false"
+            aria-controls="files-view"
+            aria-label="Files"
+          >
+            <span class="rail-icon" aria-hidden="true">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path
+                  d="M3 5.2A1.8 1.8 0 0 1 4.8 3.4h3.6l1.7 1.9h5.1A1.8 1.8 0 0 1 17 7.1v7.7a1.8 1.8 0 0 1-1.8 1.8H4.8A1.8 1.8 0 0 1 3 14.8V5.2z"
+                  fill="currentColor"
+                  fill-opacity="0.14"
+                />
+              </svg>
+            </span>
+            <span>Files</span>
           </button>
 
           <button
@@ -148,7 +179,7 @@
             role="tab"
             aria-selected="false"
             aria-controls="swarm-view"
-            aria-label="Swarm"
+            aria-label="Rules &amp; Tools (Swarm)"
           >
             <span class="rail-icon" aria-hidden="true">
               <svg
@@ -185,9 +216,10 @@
                 <path d="M9 6L5.8 13.3M11 6l3.2 7.3M6.8 15.2h6.4" />
               </svg>
             </span>
-            <span>Agents</span>
+            <span>Rules &amp; Tools</span>
           </button>
 
+          <div class="rail-group-label">Environment</div>
           <button
             type="button"
             class="rail-item"
@@ -221,6 +253,39 @@
               </svg>
             </span>
             <span>Sandbox</span>
+          </button>
+
+          <button
+            type="button"
+            class="rail-item"
+            id="nav-aside"
+            role="tab"
+            aria-selected="false"
+            aria-controls="aside-view"
+            aria-label="Browser (Aside)"
+          >
+            <span class="rail-icon" aria-hidden="true">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle
+                  cx="10"
+                  cy="10"
+                  r="6.8"
+                  fill="currentColor"
+                  fill-opacity="0.14"
+                />
+                <path d="M3.6 10h12.8M10 3.2c2.2 2.4 2.2 11.2 0 13.6M10 3.2c-2.2 2.4-2.2 11.2 0 13.6" />
+              </svg>
+            </span>
+            <span>Browser</span>
           </button>
 
           <button
@@ -260,101 +325,82 @@
 
           <button
             type="button"
-            class="rail-item"
-            id="nav-aside"
-            role="tab"
-            aria-selected="false"
-            aria-controls="aside-view"
-            aria-label="Browser (Aside)"
+            class="rail-labs-toggle"
+            id="rail-labs-toggle"
+            aria-expanded="false"
+            aria-controls="rail-labs-list"
           >
-            <span class="rail-icon" aria-hidden="true">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 20 20"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.75"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <circle
-                  cx="10"
-                  cy="10"
-                  r="6.8"
-                  fill="currentColor"
-                  fill-opacity="0.14"
-                />
-                <path d="M3.6 10h12.8M10 3.2c2.2 2.4 2.2 11.2 0 13.6M10 3.2c-2.2 2.4-2.2 11.2 0 13.6" />
-              </svg>
-            </span>
-            <span>Browser</span>
+            <span class="rail-labs-chevron" aria-hidden="true">&#9656;</span>
+            <span>Labs</span>
           </button>
 
-          <button
-            type="button"
-            class="rail-item"
-            id="nav-rl"
-            role="tab"
-            aria-selected="false"
-            aria-controls="rl-view"
-            aria-label="RL Studio"
-          >
-            <span class="rail-icon" aria-hidden="true">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 20 20"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.75"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <rect
-                  x="2.8"
-                  y="3.8"
-                  width="14.4"
-                  height="12.4"
-                  rx="2.6"
-                  fill="currentColor"
-                  fill-opacity="0.14"
-                />
-                <path d="M5.6 12.6l3-3.2 2.6 2 3.2-4" />
-              </svg>
-            </span>
-            <span>RL Studio</span>
-          </button>
+          <div class="rail-labs-list" id="rail-labs-list" hidden>
+            <button
+              type="button"
+              class="rail-item"
+              id="nav-labs"
+              role="tab"
+              aria-selected="false"
+              aria-controls="labs-view"
+              aria-label="Arena &amp; Auto-Tune"
+            >
+              <span class="rail-icon" aria-hidden="true">
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="M7.5 3.4h5v3.1l3.6 7.4a1.6 1.6 0 0 1-1.4 2.3H5.3a1.6 1.6 0 0 1-1.4-2.3l3.6-7.4V3.4z"
+                    fill="currentColor"
+                    fill-opacity="0.14"
+                  />
+                  <path d="M6.8 3.4h6.4M6 12.2h8" />
+                </svg>
+              </span>
+              <span>Arena &amp; Auto-Tune</span>
+            </button>
 
-          <button
-            type="button"
-            class="rail-item"
-            id="nav-files"
-            role="tab"
-            aria-selected="false"
-            aria-controls="files-view"
-            aria-label="Files"
-          >
-            <span class="rail-icon" aria-hidden="true">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 20 20"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.75"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path
-                  d="M3 5.2A1.8 1.8 0 0 1 4.8 3.4h3.6l1.7 1.9h5.1A1.8 1.8 0 0 1 17 7.1v7.7a1.8 1.8 0 0 1-1.8 1.8H4.8A1.8 1.8 0 0 1 3 14.8V5.2z"
-                  fill="currentColor"
-                  fill-opacity="0.14"
-                />
-              </svg>
-            </span>
-            <span>Files</span>
-          </button>
+            <button
+              type="button"
+              class="rail-item"
+              id="nav-rl"
+              role="tab"
+              aria-selected="false"
+              aria-controls="rl-view"
+              aria-label="RL Studio"
+            >
+              <span class="rail-icon" aria-hidden="true">
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <rect
+                    x="2.8"
+                    y="3.8"
+                    width="14.4"
+                    height="12.4"
+                    rx="2.6"
+                    fill="currentColor"
+                    fill-opacity="0.14"
+                  />
+                  <path d="M5.6 12.6l3-3.2 2.6 2 3.2-4" />
+                </svg>
+              </span>
+              <span>RL Studio</span>
+            </button>
+          </div>
         </nav>
 
         <button
@@ -545,8 +591,17 @@
                   role="menuitem"
                   data-split-target="swarm"
                 >
-                  <strong>Agents</strong>
-                  <span>Inspect routing and roles</span>
+                  <strong>Rules &amp; Tools</strong>
+                  <span>Inspect rules, skills, and routing</span>
+                </button>
+                <button
+                  type="button"
+                  class="split-choice"
+                  role="menuitem"
+                  data-split-target="labs"
+                >
+                  <strong>Arena &amp; Auto-Tune</strong>
+                  <span>Compare models and auto-tune settings</span>
                 </button>
                 <button
                   type="button"
@@ -1289,9 +1344,9 @@
             >
               <div class="secondary-head">
                 <div>
-                  <h1 id="swarm-title">Agents</h1>
+                  <h1 id="swarm-title">Rules &amp; Tools</h1>
                   <p>
-                    Switch between Fast, Plan, and Team modes, or run multi-agent workflows.
+                    Manage AGENTS.md, scoped rules, skills, toolbox scripts, and agent routing.
                   </p>
                 </div>
                 <span class="session-state">Standby</span>
@@ -1353,50 +1408,122 @@
                 </div>
               </div>
 
-              <div class="orch-subtabs" role="tablist" aria-label="Agent tools">
+              <div class="orch-subtabs" role="tablist" aria-label="Rules and tools tabs">
                 <button
                   type="button"
                   class="orch-subtab active"
-                  id="orch-tab-routing"
-                  data-orch-tab="routing"
-                  role="tab"
-                  aria-selected="true"
-                >
-                  Routing
-                </button>
-                <button
-                  type="button"
-                  class="orch-subtab"
-                  id="orch-tab-arena"
-                  data-orch-tab="arena"
-                  role="tab"
-                  aria-selected="false"
-                >
-                  Compare
-                </button>
-                <button
-                  type="button"
-                  class="orch-subtab"
-                  id="orch-tab-learn"
-                  data-orch-tab="learn"
-                  role="tab"
-                  aria-selected="false"
-                >
-                  Optimize
-                </button>
-                <button
-                  type="button"
-                  class="orch-subtab"
                   id="orch-tab-toolbox"
                   data-orch-tab="toolbox"
                   role="tab"
+                  aria-selected="true"
+                >
+                  Rules &amp; Tools
+                </button>
+                <button
+                  type="button"
+                  class="orch-subtab"
+                  id="orch-tab-routing"
+                  data-orch-tab="routing"
+                  role="tab"
                   aria-selected="false"
                 >
-                  Tools &amp; Rules
+                  Routing &amp; Checks
                 </button>
               </div>
 
-              <div id="orch-panel-routing">
+              <div id="orch-panel-toolbox">
+                <div class="orch-config-grid">
+                  <section class="orch-config-card">
+                    <div class="card-label">
+                      <span>Instructions &amp; Glob Rules</span>
+                      <span class="provider-badge" id="toolbox-rules-count">0 active</span>
+                    </div>
+                    <h3>AGENTS.md &amp; Scoped Rules</h3>
+                    <p class="orch-config-sub">
+                      Auto-loaded workspace instructions and path-scoped Markdown rules.
+                    </p>
+                    <ul class="toolbox-list" id="toolbox-rules-list"></ul>
+                    <div class="toolbox-actions">
+                      <button type="button" class="button secondary btn-xs" id="toolbox-add-agents-btn">
+                        + AGENTS.md
+                      </button>
+                      <button type="button" class="button quiet btn-xs" id="toolbox-add-rule-btn">
+                        + Glob Rule
+                      </button>
+                    </div>
+                  </section>
+
+                  <section class="orch-config-card">
+                    <div class="card-label">
+                      <span>Auto-Discovered Skills</span>
+                      <span class="provider-badge" id="toolbox-skills-count">0 found</span>
+                    </div>
+                    <h3>Workspace Skills</h3>
+                    <p class="orch-config-sub">
+                      Discovers SKILL.md definitions from .agents, .claude, and .recode folders.
+                    </p>
+                    <ul class="toolbox-list" id="toolbox-skills-list"></ul>
+                  </section>
+
+                  <section class="orch-config-card">
+                    <div class="card-label">
+                      <span>Toolbox Scripts</span>
+                      <span class="provider-badge" id="toolbox-tools-count">0 tools</span>
+                    </div>
+                    <h3>.recode/toolbox</h3>
+                    <p class="orch-config-sub">
+                      Self-describing executable scripts exposed directly to agents without MCP servers.
+                    </p>
+                    <ul class="toolbox-list" id="toolbox-tools-list"></ul>
+                    <div class="toolbox-actions">
+                      <button type="button" class="button secondary btn-xs" id="toolbox-add-script-btn">
+                        + Starter Tool
+                      </button>
+                      <button type="button" class="button quiet btn-xs" id="toolbox-refresh-btn">
+                        Refresh
+                      </button>
+                    </div>
+                    <pre class="toolbox-output" id="toolbox-output" hidden></pre>
+                  </section>
+                </div>
+
+                <div class="orch-config-card orch-panel-card">
+                  <div class="card-label">
+                    <span>Project Rules</span>
+                    <span class="provider-badge" id="learn-takes-badge"
+                      >0 sessions scanned</span
+                    >
+                  </div>
+                  <h3>Suggested Rules (<code>.recode/rules.md</code>)</h3>
+                  <p class="orch-config-sub">
+                    Suggests reusable project rules based on your stack and past runs.
+                  </p>
+                  <div class="learn-list" id="learn-suggestions-list"></div>
+                  <div class="orch-save-bar">
+                    <button
+                      type="button"
+                      class="button primary"
+                      id="learn-apply-btn"
+                    >
+                      Apply selected rules
+                    </button>
+                    <button
+                      type="button"
+                      class="button quiet"
+                      id="learn-refresh-btn"
+                    >
+                      Refresh suggestions
+                    </button>
+                    <div
+                      class="models-banner"
+                      id="learn-feedback"
+                      hidden
+                    ></div>
+                  </div>
+                </div>
+              </div>
+
+              <div id="orch-panel-routing" hidden>
               <div class="orch-config-grid">
                 <section class="orch-config-card">
                   <div class="card-label">
@@ -1554,8 +1681,49 @@
                 ></div>
               </div>
               </div>
+            </section>
 
-              <div id="orch-panel-arena" hidden>
+            <section
+              class="conversation secondary-view"
+              id="labs-view"
+              role="tabpanel"
+              aria-labelledby="labs-title"
+              hidden
+            >
+              <div class="secondary-head">
+                <div>
+                  <h1 id="labs-title">Arena &amp; Auto-Tune</h1>
+                  <p>
+                    Compare models side-by-side and auto-tune speed vs. accuracy across routing and retry settings.
+                  </p>
+                </div>
+                <span class="session-state">Labs</span>
+              </div>
+
+              <div class="orch-subtabs" role="tablist" aria-label="Labs tools">
+                <button
+                  type="button"
+                  class="orch-subtab active"
+                  id="orch-tab-arena"
+                  data-orch-tab="arena"
+                  role="tab"
+                  aria-selected="true"
+                >
+                  Model Arena
+                </button>
+                <button
+                  type="button"
+                  class="orch-subtab"
+                  id="orch-tab-learn"
+                  data-orch-tab="learn"
+                  role="tab"
+                  aria-selected="false"
+                >
+                  Speed vs. Accuracy
+                </button>
+              </div>
+
+              <div id="orch-panel-arena">
                 <div class="orch-config-card orch-panel-card">
                   <div class="card-label">
                     <span>Model Comparison</span>
@@ -1683,98 +1851,6 @@
                       hidden
                     ></div>
                   </div>
-                </div>
-
-                <div class="orch-config-card orch-panel-card">
-                  <div class="card-label">
-                    <span>Project Rules</span>
-                    <span class="provider-badge" id="learn-takes-badge"
-                      >0 sessions scanned</span
-                    >
-                  </div>
-                  <h3>Suggested Rules (<code>.recode/rules.md</code>)</h3>
-                  <p class="orch-config-sub">
-                    Suggests reusable project rules based on your stack and past runs.
-                  </p>
-                  <div class="learn-list" id="learn-suggestions-list"></div>
-                  <div class="orch-save-bar">
-                    <button
-                      type="button"
-                      class="button primary"
-                      id="learn-apply-btn"
-                    >
-                      Apply selected rules
-                    </button>
-                    <button
-                      type="button"
-                      class="button quiet"
-                      id="learn-refresh-btn"
-                    >
-                      Refresh suggestions
-                    </button>
-                    <div
-                      class="models-banner"
-                      id="learn-feedback"
-                      hidden
-                    ></div>
-                  </div>
-                </div>
-              </div>
-
-              <div id="orch-panel-toolbox" hidden>
-                <div class="orch-config-grid">
-                  <section class="orch-config-card">
-                    <div class="card-label">
-                      <span>Instructions &amp; Glob Rules</span>
-                      <span class="provider-badge" id="toolbox-rules-count">0 active</span>
-                    </div>
-                    <h3>AGENTS.md &amp; Scoped Rules</h3>
-                    <p class="orch-config-sub">
-                      Auto-loaded workspace instructions and path-scoped Markdown rules.
-                    </p>
-                    <ul class="toolbox-list" id="toolbox-rules-list"></ul>
-                    <div class="toolbox-actions">
-                      <button type="button" class="button secondary btn-xs" id="toolbox-add-agents-btn">
-                        + AGENTS.md
-                      </button>
-                      <button type="button" class="button quiet btn-xs" id="toolbox-add-rule-btn">
-                        + Glob Rule
-                      </button>
-                    </div>
-                  </section>
-
-                  <section class="orch-config-card">
-                    <div class="card-label">
-                      <span>Auto-Discovered Skills</span>
-                      <span class="provider-badge" id="toolbox-skills-count">0 found</span>
-                    </div>
-                    <h3>Workspace Skills</h3>
-                    <p class="orch-config-sub">
-                      Discovers SKILL.md definitions from .agents, .claude, and .recode folders.
-                    </p>
-                    <ul class="toolbox-list" id="toolbox-skills-list"></ul>
-                  </section>
-
-                  <section class="orch-config-card">
-                    <div class="card-label">
-                      <span>Toolbox Scripts</span>
-                      <span class="provider-badge" id="toolbox-tools-count">0 tools</span>
-                    </div>
-                    <h3>.recode/toolbox</h3>
-                    <p class="orch-config-sub">
-                      Self-describing executable scripts exposed directly to agents without MCP servers.
-                    </p>
-                    <ul class="toolbox-list" id="toolbox-tools-list"></ul>
-                    <div class="toolbox-actions">
-                      <button type="button" class="button secondary btn-xs" id="toolbox-add-script-btn">
-                        + Starter Tool
-                      </button>
-                      <button type="button" class="button quiet btn-xs" id="toolbox-refresh-btn">
-                        Refresh
-                      </button>
-                    </div>
-                    <pre class="toolbox-output" id="toolbox-output" hidden></pre>
-                  </section>
                 </div>
               </div>
             </section>
@@ -2348,7 +2424,7 @@
                     Take Over
                   </button>
                   <button type="button" class="button secondary btn-xs" id="rl-autotune-btn">
-                    Protein Auto-Tune
+                    Auto-Tune
                   </button>
                   <button type="button" class="button secondary btn-xs" id="rl-export-btn">
                     Export C Env
@@ -2421,7 +2497,7 @@
 
                   <div class="theme-pop-label">
                     <span>PPO Hyperparameters</span>
-                    <span class="theme-pop-hint">Protein CARBS tunable</span>
+                    <span class="theme-pop-hint">Auto-tunable</span>
                   </div>
                   <div class="rl-params-grid">
                     <label class="orch-field">
