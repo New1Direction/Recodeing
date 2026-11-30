@@ -17,6 +17,8 @@ export interface DashboardHandlers {
   setPermissionMode: (mode: string) => Promise<unknown> | unknown;
   openCli: (tool: string, prompt?: string) => Promise<unknown> | unknown;
   asideNavigate: (url: string) => Promise<unknown> | unknown;
+  asideAction?: (payload: Record<string, unknown>) => Promise<unknown> | unknown;
+  asideExtract?: () => Promise<unknown> | unknown;
   switchTheme: (themeId: string) => Promise<unknown> | unknown;
   reviewChanges: () => Promise<unknown> | unknown;
 }
@@ -198,6 +200,52 @@ export function registerDashboardTools(handlers: DashboardHandlers): readonly We
       run: async () => await handlers.reviewChanges(),
     },
   ];
+
+  if (handlers.asideAction) {
+    const runAsideAction = handlers.asideAction;
+    defs.push({
+      meta: {
+        name: "recode.aside_action",
+        description:
+          "Control Recode Aside (`click_ref`, `fill`, `select`, `press`, `wait_for`, `scroll`, `hover`, `snapshot`).",
+        source: "dashboard",
+        readOnlyHint: false,
+        inputSchema: {
+          type: "object",
+          properties: {
+            action: { type: "string" },
+            ref: { type: "string" },
+            selector: { type: "string" },
+            value: { type: "string" },
+            text: { type: "string" },
+            key: { type: "string" },
+            direction: { type: "string" },
+          },
+          required: ["action"],
+        },
+      },
+      run: async (input) => {
+        if (!isPlainRecord(input) || typeof input.action !== "string" || !input.action.trim()) {
+          throw new Error("Invalid `action` string.");
+        }
+        return await runAsideAction(input);
+      },
+    });
+  }
+
+  if (handlers.asideExtract) {
+    const runExtract = handlers.asideExtract;
+    defs.push({
+      meta: {
+        name: "recode.aside_extract",
+        description: "Extract structured headings, links, tables, forms, and text from the active Recode Aside page.",
+        source: "dashboard",
+        readOnlyHint: true,
+        inputSchema: { type: "object", properties: {} },
+      },
+      run: async () => await runExtract(),
+    });
+  }
 
   for (const entry of defs) {
     registerToolEntry(entry);

@@ -228,6 +228,8 @@ const ui = Object.fromEntries(
     "cli-run-btn",
     "nav-aside",
     "aside-view",
+    "aside-visible-toggle",
+    "aside-persist-toggle",
     "aside-control-pill",
     "aside-origin-badge",
     "aside-start-btn",
@@ -242,18 +244,42 @@ const ui = Object.fromEntries(
     "aside-pause-btn",
     "aside-send-thread-btn",
     "aside-feedback",
+    "aside-blocker-banner",
+    "aside-blocker-title",
+    "aside-blocker-text",
+    "aside-blocker-takeover-btn",
+    "aside-blocker-resume-btn",
+    "aside-tabs-bar",
+    "aside-tabs-list",
+    "aside-new-tab-btn",
     "aside-viewport-wrap",
     "aside-viewport",
     "aside-empty-stage",
     "aside-type-form",
     "aside-type-input",
+    "aside-key-enter",
+    "aside-key-esc",
+    "aside-key-tab",
+    "aside-scroll-up",
+    "aside-scroll-down",
+    "aside-extract-btn",
     "aside-origin-policy-pills",
     "aside-tab-webmcp",
+    "aside-tab-inspect",
     "aside-tab-memory",
     "aside-tab-routines",
     "aside-panel-webmcp",
+    "aside-panel-inspect",
     "aside-panel-memory",
     "aside-panel-routines",
+    "aside-elem-count",
+    "aside-elements-filter",
+    "aside-elements-list",
+    "aside-diag-count",
+    "aside-diag-clear",
+    "aside-diagnostics-list",
+    "aside-extract-preview",
+    "aside-extract-send-btn",
     "aside-approval-banner",
     "aside-approval-text",
     "aside-approval-confirm",
@@ -6547,6 +6573,7 @@ ui["cli-send-thread-btn"]?.addEventListener("click", () => {
 function switchAsideDrawer(tab) {
   const mapping = {
     webmcp: [ui["aside-tab-webmcp"], ui["aside-panel-webmcp"]],
+    inspect: [ui["aside-tab-inspect"], ui["aside-panel-inspect"]],
     memory: [ui["aside-tab-memory"], ui["aside-panel-memory"]],
     routines: [ui["aside-tab-routines"], ui["aside-panel-routines"]],
   };
@@ -6650,6 +6677,209 @@ function renderAsidePageWebMcpTools(tools) {
   }
 }
 
+function renderAsideTabs(tabs) {
+  const bar = ui["aside-tabs-list"];
+  if (!bar) return;
+  bar.replaceChildren();
+  if (!Array.isArray(tabs) || tabs.length === 0) {
+    const span = document.createElement("span");
+    span.className = "theme-pop-hint";
+    span.textContent = "No active tabs";
+    bar.append(span);
+    return;
+  }
+  for (const tab of tabs) {
+    const pill = document.createElement("div");
+    pill.className = `aside-tab-pill${tab.active ? " active" : ""}`;
+    pill.setAttribute("role", "tab");
+    pill.setAttribute("aria-selected", tab.active ? "true" : "false");
+    const labelBtn = document.createElement("button");
+    labelBtn.type = "button";
+    labelBtn.className = "aside-tab-select";
+    labelBtn.title = safe(tab.url || tab.title || "Tab");
+    labelBtn.textContent = safe((tab.title || tab.url || "Tab").slice(0, 26));
+    labelBtn.addEventListener("click", () => {
+      if (!tab.active) void manageAsideTabs({ action: "switch", target_id: tab.id });
+    });
+    pill.append(labelBtn);
+    if (tabs.length > 1) {
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "aside-tab-close";
+      closeBtn.setAttribute("aria-label", `Close ${safe(tab.title || "tab")}`);
+      closeBtn.textContent = "×";
+      closeBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        void manageAsideTabs({ action: "close", target_id: tab.id });
+      });
+      pill.append(closeBtn);
+    }
+    bar.append(pill);
+  }
+}
+
+function renderAsideBlocker(data) {
+  const banner = ui["aside-blocker-banner"];
+  if (!banner) return;
+  const blocker = data?.blocker;
+  if (!blocker || typeof blocker !== "object") {
+    banner.hidden = true;
+    return;
+  }
+  banner.hidden = false;
+  if (ui["aside-blocker-title"]) {
+    ui["aside-blocker-title"].textContent =
+      blocker.kind === "human_verification"
+        ? "Human verification detected"
+        : "Sign-in detected on page";
+  }
+  if (ui["aside-blocker-text"]) {
+    ui["aside-blocker-text"].textContent = safe(
+      blocker.action_hint || blocker.reason || "Use Take Over to handle this directly, then resume.",
+    );
+  }
+}
+
+function renderAsideElements() {
+  const box = ui["aside-elements-list"];
+  if (!box) return;
+  const raw = Array.isArray(asideState?.interactive) ? asideState.interactive : [];
+  if (ui["aside-elem-count"]) ui["aside-elem-count"].textContent = String(raw.length);
+  const q = safe(ui["aside-elements-filter"]?.value || "").trim().toLowerCase();
+  const list = q
+    ? raw.filter((el) =>
+        `${el.ref || ""} ${el.tag || ""} ${el.role || ""} ${el.label || ""} ${el.placeholder || ""}`
+          .toLowerCase()
+          .includes(q),
+      )
+    : raw;
+  box.replaceChildren();
+  if (list.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "mods-empty";
+    empty.textContent = asideState?.running
+      ? "No matching interactive elements on this page."
+      : "Open a page to index interactive DOM, Shadow DOM, and iframe elements.";
+    box.append(empty);
+    return;
+  }
+  for (const el of list.slice(0, 60)) {
+    const card = document.createElement("div");
+    card.className = "aside-elem-card";
+    const head = document.createElement("div");
+    head.className = "webmcp-tool-head";
+    const refBadge = document.createElement("span");
+    refBadge.className = "theme-swatch-badge mono";
+    refBadge.textContent = `@${safe(el.ref || "")}`;
+    const label = document.createElement("strong");
+    label.textContent = safe(el.label || el.tag || "element");
+    const meta = document.createElement("span");
+    meta.className = "theme-pop-hint mono";
+    meta.textContent = safe(el.role || el.tag || "");
+    head.append(refBadge, label, meta);
+
+    const acts = document.createElement("div");
+    acts.className = "aside-elem-actions";
+    const clickBtn = document.createElement("button");
+    clickBtn.type = "button";
+    clickBtn.className = "button secondary tiny";
+    clickBtn.textContent = "Click";
+    clickBtn.addEventListener("click", () => {
+      void performAsideAction({ action: "click_ref", ref: el.ref });
+    });
+    acts.append(clickBtn);
+
+    const tag = String(el.tag || "").toLowerCase();
+    const typeAttr = String(el.type || "").toLowerCase();
+    if (
+      (tag === "input" && typeAttr !== "submit" && typeAttr !== "button") ||
+      tag === "textarea" ||
+      tag === "select"
+    ) {
+      const valInput = document.createElement("input");
+      valInput.type = typeAttr === "password" ? "password" : "text";
+      valInput.className = "aside-inline-input";
+      valInput.placeholder = tag === "select" ? "Option value…" : safe(el.placeholder || "Value…");
+      if (typeof el.value === "string" && el.value) valInput.value = el.value;
+      const fillBtn = document.createElement("button");
+      fillBtn.type = "button";
+      fillBtn.className = "button primary tiny";
+      fillBtn.textContent = tag === "select" ? "Select" : "Fill";
+      fillBtn.addEventListener("click", () => {
+        void performAsideAction({
+          action: tag === "select" ? "select" : "fill",
+          ref: el.ref,
+          value: valInput.value,
+        });
+      });
+      acts.append(valInput, fillBtn);
+    }
+
+    card.append(head, acts);
+    box.append(card);
+  }
+}
+
+function renderAsideDiagnostics(data) {
+  const box = ui["aside-diagnostics-list"];
+  const consoleErrs = Array.isArray(data?.console_errors) ? data.console_errors : [];
+  const netErrs = Array.isArray(data?.network_errors) ? data.network_errors : [];
+  const dialogs = Array.isArray(data?.dialogs) ? data.dialogs : [];
+  const total = consoleErrs.length + netErrs.length + dialogs.length;
+  if (ui["aside-diag-count"]) ui["aside-diag-count"].textContent = String(total);
+  if (!box) return;
+  box.replaceChildren();
+  if (total === 0) {
+    const empty = document.createElement("p");
+    empty.className = "mods-empty";
+    empty.textContent = "No console, network, or dialog events recorded.";
+    box.append(empty);
+    return;
+  }
+  for (const d of dialogs.slice(-6).reverse()) {
+    const row = document.createElement("div");
+    row.className = "aside-diag-row mono";
+    row.textContent = `[dialog:${safe(d.type)}] ${safe(d.handled)} — ${safe(d.message)}`;
+    box.append(row);
+  }
+  for (const n of netErrs.slice(-10).reverse()) {
+    const row = document.createElement("div");
+    row.className = "aside-diag-row mono";
+    row.textContent = n.status
+      ? `[HTTP ${safe(n.status)}] ${safe(n.url || "")}`
+      : `[net] ${safe(n.error || "failed")}`;
+    box.append(row);
+  }
+  for (const c of consoleErrs.slice(-10).reverse()) {
+    const row = document.createElement("div");
+    row.className = "aside-diag-row mono";
+    row.textContent = `[${safe(c.level || "error")}] ${safe(c.text || "")}`;
+    box.append(row);
+  }
+}
+
+function renderAsideExtract(extract) {
+  const box = ui["aside-extract-preview"];
+  const sendBtn = ui["aside-extract-send-btn"];
+  if (!box) return;
+  if (!extract || typeof extract !== "object" || (!extract.text && !extract.headings?.length)) {
+    box.textContent = "Click Extract to capture structured headings, links, tables, forms, and text.";
+    if (sendBtn) sendBtn.disabled = true;
+    return;
+  }
+  if (sendBtn) sendBtn.disabled = false;
+  const hCount = Array.isArray(extract.headings) ? extract.headings.length : 0;
+  const lCount = Array.isArray(extract.links) ? extract.links.length : 0;
+  const tCount = Array.isArray(extract.tables) ? extract.tables.length : 0;
+  const summary = [
+    `${safe(extract.title || extract.url || "")}`,
+    `Headings: ${hCount} · Links: ${lCount} · Tables: ${tCount}`,
+    "",
+    safe(String(extract.text || "").slice(0, 1400)),
+  ].join("\n");
+  box.textContent = summary;
+}
+
 function renderAsideState(data) {
   if (!data || typeof data !== "object") return;
   asideState = data;
@@ -6660,6 +6890,7 @@ function renderAsideState(data) {
   if (ui["aside-back-btn"]) ui["aside-back-btn"].disabled = !running;
   if (ui["aside-fwd-btn"]) ui["aside-fwd-btn"].disabled = !running;
   if (ui["aside-reload-btn"]) ui["aside-reload-btn"].disabled = !running;
+  if (ui["aside-new-tab-btn"]) ui["aside-new-tab-btn"].disabled = !running;
   if (ui["aside-takeover-btn"]) {
     ui["aside-takeover-btn"].disabled = !running;
     ui["aside-takeover-btn"].textContent =
@@ -6668,10 +6899,20 @@ function renderAsideState(data) {
   if (ui["aside-pause-btn"]) {
     ui["aside-pause-btn"].disabled = !running;
     ui["aside-pause-btn"].textContent =
-      data.control_mode === "paused" ? "Resume" : "Pause";
+      data.control_mode === "paused" || data.control_mode === "needs_human" ? "Resume" : "Pause";
   }
   if (ui["aside-send-thread-btn"]) ui["aside-send-thread-btn"].disabled = !running;
   if (ui["aside-type-input"]) ui["aside-type-input"].disabled = !running;
+  for (const id of [
+    "aside-key-enter",
+    "aside-key-esc",
+    "aside-key-tab",
+    "aside-scroll-up",
+    "aside-scroll-down",
+    "aside-extract-btn",
+  ]) {
+    if (ui[id]) ui[id].disabled = !running;
+  }
 
   const badge = window.RecodeAside?.formatControlBadge(data.control_mode || "idle") || {
     label: running ? "Agent Active" : "Standby",
@@ -6704,7 +6945,12 @@ function renderAsideState(data) {
       empty.hidden = false;
     }
   }
+  renderAsideTabs(data.tabs || []);
+  renderAsideBlocker(data);
   renderAsidePageWebMcpTools(data.webmcp_tools || []);
+  renderAsideElements();
+  renderAsideDiagnostics(data);
+  renderAsideExtract(data.extract);
 }
 
 async function loadAsideStatus() {
@@ -6723,11 +6969,13 @@ async function loadAsideStatus() {
 async function startAsideBrowser(initialUrl = "") {
   setBanner(ui["aside-feedback"], "");
   try {
+    const visible = Boolean(ui["aside-visible-toggle"]?.checked);
+    const persistent_profile = Boolean(ui["aside-persist-toggle"]?.checked);
     const res = await fetch("/api/aside/start", {
       method: "POST",
       credentials: "same-origin",
       headers: apiHeaders(true),
-      body: JSON.stringify({ url: initialUrl }),
+      body: JSON.stringify({ url: initialUrl, visible, persistent_profile }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -6737,6 +6985,28 @@ async function startAsideBrowser(initialUrl = "") {
     renderAsideState(data);
   } catch {
     setBanner(ui["aside-feedback"], "Could not launch Recode Aside.", "error");
+  }
+}
+
+async function manageAsideTabs(payload) {
+  setBanner(ui["aside-feedback"], "");
+  try {
+    const res = await fetch("/api/aside/tabs", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["aside-feedback"], safe(data.error || "Tab operation failed."), "error");
+      return null;
+    }
+    renderAsideState(data);
+    return data;
+  } catch {
+    setBanner(ui["aside-feedback"], "Could not update browser tabs.", "error");
+    return null;
   }
 }
 
@@ -6986,12 +7256,70 @@ ui["aside-takeover-btn"]?.addEventListener("click", () => {
   void performAsideAction({ action: mode });
 });
 ui["aside-pause-btn"]?.addEventListener("click", () => {
-  const mode = asideState?.control_mode === "paused" ? "resume" : "pause";
+  const mode =
+    asideState?.control_mode === "paused" || asideState?.control_mode === "needs_human"
+      ? "resume"
+      : "pause";
   void performAsideAction({ action: mode });
+});
+ui["aside-blocker-takeover-btn"]?.addEventListener("click", () => {
+  void performAsideAction({ action: "takeover" });
+});
+ui["aside-blocker-resume-btn"]?.addEventListener("click", () => {
+  void performAsideAction({ action: "resume" });
+});
+ui["aside-new-tab-btn"]?.addEventListener("click", () => {
+  void manageAsideTabs({ action: "new", url: "" });
+});
+ui["aside-key-enter"]?.addEventListener("click", () => {
+  void performAsideAction({ action: "press", key: "Enter" });
+});
+ui["aside-key-esc"]?.addEventListener("click", () => {
+  void performAsideAction({ action: "press", key: "Escape" });
+});
+ui["aside-key-tab"]?.addEventListener("click", () => {
+  void performAsideAction({ action: "press", key: "Tab" });
+});
+ui["aside-scroll-up"]?.addEventListener("click", () => {
+  void performAsideAction({ action: "scroll", direction: "up" });
+});
+ui["aside-scroll-down"]?.addEventListener("click", () => {
+  void performAsideAction({ action: "scroll", direction: "down" });
+});
+ui["aside-extract-btn"]?.addEventListener("click", async () => {
+  await performAsideAction({ action: "extract" });
+  switchAsideDrawer("inspect");
+});
+ui["aside-diag-clear"]?.addEventListener("click", () => {
+  void performAsideAction({ action: "clear_diagnostics" });
+});
+ui["aside-elements-filter"]?.addEventListener("input", () => renderAsideElements());
+ui["aside-extract-send-btn"]?.addEventListener("click", () => {
+  if (!asideState?.extract) return;
+  const ex = asideState.extract;
+  const lines = [
+    `Extracted page context from Recode Aside (${safe(ex.url || asideState.url || "")} — "${safe(ex.title || "")}"):`,
+    Array.isArray(ex.headings) && ex.headings.length
+      ? `Headings: ${ex.headings.slice(0, 10).map((h) => safe(h.text)).join(" | ")}`
+      : "",
+    Array.isArray(ex.links) && ex.links.length
+      ? `Top links:\n${ex.links.slice(0, 12).map((l) => `- ${safe(l.text)}: ${safe(l.href)}`).join("\n")}`
+      : "",
+    ex.text ? `\nContent:\n${safe(ex.text).slice(0, 4000)}` : "",
+  ].filter(Boolean);
+  ui.prompt.value = `${lines.join("\n")}\n\n${ui.prompt.value || ""}`;
+  switchView("session");
+  ui.prompt.focus();
 });
 ui["aside-send-thread-btn"]?.addEventListener("click", () => {
   if (!asideState) return;
-  const ctx = `Context from Recode Aside (${safe(asideState.url || "")} — "${safe(asideState.title || "")}"):\n${safe(asideState.excerpt || "").slice(0, 3000)}\n\n`;
+  const h = Array.isArray(asideState.headings) && asideState.headings.length
+    ? `\nHeadings: ${asideState.headings.slice(0, 8).map((x) => safe(x)).join(" | ")}`
+    : "";
+  const diag =
+    (asideState.console_errors?.length || 0) + (asideState.network_errors?.length || 0);
+  const diagNote = diag > 0 ? `\nDiagnostics: ${diag} console/network issue(s)` : "";
+  const ctx = `Context from Recode Aside (${safe(asideState.url || "")} — "${safe(asideState.title || "")}"):${h}${diagNote}\n${safe(asideState.excerpt || "").slice(0, 3000)}\n\n`;
   ui.prompt.value = ctx + (ui.prompt.value || "");
   switchView("session");
   ui.prompt.focus();
@@ -7004,6 +7332,18 @@ ui["aside-viewport"]?.addEventListener("click", (event) => {
   const y = Math.round(((event.clientY - rect.top) / rect.height) * 800);
   void performAsideAction({ action: "click", x, y });
 });
+let asideWheelCooldown = 0;
+ui["aside-viewport"]?.addEventListener(
+  "wheel",
+  (event) => {
+    if (!asideState?.running) return;
+    const now = Date.now();
+    if (now - asideWheelCooldown < 240) return;
+    asideWheelCooldown = now;
+    void performAsideAction({ action: "scroll", delta_y: event.deltaY || 240 });
+  },
+  { passive: true },
+);
 ui["aside-type-form"]?.addEventListener("submit", (event) => {
   event.preventDefault();
   const text = ui["aside-type-input"]?.value || "";
@@ -7030,6 +7370,7 @@ ui["aside-origin-policy-pills"]?.querySelectorAll("[data-origin-policy]").forEac
 });
 
 ui["aside-tab-webmcp"]?.addEventListener("click", () => switchAsideDrawer("webmcp"));
+ui["aside-tab-inspect"]?.addEventListener("click", () => switchAsideDrawer("inspect"));
 ui["aside-tab-memory"]?.addEventListener("click", () => switchAsideDrawer("memory"));
 ui["aside-tab-routines"]?.addEventListener("click", () => switchAsideDrawer("routines"));
 ui["aside-webmcp-refresh"]?.addEventListener("click", () => void scanAsideWebMcp());
@@ -7103,6 +7444,14 @@ window.RecodeWebMCP?.registerDashboardTools({
   asideNavigate: (url) => {
     switchView("aside");
     return navigateAside(url);
+  },
+  asideAction: (payload) => {
+    switchView("aside");
+    return performAsideAction(payload);
+  },
+  asideExtract: () => {
+    switchView("aside");
+    return performAsideAction({ action: "extract" });
   },
   switchTheme: (themeId) => {
     const chosen = loadedThemes.find((t) => t.id === themeId);
