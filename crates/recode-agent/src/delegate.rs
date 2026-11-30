@@ -279,7 +279,9 @@ async fn run_post_condition(
         .env_remove("ANTHROPIC_AUTH_TOKEN")
         .env_remove("OPENAI_API_KEY")
         .env_remove("OPENROUTER_API_KEY")
-        .env_remove("LOCAL_API_KEY");
+        .env_remove("LOCAL_API_KEY")
+        .env_remove("GEMINI_API_KEY")
+        .env_remove("GOOGLE_API_KEY");
 
     let child = cmd
         .spawn()

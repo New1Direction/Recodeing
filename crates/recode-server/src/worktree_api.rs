@@ -213,6 +213,26 @@ async fn read_diff_shortstat(dir: &Path) -> (u64, u64, u64) {
     (files, added, removed)
 }
 
+/// Permission arguments for a background thread's `recode -x` child.
+///
+/// The CLI defaults to `--gate free --booth off`, so they are always passed explicitly. A thread
+/// has no terminal to ask in and `--gate ask` would refuse every edit, so the guarded tiers map
+/// to `workspace`: edits stay inside the thread's own worktree. Only Full Access maps to `free`.
+/// An unknown value is treated as guarded, never as free.
+fn thread_permission_args(gate_mode: &str, booth: &str) -> [&'static str; 4] {
+    let gate = if gate_mode == "free" {
+        "free"
+    } else {
+        "workspace"
+    };
+    let booth = match booth {
+        "off" => "off",
+        "auto" => "auto",
+        _ => "required",
+    };
+    ["--gate", gate, "--booth", booth]
+}
+
 fn has_live_api_key() -> bool {
     ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"]
         .iter()
@@ -238,6 +258,8 @@ struct ThreadRunContext {
     prompt: String,
     work_dir: PathBuf,
     live_mode: bool,
+    gate_mode: String,
+    booth: String,
     provider: Option<String>,
     model: Option<String>,
     cancelled: Arc<AtomicBool>,
@@ -251,6 +273,8 @@ async fn run_thread_task(ctx: ThreadRunContext) {
         prompt,
         work_dir,
         live_mode,
+        gate_mode,
+        booth,
         provider,
         model,
         cancelled,
@@ -263,6 +287,7 @@ async fn run_thread_task(ctx: ThreadRunContext) {
         let mut cmd = Command::new(exe);
         cmd.current_dir(&work_dir);
         cmd.args(["-x", &prompt, "--no-save", "--max-requests", "12"]);
+        cmd.args(thread_permission_args(&gate_mode, &booth));
         if let Some(p) = provider.as_deref().filter(|s| !s.trim().is_empty()) {
             cmd.args(["--provider", p]);
         }
@@ -529,6 +554,13 @@ pub(crate) async fn create_thread(
 
     let mgr = state.worktree_manager.clone();
     let live_mode = state.live_manager.is_some();
+    // A poisoned lock falls back to the guarded tier, the stricter choice.
+    let gate_mode = state
+        .permission_state
+        .lock()
+        .map(|g| g.gate_mode.clone())
+        .unwrap_or_else(|_| "ask".to_string());
+    let booth = state.config.intro.booth.clone();
     let model_opt = if model == "default" {
         None
     } else {
@@ -541,6 +573,8 @@ pub(crate) async fn create_thread(
             prompt,
             work_dir,
             live_mode,
+            gate_mode,
+            booth,
             provider: routing_provider,
             model: model_opt,
             cancelled,
@@ -857,5 +891,31 @@ pub(crate) async fn create_thread_pr(
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({ "error": format!("gh pr create failed: {e}") }),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::thread_permission_args;
+
+    #[test]
+    fn background_threads_never_inherit_the_cli_free_default() {
+        assert_eq!(
+            thread_permission_args("ask", "required"),
+            ["--gate", "workspace", "--booth", "required"]
+        );
+        assert_eq!(
+            thread_permission_args("workspace", "auto"),
+            ["--gate", "workspace", "--booth", "auto"]
+        );
+        assert_eq!(
+            thread_permission_args("free", "off"),
+            ["--gate", "free", "--booth", "off"]
+        );
+        // Unknown values are treated as guarded and sandboxed, never as free or off.
+        assert_eq!(
+            thread_permission_args("", "nonsense"),
+            ["--gate", "workspace", "--booth", "required"]
+        );
     }
 }

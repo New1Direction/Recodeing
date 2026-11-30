@@ -17,8 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     collections::VecDeque,
-    fs,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Stdio},
     sync::{
         Arc, Mutex,
@@ -1550,12 +1549,17 @@ void puf_close(Env* env) { (void)env; }
 }
 
 fn export_and_compile_check(project: &Path, kind: EnvKind) -> Result<CExportInfo, String> {
-    let dir: PathBuf = project.join(".recode").join("rl");
-    fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
-    let shim_path = dir.join("pufferenv_shim.h");
-    let c_path = dir.join(format!("{}_env.c", kind.id()));
-    fs::write(&shim_path, generate_pufferenv_shim_h()).map_err(|err| err.to_string())?;
-    fs::write(&c_path, generate_env_c_source(kind)).map_err(|err| err.to_string())?;
+    let rl_dir = Path::new(".recode").join("rl");
+    let shim_path = crate::project_fs::write_project_file(
+        project,
+        &rl_dir.join("pufferenv_shim.h"),
+        generate_pufferenv_shim_h().as_bytes(),
+    )?;
+    let c_path = crate::project_fs::write_project_file(
+        project,
+        &rl_dir.join(format!("{}_env.c", kind.id())),
+        generate_env_c_source(kind).as_bytes(),
+    )?;
 
     let (compiled_ok, compiler_output) = if let Ok(cc_bin) = which::which("cc") {
         let out = Command::new(cc_bin)

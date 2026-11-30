@@ -219,7 +219,9 @@ pub(crate) async fn get_orchestrator_config(
         let ui = dirs
             .as_ref()
             .and_then(|d| settings::load(d, Some(&project), None).ok())
-            .map(|l| l.settings.ui)
+            // Commands and endpoints a project file tried to set are not shown or used here.
+            .and_then(|l| l.without_project_authority().ok())
+            .map(|(trusted, _ignored)| trusted.ui)
             .unwrap_or_default();
         let workers = detect_cli_workers();
         (ui, workers)
@@ -522,7 +524,9 @@ pub(crate) async fn route_prompt(
         let ui = dirs_opt
             .as_ref()
             .and_then(|d| settings::load(d, Some(&project), None).ok())
-            .map(|l| l.settings.ui)
+            // Commands and endpoints a project file tried to set are not shown or used here.
+            .and_then(|l| l.without_project_authority().ok())
+            .map(|(trusted, _ignored)| trusted.ui)
             .unwrap_or_default();
         let url = ui
             .decider_url

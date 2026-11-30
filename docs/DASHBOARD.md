@@ -11,7 +11,7 @@ summarizes observed activity when a turn ends.
 
 ## Try it without an AI account
 
-From the repository root, build the binary (or install via `brew` / `curl | sh` / `bunx recodeing`) and start the offline demo:
+From the repository root, build the binary (or install a release with [`install.sh`](../install.sh)) and start the offline demo:
 
 ```sh
 cargo build --locked
@@ -150,10 +150,41 @@ your active file or selection.
 
 The listener binds only to `127.0.0.1`. It checks the exact host and browser origin and requires a
 fresh, unpredictable capability in the link. The browser removes the fragment from the displayed
-URL and keeps it in memory for its WebSocket handshake. The link authorizes **one** connection:
-do not share it or publish the launching terminal's output. These measures reduce accidental
+URL and keeps it in that tab's session storage, so a reload can rejoin a live session. No cookie
+is set, because a browser sends cookies to every other server on `127.0.0.1`. `recode desktop`
+hands the browser a private file that forwards to the link, so the secret is not in any
+process's arguments. One browser connection is served at a time, but the link itself stays valid
+until the command exits: do not share it or publish the launching terminal's output. The
+dashboard will not switch its workspace to the filesystem root, your home directory, or a folder
+that contains it. These measures reduce accidental
 cross-site access; they do not protect against malicious software or browser extensions running
 as the same user. Do not expose or proxy the listener to a network.
+
+### What runs commands, and when
+
+| Path | Guarded · Ask | Full Access |
+| --- | --- | --- |
+| Agent tool calls | The agent asks before changes. | Allowed. |
+| `!command` in the composer | The page asks before each command; nothing runs until you confirm. | Runs at once. |
+| Background worktree threads | Start with `--gate workspace` and the launcher's booth setting; edits stay in the thread's worktree. | Start with `--gate free`. |
+| Scheduled automations | Run only when you approved that exact command for that project. | The same. |
+
+An automation's command is approved when you create or edit it in the dashboard, or press
+**Run now** on its row. Approvals are stored in your Recodeing data directory, never in the
+project, so `.recode/automations.json` from a cloned repository cannot approve itself; its jobs
+show as not approved and are skipped.
+
+The built-in browser (Aside) accepts only `http` and `https` addresses and refuses link-local
+and cloud-metadata addresses, including their IPv6-mapped forms. A `deny` policy, global or for
+one site, blocks clicks and typing as well as navigation.
+
+**Limits:** Switching to Full Access and approving a browser tool call are requests sent by the
+page itself, so they are choices recorded by the server, not checks it can verify. The browser
+address filter allows `localhost` and private-network addresses on purpose, and it does not check
+where a hostname resolves or where a site redirects. `!command` and approved automations run on your machine with your permissions,
+outside the command booth. The confirmation is a prompt shown by the same page that sends the
+command, so it guards against surprises, not against someone who already holds the private link.
+Approval binds the command text and project path, not the programs or files the command uses.
 
 There is one live agent; the dashboard does not display local swarms or durable goals.
 Conversations are not saved or resumed by this dashboard, and it has no attachments, nested-agent

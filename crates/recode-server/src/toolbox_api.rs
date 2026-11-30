@@ -25,7 +25,6 @@ const MAX_BODY_BYTES: usize = 32 * 1024;
 const MAX_SCAN_FILES: usize = 400;
 const MAX_FILE_READ_BYTES: usize = 128 * 1024;
 const MAX_SCRIPT_OUTPUT_BYTES: usize = 16 * 1024;
-const DESCRIBE_TIMEOUT: Duration = Duration::from_millis(1500);
 const RUN_TIMEOUT: Duration = Duration::from_secs(10);
 
 const SKIP_DIRS: &[&str] = &[
@@ -445,7 +444,31 @@ fn is_executable_file(path: &Path) -> bool {
     }
 }
 
-async fn probe_toolbox_script(path: &Path) -> Option<ToolboxToolEntry> {
+/// How much of a script is read to find its `# recode-tool:` line.
+const TOOL_HEADER_BYTES: usize = 4096;
+
+/// Read the optional `# recode-tool: {"name":..,"description":..,"parameters":..}` line from
+/// the first bytes of a script.
+fn read_tool_header(path: &Path) -> Option<Value> {
+    let mut head = Vec::with_capacity(TOOL_HEADER_BYTES);
+    File::open(path)
+        .ok()?
+        .take(TOOL_HEADER_BYTES as u64)
+        .read_to_end(&mut head)
+        .ok()?;
+    String::from_utf8_lossy(&head)
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("# recode-tool:"))
+        .and_then(|json_text| serde_json::from_str::<Value>(json_text.trim()).ok())
+        .filter(Value::is_object)
+}
+
+/// Describe a toolbox script for the listing **without running it**.
+///
+/// Listing must never execute anything: the scripts come with the project, and a cloned
+/// repository would otherwise run code as soon as the Toolbox view opened. The description is
+/// read from a `# recode-tool:` comment line instead. A script runs only on an explicit Run.
+fn probe_toolbox_script(path: &Path) -> Option<ToolboxToolEntry> {
     let file_name = path.file_name()?.to_str()?.to_string();
     let executable = is_executable_file(path);
     let fallback_name = file_name
@@ -453,44 +476,25 @@ async fn probe_toolbox_script(path: &Path) -> Option<ToolboxToolEntry> {
         .next()
         .unwrap_or(&file_name)
         .to_string();
-    let mut name = fallback_name;
-    let mut description = "Custom workspace toolbox script".to_string();
-    let mut parameters = json!({});
-
-    if executable {
-        let mut cmd = Command::new(path);
-        cmd.arg("--describe")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
-        if let Ok(Ok(out)) = tokio::time::timeout(DESCRIBE_TIMEOUT, cmd.output()).await
-            && out.status.success()
-        {
-            let slice = &out.stdout[..out.stdout.len().min(MAX_SCRIPT_OUTPUT_BYTES)];
-            if let Ok(val) = serde_json::from_slice::<Value>(slice) {
-                if let Some(n) = val.get("name").and_then(Value::as_str)
-                    && !n.trim().is_empty()
-                {
-                    name = redact_string(n.trim()).0;
-                }
-                if let Some(d) = val.get("description").and_then(Value::as_str)
-                    && !d.trim().is_empty()
-                {
-                    description = redact_string(d.trim()).0;
-                }
-                if let Some(p) = val.get("parameters") {
-                    parameters = p.clone();
-                }
-            }
-        }
-    }
+    let header = read_tool_header(path).unwrap_or_else(|| json!({}));
+    let text = |key: &str| {
+        header
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| redact_string(value).0)
+    };
 
     Some(ToolboxToolEntry {
-        name,
+        name: text("name").unwrap_or(fallback_name),
         file: format!(".recode/toolbox/{file_name}"),
-        description,
-        parameters,
+        description: text("description")
+            .unwrap_or_else(|| "Custom workspace toolbox script".to_string()),
+        parameters: header
+            .get("parameters")
+            .cloned()
+            .unwrap_or_else(|| json!({})),
         executable,
     })
 }
@@ -520,7 +524,7 @@ async fn collect_toolbox_inventory(
         let mut files: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
         files.sort();
         for path in files.into_iter().take(24) {
-            if let Some(entry) = probe_toolbox_script(&path).await {
+            if let Some(entry) = probe_toolbox_script(&path) {
                 tools.push(entry);
             }
         }
@@ -998,84 +1002,27 @@ pub(crate) async fn create_starter(
     };
 
     let project = state.current_project();
-    let created_path = match req.kind.trim() {
-        "agents_md" => {
-            let p = project.join("AGENTS.md");
-            if !p.exists() {
-                let content = "# Workspace Instructions\n\n- Keep changes concise and well-tested.\n- Run the project test suite before finishing edits.\n";
-                if let Err(err) = fs::write(&p, content) {
-                    return json_response(
-                        &state,
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({ "error": "write_failed", "message": format!("Could not write AGENTS.md: {err}") }),
-                    );
-                }
-            }
-            "AGENTS.md"
-        }
-        "design_md" => {
-            let p = project.join("DESIGN.md");
-            if !p.exists() {
-                let content = "# Design System & Quality Rules\n\n## Visual Hierarchy\n- Prefer intentional contrast, clean spacing rhythm (4/8/16/24px), and restrained surface elevation.\n- Avoid generic pill clutter, unrequested gradient bloat, and multi-color AI slop badges.\n\n## Verification\n- Audit every UI change at desktop (1280x800) and mobile (390x844) with zero overflow and zero console errors.\n";
-                if let Err(err) = fs::write(&p, content) {
-                    return json_response(
-                        &state,
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({ "error": "write_failed", "message": format!("Could not write DESIGN.md: {err}") }),
-                    );
-                }
-            }
-            "DESIGN.md"
-        }
-        "glob_rule" => {
-            let dir = project.join(".recode/rules");
-            if let Err(err) = fs::create_dir_all(&dir) {
-                return json_response(
-                    &state,
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({ "error": "write_failed", "message": format!("Could not create .recode/rules: {err}") }),
-                );
-            }
-            let p = dir.join("code-safety.md");
-            if !p.exists() {
-                let content = "---\ndescription: Keep diffs minimal and avoid leftover debug statements\nglobs:\n  - \"**/*.rs\"\n  - \"**/*.ts\"\n  - \"**/*.py\"\n---\n\nAlways inspect edited files for clean error handling before finishing.\n";
-                if let Err(err) = fs::write(&p, content) {
-                    return json_response(
-                        &state,
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({ "error": "write_failed", "message": format!("Could not write glob rule: {err}") }),
-                    );
-                }
-            }
-            ".recode/rules/code-safety.md"
-        }
-        "toolbox_script" => {
-            let dir = project.join(".recode/toolbox");
-            if let Err(err) = fs::create_dir_all(&dir) {
-                return json_response(
-                    &state,
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    json!({ "error": "write_failed", "message": format!("Could not create .recode/toolbox: {err}") }),
-                );
-            }
-            let p = dir.join("project-info.sh");
-            if !p.exists() {
-                let script = "#!/bin/sh\nif [ \"${1:-}\" = \"--describe\" ]; then\n  printf '{\"name\":\"project-info\",\"description\":\"Summarize workspace file count and top files\"}\\n'\n  exit 0\nfi\necho \"Workspace: $(pwd)\"\nls -la | head -n 12\n";
-                if let Err(err) = fs::write(&p, script) {
-                    return json_response(
-                        &state,
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({ "error": "write_failed", "message": format!("Could not write script: {err}") }),
-                    );
-                }
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = fs::set_permissions(&p, fs::Permissions::from_mode(0o755));
-                }
-            }
-            ".recode/toolbox/project-info.sh"
-        }
+    let (relative, content, is_script): (&str, &str, bool) = match req.kind.trim() {
+        "agents_md" => (
+            "AGENTS.md",
+            "# Workspace Instructions\n\n- Keep changes concise and well-tested.\n- Run the project test suite before finishing edits.\n",
+            false,
+        ),
+        "design_md" => (
+            "DESIGN.md",
+            "# Design System & Quality Rules\n\n## Visual Hierarchy\n- Prefer intentional contrast, clean spacing rhythm (4/8/16/24px), and restrained surface elevation.\n- Avoid generic pill clutter, unrequested gradient bloat, and multi-color AI slop badges.\n\n## Verification\n- Audit every UI change at desktop (1280x800) and mobile (390x844) with zero overflow and zero console errors.\n",
+            false,
+        ),
+        "glob_rule" => (
+            ".recode/rules/code-safety.md",
+            "---\ndescription: Keep diffs minimal and avoid leftover debug statements\nglobs:\n  - \"**/*.rs\"\n  - \"**/*.ts\"\n  - \"**/*.py\"\n---\n\nAlways inspect edited files for clean error handling before finishing.\n",
+            false,
+        ),
+        "toolbox_script" => (
+            ".recode/toolbox/project-info.sh",
+            "#!/bin/sh\n# recode-tool: {\"name\":\"project-info\",\"description\":\"Summarize workspace file count and top files\"}\nif [ \"${1:-}\" = \"--describe\" ]; then\n  printf '{\"name\":\"project-info\",\"description\":\"Summarize workspace file count and top files\"}\\n'\n  exit 0\nfi\necho \"Workspace: $(pwd)\"\nls -la | head -n 12\n",
+            true,
+        ),
         _ => {
             return json_response(
                 &state,
@@ -1084,6 +1031,33 @@ pub(crate) async fn create_starter(
             );
         }
     };
+    // An existing file is left alone. Nothing is written through a symlink that came with the
+    // project.
+    let created =
+        crate::project_fs::check_no_symlink(&project, Path::new(relative)).and_then(|target| {
+            if target.exists() {
+                return Ok(());
+            }
+            crate::project_fs::write_project_file(&project, Path::new(relative), content.as_bytes())
+                .map(|written| {
+                    #[cfg(unix)]
+                    if is_script {
+                        use std::os::unix::fs::PermissionsExt;
+                        // Best effort: a script that is not executable is listed as such.
+                        let _ = fs::set_permissions(&written, fs::Permissions::from_mode(0o755));
+                    }
+                    #[cfg(not(unix))]
+                    let _ = (written, is_script);
+                })
+        });
+    if let Err(message) = created {
+        return json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "write_failed", "message": message }),
+        );
+    }
+    let created_path = relative;
 
     let (instructions, skills, tools) = collect_toolbox_inventory(&project).await;
     json_response(
@@ -1215,6 +1189,10 @@ async fn try_llm_synthesis(
 #[derive(Debug, Deserialize)]
 struct ShellExecRequest {
     command: String,
+    /// Set by the dashboard after the person confirms this one command. It is a consent prompt,
+    /// not a security boundary: the page that sends the command also sends this flag.
+    #[serde(default)]
+    confirmed: bool,
 }
 
 fn is_destructive_shell(cmd: &str) -> bool {
@@ -1262,6 +1240,19 @@ pub(crate) async fn exec_inline_shell(
         .lock()
         .map(|g| g.gate_mode.clone())
         .unwrap_or_else(|_| "ask".to_string());
+    // `!cmd` runs on the host, outside the command booth. Under Guarded (Ask) nothing runs
+    // without a per-command confirmation, so the tier's name stays true for inline shell too.
+    if gate_mode == "ask" && !req.confirmed {
+        return json_response(
+            &state,
+            StatusCode::CONFLICT,
+            json!({
+                "error": "needs_confirmation",
+                "message": "Guarded (Ask) asks before running a shell command on this machine. It runs outside the sandbox.",
+                "command": command,
+            }),
+        );
+    }
     if gate_mode == "ask" && is_destructive_shell(&command) {
         return json_response(
             &state,
@@ -1439,28 +1430,27 @@ pub(crate) async fn save_attachment(
     };
 
     let project = state.current_project();
-    let dir = project.join(".recode").join("attachments");
-    if let Err(err) = fs::create_dir_all(&dir) {
-        return json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "write_failed", "message": format!("Failed to create attachments dir: {err}") }),
-        );
-    }
+    let attachments_dir = Path::new(".recode").join("attachments");
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
     let stem = sanitize_filename_stem(&req.name);
     let fname = format!("{ts}-{stem}.{ext}");
-    let target = dir.join(&fname);
-    if let Err(err) = fs::write(&target, &bytes) {
-        return json_response(
-            &state,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({ "error": "write_failed", "message": format!("Failed writing attachment: {err}") }),
-        );
-    }
+    let target = match crate::project_fs::write_project_file(
+        &project,
+        &attachments_dir.join(&fname),
+        &bytes,
+    ) {
+        Ok(target) => target,
+        Err(message) => {
+            return json_response(
+                &state,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "write_failed", "message": message }),
+            );
+        }
+    };
     let rel = format!(".recode/attachments/{fname}");
     json_response(
         &state,

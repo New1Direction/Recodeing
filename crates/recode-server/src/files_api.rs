@@ -248,6 +248,14 @@ pub(crate) async fn read_file(
     )
 }
 
+/// True when the deepest ancestor of `path` that already exists resolves inside `canon_root`.
+/// Directories created below that ancestor are new, real directories, so they stay inside too.
+fn nearest_existing_ancestor_is_within(path: &Path, canon_root: &Path) -> bool {
+    path.ancestors()
+        .find_map(|ancestor| std::fs::canonicalize(ancestor).ok())
+        .is_some_and(|canon| canon.starts_with(canon_root))
+}
+
 pub(crate) async fn write_file(
     State(state): State<Arc<Shared>>,
     headers: HeaderMap,
@@ -281,6 +289,15 @@ pub(crate) async fn write_file(
     };
     let abs = project.join(&rel_path);
     if let Some(parent) = abs.parent() {
+        // Check before creating anything: a symlinked directory inside the workspace must not
+        // let `create_dir_all` make directories outside it.
+        if !nearest_existing_ancestor_is_within(parent, &canon_root) {
+            return bad_request(
+                &state,
+                "bad_request",
+                "Target directory escapes workspace root.",
+            );
+        }
         if let Err(err) = fs::create_dir_all(parent).await {
             return json_response(
                 &state,
@@ -630,5 +647,32 @@ pub(crate) async fn get_graph(State(state): State<Arc<Shared>>, headers: HeaderM
             json!({ "ok": true, "graph": graph }),
         ),
         Err(message) => bad_request(&state, "graph_failed", &message),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::nearest_existing_ancestor_is_within;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_directory_cannot_place_new_directories_outside_the_workspace() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        let outside = temp.path().join("outside");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+        let canon_root = std::fs::canonicalize(&root).unwrap();
+
+        assert!(nearest_existing_ancestor_is_within(
+            &root.join("src").join("new").join("deeper"),
+            &canon_root
+        ));
+        assert!(!nearest_existing_ancestor_is_within(
+            &root.join("link").join("new").join("deeper"),
+            &canon_root
+        ));
+        assert!(!outside.join("new").exists());
     }
 }

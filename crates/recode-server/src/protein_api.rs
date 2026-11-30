@@ -521,15 +521,14 @@ fn load_trials(project: &Path) -> Vec<ProteinTrial> {
 }
 
 fn save_trials(project: &Path, trials: &[ProteinTrial]) -> Result<(), String> {
-    let path = storage_path(project);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|err| err.to_string())?;
-    }
     let payload = serde_json::to_string_pretty(&PersistedTrials {
         trials: trials.to_vec(),
     })
     .map_err(|err| err.to_string())?;
-    fs::write(path, payload).map_err(|err| err.to_string())
+    let relative = Path::new(".recode")
+        .join("protein")
+        .join("harness_trials.json");
+    crate::project_fs::write_project_file(project, &relative, payload.as_bytes()).map(|_| ())
 }
 
 fn project_complexity_bias(project: &Path) -> f64 {

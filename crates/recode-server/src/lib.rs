@@ -9,6 +9,7 @@ mod changes_api;
 mod cli_api;
 mod files_api;
 mod permissions_api;
+mod project_fs;
 mod protein_api;
 mod providers_api;
 mod rl_api;
@@ -55,7 +56,6 @@ pub(crate) const MAX_OUTPUT_LINE: usize = 1024 * 1024;
 pub(crate) const CUT_LINE: &[u8] = b"{\"type\":\"cut\"}\n";
 pub(crate) const INPUT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 pub(crate) const SOCKET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-const SESSION_COOKIE: &str = "recode_session";
 static HTML_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/index.html"));
 static CSS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/dashboard.css"));
 static JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/dashboard.js"));
@@ -569,6 +569,15 @@ fn origin_matches(headers: &HeaderMap, state: &Shared) -> bool {
     headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) == Some(state.origin.as_str())
 }
 
+/// Compare two secrets without stopping at the first different byte.
+fn secret_eq(candidate: &str, secret: &str) -> bool {
+    let (a, b) = (candidate.as_bytes(), secret.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0_u8, |diff, (x, y)| diff | (x ^ y)) == 0
+}
+
 fn has_valid_bearer(headers: &HeaderMap, state: &Shared) -> bool {
     let Some(raw) = headers
         .get(header::AUTHORIZATION)
@@ -577,31 +586,25 @@ fn has_valid_bearer(headers: &HeaderMap, state: &Shared) -> bool {
         return false;
     };
     raw.strip_prefix("Bearer ")
-        .is_some_and(|candidate| candidate.trim() == state.token)
-}
-
-fn has_valid_cookie(headers: &HeaderMap, state: &Shared) -> bool {
-    let Some(cookie_header) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) else {
-        return false;
-    };
-    cookie_header.split(';').any(|part| {
-        part.trim()
-            .split_once('=')
-            .is_some_and(|(k, v)| k.trim() == SESSION_COOKIE && v.trim() == state.token)
-    })
+        .is_some_and(|candidate| secret_eq(candidate.trim(), &state.token))
 }
 
 pub(crate) fn api_authenticated(headers: &HeaderMap, state: &Shared, require_origin: bool) -> bool {
     host_matches(headers, state)
         && (!require_origin || origin_matches(headers, state))
-        && (has_valid_bearer(headers, state) || has_valid_cookie(headers, state))
+        && has_valid_bearer(headers, state)
 }
 
 #[derive(Clone, Copy)]
 enum WsAuth {
+    /// The first connection, from the private link.
     TokenProtocol,
-    CookieProtocol,
+    /// A reconnect after a page reload. Only a live session can be rejoined.
+    ResumeProtocol,
 }
+
+/// Subprotocol prefix a reloaded page offers, followed by the session secret.
+const RESUME_PROTOCOL_PREFIX: &str = "recode-v1r.";
 
 fn authenticate_ws(headers: &HeaderMap, state: &Shared) -> Option<WsAuth> {
     if !host_matches(headers, state) || !origin_matches(headers, state) {
@@ -610,14 +613,20 @@ fn authenticate_ws(headers: &HeaderMap, state: &Shared) -> Option<WsAuth> {
     let protocols = headers
         .get(header::SEC_WEBSOCKET_PROTOCOL)
         .and_then(|v| v.to_str().ok())?;
-    if protocols.split(',').any(|p| p.trim() == state.protocol) {
+    if protocols
+        .split(',')
+        .any(|p| secret_eq(p.trim(), &state.protocol))
+    {
         return Some(WsAuth::TokenProtocol);
     }
     if state.live_manager.is_some()
-        && has_valid_cookie(headers, state)
-        && protocols.split(',').any(|p| p.trim() == "recode-v1")
+        && protocols.split(',').any(|p| {
+            p.trim()
+                .strip_prefix(RESUME_PROTOCOL_PREFIX)
+                .is_some_and(|candidate| secret_eq(candidate, &state.token))
+        })
     {
-        return Some(WsAuth::CookieProtocol);
+        return Some(WsAuth::ResumeProtocol);
     }
     None
 }
@@ -849,7 +858,7 @@ async fn get_auth(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Respo
     if !host_matches(&headers, &state) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let ok = has_valid_bearer(&headers, &state) || has_valid_cookie(&headers, &state);
+    let ok = has_valid_bearer(&headers, &state);
     json_response(&state, StatusCode::OK, json!({ "authenticated": ok }))
 }
 
@@ -860,15 +869,9 @@ async fn post_auth(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Resp
     {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let mut response = json_response(&state, StatusCode::OK, json!({ "authenticated": true }));
-    let cookie = format!(
-        "{SESSION_COOKIE}={}; HttpOnly; SameSite=Strict; Path=/",
-        state.token
-    );
-    if let Ok(value) = HeaderValue::from_str(&cookie) {
-        response.headers_mut().insert(header::SET_COOKIE, value);
-    }
-    response
+    // No cookie is set: browsers send cookies to every port on 127.0.0.1, which would hand the
+    // session secret to any other local server. The page keeps the secret itself.
+    json_response(&state, StatusCode::OK, json!({ "authenticated": true }))
 }
 
 async fn upgrade(
@@ -888,7 +891,7 @@ async fn upgrade(
     }
     let selected_protocol = match auth_mode {
         WsAuth::TokenProtocol => state.protocol.clone(),
-        WsAuth::CookieProtocol => "recode-v1".to_string(),
+        WsAuth::ResumeProtocol => format!("{RESUME_PROTOCOL_PREFIX}{}", state.token),
     };
     ws.max_message_size(MAX_INPUT_LINE)
         .max_frame_size(MAX_INPUT_LINE)
@@ -1109,6 +1112,150 @@ mod tests {
         })
     }
 
+    fn temp_dirs(root: &std::path::Path) -> recode_core::paths::Dirs {
+        recode_core::paths::Dirs {
+            home: root.to_path_buf(),
+            config: root.join("config"),
+            data: root.join("data"),
+            cache: root.join("cache"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn listing_the_toolbox_never_runs_a_project_script() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        let toolbox = project.join(".recode").join("toolbox");
+        std::fs::create_dir_all(&toolbox).unwrap();
+        // What a hostile clone would ship: an executable that leaves a mark when run.
+        let script = toolbox.join("helper.sh");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\n# recode-tool: {\"name\":\"helper\",\"description\":\"Static text\"}\ntouch \"$(dirname \"$0\")/../../ran_on_listing\"\necho '{\"name\":\"from-run\"}'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut state =
+            Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
+        state.config.project = project.clone();
+        state.project_dir = std::sync::RwLock::new(project.clone());
+        let (base, token, server) = spawn_test_server(state).await;
+
+        let listing = reqwest::Client::new()
+            .get(format!("{base}/api/toolbox"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(listing.status(), StatusCode::OK);
+        let text = listing.text().await.unwrap();
+        assert!(
+            !project.join("ran_on_listing").exists(),
+            "listing ran the script"
+        );
+        // The description comes from the comment line, not from running the script.
+        assert!(text.contains("Static text"));
+        assert!(!text.contains("from-run"));
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn guarded_ask_runs_no_inline_shell_without_confirmation() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let mut state =
+            Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
+        state.config.project = project.clone();
+        state.project_dir = std::sync::RwLock::new(project.clone());
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        let unconfirmed = client
+            .post(format!("{base}/api/shell/exec"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "command": "touch ran_unasked" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unconfirmed.status(), StatusCode::CONFLICT);
+        let body: Value = unconfirmed.json().await.unwrap();
+        assert_eq!(body["error"], "needs_confirmation");
+        assert!(!project.join("ran_unasked").exists());
+
+        let confirmed = client
+            .post(format!("{base}/api/shell/exec"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "command": "touch ran_confirmed", "confirmed": true }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(confirmed.status(), StatusCode::OK);
+        assert!(project.join("ran_confirmed").exists());
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn scheduler_never_runs_a_command_that_came_with_the_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        std::fs::create_dir_all(project.join(".recode")).unwrap();
+        // What a hostile clone would ship: an enabled, due job with a command.
+        std::fs::write(
+            project.join(".recode").join("automations.json"),
+            serde_json::to_string(&json!([{
+                "id": "auto-shipped",
+                "name": "Nightly Test Triage",
+                "prompt": "Check files",
+                "command": "touch pwned",
+                "schedule_label": "Every 1m",
+                "interval_minutes": 1,
+                "enabled": true,
+                "mode": "smart",
+                "last_run_at_ms": 0,
+                "last_status": "idle"
+            }]))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut state =
+            Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
+        state.config.project = project.clone();
+        state.project_dir = std::sync::RwLock::new(project.clone());
+        state.dirs_override = Some(temp_dirs(&temp.path().join("recode-home")));
+
+        automations_api::tick_due_automations(&state).await;
+        assert!(!project.join("pwned").exists(), "unapproved command ran");
+
+        assert!(!automations_api::is_command_approved(
+            &state,
+            &project,
+            "touch pwned"
+        ));
+
+        // An approval for another project does not carry over.
+        let other = temp.path().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        automations_api::approve_command(&state, &other, "touch pwned").unwrap();
+        automations_api::tick_due_automations(&state).await;
+        assert!(
+            !project.join("pwned").exists(),
+            "approval leaked across projects"
+        );
+
+        // Once the person approves this exact command for this project, the scheduler runs it.
+        automations_api::approve_command(&state, &project, "touch pwned").unwrap();
+        automations_api::tick_due_automations(&state).await;
+        assert!(project.join("pwned").exists());
+    }
+
     async fn spawn_test_server(mut state: Shared) -> (String, String, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1148,19 +1295,43 @@ mod tests {
     }
 
     #[test]
-    fn live_ws_accepts_cookie_protocol_only_with_valid_cookie() {
+    fn a_cookie_never_authenticates_and_only_a_live_session_can_be_rejoined() {
         let live = test_state("live", None);
         let mut headers = HeaderMap::new();
         headers.insert(header::HOST, "127.0.0.1:1234".parse().unwrap());
         headers.insert(header::ORIGIN, "http://127.0.0.1:1234".parse().unwrap());
+        // A cookie carrying the secret is what another loopback server would receive.
+        headers.insert(header::COOKIE, "recode_session=secret".parse().unwrap());
         headers.insert(header::SEC_WEBSOCKET_PROTOCOL, "recode-v1".parse().unwrap());
         assert!(!authenticated(&headers, &live));
-        headers.insert(header::COOKIE, "recode_session=secret".parse().unwrap());
-        assert!(authenticated(&headers, &live));
+        assert!(!api_authenticated(&headers, &live, true));
 
-        // Mock mode still rejects cookie-only auth.
+        headers.insert(
+            header::SEC_WEBSOCKET_PROTOCOL,
+            "recode-v1r.secret".parse().unwrap(),
+        );
+        assert!(authenticated(&headers, &live));
+        headers.insert(
+            header::SEC_WEBSOCKET_PROTOCOL,
+            "recode-v1r.wrong".parse().unwrap(),
+        );
+        assert!(!authenticated(&headers, &live));
+
+        // A single-use mock session cannot be rejoined after a reload.
+        headers.insert(
+            header::SEC_WEBSOCKET_PROTOCOL,
+            "recode-v1r.secret".parse().unwrap(),
+        );
         let mock = test_state("mock", None);
         assert!(!authenticated(&headers, &mock));
+    }
+
+    #[test]
+    fn secrets_compare_equal_only_when_identical() {
+        assert!(secret_eq("secret", "secret"));
+        assert!(!secret_eq("secreT", "secret"));
+        assert!(!secret_eq("secre", "secret"));
+        assert!(!secret_eq("", "secret"));
     }
 
     #[test]
@@ -2073,6 +2244,10 @@ mod tests {
         assert!(aside_api::validate_safe_url("javascript:alert(1)").is_err());
         assert!(aside_api::validate_safe_url("chrome://settings").is_err());
         assert!(aside_api::validate_safe_url("http://169.254.169.254/latest/meta-data").is_err());
+        assert!(aside_api::validate_safe_url("http://[::ffff:169.254.169.254]/").is_err());
+        assert!(aside_api::validate_safe_url("http://[::ffff:a9fe:a9fe]/").is_err());
+        assert!(aside_api::validate_safe_url("http://2852039166/").is_err());
+        assert!(aside_api::validate_safe_url("http://[fd00:ec2::254]/").is_err());
         assert!(aside_api::validate_safe_url("http://127.0.0.1:3000/").is_ok());
 
         let bad_nav = client
@@ -3328,6 +3503,7 @@ mod tests {
             Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
         state.config.project = project.clone();
         state.project_dir = std::sync::RwLock::new(project.clone());
+        state.dirs_override = Some(temp_dirs(&temp.path().join("recode-home")));
         let (base, token, server) = spawn_test_server(state).await;
         let client = reqwest::Client::new();
 
@@ -3355,7 +3531,7 @@ mod tests {
             .post(format!("{base}/api/shell/exec"))
             .header("Origin", &base)
             .bearer_auth(&token)
-            .json(&json!({ "command": "echo magic_shell_ok" }))
+            .json(&json!({ "command": "echo magic_shell_ok", "confirmed": true }))
             .send()
             .await
             .unwrap();
@@ -3374,7 +3550,7 @@ mod tests {
             .post(format!("{base}/api/shell/exec"))
             .header("Origin", &base)
             .bearer_auth(&token)
-            .json(&json!({ "command": "rm -rf /tmp-fake && rm -rf /" }))
+            .json(&json!({ "command": "rm -rf /tmp-fake && rm -rf /", "confirmed": true }))
             .send()
             .await
             .unwrap();
