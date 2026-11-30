@@ -68,6 +68,11 @@ struct RevertHunkRequest {
 }
 
 #[derive(Debug, Deserialize)]
+struct CommitRequest {
+    message: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct RewindRequest {
     checkpoint_id: String,
 }
@@ -290,6 +295,13 @@ async fn collect_changed_files(project: &Path) -> Result<(Vec<ChangedFileView>, 
     Ok((files, more_omitted))
 }
 
+async fn current_branch(project: &Path) -> String {
+    match run_git(project, &["rev-parse", "--abbrev-ref", "HEAD"]).await {
+        Ok((true, out, _)) if !out.trim().is_empty() => out.trim().to_string(),
+        _ => "HEAD".to_string(),
+    }
+}
+
 pub(crate) async fn get_changes(
     State(state): State<Arc<Shared>>,
     headers: HeaderMap,
@@ -311,6 +323,7 @@ pub(crate) async fn get_changes(
             StatusCode::OK,
             json!({
                 "is_git_repo": false,
+                "branch": serde_json::Value::Null,
                 "project": project.to_string_lossy(),
                 "files": [],
                 "more_omitted": false,
@@ -319,12 +332,14 @@ pub(crate) async fn get_changes(
         );
     }
 
+    let branch = current_branch(&project).await;
     match collect_changed_files(&project).await {
         Ok((files, more_omitted)) => json_response(
             &state,
             StatusCode::OK,
             json!({
                 "is_git_repo": true,
+                "branch": branch,
                 "project": project.to_string_lossy(),
                 "files": files,
                 "more_omitted": more_omitted,
@@ -787,6 +802,174 @@ pub(crate) async fn rewind_checkpoint(
             &state,
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({ "error": "rewind_failed", "message": redact_string(&msg).0 }),
+        ),
+    }
+}
+
+pub(crate) async fn commit_changes(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    if body.len() > MAX_BODY_BYTES {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Request body too large." }),
+        );
+    }
+    let Ok(text) = std::str::from_utf8(&body) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Request body must be UTF-8 JSON." }),
+        );
+    };
+    let Ok(val) = recode_line::parse_unique_json(text) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Malformed JSON request." }),
+        );
+    };
+    let Ok(req) = serde_json::from_value::<CommitRequest>(val) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Missing commit message." }),
+        );
+    };
+    let msg = req.message.trim();
+    if msg.is_empty() || msg.len() > 200 || msg.chars().any(char::is_control) {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Commit message must be 1..=200 clean characters." }),
+        );
+    }
+
+    let project = state.current_project();
+    if !is_git_repo(&project).await {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "not_git_repo", "message": "Git commit requires a Git workspace." }),
+        );
+    }
+
+    if let Ok((false, _, err)) = run_git(&project, &["add", "-A"]).await {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "commit_failed", "message": redact_string(err.trim()).0 }),
+        );
+    }
+
+    match run_git(&project, &["commit", "-m", msg]).await {
+        Ok((true, _, _)) => {
+            let commit_sha = match run_git(&project, &["rev-parse", "--short", "HEAD"]).await {
+                Ok((true, s, _)) => s.trim().to_string(),
+                _ => String::new(),
+            };
+            let branch = current_branch(&project).await;
+            let checkpoints = state
+                .checkpoints
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            let (files, more_omitted) = collect_changed_files(&project)
+                .await
+                .unwrap_or_default();
+            json_response(
+                &state,
+                StatusCode::OK,
+                json!({
+                    "is_git_repo": true,
+                    "branch": branch,
+                    "committed": true,
+                    "commit_sha": commit_sha,
+                    "project": project.to_string_lossy(),
+                    "files": files,
+                    "more_omitted": more_omitted,
+                    "checkpoints": checkpoints,
+                }),
+            )
+        }
+        Ok((false, out, err)) => {
+            let detail = if err.trim().is_empty() { out.trim() } else { err.trim() };
+            json_response(
+                &state,
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "commit_failed", "message": redact_string(detail).0 }),
+            )
+        }
+        Err(e) => json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "commit_failed", "message": redact_string(&e).0 }),
+        ),
+    }
+}
+
+pub(crate) async fn push_changes(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    let project = state.current_project();
+    if !is_git_repo(&project).await {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "not_git_repo", "message": "Git push requires a Git workspace." }),
+        );
+    }
+
+    let mut cmd = Command::new("git");
+    cmd.args(["push"])
+        .current_dir(&project)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let Ok(child) = cmd.spawn() else {
+        return json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "ok": false, "message": "Could not launch git push." }),
+        );
+    };
+    match tokio::time::timeout(Duration::from_secs(20), child.wait_with_output()).await {
+        Ok(Ok(out)) => {
+            let combined = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let cleaned = redact_string(combined.trim()).0;
+            if out.status.success() {
+                json_response(
+                    &state,
+                    StatusCode::OK,
+                    json!({ "ok": true, "output": cleaned }),
+                )
+            } else {
+                json_response(
+                    &state,
+                    StatusCode::BAD_REQUEST,
+                    json!({ "ok": false, "message": cleaned }),
+                )
+            }
+        }
+        _ => json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "ok": false, "message": "git push timed out after 20s." }),
         ),
     }
 }

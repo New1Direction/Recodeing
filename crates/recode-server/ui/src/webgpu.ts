@@ -38,12 +38,26 @@ export type LinuxExecFn = (
   cmd: string,
 ) => Promise<{ ok: boolean; stdout: string; stderr: string; exit_code: number }>;
 
+export type ByokProvider = "openrouter" | "anthropic" | "openai";
+
+export interface ByokConfig {
+  readonly enabled: boolean;
+  readonly provider: ByokProvider;
+  readonly model: string;
+  readonly apiKey: string;
+  readonly persistLocal: boolean;
+}
+
 export interface RecodeWebGpuApi {
   readonly models: readonly WebGpuModelSpec[];
   readonly activeModelId: string | null;
   isMlcLoaded(): boolean;
   lastTokPerSec(): number;
   resetHistory(): void;
+  getByokConfig(): ByokConfig;
+  setByokConfig(cfg: Partial<ByokConfig>): ByokConfig;
+  clearByokConfig(): ByokConfig;
+  isByokActive(): boolean;
   unloadModel(): Promise<void>;
   probeWebGpu(): Promise<WebGpuHardwareStatus>;
   runComputeBenchmark(): Promise<WebGpuBenchResult>;
@@ -107,6 +121,168 @@ let mlcLive = false;
 let lastTokS = 0;
 let lastProbe: WebGpuHardwareStatus | null = null;
 const chatHistory: Array<{ role: "user" | "assistant"; content: string }> = [];
+
+const BYOK_STORAGE_KEY = "recode.byok.v1";
+const DEFAULT_BYOK_MODELS: Record<ByokProvider, string> = {
+  openrouter: "anthropic/claude-sonnet-4",
+  anthropic: "claude-sonnet-4-20250514",
+  openai: "gpt-4.1-mini",
+};
+
+function readInitialByok(): ByokConfig {
+  for (const store of [
+    () => window.sessionStorage?.getItem(BYOK_STORAGE_KEY),
+    () => window.localStorage?.getItem(BYOK_STORAGE_KEY),
+  ]) {
+    try {
+      const raw = store();
+      if (!raw) continue;
+      const p = JSON.parse(raw);
+      const prov = p?.provider === "anthropic" || p?.provider === "openai" ? p.provider : "openrouter";
+      return {
+        enabled: Boolean(p?.enabled && p?.apiKey),
+        provider: prov,
+        model: String(p?.model || DEFAULT_BYOK_MODELS[prov]),
+        apiKey: String(p?.apiKey || ""),
+        persistLocal: Boolean(p?.persistLocal),
+      };
+    } catch {
+      // Ignore storage parse failures.
+    }
+  }
+  return {
+    enabled: false,
+    provider: "openrouter",
+    model: DEFAULT_BYOK_MODELS.openrouter,
+    apiKey: "",
+    persistLocal: false,
+  };
+}
+
+let byokConfig: ByokConfig = readInitialByok();
+
+export function getByokConfig(): ByokConfig {
+  return byokConfig;
+}
+
+export function isByokActive(): boolean {
+  return Boolean(byokConfig.enabled && byokConfig.apiKey.trim());
+}
+
+export function setByokConfig(next: Partial<ByokConfig>): ByokConfig {
+  const prov =
+    next.provider === "anthropic" || next.provider === "openai" || next.provider === "openrouter"
+      ? next.provider
+      : byokConfig.provider;
+  const apiKey = next.apiKey !== undefined ? String(next.apiKey).trim() : byokConfig.apiKey;
+  const model = next.model !== undefined && String(next.model).trim()
+    ? String(next.model).trim()
+    : next.provider && next.provider !== byokConfig.provider
+      ? DEFAULT_BYOK_MODELS[prov]
+      : byokConfig.model || DEFAULT_BYOK_MODELS[prov];
+  const persistLocal =
+    next.persistLocal !== undefined ? Boolean(next.persistLocal) : byokConfig.persistLocal;
+  const enabled = next.enabled !== undefined ? Boolean(next.enabled && apiKey) : Boolean(apiKey);
+  byokConfig = { enabled, provider: prov, model, apiKey, persistLocal };
+  try {
+    const serialized = JSON.stringify(byokConfig);
+    window.sessionStorage?.setItem(BYOK_STORAGE_KEY, serialized);
+    if (persistLocal) {
+      window.localStorage?.setItem(BYOK_STORAGE_KEY, serialized);
+    } else {
+      window.localStorage?.removeItem(BYOK_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota errors.
+  }
+  return byokConfig;
+}
+
+export function clearByokConfig(): ByokConfig {
+  byokConfig = {
+    enabled: false,
+    provider: byokConfig.provider,
+    model: DEFAULT_BYOK_MODELS[byokConfig.provider],
+    apiKey: "",
+    persistLocal: false,
+  };
+  try {
+    window.sessionStorage?.removeItem(BYOK_STORAGE_KEY);
+    window.localStorage?.removeItem(BYOK_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors.
+  }
+  return byokConfig;
+}
+
+async function callByokCompletion(
+  cfg: ByokConfig,
+  messages: Array<{ role: string; content: string }>,
+): Promise<string> {
+  if (cfg.provider === "anthropic") {
+    const sys = messages
+      .filter((m) => m.role === "system")
+      .map((m) => m.content)
+      .join("\n\n");
+    const convo = messages
+      .filter((m) => m.role !== "system")
+      .map((m) => ({
+        role: m.role === "assistant" ? "assistant" : "user",
+        content: m.content,
+      }));
+    const res = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": cfg.apiKey,
+        "anthropic-version": "2023-06-01",
+        "anthropic-dangerous-direct-browser-access": "true",
+      },
+      body: JSON.stringify({
+        model: cfg.model || DEFAULT_BYOK_MODELS.anthropic,
+        max_tokens: 1400,
+        system: sys || undefined,
+        messages: convo,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.error?.message || `Anthropic HTTP ${res.status}`);
+    }
+    const blocks = Array.isArray(data?.content) ? data.content : [];
+    return blocks
+      .filter((b: any) => b?.type === "text" && typeof b.text === "string")
+      .map((b: any) => b.text)
+      .join("");
+  }
+
+  const endpoint =
+    cfg.provider === "openai"
+      ? "https://api.openai.com/v1/chat/completions"
+      : "https://openrouter.ai/api/v1/chat/completions";
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    authorization: `Bearer ${cfg.apiKey}`,
+  };
+  if (cfg.provider === "openrouter") {
+    headers["x-title"] = "Recodeing Browser OS";
+  }
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      model: cfg.model || DEFAULT_BYOK_MODELS[cfg.provider],
+      messages,
+      temperature: 0.25,
+      max_tokens: 1400,
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error?.message || `${cfg.provider} HTTP ${res.status}`);
+  }
+  return String(data?.choices?.[0]?.message?.content || "");
+}
 
 export function isMlcLoaded(): boolean {
   return Boolean(mlcEngine && mlcLive);
@@ -516,8 +692,9 @@ export async function runBrowserPrompt(
   const lower = clean.toLowerCase();
   const toolsUsed: string[] = [];
 
-  // 1. Live @mlc-ai/web-llm WebGPU multi-step autonomous agent loop (up to 4 turns)
-  if (mlcEngine && mlcLive) {
+  // 1. Live BYOK Frontier Model OR @mlc-ai/web-llm WebGPU 4-step autonomous agent loop
+  const useByok = isByokActive();
+  if (useByok || (mlcEngine && mlcLive)) {
     let filesList: string[] = [];
     if (wasmApi) {
       try {
@@ -526,8 +703,9 @@ export async function runBrowserPrompt(
         filesList = [];
       }
     }
+    const runtimeLabel = useByok ? `BYOK ${byokConfig.provider}/${byokConfig.model}` : "WebGPU";
     const sysPrompt =
-      `You are Recodeing running inside the user's browser on WebGPU with access to \`/work\` files: ${filesList.join(", ")}. ` +
+      `You are Recodeing running inside the user's browser (${runtimeLabel}) with access to \`/work\` files: ${filesList.join(", ")}. ` +
       `You may invoke tools using \`\`\`tool JSON blocks: ` +
       `{"tool":"read_file","path":"..."}, {"tool":"write_file","path":"...","content":"..."}, ` +
       `{"tool":"edit_file","path":"...","target":"...","replacement":"..."}, ` +
@@ -548,18 +726,25 @@ export async function runBrowserPrompt(
         const t0 = performance.now();
         let tokens = 0;
         let acc = "";
-        const stream = await mlcEngine.chat.completions.create({
-          messages,
-          stream: true,
-          temperature: 0.25,
-          max_tokens: 512,
-        });
-        for await (const chunk of stream) {
-          const delta = chunk?.choices?.[0]?.delta?.content || "";
-          if (delta) {
-            tokens += 1;
-            acc += delta;
-            onDelta?.(delta);
+        if (useByok) {
+          acc = await callByokCompletion(byokConfig, messages);
+          const words = acc.split(/\s+/).filter(Boolean).length;
+          tokens = Math.max(1, words);
+          onDelta?.(acc);
+        } else {
+          const stream = await mlcEngine.chat.completions.create({
+            messages,
+            stream: true,
+            temperature: 0.25,
+            max_tokens: 512,
+          });
+          for await (const chunk of stream) {
+            const delta = chunk?.choices?.[0]?.delta?.content || "";
+            if (delta) {
+              tokens += 1;
+              acc += delta;
+              onDelta?.(delta);
+            }
           }
         }
         const secs = Math.max(0.05, (performance.now() - t0) / 1000);
@@ -595,8 +780,12 @@ export async function runBrowserPrompt(
       while (chatHistory.length > 16) chatHistory.shift();
       return { text: fullTranscript, toolsUsed, tokPerSec: lastTokS, steps: stepCount };
     } catch (err) {
-      mlcLive = false;
-      onDelta?.(`\n(WebGPU stream interrupted: ${String(err)})\n`);
+      if (!useByok) mlcLive = false;
+      const errNote = `\n(${runtimeLabel} request failed: ${String(err)})\n`;
+      onDelta?.(errNote);
+      if (useByok) {
+        return { text: fullTranscript + errNote, toolsUsed, tokPerSec: 0, steps: stepCount };
+      }
     }
   }
 
@@ -717,6 +906,10 @@ const recodeWebGpu: RecodeWebGpuApi = {
   isMlcLoaded,
   lastTokPerSec,
   resetHistory,
+  getByokConfig,
+  setByokConfig,
+  clearByokConfig,
+  isByokActive,
   unloadModel,
   probeWebGpu,
   runComputeBenchmark,

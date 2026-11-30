@@ -5159,6 +5159,67 @@ body.is-resizing * {
   gap: 6px;
 }
 
+.editor-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px 0;
+  background: var(--card);
+  border-bottom: 1px solid var(--border-soft);
+  overflow-x: auto;
+}
+
+.editor-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 7px 7px 0 0;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.editor-tab:hover {
+  color: var(--text);
+  background: rgba(196, 181, 253, 0.06);
+}
+
+.editor-tab.active {
+  color: var(--text);
+  background: var(--bg);
+  border-color: var(--border-soft);
+}
+
+.editor-tab-dirty {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #fbbf24;
+  flex-shrink: 0;
+}
+
+.editor-tab-close {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.editor-tab-close:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.08);
+}
+
 .editor-wrap {
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr);
@@ -5181,23 +5242,159 @@ body.is-resizing * {
   overflow: hidden;
 }
 
+.editor-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 360px;
+  height: 100%;
+  overflow: hidden;
+}
+
+.editor-highlight,
 .editor-textarea {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  min-height: 360px;
-  min-width: 0;
+  margin: 0;
   padding: 10px 12px;
   border: 0;
-  background: transparent;
-  color: var(--text);
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.55;
-  resize: none;
-  outline: none;
+  letter-spacing: 0;
   tab-size: 2;
   white-space: pre;
+  box-sizing: border-box;
   overflow: auto;
+}
+
+.editor-highlight {
+  pointer-events: none;
+  color: var(--text);
+  background: transparent;
+  z-index: 1;
+}
+
+.editor-textarea {
+  z-index: 2;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--text);
+  resize: none;
+  outline: none;
+}
+
+.editor-textarea::selection {
+  background: rgba(196, 181, 253, 0.28);
+  color: transparent;
+}
+
+.editor-textarea::placeholder {
+  color: var(--muted);
+}
+
+/* Syntax highlight tokens (CSP-safe DOM spans) */
+.tok-kw { color: #c4b5fd; font-weight: 500; }
+.tok-str { color: #a7f3d0; }
+.tok-com { color: #6e6c82; font-style: italic; }
+.tok-num { color: #fbbf24; }
+.tok-fn { color: #7dd3fc; }
+.tok-tag { color: #fda4af; }
+
+/* ANSI SGR terminal spans */
+.ansi-bold { font-weight: 600; }
+.ansi-dim { opacity: 0.65; }
+.ansi-30 { color: #52525b; }
+.ansi-31, .ansi-91 { color: #fb7185; }
+.ansi-32, .ansi-92 { color: #6ee7b7; }
+.ansi-33, .ansi-93 { color: #fde047; }
+.ansi-34, .ansi-94 { color: #93c5fd; }
+.ansi-35, .ansi-95 { color: #d8b4fe; }
+.ansi-36, .ansi-96 { color: #67e8f9; }
+.ansi-37, .ansi-97 { color: #f4f4f5; }
+.ansi-90 { color: #a1a1aa; }
+
+/* BYOK Frontier section in WebGPU / Browser OS card */
+.byok-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-soft);
+}
+
+.byok-grid {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+}
+
+.byok-grid select,
+.byok-grid input {
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background-color: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.byok-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.byok-remember-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.byok-btn-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Git branch + commit bar inside Changes modal */
+.changes-commit-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  flex-wrap: wrap;
+}
+
+.changes-branch-pill {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.changes-commit-bar input {
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+}
+
+@media (max-width: 700px) {
+  .byok-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .protein-source-pill {
