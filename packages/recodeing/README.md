@@ -4,6 +4,8 @@ Zero-dependency JavaScript launcher for **Recodeing**. On first run it downloads
 
 ## Quick Start
 
+> Not published to npm yet. The commands below work once it is.
+
 ```bash
 # Run without installing permanently (Bun or Node)
 bunx recodeing --version

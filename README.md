@@ -1,106 +1,110 @@
 # Recodeing
 
-![Recodeing Workspace Dashboard showing Space Grotesk typography, pure crystal orb controls, inline diff bar, and completed agent turn.](docs/assets/live-dashboard.png)
+![The Recodeing dashboard: a chat thread, an inline diff bar and a completed agent turn.](docs/assets/live-dashboard.png)
 
-**Local-first AI coding IDE, terminal TUI, agent browser, and multi-agent workspace written in Rust — works with any frontier or local model, or zero-install right in your browser.**
+**A local coding agent written in Rust: a terminal assistant (`recode`), a loopback-only browser
+dashboard, and a multi-role swarm that proposes changes for you to review.**
 
-[**Launch Browser OS (Zero Install)**](https://new1direction.github.io/Recodeing/) · [**Quick Install**](#quick-install) · [**Terminal TUI & Shortcuts**](#terminal-tui--dashboard-ergonomics) · [**Documentation**](docs/README.md) · [**Interactive Field Guide**](docs/explorer.html)
+Recodeing is an early build. The command-line agent and its tests are the most settled part; the
+dashboard and the browser-only mode change quickly. This page says what was checked and how, and
+what was not. See the [launch checklist](docs/LAUNCH_CHECKLIST.md) for open work.
 
----
-
-## Why Recodeing?
-
-| Capability | Recodeing | Typical Terminal CLI | Typical Cloud IDE |
-| --- | --- | --- | --- |
-| **Runtime & Speed** | Single static Rust binary (`~150 KB` gzipped dashboard UI) | Heavy Node/Electron runtime | Heavy Electron desktop app |
-| **Models & Privacy** | Anthropic, OpenAI, OpenRouter, Ollama/vLLM, or offline demo | Single vendor lock-in | Cloud-gated subscriptions |
-| **Zero-Install Mode** | Full Browser OS (WebGPU + Wasm + OPFS + Alpine `unkernel`) | Not available | Server-hosted only |
-| **Built-in IDE** | Multi-tab Files Editor, folder tree, `⌘F` replace, `⌘L` Ask Chat | Terminal-only | Separate editor tabs |
-| **Parallel Worktrees** | Isolated `recode/...` branches, inline `Diff`, 1-click `Open PR` | Manual git worktree scripts | Limited background runs |
-| **Agent Browser** | Built-in CDP/DOM ref automation + human-in-the-loop takeover | External MCP hacks | Extension-dependent |
-| **Terminal TUI** | Rounded Ratatui TUI with `↑/↓` history, `/diff`, `/mode`, `Shift+Tab`, `@file`, `!shell` | Basic REPL or fixed shortcuts | None / external terminal |
+[Install](#install) · [Offline demo](#start-with-the-offline-demo) · [Documentation](docs/README.md) · [Safety and boundaries](docs/SAFETY.md)
 
 ---
 
-## Quick Install
+## What it does
+
+| Area | What you get | How far it has been checked |
+| --- | --- | --- |
+| Terminal agent | `recode` runs one agent in your project, as a terminal UI, a plain REPL or a one-shot `-x` run with JSON output. | Covered by the test suite with a mock provider and local test servers. |
+| Model providers | `--provider anthropic`, `openai`, `openrouter` or `local` (an OpenAI-compatible server). | Tested against recorded and scripted responses. The chat adapter has not been verified against a real gateway. |
+| Permissions | `--gate ask` asks before changes; `--booth required` runs shell commands in an OS sandbox that restricts writes and network, not reads. | The CLI default is `--gate free --booth off`. Pass both flags on any project you care about. |
+| Dashboard | `recode dashboard` serves a single-session page on `127.0.0.1` with chat, a file editor, saved sessions, Git worktree threads and a sandbox terminal. | The offline demo was run by hand on macOS. The server is covered by tests; the page itself has few. |
+| Local swarm | Two scouts read a filtered copy, a builder edits a separate copy, a reviewer reports. Nothing is applied until you apply a plan. | Scripted runs only. Fixed responses exercise the workflow, not model quality. |
+| Durable goals | A four-role goal on a workspace host with containers, budgets and recorded state. | Needs Linux and Docker. The full suite runs only on a disposable host. |
+| Browser-only mode | A [hosted page](https://new1direction.github.io/Recodeing/) that runs the dashboard UI in the browser with in-browser storage. | Experimental. It is deployed from `main`; it is not covered by the checks here. |
+
+Recodeing has not been benchmarked against other coding agents and is not at feature parity with
+them. [Competitive roadmap](docs/COMPETITIVE_GAPS.md) records the known gaps.
+
+---
+
+## Install
+
+macOS (Apple Silicon and Intel) and Linux (x86-64 and arm64) have prebuilt binaries on the
+[releases page](https://github.com/New1Direction/Recodeing/releases). The installer downloads the
+latest one, checks its SHA-256 against the release, and puts `recode` in `~/.local/bin`:
 
 ```sh
-# Homebrew (macOS & Linux — recommended)
-brew install New1Direction/tap/recodeing
-
-# One-line shell installer (macOS & Linux, SHA256-verified)
 curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
-
-# Bun / npm launcher (downloads & SHA256-verifies the official Rust binary)
-bunx recodeing --version
 ```
 
-- **Try instantly with zero API keys:** `recode dashboard --demo` or `recode desktop --demo` (or open the [Zero-Install Browser OS](https://new1direction.github.io/Recodeing/)).
-- **Interactive Terminal TUI:** `cd your-repo && recode` (supports Anthropic, OpenAI, OpenRouter, or `--provider local`).
-- **Desktop Window:** `recode desktop` (or build `Recodeing.app` via [`scripts/build-macos-app.sh`](scripts/build-macos-app.sh)).
+Read [`install.sh`](install.sh) first if you prefer; it is short. Set `RECODE_VERSION=v0.2.0` to
+pin a release or `RECODE_INSTALL_DIR` to choose the directory. A Homebrew formula and an npm
+launcher exist in this repository ([`packaging/`](packaging/homebrew/recode.rb),
+[`packages/`](packages/recodeing/README.md)) but neither is published yet.
 
----
-
-## Product Tour
-
-### Multi-Tab Files & Editor IDE (`⌘F`, `⌘L` Ask Chat)
-Browse your workspace tree with Git status indicators, inline create/rename/duplicate/delete, Find & Replace (`⌘F`), Markdown preview, and `⌘L` to send any highlighted lines directly to Chat.
-
-![Recodeing multi-tab Files IDE showing folder tree, Python syntax highlighting, and keyboard status bar.](docs/assets/files-ide.png)
-
-### Parallel Git Worktree Threads & History
-Spawn background tasks in isolated Git worktrees without interrupting Chat, inspect diffs inline (`Diff`), or push and open a pull request (`Open PR`).
-
-![Recodeing History and Parallel Worktree Command Bar in a frameless dark workspace.](docs/assets/history-threads.png)
-
-### Rules, Skills, Toolbox Scripts & Agent Pipeline
-Auto-discover `AGENTS.md`, scoped `.agents`/`.claude` skills, self-describing `.recode/toolbox` scripts, smart model routing (`Fast` / `Plan` / `Team`), and lifecycle hooks.
-
-![Recodeing Rules & Tools view showing AGENTS.md, Workspace Skills, and .recode/toolbox sections.](docs/assets/rules-tools.png)
-
-<details>
-<summary>Screenshot: Zero-Install Browser OS (WebGPU + Wasm + OPFS)</summary>
-
-![Recodeing Browser OS running in strict-CSP Web mode with in-browser OPFS edits and Changes badge.](docs/assets/browser-os.png)
-
-</details>
-
----
-
-## Terminal TUI & Dashboard Ergonomics
-
-Designed to feel effortless for **first-time users** (`?` quick-guide modal, live `/` slash-command suggestions, clickable prompt starters, safe `Guarded · Ask` permission defaults) and **fast under your fingers** for experienced engineers:
-
-- **`⌘K` / `/cmd` Palette**: Jump to any view, split pane, model mix, permission tier, or theme in two keystrokes.
-- **`↑ / ↓` Prompt History**: Recall past prompts cleanly in both the Terminal TUI and Web/Desktop composer while preserving unsent drafts.
-- **`Shift+Tab` Mode Cycling**: Toggle `Rush`, `Smart`, `Deep`, or `Plan` modes cleanly without leaving the keyboard.
-- **`@file` & `!shell`**: Autocomplete project files (`Tab`) or run local shell diagnostics (`!git status`, `/diff`) with zero LLM tokens spent.
-- **TUI Power Commands**: `/help`, `/clear` (`Ctrl+L`), `/status`, `/cost`, `/mode`, `/thinking`, `/diff`, `/shortcuts`, `/theme`, `/sandbox`, `/handoff`, `/rewind`.
-- **Native Screenshot Vision (`⌘V`)**: Paste screenshots straight into the composer as `Block::Image` context.
-
-[Understand the project](docs/EXPLAINED.md) · [Workspace & Durable Goals](docs/IMORB.md) · [Dashboard & Editor Guide](docs/DASHBOARD.md) · [Safety & Boundaries](docs/SAFETY.md)
-
-> **Safety note:** Review generated diffs yourself before merging. Model requests can include project data and incur provider charges. Normal CLI mode defaults to allowing edits unless `--gate ask` is passed; the web/desktop dashboard starts in `Guarded · Ask` or `Full Access` depending on launch configuration. Read [safety and boundaries](docs/SAFETY.md) before running on sensitive repositories.
-
-## Start with the offline demo
-
-Try the dashboard without an AI account using a prebuilt binary (`recode dashboard --demo`, `recode desktop --demo`, or `bunx recodeing dashboard --demo`), or build from source with Git, Rust 1.92+, Cargo, and a C/C++ toolchain:
+To build from source you need Git, Rust 1.92 or newer, Cargo and a C/C++ toolchain:
 
 ```sh
 git clone https://github.com/New1Direction/Recodeing.git
 cd Recodeing
 cargo build --locked
+```
+
+The examples below use `./target/debug/recode`; with an installed binary, use `recode`.
+
+## Start with the offline demo
+
+```sh
 ./target/debug/recode dashboard --demo
 ```
 
 Open the private link printed in the terminal, click **Try the demo**, and send the suggested
-task. The conversation is scripted and uses a temporary project; no AI provider is contacted.
-Keep the terminal open while you use it and press Ctrl-C there when finished. Building may
-download dependencies. See the [dashboard guide](docs/DASHBOARD.md) for controls and limits.
+task. The conversation is scripted and runs in a temporary sample project; no AI provider is
+contacted. Keep the terminal open while you use it and press Ctrl-C there when finished.
+`recode desktop --demo` opens the same page in an app-style window. See the
+[dashboard guide](docs/DASHBOARD.md) for controls and limits.
 
-Already have a project and a model account? See [Try it](#try-it) for a real conversation,
-or start the [live dashboard](docs/DASHBOARD.md#try-it-without-an-ai-account) with your selected
-project and provider. Requests to a real model may include project content and can incur charges.
+## Dashboard tour
+
+The file editor shows the project tree with Git status and has find and replace, a Markdown
+preview, and a shortcut that sends selected lines to the chat.
+
+![The Files view: a folder tree, a Python file with syntax highlighting, and a status bar.](docs/assets/files-ide.png)
+
+A thread runs a task in its own Git worktree on a `recode/...` branch. You can read its diff and,
+with the GitHub CLI installed, open a pull request from it.
+
+![The History view with the worktree thread command bar.](docs/assets/history-threads.png)
+
+The Rules & Tools view lists the project's `AGENTS.md`, its skills and its `.recode/toolbox`
+scripts, and holds the permission tier.
+
+![The Rules & Tools view listing AGENTS.md, workspace skills and toolbox scripts.](docs/assets/rules-tools.png)
+
+Screenshots are from the offline demo and may trail the current build.
+
+**Dashboard permissions.** The dashboard starts in `Guarded · Ask` unless you launch it otherwise.
+In that tier the agent asks before changes, a `!command` typed in the composer asks before it
+runs, and background threads may edit only inside their own worktree. A scheduled automation
+that arrived with a project never runs until you run it once yourself. `Full Access` removes
+those prompts. Limits: anyone who has the private link has the same authority you do, `!command`
+runs outside the sandbox, and a confirmation is a prompt, not isolation.
+
+## Terminal
+
+`recode` with no arguments opens the terminal UI in the current project. `/help` lists its
+commands; `@` completes file names and `!` runs a shell command without a model request.
+`--no-tui` gives a plain line-based prompt, and `-x "task"` runs one task and exits.
+
+[Understand the project](docs/EXPLAINED.md) · [Workspace and durable goals](docs/IMORB.md) · [Dashboard and editor guide](docs/DASHBOARD.md) · [Safety and boundaries](docs/SAFETY.md)
+
+> **Safety note:** Review generated diffs yourself before merging. Model requests can include
+> project data and incur provider charges. The command line defaults to allowing edits and
+> unsandboxed commands unless you pass `--gate ask --booth required`. Read
+> [safety and boundaries](docs/SAFETY.md) before running on sensitive repositories.
 
 ## Choose how to work
 
@@ -111,7 +115,7 @@ project and provider. Requests to a real model may include project content and c
 | **Durable goal** | Goal workers use separate containerized workspaces, with recorded state, checks, and budgets. | Follow a longer task through a managed host. |
 
 For a live browser view of a normal conversation, run `recode dashboard` and open its private
-local link. After building, try `./target/debug/recode dashboard --demo` without an AI account.
+local link.
 The [dashboard and editor guide](docs/DASHBOARD.md) covers the controls, VS Code and Neovim
 launchers, and their limits. The dashboard does not yet display swarm runs or durable goals.
 
@@ -216,18 +220,9 @@ trusting the project's MCP settings and approving that server's reviewed definit
 
 </details>
 
-## Offline demo
+## Scripted examples
 
-After building, try the browser dashboard with no AI account or model call:
-
-```sh
-./target/debug/recode dashboard --demo
-```
-
-Open its private link and choose **Try the demo**. Its answers are scripted and its project is
-temporary; see the [dashboard guide](docs/DASHBOARD.md) for setup and limits.
-
-You can also run a scripted swarm:
+These run with fixed responses and no model call. To run a scripted swarm from the repository root after building:
 
 ```sh
 RECODE_CHECKOUT="$PWD"
@@ -348,6 +343,7 @@ See the [full safety guide](docs/SAFETY.md), [workspace limits](docs/IMORB.md#li
 
 ## License
 
-The Recodeing workspace package metadata declares `MIT OR Apache-2.0`. This checkout does not
-currently include root license text files; review the bundled runtime's own metadata and
-attribution before redistribution.
+Licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE) or the
+[MIT license](LICENSE-MIT), at your option. The adopted procedures under `orbd/agent/skills/`
+keep their own [MIT notice](orbd/agent/skills/LICENSE). Third-party dependencies have their own
+licenses; no complete third-party notice file is included yet.

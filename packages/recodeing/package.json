@@ -2,7 +2,7 @@
   "name": "recodeing",
   "version": "0.2.0",
   "description": "Recodeing CLI, TUI, and local Browser OS launcher — downloads and verifies the official Rust binary via SHA256.",
-  "license": "MIT",
+  "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
     "url": "https://github.com/New1Direction/Recodeing.git"
