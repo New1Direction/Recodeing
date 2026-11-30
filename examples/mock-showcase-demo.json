@@ -1,0 +1,57 @@
+{
+  "format": "recode-mock@v1",
+  "steps": [
+    {
+      "delay_ms": 80,
+      "chunk_delay_ms": 14,
+      "chunks": 10,
+      "reasoning": "Inspecting src/server.py and src/cache.py to trace request routing and storage before designing the TTL cache and rate limiter.",
+      "tool_calls": [
+        {
+          "name": "read_file",
+          "input": { "path": "src/server.py" }
+        },
+        {
+          "name": "read_file",
+          "input": { "path": "src/cache.py" }
+        }
+      ]
+    },
+    {
+      "delay_ms": 60,
+      "chunk_delay_ms": 14,
+      "chunks": 10,
+      "reasoning": "Replacing the unbounded dict cache with an OrderedDict TTL LRU cache, adding a sliding-window limiter in src/server.py, and updating tests/test_cache.py.",
+      "tool_calls": [
+        {
+          "name": "patch_files",
+          "input": {
+            "edits": [
+              {
+                "path": "src/cache.py",
+                "old_text": "class SimpleCache:\n    def __init__(self):\n        self._store = {}\n\n    def get(self, key):\n        return self._store.get(key)\n\n    def set(self, key, value):\n        self._store[key] = value",
+                "new_text": "from collections import OrderedDict\nimport time\n\n\nclass TTLCache:\n    def __init__(self, max_size=256, ttl_seconds=60.0):\n        self.max_size = max_size\n        self.ttl_seconds = ttl_seconds\n        self._store = OrderedDict()\n\n    def get(self, key):\n        entry = self._store.get(key)\n        if entry is None:\n            return None\n        value, expires_at = entry\n        if time.monotonic() >= expires_at:\n            del self._store[key]\n            return None\n        self._store.move_to_end(key)\n        return value\n\n    def set(self, key, value):\n        expires_at = time.monotonic() + self.ttl_seconds\n        self._store[key] = (value, expires_at)\n        self._store.move_to_end(key)\n        while len(self._store) > self.max_size:\n            self._store.popitem(last=False)"
+              },
+              {
+                "path": "src/server.py",
+                "old_text": "from src.cache import SimpleCache\n\ncache = SimpleCache()\n\n\ndef handle_request(path, compute):\n    cached = cache.get(path)\n    if cached is not None:\n        return {\"status\": 200, \"cached\": True, \"body\": cached}\n    body = compute(path)\n    cache.set(path, body)\n    return {\"status\": 200, \"cached\": False, \"body\": body}",
+                "new_text": "from collections import defaultdict, deque\nimport time\nfrom src.cache import TTLCache\n\ncache = TTLCache(max_size=256, ttl_seconds=60.0)\n_rate_windows = defaultdict(deque)\n\n\ndef allow_client(client_ip, limit=60, window_seconds=60.0):\n    now = time.monotonic()\n    bucket = _rate_windows[client_ip]\n    while bucket and now - bucket[0] >= window_seconds:\n        bucket.popleft()\n    if len(bucket) >= limit:\n        return False\n    bucket.append(now)\n    return True\n\n\ndef handle_request(path, compute, client_ip=\"127.0.0.1\"):\n    if not allow_client(client_ip):\n        return {\"status\": 429, \"error\": \"rate_limited\"}\n    cached = cache.get(path)\n    if cached is not None:\n        return {\"status\": 200, \"cached\": True, \"body\": cached}\n    body = compute(path)\n    cache.set(path, body)\n    return {\"status\": 200, \"cached\": False, \"body\": body}"
+              },
+              {
+                "path": "tests/test_cache.py",
+                "old_text": "from src.cache import SimpleCache\n\n\ndef test_roundtrip():\n    c = SimpleCache()\n    c.set(\"k\", \"v\")\n    assert c.get(\"k\") == \"v\"",
+                "new_text": "from src.cache import TTLCache\nfrom src.server import handle_request\n\n\ndef test_ttl_and_lru_eviction():\n    c = TTLCache(max_size=2, ttl_seconds=30.0)\n    c.set(\"a\", 1)\n    c.set(\"b\", 2)\n    c.set(\"c\", 3)\n    assert c.get(\"a\") is None\n    assert c.get(\"b\") == 2\n    assert c.get(\"c\") == 3\n\n\ndef test_server_caches_and_returns_200():\n    calls = []\n    res1 = handle_request(\"/health\", lambda p: (calls.append(p) or \"ok\"))\n    res2 = handle_request(\"/health\", lambda p: (calls.append(p) or \"ok\"))\n    assert res1[\"cached\"] is False\n    assert res2[\"cached\"] is True\n    assert len(calls) == 1"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "delay_ms": 60,
+      "chunk_delay_ms": 12,
+      "chunks": 14,
+      "text": "Added a bounded **TTL LRU cache** and **sliding-window rate limiter**, and updated the cache test suite.\n\n### Changes Implemented\n\n1. **TTL LRU Cache (`src/cache.py`):** Replaced `SimpleCache` with `TTLCache(max_size=256, ttl_seconds=60.0)` backed by `OrderedDict`, expiring stale keys on read and evicting least-recently-used entries when over capacity.\n2. **Sliding-Window Rate Guard (`src/server.py`):** Added `allow_client()` before cache lookup in `handle_request()` so bursts beyond `limit` return HTTP `429` (`rate_limited`) while cache hits avoid recomputation.\n3. **Test Coverage (`tests/test_cache.py`):** Added `test_ttl_and_lru_eviction()` and `test_server_caches_and_returns_200()` to verify capacity eviction and single-evaluation caching.\n\nAll 3 files are staged cleanly in this demo Git repository — click **Review** below the thread or inspect **Changes** to view line-by-line diffs."
+    }
+  ]
+}

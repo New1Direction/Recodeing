@@ -9,7 +9,68 @@ use std::path::{Component, Path};
 pub const EDITOR_INPUT_MAX_BYTES: u64 = 32 * 1024;
 pub const SELECTION_MAX_BYTES: usize = 8 * 1024;
 const PATH_MAX_BYTES: usize = 1024;
-pub const DEMO_SCRIPT: &str = include_str!("../../../examples/mock-ask-choice.json");
+pub const DEMO_SCRIPT: &str = include_str!("../../../examples/mock-showcase-demo.json");
+
+/// Populate the offline `--demo` workspace with a small multi-file Python service
+/// and best-effort initial Git commit so live diffs and `Files` work out of the box.
+pub fn seed_demo_project(project: &Path) -> Result<()> {
+    let src_dir = project.join("src");
+    let tests_dir = project.join("tests");
+    std::fs::create_dir_all(&src_dir).context("cannot create demo src directory")?;
+    std::fs::create_dir_all(&tests_dir).context("cannot create demo tests directory")?;
+
+    std::fs::write(
+        project.join("README.md"),
+        "# Mini Service Demo\n\nStarter workspace for the offline Recodeing showcase.\n",
+    )
+    .context("cannot seed demo README.md")?;
+
+    std::fs::write(
+        src_dir.join("cache.py"),
+        "class SimpleCache:\n    def __init__(self):\n        self._store = {}\n\n    def get(self, key):\n        return self._store.get(key)\n\n    def set(self, key, value):\n        self._store[key] = value\n",
+    )
+    .context("cannot seed demo src/cache.py")?;
+
+    std::fs::write(
+        src_dir.join("server.py"),
+        "from src.cache import SimpleCache\n\ncache = SimpleCache()\n\n\ndef handle_request(path, compute):\n    cached = cache.get(path)\n    if cached is not None:\n        return {\"status\": 200, \"cached\": True, \"body\": cached}\n    body = compute(path)\n    cache.set(path, body)\n    return {\"status\": 200, \"cached\": False, \"body\": body}\n",
+    )
+    .context("cannot seed demo src/server.py")?;
+
+    std::fs::write(
+        tests_dir.join("test_cache.py"),
+        "from src.cache import SimpleCache\n\n\ndef test_roundtrip():\n    c = SimpleCache()\n    c.set(\"k\", \"v\")\n    assert c.get(\"k\") == \"v\"\n",
+    )
+    .context("cannot seed demo tests/test_cache.py")?;
+
+    let git = if Path::new("/usr/bin/git").exists() {
+        "/usr/bin/git"
+    } else {
+        "git"
+    };
+    let _ = std::process::Command::new(git)
+        .args(["init", "-q"])
+        .current_dir(project)
+        .status();
+    let _ = std::process::Command::new(git)
+        .args(["config", "user.name", "Recodeing Demo"])
+        .current_dir(project)
+        .status();
+    let _ = std::process::Command::new(git)
+        .args(["config", "user.email", "demo@recodeing.local"])
+        .current_dir(project)
+        .status();
+    let _ = std::process::Command::new(git)
+        .args(["add", "-A"])
+        .current_dir(project)
+        .status();
+    let _ = std::process::Command::new(git)
+        .args(["commit", "-q", "-m", "Initial demo workspace"])
+        .current_dir(project)
+        .status();
+
+    Ok(())
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -126,5 +187,27 @@ mod tests {
         let mut extra_line = input("a", "x");
         extra_line.push(b'\n');
         assert!(read_editor_selection(extra_line.as_slice()).is_err());
+    }
+
+    #[test]
+    fn demo_seed_files_match_showcase_script_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        seed_demo_project(dir.path()).unwrap();
+        let script: serde_json::Value = serde_json::from_str(DEMO_SCRIPT).unwrap();
+        let steps = script["steps"].as_array().unwrap();
+        assert!(steps.len() >= 3);
+        let edits = steps[1]["tool_calls"][0]["input"]["edits"]
+            .as_array()
+            .unwrap();
+        assert_eq!(edits.len(), 3);
+        for edit in edits {
+            let rel = edit["path"].as_str().unwrap();
+            let old_text = edit["old_text"].as_str().unwrap();
+            let content = std::fs::read_to_string(dir.path().join(rel)).unwrap();
+            assert!(
+                content.contains(old_text),
+                "seeded {rel} missing expected snippet"
+            );
+        }
     }
 }

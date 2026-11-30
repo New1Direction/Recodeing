@@ -715,8 +715,10 @@ async fn run_cli() -> Result<()> {
                 let demo_dir = if demo {
                     let temp = recode_tools::private_tempdir("recode-demo-", None)
                         .context("cannot create demo workspace")?;
-                    std::fs::create_dir(temp.path().join("project"))
+                    let demo_project = temp.path().join("project");
+                    std::fs::create_dir(&demo_project)
                         .context("cannot create demo project")?;
+                    dashboard::seed_demo_project(&demo_project)?;
                     let script = temp.path().join("mock.json");
                     std::fs::write(&script, dashboard::DEMO_SCRIPT)
                         .context("cannot prepare demo script")?;
@@ -825,6 +827,7 @@ async fn run_cli() -> Result<()> {
                 } else {
                     (None, None, None, None, None)
                 };
+                let gate_mode = if demo { "free" } else { "ask" };
                 let intro = recode_server::SessionIntro {
                     mode: mode.into(),
                     provider: if mode == "live" {
@@ -833,7 +836,7 @@ async fn run_cli() -> Result<()> {
                         None
                     },
                     model: if mode == "live" { model.clone() } else { None },
-                    gate: "ask".into(),
+                    gate: gate_mode.into(),
                     booth: "required".into(),
                     editor,
                 };
@@ -843,7 +846,7 @@ async fn run_cli() -> Result<()> {
                 }
                 child_args.extend([
                     "--gate".into(),
-                    "ask".into(),
+                    gate_mode.into(),
                     "--booth".into(),
                     "required".into(),
                     "--live-input".into(),
