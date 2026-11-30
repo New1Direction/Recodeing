@@ -1099,8 +1099,8 @@
                 </div>
                 <textarea
                   id="prompt"
-                  rows="3"
-                  placeholder="Ask anything… (/ commands, @ files, ! shell, ⌘V screenshot)"
+                  rows="1"
+                  placeholder="Ask anything… (/ commands, @ files, ! shell)"
                   maxlength="12000"
                 ></textarea>
 
@@ -1276,7 +1276,7 @@
                       ></select>
                     </div>
 
-                    <div class="delivery">
+                    <div class="delivery" hidden>
                       <select id="delivery" aria-label="Message delivery" hidden>
                         <option value="line_up">Queue</option>
                         <option value="punch_in">Steer</option>
@@ -1288,6 +1288,7 @@
                         aria-haspopup="menu"
                         aria-expanded="false"
                         aria-label="Message delivery"
+                        hidden
                       >
                         <span id="delivery-label">Queue</span>
                         <svg

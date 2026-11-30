@@ -864,6 +864,7 @@ function setStatus(label, description = "One local agent session") {
 
 function controls() {
   ui.send.disabled = !connected || !ready || finishing || ended;
+  ui.send.title = active ? "Queue next (Enter)" : "Send (Enter)";
   ui.cut.disabled = !connected || !firstSent || !active || ended;
   ui.finish.disabled = !connected || !firstSent || finishing || ended;
   ui.delivery.disabled = !connected || !ready || finishing || ended;
@@ -2829,22 +2830,28 @@ ui.composer.addEventListener("submit", async (event) => {
   closeOrchestratorMenu();
   closeDeliveryMenu();
   hideSlashPalette();
-  if (pendingAction) {
-    try {
-      await pendingAction;
-    } catch {
-      // Handled by caller.
+  try {
+    if (pendingAction) {
+      try {
+        await pendingAction;
+      } catch {
+        // Handled by caller.
+      }
     }
+    const text = ui.prompt.value;
+    if (!text.trim()) return;
+    const parsed = window.RecodeCommands?.parseInput(text);
+    if (parsed && parsed.kind === "command") {
+      ui.prompt.value = "";
+      syncPromptRows();
+      await executeSlashCommand(parsed);
+      return;
+    }
+    await submitPromptText(text);
+    syncPromptRows();
+  } finally {
+    if (ui.delivery) ui.delivery.value = "line_up";
   }
-  const text = ui.prompt.value;
-  if (!text.trim()) return;
-  const parsed = window.RecodeCommands?.parseInput(text);
-  if (parsed && parsed.kind === "command") {
-    ui.prompt.value = "";
-    await executeSlashCommand(parsed);
-    return;
-  }
-  await submitPromptText(text);
 });
 
 let atSuggestions = [];
@@ -2932,12 +2939,28 @@ function updateAtPalette() {
 }
 
 ui.prompt.addEventListener("input", () => {
+  syncPromptRows();
   updateSlashPalette();
   updateAtPalette();
   syncBangShellState();
 });
 
+const heldSteerKeys = new Set();
+
+ui.prompt.addEventListener("keyup", (event) => {
+  if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+    heldSteerKeys.delete(event.key);
+  }
+});
+
+ui.prompt.addEventListener("blur", () => {
+  heldSteerKeys.clear();
+});
+
 ui.prompt.addEventListener("keydown", (event) => {
+  if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+    heldSteerKeys.add(event.key);
+  }
   const atPal = ui["at-palette"];
   const atOpen = Boolean(atPal && !atPal.hidden && atSuggestions.length > 0);
   const slashPal = ui["slash-palette"];
@@ -3030,8 +3053,18 @@ ui.prompt.addEventListener("keydown", (event) => {
       }
     }
   }
-  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+  if (event.key === "Enter") {
+    if (event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      return;
+    }
     event.preventDefault();
+    const steerChord =
+      (heldSteerKeys.has("ArrowUp") && heldSteerKeys.has("ArrowLeft")) ||
+      (active && (event.metaKey || event.ctrlKey || event.altKey));
+    if (ui.delivery) {
+      ui.delivery.value = steerChord ? "punch_in" : "line_up";
+    }
+    heldSteerKeys.clear();
     ui.composer.requestSubmit();
   }
 });
@@ -9371,6 +9404,12 @@ ui["notify-toggle-btn"]?.addEventListener("click", async () => {
     "ok",
   );
 });
+
+function syncPromptRows() {
+  if (!ui.prompt) return;
+  const lineCount = String(ui.prompt.value || "").split("\n").length;
+  ui.prompt.rows = Math.min(6, Math.max(1, lineCount));
+}
 
 function syncBangShellState() {
   if (!ui.prompt) return;

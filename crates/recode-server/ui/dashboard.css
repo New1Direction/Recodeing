@@ -6923,7 +6923,7 @@ body.is-resizing * {
   border-radius: 16px;
   background: var(--card);
   border: 1px solid var(--border);
-  padding: 12px 14px 10px;
+  padding: 10px 12px 8px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
 }
 
@@ -6932,9 +6932,11 @@ body.is-resizing * {
 }
 
 .composer textarea {
-  min-height: 44px;
-  max-height: 160px;
-  margin: 0 0 8px;
+  min-height: 24px;
+  max-height: 140px;
+  margin: 0 0 6px;
+  resize: none;
+  line-height: 1.45;
 }
 
 .compose-bottom {
@@ -6988,6 +6990,10 @@ body.is-resizing * {
 }
 
 .composer #cut:disabled {
+  display: none;
+}
+
+.composer .delivery {
   display: none;
 }
 
