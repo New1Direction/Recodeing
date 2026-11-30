@@ -10,6 +10,7 @@ mkdir -p dist-web/wasm
 cp crates/recode-server/ui/index.html dist-web/
 cp crates/recode-server/ui/dashboard.css dist-web/
 cp crates/recode-server/ui/manifest.webmanifest dist-web/
+cp crates/recode-server/ui/orb.png dist-web/
 cp crates/recode-server/ui/sw.js dist-web/
 cp crates/recode-server/ui/*.js dist-web/
 cp crates/recode-server/ui/wasm/recode_wasm.js dist-web/wasm/
@@ -33,6 +34,7 @@ p = Path("dist-web/index.html")
 html = p.read_text(encoding="utf-8")
 html = html.replace('href="/dashboard.css"', 'href="./dashboard.css"')
 html = html.replace('href="/manifest.webmanifest"', 'href="./manifest.webmanifest"')
+html = html.replace('href="/orb.png"', 'href="./orb.png"')
 html = html.replace('src="/', 'src="./')
 p.write_text(html, encoding="utf-8")
 PY

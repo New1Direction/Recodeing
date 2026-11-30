@@ -73,6 +73,7 @@ static WASM_BG_ASSET: CachedAsset =
     CachedAsset::new(include_bytes!("../ui/wasm/recode_wasm_bg.wasm"));
 static MANIFEST_ASSET: CachedAsset =
     CachedAsset::new(include_bytes!("../ui/manifest.webmanifest"));
+static ORB_PNG_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/orb.png"));
 static RECEIPT_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/receipt.js"));
 
 struct CachedAsset {
@@ -397,6 +398,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/wasm/recode_wasm.js", get(wasm_js))
         .route("/wasm/recode_wasm_bg.wasm", get(wasm_bg))
         .route("/manifest.webmanifest", get(manifest_json))
+        .route("/orb.png", get(orb_png))
         .route("/receipt.js", get(receipt_js))
         .route("/favicon.ico", get(favicon))
         .route("/session", get(upgrade))
@@ -799,6 +801,9 @@ async fn manifest_json(State(state): State<Arc<Shared>>, headers: HeaderMap) -> 
         "application/manifest+json; charset=utf-8",
         &MANIFEST_ASSET,
     )
+}
+async fn orb_png(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, "image/png", &ORB_PNG_ASSET)
 }
 async fn receipt_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(
@@ -2696,6 +2701,18 @@ mod tests {
         assert_eq!(mf_res.status(), StatusCode::OK);
         let mf_json: Value = mf_res.json().await.unwrap();
         assert_eq!(mf_json["name"], "Recodeing");
+
+        let orb_res = client.get(format!("{base}/orb.png")).send().await.unwrap();
+        assert_eq!(orb_res.status(), StatusCode::OK);
+        assert_eq!(
+            orb_res
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("image/png")
+        );
+        let orb_bytes = orb_res.bytes().await.unwrap();
+        assert!(orb_bytes.starts_with(b"\x89PNG"), "expected valid PNG magic header");
 
         server.abort();
     }
