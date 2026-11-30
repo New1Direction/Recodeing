@@ -62,4 +62,4 @@ before touching code and `docs/NAMES.md` before naming anything.
 | C layer tests | `make -C native test` |
 | C++ engine tests | `make -C engine test` |
 | With sanitizers | `make -C engine test SAN=address,undefined` |
-| Lint | `cargo clippy --workspace --all-targets -- -D warnings` |
+| Format and lint, as CI runs them | `scripts/lint.sh` (`--fix` formats the `crates/` packages) |
