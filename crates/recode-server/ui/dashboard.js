@@ -422,6 +422,62 @@ const ui = Object.fromEntries(
     "labs-view",
     "rail-labs-toggle",
     "rail-labs-list",
+    "rail-threads-badge",
+    "rail-threads-list",
+    "rail-labs-unread",
+    "composer-attachments",
+    "composer-bang-pill",
+    "composer-attach-btn",
+    "composer-file-input",
+    "threads-panel",
+    "threads-count-badge",
+    "thread-prompt-input",
+    "thread-branch-input",
+    "thread-worktree-toggle",
+    "thread-spawn-btn",
+    "thread-feedback",
+    "threads-list",
+    "orch-tab-hooks",
+    "orch-panel-hooks",
+    "gate-hooks-count",
+    "gate-hooks-list",
+    "gate-hook-presets",
+    "gate-hook-event",
+    "gate-hook-matcher",
+    "gate-hook-cmd",
+    "gate-hook-add-btn",
+    "gate-rules-count",
+    "gate-rules-list",
+    "gate-rule-presets",
+    "gate-rule-action",
+    "gate-rule-tool",
+    "gate-rule-cmd",
+    "gate-rule-add-btn",
+    "gate-config-feedback",
+    "orch-tab-automations",
+    "orch-panel-automations",
+    "automations-count-badge",
+    "automations-presets",
+    "auto-name-input",
+    "auto-prompt-input",
+    "auto-cmd-input",
+    "auto-interval-select",
+    "auto-create-btn",
+    "automations-list",
+    "automations-unread-badge",
+    "automations-runs-list",
+    "automations-feedback",
+    "notify-toggle-btn",
+    "changes-pr-bar",
+    "changes-pr-info",
+    "changes-pr-checks",
+    "changes-pr-create-btn",
+    "changes-ci-fix-btn",
+    "changes-comments-bar",
+    "changes-comments-count",
+    "changes-comments-send-btn",
+    "changes-comments-clear-btn",
+    "magic-toast-stack",
   ].map((id) => [id, $(id)]),
 );
 
@@ -818,15 +874,20 @@ function getViewMap() {
 }
 
 function ensureViewLoaded(view) {
-  if (view === "sessions") loadSavedTakes();
+  if (view === "sessions") {
+    loadSavedTakes();
+    void loadThreads();
+  }
   if (view === "swarm") {
     void loadToolbox();
     void loadOrchestratorConfig();
     void loadLearnSuggestions();
+    void loadGateConfig();
   }
   if (view === "labs") {
     void loadOrchestratorConfig();
     void loadProteinState();
+    void loadAutomations();
   }
   if (view === "sandbox") void loadSandboxStatus();
   if (view === "cli") void loadCliStatus();
@@ -1292,6 +1353,20 @@ function createEntryElement(kind, title, tag, text, detail, options = {}) {
     pre.textContent = displayText(detail);
     fold.append(summary, pre);
     body.append(fold);
+  }
+  if (Array.isArray(options.attachments) && options.attachments.length > 0) {
+    const strip = document.createElement("div");
+    strip.className = "entry-attachments";
+    for (const att of options.attachments) {
+      if (typeof att?.dataUrl === "string" && att.dataUrl.startsWith("data:image/")) {
+        const img = document.createElement("img");
+        img.className = "entry-att-thumb";
+        img.src = att.dataUrl;
+        img.alt = safe(att.name || "screenshot");
+        strip.append(img);
+      }
+    }
+    if (strip.childElementCount > 0) body.append(strip);
   }
 
   row.append(icon, body);
@@ -1786,6 +1861,9 @@ function showReady(event) {
   void loadOrchestratorConfig();
   void loadWorkspaces();
   void loadChanges(false);
+  void loadThreads();
+  void loadGateConfig();
+  void loadAutomations();
 syncInspectorVisibility();
   if (event.editor_context !== null && event.editor_context !== undefined)
     showEditorContext(event.editor_context);
@@ -2203,6 +2281,7 @@ function onEvent(event) {
         controls();
         loadSavedTakes();
         void loadChanges(false);
+        maybeAppendPlanApproveBar();
         break;
       case "pending": {
         const count = Number.isSafeInteger(event.count) && event.count > 0 ? event.count : 0;
@@ -2305,14 +2384,28 @@ function onEvent(event) {
 
 async function submitPromptText(text) {
   const cleanText = String(text || "");
-  if (!cleanText.trim()) return false;
+  if (!cleanText.trim() && pendingAttachments.length === 0) return false;
   hideAtPalette();
+
+  if (cleanText.trimStart().startsWith("!") && pendingAttachments.length === 0) {
+    const shellCmd = cleanText.trimStart().slice(1).trim();
+    if (!shellCmd) return false;
+    ui.prompt.value = "";
+    syncBangShellState();
+    await runInlineBangShell(shellCmd);
+    return true;
+  }
+
+  const snapAttachments = pendingAttachments.slice();
   if (standaloneBrowserOs) {
     if (ui["session-config"]) ui["session-config"].open = false;
     firstSent = true;
     active = true;
     ui.prompt.value = "";
-    entry("user", "You", "", cleanText);
+    pendingAttachments = [];
+    renderComposerAttachments();
+    syncBangShellState();
+    entry("user", "You", "", cleanText || "[Image attachment]", "", { attachments: snapAttachments });
     const byok = window.RecodeWebGPU?.getByokConfig?.();
     const isByok = Boolean(window.RecodeWebGPU?.isByokActive?.());
     const assistantLabel = isByok
@@ -2322,7 +2415,7 @@ async function submitPromptText(text) {
     const outText = outRow.querySelector(".entry-body");
     let acc = "";
     const wasmMod = await window.RecodeBrowserOS?.ensureWasm().catch(() => null);
-    let enrichedPrompt = cleanText;
+    let enrichedPrompt = cleanText || "Inspect the attached image(s) carefully.";
     if (wasmMod) {
       try {
         const mentioned = Array.from(cleanText.matchAll(/@([A-Za-z0-9_./-]+)/g)).map((m) => m[1]);
@@ -2335,17 +2428,23 @@ async function submitPromptText(text) {
           }
         }
         if (blocks.length > 0) {
-          enrichedPrompt = `${cleanText}\n\n${blocks.join("\n\n")}`;
+          enrichedPrompt = `${enrichedPrompt}\n\n${blocks.join("\n\n")}`;
         }
       } catch {
         // Ignore read error on non-existent mentions.
       }
     }
     const linuxExec = async (cmd) => window.RecodeBrowserLinux?.exec(cmd, wasmMod);
-    const result = await window.RecodeWebGPU?.runBrowserPrompt(enrichedPrompt, wasmMod, (chunk) => {
-      acc += chunk;
-      if (outText) outText.textContent = acc;
-    }, linuxExec);
+    const result = await window.RecodeWebGPU?.runBrowserPrompt(
+      enrichedPrompt,
+      wasmMod,
+      (chunk) => {
+        acc += chunk;
+        if (outText) outText.textContent = acc;
+      },
+      linuxExec,
+      snapAttachments,
+    );
     if (outText && result?.text) {
       outText.replaceChildren(renderMarkdown(result.text));
     }
@@ -2357,28 +2456,66 @@ async function submitPromptText(text) {
         : `${assistantLabel} finished task`,
     );
     void loadChanges();
+    maybeAppendPlanApproveBar();
     controls();
     return true;
   }
+
+  let outgoingText = cleanText.trim();
+  if (snapAttachments.length > 0) {
+    const uploadedNotes = [];
+    for (const att of snapAttachments) {
+      try {
+        const res = await fetch("/api/attachments", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: apiHeaders(true),
+          body: JSON.stringify({
+            name: att.name,
+            mime: att.mime,
+            data_base64: att.dataUrl,
+            width: att.width,
+            height: att.height,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.relative_path) {
+          uploadedNotes.push(`[Attached screenshot: ${data.relative_path} (${att.width || "?"}x${att.height || "?"})]`);
+        }
+      } catch {
+        // Ignore failed single upload.
+      }
+    }
+    if (uploadedNotes.length > 0) {
+      outgoingText = outgoingText
+        ? `${outgoingText}\n\n${uploadedNotes.join("\n")}`
+        : `Inspect ${uploadedNotes.join(" and ")}`;
+    }
+    pendingAttachments = [];
+    renderComposerAttachments();
+  }
+
   if (activeOrchestrator === "auto") {
-    await routePromptIfAuto(cleanText);
+    await routePromptIfAuto(outgoingText);
   }
   if (
     send({
       type: "user",
       delivery: ui.delivery.value,
-      message: { content: cleanText },
+      message: { content: outgoingText },
     })
   ) {
     if (ui["session-config"]) ui["session-config"].open = false;
     if (!active)
       receiptTracker.observe({
         type: "user",
-        message: { content: [{ type: "text", text: cleanText }] },
+        message: { content: [{ type: "text", text: outgoingText }] },
+        attachments: snapAttachments,
       });
     firstSent = true;
     active = true;
     ui.prompt.value = "";
+    syncBangShellState();
     setStatus("Working", "Waiting for the agent to accept your task");
     controls();
     return true;
@@ -2496,11 +2633,28 @@ function updateAtPalette() {
 ui.prompt.addEventListener("input", () => {
   updateSlashPalette();
   updateAtPalette();
+  syncBangShellState();
 });
 
 ui.prompt.addEventListener("keydown", (event) => {
   const atPal = ui["at-palette"];
   const atOpen = Boolean(atPal && !atPal.hidden && atSuggestions.length > 0);
+  const slashPal = ui["slash-palette"];
+  const slashOpen = Boolean(slashPal && !slashPal.hidden && slashSuggestions.length > 0);
+  if (event.shiftKey && event.key === "Tab" && !atOpen && !slashOpen) {
+    event.preventDefault();
+    const order = ["smart", "deep", "plan", "rush"];
+    const next = order[(order.indexOf(activeOrchestrator) + 1) % order.length];
+    pendingAction = switchOrchestrator(next);
+    if (ui["orchestrator-btn"]) {
+      ui["orchestrator-btn"].classList.remove("pill-pulse");
+      void ui["orchestrator-btn"].offsetWidth;
+      ui["orchestrator-btn"].classList.add("pill-pulse");
+    }
+    const label = ORCHESTRATORS[next]?.label || next;
+    showMagicToast(`Mode: ${label}`, ORCHESTRATORS[next]?.desc || "Updated mode", "ok");
+    return;
+  }
   if (atOpen) {
     if (event.key === "ArrowDown") {
       event.preventDefault();
@@ -2816,7 +2970,8 @@ document.addEventListener("click", (event) => {
   }
   const cMod = ui["changes-modal"];
   const cBtn = ui["changes-trigger"];
-  if (cMod && !cMod.hidden && !cMod.contains(event.target) && !cBtn?.contains(event.target)) {
+  const targetConnected = !(event.target instanceof Node) || event.target.isConnected;
+  if (cMod && !cMod.hidden && targetConnected && !cMod.contains(event.target) && !cBtn?.contains(event.target)) {
     closeChangesModal();
   }
   const pPop = ui["perm-popover"];
@@ -4064,6 +4219,9 @@ async function bootStandaloneBrowserOs() {
   void refreshWebGpuAndWasmUi();
   void loadChanges();
   void loadProteinState();
+  void loadThreads();
+  void loadGateConfig();
+  void loadAutomations();
 }
 
 async function init() {
@@ -4394,6 +4552,8 @@ function openChangesModal() {
   ui["changes-trigger"]?.setAttribute("aria-expanded", "true");
   setBanner(ui["changes-feedback"], "");
   void loadChanges(true);
+  void loadChangesPrStatus();
+  renderChangesCommentsBar();
 }
 
 function renderOnboarding(data) {
@@ -4692,16 +4852,57 @@ function renderChangesUi(data) {
 
         const body = document.createElement("div");
         body.className = "diff-hunk-body";
+        let approxLine = 1;
+        const mHdr = /\+(\d+)/.exec(String(h.header || ""));
+        if (mHdr) approxLine = Math.max(1, Number(mHdr[1]) || 1);
         for (const ln of Array.isArray(h.lines) ? h.lines : []) {
-          const lineEl = document.createElement("span");
           const s = safe(ln);
+          const curLine = approxLine;
+          if (!s.startsWith("-")) approxLine += 1;
+
+          const rowEl = document.createElement("div");
+          rowEl.className = "diff-line-row";
+
+          const gutterBtn = document.createElement("button");
+          gutterBtn.type = "button";
+          const lineComments = getDiffCommentsForLine(activeFile.path, curLine);
+          gutterBtn.className = lineComments.length > 0
+            ? "diff-comment-gutter-btn has-comments"
+            : "diff-comment-gutter-btn";
+          gutterBtn.textContent = "+";
+          gutterBtn.title = `Comment on ${activeFile.path}:${curLine}`;
+
+          const lineEl = document.createElement("span");
           lineEl.className = s.startsWith("+")
             ? "diff-line diff-line-add"
             : s.startsWith("-")
               ? "diff-line diff-line-del"
               : "diff-line diff-line-ctx";
           lineEl.textContent = s;
-          body.append(lineEl);
+
+          rowEl.append(gutterBtn, lineEl);
+          body.append(rowEl);
+
+          for (const c of lineComments) {
+            const chip = document.createElement("div");
+            chip.className = "diff-inline-comment";
+            const txt = document.createElement("span");
+            txt.textContent = `L${c.line}: ${safe(c.note)}`;
+            const rm = document.createElement("button");
+            rm.type = "button";
+            rm.className = "button quiet tiny";
+            rm.textContent = "×";
+            rm.addEventListener("click", () => {
+              removeDiffComment(c.id);
+              renderChangesUi(changesState);
+            });
+            chip.append(txt, rm);
+            body.append(chip);
+          }
+
+          gutterBtn.addEventListener("click", () => {
+            openInlineDiffCommentEditor(body, rowEl, activeFile.path, curLine, s);
+          });
         }
         card.append(head, body);
         preview.append(card);
@@ -4991,10 +5192,12 @@ function switchOrchSubtab(tab) {
   const rulesGroup = {
     toolbox: { tab: ui["orch-tab-toolbox"], panel: ui["orch-panel-toolbox"] },
     routing: { tab: ui["orch-tab-routing"], panel: ui["orch-panel-routing"] },
+    hooks: { tab: ui["orch-tab-hooks"], panel: ui["orch-panel-hooks"] },
   };
   const labsGroup = {
     arena: { tab: ui["orch-tab-arena"], panel: ui["orch-panel-arena"] },
     learn: { tab: ui["orch-tab-learn"], panel: ui["orch-panel-learn"] },
+    automations: { tab: ui["orch-tab-automations"], panel: ui["orch-panel-automations"] },
   };
   const targetGroup = Object.hasOwn(labsGroup, tab) ? labsGroup : rulesGroup;
   for (const [k, item] of Object.entries(targetGroup)) {
@@ -5009,8 +5212,14 @@ function switchOrchSubtab(tab) {
     void loadToolbox();
     void loadLearnSuggestions();
   }
+  if (tab === "hooks") {
+    void loadGateConfig();
+  }
   if (tab === "learn") {
     void loadProteinState();
+  }
+  if (tab === "automations") {
+    void loadAutomations();
   }
 }
 
@@ -5234,8 +5443,10 @@ ui["checkpoint-rewind-btn"]?.addEventListener("click", () => {
 });
 
 ui["orch-tab-routing"]?.addEventListener("click", () => switchOrchSubtab("routing"));
+ui["orch-tab-hooks"]?.addEventListener("click", () => switchOrchSubtab("hooks"));
 ui["orch-tab-arena"]?.addEventListener("click", () => switchOrchSubtab("arena"));
 ui["orch-tab-learn"]?.addEventListener("click", () => switchOrchSubtab("learn"));
+ui["orch-tab-automations"]?.addEventListener("click", () => switchOrchSubtab("automations"));
 ui["orch-tab-toolbox"]?.addEventListener("click", () => switchOrchSubtab("toolbox"));
 ui["arena-run-btn"]?.addEventListener("click", () => {
   pendingAction = runArenaComparison();
@@ -5625,6 +5836,30 @@ async function executeSlashCommand(parsed) {
     case "toolbox": {
       switchView("swarm");
       switchOrchSubtab("toolbox");
+      return;
+    }
+    case "thread": {
+      if (args.trim()) {
+        await spawnWorktreeThread(args.trim(), "", true);
+        switchView("sessions");
+      } else {
+        switchView("sessions");
+        ui["thread-prompt-input"]?.focus();
+      }
+      return;
+    }
+    case "hooks": {
+      switchView("swarm");
+      switchOrchSubtab("hooks");
+      return;
+    }
+    case "automations": {
+      switchView("labs");
+      switchOrchSubtab("automations");
+      return;
+    }
+    case "pr": {
+      openChangesModal();
       return;
     }
     case "split": {
@@ -6641,10 +6876,11 @@ async function runOracleConsultation(questionText) {
       setStatus("Ready", "Waiting for your next instruction");
       return;
     }
+    const engineTag = data.engine === "llm" ? "LLM" : "Local";
     const row = entry(
       "assistant",
       "Oracle",
-      `${data.model || "Oracle"} · ${data.mode || "read-only"}`,
+      `${data.model || "Oracle"} · ${engineTag} · ${data.mode || "read-only"}`,
       data.summary || "Oracle completed read-only analysis.",
       "",
       { forkable: true },
@@ -8297,10 +8533,11 @@ async function runLibrarianSearch(queryText) {
       setStatus("Ready", "Waiting for your next instruction");
       return;
     }
+    const libEngine = data.engine === "llm" ? "LLM" : "Local";
     const row = entry(
       "assistant",
       "Librarian",
-      `${Number(data.files_indexed || 0)} files`,
+      `${Number(data.files_indexed || 0)} files · ${libEngine}`,
       data.summary || `Results for ${q}`,
       "",
       { forkable: true },
@@ -8716,3 +8953,1024 @@ ui["toolbox-add-rule-btn"]?.addEventListener("click", () => void createToolboxSt
 ui["toolbox-add-script-btn"]?.addEventListener("click", () => void createToolboxStarter("toolbox_script"));
 ui["toolbox-refresh-btn"]?.addEventListener("click", () => void loadToolbox());
 ui["changes-review-btn"]?.addEventListener("click", () => void runChangesReview());
+
+// ---------- Leapfrog Upgrades: Toasts/Notifications, !Shell, Vision, Plan Gate, Diff Comments & PR/CI, Worktree Command Center, Hooks & Gates, Automations ----------
+let desktopNotifyEnabled = false;
+let pendingAttachments = [];
+let pendingDiffComments = [];
+let threadsState = [];
+let threadsPollTimer = null;
+let lastKnownRunningThreads = new Set();
+let gateConfigState = { hooks: [], rules: [], presets: {} };
+let automationsData = { automations: [], runs: [], presets: [] };
+
+function showMagicToast(title, detail = "", tone = "") {
+  const stack = ui["magic-toast-stack"];
+  if (!stack) return;
+  const el = document.createElement("div");
+  el.className = tone ? `magic-toast ${tone}` : "magic-toast";
+  const t = document.createElement("strong");
+  t.textContent = safe(title);
+  el.append(t);
+  if (detail) {
+    const d = document.createElement("span");
+    d.textContent = safe(detail);
+    el.append(d);
+  }
+  stack.append(el);
+  while (stack.childElementCount > 4) {
+    stack.firstElementChild?.remove();
+  }
+  setTimeout(() => {
+    el.remove();
+  }, 3600);
+}
+
+function notifyUser(title, body = "") {
+  showMagicToast(title, body, "ok");
+  if (!desktopNotifyEnabled || typeof window.Notification !== "function") return;
+  if (Notification.permission === "granted") {
+    try {
+      new Notification(title, { body });
+    } catch {
+      // Ignore blocked notifications in headless contexts.
+    }
+  }
+}
+
+ui["notify-toggle-btn"]?.addEventListener("click", async () => {
+  if (!desktopNotifyEnabled && typeof window.Notification === "function" && Notification.permission === "default") {
+    try {
+      await Notification.requestPermission();
+    } catch {
+      // Ignore permission errors.
+    }
+  }
+  desktopNotifyEnabled = !desktopNotifyEnabled;
+  ui["notify-toggle-btn"]?.setAttribute("aria-pressed", desktopNotifyEnabled ? "true" : "false");
+  showMagicToast(
+    desktopNotifyEnabled ? "Desktop alerts enabled" : "Desktop alerts muted",
+    desktopNotifyEnabled ? "We'll alert you when parallel threads or automations finish." : "Silent mode active.",
+    "ok",
+  );
+});
+
+function syncBangShellState() {
+  if (!ui.prompt) return;
+  const isBang = ui.prompt.value.trimStart().startsWith("!");
+  ui.composer?.classList.toggle("is-shell-mode", isBang);
+  if (ui["composer-bang-pill"]) ui["composer-bang-pill"].hidden = !isBang;
+}
+
+async function runInlineBangShell(command) {
+  switchView("session");
+  entry("user", "You", "!shell", `!${command}`);
+  const row = entry("tool", `!${command}`, "running", "Executing in workspace…");
+  const bodyWrap = row.querySelector(".entry-main");
+  try {
+    const res = await fetch("/api/shell/exec", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ command }),
+    });
+    const data = await res.json().catch(() => ({}));
+    const legacyBody = row.querySelector(".entry-body");
+    if (legacyBody) legacyBody.remove();
+    const ok = Boolean(data.ok);
+    const statusTag = row.querySelector(".entry-tag");
+    if (statusTag) statusTag.textContent = res.ok && ok ? "done" : "error";
+    const card = document.createElement("div");
+    card.className = "shell-result-card";
+    const head = document.createElement("div");
+    head.className = "shell-result-head";
+    const pill = document.createElement("span");
+    pill.className = ok ? "shell-exit-pill ok" : "shell-exit-pill err";
+    pill.textContent = res.ok ? `exit ${Number(data.exit_code ?? 0)} · ${Number(data.duration_ms || 0)}ms` : `HTTP ${res.status}`;
+    head.append(pill);
+    if (!ok || !res.ok) {
+      const fixBtn = document.createElement("button");
+      fixBtn.type = "button";
+      fixBtn.className = "button secondary tiny";
+      fixBtn.textContent = "Fix in Chat";
+      fixBtn.addEventListener("click", () => {
+        const snippet = String(data.stderr || data.stdout || data.message || "").slice(0, 600);
+        if (ui.prompt) {
+          ui.prompt.value = `This command failed (\`${command}\`, exit ${data.exit_code ?? 1}):\n\`\`\`\n${snippet}\n\`\`\`\nPlease diagnose and fix it.`;
+          ui.prompt.focus();
+        }
+      });
+      head.append(fixBtn);
+    }
+    const pre = document.createElement("pre");
+    pre.className = "shell-result-pre";
+    const outCombined = [data.stdout, data.stderr, !res.ok ? data.message : ""].filter(Boolean).join("\n").trim();
+    pre.textContent = outCombined || "(no output)";
+    card.append(head, pre);
+    bodyWrap?.append(card);
+  } catch {
+    showMagicToast("Shell command failed", "Could not reach /api/shell/exec.", "");
+  }
+}
+
+function renderComposerAttachments() {
+  const strip = ui["composer-attachments"];
+  if (!strip) return;
+  strip.replaceChildren();
+  if (pendingAttachments.length === 0) {
+    strip.hidden = true;
+    controls();
+    return;
+  }
+  strip.hidden = false;
+  for (const att of pendingAttachments) {
+    const chip = document.createElement("div");
+    chip.className = "composer-att-chip";
+    const img = document.createElement("img");
+    img.className = "composer-att-thumb";
+    img.src = att.dataUrl;
+    img.alt = safe(att.name);
+    const label = document.createElement("span");
+    label.textContent = safe(att.name);
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "button quiet tiny";
+    rm.textContent = "×";
+    rm.addEventListener("click", () => {
+      pendingAttachments = pendingAttachments.filter((x) => x !== att);
+      renderComposerAttachments();
+    });
+    chip.append(img, label, rm);
+    strip.append(chip);
+  }
+  controls();
+}
+
+function attachImageFile(file) {
+  if (!file || !String(file.type || "").startsWith("image/")) return;
+  if (pendingAttachments.length >= 4) {
+    showMagicToast("Attachment limit", "Maximum 4 images per message.", "");
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const rawUrl = String(reader.result || "");
+    if (!rawUrl.startsWith("data:image/")) return;
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 1280;
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const w = Math.max(1, Math.round((img.width || 1) * scale));
+      const h = Math.max(1, Math.round((img.height || 1) * scale));
+      let finalUrl = rawUrl;
+      let mime = file.type || "image/png";
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, w, h);
+          finalUrl = canvas.toDataURL("image/png");
+          mime = "image/png";
+        }
+      } catch {
+        // Keep original data URL.
+      }
+      pendingAttachments.push({
+        name: file.name || `screenshot-${pendingAttachments.length + 1}.png`,
+        mime,
+        dataUrl: finalUrl,
+        width: w,
+        height: h,
+      });
+      renderComposerAttachments();
+      showMagicToast("Image attached", `${safe(file.name || "screenshot")} (${w}×${h})`, "ok");
+    };
+    img.src = rawUrl;
+  };
+  reader.readAsDataURL(file);
+}
+
+ui["composer-attach-btn"]?.addEventListener("click", () => {
+  ui["composer-file-input"]?.click();
+});
+
+ui["composer-file-input"]?.addEventListener("change", (event) => {
+  const files = Array.from(event.target?.files || []);
+  for (const f of files) attachImageFile(f);
+  if (event.target) event.target.value = "";
+});
+
+ui.prompt?.addEventListener("paste", (event) => {
+  const items = Array.from(event.clipboardData?.items || []);
+  for (const item of items) {
+    if (item.type?.startsWith("image/")) {
+      const f = item.getAsFile();
+      if (f) {
+        event.preventDefault();
+        attachImageFile(f);
+      }
+    }
+  }
+});
+
+ui.composer?.addEventListener("dragover", (event) => {
+  if (event.dataTransfer?.types?.includes("Files")) {
+    event.preventDefault();
+    ui.composer.classList.add("is-dragover");
+  }
+});
+ui.composer?.addEventListener("dragleave", () => {
+  ui.composer.classList.remove("is-dragover");
+});
+ui.composer?.addEventListener("drop", (event) => {
+  ui.composer.classList.remove("is-dragover");
+  const files = Array.from(event.dataTransfer?.files || []);
+  const imgs = files.filter((f) => String(f.type || "").startsWith("image/"));
+  if (imgs.length > 0) {
+    event.preventDefault();
+    for (const f of imgs) attachImageFile(f);
+  }
+});
+
+function maybeAppendPlanApproveBar() {
+  if (activeOrchestrator !== "plan") return;
+  const assistants = ui.timeline?.querySelectorAll(".entry.assistant");
+  const last = assistants && assistants.length > 0 ? assistants[assistants.length - 1] : null;
+  if (!last || last.querySelector(".plan-approve-bar")) return;
+  const main = last.querySelector(".entry-main");
+  if (!main) return;
+  const bar = document.createElement("div");
+  bar.className = "plan-approve-bar";
+  const lbl = document.createElement("strong");
+  lbl.textContent = "Ready to execute this plan?";
+  const actions = document.createElement("div");
+  actions.className = "secondary-actions";
+
+  const execSmart = document.createElement("button");
+  execSmart.type = "button";
+  execSmart.className = "button primary btn-xs";
+  execSmart.textContent = "Approve & Execute";
+  execSmart.addEventListener("click", async () => {
+    bar.remove();
+    await switchOrchestrator("smart");
+    await submitPromptText("Approved. Execute the plan carefully and verify changes.");
+  });
+
+  const execDeep = document.createElement("button");
+  execDeep.type = "button";
+  execDeep.className = "button secondary btn-xs";
+  execDeep.textContent = "Execute Deep";
+  execDeep.addEventListener("click", async () => {
+    bar.remove();
+    await switchOrchestrator("deep", "high");
+    await submitPromptText("Approved. Execute the plan thoroughly in Deep mode and verify checks.");
+  });
+
+  const revise = document.createElement("button");
+  revise.type = "button";
+  revise.className = "button quiet btn-xs";
+  revise.textContent = "Revise Plan";
+  revise.addEventListener("click", () => {
+    if (ui.prompt) {
+      ui.prompt.value = "Revise the plan to ";
+      ui.prompt.focus();
+    }
+  });
+
+  actions.append(execSmart, execDeep, revise);
+  bar.append(lbl, actions);
+  main.append(bar);
+}
+
+// Inline Diff Line Comments & PR/CI Bar
+function getDiffCommentsForLine(path, line) {
+  return pendingDiffComments.filter((c) => c.path === path && c.line === line);
+}
+
+function removeDiffComment(id) {
+  pendingDiffComments = pendingDiffComments.filter((c) => c.id !== id);
+  renderChangesCommentsBar();
+}
+
+function renderChangesCommentsBar() {
+  const bar = ui["changes-comments-bar"];
+  const count = ui["changes-comments-count"];
+  if (!bar) return;
+  if (pendingDiffComments.length === 0) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  if (count) {
+    count.textContent = `${pendingDiffComments.length} review comment${pendingDiffComments.length === 1 ? "" : "s"}`;
+  }
+}
+
+function openInlineDiffCommentEditor(container, afterRow, path, line, codeLine) {
+  const existing = container.querySelector(".diff-inline-editor");
+  if (existing) existing.remove();
+  const editor = document.createElement("div");
+  editor.className = "diff-inline-editor";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.placeholder = `Review note on ${path}:${line}…`;
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "button";
+  saveBtn.className = "button primary tiny";
+  saveBtn.textContent = "Save";
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "button quiet tiny";
+  cancelBtn.textContent = "Cancel";
+  const commit = () => {
+    const note = input.value.trim();
+    if (!note) return;
+    pendingDiffComments.push({
+      id: `dcmt-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+      path,
+      line,
+      code: String(codeLine || "").slice(0, 120),
+      note,
+    });
+    renderChangesCommentsBar();
+    renderChangesUi(changesState);
+  };
+  saveBtn.addEventListener("click", commit);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      commit();
+    } else if (e.key === "Escape") {
+      editor.remove();
+    }
+  });
+  cancelBtn.addEventListener("click", () => editor.remove());
+  editor.append(input, saveBtn, cancelBtn);
+  afterRow.after(editor);
+  input.focus();
+}
+
+ui["changes-comments-clear-btn"]?.addEventListener("click", () => {
+  pendingDiffComments = [];
+  renderChangesCommentsBar();
+  renderChangesUi(changesState);
+});
+
+ui["changes-comments-send-btn"]?.addEventListener("click", async () => {
+  if (pendingDiffComments.length === 0) return;
+  const formatted = pendingDiffComments
+    .map((c) => `- \`${c.path}:${c.line}\` (\`${c.code.trim()}\`): ${c.note}`)
+    .join("\n");
+  pendingDiffComments = [];
+  renderChangesCommentsBar();
+  closeChangesModal();
+  switchView("session");
+  await submitPromptText(`Please address these inline diff review comments:\n${formatted}`);
+});
+
+async function loadChangesPrStatus() {
+  const bar = ui["changes-pr-bar"];
+  if (!bar) return;
+  try {
+    const res = await fetch("/api/changes/pr-status", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) {
+      bar.hidden = true;
+      return;
+    }
+    const data = await res.json();
+    if (!data.is_git_repo || !data.gh_available) {
+      bar.hidden = true;
+      return;
+    }
+    bar.hidden = false;
+    const checksWrap = ui["changes-pr-checks"];
+    checksWrap?.replaceChildren();
+    if (data.has_pr && data.pr) {
+      if (ui["changes-pr-info"]) {
+        ui["changes-pr-info"].textContent = `PR #${data.pr.number} · ${safe(data.pr.state)}`;
+      }
+      if (ui["changes-pr-create-btn"]) ui["changes-pr-create-btn"].hidden = true;
+      let anyFail = false;
+      for (const ch of Array.isArray(data.pr.checks) ? data.pr.checks.slice(0, 8) : []) {
+        const conc = String(ch.conclusion || ch.state || "").toUpperCase();
+        const isFail = conc === "FAILURE" || conc === "ERROR" || conc === "TIMED_OUT";
+        const isPass = conc === "SUCCESS";
+        if (isFail) anyFail = true;
+        const p = document.createElement("span");
+        p.className = isFail ? "ci-check-pill fail" : isPass ? "ci-check-pill pass" : "ci-check-pill pending";
+        p.textContent = `${isFail ? "✗" : isPass ? "✓" : "•"} ${safe(ch.name || "check")}`;
+        checksWrap?.append(p);
+      }
+      if (ui["changes-ci-fix-btn"]) ui["changes-ci-fix-btn"].hidden = !anyFail;
+    } else {
+      if (ui["changes-pr-info"]) {
+        ui["changes-pr-info"].textContent = data.branch ? `Branch: ${safe(data.branch)} (no open PR)` : "No open PR";
+      }
+      if (ui["changes-pr-create-btn"]) {
+        ui["changes-pr-create-btn"].hidden = !data.branch || data.branch === "main" || data.branch === "master";
+      }
+      if (ui["changes-ci-fix-btn"]) ui["changes-ci-fix-btn"].hidden = true;
+    }
+  } catch {
+    if (bar) bar.hidden = true;
+  }
+}
+
+ui["changes-pr-create-btn"]?.addEventListener("click", async () => {
+  const msg = ui["changes-commit-msg"]?.value?.trim() || "feat: update workspace changes";
+  setBanner(ui["changes-feedback"], "Creating GitHub Pull Request…");
+  try {
+    const res = await fetch("/api/changes/pr-create", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ title: msg }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      setBanner(ui["changes-feedback"], safe(data.url || data.message || "PR created."), "ok");
+      void loadChangesPrStatus();
+    } else {
+      setBanner(ui["changes-feedback"], safe(data.error || "Could not create PR."), "error");
+    }
+  } catch {
+    setBanner(ui["changes-feedback"], "Network error creating PR.", "error");
+  }
+});
+
+ui["changes-ci-fix-btn"]?.addEventListener("click", async () => {
+  setBanner(ui["changes-feedback"], "Fetching failing CI logs…");
+  try {
+    const res = await fetch("/api/changes/ci-logs", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.log) {
+      closeChangesModal();
+      switchView("session");
+      await submitPromptText(`Fix the failing CI workflow (${safe(data.name || "CI")}, run ${safe(data.run_id || "")}):\n\`\`\`\n${String(data.log).slice(-3200)}\n\`\`\``);
+    } else {
+      setBanner(ui["changes-feedback"], safe(data.error || "Could not load CI logs."), "error");
+    }
+  } catch {
+    setBanner(ui["changes-feedback"], "Network error fetching CI logs.", "error");
+  }
+});
+
+// Parallel Worktree Command Center
+function renderThreadsUi(threads) {
+  threadsState = Array.isArray(threads) ? threads : [];
+  const runningCount = threadsState.filter((t) => t.status === "running").length;
+  const totalCount = threadsState.length;
+
+  for (const t of threadsState) {
+    if (lastKnownRunningThreads.has(t.id) && t.status !== "running") {
+      notifyUser(`Thread ${t.status}`, t.title || t.id);
+    }
+  }
+  lastKnownRunningThreads = new Set(threadsState.filter((t) => t.status === "running").map((t) => t.id));
+
+  if (ui["rail-threads-badge"]) {
+    ui["rail-threads-badge"].textContent = String(totalCount);
+    ui["rail-threads-badge"].hidden = totalCount === 0;
+  }
+  if (ui["threads-count-badge"]) {
+    ui["threads-count-badge"].textContent = `${runningCount} running · ${totalCount} total`;
+  }
+
+  const mini = ui["rail-threads-list"];
+  if (mini) {
+    mini.replaceChildren();
+    if (threadsState.length === 0) {
+      mini.hidden = true;
+    } else {
+      mini.hidden = false;
+      for (const t of threadsState.slice(0, 5)) {
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "rail-thread-pill";
+        const dot = document.createElement("span");
+        dot.className = `thread-dot ${safe(t.status || "done")}`;
+        const lbl = document.createElement("span");
+        lbl.className = "rail-thread-pill-title";
+        lbl.textContent = safe(t.title || t.branch || t.id);
+        pill.append(dot, lbl);
+        pill.addEventListener("click", () => switchView("sessions"));
+        mini.append(pill);
+      }
+    }
+  }
+
+  const list = ui["threads-list"];
+  if (list) {
+    list.replaceChildren();
+    for (const t of threadsState) {
+      const card = document.createElement("div");
+      card.className = "thread-card";
+      const head = document.createElement("div");
+      head.className = "thread-card-head";
+      const titleWrap = document.createElement("div");
+      titleWrap.className = "thread-card-title-wrap";
+      const dot = document.createElement("span");
+      dot.className = `thread-dot ${safe(t.status || "done")}`;
+      const title = document.createElement("span");
+      title.className = "thread-card-title";
+      title.textContent = safe(t.title || t.prompt);
+      titleWrap.append(dot, title);
+
+      const meta = document.createElement("div");
+      meta.className = "thread-meta";
+      const brPill = document.createElement("span");
+      brPill.className = "provider-badge";
+      brPill.textContent = safe(t.branch || "workspace");
+      const stPill = document.createElement("span");
+      stPill.className = "provider-badge";
+      stPill.textContent = t.diff_files > 0
+        ? `${safe(t.status)} · +${t.diff_added}/-${t.diff_removed}`
+        : safe(t.status);
+      meta.append(brPill, stPill);
+
+      const btns = document.createElement("div");
+      btns.className = "secondary-actions";
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "button secondary tiny";
+      openBtn.textContent = "Open in Chat";
+      openBtn.addEventListener("click", () => {
+        switchView("session");
+        entry("assistant", `Thread (${safe(t.branch)})`, safe(t.status), safe(t.output_tail || t.prompt));
+      });
+      btns.append(openBtn);
+      if (t.status === "running") {
+        const stopBtn = document.createElement("button");
+        stopBtn.type = "button";
+        stopBtn.className = "button quiet tiny";
+        stopBtn.textContent = "Stop";
+        stopBtn.addEventListener("click", () => void cancelWorktreeThread(t.id));
+        btns.append(stopBtn);
+      } else {
+        const rmBtn = document.createElement("button");
+        rmBtn.type = "button";
+        rmBtn.className = "button quiet tiny";
+        rmBtn.textContent = t.isolated_worktree ? "Clean Worktree" : "Remove";
+        rmBtn.addEventListener("click", () => void deleteWorktreeThread(t.id));
+        btns.append(rmBtn);
+      }
+      meta.append(btns);
+      head.append(titleWrap, meta);
+
+      const out = document.createElement("pre");
+      out.className = "thread-output";
+      out.textContent = safe(t.output_tail || t.error || "Working…");
+      card.append(head, out);
+      list.append(card);
+    }
+  }
+
+  if (runningCount > 0 && !threadsPollTimer) {
+    threadsPollTimer = setInterval(() => {
+      void loadThreads();
+    }, 3500);
+  } else if (runningCount === 0 && threadsPollTimer) {
+    clearInterval(threadsPollTimer);
+    threadsPollTimer = null;
+  }
+}
+
+async function loadThreads() {
+  try {
+    const res = await fetch("/api/threads", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    renderThreadsUi(data.threads || []);
+  } catch {
+    // Ignore non-fatal poll failures.
+  }
+}
+
+async function spawnWorktreeThread(prompt, branch = "", isolated = true) {
+  const cleanPrompt = String(prompt || "").trim();
+  if (!cleanPrompt) {
+    setBanner(ui["thread-feedback"], "Enter a task prompt to spawn a thread.", "error");
+    return;
+  }
+  setBanner(ui["thread-feedback"], "Spawning parallel worktree thread…");
+  try {
+    const res = await fetch("/api/threads", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({
+        prompt: cleanPrompt,
+        branch: branch || undefined,
+        isolated_worktree: isolated,
+        mode: activeOrchestrator,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      if (ui["thread-prompt-input"]) ui["thread-prompt-input"].value = "";
+      if (ui["thread-branch-input"]) ui["thread-branch-input"].value = "";
+      setBanner(ui["thread-feedback"], `Thread started on branch \`${safe(data.thread?.branch || "worktree")}\`.`, "ok");
+      showMagicToast("Thread started", safe(data.thread?.title || cleanPrompt), "ok");
+      await loadThreads();
+    } else {
+      setBanner(ui["thread-feedback"], safe(data.error || "Could not spawn thread."), "error");
+    }
+  } catch {
+    setBanner(ui["thread-feedback"], "Network error spawning thread.", "error");
+  }
+}
+
+async function cancelWorktreeThread(id) {
+  await fetch(`/api/threads/${encodeURIComponent(id)}/cancel`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: apiHeaders(true),
+    body: JSON.stringify({}),
+  }).catch(() => {});
+  await loadThreads();
+}
+
+async function deleteWorktreeThread(id) {
+  await fetch(`/api/threads/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    credentials: "same-origin",
+    headers: apiHeaders(true),
+  }).catch(() => {});
+  await loadThreads();
+}
+
+ui["thread-spawn-btn"]?.addEventListener("click", () => {
+  void spawnWorktreeThread(
+    ui["thread-prompt-input"]?.value || "",
+    ui["thread-branch-input"]?.value || "",
+    ui["thread-worktree-toggle"] ? Boolean(ui["thread-worktree-toggle"].checked) : true,
+  );
+});
+
+// Hooks & Permission Rules Editor
+function renderGateConfigUi() {
+  const hooks = Array.isArray(gateConfigState.hooks) ? gateConfigState.hooks : [];
+  const rules = Array.isArray(gateConfigState.rules) ? gateConfigState.rules : [];
+  if (ui["gate-hooks-count"]) ui["gate-hooks-count"].textContent = `${hooks.length} hook${hooks.length === 1 ? "" : "s"}`;
+  if (ui["gate-rules-count"]) ui["gate-rules-count"].textContent = `${rules.length} rule${rules.length === 1 ? "" : "s"}`;
+
+  const hList = ui["gate-hooks-list"];
+  if (hList) {
+    hList.replaceChildren();
+    if (hooks.length === 0) {
+      const li = document.createElement("li");
+      li.className = "toolbox-empty";
+      li.textContent = "No lifecycle hooks configured yet — add a preset above or custom hook below.";
+      hList.append(li);
+    } else {
+      hooks.forEach((h, idx) => {
+        const li = document.createElement("li");
+        li.className = "gate-item-row";
+        const info = document.createElement("div");
+        const ev = document.createElement("strong");
+        ev.textContent = `${safe(h.event)}${h.matcher ? ` (${safe(h.matcher)})` : ""}`;
+        const cmd = document.createElement("div");
+        cmd.className = "toolbox-item-desc";
+        cmd.textContent = safe(h.command);
+        info.append(ev, cmd);
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "button quiet tiny";
+        rm.textContent = "Remove";
+        rm.addEventListener("click", () => {
+          const nextHooks = hooks.filter((_, i) => i !== idx);
+          void saveGateConfig(nextHooks, rules);
+        });
+        li.append(info, rm);
+        hList.append(li);
+      });
+    }
+  }
+
+  const rList = ui["gate-rules-list"];
+  if (rList) {
+    rList.replaceChildren();
+    if (rules.length === 0) {
+      const li = document.createElement("li");
+      li.className = "toolbox-empty";
+      li.textContent = "No custom tool rules configured yet.";
+      rList.append(li);
+    } else {
+      rules.forEach((r, idx) => {
+        const li = document.createElement("li");
+        li.className = "gate-item-row";
+        const info = document.createElement("div");
+        const badge = document.createElement("span");
+        badge.className = `gate-badge ${safe(r.action || "ask")}`;
+        badge.textContent = safe(r.action || "ask");
+        const title = document.createElement("strong");
+        const matchTxt = r.matches?.command ? ` · ${safe(r.matches.command)}` : "";
+        title.textContent = ` ${safe(r.tool)}${matchTxt}`;
+        info.append(badge, title);
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "button quiet tiny";
+        rm.textContent = "Remove";
+        rm.addEventListener("click", () => {
+          const nextRules = rules.filter((_, i) => i !== idx);
+          void saveGateConfig(hooks, nextRules);
+        });
+        li.append(info, rm);
+        rList.append(li);
+      });
+    }
+  }
+}
+
+async function loadGateConfig() {
+  try {
+    const res = await fetch("/api/gate/config", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return;
+    gateConfigState = await res.json();
+    renderGateConfigUi();
+  } catch {
+    // Non-fatal offline.
+  }
+}
+
+async function saveGateConfig(nextHooks, nextRules) {
+  setBanner(ui["gate-config-feedback"], "Saving .recode/settings.json…");
+  try {
+    const res = await fetch("/api/gate/config", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ hooks: nextHooks, rules: nextRules }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      gateConfigState = { ...gateConfigState, hooks: data.hooks || nextHooks, rules: data.rules || nextRules };
+      renderGateConfigUi();
+      setBanner(ui["gate-config-feedback"], `Saved ${gateConfigState.hooks.length} hook(s) and ${gateConfigState.rules.length} rule(s).`, "ok");
+    } else {
+      setBanner(ui["gate-config-feedback"], safe(data.error || "Save failed."), "error");
+    }
+  } catch {
+    setBanner(ui["gate-config-feedback"], "Could not save gate config.", "error");
+  }
+}
+
+ui["gate-hook-add-btn"]?.addEventListener("click", () => {
+  const event = ui["gate-hook-event"]?.value || "Stop";
+  const matcher = ui["gate-hook-matcher"]?.value?.trim() || "";
+  const command = ui["gate-hook-cmd"]?.value?.trim() || "";
+  if (!command) {
+    setBanner(ui["gate-config-feedback"], "Hook requires a shell command.", "error");
+    return;
+  }
+  const hook = matcher ? { event, matcher, command } : { event, command };
+  const next = [...(gateConfigState.hooks || []), hook];
+  if (ui["gate-hook-cmd"]) ui["gate-hook-cmd"].value = "";
+  void saveGateConfig(next, gateConfigState.rules || []);
+});
+
+ui["gate-rule-add-btn"]?.addEventListener("click", () => {
+  const action = ui["gate-rule-action"]?.value || "allow";
+  const tool = ui["gate-rule-tool"]?.value?.trim() || "execute_command";
+  const cmdGlob = ui["gate-rule-cmd"]?.value?.trim() || "";
+  const rule = {
+    tool,
+    action,
+    matches: cmdGlob ? { command: cmdGlob } : {},
+  };
+  const next = [...(gateConfigState.rules || []), rule];
+  if (ui["gate-rule-cmd"]) ui["gate-rule-cmd"].value = "";
+  void saveGateConfig(gateConfigState.hooks || [], next);
+});
+
+ui["gate-hook-presets"]?.addEventListener("click", (e) => {
+  const btn = e.target.closest?.("button[data-preset]");
+  if (!btn) return;
+  const p = btn.dataset.preset;
+  const hook = p === "format"
+    ? { event: "PostToolUse", matcher: "write_file|edit_file", command: "git status -sb" }
+    : { event: "Stop", command: "cargo check --quiet" };
+  void saveGateConfig([...(gateConfigState.hooks || []), hook], gateConfigState.rules || []);
+});
+
+ui["gate-rule-presets"]?.addEventListener("click", (e) => {
+  const btn = e.target.closest?.("button[data-preset]");
+  if (!btn) return;
+  const p = btn.dataset.preset;
+  const rule = p === "allow-test"
+    ? { tool: "execute_command", action: "allow", matches: { command: "cargo test*" } }
+    : { tool: "execute_command", action: "reject", matches: { command: "*rm -rf*" }, message: "Blocked recursive rm" };
+  void saveGateConfig(gateConfigState.hooks || [], [...(gateConfigState.rules || []), rule]);
+});
+
+// Automations & Inbox
+function renderAutomationsUi() {
+  const autos = Array.isArray(automationsData.automations) ? automationsData.automations : [];
+  const runs = Array.isArray(automationsData.runs) ? automationsData.runs : [];
+  const presets = Array.isArray(automationsData.presets) ? automationsData.presets : [];
+  const unreadCount = runs.filter((r) => r.unread).length;
+
+  if (ui["automations-count-badge"]) ui["automations-count-badge"].textContent = `${autos.length} job${autos.length === 1 ? "" : "s"}`;
+  if (ui["automations-unread-badge"]) ui["automations-unread-badge"].textContent = `${unreadCount} unread`;
+  if (ui["rail-labs-unread"]) ui["rail-labs-unread"].hidden = unreadCount === 0;
+
+  const pWrap = ui["automations-presets"];
+  if (pWrap && pWrap.childElementCount === 0 && presets.length > 0) {
+    for (const p of presets) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "button secondary btn-xs";
+      btn.textContent = `+ ${safe(p.name)}`;
+      btn.addEventListener("click", () => void createAutomation(p));
+      pWrap.append(btn);
+    }
+  }
+
+  const aList = ui["automations-list"];
+  if (aList) {
+    aList.replaceChildren();
+    if (autos.length === 0) {
+      const li = document.createElement("li");
+      li.className = "toolbox-empty";
+      li.textContent = "No background automations scheduled yet — add a preset above.";
+      aList.append(li);
+    } else {
+      for (const a of autos) {
+        const li = document.createElement("li");
+        li.className = "auto-item-row";
+        const info = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = `${safe(a.name)} · ${safe(a.schedule_label || "Manual")}`;
+        const sub = document.createElement("div");
+        sub.className = "toolbox-item-desc";
+        sub.textContent = safe(a.command || a.prompt);
+        info.append(title, sub);
+
+        const acts = document.createElement("div");
+        acts.className = "secondary-actions";
+        const runBtn = document.createElement("button");
+        runBtn.type = "button";
+        runBtn.className = "button secondary tiny";
+        runBtn.textContent = "Run now";
+        runBtn.addEventListener("click", () => void runAutomationNow(a.id));
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "button quiet tiny";
+        delBtn.textContent = "Delete";
+        delBtn.addEventListener("click", () => void deleteAutomation(a.id));
+        acts.append(runBtn, delBtn);
+        li.append(info, acts);
+        aList.append(li);
+      }
+    }
+  }
+
+  const rList = ui["automations-runs-list"];
+  if (rList) {
+    rList.replaceChildren();
+    if (runs.length === 0) {
+      const li = document.createElement("li");
+      li.className = "toolbox-empty";
+      li.textContent = "Inbox is empty — click Run now on any job to inspect its report.";
+      rList.append(li);
+    } else {
+      for (const r of runs) {
+        const li = document.createElement("li");
+        li.className = r.unread ? "auto-run-row is-unread" : "auto-run-row";
+        const info = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = `${r.unread ? "• " : ""}${safe(r.automation_name)} (${safe(r.status)})`;
+        const sub = document.createElement("div");
+        sub.className = "toolbox-item-desc";
+        sub.textContent = safe(r.summary || r.output);
+        info.append(title, sub);
+
+        const acts = document.createElement("div");
+        acts.className = "secondary-actions";
+        if (r.unread) {
+          const readBtn = document.createElement("button");
+          readBtn.type = "button";
+          readBtn.className = "button quiet tiny";
+          readBtn.textContent = "Mark read";
+          readBtn.addEventListener("click", () => void markAutomationRunRead(r.id));
+          acts.append(readBtn);
+        }
+        const chatBtn = document.createElement("button");
+        chatBtn.type = "button";
+        chatBtn.className = "button secondary tiny";
+        chatBtn.textContent = "Send to Chat";
+        chatBtn.addEventListener("click", () => {
+          void markAutomationRunRead(r.id);
+          switchView("session");
+          entry("assistant", `Automation: ${safe(r.automation_name)}`, safe(r.status), safe(r.output || r.summary));
+        });
+        acts.append(chatBtn);
+        li.append(info, acts);
+        rList.append(li);
+      }
+    }
+  }
+}
+
+async function loadAutomations() {
+  try {
+    const res = await fetch("/api/automations", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return;
+    automationsData = await res.json();
+    renderAutomationsUi();
+  } catch {
+    // Non-fatal offline.
+  }
+}
+
+async function createAutomation(payload) {
+  setBanner(ui["automations-feedback"], "Saving automation…");
+  try {
+    const res = await fetch("/api/automations", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      setBanner(ui["automations-feedback"], `Saved job: ${safe(data.automation?.name || "automation")}.`, "ok");
+      await loadAutomations();
+    } else {
+      setBanner(ui["automations-feedback"], safe(data.error || "Could not create automation."), "error");
+    }
+  } catch {
+    setBanner(ui["automations-feedback"], "Network error saving automation.", "error");
+  }
+}
+
+async function runAutomationNow(id) {
+  setBanner(ui["automations-feedback"], "Running automation in background…");
+  try {
+    const res = await fetch(`/api/automations/${encodeURIComponent(id)}/run`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      notifyUser("Automation finished", safe(data.run?.summary || "Result ready in Inbox."));
+      setBanner(ui["automations-feedback"], safe(data.run?.summary || "Automation run complete."), "ok");
+      await loadAutomations();
+    } else {
+      setBanner(ui["automations-feedback"], safe(data.error || "Run failed."), "error");
+    }
+  } catch {
+    setBanner(ui["automations-feedback"], "Network error running automation.", "error");
+  }
+}
+
+async function markAutomationRunRead(runId) {
+  await fetch(`/api/automations/runs/${encodeURIComponent(runId)}/read`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: apiHeaders(true),
+    body: JSON.stringify({}),
+  }).catch(() => {});
+  await loadAutomations();
+}
+
+async function deleteAutomation(id) {
+  await fetch(`/api/automations/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    credentials: "same-origin",
+    headers: apiHeaders(true),
+  }).catch(() => {});
+  await loadAutomations();
+}
+
+ui["auto-create-btn"]?.addEventListener("click", () => {
+  const name = ui["auto-name-input"]?.value?.trim() || "";
+  const prompt = ui["auto-prompt-input"]?.value?.trim() || "";
+  const command = ui["auto-cmd-input"]?.value?.trim() || "";
+  const interval_minutes = Number(ui["auto-interval-select"]?.value || 0);
+  if (ui["auto-name-input"]) ui["auto-name-input"].value = "";
+  if (ui["auto-prompt-input"]) ui["auto-prompt-input"].value = "";
+  if (ui["auto-cmd-input"]) ui["auto-cmd-input"].value = "";
+  void createAutomation({ name, prompt, command: command || undefined, interval_minutes });
+});

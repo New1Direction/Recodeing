@@ -4,6 +4,7 @@
 
 mod arena_api;
 mod aside_api;
+mod automations_api;
 mod changes_api;
 mod cli_api;
 mod files_api;
@@ -16,6 +17,7 @@ mod sandbox_api;
 mod session;
 mod store_api;
 mod toolbox_api;
+mod worktree_api;
 mod workspace_api;
 
 use axum::{
@@ -26,7 +28,7 @@ use axum::{
     },
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use recode_core::Coded;
 use recode_line::{InBlock, InMessage};
@@ -196,6 +198,8 @@ pub(crate) struct Shared {
     pub(crate) rl_manager: Arc<rl_api::RlManager>,
     pub(crate) project_dir: std::sync::RwLock<PathBuf>,
     pub(crate) sandbox_manager: Arc<sandbox_api::SandboxManager>,
+    pub(crate) worktree_manager: Arc<worktree_api::WorktreeManager>,
+    pub(crate) automation_manager: Arc<automations_api::AutomationManager>,
     pub(crate) dirs_override: Option<recode_core::paths::Dirs>,
 }
 
@@ -284,6 +288,8 @@ impl Dashboard {
             rl_manager: Arc::new(rl_api::RlManager::default()),
             project_dir: std::sync::RwLock::new(initial_project),
             sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
+            worktree_manager: Arc::new(worktree_api::WorktreeManager::default()),
+            automation_manager: Arc::new(automations_api::AutomationManager::default()),
             dirs_override: None,
         });
         Ok(Self {
@@ -302,8 +308,17 @@ impl Dashboard {
     pub async fn serve(self) -> Result<(), DashboardError> {
         let state = self.state;
         let shutdown_state = state.clone();
+        let sched_state = state.clone();
+        let scheduler_task = tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60));
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                automations_api::tick_due_automations(&sched_state).await;
+            }
+        });
         let app = router(state.clone());
-        axum::serve(self.listener, app)
+        let serve_res = axum::serve(self.listener, app)
             .with_graceful_shutdown(async move {
                 if shutdown_state.config.exit_after_session && shutdown_state.live_manager.is_none()
                 {
@@ -317,6 +332,7 @@ impl Dashboard {
                 if let Some(manager) = shutdown_state.live_manager.as_ref() {
                     manager.shutdown_graceful().await;
                 }
+                shutdown_state.worktree_manager.cancel_all();
                 shutdown_state.cli_manager.stop().await;
                 shutdown_state.aside_manager.stop().await;
                 shutdown_state.rl_manager.stop_worker();
@@ -324,7 +340,9 @@ impl Dashboard {
                 let _ = tokio::task::spawn_blocking(move || sb.stop()).await;
             })
             .await
-            .map_err(DashboardError::Listener)
+            .map_err(DashboardError::Listener);
+        scheduler_task.abort();
+        serve_res
     }
 
     /// Bound loopback address, useful to local hosts embedding this service.
@@ -360,11 +378,38 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/takes/fork", post(store_api::fork_take))
         .route("/api/model", post(store_api::switch_model))
         .route("/api/orchestrator", post(store_api::switch_orchestrator))
-        .route("/api/agents/oracle", post(toolbox_api::run_oracle))
+        .route(
+            "/api/agents/oracle",
+            post(toolbox_api::run_oracle),
+        )
         .route("/api/agents/librarian", post(toolbox_api::run_librarian))
         .route("/api/toolbox", get(toolbox_api::get_toolbox))
         .route("/api/toolbox/run", post(toolbox_api::run_toolbox_tool))
         .route("/api/toolbox/create-starter", post(toolbox_api::create_starter))
+        .route("/api/shell/exec", post(toolbox_api::exec_inline_shell))
+        .route("/api/attachments", post(toolbox_api::save_attachment))
+        .route(
+            "/api/threads",
+            get(worktree_api::list_threads).post(worktree_api::create_thread),
+        )
+        .route("/api/threads/{id}/cancel", post(worktree_api::cancel_thread))
+        .route("/api/threads/{id}", delete(worktree_api::delete_thread))
+        .route(
+            "/api/automations",
+            get(automations_api::list_automations).post(automations_api::save_automation),
+        )
+        .route(
+            "/api/automations/{id}/run",
+            post(automations_api::run_automation_now),
+        )
+        .route(
+            "/api/automations/runs/{run_id}/read",
+            post(automations_api::mark_run_read),
+        )
+        .route(
+            "/api/automations/{id}",
+            delete(automations_api::delete_automation),
+        )
         .route(
             "/api/orchestrator/config",
             get(router_api::get_orchestrator_config).post(router_api::set_orchestrator_config),
@@ -391,6 +436,9 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/changes/commit", post(changes_api::commit_changes))
         .route("/api/changes/push", post(changes_api::push_changes))
         .route("/api/changes/review", post(changes_api::review_changes))
+        .route("/api/changes/pr-status", get(changes_api::get_pr_status))
+        .route("/api/changes/pr-create", post(changes_api::create_pr))
+        .route("/api/changes/ci-logs", post(changes_api::get_ci_logs))
         .route("/api/files", get(files_api::list_files))
         .route("/api/files/read", post(files_api::read_file))
         .route("/api/files/write", post(files_api::write_file))
@@ -410,6 +458,10 @@ fn router(state: Arc<Shared>) -> Router {
         .route(
             "/api/permissions",
             get(permissions_api::get_permissions).post(permissions_api::set_permissions),
+        )
+        .route(
+            "/api/gate/config",
+            get(permissions_api::get_gate_config).post(permissions_api::set_gate_config),
         )
         .route("/api/cli/status", get(cli_api::get_status))
         .route("/api/cli/run", post(cli_api::run_cli))
@@ -927,6 +979,8 @@ mod tests {
             rl_manager: Arc::new(rl_api::RlManager::default()),
             project_dir: std::sync::RwLock::new(PathBuf::from("/tmp/project")),
             sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
+            worktree_manager: Arc::new(worktree_api::WorktreeManager::default()),
+            automation_manager: Arc::new(automations_api::AutomationManager::default()),
             dirs_override: None,
         })
     }
@@ -2589,6 +2643,190 @@ mod tests {
         let fjson: Value = fk.json().await.unwrap();
         assert_eq!(fjson["ok"], true);
         assert_eq!(fjson["forked_messages"], 1);
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn claude_codex_leapfrog_endpoints_enforce_auth_and_work() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().to_path_buf();
+        std::fs::write(project.join("README.md"), "# Demo Project\n").unwrap();
+
+        let mut state = Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
+        state.config.project = project.clone();
+        state.project_dir = std::sync::RwLock::new(project.clone());
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        // Auth gate on new endpoints
+        for path in [
+            "/api/shell/exec",
+            "/api/attachments",
+            "/api/threads",
+            "/api/gate/config",
+            "/api/automations",
+        ] {
+            let status = client
+                .post(format!("{base}{path}"))
+                .header("Origin", &base)
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap()
+                .status();
+            assert_eq!(status, StatusCode::FORBIDDEN);
+        }
+
+        // Inline shell execution
+        let sh = client
+            .post(format!("{base}/api/shell/exec"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "command": "echo magic_shell_ok" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(sh.status(), StatusCode::OK);
+        let sh_json: Value = sh.json().await.unwrap();
+        assert_eq!(sh_json["ok"], true);
+        assert!(sh_json["stdout"].as_str().unwrap().contains("magic_shell_ok"));
+
+        // Destructive shell blocked in Guarded (ask) mode
+        let blocked = client
+            .post(format!("{base}/api/shell/exec"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "command": "rm -rf /tmp-fake && rm -rf /" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(blocked.status(), StatusCode::FORBIDDEN);
+
+        // Multimodal PNG image attachment (1x1 transparent PNG)
+        let png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+        let att = client
+            .post(format!("{base}/api/attachments"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({
+                "name": "shot.png",
+                "mime": "image/png",
+                "data_base64": png_b64,
+                "width": 1,
+                "height": 1
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(att.status(), StatusCode::OK);
+        let att_json: Value = att.json().await.unwrap();
+        assert_eq!(att_json["ok"], true);
+        let rel_att = att_json["relative_path"].as_str().unwrap();
+        assert!(project.join(rel_att).is_file());
+
+        // Gate hooks & rules round-trip
+        let gate_post = client
+            .post(format!("{base}/api/gate/config"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({
+                "hooks": [{ "event": "Stop", "command": "echo done", "timeout_ms": 5000 }],
+                "rules": [{ "tool": "execute_command", "action": "allow", "matches": { "command": "cargo test*" } }]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(gate_post.status(), StatusCode::OK);
+        let gate_get = client
+            .get(format!("{base}/api/gate/config"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(gate_get.status(), StatusCode::OK);
+        let gjson: Value = gate_get.json().await.unwrap();
+        assert_eq!(gjson["hooks"].as_array().unwrap().len(), 1);
+        assert_eq!(gjson["rules"].as_array().unwrap().len(), 1);
+
+        // Worktree thread spawn + list + cancel/delete
+        let thr = client
+            .post(format!("{base}/api/threads"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "prompt": "Audit README", "isolated_worktree": false }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(thr.status(), StatusCode::OK);
+        let thr_json: Value = thr.json().await.unwrap();
+        let tid = thr_json["thread"]["id"].as_str().unwrap().to_string();
+        let list_thr = client
+            .get(format!("{base}/api/threads"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(list_thr.status(), StatusCode::OK);
+        assert!(!list_thr.json::<Value>().await.unwrap()["threads"].as_array().unwrap().is_empty());
+        let del_thr = client
+            .delete(format!("{base}/api/threads/{tid}"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(del_thr.status(), StatusCode::OK);
+
+        // Scheduled automations create + run + mark read + delete
+        let auto = client
+            .post(format!("{base}/api/automations"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({
+                "name": "Quick health echo",
+                "prompt": "Check files",
+                "command": "echo auto_run_ok",
+                "interval_minutes": 60
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(auto.status(), StatusCode::OK);
+        let aid = auto.json::<Value>().await.unwrap()["automation"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let run = client
+            .post(format!("{base}/api/automations/{aid}/run"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(run.status(), StatusCode::OK);
+        let rjson: Value = run.json().await.unwrap();
+        assert_eq!(rjson["run"]["status"], "ok");
+        assert_eq!(rjson["run"]["unread"], true);
+        let run_id = rjson["run"]["id"].as_str().unwrap().to_string();
+        let rd = client
+            .post(format!("{base}/api/automations/runs/{run_id}/read"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rd.status(), StatusCode::OK);
+
+        // PR status returns graceful JSON even outside git repo
+        let pr = client
+            .get(format!("{base}/api/changes/pr-status"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(pr.status(), StatusCode::OK);
+        assert_eq!(pr.json::<Value>().await.unwrap()["ok"], true);
 
         server.abort();
     }

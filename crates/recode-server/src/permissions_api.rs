@@ -224,3 +224,192 @@ pub(crate) async fn set_permissions(
 
     Json(permission_payload(&snapshot, restarted)).into_response()
 }
+
+fn gate_presets_json() -> serde_json::Value {
+    json!({
+        "hooks": [
+            {
+                "id": "cargo-check-stop",
+                "label": "Run cargo check before finish",
+                "event": "Stop",
+                "matcher": "",
+                "command": "cargo check --quiet"
+            },
+            {
+                "id": "format-on-write",
+                "label": "Auto-format Rust after file edit",
+                "event": "PostToolUse",
+                "matcher": "write_file|edit_file",
+                "command": "rustfmt --check src/main.rs || true"
+            }
+        ],
+        "rules": [
+            {
+                "id": "allow-cargo-test",
+                "label": "Allow cargo test",
+                "tool": "execute_command",
+                "action": "allow",
+                "command_glob": "cargo test*"
+            },
+            {
+                "id": "block-rm-rf",
+                "label": "Block recursive rm -rf",
+                "tool": "execute_command",
+                "action": "reject",
+                "command_glob": "*rm -rf*",
+                "message": "Blocked by workspace safety rule"
+            }
+        ]
+    })
+}
+
+fn project_settings_path(project: &std::path::Path) -> std::path::PathBuf {
+    project.join(".recode").join("settings.json")
+}
+
+fn read_project_gate(project: &std::path::Path) -> (Vec<recode_core::config::Hook>, Vec<recode_core::config::GateRule>) {
+    if let Ok(dirs) = recode_core::paths::Dirs::from_env()
+        && let Ok(loaded) = recode_ext::settings::load(&dirs, Some(project), None)
+    {
+        return (loaded.settings.gate.hooks, loaded.settings.gate.rules);
+    }
+    let p = project_settings_path(project);
+    let Ok(raw) = std::fs::read_to_string(p) else {
+        return (Vec::new(), Vec::new());
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return (Vec::new(), Vec::new());
+    };
+    let hooks = val
+        .get("gate")
+        .and_then(|g| g.get("hooks"))
+        .and_then(|h| serde_json::from_value(h.clone()).ok())
+        .unwrap_or_default();
+    let rules = val
+        .get("gate")
+        .and_then(|g| g.get("rules"))
+        .and_then(|r| serde_json::from_value(r.clone()).ok())
+        .unwrap_or_default();
+    (hooks, rules)
+}
+
+pub(crate) async fn get_gate_config(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Response {
+    if !api_authenticated(&headers, &state, false) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    let project = state.current_project();
+    let path = project_settings_path(&project);
+    let (hooks, rules) = read_project_gate(&project);
+    Json(json!({
+        "ok": true,
+        "path": path.display().to_string(),
+        "hooks": hooks,
+        "rules": rules,
+        "presets": gate_presets_json(),
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+pub(crate) struct UpdateGateConfigRequest {
+    #[serde(default)]
+    hooks: Vec<recode_core::config::Hook>,
+    #[serde(default)]
+    rules: Vec<recode_core::config::GateRule>,
+}
+
+pub(crate) async fn set_gate_config(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    Json(body): Json<UpdateGateConfigRequest>,
+) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    if body.hooks.len() > 32 || body.rules.len() > 64 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Too many hooks (max 32) or rules (max 64)." })),
+        )
+            .into_response();
+    }
+    for h in &body.hooks {
+        if !matches!(
+            h.event.as_str(),
+            "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "Stop"
+        ) || h.command.trim().is_empty()
+        {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "Invalid hook event or empty command." })),
+            )
+                .into_response();
+        }
+    }
+    for r in &body.rules {
+        if r.tool.trim().is_empty() {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "Gate rule requires a tool pattern." })),
+            )
+                .into_response();
+        }
+    }
+
+    let project = state.current_project();
+    let path = project_settings_path(&project);
+    if let Some(parent) = path.parent()
+        && let Err(err) = std::fs::create_dir_all(parent)
+    {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Failed creating .recode dir: {err}") })),
+        )
+            .into_response();
+    }
+
+    let mut root = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .filter(|v| v.is_object())
+        .unwrap_or_else(|| json!({}));
+
+    let gate_obj = root
+        .as_object_mut()
+        .map(|obj| {
+            obj.entry("gate".to_string())
+                .or_insert_with(|| json!({}))
+        });
+    if let Some(serde_json::Value::Object(g)) = gate_obj {
+        g.insert("hooks".to_string(), json!(body.hooks));
+        g.insert("rules".to_string(), json!(body.rules));
+    }
+    let serialized = match serde_json::to_string_pretty(&root) {
+        Ok(s) => s,
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": format!("Serialize failed: {err}") })),
+            )
+                .into_response();
+        }
+    };
+    if let Err(err) = std::fs::write(&path, serialized) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Failed writing settings.json: {err}") })),
+        )
+            .into_response();
+    }
+
+    Json(json!({
+        "ok": true,
+        "path": path.display().to_string(),
+        "hooks": body.hooks,
+        "rules": body.rules,
+    }))
+    .into_response()
+}

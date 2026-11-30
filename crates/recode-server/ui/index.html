@@ -170,7 +170,9 @@
               </svg>
             </span>
             <span>History</span>
+            <span class="rail-count-badge" id="rail-threads-badge" hidden>0</span>
           </button>
+          <div class="rail-threads-mini" id="rail-threads-list" hidden></div>
 
           <button
             type="button"
@@ -332,6 +334,7 @@
           >
             <span class="rail-labs-chevron" aria-hidden="true">&#9656;</span>
             <span>Labs</span>
+            <span class="rail-unread-dot" id="rail-labs-unread" hidden></span>
           </button>
 
           <div class="rail-labs-list" id="rail-labs-list" hidden>
@@ -1062,12 +1065,15 @@
                   aria-label="Mention workspace files"
                   hidden
                 ></div>
+                <div class="composer-attachments" id="composer-attachments" hidden></div>
+                <div class="composer-bang-pill" id="composer-bang-pill" hidden>
+                  ! Shell · runs locally (Enter to execute)
+                </div>
                 <textarea
                   id="prompt"
                   rows="3"
-                  placeholder="Ask anything… (/ commands, @ files)"
+                  placeholder="Ask anything… (/ commands, @ files, ! shell, ⌘V screenshot)"
                   maxlength="12000"
-                  required
                 ></textarea>
 
                 <div
@@ -1206,6 +1212,34 @@
                     >
                       <span id="effort-label">Med</span>
                     </button>
+                    <button
+                      type="button"
+                      class="pill-btn attach-pill"
+                      id="composer-attach-btn"
+                      aria-label="Attach screenshot or image"
+                      title="Attach image (⌘V or drag & drop)"
+                    >
+                      <svg
+                        width="13"
+                        height="13"
+                        viewBox="0 0 20 20"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.8"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M13.8 6.8l-5.6 5.6a2.1 2.1 0 1 0 3 3l6.4-6.4a4.2 4.2 0 1 0-6-6L4.6 10a6.3 6.3 0 0 0 9 9l5.2-5.2" />
+                      </svg>
+                    </button>
+                    <input
+                      type="file"
+                      id="composer-file-input"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      multiple
+                      hidden
+                    />
 
                     <div class="model-switcher" id="model-switcher" hidden>
                       <select
@@ -1329,6 +1363,40 @@
                   </button>
                 </div>
               </div>
+              <div class="orch-config-card orch-panel-card threads-panel" id="threads-panel">
+                <div class="card-label">
+                  <span>Parallel Worktree Command Center</span>
+                  <span class="provider-badge" id="threads-count-badge">0 active</span>
+                </div>
+                <h3>Isolated Agent Threads</h3>
+                <p class="orch-config-sub">
+                  Run independent coding tasks in isolated Git worktrees without blocking your main Chat.
+                </p>
+                <div class="threads-form-grid">
+                  <input
+                    type="text"
+                    id="thread-prompt-input"
+                    maxlength="2000"
+                    placeholder="Spawn background thread task (e.g. Add unit tests for store_api)"
+                  />
+                  <input
+                    type="text"
+                    id="thread-branch-input"
+                    maxlength="48"
+                    placeholder="Optional branch slug"
+                  />
+                  <label class="orch-check-row threads-wt-check">
+                    <input type="checkbox" id="thread-worktree-toggle" checked />
+                    <span>Isolated worktree</span>
+                  </label>
+                  <button type="button" class="button primary btn-xs" id="thread-spawn-btn">
+                    + Spawn Thread
+                  </button>
+                </div>
+                <div class="models-banner" id="thread-feedback" hidden></div>
+                <div class="threads-list" id="threads-list"></div>
+              </div>
+
               <ul
                 id="saved-sessions-full-list"
                 class="saved-sessions-full-list"
@@ -1428,6 +1496,16 @@
                   aria-selected="false"
                 >
                   Routing &amp; Checks
+                </button>
+                <button
+                  type="button"
+                  class="orch-subtab"
+                  id="orch-tab-hooks"
+                  data-orch-tab="hooks"
+                  role="tab"
+                  aria-selected="false"
+                >
+                  Hooks &amp; Gates
                 </button>
               </div>
 
@@ -1681,6 +1759,76 @@
                 ></div>
               </div>
               </div>
+
+              <div id="orch-panel-hooks" hidden>
+                <div class="orch-config-grid">
+                  <section class="orch-config-card">
+                    <div class="card-label">
+                      <span>Lifecycle Hooks</span>
+                      <span class="provider-badge" id="gate-hooks-count">0 hooks</span>
+                    </div>
+                    <h3>Pre / Post Tool &amp; Turn Hooks</h3>
+                    <p class="orch-config-sub">
+                      Run shell commands automatically on UserPromptSubmit, PreToolUse, PostToolUse, or Stop.
+                    </p>
+                    <div class="toolbox-actions" id="gate-hook-presets">
+                      <button type="button" class="button secondary btn-xs" data-preset="format">
+                        + Auto-format on edit
+                      </button>
+                      <button type="button" class="button quiet btn-xs" data-preset="check">
+                        + Run check on Stop
+                      </button>
+                    </div>
+                    <ul class="toolbox-list" id="gate-hooks-list"></ul>
+                    <div class="gate-form-row">
+                      <select id="gate-hook-event" aria-label="Hook event">
+                        <option value="PreToolUse">PreToolUse</option>
+                        <option value="PostToolUse">PostToolUse</option>
+                        <option value="Stop">Stop</option>
+                        <option value="UserPromptSubmit">UserPromptSubmit</option>
+                      </select>
+                      <input type="text" id="gate-hook-matcher" placeholder="Tool regex (optional)" />
+                      <input type="text" id="gate-hook-cmd" placeholder="Shell command (e.g. cargo check)" />
+                      <button type="button" class="button primary btn-xs" id="gate-hook-add-btn">
+                        + Add Hook
+                      </button>
+                    </div>
+                  </section>
+
+                  <section class="orch-config-card">
+                    <div class="card-label">
+                      <span>Tool Permission Rules</span>
+                      <span class="provider-badge" id="gate-rules-count">0 rules</span>
+                    </div>
+                    <h3>Allow / Ask / Block Patterns</h3>
+                    <p class="orch-config-sub">
+                      Fine-grained per-tool allowlists and guardrails saved into .recode/settings.json.
+                    </p>
+                    <div class="toolbox-actions" id="gate-rule-presets">
+                      <button type="button" class="button secondary btn-xs" data-preset="allow-test">
+                        + Allow cargo test
+                      </button>
+                      <button type="button" class="button quiet btn-xs" data-preset="block-rm">
+                        + Block rm -rf
+                      </button>
+                    </div>
+                    <ul class="toolbox-list" id="gate-rules-list"></ul>
+                    <div class="gate-form-row">
+                      <select id="gate-rule-action" aria-label="Rule action">
+                        <option value="allow">Allow</option>
+                        <option value="ask">Ask</option>
+                        <option value="reject">Reject</option>
+                      </select>
+                      <input type="text" id="gate-rule-tool" value="execute_command" placeholder="Tool glob (e.g. execute_command)" />
+                      <input type="text" id="gate-rule-cmd" placeholder="Command glob (e.g. cargo test*)" />
+                      <button type="button" class="button primary btn-xs" id="gate-rule-add-btn">
+                        + Add Rule
+                      </button>
+                    </div>
+                  </section>
+                </div>
+                <div class="models-banner" id="gate-config-feedback" hidden></div>
+              </div>
             </section>
 
             <section
@@ -1720,6 +1868,16 @@
                   aria-selected="false"
                 >
                   Speed vs. Accuracy
+                </button>
+                <button
+                  type="button"
+                  class="orch-subtab"
+                  id="orch-tab-automations"
+                  data-orch-tab="automations"
+                  role="tab"
+                  aria-selected="false"
+                >
+                  Automations
                 </button>
               </div>
 
@@ -1852,6 +2010,52 @@
                     ></div>
                   </div>
                 </div>
+              </div>
+
+              <div id="orch-panel-automations" hidden>
+                <div class="orch-config-grid">
+                  <section class="orch-config-card">
+                    <div class="card-label">
+                      <span>Scheduled Jobs</span>
+                      <span class="provider-badge" id="automations-count-badge">0 jobs</span>
+                    </div>
+                    <h3>Background Automations</h3>
+                    <p class="orch-config-sub">
+                      Schedule recurring repo checks, triage passes, and digest runs into your Inbox.
+                    </p>
+                    <div class="toolbox-actions" id="automations-presets"></div>
+                    <div class="auto-form-grid">
+                      <input type="text" id="auto-name-input" maxlength="80" placeholder="Automation name" />
+                      <input type="text" id="auto-prompt-input" maxlength="400" placeholder="Prompt or goal" />
+                      <input type="text" id="auto-cmd-input" maxlength="256" placeholder="Optional shell command (e.g. git status -sb)" />
+                      <div class="gate-form-row">
+                        <select id="auto-interval-select" aria-label="Schedule interval">
+                          <option value="0">Manual only</option>
+                          <option value="60">Hourly</option>
+                          <option value="360">Every 6h</option>
+                          <option value="1440">Daily</option>
+                        </select>
+                        <button type="button" class="button primary btn-xs" id="auto-create-btn">
+                          + Create Job
+                        </button>
+                      </div>
+                    </div>
+                    <ul class="toolbox-list" id="automations-list"></ul>
+                  </section>
+
+                  <section class="orch-config-card">
+                    <div class="card-label">
+                      <span>Inbox</span>
+                      <span class="provider-badge" id="automations-unread-badge">0 unread</span>
+                    </div>
+                    <h3>Automation Run Results</h3>
+                    <p class="orch-config-sub">
+                      Review outputs from scheduled runs or send any finding into main Chat.
+                    </p>
+                    <ul class="toolbox-list" id="automations-runs-list"></ul>
+                  </section>
+                </div>
+                <div class="models-banner" id="automations-feedback" hidden></div>
               </div>
             </section>
 
@@ -2658,15 +2862,40 @@
           <aside class="inspector" aria-label="Session details">
             <div class="inspector-header">
               <span>Session details</span>
-              <button
-                type="button"
-                class="button quiet icon-btn tiny"
-                id="inspector-close-btn"
-                aria-label="Close details"
-                title="Close details"
-              >
-                ✕
-              </button>
+              <div class="inspector-header-actions">
+                <button
+                  type="button"
+                  class="button quiet icon-btn tiny"
+                  id="notify-toggle-btn"
+                  aria-pressed="false"
+                  aria-label="Toggle desktop notifications"
+                  title="Notify when long tasks finish"
+                >
+                  <svg
+                    width="13"
+                    height="13"
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M15 8a5 5 0 0 0-10 0c0 4.5-2 5.8-2 5.8h14S15 12.5 15 8z" />
+                    <path d="M8.7 16.5a1.5 1.5 0 0 0 2.6 0" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  class="button quiet icon-btn tiny"
+                  id="inspector-close-btn"
+                  aria-label="Close details"
+                  title="Close details"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
 
             <div class="inspector-section">
@@ -3192,6 +3421,20 @@
           Push
         </button>
       </div>
+      <div class="changes-pr-bar" id="changes-pr-bar" hidden>
+        <div class="changes-pr-meta">
+          <span class="session-state" id="changes-pr-info">Checking PR…</span>
+          <div class="changes-pr-checks" id="changes-pr-checks"></div>
+        </div>
+        <div class="secondary-actions">
+          <button type="button" class="button secondary btn-xs" id="changes-pr-create-btn" hidden>
+            Create PR
+          </button>
+          <button type="button" class="button secondary btn-xs" id="changes-ci-fix-btn" hidden>
+            Fix failing CI
+          </button>
+        </div>
+      </div>
       <div class="changes-review-panel" id="changes-review-panel" hidden>
         <div class="changes-review-head">
           <strong id="changes-review-summary">Reviewing diff…</strong>
@@ -3201,6 +3444,17 @@
       <div class="changes-layout">
         <ul class="changes-file-list" id="changes-file-list"></ul>
         <div class="changes-diff-preview" id="changes-diff-preview">Select a changed file to view its diff.</div>
+      </div>
+      <div class="changes-comments-bar" id="changes-comments-bar" hidden>
+        <strong id="changes-comments-count">0 review comments</strong>
+        <div class="secondary-actions">
+          <button type="button" class="button primary btn-xs" id="changes-comments-send-btn">
+            Address all in Chat
+          </button>
+          <button type="button" class="button quiet btn-xs" id="changes-comments-clear-btn">
+            Clear
+          </button>
+        </div>
       </div>
     </aside>
 
@@ -3367,5 +3621,6 @@
         </div>
       </div>
     </div>
+    <div class="magic-toast-stack" id="magic-toast-stack" aria-live="polite"></div>
   </body>
 </html>

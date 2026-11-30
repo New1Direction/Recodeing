@@ -1140,3 +1140,337 @@ pub(crate) async fn review_changes(
         }),
     )
 }
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct CreatePrRequest {
+    title: String,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    draft: bool,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub(crate) struct CiLogsRequest {
+    #[serde(default)]
+    run_id: Option<String>,
+}
+
+async fn current_branch_name(project: &Path) -> String {
+    let Ok(out) = Command::new("git")
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .current_dir(project)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .await
+    else {
+        return String::new();
+    };
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+pub(crate) async fn get_pr_status(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    if !api_authenticated(&headers, &state, false) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    let project = state.current_project();
+    let is_git = is_git_repo(&project).await;
+    let gh_available = which::which("gh").is_ok();
+    if !is_git || !gh_available {
+        return json_response(
+            &state,
+            StatusCode::OK,
+            json!({
+                "ok": true,
+                "is_git_repo": is_git,
+                "gh_available": gh_available,
+                "branch": "",
+                "has_pr": false,
+                "pr": serde_json::Value::Null,
+            }),
+        );
+    }
+    let branch = current_branch_name(&project).await;
+    let mut cmd = Command::new("gh");
+    cmd.args([
+        "pr",
+        "view",
+        "--json",
+        "number,title,url,state,headRefName,baseRefName,statusCheckRollup",
+    ])
+    .current_dir(&project)
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+
+    let Ok(Ok(out)) = tokio::time::timeout(std::time::Duration::from_secs(6), cmd.output()).await else {
+        return json_response(
+            &state,
+            StatusCode::OK,
+            json!({
+                "ok": true,
+                "is_git_repo": true,
+                "gh_available": true,
+                "branch": branch,
+                "has_pr": false,
+                "pr": serde_json::Value::Null,
+            }),
+        );
+    };
+    if !out.status.success() {
+        return json_response(
+            &state,
+            StatusCode::OK,
+            json!({
+                "ok": true,
+                "is_git_repo": true,
+                "gh_available": true,
+                "branch": branch,
+                "has_pr": false,
+                "pr": serde_json::Value::Null,
+            }),
+        );
+    }
+    let Ok(raw) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else {
+        return json_response(
+            &state,
+            StatusCode::OK,
+            json!({
+                "ok": true,
+                "is_git_repo": true,
+                "gh_available": true,
+                "branch": branch,
+                "has_pr": false,
+                "pr": serde_json::Value::Null,
+            }),
+        );
+    };
+    let checks: Vec<serde_json::Value> = raw
+        .get("statusCheckRollup")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .map(|c| {
+                    let name = c
+                        .get("name")
+                        .or_else(|| c.get("context"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("check");
+                    let state_str = c
+                        .get("status")
+                        .or_else(|| c.get("state"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let conclusion = c
+                        .get("conclusion")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let link = c
+                        .get("detailsUrl")
+                        .or_else(|| c.get("targetUrl"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    json!({
+                        "name": name,
+                        "state": state_str,
+                        "conclusion": conclusion,
+                        "link": link,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    json_response(
+        &state,
+        StatusCode::OK,
+        json!({
+            "ok": true,
+            "is_git_repo": true,
+            "gh_available": true,
+            "branch": branch,
+            "has_pr": true,
+            "pr": {
+                "number": raw.get("number").cloned().unwrap_or(json!(0)),
+                "title": raw.get("title").cloned().unwrap_or(json!("")),
+                "url": raw.get("url").cloned().unwrap_or(json!("")),
+                "state": raw.get("state").cloned().unwrap_or(json!("OPEN")),
+                "head": raw.get("headRefName").cloned().unwrap_or(json!("")),
+                "base": raw.get("baseRefName").cloned().unwrap_or(json!("main")),
+                "checks": checks,
+            },
+        }),
+    )
+}
+
+pub(crate) async fn create_pr(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    if body.len() > 32 * 1024 {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "PR body too large" }),
+        );
+    }
+    let Ok(req) = serde_json::from_slice::<CreatePrRequest>(&body) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "Invalid JSON PR request" }),
+        );
+    };
+    let title = req.title.trim().to_string();
+    if title.is_empty() {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "PR title is required" }),
+        );
+    }
+    let project = state.current_project();
+    let branch = current_branch_name(&project).await;
+    if matches!(branch.as_str(), "main" | "master") {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "Create a feature branch before opening a PR from main/master" }),
+        );
+    }
+    if which::which("gh").is_err() {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "GitHub CLI (`gh`) is not installed" }),
+        );
+    }
+    let body_text = req.body.unwrap_or_else(|| "Automated pull request from Recodeing.".to_string());
+    let mut cmd = Command::new("gh");
+    cmd.args(["pr", "create", "--title", &title, "--body", &body_text]);
+    if req.draft {
+        cmd.arg("--draft");
+    }
+    cmd.current_dir(&project)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    match tokio::time::timeout(std::time::Duration::from_secs(15), cmd.output()).await {
+        Ok(Ok(out)) if out.status.success() => {
+            let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            json_response(
+                &state,
+                StatusCode::OK,
+                json!({ "ok": true, "url": url, "message": "Pull request created." }),
+            )
+        }
+        Ok(Ok(out)) => json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": String::from_utf8_lossy(&out.stderr).trim().to_string() }),
+        ),
+        _ => json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "gh pr create timed out or failed" }),
+        ),
+    }
+}
+
+pub(crate) async fn get_ci_logs(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    let req = if body.is_empty() {
+        CiLogsRequest::default()
+    } else {
+        serde_json::from_slice::<CiLogsRequest>(&body).unwrap_or_default()
+    };
+    let project = state.current_project();
+    if !is_git_repo(&project).await || which::which("gh").is_err() {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "Requires a Git repo and GitHub CLI (`gh`)." }),
+        );
+    }
+    let branch = current_branch_name(&project).await;
+    let mut run_id = req.run_id.filter(|s| !s.trim().is_empty());
+    let mut run_name = String::from("CI run");
+
+    if run_id.is_none() {
+        let mut list_cmd = Command::new("gh");
+        list_cmd
+            .args(["run", "list", "--branch", &branch, "--limit", "5", "--json", "databaseId,conclusion,name"])
+            .current_dir(&project)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        if let Ok(Ok(out)) = tokio::time::timeout(std::time::Duration::from_secs(6), list_cmd.output()).await
+            && out.status.success()
+            && let Ok(arr) = serde_json::from_slice::<Vec<serde_json::Value>>(&out.stdout)
+        {
+            let target = arr
+                .iter()
+                .find(|r| r.get("conclusion").and_then(|v| v.as_str()) == Some("failure"))
+                .or_else(|| arr.first());
+            if let Some(item) = target {
+                if let Some(id_num) = item.get("databaseId").and_then(|v| v.as_u64()) {
+                    run_id = Some(id_num.to_string());
+                }
+                if let Some(n) = item.get("name").and_then(|v| v.as_str()) {
+                    run_name = n.to_string();
+                }
+            }
+        }
+    }
+
+    let Some(id_str) = run_id else {
+        return json_response(
+            &state,
+            StatusCode::OK,
+            json!({ "ok": true, "run_id": serde_json::Value::Null, "name": "", "log": "No recent workflow runs found for this branch." }),
+        );
+    };
+
+    let mut view_cmd = Command::new("gh");
+    view_cmd
+        .args(["run", "view", &id_str, "--log-failed"])
+        .current_dir(&project)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let log = match tokio::time::timeout(std::time::Duration::from_secs(10), view_cmd.output()).await {
+        Ok(Ok(out)) => {
+            let text = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let lines: Vec<&str> = text.lines().collect();
+            let tail = if lines.len() > 150 {
+                lines[lines.len() - 150..].join("\n")
+            } else {
+                lines.join("\n")
+            };
+            recode_tape::redact::redact_string(tail.trim()).0
+        }
+        _ => "Timed out fetching CI logs.".to_string(),
+    };
+
+    json_response(
+        &state,
+        StatusCode::OK,
+        json!({
+            "ok": true,
+            "run_id": id_str,
+            "name": run_name,
+            "log": log,
+        }),
+    )
+}
