@@ -754,12 +754,26 @@ let slashSuggestions = [];
 let slashActiveIndex = 0;
 let asideState = null;
 let asidePendingWebMcpCall = null;
+let timelineFollowing = true;
 let streaming = {
   thinkingEl: null,
+  thinkingBody: null,
   thinkingText: "",
+  dirtyThinking: false,
   textEl: null,
+  textBody: null,
   textContent: "",
+  dirtyText: false,
+  rafId: 0,
 };
+
+function scheduleIdle(fn) {
+  if (typeof window.requestIdleCallback === "function") {
+    window.requestIdleCallback(fn, { timeout: 400 });
+  } else {
+    window.setTimeout(fn, 120);
+  }
+}
 
 function safe(value) {
   return Array.from(String(value ?? ""), (ch) => {
@@ -839,14 +853,66 @@ function createEntryIconSvg(kind) {
   return svg;
 }
 
+function flushStreamingNow() {
+  if (streaming.rafId) {
+    window.cancelAnimationFrame(streaming.rafId);
+    streaming.rafId = 0;
+  }
+  const follow = timelineFollowing;
+  let mutated = false;
+  if (streaming.dirtyThinking && streaming.thinkingText) {
+    streaming.dirtyThinking = false;
+    if (!streaming.thinkingEl) {
+      streaming.thinkingEl = entry(
+        "thinking",
+        "Thought",
+        "reasoning",
+        streaming.thinkingText,
+      );
+      streaming.thinkingEl.classList.add("streaming");
+      streaming.thinkingBody = streaming.thinkingEl.querySelector(".entry-body");
+    } else if (streaming.thinkingBody) {
+      streaming.thinkingBody.textContent = displayText(streaming.thinkingText);
+      mutated = true;
+    }
+  }
+  if (streaming.dirtyText && streaming.textContent) {
+    streaming.dirtyText = false;
+    if (!streaming.textEl) {
+      streaming.textEl = entry(
+        "assistant",
+        "Recode",
+        "agent",
+        streaming.textContent,
+        "",
+        { markdown: true },
+      );
+      streaming.textEl.classList.add("streaming");
+      streaming.textBody = streaming.textEl.querySelector(".entry-body");
+    } else if (streaming.textBody) {
+      streaming.textBody.replaceChildren(renderMarkdown(streaming.textContent));
+      mutated = true;
+    }
+  }
+  if (mutated) {
+    scrollIfFollowing(follow);
+  }
+}
+
 function resetStreaming() {
+  flushStreamingNow();
   if (streaming.thinkingEl) streaming.thinkingEl.classList.remove("streaming");
   if (streaming.textEl) streaming.textEl.classList.remove("streaming");
   streaming = {
     thinkingEl: null,
+    thinkingBody: null,
     thinkingText: "",
+    dirtyThinking: false,
     textEl: null,
+    textBody: null,
     textContent: "",
+    dirtyText: false,
+    rafId: 0,
   };
 }
 
@@ -1622,11 +1688,7 @@ function finalizeActiveToolRows(finalPhase = "done") {
 }
 
 function entry(kind, title, tag, text, detail, options = {}) {
-  const follow =
-    ui.timeline.scrollHeight -
-      ui.timeline.scrollTop -
-      ui.timeline.clientHeight <
-    80;
+  const follow = timelineFollowing;
   const row = createEntryElement(kind, title, tag, text, detail, options);
   ui.timeline.append(row);
   entries++;
@@ -1641,9 +1703,16 @@ function entry(kind, title, tag, text, detail, options = {}) {
 }
 
 function clearTimelineEntries() {
+  if (streaming.rafId) {
+    window.cancelAnimationFrame(streaming.rafId);
+    streaming.rafId = 0;
+  }
+  streaming.dirtyThinking = false;
+  streaming.dirtyText = false;
   for (const el of ui.timeline.querySelectorAll(".entry")) el.remove();
   entries = 0;
   trimmed = false;
+  timelineFollowing = true;
   activeThreadTitle = "";
   toolRowMap.clear();
   if (currentView === "session" && ui["breadcrumb-view"]) {
@@ -1654,57 +1723,37 @@ function clearTimelineEntries() {
 }
 
 function updateLiveStreamingEntry(type, chunk) {
-  const follow =
-    ui.timeline.scrollHeight -
-      ui.timeline.scrollTop -
-      ui.timeline.clientHeight <
-    80;
+  let immediate = false;
   if (type === "thinking") {
     streaming.thinkingText += chunk;
-    if (!streaming.thinkingEl) {
-      streaming.thinkingEl = entry(
-        "thinking",
-        "Thought",
-        "reasoning",
-        streaming.thinkingText,
-      );
-      streaming.thinkingEl.classList.add("streaming");
-    } else {
-      const content = streaming.thinkingEl.querySelector(".entry-body");
-      if (content) content.textContent = displayText(streaming.thinkingText);
-      scrollIfFollowing(follow);
-    }
+    streaming.dirtyThinking = true;
+    immediate = !streaming.thinkingEl;
   } else {
     streaming.textContent += chunk;
-    if (!streaming.textEl) {
-      streaming.textEl = entry(
-        "assistant",
-        "Recode",
-        "agent",
-        streaming.textContent,
-        "",
-        { markdown: true },
-      );
-      streaming.textEl.classList.add("streaming");
-    } else {
-      const content = streaming.textEl.querySelector(".entry-body");
-      if (content) content.replaceChildren(renderMarkdown(streaming.textContent));
-      scrollIfFollowing(follow);
-    }
+    streaming.dirtyText = true;
+    immediate = !streaming.textEl;
+  }
+  if (immediate) {
+    flushStreamingNow();
+  } else if (!streaming.rafId) {
+    streaming.rafId = window.requestAnimationFrame(flushStreamingNow);
   }
 }
 
-ui.timeline.addEventListener("scroll", () => {
-  if (
-    !trimmed &&
-    ui.timeline.scrollHeight -
-      ui.timeline.scrollTop -
-      ui.timeline.clientHeight <
-      80
-  ) {
-    ui["thread-caption"].textContent = "In order";
-  }
-});
+ui.timeline.addEventListener(
+  "scroll",
+  () => {
+    timelineFollowing =
+      ui.timeline.scrollHeight -
+        ui.timeline.scrollTop -
+        ui.timeline.clientHeight <
+      80;
+    if (!trimmed && timelineFollowing) {
+      ui["thread-caption"].textContent = "In order";
+    }
+  },
+  { passive: true },
+);
 
 function showEditorContext(value) {
   if (
@@ -2115,14 +2164,16 @@ function showReady(event) {
   loadSavedTakes();
   loadThemes();
   void loadPermissions();
-  void loadCliStatus();
   void loadProviders(true);
-  void loadOrchestratorConfig();
-  void loadWorkspaces();
   void loadChanges(false);
-  void loadThreads();
-  void loadGateConfig();
-  void loadAutomations();
+  scheduleIdle(() => {
+    void loadCliStatus();
+    void loadOrchestratorConfig();
+    void loadWorkspaces();
+    void loadThreads();
+    void loadGateConfig();
+    void loadAutomations();
+  });
 syncInspectorVisibility();
   if (event.editor_context !== null && event.editor_context !== undefined)
     showEditorContext(event.editor_context);
@@ -2405,6 +2456,7 @@ function renderStoredOrLiveMessage(event) {
     event.message &&
     Array.isArray(event.message.content)
   ) {
+    flushStreamingNow();
     let usedThinkingEl = false;
     let usedTextEl = false;
     for (const block of event.message.content) {
@@ -2655,6 +2707,7 @@ async function submitPromptText(text) {
   const cleanText = String(text || "");
   if (!cleanText.trim() && pendingAttachments.length === 0) return false;
   hideAtPalette();
+  timelineFollowing = true;
 
   if (cleanText.trimStart().startsWith("!") && pendingAttachments.length === 0) {
     const shellCmd = cleanText.trimStart().slice(1).trim();
@@ -4492,10 +4545,12 @@ async function bootStandaloneBrowserOs() {
   controls();
   void refreshWebGpuAndWasmUi();
   void loadChanges();
-  void loadProteinState();
-  void loadThreads();
-  void loadGateConfig();
-  void loadAutomations();
+  scheduleIdle(() => {
+    void loadProteinState();
+    void loadThreads();
+    void loadGateConfig();
+    void loadAutomations();
+  });
 }
 
 async function init() {
@@ -8278,6 +8333,15 @@ const openEditorTabs = new Map(); // path -> { saved: string, draft: string }
 let currentEditorPath = null;
 let currentEditorSavedContent = "";
 let editorDirty = false;
+let lastEditorLineCount = 0;
+let editorHighlightRaf = 0;
+
+const EDITOR_TOKEN_RE_PY =
+  /(#[^\n]*|"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:def|class|return|import|from|as|if|elif|else|for|while|in|try|except|finally|with|async|await|yield|pass|break|continue|raise|assert|lambda|True|False|None|and|or|not|is|export|local|then|fi|done|esac)\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*(?=\s*\())/g;
+const EDITOR_TOKEN_RE_DEFAULT =
+  /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|<\/?[A-Za-z][\w-]*\b[^>]*>|\b(?:fn|let|mut|pub|struct|enum|impl|trait|match|use|mod|crate|const|static|async|await|function|return|if|else|for|while|loop|in|of|switch|case|break|continue|class|extends|import|from|export|type|interface|true|false|null|undefined|None|self|Self)\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*(?=\s*\())/g;
+const EDITOR_KEYWORD_RE =
+  /^(?:def|class|fn|let|mut|pub|struct|enum|impl|trait|match|use|mod|crate|function|return|if|elif|else|for|while|loop|in|of|switch|case|break|continue|import|from|export|async|await|try|except|finally|with|yield|pass|raise|assert|const|static|type|interface|True|False|None|true|false|null|undefined|and|or|not|is|local|then|fi|done|esac)$/;
 
 function formatBytes(n) {
   const bytes = Number(n || 0);
@@ -8287,6 +8351,10 @@ function formatBytes(n) {
 }
 
 function renderSyntaxHighlight(text, path) {
+  if (editorHighlightRaf) {
+    window.cancelAnimationFrame(editorHighlightRaf);
+    editorHighlightRaf = 0;
+  }
   const pre = ui["editor-highlight"];
   if (!pre) return;
   const src = String(text || "");
@@ -8299,10 +8367,8 @@ function renderSyntaxHighlight(text, path) {
     return;
   }
   const ext = String(path || "").split(".").pop()?.toLowerCase() || "";
-  const tokenRe =
-    ext === "py" || ext === "sh"
-      ? /(#[^\n]*|"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:def|class|return|import|from|as|if|elif|else|for|while|in|try|except|finally|with|async|await|yield|pass|break|continue|raise|assert|lambda|True|False|None|and|or|not|is|export|local|then|fi|done|esac)\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*(?=\s*\())/g
-      : /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|<\/?[A-Za-z][\w-]*\b[^>]*>|\b(?:fn|let|mut|pub|struct|enum|impl|trait|match|use|mod|crate|const|static|async|await|function|return|if|else|for|while|loop|in|of|switch|case|break|continue|class|extends|import|from|export|type|interface|true|false|null|undefined|None|self|Self)\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*(?=\s*\())/g;
+  const tokenRe = ext === "py" || ext === "sh" ? EDITOR_TOKEN_RE_PY : EDITOR_TOKEN_RE_DEFAULT;
+  tokenRe.lastIndex = 0;
   const frag = document.createDocumentFragment();
   let last = 0;
   let m;
@@ -8320,11 +8386,7 @@ function renderSyntaxHighlight(text, path) {
       span.className = "tok-tag";
     } else if (/^\d/.test(tok)) {
       span.className = "tok-num";
-    } else if (
-      /^(?:def|class|fn|let|mut|pub|struct|enum|impl|trait|match|use|mod|crate|function|return|if|elif|else|for|while|loop|in|of|switch|case|break|continue|import|from|export|async|await|try|except|finally|with|yield|pass|raise|assert|const|static|type|interface|True|False|None|true|false|null|undefined|and|or|not|is|local|then|fi|done|esac)$/.test(
-        tok,
-      )
-    ) {
+    } else if (EDITOR_KEYWORD_RE.test(tok)) {
       span.className = "tok-kw";
     } else {
       span.className = "tok-fn";
@@ -8340,6 +8402,15 @@ function renderSyntaxHighlight(text, path) {
     frag.append(document.createTextNode(" "));
   }
   pre.replaceChildren(frag);
+}
+
+function scheduleEditorHighlight() {
+  if (editorHighlightRaf) return;
+  editorHighlightRaf = window.requestAnimationFrame(() => {
+    editorHighlightRaf = 0;
+    const ta = ui["editor-textarea"];
+    if (ta) renderSyntaxHighlight(ta.value, currentEditorPath);
+  });
 }
 
 function renderEditorTabs() {
@@ -8420,7 +8491,7 @@ function closeEditorTab(path) {
   }
 }
 
-function updateEditorDirtyState() {
+function updateEditorDirtyState(fromInput = false) {
   const ta = ui["editor-textarea"];
   if (!ta) return;
   if (currentEditorPath && openEditorTabs.has(currentEditorPath)) {
@@ -8428,6 +8499,7 @@ function updateEditorDirtyState() {
     tab.draft = ta.value;
     currentEditorSavedContent = tab.saved;
   }
+  const prevDirty = editorDirty;
   editorDirty = Boolean(currentEditorPath && ta.value !== currentEditorSavedContent);
   if (ui["editor-dirty-pill"]) ui["editor-dirty-pill"].hidden = !editorDirty;
   if (ui["editor-save-btn"]) ui["editor-save-btn"].disabled = !currentEditorPath || !editorDirty;
@@ -8435,8 +8507,14 @@ function updateEditorDirtyState() {
   if (ui["editor-run-btn"]) ui["editor-run-btn"].disabled = !currentEditorPath;
   if (ui["editor-delete-btn"]) ui["editor-delete-btn"].disabled = !currentEditorPath;
   updateEditorGutter();
-  renderSyntaxHighlight(ta.value, currentEditorPath);
-  renderEditorTabs();
+  if (fromInput) {
+    scheduleEditorHighlight();
+  } else {
+    renderSyntaxHighlight(ta.value, currentEditorPath);
+  }
+  if (!fromInput || editorDirty !== prevDirty) {
+    renderEditorTabs();
+  }
 }
 
 function updateEditorGutter() {
@@ -8445,9 +8523,12 @@ function updateEditorGutter() {
   if (!ta || !gutter) return;
   const val = ta.value || "";
   const lines = Math.max(1, val.split("\n").length);
-  const nums = [];
-  for (let i = 1; i <= Math.min(lines, 4000); i++) nums.push(String(i));
-  gutter.textContent = nums.join("\n");
+  if (lines !== lastEditorLineCount) {
+    lastEditorLineCount = lines;
+    const nums = [];
+    for (let i = 1; i <= Math.min(lines, 4000); i++) nums.push(String(i));
+    gutter.textContent = nums.join("\n");
+  }
   if (ui["editor-meta"]) {
     ui["editor-meta"].textContent = `${lines} lines · ${formatBytes(val.length)}`;
   }
@@ -8778,7 +8859,7 @@ function sendEditorSelectionToChat() {
   showMagicToast("Sent to Chat", `${safe(currentEditorPath)}:L${startLine}-${endLine}`, "ok");
 }
 
-ui["editor-textarea"]?.addEventListener("input", () => updateEditorDirtyState());
+ui["editor-textarea"]?.addEventListener("input", () => updateEditorDirtyState(true));
 ui["editor-textarea"]?.addEventListener("scroll", () => {
   const ta = ui["editor-textarea"];
   if (!ta) return;

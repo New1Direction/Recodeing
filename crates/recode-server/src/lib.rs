@@ -56,21 +56,51 @@ pub(crate) const CUT_LINE: &[u8] = b"{\"type\":\"cut\"}\n";
 pub(crate) const INPUT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 pub(crate) const SOCKET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const SESSION_COOKIE: &str = "recode_session";
-const HTML: &str = include_str!("../ui/index.html");
-const CSS: &str = include_str!("../ui/dashboard.css");
-const JS: &str = include_str!("../ui/dashboard.js");
-const BACKDROP_JS: &str = include_str!("../ui/backdrop.js");
-const COMMANDS_JS: &str = include_str!("../ui/commands.js");
-const WEBMCP_JS: &str = include_str!("../ui/webmcp.js");
-const ASIDE_JS: &str = include_str!("../ui/aside.js");
-const RL_JS: &str = include_str!("../ui/rl.js");
-const WEBGPU_JS: &str = include_str!("../ui/webgpu.js");
-const BROWSER_LINUX_JS: &str = include_str!("../ui/browser_linux.js");
-const BROWSER_OS_JS: &str = include_str!("../ui/browser_os.js");
-const WASM_JS: &str = include_str!("../ui/wasm/recode_wasm.js");
-const WASM_BG: &[u8] = include_bytes!("../ui/wasm/recode_wasm_bg.wasm");
-const MANIFEST: &str = include_str!("../ui/manifest.webmanifest");
-const RECEIPT_JS: &str = include_str!("../ui/receipt.js");
+static HTML_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/index.html"));
+static CSS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/dashboard.css"));
+static JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/dashboard.js"));
+static BACKDROP_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/backdrop.js"));
+static COMMANDS_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/commands.js"));
+static WEBMCP_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/webmcp.js"));
+static ASIDE_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/aside.js"));
+static RL_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/rl.js"));
+static WEBGPU_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/webgpu.js"));
+static BROWSER_LINUX_JS_ASSET: CachedAsset =
+    CachedAsset::new(include_bytes!("../ui/browser_linux.js"));
+static BROWSER_OS_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/browser_os.js"));
+static WASM_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/wasm/recode_wasm.js"));
+static WASM_BG_ASSET: CachedAsset =
+    CachedAsset::new(include_bytes!("../ui/wasm/recode_wasm_bg.wasm"));
+static MANIFEST_ASSET: CachedAsset =
+    CachedAsset::new(include_bytes!("../ui/manifest.webmanifest"));
+static RECEIPT_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/receipt.js"));
+
+struct CachedAsset {
+    raw: &'static [u8],
+    gz: std::sync::OnceLock<Vec<u8>>,
+}
+
+impl CachedAsset {
+    const fn new(raw: &'static [u8]) -> Self {
+        Self {
+            raw,
+            gz: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn gzipped(&self) -> &[u8] {
+        self.gz.get_or_init(|| {
+            let mut encoder = flate2::write::GzEncoder::new(
+                Vec::with_capacity(self.raw.len() / 3),
+                flate2::Compression::default(),
+            );
+            if std::io::Write::write_all(&mut encoder, self.raw).is_err() {
+                return Vec::new();
+            }
+            encoder.finish().unwrap_or_default()
+        })
+    }
+}
 
 /// A selectable provider and model pair exposed to live dashboards.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -610,112 +640,166 @@ pub(crate) fn json_response(state: &Shared, status: StatusCode, body: Value) -> 
     response
 }
 
-fn asset(
-    headers: &HeaderMap,
-    state: &Shared,
-    content_type: &'static str,
-    body: &'static str,
-) -> Response {
-    asset_bytes(headers, state, content_type, body.as_bytes())
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    for raw in headers.get_all(header::ACCEPT_ENCODING) {
+        let Ok(val) = raw.to_str() else {
+            continue;
+        };
+        for item in val.split(',') {
+            let (enc, params) = item
+                .split_once(';')
+                .map_or((item.trim(), ""), |(e, p)| (e.trim(), p));
+            if !enc.eq_ignore_ascii_case("gzip") {
+                continue;
+            }
+            let disabled = params.split(';').any(|param| {
+                let Some((k, v)) = param.trim().split_once('=') else {
+                    return false;
+                };
+                k.trim().eq_ignore_ascii_case("q")
+                    && v.trim().parse::<f32>().is_ok_and(|q| q <= 0.0)
+            });
+            if !disabled {
+                return true;
+            }
+        }
+    }
+    false
 }
 
-fn asset_bytes(
+fn asset_cached(
     headers: &HeaderMap,
     state: &Shared,
     content_type: &'static str,
-    body: &'static [u8],
+    asset: &'static CachedAsset,
 ) -> Response {
     if !host_matches(headers, state) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let mut response = ([(header::CONTENT_TYPE, content_type)], body).into_response();
+    let use_gzip = accepts_gzip(headers);
+    let gz = if use_gzip { asset.gzipped() } else { &[] };
+    let mut response = if use_gzip && !gz.is_empty() && gz.len() < asset.raw.len() {
+        (
+            [
+                (header::CONTENT_TYPE, content_type),
+                (header::CONTENT_ENCODING, "gzip"),
+                (header::VARY, "Accept-Encoding"),
+            ],
+            gz,
+        )
+            .into_response()
+    } else {
+        (
+            [
+                (header::CONTENT_TYPE, content_type),
+                (header::VARY, "Accept-Encoding"),
+            ],
+            asset.raw,
+        )
+            .into_response()
+    };
     apply_security_headers(&mut response, state);
     response
 }
 
 async fn index(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset(&headers, &state, "text/html; charset=utf-8", HTML)
+    asset_cached(&headers, &state, "text/html; charset=utf-8", &HTML_ASSET)
 }
 async fn css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset(&headers, &state, "text/css; charset=utf-8", CSS)
+    asset_cached(&headers, &state, "text/css; charset=utf-8", &CSS_ASSET)
 }
 async fn js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset(&headers, &state, "text/javascript; charset=utf-8", JS)
+    asset_cached(&headers, &state, "text/javascript; charset=utf-8", &JS_ASSET)
 }
 async fn backdrop_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset(
+    asset_cached(
         &headers,
         &state,
         "text/javascript; charset=utf-8",
-        BACKDROP_JS,
+        &BACKDROP_JS_ASSET,
     )
 }
 async fn commands_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset(
+    asset_cached(
         &headers,
         &state,
         "text/javascript; charset=utf-8",
-        COMMANDS_JS,
+        &COMMANDS_JS_ASSET,
     )
 }
 async fn webmcp_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset(
+    asset_cached(
         &headers,
         &state,
         "text/javascript; charset=utf-8",
-        WEBMCP_JS,
+        &WEBMCP_JS_ASSET,
     )
 }
 async fn aside_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset(&headers, &state, "text/javascript; charset=utf-8", ASIDE_JS)
-}
-async fn rl_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset(&headers, &state, "text/javascript; charset=utf-8", RL_JS)
-}
-async fn webgpu_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset(
+    asset_cached(
         &headers,
         &state,
         "text/javascript; charset=utf-8",
-        WEBGPU_JS,
+        &ASIDE_JS_ASSET,
+    )
+}
+async fn rl_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        &RL_JS_ASSET,
+    )
+}
+async fn webgpu_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        &WEBGPU_JS_ASSET,
     )
 }
 async fn browser_linux_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset(
+    asset_cached(
         &headers,
         &state,
         "text/javascript; charset=utf-8",
-        BROWSER_LINUX_JS,
+        &BROWSER_LINUX_JS_ASSET,
     )
 }
 async fn browser_os_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset(
+    asset_cached(
         &headers,
         &state,
         "text/javascript; charset=utf-8",
-        BROWSER_OS_JS,
+        &BROWSER_OS_JS_ASSET,
     )
 }
 async fn wasm_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset(&headers, &state, "text/javascript; charset=utf-8", WASM_JS)
-}
-async fn wasm_bg(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset_bytes(&headers, &state, "application/wasm", WASM_BG)
-}
-async fn manifest_json(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset(
-        &headers,
-        &state,
-        "application/manifest+json; charset=utf-8",
-        MANIFEST,
-    )
-}
-async fn receipt_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset(
+    asset_cached(
         &headers,
         &state,
         "text/javascript; charset=utf-8",
-        RECEIPT_JS,
+        &WASM_JS_ASSET,
+    )
+}
+async fn wasm_bg(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, "application/wasm", &WASM_BG_ASSET)
+}
+async fn manifest_json(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(
+        &headers,
+        &state,
+        "application/manifest+json; charset=utf-8",
+        &MANIFEST_ASSET,
+    )
+}
+async fn receipt_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        &RECEIPT_JS_ASSET,
     )
 }
 async fn favicon(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
@@ -2316,6 +2400,60 @@ mod tests {
         assert_eq!(mf_res.status(), StatusCode::OK);
         let mf_json: Value = mf_res.json().await.unwrap();
         assert_eq!(mf_json["name"], "Recodeing");
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn assets_serve_precompressed_gzip_and_preserve_security_headers() {
+        let state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        let (base, _token, server) = spawn_test_server(state).await;
+        let raw_client = reqwest::Client::builder().no_gzip().build().unwrap();
+
+        let raw_res = raw_client
+            .get(format!("{base}/dashboard.js"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(raw_res.status(), StatusCode::OK);
+        assert!(raw_res.headers().get(reqwest::header::CONTENT_ENCODING).is_none());
+        let raw_bytes = raw_res.bytes().await.unwrap();
+        assert_eq!(raw_bytes.as_ref(), JS_ASSET.raw);
+
+        let gz_res = raw_client
+            .get(format!("{base}/dashboard.js"))
+            .header(reqwest::header::ACCEPT_ENCODING, "gzip, deflate")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(gz_res.status(), StatusCode::OK);
+        assert_eq!(
+            gz_res
+                .headers()
+                .get(reqwest::header::CONTENT_ENCODING)
+                .and_then(|v| v.to_str().ok()),
+            Some("gzip")
+        );
+        assert_eq!(
+            gz_res
+                .headers()
+                .get(reqwest::header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        assert!(
+            gz_res
+                .headers()
+                .get("content-security-policy")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|csp| csp.contains("script-src 'self' 'wasm-unsafe-eval'"))
+        );
+        let gz_bytes = gz_res.bytes().await.unwrap();
+        assert!(gz_bytes.len() * 3 < raw_bytes.len(), "expected >=3x gzip ratio on dashboard.js");
+        let mut decoder = flate2::read::GzDecoder::new(gz_bytes.as_ref());
+        let mut decoded = Vec::new();
+        std::io::Read::read_to_end(&mut decoder, &mut decoded).unwrap();
+        assert_eq!(decoded.as_slice(), JS_ASSET.raw);
 
         server.abort();
     }

@@ -1,39 +1,26 @@
 /**
- * Typed `/` Slash Command Registry & Parser powered by Effect 4.
+ * Typed `/` Slash Command Registry & Parser.
  * Compiled to ../commands.js via scripts/build-ui.sh (`bun build`).
  * Zero innerHTML, zero eval, strict CSP compliant.
  */
 
-import { Effect, Option, Schema } from "effect";
+export type SlashCommandCategory =
+  | "permissions"
+  | "agents"
+  | "browser"
+  | "workspace"
+  | "session";
 
-export const SlashCommandCategorySchema = Schema.Literals([
-  "permissions",
-  "agents",
-  "browser",
-  "workspace",
-  "session",
-]);
+export type PermissionTier = "ask" | "workspace" | "free";
 
-export type SlashCommandCategory = typeof SlashCommandCategorySchema.Type;
-
-export const PermissionTierSchema = Schema.Literals([
-  "ask",
-  "workspace",
-  "free",
-]);
-
-export type PermissionTier = typeof PermissionTierSchema.Type;
-
-export const SlashCommandDefSchema = Schema.Struct({
-  name: Schema.String,
-  aliases: Schema.Array(Schema.String),
-  usage: Schema.String,
-  description: Schema.String,
-  category: SlashCommandCategorySchema,
-  argHint: Schema.String,
-});
-
-export type SlashCommandDef = typeof SlashCommandDefSchema.Type;
+export interface SlashCommandDef {
+  readonly name: string;
+  readonly aliases: readonly string[];
+  readonly usage: string;
+  readonly description: string;
+  readonly category: SlashCommandCategory;
+  readonly argHint: string;
+}
 
 export type ParsedCommand =
   | {
@@ -339,11 +326,7 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
   },
 ];
 
-const CommandListSchema = Schema.Array(SlashCommandDefSchema);
-
-const VALIDATED_COMMANDS: readonly SlashCommandDef[] = Effect.runSync(
-  Effect.sync(() => Schema.decodeUnknownSync(CommandListSchema)(RAW_COMMANDS)),
-);
+const VALIDATED_COMMANDS: readonly SlashCommandDef[] = RAW_COMMANDS;
 
 const ALIAS_MAP: ReadonlyMap<string, SlashCommandDef> = (() => {
   const map = new Map<string, SlashCommandDef>();
@@ -356,92 +339,81 @@ const ALIAS_MAP: ReadonlyMap<string, SlashCommandDef> = (() => {
   return map;
 })();
 
-const decodePermissionTier = Schema.decodeUnknownOption(PermissionTierSchema);
+const VALID_PERMISSION_TIERS = new Set<PermissionTier>(["ask", "workspace", "free"]);
 
 export function normalizePermissionTier(rawArg: string): PermissionTier | null {
-  return Effect.runSync(
-    Effect.sync(() => {
-      const cleaned = rawArg.trim().toLowerCase();
-      const mapped =
-        cleaned === "full" || cleaned === "unrestricted" || cleaned === "yolo"
-          ? "free"
-          : cleaned === "auto" || cleaned === "project"
-            ? "workspace"
-            : cleaned === "guarded"
-              ? "ask"
-              : cleaned;
-      const decoded = decodePermissionTier(mapped);
-      return Option.isSome(decoded) ? decoded.value : null;
-    }),
-  );
+  const cleaned = rawArg.trim().toLowerCase();
+  const mapped =
+    cleaned === "full" || cleaned === "unrestricted" || cleaned === "yolo"
+      ? "free"
+      : cleaned === "auto" || cleaned === "project"
+        ? "workspace"
+        : cleaned === "guarded"
+          ? "ask"
+          : cleaned;
+  return VALID_PERMISSION_TIERS.has(mapped as PermissionTier)
+    ? (mapped as PermissionTier)
+    : null;
 }
 
 export function parseInput(input: string): ParsedCommand {
-  return Effect.runSync(
-    Effect.sync(() => {
-      const trimmed = input.trim();
-      if (!trimmed.startsWith("/")) {
-        return { kind: "prompt", text: input };
-      }
-      const match = /^\/([a-z0-9_-]+)(?:\s+([\s\S]*))?$/i.exec(trimmed);
-      if (!match) {
-        return { kind: "prompt", text: input };
-      }
-      const token = match[1].toLowerCase();
-      const args = (match[2] ?? "").trim();
-      const resolved = ALIAS_MAP.get(token);
-      if (!resolved) {
-        return { kind: "prompt", text: input };
-      }
-      return {
-        kind: "command",
-        name: resolved.name,
-        args,
-        raw: trimmed,
-      };
-    }),
-  );
+  const trimmed = input.trim();
+  if (!trimmed.startsWith("/")) {
+    return { kind: "prompt", text: input };
+  }
+  const match = /^\/([a-z0-9_-]+)(?:\s+([\s\S]*))?$/i.exec(trimmed);
+  if (!match) {
+    return { kind: "prompt", text: input };
+  }
+  const token = match[1].toLowerCase();
+  const args = (match[2] ?? "").trim();
+  const resolved = ALIAS_MAP.get(token);
+  if (!resolved) {
+    return { kind: "prompt", text: input };
+  }
+  return {
+    kind: "command",
+    name: resolved.name,
+    args,
+    raw: trimmed,
+  };
 }
 
 export function suggest(input: string, limit = 8): readonly SlashCommandDef[] {
-  return Effect.runSync(
-    Effect.sync(() => {
-      const trimmed = input.trimStart();
-      if (!trimmed.startsWith("/")) {
-        return [];
-      }
-      const body = trimmed.slice(1);
-      // Once the user hits space and starts typing arguments, narrow to exact matching command if known.
-      const spaceIdx = body.search(/\s/);
-      const token = (spaceIdx >= 0 ? body.slice(0, spaceIdx) : body).toLowerCase();
+  const trimmed = input.trimStart();
+  if (!trimmed.startsWith("/")) {
+    return [];
+  }
+  const body = trimmed.slice(1);
+  // Once the user hits space and starts typing arguments, narrow to exact matching command if known.
+  const spaceIdx = body.search(/\s/);
+  const token = (spaceIdx >= 0 ? body.slice(0, spaceIdx) : body).toLowerCase();
 
-      if (!token) {
-        return VALIDATED_COMMANDS.slice(0, limit);
-      }
+  if (!token) {
+    return VALIDATED_COMMANDS.slice(0, limit);
+  }
 
-      if (spaceIdx >= 0) {
-        const exact = ALIAS_MAP.get(token);
-        return exact ? [exact] : [];
-      }
+  if (spaceIdx >= 0) {
+    const exact = ALIAS_MAP.get(token);
+    return exact ? [exact] : [];
+  }
 
-      const prefixMatches: SlashCommandDef[] = [];
-      const fuzzyMatches: SlashCommandDef[] = [];
-      for (const cmd of VALIDATED_COMMANDS) {
-        if (
-          cmd.name.startsWith(token) ||
-          cmd.aliases.some((alias) => alias.startsWith(token))
-        ) {
-          prefixMatches.push(cmd);
-        } else if (
-          cmd.name.includes(token) ||
-          cmd.description.toLowerCase().includes(token)
-        ) {
-          fuzzyMatches.push(cmd);
-        }
-      }
-      return [...prefixMatches, ...fuzzyMatches].slice(0, limit);
-    }),
-  );
+  const prefixMatches: SlashCommandDef[] = [];
+  const fuzzyMatches: SlashCommandDef[] = [];
+  for (const cmd of VALIDATED_COMMANDS) {
+    if (
+      cmd.name.startsWith(token) ||
+      cmd.aliases.some((alias) => alias.startsWith(token))
+    ) {
+      prefixMatches.push(cmd);
+    } else if (
+      cmd.name.includes(token) ||
+      cmd.description.toLowerCase().includes(token)
+    ) {
+      fuzzyMatches.push(cmd);
+    }
+  }
+  return [...prefixMatches, ...fuzzyMatches].slice(0, limit);
 }
 
 const recodeCommands: RecodeCommandsApi = {

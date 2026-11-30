@@ -1,41 +1,29 @@
 /**
- * First-party Recode Aside typed browser controller & routine validator powered by Effect 4.
+ * First-party Recode Aside typed browser controller & routine validator.
  * Compiled to ../aside.js via scripts/build-ui.sh (`bun build`).
  */
 
-import { Effect, Option, Schema } from "effect";
+export type AsideControlMode = "idle" | "agent" | "paused" | "takeover";
+export type OriginPolicy = "ask" | "allow" | "deny";
 
-export const AsideControlModeSchema = Schema.Literals([
-  "idle",
-  "agent",
-  "paused",
-  "takeover",
-]);
+export interface RoutineStep {
+  readonly action: "navigate" | "snapshot" | "webmcp_call";
+  readonly target: string;
+  readonly args?: Record<string, unknown>;
+}
 
-export type AsideControlMode = typeof AsideControlModeSchema.Type;
+export interface AsideRoutine {
+  readonly id?: string;
+  readonly name: string;
+  readonly description?: string;
+  readonly steps: readonly RoutineStep[];
+}
 
-export const OriginPolicySchema = Schema.Literals([
-  "ask",
-  "allow",
-  "deny",
-]);
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === "object" && val !== null && !Array.isArray(val);
+}
 
-export type OriginPolicy = typeof OriginPolicySchema.Type;
-
-export const RoutineStepSchema = Schema.Struct({
-  action: Schema.Literals(["navigate", "snapshot", "webmcp_call"]),
-  target: Schema.String,
-  args: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
-});
-
-export const AsideRoutineSchema = Schema.Struct({
-  id: Schema.optional(Schema.String),
-  name: Schema.String,
-  description: Schema.optional(Schema.String),
-  steps: Schema.Array(RoutineStepSchema),
-});
-
-export type AsideRoutine = typeof AsideRoutineSchema.Type;
+const VALID_ROUTINE_ACTIONS = new Set(["navigate", "snapshot", "webmcp_call"]);
 
 export interface RecodeAsideApi {
   normalizeUrl(raw: string): string | null;
@@ -52,37 +40,33 @@ declare global {
 }
 
 export function normalizeUrl(raw: string): string | null {
-  return Effect.runSync(
-    Effect.sync(() => {
-      const trimmed = raw.trim();
-      if (!trimmed) return null;
-      const lower = trimmed.toLowerCase();
-      if (
-        lower.startsWith("javascript:") ||
-        lower.startsWith("file:") ||
-        lower.startsWith("chrome:") ||
-        lower.startsWith("data:") ||
-        lower.startsWith("about:")
-      ) {
-        return null;
-      }
-      const withScheme =
-        lower.startsWith("http://") || lower.startsWith("https://")
-          ? trimmed
-          : /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(\/|$)/i.test(trimmed)
-            ? `http://${trimmed}`
-            : `https://${trimmed}`;
-      try {
-        const parsed = new URL(withScheme);
-        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-          return null;
-        }
-        return parsed.toString();
-      } catch {
-        return null;
-      }
-    }),
-  );
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith("javascript:") ||
+    lower.startsWith("file:") ||
+    lower.startsWith("chrome:") ||
+    lower.startsWith("data:") ||
+    lower.startsWith("about:")
+  ) {
+    return null;
+  }
+  const withScheme =
+    lower.startsWith("http://") || lower.startsWith("https://")
+      ? trimmed
+      : /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(\/|$)/i.test(trimmed)
+        ? `http://${trimmed}`
+        : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withScheme);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
 }
 
 export function extractOrigin(raw: string): string {
@@ -95,9 +79,7 @@ export function extractOrigin(raw: string): string {
 }
 
 export function formatControlBadge(mode: string): { label: string; tone: string } {
-  const decoded = Schema.decodeUnknownOption(AsideControlModeSchema)(mode);
-  const resolved = Option.isSome(decoded) ? decoded.value : "idle";
-  switch (resolved) {
+  switch (mode) {
     case "takeover":
       return { label: "Manual Takeover", tone: "takeover" };
     case "paused":
@@ -110,12 +92,18 @@ export function formatControlBadge(mode: string): { label: string; tone: string 
 }
 
 export function validateRoutine(raw: unknown): AsideRoutine | null {
-  return Effect.runSync(
-    Effect.sync(() => {
-      const decoded = Schema.decodeUnknownOption(AsideRoutineSchema)(raw);
-      return Option.isSome(decoded) ? decoded.value : null;
-    }),
-  );
+  if (!isPlainRecord(raw)) return null;
+  if (typeof raw.name !== "string") return null;
+  if (raw.id !== undefined && typeof raw.id !== "string") return null;
+  if (raw.description !== undefined && typeof raw.description !== "string") return null;
+  if (!Array.isArray(raw.steps)) return null;
+  for (const step of raw.steps) {
+    if (!isPlainRecord(step)) return null;
+    if (typeof step.action !== "string" || !VALID_ROUTINE_ACTIONS.has(step.action)) return null;
+    if (typeof step.target !== "string") return null;
+    if (step.args !== undefined && !isPlainRecord(step.args)) return null;
+  }
+  return raw as unknown as AsideRoutine;
 }
 
 const recodeAside: RecodeAsideApi = {

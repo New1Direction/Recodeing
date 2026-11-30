@@ -5,11 +5,12 @@ use axum::{body::Bytes, extract::State, http::{HeaderMap, StatusCode}, response:
 use recode_tape::redact::redact_string;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
@@ -220,19 +221,169 @@ fn parse_diff_hunks(diff: &str) -> Vec<DiffHunkView> {
     hunks
 }
 
-async fn collect_changed_files(project: &Path) -> Result<(Vec<ChangedFileView>, bool), String> {
-    let (ok, porcelain, err) = run_git(project, &["status", "--porcelain=v1", "-uall"]).await?;
+fn parse_branch_from_porcelain_header(line: &str) -> String {
+    let raw = line.strip_prefix("## ").unwrap_or(line).trim();
+    if raw.is_empty() || raw.starts_with("HEAD (") {
+        return "HEAD".to_string();
+    }
+    let rest = raw
+        .strip_prefix("No commits yet on ")
+        .or_else(|| raw.strip_prefix("Initial commit on "))
+        .unwrap_or(raw);
+    let branch = rest
+        .split("...")
+        .next()
+        .unwrap_or(rest)
+        .split(" [")
+        .next()
+        .unwrap_or(rest)
+        .trim();
+    if branch.is_empty() {
+        "HEAD".to_string()
+    } else {
+        branch.to_string()
+    }
+}
+
+fn unquote_git_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2 {
+        let inner = &trimmed[1..trimmed.len() - 1];
+        inner
+            .replace("\\\"", "\"")
+            .replace("\\\\", "\\")
+            .replace("\\t", "\t")
+            .replace("\\n", "\n")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn extract_diff_chunk_path(chunk: &str) -> Option<String> {
+    let mut header_line: Option<&str> = None;
+    let mut plus_path: Option<String> = None;
+    let mut minus_path: Option<String> = None;
+    let mut rename_to: Option<String> = None;
+
+    for line in chunk.lines() {
+        if header_line.is_none() && line.starts_with("diff --git ") {
+            header_line = Some(line);
+        } else if let Some(p) = line.strip_prefix("+++ b/") {
+            plus_path = Some(unquote_git_path(p));
+            break;
+        } else if let Some(p) = line.strip_prefix("rename to ") {
+            rename_to = Some(unquote_git_path(p));
+        } else if let Some(p) = line.strip_prefix("--- a/") {
+            minus_path = Some(unquote_git_path(p));
+        } else if line.starts_with("@@") {
+            break;
+        }
+    }
+
+    if let Some(p) = plus_path.or(rename_to).or(minus_path) {
+        return Some(p);
+    }
+
+    if let Some(hdr) = header_line {
+        let rest = hdr.strip_prefix("diff --git ")?;
+        if let Some(body) = rest.strip_prefix("a/") {
+            let mid = body.len().checked_sub(3).map(|n| n / 2);
+            if let Some(m) = mid
+                && body.is_char_boundary(m)
+                && body[m..].starts_with(" b/")
+                && body[..m] == body[m + 3..]
+            {
+                return Some(body[..m].to_string());
+            }
+            if let Some((_, rhs)) = rest.rsplit_once(" b/") {
+                return Some(unquote_git_path(rhs));
+            }
+        }
+    }
+    None
+}
+
+fn split_batched_git_diff(diff_output: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let mut cur = String::new();
+    for line in diff_output.split_inclusive('\n') {
+        if line.starts_with("diff --git ") && !cur.is_empty() {
+            if let Some(path) = extract_diff_chunk_path(&cur) {
+                map.insert(path, std::mem::take(&mut cur));
+            } else {
+                cur.clear();
+            }
+        }
+        cur.push_str(line);
+    }
+    if !cur.is_empty()
+        && let Some(path) = extract_diff_chunk_path(&cur)
+    {
+        map.insert(path, cur);
+    }
+    map
+}
+
+struct ParsedStatusEntry {
+    path_arg: String,
+    rel_path: PathBuf,
+    status: String,
+    untracked: bool,
+}
+
+async fn read_untracked_preview(abs: &Path, path_arg: &str) -> String {
+    let Ok(file) = tokio::fs::File::open(abs).await else {
+        return format!("(untracked file: {path_arg})");
+    };
+    let mut bytes = Vec::with_capacity(4096);
+    let mut limited = file.take((MAX_FILE_DIFF_BYTES + 1024) as u64);
+    if limited.read_to_end(&mut bytes).await.is_err() {
+        return format!("(untracked file: {path_arg})");
+    }
+    let preview = String::from_utf8_lossy(&bytes);
+    let mut out = format!("--- /dev/null\n+++ b/{path_arg}\n");
+    for l in preview.lines().take(200) {
+        out.push('+');
+        out.push_str(l);
+        out.push('\n');
+    }
+    out
+}
+
+async fn collect_changes_fast(
+    project: &Path,
+) -> Result<Option<(String, Vec<ChangedFileView>, bool)>, String> {
+    let (ok, porcelain, err) = run_git(
+        project,
+        &[
+            "-c",
+            "core.quotePath=false",
+            "status",
+            "--porcelain=v1",
+            "--branch",
+            "-uall",
+        ],
+    )
+    .await?;
     if !ok {
+        if !is_git_repo(project).await {
+            return Ok(None);
+        }
         return Err(format!("Could not inspect git status: {}", err.trim()));
     }
 
-    let mut files = Vec::new();
+    let mut branch = "HEAD".to_string();
+    let mut parsed_entries = Vec::new();
     let mut more_omitted = false;
     for line in porcelain.lines() {
+        if line.starts_with("## ") {
+            branch = parse_branch_from_porcelain_header(line);
+            continue;
+        }
         if line.len() < 4 {
             continue;
         }
-        if files.len() >= MAX_FILES {
+        if parsed_entries.len() >= MAX_FILES {
             more_omitted = true;
             break;
         }
@@ -249,30 +400,87 @@ async fn collect_changed_files(project: &Path) -> Result<(Vec<ChangedFileView>, 
         };
         let path_arg = rel_path.to_string_lossy().into_owned();
         let untracked = code == "??";
+        parsed_entries.push(ParsedStatusEntry {
+            path_arg,
+            rel_path,
+            status: code.trim().to_string(),
+            untracked,
+        });
+    }
 
-        let raw_diff = if untracked {
-            let abs = project.join(&rel_path);
-            match tokio::fs::read(&abs).await {
-                Ok(bytes) => {
-                    let preview = String::from_utf8_lossy(&bytes);
-                    let mut out = format!("--- /dev/null\n+++ b/{path_arg}\n");
-                    for l in preview.lines().take(200) {
-                        out.push('+');
-                        out.push_str(l);
-                        out.push('\n');
+    let tracked_paths: Vec<&str> = parsed_entries
+        .iter()
+        .filter(|e| !e.untracked)
+        .map(|e| e.path_arg.as_str())
+        .collect();
+
+    let mut diffs_by_path: HashMap<String, String> = HashMap::new();
+    if !tracked_paths.is_empty() {
+        let mut head_args = vec!["-c", "core.quotePath=false", "diff", "HEAD", "--"];
+        head_args.extend(tracked_paths.iter().copied());
+        let (head_ok, head_out, _) = run_git(project, &head_args).await?;
+        if head_ok && !head_out.is_empty() {
+            diffs_by_path.extend(split_batched_git_diff(&head_out));
+        }
+
+        let missing: Vec<&str> = tracked_paths
+            .iter()
+            .copied()
+            .filter(|p| diffs_by_path.get(*p).is_none_or(|d| d.trim().is_empty()))
+            .collect();
+        if !missing.is_empty() {
+            let mut wt_args = vec!["-c", "core.quotePath=false", "diff", "--"];
+            wt_args.extend(missing.iter().copied());
+            if let Ok((true, wt_out, _)) = run_git(project, &wt_args).await
+                && !wt_out.is_empty()
+            {
+                for (k, v) in split_batched_git_diff(&wt_out) {
+                    if !v.trim().is_empty() {
+                        diffs_by_path.insert(k, v);
                     }
-                    out
                 }
-                Err(_) => format!("(untracked file: {path_arg})"),
             }
+            if !head_ok {
+                let still_missing: Vec<&str> = missing
+                    .iter()
+                    .copied()
+                    .filter(|p| diffs_by_path.get(*p).is_none_or(|d| d.trim().is_empty()))
+                    .collect();
+                if !still_missing.is_empty() {
+                    let mut cached_args = vec!["-c", "core.quotePath=false", "diff", "--cached", "--"];
+                    cached_args.extend(still_missing.iter().copied());
+                    if let Ok((true, cached_out, _)) = run_git(project, &cached_args).await
+                        && !cached_out.is_empty()
+                    {
+                        diffs_by_path.extend(split_batched_git_diff(&cached_out));
+                    }
+                }
+            }
+        }
+    }
+
+    let untracked_futs: Vec<_> = parsed_entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.untracked)
+        .map(|(idx, e)| {
+            let abs = project.join(&e.rel_path);
+            let path_arg = e.path_arg.clone();
+            async move { (idx, read_untracked_preview(&abs, &path_arg).await) }
+        })
+        .collect();
+    let untracked_previews: HashMap<usize, String> =
+        futures_util::future::join_all(untracked_futs)
+            .await
+            .into_iter()
+            .collect();
+
+    let mut files = Vec::with_capacity(parsed_entries.len());
+    for (idx, entry) in parsed_entries.into_iter().enumerate() {
+        let raw_diff = if entry.untracked {
+            untracked_previews.get(&idx).cloned().unwrap_or_default()
         } else {
-            match run_git(project, &["diff", "HEAD", "--", &path_arg]).await {
-                Ok((true, d, _)) if !d.trim().is_empty() => d,
-                _ => match run_git(project, &["diff", "--", &path_arg]).await {
-                    Ok((true, d, _)) => d,
-                    _ => String::new(),
-                },
-            }
+            diffs_by_path.remove(&entry.path_arg).unwrap_or_default()
         };
 
         let (redacted, _) = redact_string(&raw_diff);
@@ -281,9 +489,9 @@ async fn collect_changed_files(project: &Path) -> Result<(Vec<ChangedFileView>, 
         let hunks = parse_diff_hunks(&raw_diff);
 
         files.push(ChangedFileView {
-            path: path_arg,
-            status: code.trim().to_string(),
-            untracked,
+            path: entry.path_arg,
+            status: entry.status,
+            untracked: entry.untracked,
             added,
             removed,
             diff,
@@ -292,7 +500,14 @@ async fn collect_changed_files(project: &Path) -> Result<(Vec<ChangedFileView>, 
         });
     }
 
-    Ok((files, more_omitted))
+    Ok(Some((branch, files, more_omitted)))
+}
+
+async fn collect_changed_files(project: &Path) -> Result<(Vec<ChangedFileView>, bool), String> {
+    match collect_changes_fast(project).await? {
+        Some((_, files, more_omitted)) => Ok((files, more_omitted)),
+        None => Ok((Vec::new(), false)),
+    }
 }
 
 async fn current_branch(project: &Path) -> String {
@@ -317,8 +532,8 @@ pub(crate) async fn get_changes(
         .map(|g| g.clone())
         .unwrap_or_default();
 
-    if !is_git_repo(&project).await {
-        return json_response(
+    match collect_changes_fast(&project).await {
+        Ok(None) => json_response(
             &state,
             StatusCode::OK,
             json!({
@@ -329,12 +544,8 @@ pub(crate) async fn get_changes(
                 "more_omitted": false,
                 "checkpoints": checkpoints,
             }),
-        );
-    }
-
-    let branch = current_branch(&project).await;
-    match collect_changed_files(&project).await {
-        Ok((files, more_omitted)) => json_response(
+        ),
+        Ok(Some((branch, files, more_omitted))) => json_response(
             &state,
             StatusCode::OK,
             json!({
@@ -1473,4 +1684,79 @@ pub(crate) async fn get_ci_logs(
             "log": log,
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_git_sync(dir: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[tokio::test]
+    async fn collect_changes_fast_handles_batched_modified_staged_deleted_and_untracked_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+
+        // Non-git dir returns Ok(None) cleanly
+        assert!(collect_changes_fast(repo).await.unwrap().is_none());
+
+        run_git_sync(repo, &["init", "-b", "main"]);
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        for i in 1..=6 {
+            std::fs::write(repo.join(format!("src/mod_{i}.py")), format!("v = {i}\n")).unwrap();
+        }
+        std::fs::write(repo.join("keep_deleted.txt"), "bye\n").unwrap();
+        run_git_sync(repo, &["add", "."]);
+        run_git_sync(repo, &["commit", "-m", "init"]);
+
+        // 5 modified files (including staged + unstaged), 1 deleted, 1 untracked, 1 newly staged
+        for i in 1..=5 {
+            std::fs::write(
+                repo.join(format!("src/mod_{i}.py")),
+                format!("v = {i}\nnext_v = {}\n", i + 1),
+            )
+            .unwrap();
+        }
+        run_git_sync(repo, &["add", "src/mod_1.py"]);
+        std::fs::remove_file(repo.join("keep_deleted.txt")).unwrap();
+        std::fs::write(repo.join("untracked_note.md"), "# note\nline2\n").unwrap();
+        std::fs::write(repo.join("staged_new.py"), "x = 42\n").unwrap();
+        run_git_sync(repo, &["add", "staged_new.py"]);
+
+        let (branch, files, more_omitted) = collect_changes_fast(repo).await.unwrap().unwrap();
+        assert_eq!(branch, "main");
+        assert!(!more_omitted);
+        assert_eq!(files.len(), 8);
+
+        let by_path: HashMap<&str, &ChangedFileView> =
+            files.iter().map(|f| (f.path.as_str(), f)).collect();
+        for i in 1..=5 {
+            let p = format!("src/mod_{i}.py");
+            let v = by_path[p.as_str()];
+            assert!(!v.untracked);
+            assert_eq!(v.added, 1);
+            assert!(!v.hunks.is_empty());
+        }
+        assert_eq!(by_path["keep_deleted.txt"].removed, 1);
+        assert_eq!(by_path["staged_new.py"].added, 1);
+        let untracked = by_path["untracked_note.md"];
+        assert!(untracked.untracked);
+        assert_eq!(untracked.added, 2);
+    }
 }

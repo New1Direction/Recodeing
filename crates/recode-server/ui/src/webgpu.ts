@@ -1,20 +1,16 @@
 /**
- * Effect 4 In-Browser WebGPU Local Brain, Live @mlc-ai/web-llm Inference & WGSL Compute Runtime.
+ * In-Browser WebGPU Local Brain, Live @mlc-ai/web-llm Inference & WGSL Compute Runtime.
  * Compiled to ../webgpu.js via scripts/build-ui.sh (`bun build`).
  * Zero innerHTML, zero eval, strict CSP compliant.
  */
 
-import { Effect, Schema } from "effect";
-
-export const WebGpuModelSchema = Schema.Struct({
-  id: Schema.String,
-  label: Schema.String,
-  vramMb: Schema.Number,
-  contextLen: Schema.Number,
-  note: Schema.String,
-});
-
-export type WebGpuModelSpec = typeof WebGpuModelSchema.Type;
+export interface WebGpuModelSpec {
+  readonly id: string;
+  readonly label: string;
+  readonly vramMb: number;
+  readonly contextLen: number;
+  readonly note: string;
+}
 
 export interface WebGpuHardwareStatus {
   readonly supported: boolean;
@@ -121,11 +117,7 @@ const RAW_MODELS: readonly WebGpuModelSpec[] = [
   },
 ];
 
-const VALIDATED_MODELS = Effect.runSync(
-  Effect.sync(() =>
-    Schema.decodeUnknownSync(Schema.Array(WebGpuModelSchema))(RAW_MODELS),
-  ),
-);
+const VALIDATED_MODELS: readonly WebGpuModelSpec[] = RAW_MODELS;
 
 let loadedModelId: string | null = null;
 let mlcEngine: any = null;
