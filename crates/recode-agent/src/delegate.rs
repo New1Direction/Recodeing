@@ -590,7 +590,15 @@ impl Agent {
         task: &str,
         budget: Arc<crate::budget::RunBudget>,
         cancel: Option<&CancellationToken>,
-    ) -> Result<(swarm::RoleReport, swarm::RoleRequests, Option<VerificationReport>, &'static str), AgentError> {
+    ) -> Result<
+        (
+            swarm::RoleReport,
+            swarm::RoleRequests,
+            Option<VerificationReport>,
+            &'static str,
+        ),
+        AgentError,
+    > {
         if cancel.is_some_and(CancellationToken::is_cancelled) {
             return Err(AgentError::Stop(
                 "the turn was interrupted before the helper ran".into(),
@@ -659,15 +667,14 @@ impl Agent {
                     cli_cfg.kind.id().to_string(),
                 )
             } else {
-                let (helper_provider, helper_model) = if use_escalation
-                    && let Some((esc_p, esc_m)) = escalation
-                {
-                    (esc_p.clone(), esc_m.as_str())
-                } else if let Some((sub_p, sub_m)) = &self.delegate_backend {
-                    (sub_p.clone(), sub_m.as_str())
-                } else {
-                    (self.provider.clone(), self.model.as_str())
-                };
+                let (helper_provider, helper_model) =
+                    if use_escalation && let Some((esc_p, esc_m)) = escalation {
+                        (esc_p.clone(), esc_m.as_str())
+                    } else if let Some((sub_p, sub_m)) = &self.delegate_backend {
+                        (sub_p.clone(), sub_m.as_str())
+                    } else {
+                        (self.provider.clone(), self.model.as_str())
+                    };
                 worker_runtime = "native";
                 let mut helper =
                     Agent::new(helper_provider, helper_model, snapshot.work(), &self.home)?;

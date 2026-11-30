@@ -2321,9 +2321,13 @@ mod tests {
     #[test]
     fn configurable_api_version_and_thinking_modes() {
         // Default api_version header is sent once.
-        let default_provider = provider(spec().with_key("ANTHROPIC_API_KEY", Some("sk-ant-api03-x")));
+        let default_provider =
+            provider(spec().with_key("ANTHROPIC_API_KEY", Some("sk-ant-api03-x")));
         let default_headers = default_provider.headers(Vec::new()).unwrap();
-        assert_eq!(default_headers.get("anthropic-version").unwrap(), API_VERSION);
+        assert_eq!(
+            default_headers.get("anthropic-version").unwrap(),
+            API_VERSION
+        );
 
         // Options override sets anthropic-version.
         let opt_provider = provider(spec().with_key("ANTHROPIC_API_KEY", Some("sk-ant-api03-x")))

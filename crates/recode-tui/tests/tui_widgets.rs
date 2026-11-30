@@ -189,10 +189,7 @@ fn slash_commands_empty_submit_and_ctrl_c_behave_correctly() {
         state.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
         UiAction::None
     );
-    assert_eq!(
-        state.submit_text("/notacommand".into()),
-        UiAction::None
-    );
+    assert_eq!(state.submit_text("/notacommand".into()), UiAction::None);
     assert!(state.entries.iter().any(|e| e.text.contains("/help")));
     assert_eq!(
         state.submit_text("/handoff module b".into()),

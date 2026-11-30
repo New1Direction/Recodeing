@@ -448,10 +448,7 @@ fn current_gate(state: &Shared) -> String {
         .unwrap_or_else(|_| "ask".to_string())
 }
 
-pub(crate) async fn get_status(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-) -> Response {
+pub(crate) async fn get_status(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
@@ -559,21 +556,14 @@ pub(crate) async fn send_cli_input(
         .send_input(&body.data, body.signal.as_deref())
         .await
     {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": err })),
-        )
-            .into_response();
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response();
     }
     let gate = current_gate(&state);
     let project = state.current_project();
     Json(state.cli_manager.snapshot(&gate, &project).await).into_response()
 }
 
-pub(crate) async fn stop_cli(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-) -> Response {
+pub(crate) async fn stop_cli(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
@@ -587,10 +577,7 @@ pub(crate) async fn stop_cli(
     Json(state.cli_manager.snapshot(&gate, &project).await).into_response()
 }
 
-pub(crate) async fn clear_cli(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-) -> Response {
+pub(crate) async fn clear_cli(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }

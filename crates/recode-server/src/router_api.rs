@@ -2,7 +2,12 @@
 //! routing (`POST /api/orchestrator/route`) backed by `recode-decider` with safe fallback.
 
 use crate::{Shared, api_authenticated, json_response, session::RuntimeOrchEnv, status_response};
-use axum::{body::Bytes, extract::State, http::{HeaderMap, StatusCode}, response::Response};
+use axum::{
+    body::Bytes,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::Response,
+};
 use recode_core::{Decider, DecisionOption, DecisionRequest};
 use recode_decider::StrandsDecider;
 use recode_ext::settings;
@@ -97,21 +102,18 @@ fn normalize_cli_worker(raw: Option<&str>) -> Result<Option<String>, &'static st
 }
 
 fn detect_cli_workers() -> Vec<CliWorkerView> {
-    [
-        ("claude", "Claude Code CLI"),
-        ("codex", "Codex CLI"),
-    ]
-    .into_iter()
-    .map(|(id, name)| {
-        let found = which::which(id).ok();
-        CliWorkerView {
-            id,
-            name,
-            installed: found.is_some(),
-            binary_path: found.map(|p| p.to_string_lossy().into_owned()),
-        }
-    })
-    .collect()
+    [("claude", "Claude Code CLI"), ("codex", "Codex CLI")]
+        .into_iter()
+        .map(|(id, name)| {
+            let found = which::which(id).ok();
+            CliWorkerView {
+                id,
+                name,
+                installed: found.is_some(),
+                binary_path: found.map(|p| p.to_string_lossy().into_owned()),
+            }
+        })
+        .collect()
 }
 
 fn parse_loopback_host_port(url: &str) -> Option<String> {
@@ -241,11 +243,7 @@ pub(crate) async fn get_orchestrator_config(
         .filter(|t| t.is_finite() && (0.50..=0.99).contains(t))
         .unwrap_or(DEFAULT_DECIDER_THRESHOLD);
     let reachable = probe_decider_reachable(&decider_url).await;
-    let last_route = state
-        .last_route
-        .lock()
-        .ok()
-        .and_then(|guard| guard.clone());
+    let last_route = state.last_route.lock().ok().and_then(|guard| guard.clone());
 
     json_response(
         &state,

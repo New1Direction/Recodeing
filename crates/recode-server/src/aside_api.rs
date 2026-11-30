@@ -618,10 +618,7 @@ impl AsideSession {
                     .get("type")
                     .and_then(Value::as_str)
                     .unwrap_or("alert");
-                let message = params
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
+                let message = params.get("message").and_then(Value::as_str).unwrap_or("");
                 let accept = kind == "alert" || kind == "beforeunload";
                 push_bounded(
                     &mut self.dialogs,
@@ -638,7 +635,10 @@ impl AsideSession {
                     "method": "Page.handleJavaScriptDialog",
                     "params": { "accept": accept }
                 });
-                let _ = self.ws.send(WsMessage::Text(reply.to_string().into())).await;
+                let _ = self
+                    .ws
+                    .send(WsMessage::Text(reply.to_string().into()))
+                    .await;
             }
             "Runtime.consoleAPICalled" => {
                 let kind = params.get("type").and_then(Value::as_str).unwrap_or("");
@@ -851,14 +851,8 @@ impl AsideSession {
                         .collect()
                 })
                 .unwrap_or_default();
-            self.links_count = val
-                .get("links_count")
-                .and_then(Value::as_u64)
-                .unwrap_or(0) as usize;
-            self.forms_count = val
-                .get("forms_count")
-                .and_then(Value::as_u64)
-                .unwrap_or(0) as usize;
+            self.links_count = val.get("links_count").and_then(Value::as_u64).unwrap_or(0) as usize;
+            self.forms_count = val.get("forms_count").and_then(Value::as_u64).unwrap_or(0) as usize;
             if let Some(scroll) = val.get("scroll")
                 && scroll.is_object()
             {
@@ -896,10 +890,9 @@ impl AsideSession {
                                     .get("read_only")
                                     .and_then(Value::as_bool)
                                     .unwrap_or(false),
-                                input_schema: item
-                                    .get("input_schema")
-                                    .cloned()
-                                    .unwrap_or_else(|| json!({ "type": "object", "properties": {} })),
+                                input_schema: item.get("input_schema").cloned().unwrap_or_else(
+                                    || json!({ "type": "object", "properties": {} }),
+                                ),
                             })
                         })
                         .collect()
@@ -932,7 +925,12 @@ impl AsideSession {
         self.refresh_state_with_opts(false).await
     }
 
-    async fn dispatch_mouse_click(&mut self, x: f64, y: f64, click_count: u8) -> Result<(), String> {
+    async fn dispatch_mouse_click(
+        &mut self,
+        x: f64,
+        y: f64,
+        click_count: u8,
+    ) -> Result<(), String> {
         let cx = x.clamp(0.0, VIEWPORT_WIDTH);
         let cy = y.clamp(0.0, VIEWPORT_HEIGHT);
         for n in 1..=click_count {
@@ -956,9 +954,12 @@ impl AsideSession {
         selector: Option<&str>,
         text_query: Option<&str>,
     ) -> Result<(f64, f64), String> {
-        let r_json = serde_json::to_string(&ref_id.unwrap_or("")).unwrap_or_else(|_| "\"\"".to_string());
-        let s_json = serde_json::to_string(&selector.unwrap_or("")).unwrap_or_else(|_| "\"\"".to_string());
-        let t_json = serde_json::to_string(&text_query.unwrap_or("")).unwrap_or_else(|_| "\"\"".to_string());
+        let r_json =
+            serde_json::to_string(&ref_id.unwrap_or("")).unwrap_or_else(|_| "\"\"".to_string());
+        let s_json =
+            serde_json::to_string(&selector.unwrap_or("")).unwrap_or_else(|_| "\"\"".to_string());
+        let t_json =
+            serde_json::to_string(&text_query.unwrap_or("")).unwrap_or_else(|_| "\"\"".to_string());
         let expr = format!(
             r#"(() => {{
               {TARGET_RESOLVER_PREFIX}
@@ -979,7 +980,9 @@ impl AsideSession {
             .and_then(|r| r.get("value"))
             .ok_or_else(|| "Target element lookup failed.".to_string())?;
         if val.get("ok").and_then(Value::as_bool) != Some(true) {
-            return Err("Requested element ref / selector / text was not found on page.".to_string());
+            return Err(
+                "Requested element ref / selector / text was not found on page.".to_string(),
+            );
         }
         let x = val.get("x").and_then(Value::as_f64).unwrap_or(640.0);
         let y = val.get("y").and_then(Value::as_f64).unwrap_or(400.0);
@@ -1159,7 +1162,9 @@ async fn spawn_chrome_once(
         if let Ok(targets) = fetch_chrome_targets(port).await
             && let Some(hit) = targets.iter().find(|t| {
                 t.get("type").and_then(Value::as_str) == Some("page")
-                    && t.get("webSocketDebuggerUrl").and_then(Value::as_str).is_some()
+                    && t.get("webSocketDebuggerUrl")
+                        .and_then(Value::as_str)
+                        .is_some()
             })
             && let Some(ws_url) = hit.get("webSocketDebuggerUrl").and_then(Value::as_str)
         {
@@ -1383,7 +1388,11 @@ impl AsideManager {
                 .into_iter()
                 .filter(|t| t.get("type").and_then(Value::as_str) == Some("page"))
                 .map(|t| {
-                    let tid = t.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                    let tid = t
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
                     json!({
                         "id": tid,
                         "title": t.get("title").and_then(Value::as_str).unwrap_or("Tab"),
@@ -1460,22 +1469,26 @@ fn read_routines_file(path: &Path) -> Vec<AsideRoutine> {
 
 fn write_routines_file(path: &Path, routines: &[AsideRoutine]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("Failed creating .recode/aside: {e}"))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed creating .recode/aside: {e}"))?;
     }
     let body = serde_json::to_string_pretty(routines)
         .map_err(|e| format!("Failed serializing routines: {e}"))?;
     std::fs::write(path, body).map_err(|e| format!("Failed writing routines: {e}"))
 }
 
-pub(crate) async fn get_status(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-) -> Response {
+pub(crate) async fn get_status(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     let policy = global_browser_policy(&state);
-    Json(state.aside_manager.snapshot_with_global_policy(&policy).await).into_response()
+    Json(
+        state
+            .aside_manager
+            .snapshot_with_global_policy(&policy)
+            .await,
+    )
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -1511,19 +1524,28 @@ pub(crate) async fn start_browser(
         return navigate_to_url(&state, &url).await;
     }
     let policy = global_browser_policy(&state);
-    Json(state.aside_manager.snapshot_with_global_policy(&policy).await).into_response()
+    Json(
+        state
+            .aside_manager
+            .snapshot_with_global_policy(&policy)
+            .await,
+    )
+    .into_response()
 }
 
-pub(crate) async fn stop_browser(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-) -> Response {
+pub(crate) async fn stop_browser(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     state.aside_manager.stop().await;
     let policy = global_browser_policy(&state);
-    Json(state.aside_manager.snapshot_with_global_policy(&policy).await).into_response()
+    Json(
+        state
+            .aside_manager
+            .snapshot_with_global_policy(&policy)
+            .await,
+    )
+    .into_response()
 }
 
 async fn check_origin_allowed(state: &Shared, url: &Url) -> Result<(), String> {
@@ -1532,7 +1554,9 @@ async fn check_origin_allowed(state: &Shared, url: &Url) -> Result<(), String> {
     if let Some(p) = guard.domain_policies.get(&origin)
         && p == "deny"
     {
-        return Err(format!("Navigation blocked by origin policy (`deny`) for {origin}."));
+        return Err(format!(
+            "Navigation blocked by origin policy (`deny`) for {origin}."
+        ));
     }
     Ok(())
 }
@@ -1540,7 +1564,9 @@ async fn check_origin_allowed(state: &Shared, url: &Url) -> Result<(), String> {
 async fn navigate_to_url(state: &Shared, raw_url: &str) -> Response {
     let valid_url = match validate_safe_url(raw_url) {
         Ok(u) => u,
-        Err(msg) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
+        Err(msg) => {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
+        }
     };
     if let Err(msg) = check_origin_allowed(state, &valid_url).await {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": msg }))).into_response();
@@ -1553,7 +1579,9 @@ async fn navigate_to_url(state: &Shared, raw_url: &str) -> Response {
         let mut guard = state.aside_manager.inner.lock().await;
         if let Some(ref mut s) = guard.session {
             s.last_extract = None;
-            if let Err(err) = s.cdp_call("Page.navigate", json!({ "url": valid_url.as_str() })).await
+            if let Err(err) = s
+                .cdp_call("Page.navigate", json!({ "url": valid_url.as_str() }))
+                .await
             {
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -1709,7 +1737,9 @@ async fn execute_session_action(s: &mut AsideSession, body: &ActionRequest) -> R
             } else if let Some(ref dir) = body.direction {
                 let js = match dir.trim().to_ascii_lowercase().as_str() {
                     "top" => "window.scrollTo({ top: 0, behavior: 'instant' }); true",
-                    "bottom" => "window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }); true",
+                    "bottom" => {
+                        "window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }); true"
+                    }
                     "up" => "window.scrollBy(0, -Math.round(window.innerHeight * 0.8)); true",
                     _ => "window.scrollBy(0, Math.round(window.innerHeight * 0.8)); true",
                 };
@@ -1916,7 +1946,9 @@ async fn execute_session_action(s: &mut AsideSession, body: &ActionRequest) -> R
                 tokio::time::sleep(std::time::Duration::from_millis(90)).await;
             }
             if !matched {
-                return Err(format!("Timed out after {wait_ms}ms waiting for page condition."));
+                return Err(format!(
+                    "Timed out after {wait_ms}ms waiting for page condition."
+                ));
             }
             s.refresh_state().await
         }
@@ -1959,10 +1991,7 @@ pub(crate) async fn perform_action(
     .into_response()
 }
 
-pub(crate) async fn list_tabs(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-) -> Response {
+pub(crate) async fn list_tabs(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
@@ -2046,7 +2075,9 @@ pub(crate) async fn manage_tabs(
                         if let Ok(targets) = fetch_chrome_targets(port).await
                             && let Some(hit) = targets.iter().find(|t| {
                                 t.get("id").and_then(Value::as_str) == Some(new_tid.as_str())
-                                    && t.get("webSocketDebuggerUrl").and_then(Value::as_str).is_some()
+                                    && t.get("webSocketDebuggerUrl")
+                                        .and_then(Value::as_str)
+                                        .is_some()
                             })
                         {
                             page_ws = hit
@@ -2102,7 +2133,9 @@ pub(crate) async fn manage_tabs(
                     if close_tid == s.active_target_id {
                         let next_hit = page_targets
                             .iter()
-                            .find(|t| t.get("id").and_then(Value::as_str) != Some(close_tid.as_str()))
+                            .find(|t| {
+                                t.get("id").and_then(Value::as_str) != Some(close_tid.as_str())
+                            })
                             .ok_or_else(|| "No replacement browser tab found.".to_string())?;
                         let next_tid = next_hit
                             .get("id")
@@ -2197,10 +2230,7 @@ pub(crate) async fn set_origin_policy(
     .into_response()
 }
 
-pub(crate) async fn get_webmcp(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-) -> Response {
+pub(crate) async fn get_webmcp(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
@@ -2349,10 +2379,7 @@ pub(crate) async fn call_webmcp(
     }
 }
 
-pub(crate) async fn get_memory(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-) -> Response {
+pub(crate) async fn get_memory(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
@@ -2421,10 +2448,7 @@ pub(crate) async fn save_memory(
     .into_response()
 }
 
-pub(crate) async fn get_routines(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-) -> Response {
+pub(crate) async fn get_routines(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
@@ -2586,8 +2610,9 @@ fn routine_step_to_action_req(step: &RoutineStep) -> ActionRequest {
             .map(ToString::to_string)
             .or_else(|| {
                 let t = step.target.trim();
-                (t.starts_with('@') || t.starts_with('e') && t[1..].chars().all(|c| c.is_ascii_digit()))
-                    .then(|| t.to_string())
+                (t.starts_with('@')
+                    || t.starts_with('e') && t[1..].chars().all(|c| c.is_ascii_digit()))
+                .then(|| t.to_string())
             }),
         selector: args
             .get("selector")
@@ -2595,14 +2620,19 @@ fn routine_step_to_action_req(step: &RoutineStep) -> ActionRequest {
             .map(ToString::to_string)
             .or_else(|| {
                 let t = step.target.trim();
-                (!t.is_empty() && !t.starts_with('@') && !matches!(step.action.as_str(), "wait_for" | "press" | "type"))
-                    .then(|| t.to_string())
+                (!t.is_empty()
+                    && !t.starts_with('@')
+                    && !matches!(step.action.as_str(), "wait_for" | "press" | "type"))
+                .then(|| t.to_string())
             }),
         value: args
             .get("value")
             .and_then(Value::as_str)
             .map(ToString::to_string),
-        key: args.get("key").and_then(Value::as_str).map(ToString::to_string),
+        key: args
+            .get("key")
+            .and_then(Value::as_str)
+            .map(ToString::to_string),
         direction: args
             .get("direction")
             .and_then(Value::as_str)
@@ -2668,8 +2698,12 @@ pub(crate) async fn run_routine(
             }
             "webmcp_call" => {
                 match execute_webmcp_inner(&state, &step.target, &step.args, body.approved).await {
-                    Ok(res) => logs.push(json!({ "action": "webmcp_call", "tool": step.target, "result": res })),
-                    Err((code, err)) => return (code, Json(json!({ "error": err }))).into_response(),
+                    Ok(res) => logs.push(
+                        json!({ "action": "webmcp_call", "tool": step.target, "result": res }),
+                    ),
+                    Err((code, err)) => {
+                        return (code, Json(json!({ "error": err }))).into_response();
+                    }
                 }
             }
             "snapshot" | "click_ref" | "click" | "double_click" | "hover" | "fill" | "select"
@@ -2701,7 +2735,10 @@ pub(crate) async fn run_routine(
         .await;
     if let Some(obj) = snap.as_object_mut() {
         obj.insert("routine_logs".to_string(), Value::Array(logs));
-        obj.insert("paused_for_human".to_string(), Value::Bool(paused_for_human));
+        obj.insert(
+            "paused_for_human".to_string(),
+            Value::Bool(paused_for_human),
+        );
     }
     Json(snap).into_response()
 }

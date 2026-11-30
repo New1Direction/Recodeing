@@ -94,8 +94,9 @@ pub fn set(dirs: &Dirs, key: &str, value: Option<&str>) -> Result<(), String> {
     }
 
     let mut map = match read_text(&path, MAX_SECRETS_BYTES) {
-        Ok(file) if !file.truncated => serde_json::from_str::<BTreeMap<String, String>>(&file.text)
-            .unwrap_or_default(),
+        Ok(file) if !file.truncated => {
+            serde_json::from_str::<BTreeMap<String, String>>(&file.text).unwrap_or_default()
+        }
         Ok(_) => return Err("Lockbox file exceeds size limit.".into()),
         Err(ReadError::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
         Err(_) => return Err("Could not read existing lockbox file.".into()),
@@ -104,7 +105,9 @@ pub fn set(dirs: &Dirs, key: &str, value: Option<&str>) -> Result<(), String> {
     match value.map(str::trim).filter(|v| !v.is_empty()) {
         Some(secret) => {
             if secret.len() > 4096 || secret.chars().any(char::is_control) {
-                return Err("Credential contains invalid characters or exceeds length limit.".into());
+                return Err(
+                    "Credential contains invalid characters or exceeds length limit.".into(),
+                );
             }
             map.insert(key.to_string(), secret.to_string());
         }
@@ -171,7 +174,11 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(dirs.secrets_file()).unwrap().permissions().mode() & 0o777;
+            let mode = std::fs::metadata(dirs.secrets_file())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
             assert_eq!(mode, 0o600);
         }
 

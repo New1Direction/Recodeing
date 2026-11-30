@@ -4,7 +4,9 @@ use crate::fsutil::{ReadError, read_text};
 use crate::jsonc;
 use crate::warning::Warning;
 use recode_core::paths::{Dirs, project_themes_dir};
-use recode_core::theme::{ThemeColors, ThemeMode, ThemePack, ThemeUiMod, builtin_themes, normalize_hex};
+use recode_core::theme::{
+    ThemeColors, ThemeMode, ThemePack, ThemeUiMod, builtin_themes, normalize_hex,
+};
 use serde::Deserialize;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -79,10 +81,7 @@ struct ClaudeCodeThemeFile {
 }
 
 fn slugify_claude_id(path: &Path, name: &str) -> String {
-    let raw = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(name);
+    let raw = path.file_stem().and_then(|s| s.to_str()).unwrap_or(name);
     let mut slug = String::from("claude-");
     let mut prev_dash = false;
     for ch in raw.chars() {
@@ -229,7 +228,9 @@ fn scan_dir(
         let file = match read_text(&path, MAX_THEME_BYTES) {
             Ok(file) => file,
             Err(ReadError::NotText) => {
-                warnings.push(Warning::new("theme_unreadable", "theme file is not UTF-8 text").at(&path));
+                warnings.push(
+                    Warning::new("theme_unreadable", "theme file is not UTF-8 text").at(&path),
+                );
                 continue;
             }
             Err(ReadError::Io(err)) => {
@@ -268,8 +269,7 @@ fn scan_dir(
                     continue;
                 }
                 warnings.push(
-                    Warning::new("theme_invalid", format!("invalid theme JSON: {err}"))
-                        .at(&path),
+                    Warning::new("theme_invalid", format!("invalid theme JSON: {err}")).at(&path),
                 );
                 continue;
             }
@@ -402,8 +402,14 @@ mod tests {
         }"##;
         fs::write(dirs.user_themes().join("neon.jsonc"), sample).unwrap();
 
-        let project_override = sample.replace("\"neon-user\"", "\"amber-crt\"").replace("\"Neon User\"", "\"Project Amber\"");
-        fs::write(project_themes_dir(tmp.path()).join("amber.json"), project_override).unwrap();
+        let project_override = sample
+            .replace("\"neon-user\"", "\"amber-crt\"")
+            .replace("\"Neon User\"", "\"Project Amber\"");
+        fs::write(
+            project_themes_dir(tmp.path()).join("amber.json"),
+            project_override,
+        )
+        .unwrap();
 
         let set = discover(&dirs, Some(tmp.path()));
         assert!(set.warnings.is_empty(), "warnings: {:?}", set.warnings);
@@ -451,7 +457,11 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let dirs = dirs_in(&tmp);
         fs::create_dir_all(dirs.user_themes()).unwrap();
-        fs::write(dirs.user_themes().join("bad.json"), "{ \"id\": \"bad\", \"name\": \"Bad\", \"colors\": { \"bg\": \"nope\" } }").unwrap();
+        fs::write(
+            dirs.user_themes().join("bad.json"),
+            "{ \"id\": \"bad\", \"name\": \"Bad\", \"colors\": { \"bg\": \"nope\" } }",
+        )
+        .unwrap();
         fs::write(dirs.user_themes().join("huge.json"), " ".repeat(40_000)).unwrap();
 
         let set = discover(&dirs, None);

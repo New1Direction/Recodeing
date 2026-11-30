@@ -123,7 +123,10 @@ fn drain_and_draw_agent_msgs(
 ) -> io::Result<()> {
     let mut deferred_status = Vec::new();
     let mut drew_content = false;
-    for msg in first.into_iter().chain(std::iter::from_fn(|| msg_rx.try_recv().ok())) {
+    for msg in first
+        .into_iter()
+        .chain(std::iter::from_fn(|| msg_rx.try_recv().ok()))
+    {
         if matches!(msg, AgentMsg::ModelCompleted(_, _)) {
             deferred_status.push(msg);
         } else {
@@ -346,8 +349,8 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                                 before_tokens,
                                 after_tokens,
                             } => {
-                                let _ = msg_tx_obs
-                                    .send(AgentMsg::Bounced(before_tokens, after_tokens));
+                                let _ =
+                                    msg_tx_obs.send(AgentMsg::Bounced(before_tokens, after_tokens));
                             }
                             TurnObservation::UserMessage(_)
                             | TurnObservation::SteeringMessage(_)
@@ -592,21 +595,23 @@ async fn start_or_reset_sandbox(
     guard.terminal.draw(|frame| draw(frame, state))?;
 
     let root = cwd.to_path_buf();
-    let res = tokio::task::spawn_blocking(move || -> Result<(Arc<SandboxHandle>, SandboxPreset), String> {
-        let mut preset = if let Ok(dirs) = Dirs::from_env() {
-            recode_ext::sandboxes::discover(&dirs, Some(&root)).resolve(preset_id.as_deref())
-        } else {
-            recode_core::sandbox::builtin_sandboxes()
-                .into_iter()
-                .find(|p| Some(p.id.as_str()) == preset_id.as_deref())
-                .unwrap_or_else(SandboxPreset::builtin_default)
-        };
-        if let Some(net) = network {
-            preset.network = net;
-        }
-        let handle = SandboxHandle::start(&root, &preset)?;
-        Ok((Arc::new(handle), preset))
-    })
+    let res = tokio::task::spawn_blocking(
+        move || -> Result<(Arc<SandboxHandle>, SandboxPreset), String> {
+            let mut preset = if let Ok(dirs) = Dirs::from_env() {
+                recode_ext::sandboxes::discover(&dirs, Some(&root)).resolve(preset_id.as_deref())
+            } else {
+                recode_core::sandbox::builtin_sandboxes()
+                    .into_iter()
+                    .find(|p| Some(p.id.as_str()) == preset_id.as_deref())
+                    .unwrap_or_else(SandboxPreset::builtin_default)
+            };
+            if let Some(net) = network {
+                preset.network = net;
+            }
+            let handle = SandboxHandle::start(&root, &preset)?;
+            Ok((Arc::new(handle), preset))
+        },
+    )
     .await;
 
     match res {

@@ -70,10 +70,7 @@ impl WorktreeManager {
     }
 
     fn snapshot(&self) -> Vec<WorktreeThread> {
-        self.threads
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default()
+        self.threads.lock().map(|g| g.clone()).unwrap_or_default()
     }
 }
 
@@ -532,7 +529,11 @@ pub(crate) async fn create_thread(
 
     let mgr = state.worktree_manager.clone();
     let live_mode = state.live_manager.is_some();
-    let model_opt = if model == "default" { None } else { Some(model) };
+    let model_opt = if model == "default" {
+        None
+    } else {
+        Some(model)
+    };
     tokio::spawn(async move {
         run_thread_task(ThreadRunContext {
             manager: mgr,
@@ -613,11 +614,16 @@ pub(crate) async fn delete_thread(
         ctrl.cancel_notify.notify_waiters();
     }
 
-    let removed = state.worktree_manager.threads.lock().ok().and_then(|mut list| {
-        list.iter()
-            .position(|t| t.id == id)
-            .map(|idx| list.remove(idx))
-    });
+    let removed = state
+        .worktree_manager
+        .threads
+        .lock()
+        .ok()
+        .and_then(|mut list| {
+            list.iter()
+                .position(|t| t.id == id)
+                .map(|idx| list.remove(idx))
+        });
     let Some(entry) = removed else {
         return json_response(
             &state,
@@ -821,7 +827,10 @@ pub(crate) async fn create_thread_pr(
         );
     }
 
-    let pr_body = format!("Automated PR from Recodeing worktree thread (`{}`).", thr.branch);
+    let pr_body = format!(
+        "Automated PR from Recodeing worktree thread (`{}`).",
+        thr.branch
+    );
     let pr_out = Command::new("gh")
         .args(["pr", "create", "--title", &thr.title, "--body", &pr_body])
         .current_dir(&wt_dir)

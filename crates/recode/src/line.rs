@@ -1054,12 +1054,10 @@ fn parse_handoff_command(blocks: &[Block]) -> Option<Option<String>> {
     if trimmed == "/handoff" {
         return Some(None);
     }
-    trimmed
-        .strip_prefix("/handoff ")
-        .map(|rest| {
-            let goal = rest.trim();
-            (!goal.is_empty()).then(|| goal.to_owned())
-        })
+    trimmed.strip_prefix("/handoff ").map(|rest| {
+        let goal = rest.trim();
+        (!goal.is_empty()).then(|| goal.to_owned())
+    })
 }
 
 /// Emit complete-message output for queued or live text sessions. Token deltas are not available.

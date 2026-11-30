@@ -8,11 +8,11 @@ use crate::json::ToolInput;
 use crate::sse::{SseFrame, SsePayload};
 use bytes::Bytes;
 use futures_util::stream;
-use reqwest::header::CONTENT_TYPE;
 use recode_core::{
     Block, CancellationToken, Completion, EventStream, ImageSource, LlmError, Message,
     ModelRequest, Origin, Part, Role, ServerTool, StopReason, StreamEvent, Tempo, Usage,
 };
+use reqwest::header::CONTENT_TYPE;
 use reqwest::header::HeaderMap;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -145,7 +145,8 @@ fn input_messages(messages: &[Message]) -> Result<Vec<Value>, LlmError> {
             if content.is_empty() {
                 return;
             }
-            if content.len() == 1 && content[0].get("type").and_then(Value::as_str) == Some("input_text")
+            if content.len() == 1
+                && content[0].get("type").and_then(Value::as_str) == Some("input_text")
             {
                 let text = content[0]["text"].clone();
                 content.clear();
@@ -489,9 +490,12 @@ impl OpenAiResponsesDecoder {
             return Ok(idx);
         }
         let idx = self.next_block;
-        self.next_block = self.next_block.checked_add(1).ok_or_else(|| LlmError::Stream {
-            message: "too many response blocks".into(),
-        })?;
+        self.next_block = self
+            .next_block
+            .checked_add(1)
+            .ok_or_else(|| LlmError::Stream {
+                message: "too many response blocks".into(),
+            })?;
         entry.block_index = Some(idx);
         Ok(idx)
     }
@@ -530,7 +534,10 @@ impl FrameDecoder for OpenAiResponsesDecoder {
             }
             "response.output_item.added" => {
                 self.ensure_started(None, out);
-                let output_index = value.get("output_index").and_then(Value::as_u64).unwrap_or(0);
+                let output_index = value
+                    .get("output_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
                 if let Some(item) = value.get("item")
                     && item.get("type").and_then(Value::as_str) == Some("function_call")
                 {
@@ -558,7 +565,10 @@ impl FrameDecoder for OpenAiResponsesDecoder {
             }
             "response.reasoning_summary_text.delta" => {
                 self.ensure_started(None, out);
-                let output_index = value.get("output_index").and_then(Value::as_u64).unwrap_or(0);
+                let output_index = value
+                    .get("output_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
                 if let Some(delta) = value.get("delta").and_then(Value::as_str)
                     && !delta.is_empty()
                 {
@@ -571,7 +581,10 @@ impl FrameDecoder for OpenAiResponsesDecoder {
             }
             "response.output_text.delta" => {
                 self.ensure_started(None, out);
-                let output_index = value.get("output_index").and_then(Value::as_u64).unwrap_or(0);
+                let output_index = value
+                    .get("output_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
                 if let Some(delta) = value.get("delta").and_then(Value::as_str)
                     && !delta.is_empty()
                 {
@@ -584,7 +597,10 @@ impl FrameDecoder for OpenAiResponsesDecoder {
             }
             "response.function_call_arguments.delta" => {
                 self.ensure_started(None, out);
-                let output_index = value.get("output_index").and_then(Value::as_u64).unwrap_or(0);
+                let output_index = value
+                    .get("output_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
                 if let Some(delta) = value.get("delta").and_then(Value::as_str)
                     && !delta.is_empty()
                 {
@@ -596,7 +612,10 @@ impl FrameDecoder for OpenAiResponsesDecoder {
                 }
             }
             "response.output_item.done" => {
-                let output_index = value.get("output_index").and_then(Value::as_u64).unwrap_or(0);
+                let output_index = value
+                    .get("output_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
                 self.close_item(output_index, out);
                 if let Some(item) = value.get("item") {
                     let entry = self.items.entry(output_index).or_insert(ActiveItem {
@@ -674,7 +693,10 @@ impl FrameDecoder for OpenAiResponsesDecoder {
     }
 }
 
-fn buffered_events(completion: Completion, requested_model: String) -> Result<EventStream, LlmError> {
+fn buffered_events(
+    completion: Completion,
+    requested_model: String,
+) -> Result<EventStream, LlmError> {
     let mut events = vec![Ok(StreamEvent::Start {
         model: requested_model,
     })];

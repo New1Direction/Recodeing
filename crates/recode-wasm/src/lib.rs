@@ -231,7 +231,11 @@ fn build_diff_hunks(old: Option<&str>, new: Option<&str>) -> Vec<WasmDiffHunk> {
     hunks
 }
 
-fn build_unified_diff(path: &str, old: Option<&str>, new: Option<&str>) -> (String, Vec<WasmDiffHunk>) {
+fn build_unified_diff(
+    path: &str,
+    old: Option<&str>,
+    new: Option<&str>,
+) -> (String, Vec<WasmDiffHunk>) {
     let old_label = if old.is_none() {
         "/dev/null".to_string()
     } else {
@@ -281,7 +285,10 @@ impl WasmWorkspaceHarness {
         replacement: &str,
     ) -> Result<String, &'static str> {
         let path = sanitize_rel_path(raw_path)?;
-        let current = self.files.get(&path).ok_or("File not found in workspace.")?;
+        let current = self
+            .files
+            .get(&path)
+            .ok_or("File not found in workspace.")?;
         if target.is_empty() {
             return Err("Edit target cannot be empty.");
         }
@@ -392,7 +399,11 @@ impl WasmWorkspaceHarness {
         Ok(path)
     }
 
-    pub fn revert_hunk(&mut self, raw_path: &str, hunk_index: usize) -> Result<String, &'static str> {
+    pub fn revert_hunk(
+        &mut self,
+        raw_path: &str,
+        hunk_index: usize,
+    ) -> Result<String, &'static str> {
         let path = sanitize_rel_path(raw_path)?;
         let old = self.baseline.get(&path).cloned();
         let new = self.files.get(&path).cloned();
@@ -440,7 +451,8 @@ impl WasmWorkspaceHarness {
                 let Some(&(t_start, t_end)) = ranges.get(hunk_index) else {
                     return Err("Hunk index out of range.");
                 };
-                let mut out_lines: Vec<&str> = Vec::with_capacity(new_lines.len().max(old_lines.len()));
+                let mut out_lines: Vec<&str> =
+                    Vec::with_capacity(new_lines.len().max(old_lines.len()));
                 for (op_idx, op) in ops.iter().enumerate() {
                     let in_target = op_idx >= t_start && op_idx < t_end;
                     match *op {
@@ -596,7 +608,11 @@ fn norm_param(v: f64, lo: f64, hi: f64) -> f64 {
 
 fn unnorm_param(norm: f64, lo: f64, hi: f64, is_int: bool) -> f64 {
     let val = ((norm.clamp(-1.0, 1.0) + 1.0) * 0.5) * (hi - lo) + lo;
-    if is_int { val.round().clamp(lo, hi) } else { val.clamp(lo, hi) }
+    if is_int {
+        val.round().clamp(lo, hi)
+    } else {
+        val.clamp(lo, hi)
+    }
 }
 
 fn matern32_linear(x1: &[f64], x2: &[f64], sigma_f: f64) -> f64 {
@@ -692,7 +708,11 @@ impl Rng {
     }
 
     fn next_range(&mut self, upper: i32) -> i32 {
-        if upper <= 1 { 0 } else { (self.next_u64() % (upper as u64)) as i32 }
+        if upper <= 1 {
+            0
+        } else {
+            (self.next_u64() % (upper as u64)) as i32
+        }
     }
 }
 
@@ -726,7 +746,9 @@ impl WasmProteinEngine {
                 bounds
                     .iter()
                     .enumerate()
-                    .map(|(i, &(lo, hi, _))| norm_param(t.params.get(i).copied().unwrap_or(lo), lo, hi))
+                    .map(|(i, &(lo, hi, _))| {
+                        norm_param(t.params.get(i).copied().unwrap_or(lo), lo, hi)
+                    })
                     .collect()
             })
             .collect();
@@ -742,7 +764,9 @@ impl WasmProteinEngine {
                 k[j * n + i] = kv;
             }
         }
-        let chol = [1e-4, 1e-2, 1e-1].into_iter().find_map(|j| cholesky(&k, n, j));
+        let chol = [1e-4, 1e-2, 1e-1]
+            .into_iter()
+            .find_map(|j| cholesky(&k, n, j));
         let alpha = chol.as_ref().map(|l| solve_chol(l, n, &centered));
         let best_y = obs_y.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         let pareto = pareto_indices(&self.trials);
@@ -759,10 +783,15 @@ impl WasmProteinEngine {
                 (0..5).map(|_| rng.next_unit()).collect()
             };
             let acq = if let (Some(l), Some(a)) = (chol.as_ref(), alpha.as_ref()) {
-                let k_star: Vec<f64> = obs_x.iter().map(|x| matern32_linear(x, &cand, sigma_f)).collect();
+                let k_star: Vec<f64> = obs_x
+                    .iter()
+                    .map(|x| matern32_linear(x, &cand, sigma_f))
+                    .collect();
                 let mean = y_mean + k_star.iter().zip(a.iter()).map(|(u, v)| u * v).sum::<f64>();
                 let v = solve_chol(l, n, &k_star);
-                let var = (matern32_linear(&cand, &cand, sigma_f) - v.iter().zip(k_star.iter()).map(|(u, w)| u * w).sum::<f64>()).max(1e-6);
+                let var = (matern32_linear(&cand, &cand, sigma_f)
+                    - v.iter().zip(k_star.iter()).map(|(u, w)| u * w).sum::<f64>())
+                .max(1e-6);
                 (mean - best_y) + 0.35 * var.sqrt()
             } else {
                 rng.next_unit()
@@ -818,7 +847,12 @@ impl WasmProteinEngine {
                 .round();
             self.trials.push(ProteinTrial {
                 id,
-                label: format!("{} · thr {:.2} · r{}", mode.to_ascii_uppercase(), thr, ret as u8),
+                label: format!(
+                    "{} · thr {:.2} · r{}",
+                    mode.to_ascii_uppercase(),
+                    thr,
+                    ret as u8
+                ),
                 params,
                 score,
                 cost_ms,
@@ -1028,7 +1062,11 @@ impl MiniEnv {
         self.last_act = act.min(self.kind.act_dim().saturating_sub(1));
         self.ep_step += 1;
         let (r, done) = if self.kind == RlEnvKind::Cartpole {
-            let f = if self.last_act == 1 { 10.0_f32 } else { -10.0_f32 };
+            let f = if self.last_act == 1 {
+                10.0_f32
+            } else {
+                -10.0_f32
+            };
             let c = self.cp_th.cos();
             let s = self.cp_th.sin();
             let tmp = (f + 0.05 * self.cp_thd * self.cp_thd * s) / 1.1;
@@ -1039,7 +1077,10 @@ impl MiniEnv {
             self.cp_th += 0.02 * self.cp_thd;
             self.cp_thd += 0.02 * tha;
             let fail = self.cp_x.abs() > 2.4 || self.cp_th.abs() > 0.2095;
-            (if fail { -1.0 } else { 1.0 - self.cp_th.abs() }, fail || self.ep_step >= 180)
+            (
+                if fail { -1.0 } else { 1.0 - self.cp_th.abs() },
+                fail || self.ep_step >= 180,
+            )
         } else {
             let (dx, dy) = if self.kind == RlEnvKind::WarehouseDrones {
                 match self.last_act {
@@ -1147,8 +1188,12 @@ impl WasmRlEngine {
         let mut rng = Rng(777);
         Self {
             kind,
-            w1: (0..od * HIDDEN_DIM).map(|_| (rng.next_f32() - 0.5) * 0.4).collect(),
-            wpi: (0..HIDDEN_DIM * ad).map(|_| (rng.next_f32() - 0.5) * 0.3).collect(),
+            w1: (0..od * HIDDEN_DIM)
+                .map(|_| (rng.next_f32() - 0.5) * 0.4)
+                .collect(),
+            wpi: (0..HIDDEN_DIM * ad)
+                .map(|_| (rng.next_f32() - 0.5) * 0.3)
+                .collect(),
             preview: MiniEnv::new(kind, 99),
             total_steps: 0,
             episodes: 0,
@@ -1180,7 +1225,9 @@ impl WasmRlEngine {
             for (h, &hv) in hid.iter().enumerate() {
                 s += hv * self.wpi[h * ad + a];
             }
-            if s > max_l { max_l = s; }
+            if s > max_l {
+                max_l = s;
+            }
             *slot = s;
         }
         let mut sum = 0.0_f32;
@@ -1192,7 +1239,9 @@ impl WasmRlEngine {
         let mut acc = 0.0;
         for (a, &p) in logits.iter().enumerate() {
             acc += p;
-            if u <= acc { return a; }
+            if u <= acc {
+                return a;
+            }
         }
         ad.saturating_sub(1)
     }
@@ -1201,7 +1250,9 @@ impl WasmRlEngine {
         let n_envs = num_envs.clamp(8, 64);
         let od = self.kind.obs_dim();
         let ad = self.kind.act_dim();
-        let mut envs: Vec<MiniEnv> = (0..n_envs).map(|i| MiniEnv::new(self.kind, i as u64 + 1 + self.total_steps)).collect();
+        let mut envs: Vec<MiniEnv> = (0..n_envs)
+            .map(|i| MiniEnv::new(self.kind, i as u64 + 1 + self.total_steps))
+            .collect();
         let mut rng = Rng(self.total_steps.wrapping_add(1337));
         let mut obs = vec![0.0_f32; od];
         let mut ep_sum = 0.0_f64;
@@ -1324,17 +1375,25 @@ pub fn ws_read_file(path: &str) -> String {
 
 #[wasm_bindgen]
 pub fn ws_write_file(path: &str, content: &str) -> String {
-    RUNTIME.with(|rt| match rt.borrow_mut().workspace.write_file(path, content) {
-        Ok(saved) => json!({ "ok": true, "path": saved }).to_string(),
-        Err(msg) => json!({ "ok": false, "error": msg }).to_string(),
-    })
+    RUNTIME.with(
+        |rt| match rt.borrow_mut().workspace.write_file(path, content) {
+            Ok(saved) => json!({ "ok": true, "path": saved }).to_string(),
+            Err(msg) => json!({ "ok": false, "error": msg }).to_string(),
+        },
+    )
 }
 
 #[wasm_bindgen]
 pub fn ws_edit_file(path: &str, target: &str, replacement: &str) -> String {
-    RUNTIME.with(|rt| match rt.borrow_mut().workspace.edit_file(path, target, replacement) {
-        Ok(saved) => json!({ "ok": true, "path": saved }).to_string(),
-        Err(msg) => json!({ "ok": false, "error": msg }).to_string(),
+    RUNTIME.with(|rt| {
+        match rt
+            .borrow_mut()
+            .workspace
+            .edit_file(path, target, replacement)
+        {
+            Ok(saved) => json!({ "ok": true, "path": saved }).to_string(),
+            Err(msg) => json!({ "ok": false, "error": msg }).to_string(),
+        }
     })
 }
 
@@ -1370,10 +1429,12 @@ pub fn ws_revert_file(path: &str) -> String {
 
 #[wasm_bindgen]
 pub fn ws_revert_hunk(path: &str, hunk_index: usize) -> String {
-    RUNTIME.with(|rt| match rt.borrow_mut().workspace.revert_hunk(path, hunk_index) {
-        Ok(saved) => json!({ "ok": true, "path": saved }).to_string(),
-        Err(msg) => json!({ "ok": false, "error": msg }).to_string(),
-    })
+    RUNTIME.with(
+        |rt| match rt.borrow_mut().workspace.revert_hunk(path, hunk_index) {
+            Ok(saved) => json!({ "ok": true, "path": saved }).to_string(),
+            Err(msg) => json!({ "ok": false, "error": msg }).to_string(),
+        },
+    )
 }
 
 #[wasm_bindgen]
@@ -1412,7 +1473,12 @@ pub fn ws_reset() -> String {
 
 #[wasm_bindgen]
 pub fn ws_run_tool(tool_name: &str, args_json: &str) -> String {
-    RUNTIME.with(|rt| rt.borrow_mut().workspace.run_tool_json(tool_name, args_json).to_string())
+    RUNTIME.with(|rt| {
+        rt.borrow_mut()
+            .workspace
+            .run_tool_json(tool_name, args_json)
+            .to_string()
+    })
 }
 
 #[wasm_bindgen]
@@ -1505,7 +1571,8 @@ mod tests {
     fn wasm_workspace_write_diff_checkpoint_and_rewind() {
         let mut ws = WasmWorkspaceHarness::default();
         assert!(ws.list_files().contains(&"main.py".to_string()));
-        ws.write_file("helper.py", "def add(a, b):\n    return a + b\n").unwrap();
+        ws.write_file("helper.py", "def add(a, b):\n    return a + b\n")
+            .unwrap();
         let cp = ws.checkpoint("Added helper");
         ws.write_file("helper.py", "broken").unwrap();
         assert_eq!(ws.read_file("helper.py").unwrap(), "broken");
@@ -1526,7 +1593,8 @@ mod tests {
         let mut modified = lines;
         modified[1] = "line 2 edited".to_string();
         modified[20] = "line 21 edited".to_string();
-        ws.write_file("app.py", &(modified.join("\n") + "\n")).unwrap();
+        ws.write_file("app.py", &(modified.join("\n") + "\n"))
+            .unwrap();
 
         let diff = ws.diff_json();
         let hunks = diff["changed_files"][0]["hunks"].as_array().unwrap();
@@ -1539,7 +1607,13 @@ mod tests {
         assert!(after.contains("line 21 edited"));
 
         let diff_after = ws.diff_json();
-        assert_eq!(diff_after["changed_files"][0]["hunks"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            diff_after["changed_files"][0]["hunks"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
 
         assert!(ws.delete_file("app.py").is_ok());
         assert!(!ws.list_files().contains(&"app.py".to_string()));

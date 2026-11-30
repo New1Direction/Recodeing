@@ -131,7 +131,10 @@ fn count_symbols_quick(text: &str, lang: Lang) -> usize {
                     || s.starts_with("mod ")
             }
             Lang::TsJs => {
-                let s = t.strip_prefix("export default ").or_else(|| t.strip_prefix("export ")).unwrap_or(t);
+                let s = t
+                    .strip_prefix("export default ")
+                    .or_else(|| t.strip_prefix("export "))
+                    .unwrap_or(t);
                 let s = s.strip_prefix("async ").unwrap_or(s);
                 s.starts_with("function ")
                     || s.starts_with("class ")
@@ -199,7 +202,10 @@ fn extract_refs(text: &str, lang: Lang) -> Vec<RawRef> {
                     }
                 } else if let Some(after) = s.strip_prefix("use ") {
                     let clean = after.trim_end_matches(';').trim();
-                    if clean.starts_with("crate::") || clean.starts_with("super::") || clean.starts_with("self::") {
+                    if clean.starts_with("crate::")
+                        || clean.starts_with("super::")
+                        || clean.starts_with("self::")
+                    {
                         out.push(RawRef {
                             line: line_num,
                             spec: format!("use:{clean}"),
@@ -307,7 +313,9 @@ fn resolve_ts_target(from_path: &str, spec: &str, known: &HashSet<String>) -> Op
     if !spec.starts_with('.') {
         return None;
     }
-    let from_dir = Path::new(from_path).parent().unwrap_or_else(|| Path::new(""));
+    let from_dir = Path::new(from_path)
+        .parent()
+        .unwrap_or_else(|| Path::new(""));
     let joined = normalize_rel_path(&from_dir.join(spec));
     if known.contains(&joined) {
         return Some(joined);
@@ -332,7 +340,9 @@ fn resolve_ts_target(from_path: &str, spec: &str, known: &HashSet<String>) -> Op
 }
 
 fn resolve_rust_target(from_path: &str, spec: &str, known: &HashSet<String>) -> Option<String> {
-    let from_dir = Path::new(from_path).parent().unwrap_or_else(|| Path::new(""));
+    let from_dir = Path::new(from_path)
+        .parent()
+        .unwrap_or_else(|| Path::new(""));
     if let Some(mod_name) = spec.strip_prefix("mod:") {
         let stem = Path::new(from_path)
             .file_stem()
@@ -341,10 +351,16 @@ fn resolve_rust_target(from_path: &str, spec: &str, known: &HashSet<String>) -> 
         let mut candidates = Vec::new();
         if stem == "lib" || stem == "main" || stem == "mod" {
             candidates.push(normalize_rel_path(&from_dir.join(format!("{mod_name}.rs"))));
-            candidates.push(normalize_rel_path(&from_dir.join(format!("{mod_name}/mod.rs"))));
+            candidates.push(normalize_rel_path(
+                &from_dir.join(format!("{mod_name}/mod.rs")),
+            ));
         } else if !stem.is_empty() {
-            candidates.push(normalize_rel_path(&from_dir.join(stem).join(format!("{mod_name}.rs"))));
-            candidates.push(normalize_rel_path(&from_dir.join(stem).join(format!("{mod_name}/mod.rs"))));
+            candidates.push(normalize_rel_path(
+                &from_dir.join(stem).join(format!("{mod_name}.rs")),
+            ));
+            candidates.push(normalize_rel_path(
+                &from_dir.join(stem).join(format!("{mod_name}/mod.rs")),
+            ));
         }
         for cand in candidates {
             if known.contains(&cand) {
@@ -412,7 +428,10 @@ fn resolve_python_target(from_path: &str, spec: &str, known: &HashSet<String>) -
     if raw.starts_with('.') {
         let dots = raw.bytes().take_while(|b| *b == b'.').count();
         let rest = &raw[dots..];
-        let mut base = Path::new(from_path).parent().unwrap_or_else(|| Path::new("")).to_path_buf();
+        let mut base = Path::new(from_path)
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+            .to_path_buf();
         for _ in 1..dots {
             base = base.parent().unwrap_or_else(|| Path::new("")).to_path_buf();
         }
@@ -661,13 +680,20 @@ fn code_graph_inner(
         "Codebase Knowledge Graph: {} files, {} resolved local edges{}",
         graph.nodes.len(),
         graph.edges.len(),
-        if graph.truncated { " [truncated at 200 files]" } else { "" }
+        if graph.truncated {
+            " [truncated at 200 files]"
+        } else {
+            ""
+        }
     ));
 
     let mut ranked = graph.nodes.clone();
     ranked.sort_by(|a, b| {
-        (b.imported_by + b.imports, b.symbols, &a.path)
-            .cmp(&(a.imported_by + a.imports, a.symbols, &b.path))
+        (b.imported_by + b.imports, b.symbols, &a.path).cmp(&(
+            a.imported_by + a.imports,
+            a.symbols,
+            &b.path,
+        ))
     });
 
     lines.push(String::new());
@@ -726,42 +752,57 @@ mod tests {
         let root = fs::canonicalize(tmp.path()).unwrap();
         fs::create_dir_all(root.join("src")).unwrap();
 
-        fs::write(
-            root.join("src/lib.rs"),
-            "mod auth;\npub fn boot() {}\n",
-        )
-        .unwrap();
+        fs::write(root.join("src/lib.rs"), "mod auth;\npub fn boot() {}\n").unwrap();
         fs::write(
             root.join("src/auth.rs"),
             "use crate::store;\npub struct Session {}\n",
         )
         .unwrap();
-        fs::write(
-            root.join("src/store.rs"),
-            "pub fn save() {}\n",
-        )
-        .unwrap();
+        fs::write(root.join("src/store.rs"), "pub fn save() {}\n").unwrap();
         fs::write(
             root.join("src/app.ts"),
             "import { api } from './client';\nexport function start() {}\n",
         )
         .unwrap();
-        fs::write(
-            root.join("src/client.ts"),
-            "export const api = () => 1;\n",
-        )
-        .unwrap();
+        fs::write(root.join("src/client.ts"), "export const api = () => 1;\n").unwrap();
 
-        let graph = build_code_graph(&root, &root, None, 200, &ExecutionOptions::default()).unwrap();
+        let graph =
+            build_code_graph(&root, &root, None, 200, &ExecutionOptions::default()).unwrap();
         assert_eq!(graph.nodes.len(), 5);
-        assert!(graph.edges.iter().any(|e| e.from == "src/lib.rs" && e.to == "src/auth.rs" && e.kind == "mod"));
-        assert!(graph.edges.iter().any(|e| e.from == "src/auth.rs" && e.to == "src/store.rs" && e.kind == "import"));
-        assert!(graph.edges.iter().any(|e| e.from == "src/app.ts" && e.to == "src/client.ts" && e.kind == "import"));
+        assert!(
+            graph
+                .edges
+                .iter()
+                .any(|e| e.from == "src/lib.rs" && e.to == "src/auth.rs" && e.kind == "mod")
+        );
+        assert!(
+            graph
+                .edges
+                .iter()
+                .any(|e| e.from == "src/auth.rs" && e.to == "src/store.rs" && e.kind == "import")
+        );
+        assert!(
+            graph
+                .edges
+                .iter()
+                .any(|e| e.from == "src/app.ts" && e.to == "src/client.ts" && e.kind == "import")
+        );
 
-        let store_node = graph.nodes.iter().find(|n| n.path == "src/store.rs").unwrap();
+        let store_node = graph
+            .nodes
+            .iter()
+            .find(|n| n.path == "src/store.rs")
+            .unwrap();
         assert_eq!(store_node.imported_by, 1);
 
-        let filtered = build_code_graph(&root, &root, Some("client"), 200, &ExecutionOptions::default()).unwrap();
+        let filtered = build_code_graph(
+            &root,
+            &root,
+            Some("client"),
+            200,
+            &ExecutionOptions::default(),
+        )
+        .unwrap();
         let paths: HashSet<&str> = filtered.nodes.iter().map(|n| n.path.as_str()).collect();
         assert!(paths.contains("src/client.ts"));
         assert!(paths.contains("src/app.ts"));
@@ -776,11 +817,14 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(root.join("real.py"), root.join("link.py")).unwrap();
 
-        let graph = build_code_graph(&root, &root, None, 200, &ExecutionOptions::default()).unwrap();
+        let graph =
+            build_code_graph(&root, &root, None, 200, &ExecutionOptions::default()).unwrap();
         assert_eq!(graph.nodes.len(), 1);
         assert_eq!(graph.nodes[0].path, "real.py");
 
         assert!(GraphOptions::parse(serde_json::json!({"limit": 0}).as_object().unwrap()).is_err());
-        assert!(GraphOptions::parse(serde_json::json!({"query": ""}).as_object().unwrap()).is_err());
+        assert!(
+            GraphOptions::parse(serde_json::json!({"query": ""}).as_object().unwrap()).is_err()
+        );
     }
 }

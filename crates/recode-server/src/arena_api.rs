@@ -1,7 +1,12 @@
 //! Self-improving project rules (`/learn`) and isolated A/B model mix Arena comparisons.
 
 use crate::{Shared, api_authenticated, json_response, status_response};
-use axum::{body::Bytes, extract::State, http::{HeaderMap, StatusCode}, response::Response};
+use axum::{
+    body::Bytes,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::Response,
+};
 use recode_store::{ReelPage, ReelQuery, Store};
 use recode_tape::redact::redact_string;
 use serde::{Deserialize, Serialize};
@@ -490,7 +495,11 @@ pub(crate) async fn run_arena(
     for (arm, mix) in [(&arm_a, &req.mix_a), (&arm_b, &req.mix_b)] {
         let ok = arm["ok"].as_bool().unwrap_or(false);
         let elapsed = arm["elapsed_ms"].as_f64().unwrap_or(1000.0).max(50.0);
-        let mode = if mix.subagent_model.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+        let mode = if mix
+            .subagent_model
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+        {
             "team"
         } else {
             "fast"

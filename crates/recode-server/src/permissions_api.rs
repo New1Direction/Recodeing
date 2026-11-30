@@ -267,7 +267,12 @@ fn project_settings_path(project: &std::path::Path) -> std::path::PathBuf {
     project.join(".recode").join("settings.json")
 }
 
-fn read_project_gate(project: &std::path::Path) -> (Vec<recode_core::config::Hook>, Vec<recode_core::config::GateRule>) {
+fn read_project_gate(
+    project: &std::path::Path,
+) -> (
+    Vec<recode_core::config::Hook>,
+    Vec<recode_core::config::GateRule>,
+) {
     if let Ok(dirs) = recode_core::paths::Dirs::from_env()
         && let Ok(loaded) = recode_ext::settings::load(&dirs, Some(project), None)
     {
@@ -379,10 +384,7 @@ pub(crate) async fn set_gate_config(
 
     let gate_obj = root
         .as_object_mut()
-        .map(|obj| {
-            obj.entry("gate".to_string())
-                .or_insert_with(|| json!({}))
-        });
+        .map(|obj| obj.entry("gate".to_string()).or_insert_with(|| json!({})));
     if let Some(serde_json::Value::Object(g)) = gate_obj {
         g.insert("hooks".to_string(), json!(body.hooks));
         g.insert("rules".to_string(), json!(body.rules));

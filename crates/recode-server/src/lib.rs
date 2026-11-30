@@ -17,8 +17,8 @@ mod sandbox_api;
 mod session;
 mod store_api;
 mod toolbox_api;
-mod worktree_api;
 mod workspace_api;
+mod worktree_api;
 
 use axum::{
     Router,
@@ -71,8 +71,7 @@ static BROWSER_OS_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui
 static WASM_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/wasm/recode_wasm.js"));
 static WASM_BG_ASSET: CachedAsset =
     CachedAsset::new(include_bytes!("../ui/wasm/recode_wasm_bg.wasm"));
-static MANIFEST_ASSET: CachedAsset =
-    CachedAsset::new(include_bytes!("../ui/manifest.webmanifest"));
+static MANIFEST_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/manifest.webmanifest"));
 static ORB_PNG_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/orb.png"));
 static SPACE_GROTESK_FONT_ASSET: CachedAsset =
     CachedAsset::new(include_bytes!("../ui/space-grotesk.woff2"));
@@ -413,21 +412,24 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/takes/fork", post(store_api::fork_take))
         .route("/api/model", post(store_api::switch_model))
         .route("/api/orchestrator", post(store_api::switch_orchestrator))
-        .route(
-            "/api/agents/oracle",
-            post(toolbox_api::run_oracle),
-        )
+        .route("/api/agents/oracle", post(toolbox_api::run_oracle))
         .route("/api/agents/librarian", post(toolbox_api::run_librarian))
         .route("/api/toolbox", get(toolbox_api::get_toolbox))
         .route("/api/toolbox/run", post(toolbox_api::run_toolbox_tool))
-        .route("/api/toolbox/create-starter", post(toolbox_api::create_starter))
+        .route(
+            "/api/toolbox/create-starter",
+            post(toolbox_api::create_starter),
+        )
         .route("/api/shell/exec", post(toolbox_api::exec_inline_shell))
         .route("/api/attachments", post(toolbox_api::save_attachment))
         .route(
             "/api/threads",
             get(worktree_api::list_threads).post(worktree_api::create_thread),
         )
-        .route("/api/threads/{id}/cancel", post(worktree_api::cancel_thread))
+        .route(
+            "/api/threads/{id}/cancel",
+            post(worktree_api::cancel_thread),
+        )
         .route("/api/threads/{id}/diff", get(worktree_api::get_thread_diff))
         .route("/api/threads/{id}/pr", post(worktree_api::create_thread_pr))
         .route("/api/threads/{id}", delete(worktree_api::delete_thread))
@@ -453,9 +455,18 @@ fn router(state: Arc<Shared>) -> Router {
         )
         .route("/api/orchestrator/route", post(router_api::route_prompt))
         .route("/api/providers", get(providers_api::get_providers))
-        .route("/api/providers/connect", post(providers_api::connect_provider))
-        .route("/api/models/custom", post(providers_api::manage_custom_model))
-        .route("/api/orchestrator/models", post(providers_api::set_orchestrator_models))
+        .route(
+            "/api/providers/connect",
+            post(providers_api::connect_provider),
+        )
+        .route(
+            "/api/models/custom",
+            post(providers_api::manage_custom_model),
+        )
+        .route(
+            "/api/orchestrator/models",
+            post(providers_api::set_orchestrator_models),
+        )
         .route("/api/themes", get(store_api::get_themes))
         .route("/api/theme", post(store_api::set_theme))
         .route("/api/sandbox", get(sandbox_api::get_status))
@@ -528,11 +539,17 @@ fn router(state: Arc<Shared>) -> Router {
             "/api/aside/routines",
             get(aside_api::get_routines).post(aside_api::save_routine),
         )
-        .route("/api/aside/routines/delete", post(aside_api::delete_routine))
+        .route(
+            "/api/aside/routines/delete",
+            post(aside_api::delete_routine),
+        )
         .route("/api/aside/routines/run", post(aside_api::run_routine))
         .route("/api/protein/state", get(protein_api::get_state))
         .route("/api/protein/sweep", post(protein_api::run_sweep))
-        .route("/api/protein/observe", post(protein_api::record_observation))
+        .route(
+            "/api/protein/observe",
+            post(protein_api::record_observation),
+        )
         .route("/api/protein/apply", post(protein_api::apply_trial))
         .route("/api/protein/reset", post(protein_api::reset_trials))
         .route("/api/rl/status", get(rl_api::get_status))
@@ -574,11 +591,7 @@ fn has_valid_cookie(headers: &HeaderMap, state: &Shared) -> bool {
     })
 }
 
-pub(crate) fn api_authenticated(
-    headers: &HeaderMap,
-    state: &Shared,
-    require_origin: bool,
-) -> bool {
+pub(crate) fn api_authenticated(headers: &HeaderMap, state: &Shared, require_origin: bool) -> bool {
     host_matches(headers, state)
         && (!require_origin || origin_matches(headers, state))
         && (has_valid_bearer(headers, state) || has_valid_cookie(headers, state))
@@ -721,7 +734,12 @@ async fn css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, "text/css; charset=utf-8", &CSS_ASSET)
 }
 async fn js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
-    asset_cached(&headers, &state, "text/javascript; charset=utf-8", &JS_ASSET)
+    asset_cached(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        &JS_ASSET,
+    )
 }
 async fn backdrop_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(
@@ -1076,7 +1094,9 @@ mod tests {
             }),
             last_route: std::sync::Mutex::new(None),
             checkpoints: std::sync::Mutex::new(Vec::new()),
-            permission_state: std::sync::Mutex::new(permissions_api::PermissionState::from_intro_gate("ask")),
+            permission_state: std::sync::Mutex::new(
+                permissions_api::PermissionState::from_intro_gate("ask"),
+            ),
             cli_manager: Arc::new(cli_api::CliManager::default()),
             aside_manager: Arc::new(aside_api::AsideManager::default()),
             protein_manager: Arc::new(protein_api::ProteinManager::new()),
@@ -1221,7 +1241,11 @@ mod tests {
         let client = reqwest::Client::new();
 
         // Missing auth -> 403
-        let unauth = client.get(format!("{base}/api/takes")).send().await.unwrap();
+        let unauth = client
+            .get(format!("{base}/api/takes"))
+            .send()
+            .await
+            .unwrap();
         assert_eq!(unauth.status(), StatusCode::FORBIDDEN);
 
         // Authorized GET /api/takes returns empty without creating DB file
@@ -1709,7 +1733,12 @@ mod tests {
 
         // Auth gate
         assert_eq!(
-            client.get(format!("{base}/api/changes")).send().await.unwrap().status(),
+            client
+                .get(format!("{base}/api/changes"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
             StatusCode::FORBIDDEN
         );
 
@@ -1738,7 +1767,10 @@ mod tests {
             .unwrap();
         assert_eq!(cp.status(), StatusCode::OK);
         let cp_json: Value = cp.json().await.unwrap();
-        let cp_id = cp_json["checkpoints"][0]["id"].as_str().unwrap().to_string();
+        let cp_id = cp_json["checkpoints"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
 
         // Corrupt src.txt to v3 -> rewind to checkpoint -> back to v2
         std::fs::write(repo.join("src.txt"), "v3-bad\n").unwrap();
@@ -1751,7 +1783,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rw.status(), StatusCode::OK);
-        assert_eq!(std::fs::read_to_string(repo.join("src.txt")).unwrap(), "v2-checkpoint\n");
+        assert_eq!(
+            std::fs::read_to_string(repo.join("src.txt")).unwrap(),
+            "v2-checkpoint\n"
+        );
 
         // Reject path traversal on revert-file
         let bad_rev = client
@@ -1774,7 +1809,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rev.status(), StatusCode::OK);
-        assert_eq!(std::fs::read_to_string(repo.join("src.txt")).unwrap(), "v1\n");
+        assert_eq!(
+            std::fs::read_to_string(repo.join("src.txt")).unwrap(),
+            "v1\n"
+        );
 
         server.abort();
     }
@@ -1801,7 +1839,12 @@ mod tests {
 
         // Auth gate
         assert_eq!(
-            client.get(format!("{base}/api/workspaces")).send().await.unwrap().status(),
+            client
+                .get(format!("{base}/api/workspaces"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
             StatusCode::FORBIDDEN
         );
 
@@ -1876,8 +1919,18 @@ mod tests {
         assert_eq!(arena.status(), StatusCode::OK);
         let ajson: Value = arena.json().await.unwrap();
         assert_eq!(ajson["mode"], "preview");
-        assert!(ajson["arm_a"]["label"].as_str().unwrap().contains("fable-5.2"));
-        assert!(ajson["arm_b"]["label"].as_str().unwrap().contains("claude-sonnet-5-5"));
+        assert!(
+            ajson["arm_a"]["label"]
+                .as_str()
+                .unwrap()
+                .contains("fable-5.2")
+        );
+        assert!(
+            ajson["arm_b"]["label"]
+                .as_str()
+                .unwrap()
+                .contains("claude-sonnet-5-5")
+        );
 
         server.abort();
     }
@@ -2008,7 +2061,11 @@ mod tests {
         let client = reqwest::Client::new();
 
         // Unauthenticated status rejected
-        let unauth = client.get(format!("{base}/api/aside/status")).send().await.unwrap();
+        let unauth = client
+            .get(format!("{base}/api/aside/status"))
+            .send()
+            .await
+            .unwrap();
         assert_eq!(unauth.status(), StatusCode::FORBIDDEN);
 
         // Unsafe schemes & metadata URLs blocked cleanly
@@ -2151,11 +2208,24 @@ mod tests {
         let nav_json: Value = nav_resp.json().await.unwrap();
         assert_eq!(nav_json["running"], true);
         assert_eq!(nav_json["title"], "WebMCP Fixture");
-        assert!(nav_json["screenshot"].as_str().unwrap().starts_with("data:image/jpeg;base64,"));
+        assert!(
+            nav_json["screenshot"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/jpeg;base64,")
+        );
 
         let tools = nav_json["webmcp_tools"].as_array().unwrap();
-        assert!(tools.iter().any(|t| t["name"] == "sum_numbers" && t["source"] == "imperative"));
-        assert!(tools.iter().any(|t| t["name"] == "search_docs" && t["source"] == "declarative"));
+        assert!(
+            tools
+                .iter()
+                .any(|t| t["name"] == "sum_numbers" && t["source"] == "imperative")
+        );
+        assert!(
+            tools
+                .iter()
+                .any(|t| t["name"] == "search_docs" && t["source"] == "declarative")
+        );
 
         // Default Ask policy blocks unapproved call and returns approval prompt
         let ask_call: Value = client
@@ -2202,7 +2272,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn api_aside_cdp_supports_refs_fill_select_wait_extract_tabs_dialogs_and_blocker_detection() {
+    async fn api_aside_cdp_supports_refs_fill_select_wait_extract_tabs_dialogs_and_blocker_detection()
+     {
         let state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
         let (base, token, server) = spawn_test_server(state).await;
         let client = reqwest::Client::new();
@@ -2324,7 +2395,12 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert!(click_shadow["excerpt"].as_str().unwrap().contains("ShadowClicked"));
+        assert!(
+            click_shadow["excerpt"]
+                .as_str()
+                .unwrap()
+                .contains("ShadowClicked")
+        );
 
         // 3. Fill input + select option + click Apply + wait_for delayed update
         let _ = client
@@ -2362,7 +2438,12 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert!(waited["excerpt"].as_str().unwrap().contains("Applied:Ada:pro"));
+        assert!(
+            waited["excerpt"]
+                .as_str()
+                .unwrap()
+                .contains("Applied:Ada:pro")
+        );
 
         // 4. Non-blocking JS alert dialog + console error capture
         let _ = client
@@ -2396,7 +2477,10 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|c| c["text"].as_str().unwrap_or("").contains("aside-test-error"))
+                .any(|c| c["text"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("aside-test-error"))
         );
 
         // 5. Structured extract + press key
@@ -2411,7 +2495,10 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert_eq!(extracted["extract"]["headings"][0]["text"], "Agent Workbench");
+        assert_eq!(
+            extracted["extract"]["headings"][0]["text"],
+            "Agent Workbench"
+        );
         assert_eq!(extracted["extract"]["tables"][0][1][0], "Alpha");
 
         // 6. Multi-tab open, switch, and close
@@ -2495,8 +2582,8 @@ mod tests {
     async fn api_protein_enforces_auth_runs_pareto_sweep_and_applies_config() {
         let tmp = tempfile::tempdir().unwrap();
         let home_dir = tmp.path().join("home").to_string_lossy().into_owned();
-        let dirs = recode_core::paths::Dirs::resolve(|k| (k == "HOME").then(|| home_dir.clone()))
-            .unwrap();
+        let dirs =
+            recode_core::paths::Dirs::resolve(|k| (k == "HOME").then(|| home_dir.clone())).unwrap();
         let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
         state.project_dir = std::sync::RwLock::new(tmp.path().to_path_buf());
         state.dirs_override = Some(dirs);
@@ -2698,7 +2785,10 @@ mod tests {
             Some("application/wasm")
         );
         let wasm_bytes = wasm_res.bytes().await.unwrap();
-        assert!(wasm_bytes.starts_with(b"\0asm"), "expected valid Wasm magic header");
+        assert!(
+            wasm_bytes.starts_with(b"\0asm"),
+            "expected valid Wasm magic header"
+        );
 
         let mf_res = client
             .get(format!("{base}/manifest.webmanifest"))
@@ -2719,7 +2809,10 @@ mod tests {
             Some("image/png")
         );
         let orb_bytes = orb_res.bytes().await.unwrap();
-        assert!(orb_bytes.starts_with(b"\x89PNG"), "expected valid PNG magic header");
+        assert!(
+            orb_bytes.starts_with(b"\x89PNG"),
+            "expected valid PNG magic header"
+        );
 
         let font_res = client
             .get(format!("{base}/space-grotesk.woff2"))
@@ -2735,7 +2828,10 @@ mod tests {
             Some("font/woff2")
         );
         let font_bytes = font_res.bytes().await.unwrap();
-        assert!(font_bytes.starts_with(b"wOF2"), "expected valid WOFF2 magic header");
+        assert!(
+            font_bytes.starts_with(b"wOF2"),
+            "expected valid WOFF2 magic header"
+        );
 
         server.abort();
     }
@@ -2752,7 +2848,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(raw_res.status(), StatusCode::OK);
-        assert!(raw_res.headers().get(reqwest::header::CONTENT_ENCODING).is_none());
+        assert!(
+            raw_res
+                .headers()
+                .get(reqwest::header::CONTENT_ENCODING)
+                .is_none()
+        );
         let raw_bytes = raw_res.bytes().await.unwrap();
         assert_eq!(raw_bytes.as_ref(), JS_ASSET.raw);
 
@@ -2785,7 +2886,10 @@ mod tests {
                 .is_some_and(|csp| csp.contains("script-src 'self' 'wasm-unsafe-eval'"))
         );
         let gz_bytes = gz_res.bytes().await.unwrap();
-        assert!(gz_bytes.len() * 3 < raw_bytes.len(), "expected >=3x gzip ratio on dashboard.js");
+        assert!(
+            gz_bytes.len() * 3 < raw_bytes.len(),
+            "expected >=3x gzip ratio on dashboard.js"
+        );
         let mut decoder = flate2::read::GzDecoder::new(gz_bytes.as_ref());
         let mut decoded = Vec::new();
         std::io::Read::read_to_end(&mut decoder, &mut decoded).unwrap();
@@ -2833,7 +2937,13 @@ mod tests {
             .unwrap();
         assert_eq!(listed.status(), StatusCode::OK);
         let ljson: Value = listed.json().await.unwrap();
-        assert!(ljson["files"].as_array().unwrap().iter().any(|f| f["path"] == "sample.py"));
+        assert!(
+            ljson["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["path"] == "sample.py")
+        );
 
         // Reject traversal
         let bad = client
@@ -2962,7 +3072,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path().join("repo");
         std::fs::create_dir(&project).unwrap();
-        std::fs::write(project.join("alpha.py"), "def greet():\n    return 'HelloWorld'\n").unwrap();
+        std::fs::write(
+            project.join("alpha.py"),
+            "def greet():\n    return 'HelloWorld'\n",
+        )
+        .unwrap();
         std::fs::write(project.join("beta.md"), "# Heading\nhelloworld in docs\n").unwrap();
         std::fs::write(project.join("existing.txt"), "keep\n").unwrap();
 
@@ -3210,7 +3324,8 @@ mod tests {
         let project = temp.path().to_path_buf();
         std::fs::write(project.join("README.md"), "# Demo Project\n").unwrap();
 
-        let mut state = Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
+        let mut state =
+            Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
         state.config.project = project.clone();
         state.project_dir = std::sync::RwLock::new(project.clone());
         let (base, token, server) = spawn_test_server(state).await;
@@ -3247,7 +3362,12 @@ mod tests {
         assert_eq!(sh.status(), StatusCode::OK);
         let sh_json: Value = sh.json().await.unwrap();
         assert_eq!(sh_json["ok"], true);
-        assert!(sh_json["stdout"].as_str().unwrap().contains("magic_shell_ok"));
+        assert!(
+            sh_json["stdout"]
+                .as_str()
+                .unwrap()
+                .contains("magic_shell_ok")
+        );
 
         // Destructive shell blocked in Guarded (ask) mode
         let blocked = client
@@ -3325,7 +3445,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(list_thr.status(), StatusCode::OK);
-        assert!(!list_thr.json::<Value>().await.unwrap()["threads"].as_array().unwrap().is_empty());
+        assert!(
+            !list_thr.json::<Value>().await.unwrap()["threads"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
         let diff_thr = client
             .get(format!("{base}/api/threads/{tid}/diff"))
             .bearer_auth(&token)

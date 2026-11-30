@@ -1541,6 +1541,9 @@ Unclosed ` backtick then @after.md
             cache: tmp.path().join("cache"),
         };
         let found = discover(&dirs, &work);
-        assert!(found.ends_with(&[work.join("AGENTS.md"), work.join("DESIGN.md")]), "{found:?}");
+        assert!(
+            found.ends_with(&[work.join("AGENTS.md"), work.join("DESIGN.md")]),
+            "{found:?}"
+        );
     }
 }

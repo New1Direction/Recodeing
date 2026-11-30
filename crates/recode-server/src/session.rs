@@ -540,7 +540,10 @@ impl LiveSessionManager {
         line: &str,
     ) -> Result<(), (&'static str, &'static str)> {
         let size = line.len().saturating_add(1);
-        let is_cut = matches!(recode_line::parse_in_line(line, 1), Ok(Some(recode_line::InMessage::Cut)));
+        let is_cut = matches!(
+            recode_line::parse_in_line(line, 1),
+            Ok(Some(recode_line::InMessage::Cut))
+        );
         let (mut stdin, respawning_needed, first_sent, sent_bytes) = {
             let mut guard = self.inner.lock().await;
             (
@@ -629,9 +632,8 @@ async fn live_reader_loop(
                 if let Ok(parsed) = serde_json::from_str::<Value>(&line) {
                     let kind = parsed.get("type").and_then(Value::as_str).unwrap_or("");
                     let subtype = parsed.get("subtype").and_then(Value::as_str).unwrap_or("");
-                    let parent_is_null = parsed
-                        .get("parent_tool_use_id")
-                        .is_none_or(Value::is_null);
+                    let parent_is_null =
+                        parsed.get("parent_tool_use_id").is_none_or(Value::is_null);
 
                     let mut guard = manager.inner.lock().await;
                     if guard.generation != generation {

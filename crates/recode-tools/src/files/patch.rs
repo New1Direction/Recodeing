@@ -4,7 +4,9 @@
 //! Concurrent writers can race the checks; an interrupted or failed replacement can leave a
 //! partial result. Do not automatically repeat an uncertain attempt.
 
-use super::{check_path, count_diff_changes, normalized_file_path, open_read_file, read_open_content};
+use super::{
+    check_path, count_diff_changes, normalized_file_path, open_read_file, read_open_content,
+};
 use crate::command::ExecutionOptions;
 use recode_core::{Display, ToolOutput};
 use serde_json::{Value, json};
@@ -172,20 +174,19 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
             None => &["path", "old_text", "new_text", "replacements"][..],
             Some(_) => return Err("op must be update, create, or delete".into()),
         };
-        if object.keys().any(|key| !allowed_keys.contains(&key.as_str())) {
+        if object
+            .keys()
+            .any(|key| !allowed_keys.contains(&key.as_str()))
+        {
             return Err("unexpected patch edit field".into());
         }
-        let kind = if op == Some("create")
-            || (op.is_none() && object.contains_key("content"))
-        {
+        let kind = if op == Some("create") || (op.is_none() && object.contains_key("content")) {
             let content = object
                 .get("content")
                 .and_then(Value::as_str)
                 .ok_or("create edit needs a string content field")?;
             if content.len() > PATCH_MAX_FILE_BYTES {
-                return Err(format!(
-                    "created file exceeds {PATCH_MAX_FILE_BYTES} bytes"
-                ));
+                return Err(format!("created file exceeds {PATCH_MAX_FILE_BYTES} bytes"));
             }
             total = total
                 .checked_add(content.len())
@@ -345,13 +346,9 @@ impl PreparedPatch {
                         Ok(_) => return Err(format!("{label} already exists")),
                         Err(_) => return Err(format!("cannot inspect {label}")),
                     }
-                    let diff = recode_ffi::diff_unified(
-                        b"",
-                        content.as_bytes(),
-                        "/dev/null",
-                        "after",
-                    )
-                    .map_err(|_| format!("cannot prepare a diff for {label}"))?;
+                    let diff =
+                        recode_ffi::diff_unified(b"", content.as_bytes(), "/dev/null", "after")
+                            .map_err(|_| format!("cannot prepare a diff for {label}"))?;
                     let diff = crate::redact_complete_output(&diff.text)?;
                     candidates.push(Candidate {
                         relative: edit.relative.clone(),
@@ -370,13 +367,9 @@ impl PreparedPatch {
                         #[cfg(unix)]
                         &mut identities,
                     )?;
-                    let diff = recode_ffi::diff_unified(
-                        original.as_bytes(),
-                        b"",
-                        "before",
-                        "/dev/null",
-                    )
-                    .map_err(|_| format!("cannot prepare a diff for {label}"))?;
+                    let diff =
+                        recode_ffi::diff_unified(original.as_bytes(), b"", "before", "/dev/null")
+                            .map_err(|_| format!("cannot prepare a diff for {label}"))?;
                     let diff = crate::redact_complete_output(&diff.text)?;
                     candidates.push(Candidate {
                         relative: edit.relative.clone(),
@@ -852,8 +845,7 @@ fn unchanged(root: &Path, candidate: &Candidate) -> bool {
             {
                 return false;
             }
-            read_open_content(file, PATCH_MAX_FILE_BYTES)
-                .is_ok_and(|current| &current == original)
+            read_open_content(file, PATCH_MAX_FILE_BYTES).is_ok_and(|current| &current == original)
         }
     }
 }
@@ -1147,8 +1139,7 @@ fn write_existing_parts(
             file.metadata()
                 .is_ok_and(|cur| same_metadata(&cur, expected_metadata))
                 && attributes_clear(&file)
-                && read_open_content(file, PATCH_MAX_FILE_BYTES)
-                    .is_ok_and(|cur| cur == original)
+                && read_open_content(file, PATCH_MAX_FILE_BYTES).is_ok_and(|cur| cur == original)
         });
     if !attributes_clear(temporary.as_file()) || !current_ok {
         return Err("target or temporary file changed".into());

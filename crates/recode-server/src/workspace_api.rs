@@ -1,7 +1,12 @@
 //! Workspace switcher, onboarding readiness check, and `dogu` MCP Code Mode integration.
 
 use crate::{Shared, api_authenticated, json_response, status_response};
-use axum::{body::Bytes, extract::State, http::{HeaderMap, StatusCode}, response::Response};
+use axum::{
+    body::Bytes,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::Response,
+};
 use recode_ext::{secrets, settings};
 use recode_tape::redact::redact_string;
 use serde::Deserialize;

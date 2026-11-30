@@ -605,7 +605,8 @@ pub fn builtin_themes() -> Vec<ThemePack> {
             schema: Some("recode-theme@v1".into()),
             id: "rainy-studio".into(),
             name: "Rainy Studio".into(),
-            description: "Cozy rain-streaked night window with warm amber desk lamp & frosted glass.".into(),
+            description:
+                "Cozy rain-streaked night window with warm amber desk lamp & frosted glass.".into(),
             author: Some("BackdropKit Style".into()),
             mode: ThemeMode::Dark,
             font: FontPreset::CleanSans,
@@ -641,7 +642,8 @@ pub fn builtin_themes() -> Vec<ThemePack> {
             schema: Some("recode-theme@v1".into()),
             id: "low-orbit".into(),
             name: "Low Orbit".into(),
-            description: "Earth curvature & emerald-cyan aurora over twinkling orbital starlight.".into(),
+            description: "Earth curvature & emerald-cyan aurora over twinkling orbital starlight."
+                .into(),
             author: Some("BackdropKit Style".into()),
             mode: ThemeMode::Dark,
             font: FontPreset::Geometric,
@@ -677,7 +679,8 @@ pub fn builtin_themes() -> Vec<ThemePack> {
             schema: Some("recode-theme@v1".into()),
             id: "sunfield".into(),
             name: "Sunfield".into(),
-            description: "Clock-reactive meadow sky & swaying pixel sunflowers from dawn to dusk.".into(),
+            description: "Clock-reactive meadow sky & swaying pixel sunflowers from dawn to dusk."
+                .into(),
             author: Some("BackdropKit Style".into()),
             mode: ThemeMode::Dark,
             font: FontPreset::Editorial,
@@ -713,7 +716,8 @@ pub fn builtin_themes() -> Vec<ThemePack> {
             schema: Some("recode-theme@v1".into()),
             id: "moon-keep".into(),
             name: "Moon Keep".into(),
-            description: "Castle spires & flickering torchlight beneath a luminous pixel full moon.".into(),
+            description:
+                "Castle spires & flickering torchlight beneath a luminous pixel full moon.".into(),
             author: Some("BackdropKit Style".into()),
             mode: ThemeMode::Dark,
             font: FontPreset::Editorial,
@@ -749,7 +753,9 @@ pub fn builtin_themes() -> Vec<ThemePack> {
             schema: Some("recode-theme@v1".into()),
             id: "deep-reef".into(),
             name: "Deep Reef".into(),
-            description: "Sunlit ocean caustics, coral silhouettes & rising bubbles over deep teal glass.".into(),
+            description:
+                "Sunlit ocean caustics, coral silhouettes & rising bubbles over deep teal glass."
+                    .into(),
             author: Some("BackdropKit Style".into()),
             mode: ThemeMode::Dark,
             font: FontPreset::CleanSans,
@@ -785,7 +791,9 @@ pub fn builtin_themes() -> Vec<ThemePack> {
             schema: Some("recode-theme@v1".into()),
             id: "gas-station".into(),
             name: "Gas Station".into(),
-            description: "Midnight roadside neon canopy whose price sign displays live chat tokens & cost.".into(),
+            description:
+                "Midnight roadside neon canopy whose price sign displays live chat tokens & cost."
+                    .into(),
             author: Some("BackdropKit Style".into()),
             mode: ThemeMode::Dark,
             font: FontPreset::StudioMono,
@@ -821,7 +829,9 @@ pub fn builtin_themes() -> Vec<ThemePack> {
             schema: Some("recode-theme@v1".into()),
             id: "hermes-ares".into(),
             name: "Hermes Ares".into(),
-            description: "Hermes-style volcanic obsidian skin with ember bronze accents & ASCII crest.".into(),
+            description:
+                "Hermes-style volcanic obsidian skin with ember bronze accents & ASCII crest."
+                    .into(),
             author: Some("Hermes / Community".into()),
             mode: ThemeMode::Dark,
             font: FontPreset::StudioMono,
@@ -865,7 +875,8 @@ pub fn builtin_themes() -> Vec<ThemePack> {
             schema: Some("recode-theme@v1".into()),
             id: "nord-frost".into(),
             name: "Nord Frost".into(),
-            description: "Clean Arctic slate surfaces with crisp frost cyan & aurora accents.".into(),
+            description: "Clean Arctic slate surfaces with crisp frost cyan & aurora accents."
+                .into(),
             author: Some("Claude Code / Nord".into()),
             mode: ThemeMode::Dark,
             font: FontPreset::CleanSans,

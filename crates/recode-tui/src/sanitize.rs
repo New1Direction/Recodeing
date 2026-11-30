@@ -69,7 +69,8 @@ mod tests {
 
     #[test]
     fn strips_ansi_osc_csi_and_bidi_while_keeping_unicode() {
-        let hostile = "\x1b]2;PWNED\x07\x1b[2J\x1b[31mRED\x1b[0m\u{202e}RTL\u{061c}ALM 中文🚀e\u{0301}\n";
+        let hostile =
+            "\x1b]2;PWNED\x07\x1b[2J\x1b[31mRED\x1b[0m\u{202e}RTL\u{061c}ALM 中文🚀e\u{0301}\n";
         let clean = sanitize_terminal_text(hostile);
         assert_eq!(clean, "REDRTLALM 中文🚀e\u{0301}\n");
         assert!(!clean.contains('\x1b'));

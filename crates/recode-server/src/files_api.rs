@@ -1,7 +1,12 @@
 //! Authenticated workspace file explorer and inline editor endpoints (`GET /api/files`, `POST /api/files/read|write|delete`).
 
 use crate::{Shared, api_authenticated, json_response, status_response};
-use axum::{body::Bytes, extract::State, http::{HeaderMap, StatusCode}, response::Response};
+use axum::{
+    body::Bytes,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::Response,
+};
 use recode_tape::redact::redact_string;
 use serde::Deserialize;
 use serde_json::json;
@@ -90,12 +95,7 @@ fn bad_request(state: &Shared, error: &str, message: &str) -> Response {
     )
 }
 
-fn collect_files_recursive(
-    root: &Path,
-    dir: &Path,
-    depth: usize,
-    out: &mut Vec<(String, u64)>,
-) {
+fn collect_files_recursive(root: &Path, dir: &Path, depth: usize, out: &mut Vec<(String, u64)>) {
     if depth > MAX_WALK_DEPTH || out.len() >= MAX_LIST_FILES {
         return;
     }
@@ -131,10 +131,7 @@ fn collect_files_recursive(
     }
 }
 
-pub(crate) async fn list_files(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-) -> Response {
+pub(crate) async fn list_files(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
@@ -206,7 +203,11 @@ pub(crate) async fn read_file(
         return bad_request(&state, "bad_request", "Refusing symlink or non-file path.");
     }
     if meta.len() > MAX_FILE_BYTES as u64 {
-        return bad_request(&state, "too_large", "File exceeds 256 KB editor preview limit.");
+        return bad_request(
+            &state,
+            "too_large",
+            "File exceeds 256 KB editor preview limit.",
+        );
     }
     let Ok(canon_file) = std::fs::canonicalize(&abs) else {
         return bad_request(&state, "not_found", "Could not resolve file path.");
@@ -223,7 +224,11 @@ pub(crate) async fn read_file(
         );
     };
     if bytes.contains(&0) {
-        return bad_request(&state, "binary_file", "Binary files cannot be opened in the text editor.");
+        return bad_request(
+            &state,
+            "binary_file",
+            "Binary files cannot be opened in the text editor.",
+        );
     }
     let Ok(content) = String::from_utf8(bytes) else {
         return bad_request(&state, "encoding_error", "File is not valid UTF-8 text.");
@@ -287,12 +292,20 @@ pub(crate) async fn write_file(
             return bad_request(&state, "bad_request", "Could not resolve parent directory.");
         };
         if !canon_parent.starts_with(&canon_root) {
-            return bad_request(&state, "bad_request", "Target directory escapes workspace root.");
+            return bad_request(
+                &state,
+                "bad_request",
+                "Target directory escapes workspace root.",
+            );
         }
     }
     if let Ok(meta) = std::fs::symlink_metadata(&abs) {
         if meta.file_type().is_symlink() || meta.is_dir() {
-            return bad_request(&state, "bad_request", "Refusing to overwrite symlink or directory.");
+            return bad_request(
+                &state,
+                "bad_request",
+                "Refusing to overwrite symlink or directory.",
+            );
         }
         let Ok(canon_existing) = std::fs::canonicalize(&abs) else {
             return bad_request(&state, "bad_request", "Could not verify target file.");
@@ -357,7 +370,11 @@ pub(crate) async fn delete_file(
         return bad_request(&state, "not_found", "File does not exist.");
     };
     if meta.file_type().is_symlink() || !meta.is_file() {
-        return bad_request(&state, "bad_request", "Refusing to delete symlink or non-file.");
+        return bad_request(
+            &state,
+            "bad_request",
+            "Refusing to delete symlink or non-file.",
+        );
     }
     let Ok(canon_file) = std::fs::canonicalize(&abs) else {
         return bad_request(&state, "not_found", "Could not resolve file path.");
@@ -429,7 +446,11 @@ pub(crate) async fn rename_file(
         return bad_request(&state, "not_found", "Source file does not exist.");
     };
     if from_meta.file_type().is_symlink() || !from_meta.is_file() {
-        return bad_request(&state, "bad_request", "Refusing symlink or non-file source.");
+        return bad_request(
+            &state,
+            "bad_request",
+            "Refusing symlink or non-file source.",
+        );
     }
     let Ok(canon_from) = std::fs::canonicalize(&from_abs) else {
         return bad_request(&state, "not_found", "Could not resolve source file.");
@@ -451,10 +472,18 @@ pub(crate) async fn rename_file(
             );
         }
         let Ok(canon_parent) = std::fs::canonicalize(parent) else {
-            return bad_request(&state, "bad_request", "Could not resolve destination directory.");
+            return bad_request(
+                &state,
+                "bad_request",
+                "Could not resolve destination directory.",
+            );
         };
         if !canon_parent.starts_with(&canon_root) {
-            return bad_request(&state, "bad_request", "Destination directory escapes workspace root.");
+            return bad_request(
+                &state,
+                "bad_request",
+                "Destination directory escapes workspace root.",
+            );
         }
     }
 
@@ -499,7 +528,11 @@ pub(crate) async fn search_files(
     };
     let query = req.query.trim().to_string();
     if query.is_empty() || query.len() > 200 {
-        return bad_request(&state, "bad_request", "Search query must be 1 to 200 characters.");
+        return bad_request(
+            &state,
+            "bad_request",
+            "Search query must be 1 to 200 characters.",
+        );
     }
 
     let project = state.current_project();
@@ -573,10 +606,7 @@ pub(crate) async fn search_files(
     )
 }
 
-pub(crate) async fn get_graph(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-) -> Response {
+pub(crate) async fn get_graph(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
@@ -594,7 +624,11 @@ pub(crate) async fn get_graph(
     .unwrap_or_else(|e| Err(format!("graph task panicked: {e}")));
 
     match result {
-        Ok(graph) => json_response(&state, StatusCode::OK, json!({ "ok": true, "graph": graph })),
+        Ok(graph) => json_response(
+            &state,
+            StatusCode::OK,
+            json!({ "ok": true, "graph": graph }),
+        ),
         Err(message) => bad_request(&state, "graph_failed", &message),
     }
 }

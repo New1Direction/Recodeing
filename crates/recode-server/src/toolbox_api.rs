@@ -2,7 +2,12 @@
 //! `AGENTS.md` / scoped glob rules / skills inventory endpoints.
 
 use crate::{Shared, api_authenticated, json_response, status_response};
-use axum::{body::Bytes, extract::State, http::{HeaderMap, StatusCode}, response::Response};
+use axum::{
+    body::Bytes,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::Response,
+};
 use recode_tape::redact::redact_string;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -490,7 +495,13 @@ async fn probe_toolbox_script(path: &Path) -> Option<ToolboxToolEntry> {
     })
 }
 
-async fn collect_toolbox_inventory(root: &Path) -> (Vec<InstructionEntry>, Vec<SkillEntry>, Vec<ToolboxToolEntry>) {
+async fn collect_toolbox_inventory(
+    root: &Path,
+) -> (
+    Vec<InstructionEntry>,
+    Vec<SkillEntry>,
+    Vec<ToolboxToolEntry>,
+) {
     let root_clone = root.to_path_buf();
     let (instructions, skills) = tokio::task::spawn_blocking(move || {
         let instructions = discover_instructions(&root_clone);
@@ -743,7 +754,12 @@ pub(crate) async fn run_librarian(
             let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
             if matches!(
                 file_name,
-                "Cargo.toml" | "package.json" | "pyproject.toml" | "README.md" | "AGENTS.md" | "CLAUDE.md"
+                "Cargo.toml"
+                    | "package.json"
+                    | "pyproject.toml"
+                    | "README.md"
+                    | "AGENTS.md"
+                    | "CLAUDE.md"
             ) && manifests.len() < 8
                 && let Some(text) = read_text_bounded(path, 32 * 1024)
             {
@@ -766,7 +782,11 @@ pub(crate) async fn run_librarian(
                 continue;
             };
             let rel_lower = rel.to_ascii_lowercase();
-            let path_score = tokens.iter().filter(|t| rel_lower.contains(t.as_str())).count() * 2;
+            let path_score = tokens
+                .iter()
+                .filter(|t| rel_lower.contains(t.as_str()))
+                .count()
+                * 2;
             let mut per_file = 0usize;
             for (idx, line) in text.lines().enumerate() {
                 let lower = line.to_ascii_lowercase();
@@ -855,10 +875,7 @@ pub(crate) async fn run_librarian(
     )
 }
 
-pub(crate) async fn get_toolbox(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-) -> Response {
+pub(crate) async fn get_toolbox(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
@@ -1264,9 +1281,18 @@ pub(crate) async fn exec_inline_shell(
     cmd.kill_on_drop(true);
     match tokio::time::timeout(Duration::from_secs(15), cmd.output()).await {
         Ok(Ok(out)) => {
-            let stdout = bounded_utf8(&redact_string(&String::from_utf8_lossy(&out.stdout)).0, 32 * 1024);
-            let stderr = bounded_utf8(&redact_string(&String::from_utf8_lossy(&out.stderr)).0, 32 * 1024);
-            let exit_code = out.status.code().unwrap_or(if out.status.success() { 0 } else { 1 });
+            let stdout = bounded_utf8(
+                &redact_string(&String::from_utf8_lossy(&out.stdout)).0,
+                32 * 1024,
+            );
+            let stderr = bounded_utf8(
+                &redact_string(&String::from_utf8_lossy(&out.stderr)).0,
+                32 * 1024,
+            );
+            let exit_code = out
+                .status
+                .code()
+                .unwrap_or(if out.status.success() { 0 } else { 1 });
             json_response(
                 &state,
                 StatusCode::OK,
@@ -1312,10 +1338,7 @@ struct AttachmentRequest {
 }
 
 fn decode_base64(raw: &str) -> Result<Vec<u8>, &'static str> {
-    let cleaned: Vec<u8> = raw
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
+    let cleaned: Vec<u8> = raw.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if !cleaned.len().is_multiple_of(4) {
         return Err("Invalid base64 length");
     }

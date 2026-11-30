@@ -97,7 +97,10 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 fn first_user_preview(messages: &[recode_store::StoredMessage]) -> Option<String> {
     for stored in messages {
         if stored.message.role == Role::User
-            && !matches!(stored.message.meta.kind, MessageKind::ToolResults | MessageKind::Harness)
+            && !matches!(
+                stored.message.meta.kind,
+                MessageKind::ToolResults | MessageKind::Harness
+            )
         {
             for block in &stored.message.blocks {
                 if let Block::Text { text } = block {
@@ -231,7 +234,8 @@ fn message_to_replay_lines_and_view(
                         blocks.push(json!({ "type": "text", "text": redact_string(text).0 }));
                     }
                     Block::Thinking { text } if !text.is_empty() => {
-                        blocks.push(json!({ "type": "thinking", "thinking": redact_string(text).0 }));
+                        blocks
+                            .push(json!({ "type": "thinking", "thinking": redact_string(text).0 }));
                     }
                     Block::ToolCall { id, name, input } => {
                         let safe_id = redact_string(id).0;
@@ -311,7 +315,11 @@ struct LoadedTake {
     replay_lines: Vec<String>,
 }
 
-fn load_take_sync(db_path: &Path, project: &Path, id: &str) -> Result<LoadedTake, (StatusCode, Value)> {
+fn load_take_sync(
+    db_path: &Path,
+    project: &Path,
+    id: &str,
+) -> Result<LoadedTake, (StatusCode, Value)> {
     let trimmed = id.trim();
     if trimmed.is_empty() || trimmed.len() > 128 || trimmed.chars().any(char::is_control) {
         return Err((
@@ -354,10 +362,7 @@ fn load_take_sync(db_path: &Path, project: &Path, id: &str) -> Result<LoadedTake
     })
 }
 
-pub(crate) async fn list_takes(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-) -> Response {
+pub(crate) async fn list_takes(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
@@ -493,10 +498,7 @@ pub(crate) async fn resume_take(
     )
 }
 
-pub(crate) async fn new_take(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-) -> Response {
+pub(crate) async fn new_take(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
@@ -508,7 +510,11 @@ pub(crate) async fn new_take(
         );
     };
     match manager.start_fresh_take(&state).await {
-        Ok(()) => json_response(&state, StatusCode::OK, json!({ "status": "ready", "mode": "live" })),
+        Ok(()) => json_response(
+            &state,
+            StatusCode::OK,
+            json!({ "status": "ready", "mode": "live" }),
+        ),
         Err(msg) => json_response(
             &state,
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -797,8 +803,19 @@ struct DiscoveredThemeView {
     source: recode_ext::themes::ThemeSource,
 }
 
-fn discover_themes_and_mods_sync(project: &Path) -> (Vec<DiscoveredThemeView>, Vec<String>, String, String, Vec<PresetSummary>, Vec<RiffSummary>) {
-    let project_themes = recode_core::paths::project_themes_dir(project).display().to_string();
+fn discover_themes_and_mods_sync(
+    project: &Path,
+) -> (
+    Vec<DiscoveredThemeView>,
+    Vec<String>,
+    String,
+    String,
+    Vec<PresetSummary>,
+    Vec<RiffSummary>,
+) {
+    let project_themes = recode_core::paths::project_themes_dir(project)
+        .display()
+        .to_string();
     let Ok(dirs) = recode_core::paths::Dirs::from_env() else {
         let builtins = recode_core::theme::builtin_themes()
             .into_iter()
@@ -859,13 +876,17 @@ fn discover_themes_and_mods_sync(project: &Path) -> (Vec<DiscoveredThemeView>, V
         })
         .collect();
 
-    (themes, warnings, user_themes_dir, project_themes, presets, riffs)
+    (
+        themes,
+        warnings,
+        user_themes_dir,
+        project_themes,
+        presets,
+        riffs,
+    )
 }
 
-pub(crate) async fn get_themes(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-) -> Response {
+pub(crate) async fn get_themes(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }

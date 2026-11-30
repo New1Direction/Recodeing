@@ -2,7 +2,10 @@
 
 use crate::caps;
 use crate::conn::ConnectionSpec;
-use crate::http::{Flow, FrameDecoder, HttpOptions, Transport, classify_generic, decode_sse, set_extra_headers, set_header};
+use crate::http::{
+    Flow, FrameDecoder, HttpOptions, Transport, classify_generic, decode_sse, set_extra_headers,
+    set_header,
+};
 use crate::json::ToolInput;
 use crate::sse::{SseFrame, SsePayload};
 use async_trait::async_trait;
@@ -126,7 +129,10 @@ fn request_body(request: &ModelRequest) -> Result<Value, LlmError> {
                             texts.push(text.as_str());
                         }
                     }
-                    let fn_name = tool_names_by_id.get(call_id.as_str()).copied().unwrap_or("tool");
+                    let fn_name = tool_names_by_id
+                        .get(call_id.as_str())
+                        .copied()
+                        .unwrap_or("tool");
                     parts.push(json!({
                         "functionResponse": {
                             "name": fn_name,
@@ -452,8 +458,10 @@ impl FrameDecoder for GeminiDecoder {
                         let args = fc.get("args").cloned().unwrap_or(Value::Null);
                         self.push_tool_call(name, args, out);
                     } else if let Some(text) = part.get("text").and_then(Value::as_str) {
-                        let is_thought =
-                            part.get("thought").and_then(Value::as_bool).unwrap_or(false);
+                        let is_thought = part
+                            .get("thought")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
                         self.append_text(is_thought, text, out);
                     }
                 }
@@ -502,7 +510,10 @@ impl Provider for GeminiProvider {
             .map_err(|_| LlmError::Routing("could not encode Gemini request".into()))?;
         let base = self.spec.base_url.trim_end_matches('/');
         let url = if base.ends_with("/v1beta") {
-            format!("{base}/models/{}:streamGenerateContent?alt=sse", request.model)
+            format!(
+                "{base}/models/{}:streamGenerateContent?alt=sse",
+                request.model
+            )
         } else {
             format!(
                 "{base}/v1beta/models/{}:streamGenerateContent?alt=sse",
@@ -538,8 +549,12 @@ mod tests {
         let spec = ConnectionSpec::new("google", ConnectionKind::Gemini, "http://127.0.0.1:9")
             .with_key("GEMINI_API_KEY", None);
         let provider = GeminiProvider::new(spec, &HttpOptions::default()).unwrap();
-        let request =
-            ModelRequest::simple("gemini-2.5-pro", Channel::Main, "sys", vec![Message::user("hi")]);
+        let request = ModelRequest::simple(
+            "gemini-2.5-pro",
+            Channel::Main,
+            "sys",
+            vec![Message::user("hi")],
+        );
         let error = provider
             .stream(request, CancellationToken::new())
             .await
@@ -569,15 +584,15 @@ mod tests {
             socket.write_all(resp.as_bytes()).await.unwrap();
         });
 
-        let spec = ConnectionSpec::new(
-            "google",
-            ConnectionKind::Gemini,
-            format!("http://{addr}"),
-        )
-        .with_key("GEMINI_API_KEY", Some("test-gemini-key"));
+        let spec = ConnectionSpec::new("google", ConnectionKind::Gemini, format!("http://{addr}"))
+            .with_key("GEMINI_API_KEY", Some("test-gemini-key"));
         let provider = GeminiProvider::new(spec, &HttpOptions::default()).unwrap();
-        let mut request =
-            ModelRequest::simple("gemini-2.5-pro", Channel::Main, "be crisp", vec![Message::user("hi")]);
+        let mut request = ModelRequest::simple(
+            "gemini-2.5-pro",
+            Channel::Main,
+            "be crisp",
+            vec![Message::user("hi")],
+        );
         request.show_thinking = true;
 
         let mut stream = provider
@@ -590,9 +605,17 @@ mod tests {
         }
         server.await.unwrap();
 
-        assert!(items.iter().any(|e| matches!(e, StreamEvent::Thinking { delta, .. } if delta == "Checking files.")));
-        assert!(items.iter().any(|e| matches!(e, StreamEvent::Text { delta, .. } if delta == "Hello from Gemini.")));
-        assert!(items.iter().any(|e| matches!(e, StreamEvent::ToolCallStart { name, .. } if name == "read_file")));
+        assert!(items.iter().any(
+            |e| matches!(e, StreamEvent::Thinking { delta, .. } if delta == "Checking files.")
+        ));
+        assert!(items.iter().any(
+            |e| matches!(e, StreamEvent::Text { delta, .. } if delta == "Hello from Gemini.")
+        ));
+        assert!(
+            items.iter().any(
+                |e| matches!(e, StreamEvent::ToolCallStart { name, .. } if name == "read_file")
+            )
+        );
         let Some(StreamEvent::Done { completion }) = items.last() else {
             panic!("expected Done");
         };

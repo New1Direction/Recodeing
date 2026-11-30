@@ -148,7 +148,8 @@ fn input_messages(request: &ModelRequest) -> Result<Vec<Value>, LlmError> {
                     } else {
                         content
                     };
-                    messages.push(json!({"role":"tool", "tool_call_id":call_id, "content":content}));
+                    messages
+                        .push(json!({"role":"tool", "tool_call_id":call_id, "content":content}));
                     if !extra_images.is_empty() {
                         messages.push(json!({
                             "role": "user",
@@ -257,9 +258,7 @@ fn classify_stop(
     match reason {
         "stop" => Ok(StopReason::EndTurn),
         "tool_calls" if has_tool_calls => Ok(StopReason::ToolUse),
-        "tool_calls" => Err(invalid_reply(
-            "finished with tool calls but contained none",
-        )),
+        "tool_calls" => Err(invalid_reply("finished with tool calls but contained none")),
         "length" => Ok(StopReason::MaxTokens),
         other => Ok(StopReason::Other {
             name: other.to_owned(),
@@ -312,9 +311,9 @@ fn response(value: Value, requested_model: &str) -> Result<Completion, LlmError>
         .get("reasoning_content")
         .or_else(|| wire.get("reasoning"))
     {
-        Some(Value::String(text)) if !text.is_empty() => blocks.push(Block::Thinking {
-            text: text.clone(),
-        }),
+        Some(Value::String(text)) if !text.is_empty() => {
+            blocks.push(Block::Thinking { text: text.clone() })
+        }
         _ => {}
     }
     match wire.get("content") {
@@ -642,11 +641,7 @@ impl OpenAiChatDecoder {
 }
 
 impl FrameDecoder for OpenAiChatDecoder {
-    fn frame(
-        &mut self,
-        frame: SseFrame,
-        out: &mut Vec<StreamEvent>,
-    ) -> Result<Flow, LlmError> {
+    fn frame(&mut self, frame: SseFrame, out: &mut Vec<StreamEvent>) -> Result<Flow, LlmError> {
         let value = match frame.payload {
             SsePayload::Done => {
                 self.finish(out)?;
@@ -731,10 +726,9 @@ impl FrameDecoder for OpenAiChatDecoder {
                 self.ensure_started(out);
                 self.close_active_block(out);
                 for tc in calls {
-                    let tc_idx = usize::try_from(
-                        tc.get("index").and_then(Value::as_u64).unwrap_or(0),
-                    )
-                    .map_err(|_| invalid_reply("has invalid tool call index"))?;
+                    let tc_idx =
+                        usize::try_from(tc.get("index").and_then(Value::as_u64).unwrap_or(0))
+                            .map_err(|_| invalid_reply("has invalid tool call index"))?;
                     if !self.tool_calls.contains_key(&tc_idx) {
                         let block_index = self.alloc_index()?;
                         let mut partial = PartialToolCall::new();

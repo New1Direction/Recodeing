@@ -300,7 +300,8 @@ pub fn node_runtime_status() -> (bool, String) {
         Some(bin) => (true, format!("Ready (Node {})", bin.display())),
         None => (
             false,
-            "Needs Node.js 24 or newer once to run the sandbox (macOS: `brew install node`).".into(),
+            "Needs Node.js 24 or newer once to run the sandbox (macOS: `brew install node`)."
+                .into(),
         ),
     }
 }
@@ -374,7 +375,8 @@ fn write_if_changed(path: &Path, contents: &str) -> Result<(), String> {
     {
         return Ok(());
     }
-    std::fs::write(path, contents).map_err(|err| format!("Could not write {}: {err}", path.display()))
+    std::fs::write(path, contents)
+        .map_err(|err| format!("Could not write {}: {err}", path.display()))
 }
 
 enum RuntimeTarget {
@@ -459,9 +461,15 @@ fn ensure_runtime_with_script(script_override: Option<&Path>) -> Result<RuntimeT
 
         if !installed_pkg.exists() {
             let mut cmd = Command::new(&npm_bin);
-            cmd.args(["install", "--no-audit", "--no-fund", "--loglevel=error", "unkernel"])
-                .current_dir(&runtime_dir)
-                .stdin(Stdio::null());
+            cmd.args([
+                "install",
+                "--no-audit",
+                "--no-fund",
+                "--loglevel=error",
+                "unkernel",
+            ])
+            .current_dir(&runtime_dir)
+            .stdin(Stdio::null());
 
             if let Some(node_dir) = node_bin.parent() {
                 let mut paths: Vec<PathBuf> = vec![node_dir.to_path_buf()];
@@ -645,7 +653,9 @@ impl SandboxHandle {
 
         let resp = read_response_line(&mut guard)?;
         if !resp.ok {
-            return Err(resp.error.unwrap_or_else(|| "Sandbox command failed.".into()));
+            return Err(resp
+                .error
+                .unwrap_or_else(|| "Sandbox command failed.".into()));
         }
 
         Ok(SandboxExecResult {

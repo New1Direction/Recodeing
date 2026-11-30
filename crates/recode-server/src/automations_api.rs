@@ -90,8 +90,7 @@ fn save_json_list<T: Serialize>(path: &Path, items: &[T]) -> Result<(), String> 
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Failed creating .recode dir: {e}"))?;
     }
-    let body =
-        serde_json::to_string_pretty(items).map_err(|e| format!("Serialize error: {e}"))?;
+    let body = serde_json::to_string_pretty(items).map_err(|e| format!("Serialize error: {e}"))?;
     fs::write(path, body).map_err(|e| format!("Write error: {e}"))
 }
 
@@ -199,7 +198,11 @@ async fn execute_automation_job(project: &Path, job: &Automation) -> AutomationR
             }
         }
         entries.sort();
-        summary = format!("Scanned {} workspace entries for `{}`.", entries.len(), job.name);
+        summary = format!(
+            "Scanned {} workspace entries for `{}`.",
+            entries.len(),
+            job.name
+        );
         output = format!(
             "Prompt: {}\nMode: {}\nEntries: {}",
             job.prompt,
@@ -235,7 +238,8 @@ pub(crate) async fn tick_due_automations(state: &Shared) {
             .filter(|a| {
                 a.enabled
                     && a.interval_minutes > 0
-                    && now.saturating_sub(a.last_run_at_ms) >= a.interval_minutes.saturating_mul(60_000)
+                    && now.saturating_sub(a.last_run_at_ms)
+                        >= a.interval_minutes.saturating_mul(60_000)
             })
             .collect()
     };
@@ -275,7 +279,10 @@ struct UpsertAutomationRequest {
     mode: Option<String>,
 }
 
-pub(crate) async fn list_automations(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+pub(crate) async fn list_automations(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
@@ -357,12 +364,18 @@ pub(crate) async fn save_automation(
                 json!({ "error": err }),
             );
         }
-        return json_response(&state, StatusCode::OK, json!({ "ok": true, "automation": updated }));
+        return json_response(
+            &state,
+            StatusCode::OK,
+            json!({ "ok": true, "automation": updated }),
+        );
     }
 
     let name = req.name.unwrap_or_default().trim().to_string();
     let prompt = req.prompt.unwrap_or_default().trim().to_string();
-    if name.is_empty() || (prompt.is_empty() && req.command.as_deref().is_none_or(|c| c.trim().is_empty())) {
+    if name.is_empty()
+        || (prompt.is_empty() && req.command.as_deref().is_none_or(|c| c.trim().is_empty()))
+    {
         return json_response(
             &state,
             StatusCode::BAD_REQUEST,
@@ -382,7 +395,10 @@ pub(crate) async fn save_automation(
         schedule_label: schedule_label_for(mins),
         interval_minutes: mins,
         enabled: req.enabled.unwrap_or(true),
-        mode: req.mode.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "smart".to_string()),
+        mode: req
+            .mode
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "smart".to_string()),
         last_run_at_ms: 0,
         last_status: "idle".to_string(),
     };
@@ -395,7 +411,11 @@ pub(crate) async fn save_automation(
             json!({ "error": err }),
         );
     }
-    json_response(&state, StatusCode::OK, json!({ "ok": true, "automation": created }))
+    json_response(
+        &state,
+        StatusCode::OK,
+        json!({ "ok": true, "automation": created }),
+    )
 }
 
 pub(crate) async fn run_automation_now(

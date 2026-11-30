@@ -1,7 +1,12 @@
 //! Interactive diff inspection, per-file revert, and non-destructive Git checkpoints/rewind.
 
 use crate::{Shared, api_authenticated, json_response, status_response};
-use axum::{body::Bytes, extract::State, http::{HeaderMap, StatusCode}, response::Response};
+use axum::{
+    body::Bytes,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::Response,
+};
 use recode_tape::redact::redact_string;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -129,7 +134,9 @@ async fn run_git(project: &Path, args: &[&str]) -> Result<(bool, String, String)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let child = cmd.spawn().map_err(|e| format!("Could not launch git: {e}"))?;
+    let child = cmd
+        .spawn()
+        .map_err(|e| format!("Could not launch git: {e}"))?;
     let out = tokio::time::timeout(GIT_TIMEOUT, child.wait_with_output())
         .await
         .map_err(|_| "git command timed out".to_string())?
@@ -447,7 +454,8 @@ async fn collect_changes_fast(
                     .filter(|p| diffs_by_path.get(*p).is_none_or(|d| d.trim().is_empty()))
                     .collect();
                 if !still_missing.is_empty() {
-                    let mut cached_args = vec!["-c", "core.quotePath=false", "diff", "--cached", "--"];
+                    let mut cached_args =
+                        vec!["-c", "core.quotePath=false", "diff", "--cached", "--"];
                     cached_args.extend(still_missing.iter().copied());
                     if let Ok((true, cached_out, _)) = run_git(project, &cached_args).await
                         && !cached_out.is_empty()
@@ -469,11 +477,10 @@ async fn collect_changes_fast(
             async move { (idx, read_untracked_preview(&abs, &path_arg).await) }
         })
         .collect();
-    let untracked_previews: HashMap<usize, String> =
-        futures_util::future::join_all(untracked_futs)
-            .await
-            .into_iter()
-            .collect();
+    let untracked_previews: HashMap<usize, String> = futures_util::future::join_all(untracked_futs)
+        .await
+        .into_iter()
+        .collect();
 
     let mut files = Vec::with_capacity(parsed_entries.len());
     for (idx, entry) in parsed_entries.into_iter().enumerate() {
@@ -517,10 +524,7 @@ async fn current_branch(project: &Path) -> String {
     }
 }
 
-pub(crate) async fn get_changes(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-) -> Response {
+pub(crate) async fn get_changes(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
@@ -1091,9 +1095,7 @@ pub(crate) async fn commit_changes(
                 .lock()
                 .map(|g| g.clone())
                 .unwrap_or_default();
-            let (files, more_omitted) = collect_changed_files(&project)
-                .await
-                .unwrap_or_default();
+            let (files, more_omitted) = collect_changed_files(&project).await.unwrap_or_default();
             json_response(
                 &state,
                 StatusCode::OK,
@@ -1110,7 +1112,11 @@ pub(crate) async fn commit_changes(
             )
         }
         Ok((false, out, err)) => {
-            let detail = if err.trim().is_empty() { out.trim() } else { err.trim() };
+            let detail = if err.trim().is_empty() {
+                out.trim()
+            } else {
+                err.trim()
+            };
             json_response(
                 &state,
                 StatusCode::BAD_REQUEST,
@@ -1125,10 +1131,7 @@ pub(crate) async fn commit_changes(
     }
 }
 
-pub(crate) async fn push_changes(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-) -> Response {
+pub(crate) async fn push_changes(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
@@ -1211,7 +1214,10 @@ fn parse_hunk_new_start(header: &str) -> usize {
     digits.parse::<usize>().unwrap_or(1)
 }
 
-fn analyze_diff_findings(files: &[ChangedFileView], target_filter: Option<&str>) -> Vec<DiffReviewFinding> {
+fn analyze_diff_findings(
+    files: &[ChangedFileView],
+    target_filter: Option<&str>,
+) -> Vec<DiffReviewFinding> {
     let mut findings = Vec::new();
     let mut next_id = 1usize;
 
@@ -1230,8 +1236,14 @@ fn analyze_diff_findings(files: &[ChangedFileView], target_filter: Option<&str>)
                 path: file.path.clone(),
                 line: 1,
                 title: "Large deletion without replacement".to_string(),
-                detail: format!("Removed {} lines from {}. Verify no callers or tests break.", file.removed, file.path),
-                fix_prompt: format!("Review the large deletion in @{} and verify nothing required was dropped.", file.path),
+                detail: format!(
+                    "Removed {} lines from {}. Verify no callers or tests break.",
+                    file.removed, file.path
+                ),
+                fix_prompt: format!(
+                    "Review the large deletion in @{} and verify nothing required was dropped.",
+                    file.path
+                ),
             });
             next_id += 1;
         }
@@ -1243,18 +1255,35 @@ fn analyze_diff_findings(files: &[ChangedFileView], target_filter: Option<&str>)
                     let trimmed = added.trim();
                     let lower = trimmed.to_ascii_lowercase();
 
-                    if !is_test && (trimmed.contains("eval(") || trimmed.contains("innerHTML") || lower.contains("api_key = \"") || lower.contains("sk-ant-") || lower.contains("sk-or-")) {
+                    if !is_test
+                        && (trimmed.contains("eval(")
+                            || trimmed.contains("innerHTML")
+                            || lower.contains("api_key = \"")
+                            || lower.contains("sk-ant-")
+                            || lower.contains("sk-or-"))
+                    {
                         findings.push(DiffReviewFinding {
                             id: format!("rev-{next_id}"),
                             severity: "bug",
                             path: file.path.clone(),
                             line: cur_line,
                             title: "Unsafe sink or hardcoded secret".to_string(),
-                            detail: format!("Added line `{}` violates CSP / secret safety.", redact_string(trimmed).0),
-                            fix_prompt: format!("Fix the unsafe sink or credential pattern in @{}:{} ({}).", file.path, cur_line, trimmed),
+                            detail: format!(
+                                "Added line `{}` violates CSP / secret safety.",
+                                redact_string(trimmed).0
+                            ),
+                            fix_prompt: format!(
+                                "Fix the unsafe sink or credential pattern in @{}:{} ({}).",
+                                file.path, cur_line, trimmed
+                            ),
                         });
                         next_id += 1;
-                    } else if !is_test && (trimmed.contains(".unwrap()") || trimmed.contains(".expect(") || trimmed.contains("unsafe {") || trimmed.contains("process::exit(")) {
+                    } else if !is_test
+                        && (trimmed.contains(".unwrap()")
+                            || trimmed.contains(".expect(")
+                            || trimmed.contains("unsafe {")
+                            || trimmed.contains("process::exit("))
+                    {
                         findings.push(DiffReviewFinding {
                             id: format!("rev-{next_id}"),
                             severity: "risk",
@@ -1265,15 +1294,26 @@ fn analyze_diff_findings(files: &[ChangedFileView], target_filter: Option<&str>)
                             fix_prompt: format!("Replace the panic-prone or unsafe expression in @{}:{} with explicit error handling.", file.path, cur_line),
                         });
                         next_id += 1;
-                    } else if trimmed.contains("TODO") || trimmed.contains("FIXME") || trimmed.contains("console.log(") || trimmed.contains("dbg!(") {
+                    } else if trimmed.contains("TODO")
+                        || trimmed.contains("FIXME")
+                        || trimmed.contains("console.log(")
+                        || trimmed.contains("dbg!(")
+                    {
                         findings.push(DiffReviewFinding {
                             id: format!("rev-{next_id}"),
                             severity: "suggestion",
                             path: file.path.clone(),
                             line: cur_line,
                             title: "Leftover debug trace or TODO".to_string(),
-                            detail: format!("Clean up `{}` before committing {}.", redact_string(trimmed).0, file.path),
-                            fix_prompt: format!("Clean up the debug statement or TODO at @{}:{}.", file.path, cur_line),
+                            detail: format!(
+                                "Clean up `{}` before committing {}.",
+                                redact_string(trimmed).0,
+                                file.path
+                            ),
+                            fix_prompt: format!(
+                                "Clean up the debug statement or TODO at @{}:{}.",
+                                file.path, cur_line
+                            ),
                         });
                         next_id += 1;
                     }
@@ -1305,7 +1345,10 @@ pub(crate) async fn review_changes(
     } else {
         serde_json::from_slice::<ReviewChangesRequest>(&body).unwrap_or_default()
     };
-    let target_filter = req.path.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let target_filter = req
+        .path
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
 
     let project = state.current_project();
     if !is_git_repo(&project).await {
@@ -1331,7 +1374,9 @@ pub(crate) async fn review_changes(
     let summary = if reviewed_count == 0 {
         "Working tree is clean — no changed files to review.".to_string()
     } else if findings.is_empty() {
-        format!("Reviewed {reviewed_count} changed file(s) — zero bugs, safety risks, or leftover debug traces detected.")
+        format!(
+            "Reviewed {reviewed_count} changed file(s) — zero bugs, safety risks, or leftover debug traces detected."
+        )
     } else {
         format!(
             "Reviewed {reviewed_count} changed file(s) and flagged {} potential issue(s).",
@@ -1381,7 +1426,10 @@ async fn current_branch_name(project: &Path) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
-pub(crate) async fn get_pr_status(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+pub(crate) async fn get_pr_status(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
@@ -1414,7 +1462,8 @@ pub(crate) async fn get_pr_status(State(state): State<Arc<Shared>>, headers: Hea
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
 
-    let Ok(Ok(out)) = tokio::time::timeout(std::time::Duration::from_secs(6), cmd.output()).await else {
+    let Ok(Ok(out)) = tokio::time::timeout(std::time::Duration::from_secs(6), cmd.output()).await
+    else {
         return json_response(
             &state,
             StatusCode::OK,
@@ -1472,10 +1521,7 @@ pub(crate) async fn get_pr_status(State(state): State<Arc<Shared>>, headers: Hea
                         .or_else(|| c.get("state"))
                         .and_then(|v| v.as_str())
                         .unwrap_or("");
-                    let conclusion = c
-                        .get("conclusion")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
+                    let conclusion = c.get("conclusion").and_then(|v| v.as_str()).unwrap_or("");
                     let link = c
                         .get("detailsUrl")
                         .or_else(|| c.get("targetUrl"))
@@ -1560,7 +1606,9 @@ pub(crate) async fn create_pr(
             json!({ "error": "GitHub CLI (`gh`) is not installed" }),
         );
     }
-    let body_text = req.body.unwrap_or_else(|| "Automated pull request from Recodeing.".to_string());
+    let body_text = req
+        .body
+        .unwrap_or_else(|| "Automated pull request from Recodeing.".to_string());
     let mut cmd = Command::new("gh");
     cmd.args(["pr", "create", "--title", &title, "--body", &body_text]);
     if req.draft {
@@ -1619,11 +1667,21 @@ pub(crate) async fn get_ci_logs(
     if run_id.is_none() {
         let mut list_cmd = Command::new("gh");
         list_cmd
-            .args(["run", "list", "--branch", &branch, "--limit", "5", "--json", "databaseId,conclusion,name"])
+            .args([
+                "run",
+                "list",
+                "--branch",
+                &branch,
+                "--limit",
+                "5",
+                "--json",
+                "databaseId,conclusion,name",
+            ])
             .current_dir(&project)
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        if let Ok(Ok(out)) = tokio::time::timeout(std::time::Duration::from_secs(6), list_cmd.output()).await
+        if let Ok(Ok(out)) =
+            tokio::time::timeout(std::time::Duration::from_secs(6), list_cmd.output()).await
             && out.status.success()
             && let Ok(arr) = serde_json::from_slice::<Vec<serde_json::Value>>(&out.stdout)
         {
@@ -1656,23 +1714,24 @@ pub(crate) async fn get_ci_logs(
         .current_dir(&project)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let log = match tokio::time::timeout(std::time::Duration::from_secs(10), view_cmd.output()).await {
-        Ok(Ok(out)) => {
-            let text = format!(
-                "{}\n{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            );
-            let lines: Vec<&str> = text.lines().collect();
-            let tail = if lines.len() > 150 {
-                lines[lines.len() - 150..].join("\n")
-            } else {
-                lines.join("\n")
-            };
-            recode_tape::redact::redact_string(tail.trim()).0
-        }
-        _ => "Timed out fetching CI logs.".to_string(),
-    };
+    let log =
+        match tokio::time::timeout(std::time::Duration::from_secs(10), view_cmd.output()).await {
+            Ok(Ok(out)) => {
+                let text = format!(
+                    "{}\n{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                let lines: Vec<&str> = text.lines().collect();
+                let tail = if lines.len() > 150 {
+                    lines[lines.len() - 150..].join("\n")
+                } else {
+                    lines.join("\n")
+                };
+                recode_tape::redact::redact_string(tail.trim()).0
+            }
+            _ => "Timed out fetching CI logs.".to_string(),
+        };
 
     json_response(
         &state,
