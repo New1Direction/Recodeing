@@ -39,7 +39,6 @@ const ui = Object.fromEntries(
     "prompt",
     "delivery",
     "send",
-    "steer-btn",
     "cut",
     "finish",
     "question",
@@ -867,11 +866,6 @@ function controls() {
   ui.send.disabled = !connected || !ready || finishing || ended;
   ui.send.title = active ? "Queue next (Enter)" : "Send (Enter)";
   ui.cut.disabled = !connected || !firstSent || !active || ended;
-  if (ui["steer-btn"]) {
-    const canSteer = connected && ready && active && !finishing && !ended;
-    ui["steer-btn"].hidden = !active;
-    ui["steer-btn"].disabled = !canSteer;
-  }
   ui.finish.disabled = !connected || !firstSent || finishing || ended;
   ui.delivery.disabled = !connected || !ready || finishing || ended;
   if (ui["delivery-btn"]) {
@@ -2849,10 +2843,12 @@ ui.composer.addEventListener("submit", async (event) => {
     const parsed = window.RecodeCommands?.parseInput(text);
     if (parsed && parsed.kind === "command") {
       ui.prompt.value = "";
+      syncPromptRows();
       await executeSlashCommand(parsed);
       return;
     }
     await submitPromptText(text);
+    syncPromptRows();
   } finally {
     if (ui.delivery) ui.delivery.value = "line_up";
   }
@@ -2943,6 +2939,7 @@ function updateAtPalette() {
 }
 
 ui.prompt.addEventListener("input", () => {
+  syncPromptRows();
   updateSlashPalette();
   updateAtPalette();
   syncBangShellState();
@@ -2958,11 +2955,6 @@ ui.prompt.addEventListener("keyup", (event) => {
 
 ui.prompt.addEventListener("blur", () => {
   heldSteerKeys.clear();
-});
-
-ui["steer-btn"]?.addEventListener("click", () => {
-  if (ui.delivery) ui.delivery.value = "punch_in";
-  ui.composer.requestSubmit();
 });
 
 ui.prompt.addEventListener("keydown", (event) => {
@@ -9412,6 +9404,12 @@ ui["notify-toggle-btn"]?.addEventListener("click", async () => {
     "ok",
   );
 });
+
+function syncPromptRows() {
+  if (!ui.prompt) return;
+  const lineCount = String(ui.prompt.value || "").split("\n").length;
+  ui.prompt.rows = Math.min(6, Math.max(1, lineCount));
+}
 
 function syncBangShellState() {
   if (!ui.prompt) return;
