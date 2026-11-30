@@ -993,58 +993,81 @@
                 <div class="secondary-actions">
                   <button
                     type="button"
-                    class="button primary"
+                    class="button history-action-pill"
                     id="saved-sessions-new"
                   >
                     + New chat
                   </button>
                   <button
                     type="button"
-                    class="button quiet"
+                    class="button history-ghost-btn"
                     id="saved-sessions-refresh"
                   >
                     Refresh
                   </button>
                 </div>
               </div>
-              <div class="orch-config-card orch-panel-card threads-panel" id="threads-panel">
-                <div class="card-label">
-                  <span>Parallel Worktree Command Center</span>
-                  <span class="provider-badge" id="threads-count-badge">0 active</span>
+              <div class="threads-section" id="threads-panel">
+                <div class="threads-section-head">
+                  <div>
+                    <h3>Isolated Agent Threads</h3>
+                    <p class="threads-section-sub">
+                      Run parallel tasks in isolated Git worktrees without blocking Chat.
+                    </p>
+                  </div>
+                  <span class="threads-count-pill" id="threads-count-badge">0 running · 0 total</span>
                 </div>
-                <h3>Isolated Agent Threads</h3>
-                <p class="orch-config-sub">
-                  Run independent coding tasks in isolated Git worktrees without blocking your main Chat.
-                </p>
-                <div class="threads-form-grid">
+                <div class="threads-composer">
                   <input
                     type="text"
                     id="thread-prompt-input"
+                    class="threads-prompt-input"
                     maxlength="2000"
-                    placeholder="Spawn background thread task (e.g. Add unit tests for store_api)"
+                    placeholder="Spawn a background thread task (e.g. Add unit tests for store_api)"
+                    aria-label="Spawn a background thread task"
                   />
-                  <input
-                    type="text"
-                    id="thread-branch-input"
-                    maxlength="48"
-                    placeholder="Optional branch slug"
-                  />
-                  <label class="orch-check-row threads-wt-check">
-                    <input type="checkbox" id="thread-worktree-toggle" checked />
-                    <span>Isolated worktree</span>
-                  </label>
-                  <button type="button" class="button primary btn-xs" id="thread-spawn-btn">
-                    + Spawn Thread
-                  </button>
+                  <div class="threads-composer-bar">
+                    <div class="threads-composer-meta">
+                      <label class="threads-branch-field">
+                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <circle cx="4" cy="3.5" r="1.5" />
+                          <circle cx="4" cy="12.5" r="1.5" />
+                          <circle cx="12" cy="5.5" r="1.5" />
+                          <path d="M4 5v6M12 7a4 4 0 0 1-4 4H4" />
+                        </svg>
+                        <input
+                          type="text"
+                          id="thread-branch-input"
+                          class="threads-branch-input"
+                          maxlength="48"
+                          placeholder="Optional branch slug"
+                          aria-label="Optional branch slug"
+                        />
+                      </label>
+                      <label class="threads-wt-pill">
+                        <input type="checkbox" id="thread-worktree-toggle" class="threads-wt-input" checked />
+                        <span class="threads-wt-dot" aria-hidden="true"></span>
+                        <span>Worktree</span>
+                      </label>
+                    </div>
+                    <button type="button" class="threads-spawn-btn" id="thread-spawn-btn">
+                      Spawn Thread
+                    </button>
+                  </div>
                 </div>
                 <div class="models-banner" id="thread-feedback" hidden></div>
                 <div class="threads-list" id="threads-list"></div>
               </div>
 
-              <ul
-                id="saved-sessions-full-list"
-                class="saved-sessions-full-list"
-              ></ul>
+              <div class="saved-sessions-section">
+                <div class="saved-sessions-section-head">
+                  <span>Saved Sessions</span>
+                </div>
+                <ul
+                  id="saved-sessions-full-list"
+                  class="saved-sessions-full-list"
+                ></ul>
+              </div>
             </section>
 
             <section
