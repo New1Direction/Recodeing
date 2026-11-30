@@ -93,7 +93,7 @@ jobs:
               apk add --no-cache g++ linux-headers
               rustc --version
               g++ --version
-              RUSTFLAGS="-C target-feature=+crt-static -C linker=gcc -C link-self-contained=no" \
+              RUSTFLAGS="-C target-feature=+crt-static -C linker=gcc" \
                 cargo build --release --locked --bin recode --target "$TARGET"
               cp "target/$TARGET/release/recode" "release-out/recode"
               chown -R "$HOST_UID:$HOST_GID" release-out target
