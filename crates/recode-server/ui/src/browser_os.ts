@@ -812,6 +812,61 @@ export async function installStandaloneFetch(): Promise<void> {
       await syncOpfsFromWasm();
       return jsonResp({ ok: true, path: String(del.path || targetPath) });
     }
+    if (pathname === "/api/files/rename") {
+      const fromPath = String(parsedBody.from || "").trim();
+      const toPath = String(parsedBody.to || "").trim();
+      if (!fromPath || !toPath) {
+        return jsonResp({ error: "bad_request", message: "Missing source or destination path." }, 400);
+      }
+      if (fromPath === toPath) {
+        return jsonResp({ ok: true, from: fromPath, to: toPath });
+      }
+      const existing = JSON.parse(mod.ws_read_file(toPath));
+      if (existing?.ok) {
+        return jsonResp({ error: "already_exists", message: "Destination path already exists." }, 400);
+      }
+      const read = JSON.parse(mod.ws_read_file(fromPath));
+      if (!read?.ok) {
+        return jsonResp({ error: "not_found", message: read?.error || "Source file not found." }, 400);
+      }
+      const written = JSON.parse(mod.ws_write_file(toPath, String(read.content || "")));
+      if (!written?.ok) {
+        return jsonResp({ error: "rename_failed", message: written?.error || "Could not write destination." }, 400);
+      }
+      mod.ws_delete_file(fromPath);
+      await syncOpfsFromWasm();
+      return jsonResp({ ok: true, from: fromPath, to: String(written.path || toPath) });
+    }
+    if (pathname === "/api/files/search") {
+      const query = String(parsedBody.query || "").trim();
+      const caseSensitive = Boolean(parsedBody.case_sensitive);
+      if (!query) {
+        return jsonResp({ error: "bad_request", message: "Search query required." }, 400);
+      }
+      const paths: string[] = JSON.parse(mod.ws_list_files());
+      const needle = caseSensitive ? query : query.toLowerCase();
+      const matches: Array<{ path: string; line: number; column: number; preview: string }> = [];
+      let truncated = false;
+      for (const p of paths.sort()) {
+        const read = JSON.parse(mod.ws_read_file(p));
+        if (!read?.ok || typeof read.content !== "string") continue;
+        const lines = read.content.split("\n");
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+          const hay = caseSensitive ? line : line.toLowerCase();
+          const idx = hay.indexOf(needle);
+          if (idx !== -1) {
+            matches.push({ path: p, line: i + 1, column: idx + 1, preview: line.trim().slice(0, 180) });
+            if (matches.length >= 80) {
+              truncated = true;
+              break;
+            }
+          }
+        }
+        if (truncated) break;
+      }
+      return jsonResp({ query, matches, truncated });
+    }
 
     if (pathname === "/api/permissions") {
       if (init?.method === "POST" && parsedBody.mode) {

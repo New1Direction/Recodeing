@@ -2467,6 +2467,9 @@
                   </div>
                   <div class="files-header-actions">
                     <span class="session-state" id="files-count-pill">0 files</span>
+                    <button type="button" class="button quiet btn-xs" id="files-tree-toggle">
+                      Hide tree
+                    </button>
                     <button type="button" class="button secondary btn-xs" id="files-new-btn">
                       + New
                     </button>
@@ -2508,15 +2511,64 @@
                   </div>
                 </div>
 
-                <div class="files-ide-grid">
-                  <aside class="files-tree-pane" aria-label="Workspace file tree">
-                    <input
-                      type="search"
-                      id="files-filter"
-                      placeholder="Filter files…"
-                      aria-label="Filter files"
-                    />
-                    <ul id="files-tree" class="files-tree-list"></ul>
+                <div class="files-ide-grid" id="files-ide-grid">
+                  <aside class="files-tree-pane" id="files-tree-pane" aria-label="Workspace file explorer">
+                    <div class="files-explorer-bar">
+                      <div class="orch-subtabs files-mode-tabs" role="tablist" aria-label="Explorer mode">
+                        <button type="button" class="orch-subtab active" id="files-mode-tree" role="tab" aria-selected="true">
+                          Files
+                        </button>
+                        <button type="button" class="orch-subtab" id="files-mode-search" role="tab" aria-selected="false">
+                          Search
+                        </button>
+                      </div>
+                      <button type="button" class="button quiet tiny" id="files-changed-only-btn" title="Show only modified or untracked Git files">
+                        Changed
+                      </button>
+                      <button type="button" class="button quiet tiny" id="files-collapse-all-btn" title="Collapse or expand all folders">
+                        Collapse
+                      </button>
+                    </div>
+
+                    <form class="files-inline-create" id="files-inline-create" hidden>
+                      <input
+                        type="text"
+                        id="files-new-path-input"
+                        maxlength="240"
+                        autocomplete="off"
+                        placeholder="src/utils.py"
+                        aria-label="New file relative path"
+                      />
+                      <button type="submit" class="button primary tiny" id="files-new-confirm-btn">Create</button>
+                      <button type="button" class="button quiet tiny" id="files-new-cancel-btn">Cancel</button>
+                    </form>
+
+                    <div id="files-tree-panel" class="files-subpanel">
+                      <input
+                        type="search"
+                        id="files-filter"
+                        placeholder="Filter by filename…"
+                        aria-label="Filter files"
+                      />
+                      <ul id="files-tree" class="files-tree-list"></ul>
+                    </div>
+
+                    <div id="files-search-panel" class="files-subpanel" hidden>
+                      <div class="files-search-row">
+                        <input
+                          type="search"
+                          id="files-search-input"
+                          maxlength="200"
+                          placeholder="Search in workspace…"
+                          aria-label="Search text across workspace files"
+                        />
+                        <button type="button" class="button quiet tiny mono" id="files-search-case-btn" aria-pressed="false" title="Match case">
+                          Aa
+                        </button>
+                      </div>
+                      <div class="files-search-meta" id="files-search-meta">Type to search across all workspace files.</div>
+                      <ul id="files-search-results" class="files-tree-list"></ul>
+                    </div>
                   </aside>
 
                   <div class="files-editor-pane">
@@ -2524,12 +2576,27 @@
                     <div class="files-editor-head">
                       <div class="files-editor-title">
                         <code id="ide-editor-path">Select a file…</code>
+                        <button type="button" class="button quiet tiny" id="editor-copy-path-btn" hidden title="Copy file path">
+                          Copy
+                        </button>
+                        <button type="button" class="button quiet tiny" id="editor-rename-btn" hidden title="Rename or move file">
+                          Rename
+                        </button>
                         <span class="editor-dirty-pill" id="editor-dirty-pill" hidden>Modified</span>
                         <span class="editor-meta" id="editor-meta">0 lines · 0 B</span>
                       </div>
                       <div class="files-editor-actions">
-                        <button type="button" class="button primary btn-xs" id="editor-save-btn" disabled>
+                        <button type="button" class="button primary btn-xs" id="editor-save-btn" disabled title="Save file (⌘S)">
                           Save
+                        </button>
+                        <button type="button" class="button quiet btn-xs" id="editor-discard-btn" hidden title="Revert unsaved edits">
+                          Discard
+                        </button>
+                        <button type="button" class="button quiet btn-xs" id="editor-find-btn" disabled title="Find & replace in file (⌘F)">
+                          Find
+                        </button>
+                        <button type="button" class="button secondary btn-xs" id="editor-preview-btn" hidden title="Toggle rendered Markdown preview">
+                          Preview
                         </button>
                         <button
                           type="button"
@@ -2543,14 +2610,62 @@
                         <button type="button" class="button secondary btn-xs" id="editor-run-btn" disabled>
                           Run
                         </button>
+                        <button type="button" class="button quiet btn-xs" id="editor-duplicate-btn" disabled title="Duplicate file">
+                          Duplicate
+                        </button>
                         <button type="button" class="button quiet btn-xs" id="editor-delete-btn" disabled>
                           Delete
                         </button>
                       </div>
                     </div>
-                    <div class="editor-wrap">
+
+                    <form class="editor-inline-bar" id="editor-rename-bar" hidden>
+                      <span class="editor-inline-label">Move / rename:</span>
+                      <input
+                        type="text"
+                        id="editor-rename-input"
+                        maxlength="240"
+                        autocomplete="off"
+                        aria-label="New file path"
+                      />
+                      <button type="submit" class="button primary tiny" id="editor-rename-confirm-btn">Move</button>
+                      <button type="button" class="button quiet tiny" id="editor-rename-cancel-btn">Cancel</button>
+                    </form>
+
+                    <div class="editor-inline-bar is-danger" id="editor-delete-confirm" hidden>
+                      <span class="editor-inline-label" id="editor-delete-label">Delete current file?</span>
+                      <button type="button" class="button primary tiny" id="editor-delete-yes-btn">Confirm Delete</button>
+                      <button type="button" class="button quiet tiny" id="editor-delete-no-btn">Cancel</button>
+                    </div>
+
+                    <div class="editor-find-bar" id="editor-find-bar" hidden>
+                      <div class="editor-find-group">
+                        <input
+                          type="search"
+                          id="editor-find-input"
+                          placeholder="Find in file… (Enter next)"
+                          aria-label="Find in current file"
+                        />
+                        <span class="editor-find-count mono" id="editor-find-count">0/0</span>
+                        <button type="button" class="button quiet tiny" id="editor-find-prev-btn" title="Previous match">↑</button>
+                        <button type="button" class="button quiet tiny" id="editor-find-next-btn" title="Next match">↓</button>
+                      </div>
+                      <div class="editor-find-group">
+                        <input
+                          type="text"
+                          id="editor-replace-input"
+                          placeholder="Replace with…"
+                          aria-label="Replace text"
+                        />
+                        <button type="button" class="button secondary tiny" id="editor-replace-btn">Replace</button>
+                        <button type="button" class="button secondary tiny" id="editor-replace-all-btn">All</button>
+                        <button type="button" class="button quiet tiny" id="editor-find-close-btn" aria-label="Close find">×</button>
+                      </div>
+                    </div>
+
+                    <div class="editor-wrap" id="editor-wrap">
                       <pre class="editor-gutter" id="editor-gutter" aria-hidden="true">1</pre>
-                      <div class="editor-stage">
+                      <div class="editor-stage" id="editor-stage">
                         <pre class="editor-highlight" id="editor-highlight" aria-hidden="true"></pre>
                         <textarea
                           id="editor-textarea"
@@ -2558,9 +2673,24 @@
                           spellcheck="false"
                           autocomplete="off"
                           autocapitalize="off"
-                          placeholder="Select a file from the explorer or click + New File to start editing…"
+                          placeholder="Select a file from the explorer, drop a file here, or click + New…"
                           aria-label="Code editor"
                         ></textarea>
+                      </div>
+                      <article class="editor-md-preview" id="editor-md-preview" hidden></article>
+                    </div>
+
+                    <div class="editor-statusbar" id="editor-statusbar">
+                      <div class="editor-status-left">
+                        <span class="mono" id="editor-cursor-pos">Ln 1, Col 1</span>
+                        <span class="editor-status-sep" id="editor-selection-info"></span>
+                      </div>
+                      <div class="editor-status-right">
+                        <span class="editor-lang-pill" id="editor-lang-pill">Plain Text</span>
+                        <button type="button" class="button quiet tiny" id="editor-wrap-btn" aria-pressed="false">
+                          Wrap: Off
+                        </button>
+                        <span class="editor-shortcuts-hint">⌘S Save · ⌘F Find · ⌘/ Comment · ⌘L Ask Chat</span>
                       </div>
                     </div>
                   </div>

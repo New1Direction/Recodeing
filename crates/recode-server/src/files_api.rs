@@ -2,6 +2,7 @@
 
 use crate::{Shared, api_authenticated, json_response, status_response};
 use axum::{body::Bytes, extract::State, http::{HeaderMap, StatusCode}, response::Response};
+use recode_tape::redact::redact_string;
 use serde::Deserialize;
 use serde_json::json;
 use std::path::{Component, Path, PathBuf};
@@ -12,6 +13,7 @@ const MAX_BODY_BYTES: usize = 320 * 1024;
 const MAX_FILE_BYTES: usize = 256 * 1024;
 const MAX_LIST_FILES: usize = 400;
 const MAX_WALK_DEPTH: usize = 8;
+const MAX_SEARCH_MATCHES: usize = 80;
 
 const SKIP_DIRS: &[&str] = &[
     ".git",
@@ -33,6 +35,19 @@ struct PathRequest {
 struct WriteFileRequest {
     path: String,
     content: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RenameFileRequest {
+    from: String,
+    to: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct SearchFilesRequest {
+    query: String,
+    #[serde(default)]
+    case_sensitive: bool,
 }
 
 fn safe_rel_path(raw: &str) -> Option<PathBuf> {
@@ -364,6 +379,196 @@ pub(crate) async fn delete_file(
         json!({
             "ok": true,
             "path": rel_path.to_string_lossy().replace('\\', "/"),
+        }),
+    )
+}
+
+pub(crate) async fn rename_file(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    if body.len() > MAX_BODY_BYTES {
+        return bad_request(&state, "bad_request", "Request body too large.");
+    }
+    let Ok(text) = std::str::from_utf8(&body) else {
+        return bad_request(&state, "bad_request", "Request body must be UTF-8 JSON.");
+    };
+    let Ok(val) = recode_line::parse_unique_json(text) else {
+        return bad_request(&state, "bad_request", "Malformed JSON request.");
+    };
+    let Ok(req) = serde_json::from_value::<RenameFileRequest>(val) else {
+        return bad_request(&state, "bad_request", "Missing source or destination path.");
+    };
+    let Some(from_rel) = safe_rel_path(&req.from) else {
+        return bad_request(&state, "bad_request", "Unsafe or invalid source path.");
+    };
+    let Some(to_rel) = safe_rel_path(&req.to) else {
+        return bad_request(&state, "bad_request", "Unsafe or invalid destination path.");
+    };
+
+    let from_norm = from_rel.to_string_lossy().replace('\\', "/");
+    let to_norm = to_rel.to_string_lossy().replace('\\', "/");
+    if from_norm == to_norm {
+        return json_response(
+            &state,
+            StatusCode::OK,
+            json!({ "ok": true, "from": from_norm, "to": to_norm }),
+        );
+    }
+
+    let project = state.current_project();
+    let Ok(canon_root) = std::fs::canonicalize(&project) else {
+        return bad_request(&state, "not_found", "Workspace root unavailable.");
+    };
+    let from_abs = project.join(&from_rel);
+    let Ok(from_meta) = std::fs::symlink_metadata(&from_abs) else {
+        return bad_request(&state, "not_found", "Source file does not exist.");
+    };
+    if from_meta.file_type().is_symlink() || !from_meta.is_file() {
+        return bad_request(&state, "bad_request", "Refusing symlink or non-file source.");
+    }
+    let Ok(canon_from) = std::fs::canonicalize(&from_abs) else {
+        return bad_request(&state, "not_found", "Could not resolve source file.");
+    };
+    if !canon_from.starts_with(&canon_root) {
+        return bad_request(&state, "bad_request", "Source file escapes workspace root.");
+    }
+
+    let to_abs = project.join(&to_rel);
+    if std::fs::symlink_metadata(&to_abs).is_ok() {
+        return bad_request(&state, "already_exists", "Destination path already exists.");
+    }
+    if let Some(parent) = to_abs.parent() {
+        if let Err(err) = fs::create_dir_all(parent).await {
+            return json_response(
+                &state,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": "rename_failed", "message": format!("Could not create destination directory: {err}") }),
+            );
+        }
+        let Ok(canon_parent) = std::fs::canonicalize(parent) else {
+            return bad_request(&state, "bad_request", "Could not resolve destination directory.");
+        };
+        if !canon_parent.starts_with(&canon_root) {
+            return bad_request(&state, "bad_request", "Destination directory escapes workspace root.");
+        }
+    }
+
+    if let Err(err) = fs::rename(&canon_from, &to_abs).await {
+        return json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "rename_failed", "message": format!("Could not rename file: {err}") }),
+        );
+    }
+
+    json_response(
+        &state,
+        StatusCode::OK,
+        json!({
+            "ok": true,
+            "from": from_norm,
+            "to": to_norm,
+        }),
+    )
+}
+
+pub(crate) async fn search_files(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    if body.len() > MAX_BODY_BYTES {
+        return bad_request(&state, "bad_request", "Request body too large.");
+    }
+    let Ok(text) = std::str::from_utf8(&body) else {
+        return bad_request(&state, "bad_request", "Request body must be UTF-8 JSON.");
+    };
+    let Ok(val) = recode_line::parse_unique_json(text) else {
+        return bad_request(&state, "bad_request", "Malformed JSON request.");
+    };
+    let Ok(req) = serde_json::from_value::<SearchFilesRequest>(val) else {
+        return bad_request(&state, "bad_request", "Missing search query.");
+    };
+    let query = req.query.trim().to_string();
+    if query.is_empty() || query.len() > 200 {
+        return bad_request(&state, "bad_request", "Search query must be 1 to 200 characters.");
+    }
+
+    let project = state.current_project();
+    let case_sensitive = req.case_sensitive;
+    let query_clone = query.clone();
+    let (matches, truncated) = tokio::task::spawn_blocking(move || {
+        let mut files = Vec::new();
+        collect_files_recursive(&project, &project, 0, &mut files);
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let needle = if case_sensitive {
+            query_clone.clone()
+        } else {
+            query_clone.to_lowercase()
+        };
+        let mut hits = Vec::new();
+        let mut cut_off = false;
+
+        for (rel, size) in files {
+            if size > MAX_FILE_BYTES as u64 {
+                continue;
+            }
+            let Ok(raw) = std::fs::read(project.join(&rel)) else {
+                continue;
+            };
+            if raw.contains(&0) {
+                continue;
+            }
+            let Ok(txt) = String::from_utf8(raw) else {
+                continue;
+            };
+            for (idx, line) in txt.lines().enumerate() {
+                let hay = if case_sensitive {
+                    std::borrow::Cow::Borrowed(line)
+                } else {
+                    std::borrow::Cow::Owned(line.to_lowercase())
+                };
+                if let Some(pos) = hay.find(&needle) {
+                    let col = hay[..pos].chars().count() + 1;
+                    let preview_raw: String = line.trim().chars().take(180).collect();
+                    let (preview, _) = redact_string(&preview_raw);
+                    hits.push(json!({
+                        "path": rel,
+                        "line": idx + 1,
+                        "column": col,
+                        "preview": preview,
+                    }));
+                    if hits.len() >= MAX_SEARCH_MATCHES {
+                        cut_off = true;
+                        break;
+                    }
+                }
+            }
+            if cut_off {
+                break;
+            }
+        }
+        (hits, cut_off)
+    })
+    .await
+    .unwrap_or_else(|_| (Vec::new(), false));
+
+    json_response(
+        &state,
+        StatusCode::OK,
+        json!({
+            "query": query,
+            "matches": matches,
+            "truncated": truncated,
         }),
     )
 }
