@@ -48,7 +48,7 @@ async function ensureBinary() {
   const archiveName = `recode-${triple}.tar.gz`;
   const baseUrl = `https://github.com/${REPO}/releases/download/${VERSION}`;
   const archiveUrl = `${baseUrl}/${archiveName}`;
-  const shaUrl = `${archiveUrl}.sha256`;
+  const shaUrl = `${baseUrl}/recode-${triple}.sha256`;
 
   process.stderr.write(`Downloading Recodeing ${VERSION} (${triple})...\n`);
   const [archiveBuf, shaTextBuf] = await Promise.all([
