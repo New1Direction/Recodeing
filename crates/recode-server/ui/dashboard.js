@@ -2,7 +2,7 @@
 
 // The fragment is a one-use local capability. Keep it out of the address bar and storage.
 const hashToken = location.hash.slice(1);
-history.replaceState(null, "", location.pathname);
+history.replaceState(null, "", location.pathname + location.search);
 const authToken = /^[0-9a-f]{64}$/.test(hashToken) ? hashToken : null;
 
 const $ = (id) => document.getElementById(id);
@@ -456,9 +456,9 @@ let selectedSandboxPreset = "quick";
 let activeSandboxInfo = null;
 let sandboxRunning = false;
 let sandboxBusy = false;
-const DEFAULT_SUBTITLE = "Local Studio";
-const DEFAULT_EMPTY_TITLE = "What would you like to build?";
-const DEFAULT_PLACEHOLDER = "Ask Recodeing to explore, plan, or edit code… (@ files)";
+const DEFAULT_SUBTITLE = "Local";
+const DEFAULT_EMPTY_TITLE = "What are we building?";
+const DEFAULT_PLACEHOLDER = "Ask anything… (/ commands, @ files)";
 const FONT_LABELS = {
   "clean-sans": "Clean Sans",
   geometric: "Geometric",
@@ -729,7 +729,7 @@ function syncDeliveryUi(value) {
     ui.delivery.value = mode;
   }
   if (ui["delivery-label"]) {
-    ui["delivery-label"].textContent = mode === "punch_in" ? "Steer turn" : "Queue turn";
+    ui["delivery-label"].textContent = mode === "punch_in" ? "Steer" : "Queue";
   }
   document.querySelectorAll(".delivery-choice").forEach((btn) => {
     const selected = btn.dataset.delivery === mode;
@@ -740,19 +740,19 @@ function syncDeliveryUi(value) {
 
 function getViewMap() {
   return {
-    session: { nav: ui["nav-session"], panel: ui["session-view"], label: "Current thread", shortLabel: "Thread" },
+    session: { nav: ui["nav-session"], panel: ui["session-view"], label: "Chat", shortLabel: "Chat" },
     sessions: {
       nav: ui["nav-sessions"],
       panel: ui["saved-sessions-view"],
-      label: "Saved sessions",
-      shortLabel: "Sessions",
+      label: "History",
+      shortLabel: "History",
     },
-    swarm: { nav: ui["nav-swarm"], panel: ui["swarm-view"], label: "Orchestration", shortLabel: "Orchestrator" },
-    sandbox: { nav: ui["nav-sandbox"], panel: ui["sandbox-view"], label: "Instant Sandbox", shortLabel: "Sandbox" },
-    cli: { nav: ui["nav-cli"], panel: ui["cli-view"], label: "Claude & Codex CLI", shortLabel: "CLI" },
-    aside: { nav: ui["nav-aside"], panel: ui["aside-view"], label: "Recode Aside", shortLabel: "Aside" },
+    swarm: { nav: ui["nav-swarm"], panel: ui["swarm-view"], label: "Agents", shortLabel: "Agents" },
+    sandbox: { nav: ui["nav-sandbox"], panel: ui["sandbox-view"], label: "Sandbox", shortLabel: "Sandbox" },
+    cli: { nav: ui["nav-cli"], panel: ui["cli-view"], label: "CLI", shortLabel: "CLI" },
+    aside: { nav: ui["nav-aside"], panel: ui["aside-view"], label: "Browser", shortLabel: "Browser" },
     rl: { nav: ui["nav-rl"], panel: ui["rl-view"], label: "RL Studio", shortLabel: "RL Studio" },
-    files: { nav: ui["nav-files"], panel: ui["files-view"], label: "Files & Editor", shortLabel: "Files" },
+    files: { nav: ui["nav-files"], panel: ui["files-view"], label: "Files", shortLabel: "Files" },
   };
 }
 
@@ -1635,7 +1635,7 @@ function showReady(event) {
     event.mode === "live"
       ? `${provider} / ${model}`
       : event.mode === "demo"
-        ? "Offline demo · scripted"
+        ? "Demo · scripted"
         : "Scripted mock";
   ui["start-project"].textContent =
     project + (event.project_redacted ? " (redacted)" : "");
@@ -1661,7 +1661,7 @@ function showReady(event) {
       ? "Offline demo"
       : event.mode === "mock"
         ? "Scripted mock"
-        : "Local session";
+        : "Local";
   ui["start-note"].textContent =
     event.mode === "live"
       ? "Project content may be sent to the selected provider and calls may cost money. Provider and model availability have not been verified; configured gate rules may allow calls."
@@ -2871,13 +2871,13 @@ function populateRoutingSelect(selectEl, models, selectedProvider, selectedModel
 function providerHintText(provider) {
   switch (provider.id) {
     case "anthropic":
-      return "Connect your Claude subscription (`claude setup-token`) or Anthropic API key.";
+      return "Claude subscription token or Anthropic API key.";
     case "openai":
-      return "Connect your OpenAI API key (`sk-...`) or subscription token to unlock GPT models.";
+      return "OpenAI API key or subscription token.";
     case "openrouter":
-      return "One API key for 100+ models (Claude, GPT, DeepSeek, Fable, Gemini, open weights).";
+      return "Access Claude, GPT, Gemini, DeepSeek, and open models with one key.";
     case "local":
-      return "Local Ollama, LM Studio, or vLLM OpenAI-compatible `/v1` endpoint.";
+      return "Local Ollama, LM Studio, or vLLM OpenAI-compatible server.";
     default:
       return "";
   }
@@ -3938,20 +3938,20 @@ async function bootStandaloneBrowserOs() {
   ready = true;
   if (ui["connection"]) ui["connection"].className = "connection ready";
   if (ui["connection-text"]) ui["connection-text"].textContent = "Browser OS";
-  if (ui["brand-subtitle"]) ui["brand-subtitle"].textContent = "Browser OS · Wasm + WebGPU";
-  if (ui["workspace-name"]) ui["workspace-name"].textContent = "OPFS Box";
+  if (ui["brand-subtitle"]) ui["brand-subtitle"].textContent = "Web";
+  if (ui["workspace-name"]) ui["workspace-name"].textContent = "Workspace";
   if (ui.project) {
     ui.project.textContent = shortProjectLabel("browser-opfs://workspace");
     ui.project.title = "browser-opfs://workspace";
   }
   if (ui.model) ui.model.textContent = "WebGPU + recode-wasm";
   if (ui["perm-label"]) ui["perm-label"].textContent = "Workspace Auto";
-  if (ui["mode-label"]) ui["mode-label"].textContent = "Browser OS (Wasm)";
+  if (ui["mode-label"]) ui["mode-label"].textContent = "Browser";
   if (ui["start-project"]) ui["start-project"].textContent = "browser-opfs://workspace";
   if (ui["start-model"]) ui["start-model"].textContent = "WebGPU + recode-wasm";
   if (ui["start-gate"]) ui["start-gate"].textContent = "OPFS Sandbox";
   if (ui["start-booth"]) ui["start-booth"].textContent = "In-Tab Wasm";
-  setStatus("Ready", "Standalone Browser OS (recode-wasm + WebGPU) active — zero server needed");
+  setStatus("Ready", "Running locally in your browser");
   controls();
   void refreshWebGpuAndWasmUi();
   void loadChanges();

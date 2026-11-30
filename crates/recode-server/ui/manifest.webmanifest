@@ -1,14 +1,14 @@
 {
   "name": "Recodeing",
   "short_name": "Recodeing",
-  "description": "Zero-server Browser OS & local agent workbench with WebGPU LLM inference and in-tab Unkernel Linux",
+  "description": "In-browser and local AI coding workspace with an instant Linux sandbox",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#111018",
   "theme_color": "#111018",
   "icons": [
     {
-      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='28' fill='%231b1a25'/%3E%3Cpolygon points='64,18 104,40 104,88 64,110 24,88 24,40' fill='%23a7f3d0' fill-opacity='0.14' stroke='%23c4b5fd' stroke-width='5' stroke-linejoin='round'/%3E%3Cpath d='M48 84V44h19a12 12 0 0 1 0 24H48M65 68l15 16' fill='none' stroke='%23f3f1f8' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='85' cy='42' r='6' fill='%23a7f3d0'/%3E%3C/svg%3E",
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Cdefs%3E%3CradialGradient id='g' cx='36%25' cy='32%25' r='68%25'%3E%3Cstop offset='0%25' stop-color='%23ecfdf5'/%3E%3Cstop offset='28%25' stop-color='%23a7f3d0'/%3E%3Cstop offset='68%25' stop-color='%238b7cf6'/%3E%3Cstop offset='100%25' stop-color='%231c1836'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='64' cy='64' r='52' fill='url(%23g)'/%3E%3Ccircle cx='64' cy='64' r='50' fill='none' stroke='%23ffffff' stroke-opacity='0.22' stroke-width='2.5'/%3E%3Cellipse cx='46' cy='41' rx='15' ry='8.5' transform='rotate(-26 46 41)' fill='%23ffffff' fill-opacity='0.38'/%3E%3C/svg%3E",
       "sizes": "128x128",
       "type": "image/svg+xml",
       "purpose": "any"

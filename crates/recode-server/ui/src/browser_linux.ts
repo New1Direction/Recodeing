@@ -284,28 +284,26 @@ self.postMessage({ ok: false, stdout: logs.join('\\n'), stderr: errs.join('\\n')
 const PRESETS = [
   {
     id: "unkernel-base",
-    name: "Unkernel Linux 7.x (Instant)",
+    name: "Linux (Instant)",
     distro: "none",
     mem_mb: 64,
-    description:
-      "Fast 250ms in-tab Linux 7.x Wasm kernel (BusyBox) + /work 9p mount synced to OPFS",
+    description: "Fast in-browser Linux shell synced to /work.",
     network: false,
   },
   {
     id: "unkernel-alpine",
-    name: "Unkernel Alpine Dev Box",
+    name: "Alpine Dev",
     distro: "alpine",
     mem_mb: 256,
-    description:
-      "Full Alpine rootfs (python3/git/apk) + Wasm Linux 7.x + optional Wisp net (auto-falls back to instant base kernel if offline)",
+    description: "Alpine Linux with Python, JS, and package tools.",
     network: true,
   },
   {
     id: "quick",
-    name: "Quick Wasm Box",
+    name: "Quick Shell",
     distro: "none",
     mem_mb: 48,
-    description: "Instant POSIX shell on OPFS /work with zero kernel download",
+    description: "Lightweight shell with instant startup.",
     network: false,
   },
 ];
@@ -317,7 +315,7 @@ let activeNet = false;
 let activeKernelInfo = "Linux unkernel 7.x wasm32 (aarch64 kwemu)";
 let lastBootMs = 0;
 let lastStagedFiles = 3;
-let lastNote = "Ready — boots Linux in-tab with /work synced to OPFS.";
+let lastNote = "Ready — boots Linux in your browser with /work synced.";
 let unkernelVm: any = null;
 let unkernelMemFs: any = null;
 let unkernelMod: any = null;

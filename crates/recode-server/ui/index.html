@@ -7,7 +7,7 @@
     <title>Recodeing</title>
     <link
       rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%231b1a25'/%3E%3Cpolygon points='20,6 32,13 32,27 20,34 8,27 8,13' fill='%23a7f3d0' fill-opacity='0.14' stroke='%23c4b5fd' stroke-width='1.8' stroke-linejoin='round'/%3E%3Cpath d='M15.5 26V13.5h5.8a3.6 3.6 0 0 1 0 7.2h-5.8M20.5 20.7L25 26' fill='none' stroke='%23f3f1f8' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='26.5' cy='13' r='2.2' fill='%23a7f3d0'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cdefs%3E%3CradialGradient id='g' cx='36%25' cy='32%25' r='68%25'%3E%3Cstop offset='0%25' stop-color='%23ecfdf5'/%3E%3Cstop offset='28%25' stop-color='%23a7f3d0'/%3E%3Cstop offset='68%25' stop-color='%238b7cf6'/%3E%3Cstop offset='100%25' stop-color='%231c1836'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='20' cy='20' r='16' fill='url(%23g)'/%3E%3Ccircle cx='20' cy='20' r='15.2' fill='none' stroke='%23ffffff' stroke-opacity='0.2' stroke-width='1.1'/%3E%3Cellipse cx='14.5' cy='13' rx='4.6' ry='2.6' transform='rotate(-26 14.5 13)' fill='%23ffffff' fill-opacity='0.36'/%3E%3C/svg%3E"
     />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="stylesheet" href="/dashboard.css" />
@@ -28,35 +28,37 @@
       <aside class="rail" aria-label="Workspace navigation">
         <div class="brand">
           <span class="brand-logo" aria-hidden="true">
-            <svg width="30" height="30" viewBox="0 0 40 40" fill="none">
-              <rect
-                width="40"
-                height="40"
-                rx="11"
-                fill="#1b1a25"
-                stroke="#36344a"
-                stroke-width="1.5"
+            <svg width="28" height="28" viewBox="0 0 40 40" fill="none">
+              <defs>
+                <radialGradient id="orb-grad-rail" cx="36%" cy="32%" r="68%">
+                  <stop offset="0%" stop-color="#ecfdf5" />
+                  <stop offset="28%" stop-color="#a7f3d0" />
+                  <stop offset="68%" stop-color="#8b7cf6" />
+                  <stop offset="100%" stop-color="#1c1836" />
+                </radialGradient>
+              </defs>
+              <circle cx="20" cy="20" r="16" fill="url(#orb-grad-rail)" />
+              <circle
+                cx="20"
+                cy="20"
+                r="15.3"
+                stroke="#ffffff"
+                stroke-opacity="0.22"
+                stroke-width="1"
               />
-              <polygon
-                points="20,6 32,13 32,27 20,34 8,27 8,13"
-                fill="#a7f3d0"
-                fill-opacity="0.12"
-                stroke="#c4b5fd"
-                stroke-width="1.7"
-                stroke-linejoin="round"
+              <ellipse
+                cx="14.5"
+                cy="13"
+                rx="4.6"
+                ry="2.6"
+                transform="rotate(-26 14.5 13)"
+                fill="#ffffff"
+                fill-opacity="0.38"
               />
-              <path
-                d="M15.5 26V13.5h5.8a3.6 3.6 0 0 1 0 7.2h-5.8M20.5 20.7L25 26"
-                stroke="#f3f1f8"
-                stroke-width="2.2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-              <circle cx="26.5" cy="13" r="2.1" fill="#a7f3d0" />
             </svg>
           </span>
           <span class="brand-text"
-            >Recodeing<small id="brand-subtitle">Local Studio</small></span
+            >Recodeing<small id="brand-subtitle">Local</small></span
           >
         </div>
 
@@ -64,9 +66,9 @@
           type="button"
           class="rail-cmdk-btn"
           id="rail-cmdk-btn"
-          title="Open Command Palette (⌘K)"
+          title="Search commands and panes (⌘K)"
         >
-          <span>Commands &amp; panes</span>
+          <span>Search…</span>
           <kbd>⌘K</kbd>
         </button>
 
@@ -102,7 +104,7 @@
                 <path d="M6.5 8h7M6.5 11h4.5M7 17l3-2.5L13 17" />
               </svg>
             </span>
-            <span>Current thread</span>
+            <span>Chat</span>
             <span class="rail-live"></span>
           </button>
 
@@ -136,7 +138,7 @@
                 <path d="M10 6.3v4l2.7 1.6" />
               </svg>
             </span>
-            <span>Saved sessions</span>
+            <span>History</span>
           </button>
 
           <button
@@ -183,7 +185,7 @@
                 <path d="M9 6L5.8 13.3M11 6l3.2 7.3M6.8 15.2h6.4" />
               </svg>
             </span>
-            <span>Orchestration</span>
+            <span>Agents</span>
           </button>
 
           <button
@@ -253,7 +255,7 @@
                 <path d="M6.4 8l2.5 2-2.5 2M10.5 12h3.1M14.2 7.2h.01" />
               </svg>
             </span>
-            <span>Claude &amp; Codex</span>
+            <span>CLI</span>
           </button>
 
           <button
@@ -286,7 +288,7 @@
                 <path d="M3.6 10h12.8M10 3.2c2.2 2.4 2.2 11.2 0 13.6M10 3.2c-2.2 2.4-2.2 11.2 0 13.6" />
               </svg>
             </span>
-            <span>Browser (Aside)</span>
+            <span>Browser</span>
           </button>
 
           <button
@@ -428,7 +430,7 @@
                 <path d="M7.6 3.8v12.4" />
               </svg>
             </button>
-            <strong id="breadcrumb-view">Current thread</strong>
+            <strong id="breadcrumb-view">Chat</strong>
             <button
               class="button quiet crumb-project-btn"
               id="workspace-trigger"
@@ -499,7 +501,7 @@
                   data-split-target="files"
                 >
                   <strong>Files &amp; Editor</strong>
-                  <span>Browse files &amp; edit code side-by-side</span>
+                  <span>Browse and edit files side-by-side</span>
                 </button>
                 <button
                   type="button"
@@ -507,8 +509,8 @@
                   role="menuitem"
                   data-split-target="aside"
                 >
-                  <strong>Browser (Aside)</strong>
-                  <span>Open Recode Aside alongside the current tab</span>
+                  <strong>Browser</strong>
+                  <span>Open a live preview alongside chat</span>
                 </button>
                 <button
                   type="button"
@@ -516,8 +518,8 @@
                   role="menuitem"
                   data-split-target="rl"
                 >
-                  <strong>RL Studio (PufferLib)</strong>
-                  <span>Train policies &amp; inspect rewards next to chat</span>
+                  <strong>RL Studio</strong>
+                  <span>Train policies next to chat</span>
                 </button>
                 <button
                   type="button"
@@ -525,8 +527,8 @@
                   role="menuitem"
                   data-split-target="cli"
                 >
-                  <strong>Claude &amp; Codex CLI</strong>
-                  <span>Run embedded CLI right next to your thread</span>
+                  <strong>CLI</strong>
+                  <span>Run Claude or Codex next to chat</span>
                 </button>
                 <button
                   type="button"
@@ -534,8 +536,8 @@
                   role="menuitem"
                   data-split-target="sandbox"
                 >
-                  <strong>Instant Sandbox</strong>
-                  <span>Inspect isolated VM runs side-by-side</span>
+                  <strong>Sandbox</strong>
+                  <span>Run Linux commands side-by-side</span>
                 </button>
                 <button
                   type="button"
@@ -543,8 +545,8 @@
                   role="menuitem"
                   data-split-target="swarm"
                 >
-                  <strong>Orchestration</strong>
-                  <span>Tune routing &amp; live harness side-by-side</span>
+                  <strong>Agents</strong>
+                  <span>Inspect routing and roles</span>
                 </button>
                 <button
                   type="button"
@@ -552,8 +554,8 @@
                   role="menuitem"
                   data-split-target="sessions"
                 >
-                  <strong>Saved sessions</strong>
-                  <span>Browse past threads without leaving chat</span>
+                  <strong>History</strong>
+                  <span>Browse past conversations</span>
                 </button>
                 <button
                   type="button"
@@ -561,8 +563,8 @@
                   role="menuitem"
                   data-split-target="session"
                 >
-                  <strong>Current thread</strong>
-                  <span>Pin the live thread to the right pane</span>
+                  <strong>Chat</strong>
+                  <span>Pin chat to the right pane</span>
                 </button>
                 <button
                   type="button"
@@ -732,40 +734,38 @@
                 id="session-config"
               >
                 <summary class="session-config-heading">
-                  <span>Session setup</span>
-                  <span id="mode-label">Preparing session</span>
+                  <span>Session</span>
+                  <span id="mode-label">Starting</span>
                 </summary>
                 <div class="session-config-body">
                   <dl class="session-config-grid">
                     <div>
                       <dt>Project</dt>
-                      <dd id="start-project">Unknown</dd>
+                      <dd id="start-project">—</dd>
                     </div>
                     <div>
-                      <dt>Provider / model</dt>
-                      <dd id="start-model">Unknown</dd>
+                      <dt>Model</dt>
+                      <dd id="start-model">—</dd>
                     </div>
                     <div>
                       <dt>Permissions</dt>
-                      <dd id="start-gate">Unknown</dd>
+                      <dd id="start-gate">—</dd>
                     </div>
                     <div>
                       <dt>Sandbox</dt>
-                      <dd id="start-booth">Unknown</dd>
+                      <dd id="start-booth">—</dd>
                     </div>
                   </dl>
                   <p id="start-note">
-                    Waiting for the local session configuration.
+                    Waiting for session configuration.
                   </p>
                 </div>
               </details>
 
               <section class="demo-note" id="demo-note" hidden>
-                <strong>Offline Demo</strong>
+                <strong>Demo mode</strong>
                 <p>
-                  Fixed scripted conversation in a temporary project — no AI
-                  provider is contacted. Send “Help me choose a database”, then
-                  answer the prompt.
+                  Fixed scripted walkthrough in a temporary workspace. Send “Help me choose a database” to try it.
                 </p>
               </section>
 
@@ -894,42 +894,42 @@
                     <p class="ascii-caption" id="ascii-caption" hidden></p>
                     <div class="empty-logo" id="empty-logo" aria-hidden="true">
                       <svg
-                        width="48"
-                        height="48"
+                        width="52"
+                        height="52"
                         viewBox="0 0 40 40"
                         fill="none"
                       >
-                        <rect
-                          width="40"
-                          height="40"
-                          rx="11"
-                          fill="#1b1a25"
-                          stroke="#36344a"
-                          stroke-width="1.4"
+                        <defs>
+                          <radialGradient id="orb-grad-hero" cx="36%" cy="32%" r="68%">
+                            <stop offset="0%" stop-color="#ecfdf5" />
+                            <stop offset="28%" stop-color="#a7f3d0" />
+                            <stop offset="68%" stop-color="#8b7cf6" />
+                            <stop offset="100%" stop-color="#1c1836" />
+                          </radialGradient>
+                        </defs>
+                        <circle cx="20" cy="20" r="16" fill="url(#orb-grad-hero)" />
+                        <circle
+                          cx="20"
+                          cy="20"
+                          r="15.3"
+                          stroke="#ffffff"
+                          stroke-opacity="0.22"
+                          stroke-width="1"
                         />
-                        <polygon
-                          points="20,6 32,13 32,27 20,34 8,27 8,13"
-                          fill="#a7f3d0"
-                          fill-opacity="0.12"
-                          stroke="#c4b5fd"
-                          stroke-width="1.6"
-                          stroke-linejoin="round"
+                        <ellipse
+                          cx="14.5"
+                          cy="13"
+                          rx="4.6"
+                          ry="2.6"
+                          transform="rotate(-26 14.5 13)"
+                          fill="#ffffff"
+                          fill-opacity="0.38"
                         />
-                        <path
-                          d="M15.5 26V13.5h5.8a3.6 3.6 0 0 1 0 7.2h-5.8M20.5 20.7L25 26"
-                          stroke="#f3f1f8"
-                          stroke-width="2.1"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                        />
-                        <circle cx="26.5" cy="13" r="2.1" fill="#a7f3d0" />
                       </svg>
                     </div>
-                    <h2 id="empty-title">What would you like to build?</h2>
+                    <h2 id="empty-title">What are we building?</h2>
                     <p>
-                      Pick <strong>Fast</strong> for quick edits,
-                      <strong>Plan</strong> to map things out safely first, or
-                      <strong>Team</strong> for parallel helpers and review.
+                      Ask a question, edit files, or run code right here.
                     </p>
                     <div class="suggestions" id="suggestions">
                       <button
@@ -949,7 +949,7 @@
                     </div>
                     <div class="onboarding-card" id="onboarding-card" hidden>
                       <div class="onboarding-head">
-                        <strong>Quick start in 10 seconds</strong>
+                        <strong>Connect a model</strong>
                         <button
                           type="button"
                           class="button quiet tiny"
@@ -959,9 +959,7 @@
                         </button>
                       </div>
                       <p class="orch-config-sub" id="onboarding-desc">
-                        Connect Claude / OpenAI / OpenRouter keys or use your
-                        already-installed CLI tools directly in isolated
-                        snapshots.
+                        Add an API key or load a local WebGPU model.
                       </p>
                       <div class="onboarding-actions" id="onboarding-actions"></div>
                     </div>
@@ -1012,7 +1010,7 @@
                 <textarea
                   id="prompt"
                   rows="3"
-                  placeholder="Ask Recodeing to explore, plan, or edit code… (/ commands, @ files)"
+                  placeholder="Ask anything… (/ commands, @ files)"
                   maxlength="12000"
                   required
                 ></textarea>
@@ -1143,8 +1141,8 @@
 
                     <div class="delivery">
                       <select id="delivery" aria-label="Message delivery" hidden>
-                        <option value="line_up">Queue turn</option>
-                        <option value="punch_in">Steer turn</option>
+                        <option value="line_up">Queue</option>
+                        <option value="punch_in">Steer</option>
                       </select>
                       <button
                         type="button"
@@ -1154,7 +1152,7 @@
                         aria-expanded="false"
                         aria-label="Message delivery"
                       >
-                        <span id="delivery-label">Queue turn</span>
+                        <span id="delivery-label">Queue</span>
                         <svg
                           class="caret-svg"
                           width="12"
@@ -1177,7 +1175,7 @@
                         aria-label="Message delivery mode"
                         hidden
                       >
-                        <div class="orch-menu-title">Turn delivery</div>
+                        <div class="orch-menu-title">Delivery</div>
                         <button
                           type="button"
                           class="delivery-choice active"
@@ -1185,8 +1183,8 @@
                           aria-checked="true"
                           data-delivery="line_up"
                         >
-                          <strong>Queue turn</strong>
-                          <span>Wait for the current turn to finish before sending</span>
+                          <strong>Queue</strong>
+                          <span>Send after the current reply finishes</span>
                         </button>
                         <button
                           type="button"
@@ -1195,8 +1193,8 @@
                           aria-checked="false"
                           data-delivery="punch_in"
                         >
-                          <strong>Steer turn</strong>
-                          <span>Send immediately to redirect the running turn</span>
+                          <strong>Steer</strong>
+                          <span>Redirect the active turn immediately</span>
                         </button>
                       </div>
                     </div>
@@ -1212,7 +1210,7 @@
                       id="cut"
                       disabled
                     >
-                      Stop turn
+                      Stop
                     </button>
                     <button
                       type="submit"
@@ -1220,7 +1218,7 @@
                       id="send"
                       disabled
                     >
-                      Send task
+                      Send
                     </button>
                   </div>
                 </div>
@@ -1236,8 +1234,8 @@
             >
               <div class="secondary-head">
                 <div>
-                  <h1 id="saved-sessions-title">Saved sessions</h1>
-                  <p>Resume an earlier conversation or start a fresh thread.</p>
+                  <h1 id="saved-sessions-title">History</h1>
+                  <p>Resume a past conversation or start a new chat.</p>
                 </div>
                 <div class="secondary-actions">
                   <button
@@ -1245,7 +1243,7 @@
                     class="button primary"
                     id="saved-sessions-new"
                   >
-                    + New session
+                    + New chat
                   </button>
                   <button
                     type="button"
@@ -1271,10 +1269,9 @@
             >
               <div class="secondary-head">
                 <div>
-                  <h1 id="swarm-title">Orchestration &amp; Swarm roles</h1>
+                  <h1 id="swarm-title">Agents</h1>
                   <p>
-                    Switch live modes from the composer bar, or run a full
-                    multi-role CLI swarm with <code>recode --swarm</code>.
+                    Switch between Fast, Plan, and Team modes, or run multi-agent workflows.
                   </p>
                 </div>
                 <span class="session-state">Standby</span>
@@ -1290,8 +1287,7 @@
                   </div>
                   <h2>Investigator</h2>
                   <p id="role-status-investigator">
-                    Maps project architecture, files, dependencies, and
-                    assumptions read-only.
+                    Explores files and architecture read-only before planning.
                   </p>
                 </article>
                 <article class="swarm-card">
@@ -1301,8 +1297,7 @@
                   </div>
                   <h2>Test Scout</h2>
                   <p id="role-status-scout">
-                    Locates existing test harnesses, fixtures, and acceptance
-                    invariants.
+                    Finds relevant tests and project checks.
                   </p>
                 </article>
                 <article class="swarm-card">
@@ -1314,8 +1309,7 @@
                   </div>
                   <h2>Builder</h2>
                   <p id="role-status-builder">
-                    Implements targeted changes inside an isolated workspace
-                    copy.
+                    Makes focused edits inside an isolated copy.
                   </p>
                 </article>
                 <article class="swarm-card">
@@ -1327,20 +1321,19 @@
                   </div>
                   <h2>Reviewer</h2>
                   <p id="role-status-reviewer">
-                    Verifies diffs, lint checks, and test results before
-                    handoff.
+                    Verifies diffs and checks before applying changes.
                   </p>
                 </article>
               </div>
 
               <div class="orch-live-feed" id="orch-live-feed">
                 <div class="orch-live-feed-item">
-                  <span>Live activity feed standing by — run a task in Plan, Team, or Auto mode.</span>
+                  <span>Waiting for a Plan or Team task.</span>
                   <span class="orch-live-feed-meta">Standby</span>
                 </div>
               </div>
 
-              <div class="orch-subtabs" role="tablist" aria-label="Orchestration tools">
+              <div class="orch-subtabs" role="tablist" aria-label="Agent tools">
                 <button
                   type="button"
                   class="orch-subtab active"
@@ -1349,7 +1342,7 @@
                   role="tab"
                   aria-selected="true"
                 >
-                  Routing &amp; Workers
+                  Routing
                 </button>
                 <button
                   type="button"
@@ -1359,7 +1352,7 @@
                   role="tab"
                   aria-selected="false"
                 >
-                  A/B Model Arena
+                  Compare
                 </button>
                 <button
                   type="button"
@@ -1369,7 +1362,7 @@
                   role="tab"
                   aria-selected="false"
                 >
-                  Learn Rules
+                  Optimize
                 </button>
               </div>
 
@@ -1377,20 +1370,17 @@
               <div class="orch-config-grid">
                 <section class="orch-config-card">
                   <div class="card-label">
-                    <span>Auto Router (strands-decider)</span>
+                    <span>Auto Router</span>
                     <span class="provider-badge" id="decider-status-pill"
                       >Heuristic fallback</span
                     >
                   </div>
-                  <h3>System 1 Prompt Router</h3>
+                  <h3>Smart Mode Router</h3>
                   <p class="orch-config-sub">
-                    When Orchestrator is set to <strong>Auto</strong>, routes
-                    each task to <strong>Fast</strong>, <strong>Plan</strong>,
-                    or <strong>Team</strong> before starting. Low confidence
-                    safely plans first.
+                    When set to <strong>Auto</strong>, picks <strong>Fast</strong>, <strong>Plan</strong>, or <strong>Team</strong> per request.
                   </p>
                   <label class="orch-field">
-                    <span>Loopback Strands Decider URL</span>
+                    <span>Router URL (optional)</span>
                     <input
                       id="decider-url-input"
                       type="url"
@@ -1415,20 +1405,18 @@
                     </div>
                   </label>
                   <div class="orch-route-meta" id="last-route-summary">
-                    Last route: Waiting for Auto mode turn.
+                    Last route: waiting for an Auto turn.
                   </div>
                 </section>
 
                 <section class="orch-config-card">
                   <div class="card-label">
-                    <span>Post-Conditions</span>
-                    <span class="provider-badge">Diff check &amp; retry</span>
+                    <span>Verified Checks</span>
+                    <span class="provider-badge">Test &amp; retry</span>
                   </div>
-                  <h3>Verified Check &amp; Model Escalation</h3>
+                  <h3>Test Check &amp; Fallback Model</h3>
                   <p class="orch-config-sub">
-                    Automatically runs your check command inside the sub-agent
-                    snapshot before returning a diff, retrying with a stronger
-                    model if needed.
+                    Runs your check command on changes before returning a diff, retrying on a stronger model if needed.
                   </p>
                   <div class="verify-presets" id="verify-presets">
                     <button
@@ -1498,25 +1486,23 @@
 
                 <section class="orch-config-card">
                   <div class="card-label">
-                    <span>Worker Runtime</span>
-                    <span class="provider-badge">Multi-CLI team</span>
+                    <span>CLI Workers</span>
+                    <span class="provider-badge">Local CLIs</span>
                   </div>
                   <h3>External CLI Workers</h3>
                   <p class="orch-config-sub">
-                    Run sub-agent tasks through installed local CLIs inside
-                    isolated snapshot folders; status &amp; diffs still require
-                    review.
+                    Run helper tasks with your local Claude or Codex CLI in isolated workspace copies.
                   </p>
                   <div class="cli-worker-pills" id="cli-workers-list"></div>
                   <label class="orch-field">
-                    <span>Sub-Agent Execution Runtime</span>
+                    <span>Sub-Agent Runtime</span>
                     <select id="cli-worker-select">
-                      <option value="">Native API Sub-Agents (default)</option>
+                      <option value="">Built-in API agents (default)</option>
                       <option value="claude">
-                        Claude Code CLI (isolated snapshot)
+                        Claude Code CLI
                       </option>
                       <option value="codex">
-                        Codex CLI (isolated snapshot)
+                        Codex CLI
                       </option>
                     </select>
                   </label>
@@ -1529,7 +1515,7 @@
                   class="button primary"
                   id="orch-config-save"
                 >
-                  Save orchestration settings
+                  Save settings
                 </button>
                 <div
                   class="models-banner"
@@ -1542,17 +1528,15 @@
               <div id="orch-panel-arena" hidden>
                 <div class="orch-config-card orch-panel-card">
                   <div class="card-label">
-                    <span>A/B Benchmark Arena</span>
-                    <span class="provider-badge">Isolated comparison</span>
+                    <span>Model Comparison</span>
+                    <span class="provider-badge">Side-by-side</span>
                   </div>
-                  <h3>Compare Two Model Mixes Side-by-Side</h3>
+                  <h3>Compare Two Models Side-by-Side</h3>
                   <p class="orch-config-sub">
-                    Benchmark a coding task across Mix A vs Mix B (optionally
-                    with a post-condition test check) and compare speed,
-                    pass/fail, and output side-by-side.
+                    Run the same prompt on Model A and Model B to compare speed, quality, and test results.
                   </p>
                   <label class="orch-field">
-                    <span>Benchmark task prompt</span>
+                    <span>Task prompt</span>
                     <input
                       id="arena-task-input"
                       type="text"
@@ -1562,11 +1546,11 @@
                   </label>
                   <div class="routing-grid">
                     <label class="orch-field">
-                      <span>Mix A (Lead Model)</span>
+                      <span>Model A</span>
                       <select id="arena-mix-a"></select>
                     </label>
                     <label class="orch-field">
-                      <span>Mix B (Challenger Model)</span>
+                      <span>Model B</span>
                       <select id="arena-mix-b"></select>
                     </label>
                   </div>
@@ -1576,7 +1560,7 @@
                       class="button primary"
                       id="arena-run-btn"
                     >
-                      Run A/B Comparison
+                      Compare
                     </button>
                     <div
                       class="models-banner"
@@ -1591,14 +1575,14 @@
               <div id="orch-panel-learn" hidden>
                 <div class="orch-config-card orch-panel-card" id="protein-card">
                   <div class="card-label">
-                    <span>Protein Pareto Harness Optimizer</span>
+                    <span>Auto-Tune Settings</span>
                     <span class="provider-badge" id="protein-count-badge"
-                      >0 trials · 0 Pareto</span
+                      >0 trials · 0 best</span
                     >
                   </div>
-                  <h3>Cost-Aware Bayesian Search (PufferLib CARBS)</h3>
+                  <h3>Speed vs. Accuracy Optimizer</h3>
                   <p class="orch-config-sub">
-                    Fits a Matérn-3/2 + linear Gaussian Process over confidence threshold, verification retries, handoff cutoff, and sandbox preference to map your repo's Pass-Rate vs. Latency Pareto frontier.
+                    Balances latency and pass rate across retry, routing, and sandbox settings.
                   </p>
                   <div class="protein-canvas-wrap">
                     <canvas
@@ -1606,15 +1590,15 @@
                       class="protein-pareto-canvas"
                       width="640"
                       height="240"
-                      aria-label="Protein Pareto Frontier scatter chart"
+                      aria-label="Speed vs accuracy optimization chart"
                     ></canvas>
                   </div>
                   <div class="protein-meta-grid">
                     <div class="orch-route-meta" id="protein-selected-summary">
-                      Select any dot on the Pareto curve or run a sweep to inspect configurations.
+                      Click any point on the chart or run a sweep to inspect settings.
                     </div>
                     <div class="orch-route-meta" id="protein-next-summary">
-                      Next CARBS candidate pending first sweep.
+                      Run a sweep to generate recommendations.
                     </div>
                   </div>
                   <div class="protein-presets">
@@ -1623,21 +1607,21 @@
                       class="button secondary btn-xs"
                       id="protein-preset-cheap"
                     >
-                      Cheapest Frontier
+                      Fastest
                     </button>
                     <button
                       type="button"
                       class="button secondary btn-xs"
                       id="protein-preset-balanced"
                     >
-                      Balanced Frontier
+                      Balanced
                     </button>
                     <button
                       type="button"
                       class="button secondary btn-xs"
                       id="protein-preset-max"
                     >
-                      Max Accuracy Frontier
+                      Most Accurate
                     </button>
                   </div>
                   <div class="orch-save-bar">
@@ -1646,7 +1630,7 @@
                       class="button primary"
                       id="protein-sweep-btn"
                     >
-                      Run Protein Sweep (+8)
+                      Run Sweep (+8)
                     </button>
                     <button
                       type="button"
@@ -1673,15 +1657,14 @@
 
                 <div class="orch-config-card orch-panel-card">
                   <div class="card-label">
-                    <span>Harness Optimizer</span>
+                    <span>Project Rules</span>
                     <span class="provider-badge" id="learn-takes-badge"
                       >0 sessions scanned</span
                     >
                   </div>
-                  <h3>Self-Improving Project Rules (<code>.recode/rules.md</code>)</h3>
+                  <h3>Suggested Rules (<code>.recode/rules.md</code>)</h3>
                   <p class="orch-config-sub">
-                    Analyzes your project stack and recent sessions to suggest
-                    high-leverage rules preventing repeated errors.
+                    Suggests reusable project rules based on your stack and past runs.
                   </p>
                   <div class="learn-list" id="learn-suggestions-list"></div>
                   <div class="orch-save-bar">
@@ -1718,9 +1701,9 @@
             >
               <div class="secondary-head">
                 <div>
-                  <h1 id="sandbox-title">Instant Sandbox</h1>
+                  <h1 id="sandbox-title">Sandbox</h1>
                   <p>
-                    Run commands and test packages safely in an isolated copy of your project. Your real files stay untouched.
+                    Run commands and tests in an isolated copy of your project.
                   </p>
                 </div>
                 <span class="session-state" id="sandbox-status-pill">Off</span>
@@ -1763,10 +1746,10 @@
               </div>
 
               <details class="sandbox-advanced" id="sandbox-advanced">
-                <summary>Distro Rootfs &amp; Wisp Network Settings (Unkernel Browser OS)</summary>
+                <summary>Network &amp; image settings</summary>
                 <div class="sandbox-advanced-grid">
                   <label class="orch-field">
-                    <span>Custom Distro .erofs URL (optional)</span>
+                    <span>Custom rootfs URL (optional)</span>
                     <input
                       id="sandbox-distro-url"
                       type="url"
@@ -1774,7 +1757,7 @@
                     />
                   </label>
                   <label class="orch-field">
-                    <span>Wisp Proxy wss:// URL (optional)</span>
+                    <span>Wisp proxy URL (optional)</span>
                     <input
                       id="sandbox-wisp-url"
                       type="url"
@@ -1786,21 +1769,21 @@
 
               <div class="sandbox-console-card">
                 <div class="sandbox-console-bar">
-                  <span class="sandbox-console-label">Workspace mounted at <code>/work</code></span>
+                  <span class="sandbox-console-label">Workspace: <code>/work</code></span>
                   <div class="sandbox-quick-cmds" id="sandbox-quick-cmds">
                     <button
                       type="button"
                       class="sandbox-quick-btn"
                       data-sb-cmd="uname -srm && cat /etc/os-release 2>/dev/null | head -n 2"
                     >
-                      Check environment
+                      System info
                     </button>
                     <button
                       type="button"
                       class="sandbox-quick-btn"
                       data-sb-cmd="ls -la /work"
                     >
-                      List my files
+                      List files
                     </button>
                     <button
                       type="button"
@@ -1814,7 +1797,7 @@
                       class="sandbox-quick-btn"
                       data-sb-cmd="which sh python3 node apk apt-get 2>/dev/null || true"
                     >
-                      Check tools
+                      Tools
                     </button>
                     <button
                       type="button"
@@ -1825,7 +1808,7 @@
                     </button>
                   </div>
                 </div>
-                <pre class="sandbox-output" id="sandbox-output">Click "Start Sandbox" above — or click any quick button — to spin up a clean Linux workspace in under a second.</pre>
+                <pre class="sandbox-output" id="sandbox-output">Start the sandbox or click a quick command to open a Linux terminal.</pre>
                 <form class="sandbox-cmd-form" id="sandbox-cmd-form">
                   <span class="sandbox-prompt-mark mono" aria-hidden="true">$</span>
                   <input
@@ -1833,7 +1816,7 @@
                     type="text"
                     maxlength="8192"
                     autocomplete="off"
-                    placeholder="Type any command (e.g. ls, python3 --version, apk add curl)…"
+                    placeholder="Run a command (ls, python3 main.py, node -e …)"
                     disabled
                   />
                   <button
@@ -1857,10 +1840,9 @@
             >
               <div class="secondary-head">
                 <div>
-                  <h1 id="cli-title">Claude &amp; Codex CLI</h1>
+                  <h1 id="cli-title">CLI</h1>
                   <p>
-                    Run local <code>claude</code> or <code>codex</code> directly inside
-                    this workspace with your active permission tier.
+                    Run local <code>claude</code> or <code>codex</code> in your workspace.
                   </p>
                 </div>
                 <div class="secondary-actions">
@@ -1977,10 +1959,9 @@
             >
               <div class="secondary-head">
                 <div>
-                  <h1 id="aside-title">Recode Aside</h1>
+                  <h1 id="aside-title">Browser</h1>
                   <p>
-                    Isolated Chrome Agent Browser with human-in-the-loop Take Over,
-                    per-origin safety gates, local memory, and Google WebMCP.
+                    Isolated browser tab with Take Over and per-site permissions.
                   </p>
                 </div>
                 <div class="secondary-actions">
@@ -2242,7 +2223,7 @@
                 <div>
                   <h1 id="rl-title">RL Studio</h1>
                   <p>
-                    PufferLib-compatible vectorized CPU PPO trainer, live canvas preview, Human Take Over, Protein PPO auto-tune, and one-click C export.
+                    Train and test RL policies live, or export to C.
                   </p>
                 </div>
                 <div class="aside-head-badges">
@@ -2391,15 +2372,15 @@
               <div class="panel-card files-panel-card">
                 <div class="panel-header files-header">
                   <div>
-                    <h2 id="files-root-label">Workspace Files &amp; Editor</h2>
+                    <h2 id="files-root-label">Files</h2>
                     <p class="files-subtitle">
-                      Browse, edit, save, import real projects (Local Folder / GitHub / .zip), or test directly inside Instant Sandbox.
+                      Edit files, import a folder or GitHub repo, and run in Sandbox.
                     </p>
                   </div>
                   <div class="files-header-actions">
                     <span class="session-state" id="files-count-pill">0 files</span>
                     <button type="button" class="button secondary btn-xs" id="files-new-btn">
-                      + New File
+                      + New
                     </button>
                     <button type="button" class="button quiet btn-xs" id="files-import-toggle">
                       Import
@@ -2416,7 +2397,7 @@
                 <div class="files-import-bar" id="files-import-bar" hidden>
                   <div class="files-import-actions">
                     <button type="button" class="button secondary btn-xs" id="import-folder-btn">
-                      Open Local Folder
+                      Open Folder
                     </button>
                     <button type="button" class="button secondary btn-xs" id="import-zip-btn">
                       Import .zip
@@ -2426,16 +2407,16 @@
                       <input
                         type="text"
                         id="import-gh-input"
-                        placeholder="owner/repo (e.g. pithings/unkernel)"
+                        placeholder="owner/repo"
                         aria-label="GitHub repository owner/repo"
                       />
                       <button type="button" class="button primary btn-xs" id="import-gh-btn">
-                        Load GitHub Repo
+                        Load Repo
                       </button>
                     </div>
                   </div>
                   <div class="files-import-status" id="files-import-status">
-                    Tip: drop a .zip archive here or load any public GitHub repo into Browser OS OPFS &amp; /work.
+                    Drop a .zip, open a local folder, or load any public GitHub repo.
                   </div>
                 </div>
 
@@ -2463,7 +2444,7 @@
                           Save
                         </button>
                         <button type="button" class="button secondary btn-xs" id="editor-run-btn" disabled>
-                          Run in Sandbox
+                          Run
                         </button>
                         <button type="button" class="button quiet btn-xs" id="editor-delete-btn" disabled>
                           Delete
@@ -2639,7 +2620,7 @@
     >
       <div class="theme-pop-head">
         <div>
-          <strong>Appearance &amp; Mods</strong>
+          <strong>Appearance</strong>
           <small id="theme-active-summary">Prism Craft · Clean Sans</small>
         </div>
         <div class="theme-pop-actions">
@@ -2678,11 +2659,11 @@
 
       <div class="theme-pop-section" id="backdrop-controls">
         <div class="theme-pop-label">
-          <span>Animated Backdrop &amp; Time</span>
+          <span>Backdrop &amp; Lighting</span>
         </div>
         <label class="ascii-toggle-row">
           <input type="checkbox" id="backdrop-toggle" checked />
-          <span>Show animated pixel-art scene behind frosted glass</span>
+          <span>Animated backdrop</span>
         </label>
         <div class="font-pills" id="scene-time-pills">
           <button type="button" class="font-pill active" data-scene-time="auto">
@@ -2753,8 +2734,8 @@
     >
       <div class="theme-pop-head">
         <div>
-          <strong>Models &amp; Subscriptions</strong>
-          <small>Connect Claude, OpenAI, OpenRouter, custom models &amp; mix helper agents</small>
+          <strong>Models</strong>
+          <small>Connect an API key, load a local WebGPU model, or add a custom endpoint.</small>
         </div>
         <button
           type="button"
@@ -2770,37 +2751,37 @@
 
       <div class="theme-pop-section">
         <div class="theme-pop-label">
-          <span>Orchestrator &amp; Sub-Agent Mix</span>
+          <span>Model routing</span>
         </div>
         <div class="routing-grid">
           <label class="routing-field">
-            <span>Orchestrator (Lead)</span>
+            <span>Lead model</span>
             <select id="orch-lead-select"></select>
           </label>
           <label class="routing-field">
-            <span>Sub-Agents (Scouts &amp; Builders)</span>
+            <span>Helper models</span>
             <select id="orch-sub-select"></select>
           </label>
         </div>
         <div class="routing-actions">
           <button type="button" class="button primary btn-xs" id="orch-models-apply">
-            Apply model mix
+            Apply
           </button>
-          <span class="theme-pop-hint">Mix e.g. Fable 5.2 lead + GPT-6.2 helpers</span>
+          <span class="theme-pop-hint">Pair different lead and helper models</span>
         </div>
       </div>
 
       <div class="theme-pop-section">
         <div class="theme-pop-label">
-          <span>Connected Accounts (saved in 0600 owner-only lockbox)</span>
+          <span>Connected accounts</span>
         </div>
         <div class="providers-list" id="providers-list"></div>
       </div>
 
       <div class="theme-pop-section">
         <div class="theme-pop-label">
-          <span>Add Any Custom Model</span>
-          <span class="theme-pop-hint">Any ID supported by your provider</span>
+          <span>Custom model</span>
+          <span class="theme-pop-hint">Any provider model ID</span>
         </div>
         <form class="custom-model-form" id="custom-model-form">
           <select id="custom-model-provider" aria-label="Provider">
@@ -2813,7 +2794,7 @@
             id="custom-model-id"
             type="text"
             maxlength="256"
-            placeholder="Model ID (e.g. fable-5.2, gpt-6.2)"
+            placeholder="Model ID (e.g. claude-sonnet-4, gpt-5)"
             required
           />
           <button type="submit" class="button secondary btn-xs">+ Add</button>
@@ -2823,25 +2804,25 @@
 
       <div class="theme-pop-section" id="webgpu-card">
         <div class="theme-pop-label">
-          <span>In-Browser WebGPU Brain &amp; Wasm OS</span>
+          <span>Local WebGPU model</span>
           <span class="provider-badge" id="webgpu-status-badge">Probing GPU</span>
         </div>
         <p class="provider-row-hint" id="webgpu-adapter-info">
-          Checking hardware WebGPU adapter (`navigator.gpu`) and `recode-wasm` OPFS harness…
+          Checking WebGPU support and local browser runtime…
         </p>
         <div class="webgpu-meta-row">
           <select id="webgpu-model-select" aria-label="In-Browser WebGPU Model"></select>
-          <span class="provider-badge" id="wasm-runtime-badge">Wasm standby</span>
+          <span class="provider-badge" id="wasm-runtime-badge">Standby</span>
         </div>
         <div class="routing-actions webgpu-actions">
           <button type="button" class="button secondary btn-xs" id="webgpu-bench-btn">
-            Run WGSL GPU Check
+            Check GPU
           </button>
           <button type="button" class="button primary btn-xs" id="webgpu-load-btn">
-            Load WebGPU Brain
+            Load model
           </button>
           <button type="button" class="button quiet btn-xs" id="wasm-check-btn">
-            Verify recode-wasm
+            Check runtime
           </button>
         </div>
         <div class="webgpu-progress-track" id="webgpu-progress-wrap" hidden>
@@ -2850,11 +2831,11 @@
         <div class="models-banner" id="webgpu-feedback" hidden></div>
         <div class="byok-section" id="byok-section">
           <div class="theme-pop-label">
-            <span>Browser OS Frontier Key (BYOK · Zero Server)</span>
+            <span>API Key (Browser-only)</span>
             <span class="provider-badge" id="byok-status-badge">Off</span>
           </div>
           <p class="provider-row-hint">
-            Use OpenRouter, Anthropic, or OpenAI directly from Browser OS in the same 4-step edit → Unkernel test loop. Keys stay only in your browser.
+            Connect OpenRouter, Anthropic, or OpenAI directly in the browser. Keys never leave your device.
           </p>
           <div class="byok-grid">
             <select id="byok-provider" aria-label="BYOK provider">
@@ -2878,14 +2859,14 @@
           <div class="byok-actions">
             <label class="byok-remember-label">
               <input type="checkbox" id="byok-persist" />
-              <span>Remember in localStorage</span>
+              <span>Remember key</span>
             </label>
             <div class="byok-btn-group">
               <button type="button" class="button primary btn-xs" id="byok-save-btn">
-                Enable BYOK
+                Save key
               </button>
               <button type="button" class="button quiet btn-xs" id="byok-clear-btn">
-                Clear Key
+                Clear
               </button>
             </div>
           </div>
@@ -2893,25 +2874,24 @@
         <div class="native-install-row">
           <code class="native-install-cmd" id="native-install-cmd">curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh</code>
           <button type="button" class="button quiet btn-xs" id="copy-install-cmd-btn">
-            Copy CLI Install
+            Copy install
           </button>
         </div>
       </div>
 
       <div class="theme-pop-section">
         <div class="theme-pop-label">
-          <span>MCP Code Mode (dogu)</span>
+          <span>MCP Tools (dogu)</span>
           <span class="provider-badge" id="dogu-status-badge">Checking</span>
         </div>
         <p class="provider-row-hint" id="dogu-hint">
-          Run MCP servers as TypeScript code-mode tools via New1Direction/dogu
-          to cut token usage up to 74%.
+          Run MCP servers through dogu code-mode to reduce context overhead.
         </p>
         <div class="routing-actions">
           <button type="button" class="button secondary btn-xs" id="dogu-toggle-btn">
             Enable dogu MCP
           </button>
-          <span class="theme-pop-hint">Zero unused tool manuals in context</span>
+          <span class="theme-pop-hint">Loads only the tools needed</span>
         </div>
       </div>
     </aside>
@@ -2925,8 +2905,8 @@
     >
       <div class="theme-pop-head">
         <div>
-          <strong>Switch Workspace</strong>
-          <small>Open another local project folder without restarting</small>
+          <strong>Workspace</strong>
+          <small>Switch project folder or export your workspace.</small>
         </div>
         <button
           type="button"
@@ -2956,14 +2936,14 @@
       </form>
       <div class="theme-pop-section">
         <div class="theme-pop-label">
-          <span>Browser OS &amp; Local Bridge</span>
-          <span class="theme-pop-hint">OPFS &lt;-&gt; Local</span>
+          <span>Export</span>
+          <span class="theme-pop-hint">Archive</span>
         </div>
         <div class="workspace-bridge-row">
           <button type="button" class="button secondary btn-xs" id="export-zip-btn">
-            Export Workspace (.zip)
+            Export .zip
           </button>
-          <span class="theme-pop-hint">Local CLI: <code>recode dashboard</code></span>
+          <span class="theme-pop-hint">CLI: <code>recode dashboard</code></span>
         </div>
       </div>
     </aside>
@@ -2977,8 +2957,8 @@
     >
       <div class="theme-pop-head">
         <div>
-          <strong>Review Changes &amp; Checkpoints</strong>
-          <small>Inspect diffs per file, revert individual edits, or rewind to a checkpoint</small>
+          <strong>Changes</strong>
+          <small>Review diffs, commit, or rewind to a checkpoint.</small>
         </div>
         <button
           type="button"
@@ -3024,7 +3004,7 @@
           type="text"
           id="changes-commit-msg"
           maxlength="200"
-          placeholder="Commit message (stages modified/new files)…"
+          placeholder="Commit message…"
           aria-label="Git commit message"
         />
         <button type="button" class="button primary btn-xs" id="changes-commit-btn">
@@ -3036,7 +3016,7 @@
       </div>
       <div class="changes-layout">
         <ul class="changes-file-list" id="changes-file-list"></ul>
-        <div class="changes-diff-preview" id="changes-diff-preview">Select a changed file to inspect its unified diff.</div>
+        <div class="changes-diff-preview" id="changes-diff-preview">Select a changed file to view its diff.</div>
       </div>
     </aside>
 
@@ -3049,8 +3029,8 @@
     >
       <div class="theme-pop-head">
         <div>
-          <strong>Execution Permissions</strong>
-          <small>Controls tool edits, terminal commands &amp; embedded CLI flags</small>
+          <strong>Permissions</strong>
+          <small>Control approvals for edits, commands, and browser actions.</small>
         </div>
         <button
           type="button"
@@ -3075,7 +3055,7 @@
             <strong>Guarded (Ask)</strong>
             <span class="perm-tier-tag">Default</span>
           </div>
-          <span>Require approval before writing files, running commands, or mutating pages.</span>
+          <span>Require approval before editing files, running commands, or changing pages.</span>
         </button>
 
         <button
@@ -3088,7 +3068,7 @@
             <strong>Workspace Auto</strong>
             <span class="perm-tier-tag">Project</span>
           </div>
-          <span>Automatically apply edits inside the active workspace (`acceptEdits` / `--full-auto`).</span>
+          <span>Auto-approve edits inside the active workspace.</span>
         </button>
 
         <button
@@ -3101,13 +3081,13 @@
             <strong>Full Access</strong>
             <span class="perm-tier-tag warn">Unrestricted</span>
           </div>
-          <span>Unrestricted tools, commands, and permissionless CLI execution (`--gate free`).</span>
+          <span>Run tools and commands without confirmation prompts.</span>
         </button>
       </div>
 
       <div class="perm-confirm-bar" id="perm-full-confirm" hidden>
         <p>
-          <strong>Confirm Full Access?</strong> Agents and embedded CLIs can modify files and execute commands without prompts.
+          <strong>Confirm Full Access?</strong> Agents and CLI workers can edit files and run commands without prompts.
         </p>
         <div class="secondary-actions">
           <button type="button" class="button secondary btn-xs" id="perm-full-confirm-btn">
