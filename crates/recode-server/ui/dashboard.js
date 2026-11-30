@@ -318,6 +318,9 @@ const ui = Object.fromEntries(
     "shortcuts-close-btn",
     "composer-at-btn",
     "composer-slash-btn",
+    "composer-offline-bar",
+    "composer-offline-msg",
+    "composer-browser-os-btn",
     "cmdk-modal",
     "cmdk-input",
     "cmdk-list",
@@ -629,6 +632,7 @@ const ORCHESTRATORS = {
 let socket;
 let connected = false;
 let ready = false;
+let authChecked = false;
 let sessionMode = "unknown";
 let activeOrchestrator = "smart";
 let activeEffort = "medium";
@@ -1075,14 +1079,39 @@ function syncComposerReadyState() {
 }
 
 function controls() {
-  ui.send.disabled = !connected || !ready || finishing || ended;
+  const locked = !connected || !ready || finishing || ended;
+  ui.send.disabled = locked;
   ui.send.title = active ? "Queue next (Enter)" : "Send (Enter)";
   ui.cut.disabled = !connected || !firstSent || !active || ended;
   ui.finish.disabled = !connected || !firstSent || finishing || ended;
-  ui.delivery.disabled = !connected || !ready || finishing || ended;
-  ui.prompt.disabled = !connected || !ready || finishing || ended;
+  ui.delivery.disabled = locked;
+  ui.prompt.disabled = locked;
+  if (ui["composer-attach-btn"]) ui["composer-attach-btn"].disabled = locked;
+  if (ui["composer-at-btn"]) ui["composer-at-btn"].disabled = locked;
+  if (ui["composer-slash-btn"]) ui["composer-slash-btn"].disabled = locked;
   if (ui["orchestrator-btn"]) {
-    ui["orchestrator-btn"].disabled = !connected || !ready || finishing || ended || active;
+    ui["orchestrator-btn"].disabled = locked || active;
+  }
+  ui.composer?.classList.toggle("is-disabled", locked);
+  if (ui.prompt) {
+    if (!locked) {
+      ui.prompt.placeholder = "Ask anything… (@ files, / commands, ! shell)";
+    } else if (ended) {
+      ui.prompt.placeholder = "Session ended — start a new session or click Use Browser OS";
+    } else if (authChecked && !connected) {
+      ui.prompt.placeholder = "Session link expired or missing — open the terminal link or click Use Browser OS";
+    } else {
+      ui.prompt.placeholder = "Connecting to session…";
+    }
+  }
+  const showOfflineBar = !standaloneBrowserOs && ((authChecked && !connected) || ended);
+  if (ui["composer-offline-bar"]) {
+    ui["composer-offline-bar"].hidden = !showOfflineBar;
+  }
+  if (showOfflineBar && ui["composer-offline-msg"]) {
+    ui["composer-offline-msg"].textContent = ended
+      ? "This server session ended."
+      : "Session link expired or missing after server restart.";
   }
   syncComposerReadyState();
 }
@@ -3032,8 +3061,8 @@ ui.composer.addEventListener("submit", async (event) => {
       }
     }
     const text = ui.prompt.value;
-    if (!text.trim()) return;
-    const parsed = window.RecodeCommands?.parseInput(text);
+    if (!text.trim() && pendingAttachments.length === 0) return;
+    const parsed = text.trim() ? window.RecodeCommands?.parseInput(text) : null;
     if (parsed && parsed.kind === "command") {
       ui.prompt.value = "";
       syncPromptRows();
@@ -3170,6 +3199,23 @@ ui["composer-slash-btn"]?.addEventListener("click", () => {
   syncComposerReadyState();
   updateSlashPalette();
   ui.prompt.focus();
+});
+
+ui.composer?.addEventListener("click", (event) => {
+  if (!ui.prompt || ui.prompt.disabled) return;
+  if (
+    event.target.closest(
+      "button, select, input, a, textarea, .slash-palette, .orch-menu, .composer-offline-bar",
+    )
+  ) {
+    return;
+  }
+  ui.prompt.focus();
+});
+
+ui["composer-browser-os-btn"]?.addEventListener("click", async () => {
+  await bootStandaloneBrowserOs();
+  ui.prompt?.focus();
 });
 
 const heldSteerKeys = new Set();
@@ -4745,10 +4791,13 @@ function connectSocket(protocols) {
     }
   });
   socket.addEventListener("error", () => {
+    authChecked = true;
     ui["connection-text"].textContent = "Connection failed";
+    controls();
   });
   socket.addEventListener("close", () => {
     connected = false;
+    authChecked = true;
     ui.connection.classList.remove("online");
     ui.connection.classList.add("offline");
     ui["connection-text"].textContent = "Disconnected";
@@ -4844,6 +4893,7 @@ async function init() {
     return;
   }
 
+  authChecked = true;
   setStatus(
     "Link unavailable",
     "Open the single-use link from the launching terminal",
