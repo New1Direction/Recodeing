@@ -1151,6 +1151,25 @@ export async function installStandaloneFetch(): Promise<void> {
     if (pathname.startsWith("/api/threads/")) {
       const storeKey = "__recodeBrowserThreads";
       const list: Array<any> = ((globalThis as any)[storeKey] ||= []);
+      if (pathname.endsWith("/diff")) {
+        const id = pathname.slice("/api/threads/".length, -"/diff".length);
+        const item = list.find((t) => t.id === id);
+        const diffData = JSON.parse(mod.ws_diff_json());
+        const changed = Array.isArray(diffData?.changed_files) ? diffData.changed_files : [];
+        const diffTxt = changed.length > 0
+          ? changed.map((f: any) => `--- ${f.path}\n${f.diff || ""}`).join("\n\n")
+          : "Working tree clean in Browser OS /work.";
+        return jsonResp({
+          ok: true,
+          id,
+          branch: item?.branch || "browser/opfs",
+          files_changed: changed.length,
+          diff: diffTxt,
+        });
+      }
+      if (pathname.endsWith("/pr")) {
+        return jsonResp({ error: "PR creation requires native Git + GitHub CLI (`gh`) mode." }, 400);
+      }
       if (pathname.endsWith("/cancel")) {
         const id = pathname.slice("/api/threads/".length, -"/cancel".length);
         const item = list.find((t) => t.id === id);

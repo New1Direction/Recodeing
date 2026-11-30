@@ -68,9 +68,15 @@ fn draw_status_bar(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
         Some(badge) if !badge.is_empty() => format!(" [{}]", sanitize_terminal_text(badge)),
         _ => String::new(),
     };
+    let mode_label = match s.mode.as_str() {
+        "deep" => "Deep",
+        "plan" => "Plan",
+        "rush" => "Rush",
+        _ => "Smart",
+    };
     let line_text = sanitize_terminal_text(&format!(
-        " Recode{} | {} | gate:{} | {}{} | {}",
-        badge_part, s.model, s.gate_mode, meter, take_part, activity
+        " Recode{} | [{}] | {} | gate:{} | {}{} | {}",
+        badge_part, mode_label, s.model, s.gate_mode, meter, take_part, activity
     ));
     let bar = Paragraph::new(Line::from(Span::styled(
         line_text,

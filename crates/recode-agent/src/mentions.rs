@@ -265,4 +265,47 @@ mod tests {
         assert!(!combined.contains("ENV_SECRET"));
         assert_eq!(res.read_paths, vec![project.join("note.txt")]);
     }
+
+    #[tokio::test]
+    async fn expands_attachment_image_mention_to_image_block() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().to_path_buf();
+        let attach_dir = project.join(".recode").join("attachments");
+        std::fs::create_dir_all(&attach_dir).unwrap();
+        // Minimal valid 1x1 PNG header + signature bytes for extension/byte checks.
+        let png_bytes: &[u8] = &[
+            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H',
+            b'D', b'R', 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, b'I', b'D', b'A', b'T', 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, b'I', b'E', b'N', b'D', 0xAE, 0x42, 0x60, 0x82,
+        ];
+        std::fs::write(attach_dir.join("shot.png"), png_bytes).unwrap();
+        let guard = Arc::new(
+            GuardedSet::new(
+                &GateSettings::default(),
+                &GuardDirs {
+                    home: vec![dir.path().to_path_buf()],
+                    roots: vec![project.clone()],
+                    ..GuardDirs::default()
+                },
+                true,
+            )
+            .unwrap(),
+        );
+        let res = expand_prompt_mentions(
+            project.clone(),
+            guard,
+            vec![Block::text("Inspect @.recode/attachments/shot.png")],
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            res.blocks.get(1),
+            Some(Block::Image {
+                source: recode_core::ImageSource::Base64 { media_type, .. }
+            }) if media_type == "image/png"
+        ));
+        assert_eq!(res.read_paths, vec![attach_dir.join("shot.png")]);
+    }
 }

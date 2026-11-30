@@ -370,6 +370,7 @@ const ui = Object.fromEntries(
     "editor-dirty-pill",
     "editor-meta",
     "editor-save-btn",
+    "editor-ask-btn",
     "editor-run-btn",
     "editor-delete-btn",
     "editor-gutter",
@@ -2480,7 +2481,7 @@ async function submitPromptText(text) {
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok && data.relative_path) {
-          uploadedNotes.push(`[Attached screenshot: ${data.relative_path} (${att.width || "?"}x${att.height || "?"})]`);
+          uploadedNotes.push(`@${data.relative_path} (screenshot ${att.width || "?"}x${att.height || "?"})`);
         }
       } catch {
         // Ignore failed single upload.
@@ -8146,6 +8147,7 @@ function updateEditorDirtyState() {
   editorDirty = Boolean(currentEditorPath && ta.value !== currentEditorSavedContent);
   if (ui["editor-dirty-pill"]) ui["editor-dirty-pill"].hidden = !editorDirty;
   if (ui["editor-save-btn"]) ui["editor-save-btn"].disabled = !currentEditorPath || !editorDirty;
+  if (ui["editor-ask-btn"]) ui["editor-ask-btn"].disabled = !currentEditorPath;
   if (ui["editor-run-btn"]) ui["editor-run-btn"].disabled = !currentEditorPath;
   if (ui["editor-delete-btn"]) ui["editor-delete-btn"].disabled = !currentEditorPath;
   updateEditorGutter();
@@ -8290,6 +8292,7 @@ async function saveEditorFile() {
     if (ui["files-import-status"]) {
       ui["files-import-status"].textContent = `Saved ${safe(currentEditorPath)} (${formatBytes(content.length)}).`;
     }
+    showMagicToast("File saved", safe(currentEditorPath), "ok");
   } finally {
     updateEditorDirtyState();
   }
@@ -8462,8 +8465,34 @@ ui["import-gh-input"]?.addEventListener("keydown", (ev) => {
 });
 ui["files-filter"]?.addEventListener("input", () => renderFilesTree());
 ui["editor-save-btn"]?.addEventListener("click", () => void saveEditorFile());
+ui["editor-ask-btn"]?.addEventListener("click", () => sendEditorSelectionToChat());
 ui["editor-run-btn"]?.addEventListener("click", () => runCurrentFileInSandbox());
 ui["editor-delete-btn"]?.addEventListener("click", () => void deleteCurrentEditorFile());
+
+function sendEditorSelectionToChat() {
+  const ta = ui["editor-textarea"];
+  if (!currentEditorPath || !ta) return;
+  const val = ta.value || "";
+  const s = typeof ta.selectionStart === "number" ? ta.selectionStart : 0;
+  const e = typeof ta.selectionEnd === "number" ? ta.selectionEnd : s;
+  const hasSel = e > s;
+  const startLine = val.slice(0, s).split("\n").length;
+  const snippet = hasSel
+    ? val.slice(s, e)
+    : val.split("\n").slice(0, 40).join("\n");
+  const endLine = startLine + Math.max(0, snippet.split("\n").length - 1);
+  const ext = String(currentEditorPath.split(".").pop() || "").toLowerCase();
+  const block = `Inspect @${currentEditorPath} (L${startLine}-${endLine}):\n\`\`\`${ext}\n${snippet.slice(0, 2400)}\n\`\`\`\n`;
+  if (layoutState.splitView !== "session" && currentView !== "session") {
+    switchView("session");
+  }
+  if (ui.prompt) {
+    const prev = ui.prompt.value.trim();
+    ui.prompt.value = prev ? `${prev}\n\n${block}` : block;
+    ui.prompt.focus();
+  }
+  showMagicToast("Sent to Chat", `${safe(currentEditorPath)}:L${startLine}-${endLine}`, "ok");
+}
 
 ui["editor-textarea"]?.addEventListener("input", () => updateEditorDirtyState());
 ui["editor-textarea"]?.addEventListener("scroll", () => {
@@ -8481,6 +8510,11 @@ ui["editor-textarea"]?.addEventListener("keydown", (ev) => {
   if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "s") {
     ev.preventDefault();
     void saveEditorFile();
+    return;
+  }
+  if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "l") {
+    ev.preventDefault();
+    sendEditorSelectionToChat();
     return;
   }
   if (ev.key === "Tab") {
@@ -9509,6 +9543,63 @@ function renderThreadsUi(threads) {
         entry("assistant", `Thread (${safe(t.branch)})`, safe(t.status), safe(t.output_tail || t.prompt));
       });
       btns.append(openBtn);
+
+      const diffPre = document.createElement("pre");
+      diffPre.className = "thread-output";
+      diffPre.hidden = true;
+
+      const diffBtn = document.createElement("button");
+      diffBtn.type = "button";
+      diffBtn.className = "button secondary tiny";
+      diffBtn.textContent = "Diff";
+      diffBtn.addEventListener("click", async () => {
+        if (!diffPre.hidden) {
+          diffPre.hidden = true;
+          return;
+        }
+        diffPre.hidden = false;
+        diffPre.textContent = "Loading worktree diff…";
+        try {
+          const r = await fetch(`/api/threads/${encodeURIComponent(t.id)}/diff`, {
+            credentials: "same-origin",
+            headers: apiHeaders(false),
+          });
+          const d = await r.json().catch(() => ({}));
+          diffPre.textContent = safe(d.diff || "No diff available.");
+        } catch {
+          diffPre.textContent = "Failed loading worktree diff.";
+        }
+      });
+      btns.append(diffBtn);
+
+      if (t.isolated_worktree && String(t.branch || "").startsWith("recode/")) {
+        const prBtn = document.createElement("button");
+        prBtn.type = "button";
+        prBtn.className = "button primary tiny";
+        prBtn.textContent = "Open PR";
+        prBtn.addEventListener("click", async () => {
+          setBanner(ui["thread-feedback"], `Pushing ${safe(t.branch)} & opening PR…`);
+          try {
+            const r = await fetch(`/api/threads/${encodeURIComponent(t.id)}/pr`, {
+              method: "POST",
+              credentials: "same-origin",
+              headers: apiHeaders(true),
+              body: JSON.stringify({}),
+            });
+            const d = await r.json().catch(() => ({}));
+            if (r.ok && d.url) {
+              setBanner(ui["thread-feedback"], `PR opened: ${safe(d.url)}`, "ok");
+              showMagicToast("PR opened", safe(d.url), "ok");
+            } else {
+              setBanner(ui["thread-feedback"], safe(d.error || "Could not open PR."), "error");
+            }
+          } catch {
+            setBanner(ui["thread-feedback"], "Network error opening PR.", "error");
+          }
+        });
+        btns.append(prBtn);
+      }
+
       if (t.status === "running") {
         const stopBtn = document.createElement("button");
         stopBtn.type = "button";
@@ -9530,7 +9621,7 @@ function renderThreadsUi(threads) {
       const out = document.createElement("pre");
       out.className = "thread-output";
       out.textContent = safe(t.output_tail || t.error || "Working…");
-      card.append(head, out);
+      card.append(head, out, diffPre);
       list.append(card);
     }
   }

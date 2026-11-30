@@ -57,6 +57,7 @@ pub struct ModalPrompt {
 pub struct StatusInfo {
     pub model: String,
     pub provider: String,
+    pub mode: String,
     pub gate_mode: String,
     pub take_id: String,
     pub context_used: Option<u64>,
@@ -82,6 +83,8 @@ pub enum UiAction {
     SubmitPrompt(String),
     Handoff(Option<String>),
     Sandbox(SandboxCommand),
+    InlineShell(String),
+    Rewind,
     CancelTurn,
     AnswerModal(Answer),
     Quit,
@@ -98,6 +101,7 @@ pub struct AppState {
     pub should_quit: bool,
     pub theme: ThemePack,
     pub available_themes: Vec<ThemePack>,
+    pub workspace_files: Vec<String>,
     active_thinking_idx: Option<usize>,
     active_text_idx: Option<usize>,
     active_tools: HashMap<String, usize>,
@@ -130,6 +134,7 @@ impl AppState {
             should_quit: false,
             theme,
             available_themes,
+            workspace_files: Vec::new(),
             active_thinking_idx: None,
             active_text_idx: None,
             active_tools: HashMap::new(),
@@ -139,6 +144,105 @@ impl AppState {
             state.push_notice(&notice, false);
         }
         state
+    }
+
+    pub fn set_workspace_files(&mut self, files: Vec<String>) {
+        self.workspace_files = files;
+    }
+
+    pub fn push_shell_output(&mut self, cmd: &str, output: &str, ok: bool) {
+        self.active_thinking_idx = None;
+        self.active_text_idx = None;
+        let clean = redact_and_sanitize(output);
+        self.entries.push(TranscriptEntry {
+            kind: EntryKind::ToolCall {
+                name: format!("!{cmd}"),
+                status: if ok { ToolStatus::Done } else { ToolStatus::Error },
+                detail: None,
+                diff: None,
+            },
+            text: if clean.trim().is_empty() {
+                "(no output)".to_owned()
+            } else {
+                clean
+            },
+        });
+    }
+
+    fn cycle_mode(&mut self) {
+        self.status.mode = match self.status.mode.as_str() {
+            "smart" => "deep",
+            "deep" => "plan",
+            "plan" => "rush",
+            _ => "smart",
+        }
+        .to_owned();
+        let label = match self.status.mode.as_str() {
+            "deep" => "Deep",
+            "plan" => "Plan",
+            "rush" => "Rush",
+            _ => "Smart",
+        };
+        self.push_notice(&format!("Mode switched to {label}."), false);
+    }
+
+    fn complete_at_mention(&mut self) -> bool {
+        if self.cursor > self.input.len() || !self.input.is_char_boundary(self.cursor) {
+            return false;
+        }
+        let before = &self.input[..self.cursor];
+        let Some(at_offset) = before.rfind('@') else {
+            return false;
+        };
+        if at_offset > 0
+            && let Some(ch) = before[..at_offset].chars().next_back()
+            && !ch.is_whitespace()
+        {
+            return false;
+        }
+        let prefix = &before[at_offset + 1..];
+        if prefix.contains(char::is_whitespace) {
+            return false;
+        }
+        let matches: Vec<&str> = self
+            .workspace_files
+            .iter()
+            .map(String::as_str)
+            .filter(|p| p.starts_with(prefix))
+            .collect();
+        let Some(first) = matches.first().copied() else {
+            return false;
+        };
+        let replacement = if matches.len() == 1 {
+            first.to_owned()
+        } else {
+            let mut lcp = first.to_owned();
+            for candidate in &matches[1..] {
+                while !candidate.starts_with(&lcp) {
+                    lcp.pop();
+                }
+            }
+            if lcp.len() > prefix.len() {
+                lcp
+            } else {
+                let preview: Vec<&str> = matches.iter().copied().take(6).collect();
+                self.push_notice(&format!("Files: {}", preview.join(", ")), false);
+                return false;
+            }
+        };
+        let after = self.input[self.cursor..].to_owned();
+        let mut next = String::with_capacity(at_offset + 1 + replacement.len() + after.len() + 1);
+        next.push_str(&self.input[..at_offset + 1]);
+        next.push_str(&replacement);
+        let mut new_cursor = next.len();
+        if matches.len() == 1 && !after.starts_with(' ') {
+            next.push(' ');
+            new_cursor += 1;
+        }
+        next.push_str(&after);
+        self.input = next;
+        self.cursor = new_cursor;
+        true
     }
 
     pub fn push_notice(&mut self, text: &str, is_error: bool) {
@@ -257,6 +361,18 @@ impl AppState {
                 self.cursor = self.input.len();
                 UiAction::None
             }
+            KeyCode::BackTab => {
+                if !self.status.running {
+                    self.cycle_mode();
+                }
+                UiAction::None
+            }
+            KeyCode::Tab => {
+                if !self.status.running {
+                    self.complete_at_mention();
+                }
+                UiAction::None
+            }
             KeyCode::Char(c) => {
                 if !ctrl && !c.is_control() {
                     self.insert_char(c);
@@ -363,10 +479,24 @@ impl AppState {
         }
         if trimmed == "/help" {
             self.push_notice(
-                "Commands: /help, /theme [name], /sandbox [start|run|stop], /sb <cmd>, /handoff [goal], /quit | Keys: Enter send, Shift+Enter newline, PageUp/PageDown scroll, Ctrl-C cancel",
+                "Commands: /help, /theme [name], /sandbox [start|run|stop], /sb <cmd>, /handoff [goal], /rewind, !<cmd>, /quit | Keys: Enter send, Shift+Tab mode, Tab @file complete, Shift+Enter newline, PageUp/PageDown scroll, Ctrl-C cancel",
                 false,
             );
             return UiAction::None;
+        }
+        if let Some(shell) = trimmed.strip_prefix('!') {
+            let cmd = shell.trim();
+            if cmd.is_empty() {
+                self.push_notice(
+                    "Usage: !<command> — runs a local shell command without contacting the model.",
+                    true,
+                );
+                return UiAction::None;
+            }
+            return UiAction::InlineShell(cmd.to_owned());
+        }
+        if trimmed == "/rewind" {
+            return UiAction::Rewind;
         }
         if trimmed == "/sandbox" {
             return UiAction::Sandbox(SandboxCommand::Status);
@@ -754,6 +884,7 @@ mod tests {
         StatusInfo {
             model: "claude-sonnet-5-5".into(),
             provider: "anthropic".into(),
+            mode: "smart".into(),
             gate_mode: "ask".into(),
             take_id: "tk_01".into(),
             context_used: None,
@@ -807,5 +938,39 @@ mod tests {
             state.submit_text("/sandbox stop".into()),
             UiAction::Sandbox(SandboxCommand::Stop)
         );
+    }
+
+    #[test]
+    fn shift_tab_tab_bang_and_rewind_parity() {
+        let mut state = AppState::new(test_status(), Vec::new());
+        state.set_workspace_files(vec![
+            "src/main.rs".into(),
+            "src/lib.rs".into(),
+            "Cargo.toml".into(),
+        ]);
+
+        assert_eq!(state.status.mode, "smart");
+        assert_eq!(
+            state.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)),
+            UiAction::None
+        );
+        assert_eq!(state.status.mode, "deep");
+        state.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+        assert_eq!(state.status.mode, "plan");
+        state.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+        assert_eq!(state.status.mode, "rush");
+        state.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+        assert_eq!(state.status.mode, "smart");
+
+        state.input = "Inspect @Cargo".into();
+        state.cursor = state.input.len();
+        state.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(state.input, "Inspect @Cargo.toml ");
+
+        assert_eq!(
+            state.submit_text("!git status -s".into()),
+            UiAction::InlineShell("git status -s".into())
+        );
+        assert_eq!(state.submit_text("/rewind".into()), UiAction::Rewind);
     }
 }
