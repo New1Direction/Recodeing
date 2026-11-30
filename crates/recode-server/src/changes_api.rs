@@ -973,3 +973,170 @@ pub(crate) async fn push_changes(
         ),
     }
 }
+
+#[derive(Debug, Default, Deserialize)]
+struct ReviewChangesRequest {
+    #[serde(default)]
+    path: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct DiffReviewFinding {
+    id: String,
+    severity: &'static str,
+    path: String,
+    line: usize,
+    title: String,
+    detail: String,
+    fix_prompt: String,
+}
+
+fn parse_hunk_new_start(header: &str) -> usize {
+    let Some(plus_idx) = header.find('+') else {
+        return 1;
+    };
+    let rest = &header[plus_idx + 1..];
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse::<usize>().unwrap_or(1)
+}
+
+fn analyze_diff_findings(files: &[ChangedFileView], target_filter: Option<&str>) -> Vec<DiffReviewFinding> {
+    let mut findings = Vec::new();
+    let mut next_id = 1usize;
+
+    for file in files {
+        if let Some(filter) = target_filter
+            && file.path != filter
+        {
+            continue;
+        }
+        let is_test = file.path.contains("test") || file.path.ends_with(".test.mjs");
+
+        if file.removed > 40 && file.added == 0 {
+            findings.push(DiffReviewFinding {
+                id: format!("rev-{next_id}"),
+                severity: "risk",
+                path: file.path.clone(),
+                line: 1,
+                title: "Large deletion without replacement".to_string(),
+                detail: format!("Removed {} lines from {}. Verify no callers or tests break.", file.removed, file.path),
+                fix_prompt: format!("Review the large deletion in @{} and verify nothing required was dropped.", file.path),
+            });
+            next_id += 1;
+        }
+
+        for hunk in &file.hunks {
+            let mut cur_line = parse_hunk_new_start(&hunk.header);
+            for raw_line in &hunk.lines {
+                if let Some(added) = raw_line.strip_prefix('+') {
+                    let trimmed = added.trim();
+                    let lower = trimmed.to_ascii_lowercase();
+
+                    if !is_test && (trimmed.contains("eval(") || trimmed.contains("innerHTML") || lower.contains("api_key = \"") || lower.contains("sk-ant-") || lower.contains("sk-or-")) {
+                        findings.push(DiffReviewFinding {
+                            id: format!("rev-{next_id}"),
+                            severity: "bug",
+                            path: file.path.clone(),
+                            line: cur_line,
+                            title: "Unsafe sink or hardcoded secret".to_string(),
+                            detail: format!("Added line `{}` violates CSP / secret safety.", redact_string(trimmed).0),
+                            fix_prompt: format!("Fix the unsafe sink or credential pattern in @{}:{} ({}).", file.path, cur_line, trimmed),
+                        });
+                        next_id += 1;
+                    } else if !is_test && (trimmed.contains(".unwrap()") || trimmed.contains(".expect(") || trimmed.contains("unsafe {") || trimmed.contains("process::exit(")) {
+                        findings.push(DiffReviewFinding {
+                            id: format!("rev-{next_id}"),
+                            severity: "risk",
+                            path: file.path.clone(),
+                            line: cur_line,
+                            title: "Unchecked panic or unsafe boundary".to_string(),
+                            detail: format!("Avoid `.unwrap()`, `.expect()`, or `unsafe` in non-test code at {}:{cur_line}.", file.path),
+                            fix_prompt: format!("Replace the panic-prone or unsafe expression in @{}:{} with explicit error handling.", file.path, cur_line),
+                        });
+                        next_id += 1;
+                    } else if trimmed.contains("TODO") || trimmed.contains("FIXME") || trimmed.contains("console.log(") || trimmed.contains("dbg!(") {
+                        findings.push(DiffReviewFinding {
+                            id: format!("rev-{next_id}"),
+                            severity: "suggestion",
+                            path: file.path.clone(),
+                            line: cur_line,
+                            title: "Leftover debug trace or TODO".to_string(),
+                            detail: format!("Clean up `{}` before committing {}.", redact_string(trimmed).0, file.path),
+                            fix_prompt: format!("Clean up the debug statement or TODO at @{}:{}.", file.path, cur_line),
+                        });
+                        next_id += 1;
+                    }
+
+                    cur_line += 1;
+                } else if !raw_line.starts_with('-') {
+                    cur_line += 1;
+                }
+
+                if findings.len() >= 24 {
+                    return findings;
+                }
+            }
+        }
+    }
+    findings
+}
+
+pub(crate) async fn review_changes(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    let req = if body.is_empty() {
+        ReviewChangesRequest::default()
+    } else {
+        serde_json::from_slice::<ReviewChangesRequest>(&body).unwrap_or_default()
+    };
+    let target_filter = req.path.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+
+    let project = state.current_project();
+    if !is_git_repo(&project).await {
+        return json_response(
+            &state,
+            StatusCode::OK,
+            json!({
+                "ok": true,
+                "reviewer": "Oracle Diff Reviewer",
+                "files_reviewed": 0,
+                "findings": [],
+                "summary": "Not a Git repository yet — initialize Git or switch to Browser OS to review workspace diffs.",
+            }),
+        );
+    }
+
+    let (files, _) = collect_changed_files(&project).await.unwrap_or_default();
+    let reviewed_count = files
+        .iter()
+        .filter(|f| target_filter.as_deref().is_none_or(|p| f.path == p))
+        .count();
+    let findings = analyze_diff_findings(&files, target_filter.as_deref());
+    let summary = if reviewed_count == 0 {
+        "Working tree is clean — no changed files to review.".to_string()
+    } else if findings.is_empty() {
+        format!("Reviewed {reviewed_count} changed file(s) — zero bugs, safety risks, or leftover debug traces detected.")
+    } else {
+        format!(
+            "Reviewed {reviewed_count} changed file(s) and flagged {} potential issue(s).",
+            findings.len()
+        )
+    };
+
+    json_response(
+        &state,
+        StatusCode::OK,
+        json!({
+            "ok": true,
+            "reviewer": "Oracle Diff Reviewer",
+            "files_reviewed": reviewed_count,
+            "summary": summary,
+            "findings": findings,
+        }),
+    )
+}

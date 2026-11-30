@@ -696,21 +696,37 @@ export async function runBrowserPrompt(
   const useByok = isByokActive();
   if (useByok || (mlcEngine && mlcLive)) {
     let filesList: string[] = [];
+    let agentsNote = "";
     if (wasmApi) {
       try {
         filesList = JSON.parse((wasmApi as any).ws_list_files?.() || "[]");
+        const docFile = filesList.includes("AGENTS.md")
+          ? "AGENTS.md"
+          : filesList.includes("CLAUDE.md")
+            ? "CLAUDE.md"
+            : null;
+        if (docFile) {
+          const docRead = JSON.parse((wasmApi as any).ws_read_file?.(docFile) || "{}");
+          if (docRead?.ok && typeof docRead.content === "string" && docRead.content.trim()) {
+            agentsNote = `\nProject instructions (${docFile}):\n${docRead.content.trim().slice(0, 800)}`;
+          }
+        }
       } catch {
         filesList = [];
       }
     }
+    const prefs = (globalThis as any).__recodeSessionPrefs || {};
+    const activeMode = String(prefs.mode || "smart").toLowerCase();
+    const activeEffort = String(prefs.effort || "medium").toLowerCase();
+    const maxSteps = activeMode === "rush" ? 2 : activeMode === "deep" ? 6 : 4;
     const runtimeLabel = useByok ? `BYOK ${byokConfig.provider}/${byokConfig.model}` : "WebGPU";
     const sysPrompt =
-      `You are Recodeing running inside the user's browser (${runtimeLabel}) with access to \`/work\` files: ${filesList.join(", ")}. ` +
+      `You are Recodeing running inside the user's browser (${runtimeLabel}, mode=${activeMode}, effort=${activeEffort}) with access to \`/work\` files: ${filesList.join(", ")}. ` +
       `You may invoke tools using \`\`\`tool JSON blocks: ` +
       `{"tool":"read_file","path":"..."}, {"tool":"write_file","path":"...","content":"..."}, ` +
       `{"tool":"edit_file","path":"...","target":"...","replacement":"..."}, ` +
       `{"tool":"delete_file","path":"..."}, {"tool":"search_files","query":"..."}, ` +
-      `or {"tool":"exec_linux","command":"..."}. Tool outputs will be returned in the next turn so you can verify edits and fix failures. Keep answers crisp.`;
+      `or {"tool":"exec_linux","command":"..."}. Tool outputs will be returned in the next turn so you can verify edits and fix failures. Keep answers crisp.${agentsNote}`;
 
     const messages: Array<{ role: string; content: string }> = [
       { role: "system", content: sysPrompt },
@@ -721,7 +737,7 @@ export async function runBrowserPrompt(
     let stepCount = 0;
 
     try {
-      for (let step = 1; step <= 4; step++) {
+      for (let step = 1; step <= maxSteps; step++) {
         stepCount = step;
         const t0 = performance.now();
         let tokens = 0;
@@ -752,7 +768,7 @@ export async function runBrowserPrompt(
         fullTranscript += (fullTranscript ? "\n\n" : "") + acc;
 
         const executed = await parseToolBlocks(acc, wasmApi, linuxExec);
-        if (executed.length === 0 || step === 4) {
+        if (executed.length === 0 || step === maxSteps) {
           for (const ex of executed) toolsUsed.push(ex.summary);
           break;
         }

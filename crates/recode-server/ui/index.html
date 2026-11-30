@@ -1019,38 +1019,50 @@
                   class="orch-menu"
                   id="orchestrator-menu"
                   role="menu"
-                  aria-label="Select orchestrator"
+                  aria-label="Select agent mode"
                   hidden
                 >
-                  <div class="orch-menu-title">Choose how Recodeing works</div>
+                  <div class="orch-menu-title">Agent mode</div>
                   <button
                     type="button"
                     class="orch-choice"
-                    data-orch="auto"
+                    data-orch="rush"
                     role="menuitemradio"
                     aria-checked="false"
                   >
                     <div class="orch-choice-head">
-                      <strong>Auto</strong>
-                      <span>System 1 router</span>
+                      <strong>Rush</strong>
+                      <span>Fast &amp; light</span>
                     </div>
-                    <p>
-                      Picks Fast, Plan, or Team per task via Strands Decider or
-                      local heuristics.
-                    </p>
+                    <p>Speed-first loop for quick edits and questions.</p>
                   </button>
                   <button
                     type="button"
                     class="orch-choice active"
-                    data-orch="fast"
+                    data-orch="smart"
                     role="menuitemradio"
                     aria-checked="true"
                   >
                     <div class="orch-choice-head">
-                      <strong>Fast</strong>
-                      <span>Direct loop</span>
+                      <strong>Smart</strong>
+                      <span>Balanced</span>
                     </div>
-                    <p>One agent answers and edits directly.</p>
+                    <p>Daily coding loop with tool verification.</p>
+                  </button>
+                  <button
+                    type="button"
+                    class="orch-choice"
+                    data-orch="deep"
+                    role="menuitemradio"
+                    aria-checked="false"
+                  >
+                    <div class="orch-choice-head">
+                      <strong>Deep</strong>
+                      <span>Autonomous</span>
+                    </div>
+                    <p>
+                      Extended research, parallel edits, and full check passes.
+                    </p>
                   </button>
                   <button
                     type="button"
@@ -1061,23 +1073,23 @@
                   >
                     <div class="orch-choice-head">
                       <strong>Plan</strong>
-                      <span>Scouts + steps</span>
+                      <span>Read-only steps</span>
                     </div>
-                    <p>Explores read-only in parallel and maps steps cleanly.</p>
+                    <p>Explores first and maps safe implementation steps.</p>
                   </button>
                   <button
                     type="button"
                     class="orch-choice"
-                    data-orch="team"
+                    data-orch="auto"
                     role="menuitemradio"
                     aria-checked="false"
                   >
                     <div class="orch-choice-head">
-                      <strong>Team</strong>
-                      <span>Parallel helpers</span>
+                      <strong>Auto</strong>
+                      <span>Smart router</span>
                     </div>
                     <p>
-                      Scouts + isolated edit proposals reviewed before apply.
+                      Automatically picks Rush, Smart, Deep, or Plan per task.
                     </p>
                   </button>
                   <button
@@ -1085,13 +1097,13 @@
                     class="orch-config-btn"
                     id="orch-open-models"
                   >
-                    Mix orchestrator &amp; sub-agent models →
+                    Mix lead &amp; helper models →
                   </button>
                 </div>
 
                 <div class="compose-bottom">
                   <div class="compose-controls">
-                    <div class="orch-wrap" id="orchestrator-wrap" hidden>
+                    <div class="orch-wrap" id="orchestrator-wrap">
                       <button
                         type="button"
                         class="pill-btn"
@@ -1114,7 +1126,7 @@
                           <circle cx="15.2" cy="15.2" r="2" />
                           <path d="M9 6L5.8 13.3M11 6l3.2 7.3M6.8 15.2h6.4" />
                         </svg>
-                        <span id="orchestrator-label">Fast</span>
+                        <span id="orchestrator-label">Smart</span>
                         <svg
                           class="caret-svg"
                           width="12"
@@ -1131,6 +1143,14 @@
                         </svg>
                       </button>
                     </div>
+                    <button
+                      type="button"
+                      class="pill-btn effort-pill"
+                      id="effort-btn"
+                      title="Reasoning effort (Low / Med / High)"
+                    >
+                      <span id="effort-label">Med</span>
+                    </button>
 
                     <div class="model-switcher" id="model-switcher" hidden>
                       <select
@@ -1363,6 +1383,16 @@
                   aria-selected="false"
                 >
                   Optimize
+                </button>
+                <button
+                  type="button"
+                  class="orch-subtab"
+                  id="orch-tab-toolbox"
+                  data-orch-tab="toolbox"
+                  role="tab"
+                  aria-selected="false"
+                >
+                  Tools &amp; Rules
                 </button>
               </div>
 
@@ -1688,6 +1718,63 @@
                       hidden
                     ></div>
                   </div>
+                </div>
+              </div>
+
+              <div id="orch-panel-toolbox" hidden>
+                <div class="orch-config-grid">
+                  <section class="orch-config-card">
+                    <div class="card-label">
+                      <span>Instructions &amp; Glob Rules</span>
+                      <span class="provider-badge" id="toolbox-rules-count">0 active</span>
+                    </div>
+                    <h3>AGENTS.md &amp; Scoped Rules</h3>
+                    <p class="orch-config-sub">
+                      Auto-loaded workspace instructions and path-scoped Markdown rules.
+                    </p>
+                    <ul class="toolbox-list" id="toolbox-rules-list"></ul>
+                    <div class="toolbox-actions">
+                      <button type="button" class="button secondary btn-xs" id="toolbox-add-agents-btn">
+                        + AGENTS.md
+                      </button>
+                      <button type="button" class="button quiet btn-xs" id="toolbox-add-rule-btn">
+                        + Glob Rule
+                      </button>
+                    </div>
+                  </section>
+
+                  <section class="orch-config-card">
+                    <div class="card-label">
+                      <span>Auto-Discovered Skills</span>
+                      <span class="provider-badge" id="toolbox-skills-count">0 found</span>
+                    </div>
+                    <h3>Workspace Skills</h3>
+                    <p class="orch-config-sub">
+                      Discovers SKILL.md definitions from .agents, .claude, and .recode folders.
+                    </p>
+                    <ul class="toolbox-list" id="toolbox-skills-list"></ul>
+                  </section>
+
+                  <section class="orch-config-card">
+                    <div class="card-label">
+                      <span>Toolbox Scripts</span>
+                      <span class="provider-badge" id="toolbox-tools-count">0 tools</span>
+                    </div>
+                    <h3>.recode/toolbox</h3>
+                    <p class="orch-config-sub">
+                      Self-describing executable scripts exposed directly to agents without MCP servers.
+                    </p>
+                    <ul class="toolbox-list" id="toolbox-tools-list"></ul>
+                    <div class="toolbox-actions">
+                      <button type="button" class="button secondary btn-xs" id="toolbox-add-script-btn">
+                        + Starter Tool
+                      </button>
+                      <button type="button" class="button quiet btn-xs" id="toolbox-refresh-btn">
+                        Refresh
+                      </button>
+                    </div>
+                    <pre class="toolbox-output" id="toolbox-output" hidden></pre>
+                  </section>
                 </div>
               </div>
             </section>
@@ -2592,9 +2679,17 @@
                 type="button"
                 class="button quiet btn-xs"
                 id="sidebar-handoff-session"
-                title="Distill current thread context into a fresh thread (/handoff)"
+                title="Preview &amp; edit context handoff into a fresh thread (/handoff)"
               >
                 Handoff
+              </button>
+              <button
+                type="button"
+                class="button quiet btn-xs"
+                id="sidebar-export-thread"
+                title="Export thread transcript (/export)"
+              >
+                Export
               </button>
               <button
                 type="button"
@@ -2981,6 +3076,13 @@
           </button>
           <button
             type="button"
+            class="button secondary btn-xs"
+            id="changes-review-btn"
+          >
+            Review diff
+          </button>
+          <button
+            type="button"
             class="button quiet btn-xs"
             id="changes-refresh-btn"
           >
@@ -3014,9 +3116,64 @@
           Push
         </button>
       </div>
+      <div class="changes-review-panel" id="changes-review-panel" hidden>
+        <div class="changes-review-head">
+          <strong id="changes-review-summary">Reviewing diff…</strong>
+        </div>
+        <ul class="changes-review-list" id="changes-review-list"></ul>
+      </div>
       <div class="changes-layout">
         <ul class="changes-file-list" id="changes-file-list"></ul>
         <div class="changes-diff-preview" id="changes-diff-preview">Select a changed file to view its diff.</div>
+      </div>
+    </aside>
+
+    <aside
+      class="models-modal handoff-modal"
+      id="handoff-modal"
+      role="dialog"
+      aria-label="Review handoff prompt"
+      hidden
+    >
+      <div class="theme-pop-head">
+        <div>
+          <strong>Handoff to Fresh Thread</strong>
+          <small>Review or edit the distilled context before opening a clean thread.</small>
+        </div>
+        <button
+          type="button"
+          class="button quiet btn-xs"
+          id="handoff-close"
+          aria-label="Close handoff preview"
+        >
+          ✕
+        </button>
+      </div>
+      <label class="orch-field">
+        <span>Next goal (optional)</span>
+        <input
+          id="handoff-goal-input"
+          type="text"
+          maxlength="400"
+          placeholder="e.g. Add unit tests and fix edge cases"
+        />
+      </label>
+      <label class="orch-field">
+        <span>Editable handoff brief</span>
+        <textarea
+          id="handoff-brief-input"
+          class="handoff-brief-textarea"
+          rows="8"
+          maxlength="8000"
+        ></textarea>
+      </label>
+      <div class="handoff-actions">
+        <button type="button" class="button quiet btn-xs" id="handoff-cancel-btn">
+          Cancel
+        </button>
+        <button type="button" class="button primary btn-xs" id="handoff-confirm-btn">
+          Start fresh thread
+        </button>
       </div>
     </aside>
 

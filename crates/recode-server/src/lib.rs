@@ -15,6 +15,7 @@ mod router_api;
 mod sandbox_api;
 mod session;
 mod store_api;
+mod toolbox_api;
 mod workspace_api;
 
 use axum::{
@@ -185,6 +186,7 @@ pub(crate) struct Shared {
     pub(crate) live_manager: Option<Arc<session::LiveSessionManager>>,
     pub(crate) theme_state: std::sync::Mutex<ThemeSelection>,
     pub(crate) routing_state: std::sync::Mutex<RoutingSelectionState>,
+    pub(crate) effort: std::sync::Mutex<String>,
     pub(crate) last_route: std::sync::Mutex<Option<router_api::RouteDecisionView>>,
     pub(crate) checkpoints: std::sync::Mutex<Vec<changes_api::CheckpointEntry>>,
     pub(crate) permission_state: std::sync::Mutex<permissions_api::PermissionState>,
@@ -272,6 +274,7 @@ impl Dashboard {
                 font_override: initial_font,
             }),
             routing_state: std::sync::Mutex::new(routing_state),
+            effort: std::sync::Mutex::new("medium".to_string()),
             last_route: std::sync::Mutex::new(None),
             checkpoints: std::sync::Mutex::new(Vec::new()),
             permission_state: std::sync::Mutex::new(initial_perm),
@@ -354,8 +357,14 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/takes/new", post(store_api::new_take))
         .route("/api/takes/{id}", get(store_api::get_take))
         .route("/api/takes/{id}/resume", post(store_api::resume_take))
+        .route("/api/takes/fork", post(store_api::fork_take))
         .route("/api/model", post(store_api::switch_model))
         .route("/api/orchestrator", post(store_api::switch_orchestrator))
+        .route("/api/agents/oracle", post(toolbox_api::run_oracle))
+        .route("/api/agents/librarian", post(toolbox_api::run_librarian))
+        .route("/api/toolbox", get(toolbox_api::get_toolbox))
+        .route("/api/toolbox/run", post(toolbox_api::run_toolbox_tool))
+        .route("/api/toolbox/create-starter", post(toolbox_api::create_starter))
         .route(
             "/api/orchestrator/config",
             get(router_api::get_orchestrator_config).post(router_api::set_orchestrator_config),
@@ -381,6 +390,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/changes/rewind", post(changes_api::rewind_checkpoint))
         .route("/api/changes/commit", post(changes_api::commit_changes))
         .route("/api/changes/push", post(changes_api::push_changes))
+        .route("/api/changes/review", post(changes_api::review_changes))
         .route("/api/files", get(files_api::list_files))
         .route("/api/files/read", post(files_api::read_file))
         .route("/api/files/write", post(files_api::write_file))
@@ -901,6 +911,7 @@ mod tests {
                 theme_id: "prism".into(),
                 font_override: None,
             }),
+            effort: std::sync::Mutex::new("medium".into()),
             routing_state: std::sync::Mutex::new(RoutingSelectionState {
                 provider: Some("anthropic".into()),
                 model: Some("claude-sonnet-5-5".into()),
@@ -2412,6 +2423,172 @@ mod tests {
         assert_eq!(cjson["branch"], "main");
         assert!(!cjson["commit_sha"].as_str().unwrap_or("").is_empty());
         assert!(cjson["files"].as_array().unwrap().is_empty());
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn amp_parity_endpoints_enforce_auth_and_work_end_to_end() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("repo");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(
+            project.join("lib.rs"),
+            "pub fn helper_magic() -> i32 { 42 }\n",
+        )
+        .unwrap();
+        std::fs::write(project.join("README.md"), "# Demo Project\n").unwrap();
+
+        let _ = std::process::Command::new("git")
+            .args(["init", "-b", "main"])
+            .current_dir(&project)
+            .status();
+        let _ = std::process::Command::new("git")
+            .args(["config", "user.email", "test@example.com"])
+            .current_dir(&project)
+            .status();
+        let _ = std::process::Command::new("git")
+            .args(["config", "user.name", "Test"])
+            .current_dir(&project)
+            .status();
+        let _ = std::process::Command::new("git")
+            .args(["add", "-A"])
+            .current_dir(&project)
+            .status();
+        let _ = std::process::Command::new("git")
+            .args(["commit", "-m", "init"])
+            .current_dir(&project)
+            .status();
+
+        std::fs::write(
+            project.join("lib.rs"),
+            "pub fn helper_magic() -> i32 { Some(42).unwrap() }\n",
+        )
+        .unwrap();
+
+        let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        state.project_dir = std::sync::RwLock::new(project.clone());
+        let (base, token, server) = spawn_test_server(state).await;
+
+        let client = reqwest::Client::new();
+
+        // Auth gate check
+        assert_eq!(
+            client
+                .post(format!("{base}/api/agents/oracle"))
+                .header("Origin", &base)
+                .json(&json!({ "question": "audit" }))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+
+        // Oracle read-only scan
+        let ora = client
+            .post(format!("{base}/api/agents/oracle"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "question": "Where is helper_magic defined?" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ora.status(), StatusCode::OK);
+        let ojson: Value = ora.json().await.unwrap();
+        assert_eq!(ojson["ok"], true);
+        assert_eq!(ojson["mode"], "read-only");
+
+        // Librarian snippet & manifest retrieval
+        let lib = client
+            .post(format!("{base}/api/agents/librarian"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "query": "helper_magic" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(lib.status(), StatusCode::OK);
+        let ljson: Value = lib.json().await.unwrap();
+        assert_eq!(ljson["ok"], true);
+        assert!(!ljson["matches"].as_array().unwrap().is_empty());
+
+        // Toolbox starters & execution
+        for kind in ["agents_md", "glob_rule", "toolbox_script"] {
+            let st = client
+                .post(format!("{base}/api/toolbox/create-starter"))
+                .header("Origin", &base)
+                .bearer_auth(&token)
+                .json(&json!({ "kind": kind }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(st.status(), StatusCode::OK);
+        }
+        let tb = client
+            .get(format!("{base}/api/toolbox"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(tb.status(), StatusCode::OK);
+        let tjson: Value = tb.json().await.unwrap();
+        assert!(tjson["instructions"].as_array().unwrap().len() >= 2);
+        assert!(!tjson["tools"].as_array().unwrap().is_empty());
+
+        let trun = client
+            .post(format!("{base}/api/toolbox/run"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "name": "project-info.sh", "args": {} }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(trun.status(), StatusCode::OK);
+        let trun_json: Value = trun.json().await.unwrap();
+        assert_eq!(trun_json["ok"], true);
+
+        // Changes AI diff review flags .unwrap() in non-test file
+        let rev = client
+            .post(format!("{base}/api/changes/review"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rev.status(), StatusCode::OK);
+        let rjson: Value = rev.json().await.unwrap();
+        assert_eq!(rjson["ok"], true);
+        assert!(!rjson["findings"].as_array().unwrap().is_empty());
+
+        // Rush / Smart / Deep mode + effort dial in demo mode
+        let sw = client
+            .post(format!("{base}/api/orchestrator"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "orchestrator": "deep", "effort": "high" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(sw.status(), StatusCode::OK);
+        let sjson: Value = sw.json().await.unwrap();
+        assert_eq!(sjson["orchestrator"], "deep");
+        assert_eq!(sjson["effort"], "high");
+
+        // Fork thread endpoint
+        let fk = client
+            .post(format!("{base}/api/takes/fork"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "title": "Spike branch", "messages": [{ "role": "user", "text": "Analyze lib.rs" }] }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(fk.status(), StatusCode::OK);
+        let fjson: Value = fk.json().await.unwrap();
+        assert_eq!(fjson["ok"], true);
+        assert_eq!(fjson["forked_messages"], 1);
 
         server.abort();
     }
