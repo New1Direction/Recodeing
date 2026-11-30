@@ -1,5 +1,6 @@
 use crate::command::{ExecutionOptions, run_command};
 use crate::find::{FindOptions, find_files};
+use crate::graph::{GraphOptions, code_graph};
 use crate::redact_complete_output;
 use crate::search::{SearchOptions, search_code};
 use crate::symbols::{SymbolsOptions, list_symbols};
@@ -126,6 +127,12 @@ pub fn specs() -> Vec<ToolSpec> {
             Effect::ReadOnly,
         ),
         ToolSpec::builtin(
+            "code_graph",
+            "Build a deterministic local dependency & architecture knowledge graph across Rust, TypeScript/JavaScript, Python, and Go project files with explained import/mod edges and hub rankings (no vector store). Filter with optional `path`, `query`, and `limit` (1..=200).",
+            json!({"type":"object", "properties":{"path":{"type":"string"},"query":{"type":"string","maxLength":128},"limit":{"type":"integer","minimum":1,"maximum":200}}, "additionalProperties":false}),
+            Effect::ReadOnly,
+        ),
+        ToolSpec::builtin(
             "delete_file",
             "Delete an existing regular file inside the project without following symlinks or removing hard-linked, directory, or protected targets.",
             json!({"type":"object", "properties":{"path":{"type":"string"}}, "required":["path"], "additionalProperties":false}),
@@ -157,6 +164,7 @@ pub struct PreparedCall {
     search: Option<SearchOptions>,
     find: Option<FindOptions>,
     symbols: Option<SymbolsOptions>,
+    graph: Option<GraphOptions>,
     patch: Option<patch::PreparedPatch>,
 }
 
@@ -259,6 +267,12 @@ impl PreparedCall {
             }
             return list_symbols(symbols, &self.path, root, options);
         }
+        if let Some(graph) = &self.graph {
+            if let Err(error) = check_path(root, &self.path) {
+                return ToolOutput::error(error);
+            }
+            return code_graph(graph, &self.path, root, options);
+        }
         if self.name == "read_file" {
             return match read_file_output(
                 root,
@@ -333,6 +347,7 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
             search: None,
             find: None,
             symbols: None,
+            graph: None,
             patch: Some(patch::prepare(&call.input, root)?),
         });
     }
@@ -351,6 +366,7 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
         "vm_exec" => (&["command", "preset", "network", "timeout_ms"][..], false),
         "find_files" => (&["glob", "path", "query", "limit"][..], false),
         "list_symbols" => (&["path", "query", "kind", "limit"][..], false),
+        "code_graph" => (&["path", "query", "limit"][..], false),
         "search_code" => (
             &[
                 "pattern",
@@ -548,6 +564,11 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
     } else {
         None
     };
+    let graph = if call.name == "code_graph" {
+        Some(GraphOptions::parse(object)?)
+    } else {
+        None
+    };
     Ok(PreparedCall {
         name: call.name.clone(),
         path,
@@ -564,6 +585,7 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
         search,
         find,
         symbols,
+        graph,
         patch: None,
     })
 }

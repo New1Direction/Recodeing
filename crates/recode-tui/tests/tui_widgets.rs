@@ -19,6 +19,7 @@ fn default_status() -> StatusInfo {
         total_output_tokens: 0,
         running: false,
         show_thinking: true,
+        spinner_tick: 0,
     }
 }
 
@@ -59,7 +60,7 @@ fn streaming_thinking_and_text_deltas_render_incrementally() {
     let text = buffer_text(&terminal);
     assert!(text.contains("THINK_STEP_1"));
     assert!(text.contains("ANSWER_PART_1"));
-    assert!(text.contains("Working..."));
+    assert!(text.contains("⠋ Working"));
 }
 
 #[test]

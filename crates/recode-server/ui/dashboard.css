@@ -8918,6 +8918,151 @@ body.is-resizing * {
   opacity: 0.65;
 }
 
+@property --beam-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes composerBeamSpin {
+  to {
+    --beam-angle: 360deg;
+  }
+}
+
+.composer.is-streaming {
+  position: relative;
+  border-color: rgba(147, 197, 253, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 18px 46px rgba(0, 0, 0, 0.56),
+    0 0 36px rgba(96, 165, 250, 0.14);
+}
+
+.composer.is-streaming::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: 21px;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--beam-angle),
+    transparent 0deg,
+    rgba(96, 165, 250, 0.72) 48deg,
+    rgba(167, 139, 250, 0.72) 96deg,
+    transparent 150deg,
+    transparent 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  animation: composerBeamSpin 2.6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer.is-streaming::before {
+    animation: none;
+  }
+}
+
+.composer .mic-pill {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+}
+
+.composer .mic-pill.is-recording {
+  color: #fda4af;
+  border-color: rgba(251, 113, 133, 0.55);
+  background: rgba(251, 113, 133, 0.16);
+  box-shadow: 0 0 0 3px rgba(251, 113, 133, 0.16);
+}
+
+.composer-ralph-pill[hidden] {
+  display: none;
+}
+
+.composer-ralph-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  background: rgba(139, 92, 246, 0.14);
+  border: 1px solid rgba(167, 139, 250, 0.34);
+  color: #ddd6fe;
+  font-size: 12px;
+}
+
+.entry:not(.streaming) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}
+
+.files-graph-canvas-wrap {
+  position: relative;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: radial-gradient(circle at 50% 45%, rgba(96, 165, 250, 0.08), rgba(11, 13, 19, 0.85));
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+
+#files-graph-canvas {
+  width: 100%;
+  height: 210px;
+  display: block;
+  cursor: pointer;
+}
+
+.graph-hub-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.graph-hub-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--border);
+}
+
+.graph-hub-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+
+.graph-hub-meta {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+:root[data-theme-mode="light"] .files-graph-canvas-wrap {
+  background: radial-gradient(circle at 50% 45%, rgba(37, 99, 235, 0.06), rgba(248, 250, 252, 0.96));
+}
+
+:root[data-theme-mode="light"] .graph-hub-btn:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+
 :root[data-theme-mode="light"] .composer-offline-bar {
   background: rgba(245, 158, 11, 0.1);
   border-color: rgba(217, 119, 6, 0.3);

@@ -74,7 +74,8 @@ pub fn draw(frame: &mut Frame<'_>, state: &AppState) {
 fn draw_status_bar(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
     let s = &state.status;
     let c = &state.theme.colors;
-    let activity = if s.running { "Working..." } else { "Idle" };
+    let working = format!("{} Working", state.spinner_frame());
+    let activity = if s.running { working.as_str() } else { "Idle" };
     let meter = match (s.context_used, s.context_window) {
         (Some(used), Some(win)) => format!("ctx {used}/{win}"),
         _ => format!("in:{} out:{}", s.total_input_tokens, s.total_output_tokens),

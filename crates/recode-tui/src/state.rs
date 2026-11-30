@@ -66,7 +66,10 @@ pub struct StatusInfo {
     pub total_output_tokens: u64,
     pub running: bool,
     pub show_thinking: bool,
+    pub spinner_tick: usize,
 }
+
+pub const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SandboxCommand {
@@ -102,6 +105,9 @@ const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/theme", "List or switch terminal theme"),
     ("/sandbox", "Control instant Linux sandbox"),
     ("/handoff", "Carry context into a new take"),
+    ("/ralph", "Autonomous loop until checks pass"),
+    ("/critique", "Audit code/UI against DESIGN.md"),
+    ("/graph", "Inspect local codebase dependency graph"),
     ("/rewind", "Rewind to last saved checkpoint"),
     ("/quit", "Exit Recode TUI"),
 ];
@@ -170,6 +176,14 @@ impl AppState {
 
     pub fn set_workspace_files(&mut self, files: Vec<String>) {
         self.workspace_files = files;
+    }
+
+    pub fn tick_spinner(&mut self) {
+        self.status.spinner_tick = self.status.spinner_tick.wrapping_add(1);
+    }
+
+    pub fn spinner_frame(&self) -> &'static str {
+        SPINNER_FRAMES[self.status.spinner_tick % SPINNER_FRAMES.len()]
     }
 
     pub fn push_shell_output(&mut self, cmd: &str, output: &str, ok: bool) {
@@ -290,7 +304,10 @@ impl AppState {
         let Some((cmd, _)) = matches.first().copied() else {
             return false;
         };
-        let needs_space = matches!(cmd, "/mode" | "/theme" | "/sandbox" | "/handoff");
+        let needs_space = matches!(
+            cmd,
+            "/mode" | "/theme" | "/sandbox" | "/handoff" | "/ralph" | "/critique" | "/graph"
+        );
         self.input = if needs_space {
             format!("{cmd} ")
         } else {
@@ -794,6 +811,54 @@ impl AppState {
             let goal = rest.trim();
             return UiAction::Handoff((!goal.is_empty()).then(|| goal.to_owned()));
         }
+        if trimmed == "/ralph" {
+            self.push_notice("Usage: /ralph <goal> — drives iterative verification until checks pass.", true);
+            return UiAction::None;
+        }
+        if let Some(rest) = trimmed.strip_prefix("/ralph ") {
+            let goal = rest.trim();
+            if goal.is_empty() {
+                self.push_notice("Usage: /ralph <goal>", true);
+                return UiAction::None;
+            }
+            let prompt = format!(
+                "Run an autonomous Ralph verification loop for this goal until all relevant builds, lints, and tests pass:\n{goal}\n\nIterate systematically: inspect, implement cleanly, run checks, fix every failure, and summarize verified results."
+            );
+            self.entries.push(TranscriptEntry {
+                kind: EntryKind::User,
+                text: redact_and_sanitize(trimmed),
+            });
+            return UiAction::SubmitPrompt(prompt);
+        }
+        if trimmed == "/critique" || trimmed.starts_with("/critique ") {
+            let focus = trimmed.strip_prefix("/critique").unwrap_or("").trim();
+            let focus_note = if focus.is_empty() {
+                "the current UI and workspace".to_string()
+            } else {
+                focus.to_owned()
+            };
+            let prompt = format!(
+                "Read DESIGN.md if present and critique {focus_note} for visual slop, hierarchy flaws, weak contrast, clutter, or fragile UX. Fix real defects cleanly and verify with checks."
+            );
+            self.entries.push(TranscriptEntry {
+                kind: EntryKind::User,
+                text: redact_and_sanitize(trimmed),
+            });
+            return UiAction::SubmitPrompt(prompt);
+        }
+        if trimmed == "/graph" || trimmed.starts_with("/graph ") {
+            let q = trimmed.strip_prefix("/graph").unwrap_or("").trim();
+            let prompt = if q.is_empty() {
+                "Run the `code_graph` tool on the workspace and summarize key architectural hubs and dependencies concisely.".to_owned()
+            } else {
+                format!("Run `code_graph` with query `{q}` and summarize relevant modules and dependencies cleanly.")
+            };
+            self.entries.push(TranscriptEntry {
+                kind: EntryKind::User,
+                text: redact_and_sanitize(trimmed),
+            });
+            return UiAction::SubmitPrompt(prompt);
+        }
         if let Some(word) = trimmed.strip_prefix('/')
             && !word.is_empty()
             && word.bytes().all(|b| b.is_ascii_alphabetic())
@@ -1098,6 +1163,7 @@ mod tests {
             total_output_tokens: 0,
             running: false,
             show_thinking: false,
+            spinner_tick: 0,
         }
     }
 
@@ -1229,5 +1295,13 @@ mod tests {
         state.push_notice("hello", false);
         assert_eq!(state.submit_text("/clear".into()), UiAction::None);
         assert_eq!(state.entries.last().unwrap().text, "Transcript cleared.");
+
+        // Unicode spinner cycling and /ralph, /critique, /graph commands
+        assert_eq!(state.spinner_frame(), "⠋");
+        state.tick_spinner();
+        assert_eq!(state.spinner_frame(), "⠙");
+        assert!(matches!(state.submit_text("/ralph fix warnings".into()), UiAction::SubmitPrompt(p) if p.contains("Ralph verification loop")));
+        assert!(matches!(state.submit_text("/critique header".into()), UiAction::SubmitPrompt(p) if p.contains("DESIGN.md")));
+        assert!(matches!(state.submit_text("/graph auth".into()), UiAction::SubmitPrompt(p) if p.contains("code_graph")));
     }
 }

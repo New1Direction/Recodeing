@@ -317,6 +317,33 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
     argHint: "",
   },
   {
+    name: "ralph",
+    aliases: ["loop"],
+    usage: "/ralph <goal> [--max N] | stop",
+    description:
+      "Run autonomous Ralph verification loop until checks pass (max N iterations)",
+    category: "agents",
+    argHint: "<goal> [--max 5] | stop",
+  },
+  {
+    name: "critique",
+    aliases: ["audit", "polish"],
+    usage: "/critique [focus]",
+    description:
+      "Audit UI and code against DESIGN.md to catch visual slop and rough edges",
+    category: "workspace",
+    argHint: "[focus]",
+  },
+  {
+    name: "graph",
+    aliases: ["deps", "map"],
+    usage: "/graph [query]",
+    description:
+      "Open the local codebase dependency knowledge graph in Files",
+    category: "workspace",
+    argHint: "[query]",
+  },
+  {
     name: "help",
     aliases: ["commands"],
     usage: "/help",

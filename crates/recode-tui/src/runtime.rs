@@ -159,6 +159,7 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
             total_output_tokens: 0,
             running: false,
             show_thinking: config.show_thinking,
+            spinner_tick: 0,
         },
         config.startup_notices.clone(),
         config.theme.clone(),
@@ -358,12 +359,19 @@ pub async fn run(agent: &mut Agent, mut config: TuiConfig) -> Result<(), TuiErro
                         cancel.clone(),
                     );
                     tokio::pin!(fut);
+                    let mut spinner_tick =
+                        tokio::time::interval(std::time::Duration::from_millis(100));
+                    spinner_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
                     loop {
                         tokio::select! {
                             biased;
                             Some(msg) = msg_rx.recv() => {
                                 drain_and_draw_agent_msgs(&mut state, &mut guard, Some(msg), &mut msg_rx)?;
+                            }
+                            _ = spinner_tick.tick(), if state.status.running => {
+                                state.tick_spinner();
+                                guard.terminal.draw(|frame| draw(frame, &state))?;
                             }
                             Some(req) = approval_rx.recv() => {
                                 if active_question.is_none() {

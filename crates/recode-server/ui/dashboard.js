@@ -409,6 +409,17 @@ const ui = Object.fromEntries(
     "files-search-case-btn",
     "files-search-meta",
     "files-search-results",
+    "files-mode-graph",
+    "files-graph-panel",
+    "files-graph-filter",
+    "files-graph-meta",
+    "files-graph-canvas",
+    "files-graph-list",
+    "composer-mic-btn",
+    "composer-ralph-pill",
+    "composer-ralph-label",
+    "composer-ralph-stop-btn",
+    "toolbox-add-design-btn",
     "files-filter",
     "files-tree",
     "ide-editor-path",
@@ -1071,6 +1082,7 @@ function setStatus(label, description = "One local agent session") {
 }
 
 let pendingAttachments = [];
+const ralphState = { active: false, goal: "", iter: 0, max: 5, lastAssistantText: "" };
 
 function syncComposerReadyState() {
   if (!ui.composer) return;
@@ -1093,6 +1105,8 @@ function controls() {
     ui["orchestrator-btn"].disabled = locked || active;
   }
   ui.composer?.classList.toggle("is-disabled", locked);
+  ui.composer?.classList.toggle("is-streaming", active && connected && !ended);
+  if (ui["composer-mic-btn"]) ui["composer-mic-btn"].disabled = locked;
   if (ui.prompt) {
     if (!locked) {
       ui.prompt.placeholder = "Ask anything… (@ files, / commands, ! shell)";
@@ -2133,6 +2147,7 @@ async function startNewSession() {
     }
     clearTimelineEntries();
     window.RecodeWebGPU?.resetHistory?.();
+    if (ralphState.active) stopRalphLoop("New session started.");
     if (ui["session-config"]) ui["session-config"].open = false;
     ended = false;
     finishing = false;
@@ -2677,6 +2692,7 @@ function renderStoredOrLiveMessage(event) {
           entry("thinking", "Thought", "reasoning", block.thinking);
         }
       } else if (block.type === "text" && typeof block.text === "string") {
+        ralphState.lastAssistantText = block.text;
         if (!usedTextEl && streaming.textEl) {
           const content = streaming.textEl.querySelector(".entry-body");
           if (content) content.replaceChildren(renderMarkdown(block.text));
@@ -2796,6 +2812,7 @@ function onEvent(event) {
         loadSavedTakes();
         void loadChanges(false);
         maybeAppendPlanApproveBar();
+        void maybeAdvanceRalphLoop();
         break;
       case "pending": {
         const count = Number.isSafeInteger(event.count) && event.count > 0 ? event.count : 0;
@@ -3422,8 +3439,10 @@ ui.cut.addEventListener("click", () => {
     confirm(
       "Request cancellation and end this session? Actions already started may still have effects.",
     )
-  )
+  ) {
+    if (ralphState.active) stopRalphLoop("Cancelled with Stop.");
     send({ type: "cut" });
+  }
 });
 ui.finish.addEventListener("click", () => {
   if (
@@ -6483,6 +6502,45 @@ async function executeSlashCommand(parsed) {
       switchOrchSubtab("toolbox");
       return;
     }
+    case "ralph": {
+      if (!args || args.toLowerCase() === "stop") {
+        if (ralphState.active) {
+          stopRalphLoop("Stopped by /ralph stop.");
+        } else {
+          entry("status", "Ralph loop", "usage", "Use `/ralph <goal> [--max N]` to start, `/ralph stop` to cancel.");
+        }
+        return;
+      }
+      let max = 5;
+      const goal = args
+        .replace(/--max\s+(\d+)/i, (_, n) => {
+          max = Math.max(1, Math.min(20, Number(n) || 5));
+          return "";
+        })
+        .trim();
+      if (!goal) {
+        entry("warning", "Ralph loop", "missing goal", "Use `/ralph <goal> [--max N]`.");
+        return;
+      }
+      await startRalphLoop(goal, max);
+      return;
+    }
+    case "critique": {
+      const focus = args || "the current UI and recently changed code";
+      await submitPromptText(
+        `Read DESIGN.md (if present) and critique ${focus} for visual slop, weak hierarchy, poor contrast, clutter, inconsistent spacing, and fragile UX. List concrete defects with file:line, fix the real ones cleanly, and verify with the project's checks.`,
+      );
+      return;
+    }
+    case "graph": {
+      switchView("files");
+      switchFilesMode("graph");
+      if (ui["files-graph-filter"]) {
+        ui["files-graph-filter"].value = args;
+        if (codeGraphData) renderCodeGraph();
+      }
+      return;
+    }
     case "thread": {
       if (args.trim()) {
         await spawnWorktreeThread(args.trim(), "", true);
@@ -9516,22 +9574,243 @@ function openInlineCreateFile(prefix = lastClickedFolderPrefix) {
 }
 
 function switchFilesMode(mode) {
-  filesExplorerMode = mode === "search" ? "search" : "tree";
+  filesExplorerMode = mode === "search" || mode === "graph" ? mode : "tree";
   const isSearch = filesExplorerMode === "search";
-  if (ui["files-mode-tree"]) {
-    ui["files-mode-tree"].classList.toggle("active", !isSearch);
-    ui["files-mode-tree"].setAttribute("aria-selected", !isSearch ? "true" : "false");
+  const isGraph = filesExplorerMode === "graph";
+  const isTree = filesExplorerMode === "tree";
+  for (const [id, on] of [
+    ["files-mode-tree", isTree],
+    ["files-mode-search", isSearch],
+    ["files-mode-graph", isGraph],
+  ]) {
+    if (!ui[id]) continue;
+    ui[id].classList.toggle("active", on);
+    ui[id].setAttribute("aria-selected", on ? "true" : "false");
   }
-  if (ui["files-mode-search"]) {
-    ui["files-mode-search"].classList.toggle("active", isSearch);
-    ui["files-mode-search"].setAttribute("aria-selected", isSearch ? "true" : "false");
-  }
-  if (ui["files-tree-panel"]) ui["files-tree-panel"].hidden = isSearch;
+  if (ui["files-tree-panel"]) ui["files-tree-panel"].hidden = !isTree;
   if (ui["files-search-panel"]) ui["files-search-panel"].hidden = !isSearch;
+  if (ui["files-graph-panel"]) ui["files-graph-panel"].hidden = !isGraph;
   if (isSearch) {
     ui["files-search-input"]?.focus();
   }
+  if (isGraph) {
+    void loadCodeGraph(false);
+  }
 }
+
+// ---------- Codebase Knowledge Graph ----------
+let codeGraphData = null;
+let codeGraphLoading = false;
+let codeGraphLayout = [];
+let codeGraphHover = null;
+
+function graphBasename(p) {
+  const parts = String(p || "").split("/");
+  return parts[parts.length - 1] || p;
+}
+
+function buildBrowserGraphFallback() {
+  const nodes = (workspaceFilesList || [])
+    .filter((f) => /\.(rs|ts|tsx|js|jsx|mjs|cjs|py|go)$/i.test(String(f.path || "")))
+    .slice(0, 160)
+    .map((f) => ({ id: f.path, path: f.path, lang: "", symbols: 0, imports: 0, imported_by: 0 }));
+  return { nodes, edges: [], scanned_files: nodes.length, truncated: false };
+}
+
+async function loadCodeGraph(force) {
+  if (codeGraphLoading) return;
+  if (codeGraphData && !force) {
+    renderCodeGraph();
+    return;
+  }
+  codeGraphLoading = true;
+  if (ui["files-graph-meta"]) ui["files-graph-meta"].textContent = "Indexing local module dependencies…";
+  try {
+    if (standaloneBrowserOs) {
+      if (!workspaceFilesList || workspaceFilesList.length === 0) await loadFilesList();
+      codeGraphData = buildBrowserGraphFallback();
+    } else {
+      const res = await fetch("/api/graph", { credentials: "same-origin", headers: apiHeaders(false) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.graph) throw new Error(safe(data.message || `HTTP ${res.status}`));
+      codeGraphData = data.graph;
+    }
+  } catch (err) {
+    codeGraphData = null;
+    if (ui["files-graph-meta"]) {
+      ui["files-graph-meta"].textContent = `Could not build graph: ${safe(err?.message || "request failed")}`;
+    }
+    codeGraphLoading = false;
+    return;
+  }
+  codeGraphLoading = false;
+  renderCodeGraph();
+}
+
+function filteredGraph() {
+  const g = codeGraphData || { nodes: [], edges: [] };
+  const q = safe(ui["files-graph-filter"]?.value || "").trim().toLowerCase();
+  if (!q) return g;
+  const seed = new Set(g.nodes.filter((n) => n.path.toLowerCase().includes(q)).map((n) => n.id));
+  const keep = new Set(seed);
+  for (const e of g.edges) {
+    if (seed.has(e.from) || seed.has(e.to)) {
+      keep.add(e.from);
+      keep.add(e.to);
+    }
+  }
+  return {
+    nodes: g.nodes.filter((n) => keep.has(n.id)),
+    edges: g.edges.filter((e) => keep.has(e.from) && keep.has(e.to)),
+  };
+}
+
+function renderCodeGraph() {
+  const g = filteredGraph();
+  const meta = ui["files-graph-meta"];
+  if (meta) {
+    const total = codeGraphData?.nodes?.length || 0;
+    meta.textContent = `${g.nodes.length} of ${total} modules · ${g.edges.length} local edges${codeGraphData?.truncated ? " · truncated" : ""}`;
+  }
+  drawCodeGraphCanvas(g);
+  const list = ui["files-graph-list"];
+  if (!list) return;
+  list.replaceChildren();
+  const ranked = g.nodes
+    .slice()
+    .sort((a, b) => b.imported_by + b.imports - (a.imported_by + a.imports) || b.symbols - a.symbols)
+    .slice(0, 60);
+  for (const n of ranked) {
+    const li = document.createElement("li");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "graph-hub-btn";
+    btn.title = safe(n.path);
+    const path = document.createElement("span");
+    path.className = "graph-hub-path";
+    path.textContent = safe(n.path);
+    const m = document.createElement("span");
+    m.className = "graph-hub-meta";
+    m.textContent = `↓${Number(n.imported_by) || 0} ↑${Number(n.imports) || 0}`;
+    btn.append(path, m);
+    btn.addEventListener("click", () => void openEditorFile(n.path));
+    li.append(btn);
+    list.append(li);
+  }
+  if (ranked.length === 0) {
+    const li = document.createElement("li");
+    li.className = "files-search-meta";
+    li.textContent = "No modules match this filter.";
+    list.append(li);
+  }
+}
+
+function drawCodeGraphCanvas(g) {
+  const canvas = ui["files-graph-canvas"];
+  if (!canvas) return;
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(1, Math.round(rect.width));
+  const h = Math.max(1, Math.round(rect.height));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  const nodes = g.nodes.slice(0, 120);
+  const ids = new Set(nodes.map((n) => n.id));
+  const deg = (n) => (Number(n.imported_by) || 0) + (Number(n.imports) || 0);
+  const sorted = nodes.slice().sort((a, b) => deg(b) - deg(a));
+  const cx = w / 2;
+  const cy = h / 2;
+  const maxR = Math.min(w, h) / 2 - 14;
+  const pos = new Map();
+  sorted.forEach((n, i) => {
+    // Golden-angle spiral: hubs at center, leaves on the rim.
+    const t = sorted.length > 1 ? i / (sorted.length - 1) : 0;
+    const r = maxR * Math.sqrt(t);
+    const a = i * 2.39996;
+    pos.set(n.id, { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a), n });
+  });
+  codeGraphLayout = Array.from(pos.values());
+
+  const hoverId = codeGraphHover?.n?.id || null;
+  const dark = document.documentElement.dataset.themeMode !== "light";
+  for (const e of g.edges) {
+    if (!ids.has(e.from) || !ids.has(e.to)) continue;
+    const a = pos.get(e.from);
+    const b = pos.get(e.to);
+    const hot = hoverId && (e.from === hoverId || e.to === hoverId);
+    ctx.strokeStyle = hot
+      ? "rgba(167,139,250,0.9)"
+      : dark
+        ? "rgba(148,163,184,0.18)"
+        : "rgba(71,85,105,0.2)";
+    ctx.lineWidth = hot ? 1.4 : 0.8;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  }
+  for (const p of codeGraphLayout) {
+    const r = 2.5 + Math.min(6, Math.sqrt(deg(p.n)) * 1.6);
+    const hot = p.n.id === hoverId;
+    ctx.fillStyle = hot ? "#c4b5fd" : deg(p.n) > 2 ? "#60a5fa" : dark ? "#94a3b8" : "#64748b";
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (codeGraphHover) {
+    const label = graphBasename(codeGraphHover.n.path);
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
+    const tw = ctx.measureText(label).width;
+    const lx = Math.min(w - tw - 10, Math.max(4, codeGraphHover.x + 8));
+    const ly = Math.max(14, codeGraphHover.y - 8);
+    ctx.fillStyle = dark ? "rgba(15,17,24,0.92)" : "rgba(255,255,255,0.95)";
+    ctx.fillRect(lx - 4, ly - 11, tw + 8, 16);
+    ctx.fillStyle = dark ? "#e2e8f0" : "#0f172a";
+    ctx.fillText(label, lx, ly);
+  }
+}
+
+function graphNodeAt(ev) {
+  const canvas = ui["files-graph-canvas"];
+  if (!canvas) return null;
+  const rect = canvas.getBoundingClientRect();
+  const x = ev.clientX - rect.left;
+  const y = ev.clientY - rect.top;
+  let best = null;
+  let bestD = 144;
+  for (const p of codeGraphLayout) {
+    const d = (p.x - x) ** 2 + (p.y - y) ** 2;
+    if (d < bestD) {
+      bestD = d;
+      best = p;
+    }
+  }
+  return best;
+}
+
+ui["files-graph-canvas"]?.addEventListener("mousemove", (ev) => {
+  const hit = graphNodeAt(ev);
+  if (hit?.n?.id === codeGraphHover?.n?.id) return;
+  codeGraphHover = hit;
+  drawCodeGraphCanvas(filteredGraph());
+});
+ui["files-graph-canvas"]?.addEventListener("mouseleave", () => {
+  codeGraphHover = null;
+  drawCodeGraphCanvas(filteredGraph());
+});
+ui["files-graph-canvas"]?.addEventListener("click", (ev) => {
+  const hit = graphNodeAt(ev);
+  if (hit) void openEditorFile(hit.n.path);
+});
+ui["files-graph-filter"]?.addEventListener("input", () => {
+  codeGraphHover = null;
+  renderCodeGraph();
+});
 
 function jumpEditorToLine(lineNum, colNum = 1, matchLen = 0) {
   const ta = ui["editor-textarea"];
@@ -10046,6 +10325,7 @@ ui["files-tree-toggle"]?.addEventListener("click", () => {
 });
 ui["files-mode-tree"]?.addEventListener("click", () => switchFilesMode("tree"));
 ui["files-mode-search"]?.addEventListener("click", () => switchFilesMode("search"));
+ui["files-mode-graph"]?.addEventListener("click", () => switchFilesMode("graph"));
 ui["files-changed-only-btn"]?.addEventListener("click", () => {
   filesChangedOnly = !filesChangedOnly;
   renderFilesTree();
@@ -10778,6 +11058,7 @@ ui["handoff-confirm-btn"]?.addEventListener("click", () => {
 });
 
 ui["toolbox-add-agents-btn"]?.addEventListener("click", () => void createToolboxStarter("agents_md"));
+ui["toolbox-add-design-btn"]?.addEventListener("click", () => void createToolboxStarter("design_md"));
 ui["toolbox-add-rule-btn"]?.addEventListener("click", () => void createToolboxStarter("glob_rule"));
 ui["toolbox-add-script-btn"]?.addEventListener("click", () => void createToolboxStarter("toolbox_script"));
 ui["toolbox-refresh-btn"]?.addEventListener("click", () => void loadToolbox());
@@ -11884,4 +12165,125 @@ document.addEventListener("click", (event) => {
   void orb.offsetWidth;
   orb.classList.add("orb-spinning");
   orb.addEventListener("animationend", () => orb.classList.remove("orb-spinning"), { once: true });
+});
+
+// ---------- Ralph autonomous verification loop ----------
+const RALPH_DONE_MARKER = "RALPH_DONE";
+
+function renderRalphUi() {
+  const pill = ui["composer-ralph-pill"];
+  if (!pill) return;
+  pill.hidden = !ralphState.active;
+  if (ui["composer-ralph-label"]) {
+    ui["composer-ralph-label"].textContent = `Ralph loop ${ralphState.iter}/${ralphState.max} · ${ralphState.goal.slice(0, 60)}`;
+  }
+}
+
+function ralphIterationPrompt() {
+  const head =
+    ralphState.iter === 1
+      ? `Autonomous Ralph loop (iteration 1 of ${ralphState.max}). Goal:\n${ralphState.goal}`
+      : `Ralph loop iteration ${ralphState.iter} of ${ralphState.max}. Continue toward the same goal:\n${ralphState.goal}`;
+  return `${head}\n\nInspect the current state, make the next focused change, then run the relevant build, lint, and test checks and fix any failures. When every check passes and the goal is fully met, end your reply with the exact line ${RALPH_DONE_MARKER}. Otherwise summarize what remains.`;
+}
+
+async function startRalphLoop(goal, max) {
+  ralphState.active = true;
+  ralphState.goal = goal;
+  ralphState.max = max;
+  ralphState.iter = 1;
+  ralphState.lastAssistantText = "";
+  renderRalphUi();
+  const ok = await submitPromptText(ralphIterationPrompt());
+  if (!ok) stopRalphLoop("Could not send the first iteration.");
+}
+
+function stopRalphLoop(reason) {
+  if (!ralphState.active) return;
+  const iters = ralphState.iter;
+  ralphState.active = false;
+  renderRalphUi();
+  entry("status", "Ralph loop stopped", `${iters} iteration${iters === 1 ? "" : "s"}`, reason);
+}
+
+async function maybeAdvanceRalphLoop() {
+  if (!ralphState.active || ended || finishing) return;
+  if (ralphState.lastAssistantText.includes(RALPH_DONE_MARKER)) {
+    const iters = ralphState.iter;
+    ralphState.active = false;
+    renderRalphUi();
+    entry("status", "Ralph loop complete", `${iters} iteration${iters === 1 ? "" : "s"}`, "The agent reported every check passing.");
+    showMagicToast("Ralph loop complete", ralphState.goal.slice(0, 80), "ok");
+    return;
+  }
+  if (ralphState.iter >= ralphState.max) {
+    stopRalphLoop(`Reached the ${ralphState.max}-iteration limit without a ${RALPH_DONE_MARKER} signal. Review the remaining work.`);
+    return;
+  }
+  ralphState.iter += 1;
+  ralphState.lastAssistantText = "";
+  renderRalphUi();
+  const ok = await submitPromptText(ralphIterationPrompt());
+  if (!ok) stopRalphLoop("Could not send the next iteration.");
+}
+
+ui["composer-ralph-stop-btn"]?.addEventListener("click", () => stopRalphLoop("Stopped from the composer."));
+
+// ---------- Voice dictation ----------
+let dictation = null;
+let dictationBase = "";
+
+function setDictationUi(on) {
+  const btn = ui["composer-mic-btn"];
+  if (!btn) return;
+  btn.classList.toggle("is-recording", on);
+  btn.setAttribute("aria-pressed", on ? "true" : "false");
+  btn.title = on ? "Stop dictation" : "Voice dictation (click to start/stop)";
+}
+
+ui["composer-mic-btn"]?.addEventListener("click", () => {
+  if (dictation) {
+    dictation.stop();
+    return;
+  }
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Recognition) {
+    showMagicToast("Voice dictation unavailable", "This browser does not support speech recognition. Try Chrome, Edge, or Safari.", "");
+    return;
+  }
+  const rec = new Recognition();
+  rec.continuous = true;
+  rec.interimResults = true;
+  rec.lang = navigator.language || "en-US";
+  dictationBase = ui.prompt.value ? `${ui.prompt.value.replace(/\s+$/, "")} ` : "";
+  rec.addEventListener("result", (ev) => {
+    let finalText = "";
+    let interim = "";
+    for (let i = 0; i < ev.results.length; i++) {
+      const r = ev.results[i];
+      if (r.isFinal) finalText += r[0].transcript;
+      else interim += r[0].transcript;
+    }
+    ui.prompt.value = `${dictationBase}${finalText}${interim}`;
+    syncPromptRows();
+    syncComposerReadyState();
+  });
+  rec.addEventListener("error", (ev) => {
+    if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+      showMagicToast("Microphone blocked", "Allow microphone access for this page to dictate.", "");
+    }
+  });
+  rec.addEventListener("end", () => {
+    dictation = null;
+    setDictationUi(false);
+    ui.prompt.focus();
+  });
+  try {
+    rec.start();
+    dictation = rec;
+    setDictationUi(true);
+  } catch {
+    dictation = null;
+    setDictationUi(false);
+  }
 });

@@ -350,6 +350,22 @@ fn discover_instructions(root: &Path) -> Vec<InstructionEntry> {
         });
     }
 
+    let design_path = root.join("DESIGN.md");
+    if let Some(text) = read_text_bounded(&design_path, 64 * 1024) {
+        let (_, desc, globs, body) = parse_frontmatter(&text);
+        let preview = first_summary_line(&body);
+        out.push(InstructionEntry {
+            path: "DESIGN.md".to_string(),
+            kind: "design".to_string(),
+            globs,
+            description: desc
+                .map(|d| redact_string(&d).0)
+                .unwrap_or_else(|| "Design system & anti-slop guidelines".to_string()),
+            preview,
+            active: true,
+        });
+    }
+
     if let Some(text) = read_text_bounded(&root.join(".recode/rules.md"), 64 * 1024) {
         let (_, desc, globs, body) = parse_frontmatter(&text);
         let preview = first_summary_line(&body);
@@ -979,6 +995,20 @@ pub(crate) async fn create_starter(
                 }
             }
             "AGENTS.md"
+        }
+        "design_md" => {
+            let p = project.join("DESIGN.md");
+            if !p.exists() {
+                let content = "# Design System & Quality Rules\n\n## Visual Hierarchy\n- Prefer intentional contrast, clean spacing rhythm (4/8/16/24px), and restrained surface elevation.\n- Avoid generic pill clutter, unrequested gradient bloat, and multi-color AI slop badges.\n\n## Verification\n- Audit every UI change at desktop (1280x800) and mobile (390x844) with zero overflow and zero console errors.\n";
+                if let Err(err) = fs::write(&p, content) {
+                    return json_response(
+                        &state,
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({ "error": "write_failed", "message": format!("Could not write DESIGN.md: {err}") }),
+                    );
+                }
+            }
+            "DESIGN.md"
         }
         "glob_rule" => {
             let dir = project.join(".recode/rules");

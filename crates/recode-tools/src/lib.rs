@@ -14,6 +14,7 @@
 mod command;
 mod files;
 mod find;
+mod graph;
 pub mod sandbox;
 mod search;
 mod symbols;
@@ -25,6 +26,7 @@ pub use files::{
     PATCH_MAX_REPLACEMENTS, PATCH_PREVIEW_DEFAULT_BYTES, PATCH_PREVIEW_MIN_BYTES,
     PATCH_REVIEW_FORMAT, PreparedCall, detect_valid_image, prepare, specs,
 };
+pub use graph::{CodeGraph, GraphEdge, GraphNode, build_code_graph};
 pub use vm::{VmConfig, VmError, run_vm_check};
 
 /// Create a temporary directory that only its owner can enter, list or change.
