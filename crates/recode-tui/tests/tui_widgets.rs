@@ -10,6 +10,7 @@ fn default_status() -> StatusInfo {
     StatusInfo {
         model: "claude-sonnet-5-5".into(),
         provider: "anthropic".into(),
+        mode: "smart".into(),
         gate_mode: "free".into(),
         take_id: "tk_01".into(),
         context_used: None,

@@ -651,3 +651,202 @@ pub(crate) async fn delete_thread(
 
     json_response(&state, StatusCode::OK, json!({ "ok": true, "id": id }))
 }
+
+pub(crate) async fn get_thread_diff(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    if !api_authenticated(&headers, &state, false) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    let entry = state
+        .worktree_manager
+        .snapshot()
+        .into_iter()
+        .find(|t| t.id == id);
+    let Some(thr) = entry else {
+        return json_response(
+            &state,
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Thread not found" }),
+        );
+    };
+
+    let wt_dir = PathBuf::from(&thr.worktree_path);
+    if !wt_dir.is_dir() || !is_git_repo(&wt_dir).await {
+        return json_response(
+            &state,
+            StatusCode::OK,
+            json!({
+                "ok": true,
+                "id": thr.id,
+                "branch": thr.branch,
+                "files_changed": 0,
+                "added": 0,
+                "removed": 0,
+                "diff": "No Git repository diff in this workspace.",
+            }),
+        );
+    }
+
+    let (files, added, removed) = read_diff_shortstat(&wt_dir).await;
+    let status_out = Command::new("git")
+        .args(["status", "--short"])
+        .current_dir(&wt_dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .await;
+    let diff_out = Command::new("git")
+        .args(["diff", "HEAD"])
+        .current_dir(&wt_dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .await;
+    let st_text = status_out
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let df_text = diff_out
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let combined = if df_text.trim().is_empty() && st_text.trim().is_empty() {
+        "Working tree clean — no modified files in this worktree.".to_string()
+    } else if df_text.trim().is_empty() {
+        format!("Status:\n{}", st_text.trim())
+    } else {
+        df_text.trim().to_string()
+    };
+    let clean_diff = bounded_tail(&combined, 32 * 1024);
+
+    json_response(
+        &state,
+        StatusCode::OK,
+        json!({
+            "ok": true,
+            "id": thr.id,
+            "branch": thr.branch,
+            "files_changed": files,
+            "added": added,
+            "removed": removed,
+            "diff": clean_diff,
+        }),
+    )
+}
+
+pub(crate) async fn create_thread_pr(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    let entry = state
+        .worktree_manager
+        .snapshot()
+        .into_iter()
+        .find(|t| t.id == id);
+    let Some(thr) = entry else {
+        return json_response(
+            &state,
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Thread not found" }),
+        );
+    };
+    if !thr.isolated_worktree || !thr.branch.starts_with("recode/") {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "Opening a PR requires an isolated worktree branch (recode/...)." }),
+        );
+    }
+    if which::which("gh").is_err() {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "GitHub CLI (`gh`) is not installed." }),
+        );
+    }
+
+    let wt_dir = PathBuf::from(&thr.worktree_path);
+    if !wt_dir.is_dir() || !is_git_repo(&wt_dir).await {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "Worktree directory is not a Git repository." }),
+        );
+    }
+
+    // Stage & commit dirty changes inside isolated worktree if needed
+    let dirty = Command::new("git")
+        .args(["status", "--porcelain"])
+        .current_dir(&wt_dir)
+        .output()
+        .await
+        .ok()
+        .is_some_and(|o| !o.stdout.is_empty());
+    if dirty {
+        let _ = Command::new("git")
+            .args(["add", "-A"])
+            .current_dir(&wt_dir)
+            .status()
+            .await;
+        let msg = format!("feat: {}", derive_title(&thr.title));
+        let _ = Command::new("git")
+            .args(["commit", "-m", &msg])
+            .current_dir(&wt_dir)
+            .status()
+            .await;
+    }
+
+    let push_out = Command::new("git")
+        .args(["push", "-u", "origin", &thr.branch])
+        .current_dir(&wt_dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .await;
+    if !push_out.as_ref().is_ok_and(|o| o.status.success()) {
+        let err_msg = push_out
+            .map(|o| String::from_utf8_lossy(&o.stderr).trim().to_string())
+            .unwrap_or_else(|e| e.to_string());
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": format!("Could not push branch: {err_msg}") }),
+        );
+    }
+
+    let pr_body = format!("Automated PR from Recodeing worktree thread (`{}`).", thr.branch);
+    let pr_out = Command::new("gh")
+        .args(["pr", "create", "--title", &thr.title, "--body", &pr_body])
+        .current_dir(&wt_dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .await;
+    match pr_out {
+        Ok(o) if o.status.success() => {
+            let url = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            json_response(
+                &state,
+                StatusCode::OK,
+                json!({ "ok": true, "url": url, "branch": thr.branch }),
+            )
+        }
+        Ok(o) => json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": String::from_utf8_lossy(&o.stderr).trim().to_string() }),
+        ),
+        Err(e) => json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": format!("gh pr create failed: {e}") }),
+        ),
+    }
+}

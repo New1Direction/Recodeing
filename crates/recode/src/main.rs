@@ -292,6 +292,30 @@ enum Command {
         #[arg(long)]
         exit_after_session: bool,
     },
+    /// Launch Recodeing in a standalone desktop app window backed by the local server.
+    Desktop {
+        /// Project to work in (defaults to the current directory).
+        #[arg(long, conflicts_with = "demo")]
+        project: Option<PathBuf>,
+        /// AI provider, selected explicitly.
+        #[arg(long, value_enum, conflicts_with = "demo")]
+        provider: Option<ProviderArg>,
+        /// Model ID, or set RECODE_MODEL.
+        #[arg(long, conflicts_with_all = ["mock", "demo"])]
+        model: Option<String>,
+        /// Use a local mock script instead of a provider.
+        #[arg(long, conflicts_with = "demo")]
+        mock: Option<PathBuf>,
+        /// Run a self-contained scripted demonstration in a temporary project.
+        #[arg(long)]
+        demo: bool,
+        /// Loopback port (0 chooses an available port).
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        /// Exit the local listener when the single window session ends.
+        #[arg(long)]
+        exit_after_session: bool,
+    },
     /// Inspect, draft or apply a summary for an idle saved conversation.
     Compact {
         #[command(subcommand)]
@@ -623,16 +647,59 @@ async fn run_cli() -> Result<()> {
     if let Some(command) = args.command.take() {
         return match command {
             Command::Capabilities => line::print_capabilities(),
-            Command::Dashboard {
-                project,
-                provider,
-                mut model,
-                mut mock,
-                demo,
-                editor_context_stdin,
-                port,
-                exit_after_session,
-            } => {
+            cmd @ (Command::Dashboard { .. } | Command::Desktop { .. }) => {
+                let (
+                    project,
+                    provider,
+                    mut model,
+                    mut mock,
+                    demo,
+                    editor_context_stdin,
+                    port,
+                    exit_after_session,
+                    desktop_window,
+                ) = match cmd {
+                    Command::Dashboard {
+                        project,
+                        provider,
+                        model,
+                        mock,
+                        demo,
+                        editor_context_stdin,
+                        port,
+                        exit_after_session,
+                    } => (
+                        project,
+                        provider,
+                        model,
+                        mock,
+                        demo,
+                        editor_context_stdin,
+                        port,
+                        exit_after_session,
+                        false,
+                    ),
+                    Command::Desktop {
+                        project,
+                        provider,
+                        model,
+                        mock,
+                        demo,
+                        port,
+                        exit_after_session,
+                    } => (
+                        project,
+                        provider,
+                        model,
+                        mock,
+                        demo,
+                        false,
+                        port,
+                        exit_after_session,
+                        true,
+                    ),
+                    _ => unreachable!(),
+                };
                 let provider = provider.unwrap_or(ProviderArg::Anthropic);
                 if model.is_none() && mock.is_none() && !demo {
                     model = match std::env::var("RECODE_MODEL") {
@@ -817,6 +884,9 @@ async fn run_cli() -> Result<()> {
                     "Open this private, single-use link in your browser:\n{}",
                     dashboard.url()
                 );
+                if desktop_window {
+                    open_desktop_window(&dashboard.url());
+                }
                 println!(
                     "Keep this terminal open. Closing the browser interrupts the session; inspect any changes before retrying."
                 );
@@ -3500,6 +3570,49 @@ fn print_role_worker_status(role: &str, report: &swarm::RoleReport) {
     }
 }
 
+fn open_desktop_window(url: &str) {
+    let app_flag = format!("--app={url}");
+    let app_candidates: &[&str] = if cfg!(target_os = "macos") {
+        &[
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Arc.app/Contents/MacOS/Arc",
+        ]
+    } else if cfg!(target_os = "linux") {
+        &[
+            "google-chrome",
+            "chromium",
+            "chromium-browser",
+            "microsoft-edge",
+        ]
+    } else {
+        &[]
+    };
+    for bin in app_candidates {
+        if let Ok(child) = std::process::Command::new(bin)
+            .arg(&app_flag)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            drop(child);
+            return;
+        }
+    }
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(opener)
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
 #[cfg(test)]
 mod choice_tests {
     use super::*;
@@ -3562,5 +3675,19 @@ mod choice_tests {
         let stream = Args::try_parse_from(["recode", "-p", "hi", "--output-format", "stream-json"])
             .expect("-p and --output-format stream-json should parse cleanly");
         assert_eq!(stream.output_format, OutputFormatArg::StreamJson);
+    }
+
+    #[test]
+    fn cli_accepts_desktop_subcommand() {
+        let parsed = Args::try_parse_from(["recode", "desktop", "--demo", "--port", "0"])
+            .expect("recode desktop --demo --port 0 should parse cleanly");
+        assert!(matches!(
+            parsed.command,
+            Some(Command::Desktop {
+                demo: true,
+                port: 0,
+                ..
+            })
+        ));
     }
 }

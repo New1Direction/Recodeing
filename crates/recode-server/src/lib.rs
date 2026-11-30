@@ -393,6 +393,8 @@ fn router(state: Arc<Shared>) -> Router {
             get(worktree_api::list_threads).post(worktree_api::create_thread),
         )
         .route("/api/threads/{id}/cancel", post(worktree_api::cancel_thread))
+        .route("/api/threads/{id}/diff", get(worktree_api::get_thread_diff))
+        .route("/api/threads/{id}/pr", post(worktree_api::create_thread_pr))
         .route("/api/threads/{id}", delete(worktree_api::delete_thread))
         .route(
             "/api/automations",
@@ -2769,6 +2771,14 @@ mod tests {
             .unwrap();
         assert_eq!(list_thr.status(), StatusCode::OK);
         assert!(!list_thr.json::<Value>().await.unwrap()["threads"].as_array().unwrap().is_empty());
+        let diff_thr = client
+            .get(format!("{base}/api/threads/{tid}/diff"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(diff_thr.status(), StatusCode::OK);
+        assert_eq!(diff_thr.json::<Value>().await.unwrap()["ok"], true);
         let del_thr = client
             .delete(format!("{base}/api/threads/{tid}"))
             .header("Origin", &base)

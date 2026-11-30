@@ -4,11 +4,22 @@
 
 **Build software with a coding assistant you can follow.**
 
-> **Zero-Install Browser OS (BYOK Frontier + WebGPU + Wasm + Offline PWA):** [Launch Recodeing in your browser](https://new1direction.github.io/Recodeing/) — offline-capable PWA (`sw.js`) supporting both **local WebGPU** (`@mlc-ai/web-llm`) and **BYOK cloud models** (OpenRouter / Anthropic / OpenAI in-browser), `recode-wasm` OPFS harness, **same-origin Alpine Linux `unkernel`** + **Pyodide `python3`/`pytest`** + sandboxed **JS Worker**, syntax-highlighted multi-tab **Files & Editor** with `@file` mentions and **Local Folder / GitHub / `.zip` Import**, hunk-level diffs & Git Commit/Push, **PufferLib RL Studio**, and empirical **Protein Pareto Optimizer**. Or install the native CLI in one line:
+> **Zero-Install Browser OS (BYOK Frontier + WebGPU + Wasm + Offline PWA):** [Launch Recodeing in your browser](https://new1direction.github.io/Recodeing/) — offline-capable PWA (`sw.js`) supporting both **local WebGPU** (`@mlc-ai/web-llm`) and **BYOK cloud models** (OpenRouter / Anthropic / OpenAI in-browser), `recode-wasm` OPFS harness, **same-origin Alpine Linux `unkernel`** + **Pyodide `python3`/`pytest`** + sandboxed **JS Worker**, syntax-highlighted multi-tab **Files & Editor** (`⌘L` Ask Chat) with `@file` mentions and **Local Folder / GitHub / `.zip` Import**, hunk-level diffs & Git Commit/Push, and isolated **Git Worktree Threads** (`Diff` + `Open PR`).
+>
+> **Quick Install (`v0.2.0`):**
 >
 > ```sh
+> # Homebrew (macOS & Linux — recommended)
+> brew install New1Direction/tap/recodeing
+>
+> # One-line shell installer (macOS & Linux, SHA256-verified)
 > curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
+>
+> # Bun / npm launcher (downloads & SHA256-verifies the official Rust binary)
+> bunx recodeing --version
 > ```
+>
+> Launch the standalone app window with `recode desktop` (or build a macOS `.app` bundle via `./scripts/build-macos-app.sh`).
 
 Recodeing is an early-stage coding assistant with a terminal, a local dashboard, and a team of
 agents. Give it a task and its agents can investigate, build a proposal, and review it. Recodeing

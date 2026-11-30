@@ -62,6 +62,10 @@ const DEFAULT_ALPINE_DISTRO_URL =
 let pyodidePromise: Promise<any> | null = null;
 
 async function ensurePyodide(): Promise<any> {
+  const host = String((globalThis as any).location?.hostname || "");
+  if (host === "127.0.0.1" || host === "localhost") {
+    throw new Error("Pyodide CDN import disabled under loopback strict CSP.");
+  }
   if (!pyodidePromise) {
     pyodidePromise = (async () => {
       const url = "https://cdn.jsdelivr.net/pyodide/v0.27.4/full/pyodide.mjs";
