@@ -11,6 +11,7 @@ cp crates/recode-server/ui/index.html dist-web/
 cp crates/recode-server/ui/dashboard.css dist-web/
 cp crates/recode-server/ui/manifest.webmanifest dist-web/
 cp crates/recode-server/ui/orb.png dist-web/
+cp crates/recode-server/ui/space-grotesk.woff2 dist-web/
 cp crates/recode-server/ui/sw.js dist-web/
 cp crates/recode-server/ui/*.js dist-web/
 cp crates/recode-server/ui/wasm/recode_wasm.js dist-web/wasm/

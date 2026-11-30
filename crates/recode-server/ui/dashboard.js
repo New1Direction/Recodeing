@@ -11631,3 +11631,15 @@ ui["auto-create-btn"]?.addEventListener("click", () => {
   if (ui["auto-cmd-input"]) ui["auto-cmd-input"].value = "";
   void createAutomation({ name, prompt, command: command || undefined, interval_minutes });
 });
+
+document.addEventListener("click", (event) => {
+  const target = event.target instanceof Element ? event.target : null;
+  const host = target?.closest(".rail-item, .rail-guard-pill, .brand, .empty-logo");
+  if (!host) return;
+  const orb = host.querySelector(".rail-icon, .rail-note-icon, .brand-orb-img, .hero-orb-img");
+  if (!orb) return;
+  orb.classList.remove("orb-spinning");
+  void orb.offsetWidth;
+  orb.classList.add("orb-spinning");
+  orb.addEventListener("animationend", () => orb.classList.remove("orb-spinning"), { once: true });
+});
