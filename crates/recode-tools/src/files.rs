@@ -2,6 +2,7 @@ use crate::command::{ExecutionOptions, run_command};
 use crate::find::{FindOptions, find_files};
 use crate::redact_complete_output;
 use crate::search::{SearchOptions, search_code};
+use crate::symbols::{SymbolsOptions, list_symbols};
 use base64::Engine as _;
 use recode_core::{CallFacts, Display, Effect, ImageSource, Part, ToolCall, ToolOutput, ToolSpec};
 use serde_json::{Value, json};
@@ -119,6 +120,12 @@ pub fn specs() -> Vec<ToolSpec> {
             Effect::ReadOnly,
         ),
         ToolSpec::builtin(
+            "list_symbols",
+            "Extract a compact symbol outline (fn, struct, enum, trait, impl, type, const, mod, class, interface, method) across Rust, TypeScript/JavaScript, Python, and Go project files without following symlinks. Filter with optional `path`, `query`, `kind`, and `limit` (1..=400). Bounded to 200 files and 24 KiB.",
+            json!({"type":"object", "properties":{"path":{"type":"string"},"query":{"type":"string","maxLength":128},"kind":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":400}}, "additionalProperties":false}),
+            Effect::ReadOnly,
+        ),
+        ToolSpec::builtin(
             "delete_file",
             "Delete an existing regular file inside the project without following symlinks or removing hard-linked, directory, or protected targets.",
             json!({"type":"object", "properties":{"path":{"type":"string"}}, "required":["path"], "additionalProperties":false}),
@@ -149,6 +156,7 @@ pub struct PreparedCall {
     sandbox_network: bool,
     search: Option<SearchOptions>,
     find: Option<FindOptions>,
+    symbols: Option<SymbolsOptions>,
     patch: Option<patch::PreparedPatch>,
 }
 
@@ -245,6 +253,12 @@ impl PreparedCall {
             }
             return find_files(find, &self.path, root, options);
         }
+        if let Some(symbols) = &self.symbols {
+            if let Err(error) = check_path(root, &self.path) {
+                return ToolOutput::error(error);
+            }
+            return list_symbols(symbols, &self.path, root, options);
+        }
         if self.name == "read_file" {
             return match read_file_output(
                 root,
@@ -318,6 +332,7 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
             sandbox_network: false,
             search: None,
             find: None,
+            symbols: None,
             patch: Some(patch::prepare(&call.input, root)?),
         });
     }
@@ -335,6 +350,7 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
         "execute_command" => (&["command", "workdir", "timeout_ms"][..], false),
         "vm_exec" => (&["command", "preset", "network", "timeout_ms"][..], false),
         "find_files" => (&["glob", "path", "query", "limit"][..], false),
+        "list_symbols" => (&["path", "query", "kind", "limit"][..], false),
         "search_code" => (
             &[
                 "pattern",
@@ -527,6 +543,11 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
     } else {
         None
     };
+    let symbols = if call.name == "list_symbols" {
+        Some(SymbolsOptions::parse(object)?)
+    } else {
+        None
+    };
     Ok(PreparedCall {
         name: call.name.clone(),
         path,
@@ -542,6 +563,7 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
         sandbox_network,
         search,
         find,
+        symbols,
         patch: None,
     })
 }

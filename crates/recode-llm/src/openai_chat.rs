@@ -1,10 +1,10 @@
-//! A bounded text and function-call adapter for OpenAI-compatible Chat Completions.
+//! Live SSE streaming and buffered JSON adapter for OpenAI-compatible Chat Completions.
 //!
 //! # Limits
 //!
-//! Replies are buffered rather than streamed. Images, documents, server tools, reasoning
-//! controls and legacy function calls are unsupported. Compatibility varies across servers;
-//! local scripted HTTP tests do not establish behavior against a real model or gateway.
+//! Documents, server tools, non-default request tempo, and legacy function calls are
+//! unsupported. Compatibility varies across servers; local scripted HTTP tests do not
+//! establish behavior against a real model or gateway.
 
 use crate::caps;
 use crate::conn::ConnectionSpec;

@@ -3430,16 +3430,6 @@ input[type="checkbox"] {
   cursor: pointer;
 }
 
-.composer {
-  transition:
-    border-color 0.16s ease,
-    box-shadow 0.16s ease;
-}
-
-.composer:focus-within {
-  box-shadow: 0 0 0 3px var(--mint-soft);
-}
-
 .meter-value,
 .meter-sub,
 .changes-badge,
@@ -3452,11 +3442,6 @@ input[type="checkbox"] {
 
 .inspector-card {
   padding: 14px;
-}
-
-#prompt {
-  padding: 13px 16px;
-  line-height: 1.58;
 }
 
 .theme-swatch-badge {
@@ -8657,5 +8642,244 @@ body.is-resizing * {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
   }
+}
+
+/* ================================================================
+   Flagship Obsidian Liquid-Glass Chat Composer
+   ================================================================ */
+.composer {
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgba(28, 30, 39, 0.94) 0%, rgba(19, 20, 27, 0.98) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  padding: 10px 12px 9px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 16px 40px rgba(0, 0, 0, 0.48);
+  transition:
+    border-color 180ms ease,
+    box-shadow 200ms ease,
+    background 180ms ease;
+}
+
+.composer:hover {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.composer:focus-within {
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 0 0 1px rgba(255, 255, 255, 0.06),
+    0 18px 46px rgba(0, 0, 0, 0.56),
+    0 0 32px rgba(147, 197, 253, 0.09);
+}
+
+.composer.is-shell-mode {
+  border-color: rgba(251, 191, 36, 0.42);
+}
+
+.composer.is-shell-mode:focus-within {
+  border-color: rgba(251, 191, 36, 0.62);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 16px 44px rgba(0, 0, 0, 0.54),
+    0 0 28px rgba(251, 191, 36, 0.09);
+}
+
+.composer textarea,
+#prompt {
+  padding: 5px 8px 8px;
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.5;
+  min-height: 30px;
+  max-height: 180px;
+  color: var(--text);
+  resize: none;
+  border: 0;
+  background: transparent;
+}
+
+.composer textarea::placeholder {
+  color: var(--dim);
+}
+
+.compose-bottom {
+  border-top: 0;
+  padding-top: 6px;
+  gap: 8px;
+  align-items: center;
+}
+
+.compose-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.composer .pill-btn {
+  height: 28px;
+  border-radius: 999px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.composer .pill-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+
+.composer .attach-pill {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.composer .composer-quick-pill {
+  height: 26px;
+  padding: 0 7px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.composer .composer-quick-pill:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.orch-mode-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: 0 0 7px;
+  background: #60a5fa;
+  box-shadow: 0 0 8px rgba(96, 165, 250, 0.55);
+  transition: background-color 180ms ease, box-shadow 180ms ease;
+}
+
+.composer[data-orch-mode="rush"] .orch-mode-dot {
+  background: #e2e8f0;
+  box-shadow: 0 0 8px rgba(226, 232, 240, 0.45);
+}
+
+.composer[data-orch-mode="smart"] .orch-mode-dot {
+  background: #60a5fa;
+  box-shadow: 0 0 8px rgba(96, 165, 250, 0.55);
+}
+
+.composer[data-orch-mode="deep"] .orch-mode-dot {
+  background: #a78bfa;
+  box-shadow: 0 0 8px rgba(167, 139, 250, 0.55);
+}
+
+.composer[data-orch-mode="plan"] .orch-mode-dot {
+  background: #fbbf24;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.55);
+}
+
+.composer[data-orch-mode="auto"] .orch-mode-dot {
+  background: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.55);
+}
+
+.composer button.composer-send-btn {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--dim);
+  box-shadow: none;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms ease;
+}
+
+.composer.has-input button.composer-send-btn:not(:disabled) {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #090a0f;
+  box-shadow: 0 2px 12px rgba(255, 255, 255, 0.24);
+}
+
+.composer.has-input button.composer-send-btn:not(:disabled):hover {
+  background: #f1f5f9;
+  border-color: #f1f5f9;
+  transform: translateY(-1px) scale(1.05);
+  box-shadow: 0 4px 16px rgba(255, 255, 255, 0.32);
+}
+
+.composer.has-input button.composer-send-btn:not(:disabled):active {
+  transform: scale(0.94);
+}
+
+.composer button.composer-send-btn:disabled {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: transparent;
+  color: var(--dim);
+}
+
+:root[data-theme-mode="light"] .composer {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(248, 250, 252, 0.98) 100%);
+  border-color: rgba(15, 23, 42, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 12px 32px rgba(15, 23, 42, 0.08);
+}
+
+:root[data-theme-mode="light"] .composer:focus-within {
+  border-color: rgba(15, 23, 42, 0.28);
+  box-shadow:
+    0 0 0 1px rgba(15, 23, 42, 0.08),
+    0 14px 36px rgba(15, 23, 42, 0.12);
+}
+
+:root[data-theme-mode="light"] .composer .attach-pill {
+  background: rgba(15, 23, 42, 0.05);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+:root[data-theme-mode="light"] .composer .pill-btn:hover:not(:disabled) {
+  background: rgba(15, 23, 42, 0.06);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+:root[data-theme-mode="light"] .composer button.composer-send-btn {
+  background: rgba(15, 23, 42, 0.08);
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+:root[data-theme-mode="light"] .composer.has-input button.composer-send-btn:not(:disabled) {
+  background: #0f172a;
+  border-color: #0f172a;
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.22);
+}
+
+:root[data-theme-mode="light"] .composer.has-input button.composer-send-btn:not(:disabled):hover {
+  background: #1e293b;
+  border-color: #1e293b;
 }
 

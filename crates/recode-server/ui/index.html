@@ -742,7 +742,7 @@
                 <textarea
                   id="prompt"
                   rows="1"
-                  placeholder="Ask anything… (/ commands, @ files, ! shell)"
+                  placeholder="Ask anything… (@ files, / commands, ! shell)"
                   maxlength="12000"
                 ></textarea>
 
@@ -834,6 +834,17 @@
 
                 <div class="compose-bottom">
                   <div class="compose-controls">
+                    <button
+                      type="button"
+                      class="pill-btn attach-pill"
+                      id="composer-attach-btn"
+                      aria-label="Attach screenshot or image"
+                      title="Attach image (⌘V or drag & drop)"
+                    >
+                      <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
+                        <path d="M10 4.2v11.6M4.2 10h11.6" />
+                      </svg>
+                    </button>
                     <div class="orch-wrap" id="orchestrator-wrap">
                       <button
                         type="button"
@@ -842,12 +853,7 @@
                         aria-haspopup="menu"
                         aria-expanded="false"
                       >
-                        <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" >
-                          <circle cx="10" cy="4.2" r="2" />
-                          <circle cx="4.8" cy="15.2" r="2" />
-                          <circle cx="15.2" cy="15.2" r="2" />
-                          <path d="M9 6L5.8 13.3M11 6l3.2 7.3M6.8 15.2h6.4" />
-                        </svg>
+                        <span class="orch-mode-dot" id="orch-mode-dot" aria-hidden="true"></span>
                         <span id="orchestrator-label">Smart</span>
                         <svg class="caret-svg" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
                           <path d="M3 4.5L6 7.5L9 4.5" />
@@ -864,14 +870,19 @@
                     </button>
                     <button
                       type="button"
-                      class="pill-btn attach-pill"
-                      id="composer-attach-btn"
-                      aria-label="Attach screenshot or image"
-                      title="Attach image (⌘V or drag & drop)"
+                      class="pill-btn composer-quick-pill"
+                      id="composer-at-btn"
+                      title="Mention workspace file (@)"
                     >
-                      <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >
-                        <path d="M10 4.2v11.6M4.2 10h11.6" />
-                      </svg>
+                      @
+                    </button>
+                    <button
+                      type="button"
+                      class="pill-btn composer-quick-pill"
+                      id="composer-slash-btn"
+                      title="Browse slash commands (/)"
+                    >
+                      /
                     </button>
                     <input
                       type="file"
