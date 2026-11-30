@@ -256,7 +256,11 @@ impl SimEnv {
             ep_return: 0.0,
             ep_step: 0,
             last_action_idx: 0,
-            drones: [(1, 1, 1.0, false), (10, 1, 0.9, false), (5, 10, 0.95, false)],
+            drones: [
+                (1, 1, 1.0, false),
+                (10, 1, 0.9, false),
+                (5, 10, 0.95, false),
+            ],
             parcel: (3, 7),
             dropoff: (9, 9),
             charger: (6, 2),
@@ -295,8 +299,18 @@ impl SimEnv {
             EnvKind::WarehouseDrones => {
                 self.drones = [
                     (self.rng.next_range(3), self.rng.next_range(3), 1.0, false),
-                    (8 + self.rng.next_range(3), self.rng.next_range(3), 0.92, false),
-                    (self.rng.next_range(4), 8 + self.rng.next_range(3), 0.95, false),
+                    (
+                        8 + self.rng.next_range(3),
+                        self.rng.next_range(3),
+                        0.92,
+                        false,
+                    ),
+                    (
+                        self.rng.next_range(4),
+                        8 + self.rng.next_range(3),
+                        0.95,
+                        false,
+                    ),
                 ];
                 self.charger = (5, 5);
                 self.dropoff = (10, 10);
@@ -361,10 +375,26 @@ impl SimEnv {
                 dst[1] = (head.1 as f32) / 11.0;
                 dst[2] = ((self.food.0 - head.0) as f32) / 11.0;
                 dst[3] = ((self.food.1 - head.1) as f32) / 11.0;
-                dst[4] = if head.1 == 0 || self.snake_body.contains(&(head.0, head.1 - 1)) { 1.0 } else { 0.0 };
-                dst[5] = if head.1 == 11 || self.snake_body.contains(&(head.0, head.1 + 1)) { 1.0 } else { 0.0 };
-                dst[6] = if head.0 == 0 || self.snake_body.contains(&(head.0 - 1, head.1)) { 1.0 } else { 0.0 };
-                dst[7] = if head.0 == 11 || self.snake_body.contains(&(head.0 + 1, head.1)) { 1.0 } else { 0.0 };
+                dst[4] = if head.1 == 0 || self.snake_body.contains(&(head.0, head.1 - 1)) {
+                    1.0
+                } else {
+                    0.0
+                };
+                dst[5] = if head.1 == 11 || self.snake_body.contains(&(head.0, head.1 + 1)) {
+                    1.0
+                } else {
+                    0.0
+                };
+                dst[6] = if head.0 == 0 || self.snake_body.contains(&(head.0 - 1, head.1)) {
+                    1.0
+                } else {
+                    0.0
+                };
+                dst[7] = if head.0 == 11 || self.snake_body.contains(&(head.0 + 1, head.1)) {
+                    1.0
+                } else {
+                    0.0
+                };
             }
             EnvKind::Cartpole => {
                 dst[0] = self.cp_x / 2.4;
@@ -470,7 +500,7 @@ impl SimEnv {
             }
         }
 
-        let collision = self.drones[1] .0 == fx && self.drones[1].1 == fy
+        let collision = self.drones[1].0 == fx && self.drones[1].1 == fy
             || self.drones[2].0 == fx && self.drones[2].1 == fy;
         if collision {
             r -= 0.8;
@@ -576,11 +606,31 @@ impl SimEnv {
             EnvKind::WarehouseDrones => {
                 let mut entities = Vec::new();
                 for o in self.obstacles {
-                    entities.push(EntityPos { x: o.0, y: o.1, kind: "obstacle", value: 1.0 });
+                    entities.push(EntityPos {
+                        x: o.0,
+                        y: o.1,
+                        kind: "obstacle",
+                        value: 1.0,
+                    });
                 }
-                entities.push(EntityPos { x: self.charger.0, y: self.charger.1, kind: "charger", value: 1.0 });
-                entities.push(EntityPos { x: self.dropoff.0, y: self.dropoff.1, kind: "dropoff", value: 1.0 });
-                entities.push(EntityPos { x: self.parcel.0, y: self.parcel.1, kind: "parcel", value: 1.0 });
+                entities.push(EntityPos {
+                    x: self.charger.0,
+                    y: self.charger.1,
+                    kind: "charger",
+                    value: 1.0,
+                });
+                entities.push(EntityPos {
+                    x: self.dropoff.0,
+                    y: self.dropoff.1,
+                    kind: "dropoff",
+                    value: 1.0,
+                });
+                entities.push(EntityPos {
+                    x: self.parcel.0,
+                    y: self.parcel.1,
+                    kind: "parcel",
+                    value: 1.0,
+                });
                 for (idx, d) in self.drones.iter().enumerate() {
                     entities.push(EntityPos {
                         x: d.0,
@@ -610,7 +660,12 @@ impl SimEnv {
                 env_id: self.kind.id().to_string(),
                 grid_w: 12,
                 grid_h: 12,
-                entities: vec![EntityPos { x: self.food.0, y: self.food.1, kind: "food", value: 1.0 }],
+                entities: vec![EntityPos {
+                    x: self.food.0,
+                    y: self.food.1,
+                    kind: "food",
+                    value: 1.0,
+                }],
                 snake: self.snake_body.clone(),
                 cartpole: None,
                 episode_return: (self.ep_return * 100.0).round() / 100.0,
@@ -638,13 +693,33 @@ impl SimEnv {
             EnvKind::GridForager => {
                 let mut entities = Vec::new();
                 for h in self.hazards {
-                    entities.push(EntityPos { x: h.0, y: h.1, kind: "hazard", value: 1.0 });
+                    entities.push(EntityPos {
+                        x: h.0,
+                        y: h.1,
+                        kind: "hazard",
+                        value: 1.0,
+                    });
                 }
                 if !self.has_key {
-                    entities.push(EntityPos { x: self.key.0, y: self.key.1, kind: "key", value: 1.0 });
+                    entities.push(EntityPos {
+                        x: self.key.0,
+                        y: self.key.1,
+                        kind: "key",
+                        value: 1.0,
+                    });
                 }
-                entities.push(EntityPos { x: self.chest.0, y: self.chest.1, kind: "chest", value: if self.has_key { 1.0 } else { 0.3 } });
-                entities.push(EntityPos { x: self.agent.0, y: self.agent.1, kind: if self.has_key { "agent_key" } else { "agent" }, value: 1.0 });
+                entities.push(EntityPos {
+                    x: self.chest.0,
+                    y: self.chest.1,
+                    kind: "chest",
+                    value: if self.has_key { 1.0 } else { 0.3 },
+                });
+                entities.push(EntityPos {
+                    x: self.agent.0,
+                    y: self.agent.1,
+                    kind: if self.has_key { "agent_key" } else { "agent" },
+                    value: 1.0,
+                });
                 RlFrame {
                     env_id: self.kind.id().to_string(),
                     grid_w: 10,
@@ -666,8 +741,8 @@ impl SimEnv {
 struct ActorCriticMlp {
     obs_dim: usize,
     act_dim: usize,
-    w1: Vec<f32>, // [obs_dim * HIDDEN_DIM]
-    b1: Vec<f32>, // [HIDDEN_DIM]
+    w1: Vec<f32>,   // [obs_dim * HIDDEN_DIM]
+    b1: Vec<f32>,   // [HIDDEN_DIM]
     w_pi: Vec<f32>, // [HIDDEN_DIM * act_dim]
     b_pi: Vec<f32>, // [act_dim]
     w_v: Vec<f32>,  // [HIDDEN_DIM]
@@ -682,11 +757,17 @@ impl ActorCriticMlp {
         Self {
             obs_dim,
             act_dim,
-            w1: (0..(obs_dim * HIDDEN_DIM)).map(|_| (rng.next_f32() - 0.5) * 2.0 * scale1).collect(),
+            w1: (0..(obs_dim * HIDDEN_DIM))
+                .map(|_| (rng.next_f32() - 0.5) * 2.0 * scale1)
+                .collect(),
             b1: vec![0.0; HIDDEN_DIM],
-            w_pi: (0..(HIDDEN_DIM * act_dim)).map(|_| (rng.next_f32() - 0.5) * 2.0 * scale2).collect(),
+            w_pi: (0..(HIDDEN_DIM * act_dim))
+                .map(|_| (rng.next_f32() - 0.5) * 2.0 * scale2)
+                .collect(),
             b_pi: vec![0.0; act_dim],
-            w_v: (0..HIDDEN_DIM).map(|_| (rng.next_f32() - 0.5) * 2.0 * scale2).collect(),
+            w_v: (0..HIDDEN_DIM)
+                .map(|_| (rng.next_f32() - 0.5) * 2.0 * scale2)
+                .collect(),
             b_v: 0.0,
         }
     }
@@ -833,7 +914,10 @@ fn run_rollout_epoch(
     }
 
     let adv_mean = adv.iter().sum::<f32>() / (total_trans as f32);
-    let adv_var = adv.iter().map(|a| (a - adv_mean) * (a - adv_mean)).sum::<f32>()
+    let adv_var = adv
+        .iter()
+        .map(|a| (a - adv_mean) * (a - adv_mean))
+        .sum::<f32>()
         / (total_trans as f32);
     let adv_std = adv_var.sqrt().max(1e-5);
     for a in adv.iter_mut() {
@@ -1897,65 +1981,83 @@ pub(crate) async fn autotune(
         },
     ];
 
-    let sweep_result = tokio::task::spawn_blocking(move || -> (Vec<ProteinTrial>, PpoHyperparams, String) {
-        let mut seed_rng = Rng(0x706F_7461_746F_u64);
-        let trials = protein_api::run_generic_sweep(&specs, &[], 6, 0x5050_4F01, |params, tid| {
-            let hp = PpoHyperparams {
-                lr: params[0],
-                gamma: params[1],
-                ent_coef: params[2],
-                clip_coef: params[3],
-                num_envs: 16,
-            };
-            let t0 = Instant::now();
-            let mut pol = ActorCriticMlp::new(kind.obs_dim(), kind.act_dim(), tid as u64 * 71);
-            let mut envs: Vec<SimEnv> = (0..16).map(|i| SimEnv::new(kind, (i + tid) as u64 * 29)).collect();
-            let mut returns = VecDeque::with_capacity(32);
-            let mut best = f64::NEG_INFINITY;
-            let mut eps = 0_u64;
-            for _ in 0..8 {
-                let _ = run_rollout_epoch(&mut pol, &mut envs, &hp, &mut seed_rng, &mut returns, &mut best, &mut eps);
-            }
-            let mean_ret = if returns.is_empty() {
-                best.max(-1.0)
+    let sweep_result =
+        tokio::task::spawn_blocking(move || -> (Vec<ProteinTrial>, PpoHyperparams, String) {
+            let mut seed_rng = Rng(0x706F_7461_746F_u64);
+            let trials =
+                protein_api::run_generic_sweep(&specs, &[], 6, 0x5050_4F01, |params, tid| {
+                    let hp = PpoHyperparams {
+                        lr: params[0],
+                        gamma: params[1],
+                        ent_coef: params[2],
+                        clip_coef: params[3],
+                        num_envs: 16,
+                    };
+                    let t0 = Instant::now();
+                    let mut pol =
+                        ActorCriticMlp::new(kind.obs_dim(), kind.act_dim(), tid as u64 * 71);
+                    let mut envs: Vec<SimEnv> = (0..16)
+                        .map(|i| SimEnv::new(kind, (i + tid) as u64 * 29))
+                        .collect();
+                    let mut returns = VecDeque::with_capacity(32);
+                    let mut best = f64::NEG_INFINITY;
+                    let mut eps = 0_u64;
+                    for _ in 0..8 {
+                        let _ = run_rollout_epoch(
+                            &mut pol,
+                            &mut envs,
+                            &hp,
+                            &mut seed_rng,
+                            &mut returns,
+                            &mut best,
+                            &mut eps,
+                        );
+                    }
+                    let mean_ret = if returns.is_empty() {
+                        best.max(-1.0)
+                    } else {
+                        returns.iter().sum::<f64>() / (returns.len() as f64)
+                    };
+                    let cost_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                    (
+                        format!("PPO #{tid} · lr {:.4}", hp.lr),
+                        (mean_ret * 100.0).round() / 100.0,
+                        cost_ms.max(0.5),
+                    )
+                });
+
+            let pareto = protein_api::compute_pareto_indices(&trials);
+            let best_trial = pareto
+                .last()
+                .and_then(|&i| trials.get(i))
+                .or_else(|| trials.first())
+                .cloned();
+
+            let tuned_hp = if let Some(ref b) = best_trial {
+                PpoHyperparams {
+                    lr: (b.params.first().copied().unwrap_or(0.0025) * 10000.0).round() / 10000.0,
+                    gamma: (b.params.get(1).copied().unwrap_or(0.96) * 1000.0).round() / 1000.0,
+                    ent_coef: (b.params.get(2).copied().unwrap_or(0.02) * 10000.0).round()
+                        / 10000.0,
+                    clip_coef: (b.params.get(3).copied().unwrap_or(0.20) * 100.0).round() / 100.0,
+                    num_envs: 32,
+                }
             } else {
-                returns.iter().sum::<f64>() / (returns.len() as f64)
+                PpoHyperparams::default()
             };
-            let cost_ms = t0.elapsed().as_secs_f64() * 1000.0;
-            (format!("PPO #{tid} · lr {:.4}", hp.lr), (mean_ret * 100.0).round() / 100.0, cost_ms.max(0.5))
-        });
 
-        let pareto = protein_api::compute_pareto_indices(&trials);
-        let best_trial = pareto
-            .last()
-            .and_then(|&i| trials.get(i))
-            .or_else(|| trials.first())
-            .cloned();
-
-        let tuned_hp = if let Some(ref b) = best_trial {
-            PpoHyperparams {
-                lr: (b.params.first().copied().unwrap_or(0.0025) * 10000.0).round() / 10000.0,
-                gamma: (b.params.get(1).copied().unwrap_or(0.96) * 1000.0).round() / 1000.0,
-                ent_coef: (b.params.get(2).copied().unwrap_or(0.02) * 10000.0).round() / 10000.0,
-                clip_coef: (b.params.get(3).copied().unwrap_or(0.20) * 100.0).round() / 100.0,
-                num_envs: 32,
-            }
-        } else {
-            PpoHyperparams::default()
-        };
-
-        let summary = best_trial.as_ref().map_or_else(
-            || "Protein sweep finished.".to_string(),
-            |b| {
-                format!(
-                    "Protein Auto-Tune picked lr={}, γ={}, ent={}, clip={} (return {:.2})",
-                    tuned_hp.lr, tuned_hp.gamma, tuned_hp.ent_coef, tuned_hp.clip_coef, b.score
-                )
-            },
-        );
-        (trials, tuned_hp, summary)
-    })
-    .await;
+            let summary = best_trial.as_ref().map_or_else(
+                || "Protein sweep finished.".to_string(),
+                |b| {
+                    format!(
+                        "Protein Auto-Tune picked lr={}, γ={}, ent={}, clip={} (return {:.2})",
+                        tuned_hp.lr, tuned_hp.gamma, tuned_hp.ent_coef, tuned_hp.clip_coef, b.score
+                    )
+                },
+            );
+            (trials, tuned_hp, summary)
+        })
+        .await;
 
     match sweep_result {
         Ok((trials, tuned_hp, summary)) => {
@@ -1991,14 +2093,24 @@ mod tests {
     #[test]
     fn vectorized_rollouts_advance_without_nan() {
         let hp = PpoHyperparams::default();
-        let mut pol = ActorCriticMlp::new(EnvKind::Cartpole.obs_dim(), EnvKind::Cartpole.act_dim(), 7);
-        let mut envs: Vec<SimEnv> = (0..8).map(|i| SimEnv::new(EnvKind::Cartpole, i as u64 + 1)).collect();
+        let mut pol =
+            ActorCriticMlp::new(EnvKind::Cartpole.obs_dim(), EnvKind::Cartpole.act_dim(), 7);
+        let mut envs: Vec<SimEnv> = (0..8)
+            .map(|i| SimEnv::new(EnvKind::Cartpole, i as u64 + 1))
+            .collect();
         let mut rng = Rng(123);
         let mut returns = VecDeque::new();
         let mut best = f64::NEG_INFINITY;
         let mut eps = 0_u64;
-        let (pi, vl, ent, steps) =
-            run_rollout_epoch(&mut pol, &mut envs, &hp, &mut rng, &mut returns, &mut best, &mut eps);
+        let (pi, vl, ent, steps) = run_rollout_epoch(
+            &mut pol,
+            &mut envs,
+            &hp,
+            &mut rng,
+            &mut returns,
+            &mut best,
+            &mut eps,
+        );
         assert_eq!(steps, 8 * ROLLOUT_HORIZON as u64);
         assert!(pi.is_finite() && vl.is_finite() && ent.is_finite());
     }

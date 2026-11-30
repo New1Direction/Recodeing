@@ -93,11 +93,7 @@ impl SandboxPreset {
             .into_iter()
             .filter_map(|cmd| {
                 let clean = sanitize_inline(cmd.trim(), 256);
-                if clean.is_empty() {
-                    None
-                } else {
-                    Some(clean)
-                }
+                if clean.is_empty() { None } else { Some(clean) }
             })
             .take(MAX_SETUP_COMMANDS)
             .collect();
@@ -110,7 +106,8 @@ impl SandboxPreset {
             schema: Some("recode-sandbox@v1".into()),
             id: "quick".into(),
             name: "Quick Sandbox".into(),
-            description: "Fast, clean Linux workspace. Great for scripts, Python, and quick tests.".into(),
+            description: "Fast, clean Linux workspace. Great for scripts, Python, and quick tests."
+                .into(),
             distro: SandboxDistro::Alpine,
             mem_mb: 256,
             network: false,

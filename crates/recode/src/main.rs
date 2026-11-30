@@ -6,7 +6,9 @@ use recode_agent::budget::{CostReservation, RunBudget, RunLimits, RunUsage};
 use recode_agent::eval::{self, EvalOptions, EvalOutcome};
 use recode_agent::swarm::{self, SwarmCheck, SwarmOptions, SwarmProviders, SwarmUpdate};
 use recode_agent::{Agent, Update};
-use recode_core::config::{AnthropicThinkingMode, Connection, ConnectionKind, GateMode, Settings, WebSearchBackend};
+use recode_core::config::{
+    AnthropicThinkingMode, Connection, ConnectionKind, GateMode, Settings, WebSearchBackend,
+};
 use recode_core::paths::{Dirs, find_project_root};
 use recode_core::{
     Answer, Block, CancellationToken, Coded, Delivery, MessageKind, Provider, Question,
@@ -436,10 +438,9 @@ fn apply_connection_headers(
     if let Some(connection) = connection
         && !connection.headers.is_empty()
     {
-        let expanded = settings::expand_env_map(&connection.headers, &|name| {
-            std::env::var(name).ok()
-        })
-        .context("invalid header in connection settings")?;
+        let expanded =
+            settings::expand_env_map(&connection.headers, &|name| std::env::var(name).ok())
+                .context("invalid header in connection settings")?;
         for (name, value) in expanded {
             spec = spec.with_header(name, value);
         }
@@ -460,8 +461,8 @@ fn parse_thinking_budget() -> Result<Option<u32>> {
 }
 
 fn resolve_anthropic_thinking(settings: &Settings) -> Result<Option<ThinkingConfig>> {
-    let mode_env = non_empty_env("RECODE_ANTHROPIC_THINKING")
-        .or_else(|| non_empty_env("RECODE_THINKING"));
+    let mode_env =
+        non_empty_env("RECODE_ANTHROPIC_THINKING").or_else(|| non_empty_env("RECODE_THINKING"));
     let budget_env = parse_thinking_budget()?;
     if let Some(raw_mode) = mode_env {
         let normalized = raw_mode.to_ascii_lowercase();
@@ -469,7 +470,13 @@ fn resolve_anthropic_thinking(settings: &Settings) -> Result<Option<ThinkingConf
             "adaptive" => Ok(Some(ThinkingConfig::Adaptive)),
             "budget_tokens" | "budget" | "enabled" => {
                 let budget = budget_env
-                    .or_else(|| settings.anthropic.thinking.as_ref().and_then(|t| t.budget_tokens))
+                    .or_else(|| {
+                        settings
+                            .anthropic
+                            .thinking
+                            .as_ref()
+                            .and_then(|t| t.budget_tokens)
+                    })
                     .context("budget_tokens thinking mode requires a budget")?;
                 Ok(Some(ThinkingConfig::BudgetTokens(budget)))
             }
@@ -514,7 +521,10 @@ fn make_provider_with_settings(
     if matches!(provider, ProviderArg::Anthropic) {
         let conn = settings.routing.connections.get("anthropic");
         let base_url = non_empty_env("ANTHROPIC_BASE_URL")
-            .or_else(|| conn.and_then(|c| c.base_url.clone()).filter(|u| !u.trim().is_empty()))
+            .or_else(|| {
+                conn.and_then(|c| c.base_url.clone())
+                    .filter(|u| !u.trim().is_empty())
+            })
             .unwrap_or_else(|| "https://api.anthropic.com".to_owned());
         let api_key = resolve_credential("ANTHROPIC_API_KEY");
         let auth_token = resolve_credential("ANTHROPIC_AUTH_TOKEN");
@@ -532,11 +542,11 @@ fn make_provider_with_settings(
             spec = spec.with_key(key_env, conn_key.as_deref());
         }
         spec = apply_connection_headers(spec, conn)?;
-        let api_version =
-            non_empty_env("ANTHROPIC_API_VERSION").or_else(|| settings.anthropic.api_version.clone());
+        let api_version = non_empty_env("ANTHROPIC_API_VERSION")
+            .or_else(|| settings.anthropic.api_version.clone());
         let thinking = resolve_anthropic_thinking(settings)?;
-        let refusal_fallback =
-            non_empty_env(recode_llm::routing::REFUSAL_FALLBACK_ENV).is_some_and(|v| {
+        let refusal_fallback = non_empty_env(recode_llm::routing::REFUSAL_FALLBACK_ENV)
+            .is_some_and(|v| {
                 matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes")
             });
         let options = AnthropicOptions {
@@ -550,7 +560,10 @@ fn make_provider_with_settings(
     } else if matches!(provider, ProviderArg::Openai) {
         let conn = settings.routing.connections.get("openai");
         let base_url = non_empty_env("OPENAI_BASE_URL")
-            .or_else(|| conn.and_then(|c| c.base_url.clone()).filter(|u| !u.trim().is_empty()))
+            .or_else(|| {
+                conn.and_then(|c| c.base_url.clone())
+                    .filter(|u| !u.trim().is_empty())
+            })
             .unwrap_or_else(|| "https://api.openai.com".to_owned());
         let api_key = resolve_credential("OPENAI_API_KEY");
         let conn_key_env = conn.and_then(|c| c.key_env.as_deref());
@@ -568,16 +581,17 @@ fn make_provider_with_settings(
     } else if matches!(provider, ProviderArg::Gemini) {
         let conn = settings.routing.connections.get("gemini");
         let base_url = non_empty_env("GEMINI_BASE_URL")
-            .or_else(|| conn.and_then(|c| c.base_url.clone()).filter(|u| !u.trim().is_empty()))
+            .or_else(|| {
+                conn.and_then(|c| c.base_url.clone())
+                    .filter(|u| !u.trim().is_empty())
+            })
             .unwrap_or_else(|| recode_llm::routing::GOOGLE_BASE_URL.to_owned());
         let gemini_key = resolve_credential("GEMINI_API_KEY");
         let google_key = resolve_credential("GOOGLE_API_KEY");
         let conn_key_env = conn.and_then(|c| c.key_env.as_deref());
         let conn_key = conn_key_env.and_then(resolve_credential);
         if gemini_key.is_none() && google_key.is_none() && conn_key.is_none() {
-            bail!(
-                "set GEMINI_API_KEY or GOOGLE_API_KEY (or run `recode setup`) to use Gemini"
-            );
+            bail!("set GEMINI_API_KEY or GOOGLE_API_KEY (or run `recode setup`) to use Gemini");
         }
         let mut spec = ConnectionSpec::new("gemini", ConnectionKind::Gemini, base_url)
             .with_key("GEMINI_API_KEY", gemini_key.as_deref())
@@ -603,7 +617,8 @@ fn make_provider_with_settings(
                     local_chat_base_url()?
                 };
                 let key = resolve_credential("LOCAL_API_KEY");
-                let mut spec = ConnectionSpec::new("local", ConnectionKind::OpenaiChat, resolved_url);
+                let mut spec =
+                    ConnectionSpec::new("local", ConnectionKind::OpenaiChat, resolved_url);
                 if let Some(k) = key.as_deref() {
                     spec = spec.with_key("LOCAL_API_KEY", Some(k));
                 }
@@ -625,10 +640,7 @@ fn make_provider_with_settings(
             }
             _ => bail!("unsupported provider selection"),
         };
-        Ok(Arc::new(OpenAiChatProvider::new(
-            spec,
-            &http,
-        )?))
+        Ok(Arc::new(OpenAiChatProvider::new(spec, &http)?))
     }
 }
 
@@ -746,8 +758,7 @@ async fn run_cli() -> Result<()> {
                     let temp = recode_tools::private_tempdir("recode-demo-", None)
                         .context("cannot create demo workspace")?;
                     let demo_project = temp.path().join("project");
-                    std::fs::create_dir(&demo_project)
-                        .context("cannot create demo project")?;
+                    std::fs::create_dir(&demo_project).context("cannot create demo project")?;
                     dashboard::seed_demo_project(&demo_project)?;
                     let script = temp.path().join("mock.json");
                     std::fs::write(&script, dashboard::DEMO_SCRIPT)
@@ -786,9 +797,7 @@ async fn run_cli() -> Result<()> {
                 } else {
                     "live"
                 };
-                let loaded_dash_settings = if !demo
-                    && let Ok(dirs) = Dirs::from_env()
-                {
+                let loaded_dash_settings = if !demo && let Ok(dirs) = Dirs::from_env() {
                     settings::load(&dirs, Some(&project), None).ok()
                 } else {
                     None
@@ -796,9 +805,12 @@ async fn run_cli() -> Result<()> {
                 let mut available_models = Vec::new();
                 if mode == "live" {
                     let mut push_model = |prov: &str, m: &str| {
-                        if !available_models.iter().any(|item: &recode_server::ModelOption| {
-                            item.provider == prov && item.model == m
-                        }) {
+                        if !available_models
+                            .iter()
+                            .any(|item: &recode_server::ModelOption| {
+                                item.provider == prov && item.model == m
+                            })
+                        {
                             available_models.push(recode_server::ModelOption {
                                 provider: prov.to_string(),
                                 model: m.to_string(),
@@ -840,9 +852,7 @@ async fn run_cli() -> Result<()> {
                     initial_font,
                     initial_subagent_provider,
                     initial_subagent_model,
-                ) = if !demo
-                    && let Ok(dirs) = Dirs::from_env()
-                {
+                ) = if !demo && let Ok(dirs) = Dirs::from_env() {
                     let db = if mode == "live" {
                         Some(dirs.db_file())
                     } else {
@@ -1897,13 +1907,12 @@ async fn run_cli() -> Result<()> {
     let mut startup_notices: Vec<String> = Vec::new();
     let show_thinking = args.thinking
         || loaded_settings.as_ref().is_some_and(|loaded| {
-            loaded.origin_of(&["ui", "show_thinking"]).is_some()
-                && loaded.settings.ui.show_thinking
+            loaded.origin_of(&["ui", "show_thinking"]).is_some() && loaded.settings.ui.show_thinking
         });
     let mut agent = Agent::new(provider, model, &cwd, &home)?;
     if args.mock.is_none()
-        && let Some(sub_prov_raw) =
-            non_empty_env("RECODE_SUBAGENT_PROVIDER").or_else(|| settings.ui.subagent_provider.clone())
+        && let Some(sub_prov_raw) = non_empty_env("RECODE_SUBAGENT_PROVIDER")
+            .or_else(|| settings.ui.subagent_provider.clone())
         && let Some(sub_model) =
             non_empty_env("RECODE_SUBAGENT_MODEL").or_else(|| settings.ui.subagent_model.clone())
         && let Some(sub_arg) = parse_provider_arg(&sub_prov_raw)
@@ -1968,9 +1977,7 @@ async fn run_cli() -> Result<()> {
     if args.mock.is_none() || bounce_explicit {
         agent.set_bounce(settings.bounce.clone());
     }
-    agent.set_max_parallel_tools(
-        usize::try_from(settings.limits.max_parallel_tools).unwrap_or(8),
-    );
+    agent.set_max_parallel_tools(usize::try_from(settings.limits.max_parallel_tools).unwrap_or(8));
     if loaded_settings.as_ref().is_some_and(|loaded| {
         loaded.origin_of(&["web", "search"]).is_some()
             && loaded.settings.web.search == WebSearchBackend::Provider
@@ -2034,23 +2041,22 @@ async fn run_cli() -> Result<()> {
         || args.output_per_request.is_some()
         || args.max_requested_output.is_some()
         || args.max_reserved_micro_usd.is_some();
-    let budget = if report_budget
-        || args.stream_json
-        || matches!(args.output_format, OutputFormatArg::Json)
-    {
-        let budget = Arc::new(RunBudget::with_cost_reservation(
-            RunLimits {
-                max_requests: args.max_requests.unwrap_or(u32::MAX),
-                output_per_request: args.output_per_request.unwrap_or(8192),
-                max_requested_output: args.max_requested_output,
-            },
-            reservation,
-        )?);
-        agent.set_budget(budget.clone());
-        Some(budget)
-    } else {
-        None
-    };
+    let budget =
+        if report_budget || args.stream_json || matches!(args.output_format, OutputFormatArg::Json)
+        {
+            let budget = Arc::new(RunBudget::with_cost_reservation(
+                RunLimits {
+                    max_requests: args.max_requests.unwrap_or(u32::MAX),
+                    output_per_request: args.output_per_request.unwrap_or(8192),
+                    max_requested_output: args.max_requested_output,
+                },
+                reservation,
+            )?);
+            agent.set_budget(budget.clone());
+            Some(budget)
+        } else {
+            None
+        };
     if args.delegate_readonly {
         agent.enable_readonly_delegation(
             Dirs::from_env().context("read-only helpers require configured user directories")?,
@@ -2657,9 +2663,7 @@ fn print_local_readiness(args: &Args) {
                 {
                     println!("Gemini credential: configured (value not shown).");
                 } else {
-                    println!(
-                        "Gemini credential: missing; set GEMINI_API_KEY or GOOGLE_API_KEY."
-                    );
+                    println!("Gemini credential: missing; set GEMINI_API_KEY or GOOGLE_API_KEY.");
                 }
             }
             ProviderArg::Local => {
@@ -2741,7 +2745,11 @@ async fn probe_loopback_models(host_port: &str, path: &str, array_key: &str) -> 
         .ok()?
         .ok()?;
     let mut raw = Vec::new();
-    let _ = tokio::time::timeout(timeout, (&mut stream).take(128 * 1024).read_to_end(&mut raw)).await;
+    let _ = tokio::time::timeout(
+        timeout,
+        (&mut stream).take(128 * 1024).read_to_end(&mut raw),
+    )
+    .await;
     let text = std::str::from_utf8(&raw).ok()?;
     let body = text.split_once("\r\n\r\n")?.1;
     let parsed: serde_json::Value = serde_json::from_str(body.trim()).ok()?;
@@ -2771,11 +2779,12 @@ fn format_setup_report(
     ollama_models: Option<usize>,
     lmstudio_models: Option<usize>,
 ) -> String {
-    let lockbox = dirs
-        .map(recode_ext::secrets::load)
-        .unwrap_or_default();
+    let lockbox = dirs.map(recode_ext::secrets::load).unwrap_or_default();
     let providers = [
-        ("Anthropic", &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"][..]),
+        (
+            "Anthropic",
+            &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"][..],
+        ),
         ("OpenAI", &["OPENAI_API_KEY"][..]),
         ("Google Gemini", &["GEMINI_API_KEY", "GOOGLE_API_KEY"][..]),
         ("OpenRouter", &["OPENROUTER_API_KEY"][..]),
@@ -2791,11 +2800,15 @@ fn format_setup_report(
     lines.push(String::new());
     lines.push("Local Model Servers:".to_string());
     match ollama_models {
-        Some(count) => lines.push(format!("  Ollama          running on 127.0.0.1:11434 ({count} models)")),
+        Some(count) => lines.push(format!(
+            "  Ollama          running on 127.0.0.1:11434 ({count} models)"
+        )),
         None => lines.push("  Ollama          not detected on 127.0.0.1:11434".to_string()),
     }
     match lmstudio_models {
-        Some(count) => lines.push(format!("  LM Studio       running on 127.0.0.1:1234 ({count} models)")),
+        Some(count) => lines.push(format!(
+            "  LM Studio       running on 127.0.0.1:1234 ({count} models)"
+        )),
         None => lines.push("  LM Studio       not detected on 127.0.0.1:1234".to_string()),
     }
     lines.push(String::new());
@@ -2804,7 +2817,9 @@ fn format_setup_report(
     lines.push("  recode --provider openai             # OpenAI".to_string());
     lines.push("  recode --provider gemini             # Google Gemini".to_string());
     lines.push("  recode --provider local --model <m>  # Ollama / LM Studio".to_string());
-    lines.push("  recode dashboard --demo              # Instant Browser OS walkthrough".to_string());
+    lines.push(
+        "  recode dashboard --demo              # Instant Browser OS walkthrough".to_string(),
+    );
     lines.join("\n")
 }
 
@@ -2825,7 +2840,10 @@ async fn run_setup(check: bool) -> Result<()> {
         return Ok(());
     };
     println!();
-    println!("Save an API key to your 0600 lockbox ({}):", dirs.secrets_file().display());
+    println!(
+        "Save an API key to your 0600 lockbox ({}):",
+        dirs.secrets_file().display()
+    );
     println!("  1) Anthropic (ANTHROPIC_API_KEY)");
     println!("  2) OpenAI (OPENAI_API_KEY)");
     println!("  3) Google Gemini (GEMINI_API_KEY)");
@@ -3856,7 +3874,8 @@ mod choice_tests {
 
     #[test]
     fn cli_accepts_short_p_and_output_format_flags() {
-        let parsed = Args::try_parse_from(["recode", "-p", "hello world", "--output-format", "json"]);
+        let parsed =
+            Args::try_parse_from(["recode", "-p", "hello world", "--output-format", "json"]);
         let args = parsed.expect("-p and --output-format json should parse cleanly");
         assert_eq!(args.prompt.as_deref(), Some("hello world"));
         assert_eq!(args.output_format, OutputFormatArg::Json);
@@ -3884,12 +3903,18 @@ mod choice_tests {
     fn cli_accepts_setup_check_and_gemini_provider() {
         let setup = Args::try_parse_from(["recode", "setup", "--check"])
             .expect("recode setup --check should parse cleanly");
-        assert!(matches!(setup.command, Some(Command::Setup { check: true })));
+        assert!(matches!(
+            setup.command,
+            Some(Command::Setup { check: true })
+        ));
 
         let gemini = Args::try_parse_from(["recode", "--provider", "gemini", "--doctor"])
             .expect("recode --provider gemini --doctor should parse cleanly");
         assert!(matches!(gemini.provider, ProviderArg::Gemini));
-        assert!(matches!(parse_provider_arg("google"), Some(ProviderArg::Gemini)));
+        assert!(matches!(
+            parse_provider_arg("google"),
+            Some(ProviderArg::Gemini)
+        ));
 
         let report = format_setup_report(None, Some(2), None);
         assert!(report.contains("Google Gemini"));

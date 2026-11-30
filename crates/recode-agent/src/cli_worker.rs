@@ -165,7 +165,8 @@ pub async fn run_cli_worker(
         .spawn()
         .map_err(|err| format!("failed to launch {}: {err}", cfg.kind.display_name()))?;
 
-    let timeout_dur = Duration::from_secs(cfg.timeout_secs.clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS));
+    let timeout_dur =
+        Duration::from_secs(cfg.timeout_secs.clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS));
     let output_fut = child.wait_with_output();
     let result = if let Some(tok) = cancel {
         tokio::select! {
@@ -184,7 +185,12 @@ pub async fn run_cli_worker(
                 timeout_dur.as_secs()
             )
         })?
-        .map_err(|err| format!("{} failed while waiting for output: {err}", cfg.kind.display_name()))?;
+        .map_err(|err| {
+            format!(
+                "{} failed while waiting for output: {err}",
+                cfg.kind.display_name()
+            )
+        })?;
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);

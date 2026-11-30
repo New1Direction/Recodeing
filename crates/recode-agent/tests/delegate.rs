@@ -674,7 +674,6 @@ async fn delegated_helper_uses_separate_backend_when_configured() {
     assert_eq!(sub_provider.requests()[0].model, "gpt-6.2");
 }
 
-
 #[tokio::test]
 async fn editable_helper_runs_post_condition_and_escalates_on_failure() {
     let temp = tempfile::tempdir().unwrap();
@@ -745,7 +744,10 @@ async fn editable_helper_runs_post_condition_and_escalates_on_failure() {
     assert_eq!(proposal["verification"]["model_used"], "fable-5.2");
     assert_eq!(sub_primary.request_count(), 2);
     assert_eq!(sub_escalate.request_count(), 2);
-    assert_eq!(fs::read_to_string(root.join("status.txt")).unwrap(), "initial\n");
+    assert_eq!(
+        fs::read_to_string(root.join("status.txt")).unwrap(),
+        "initial\n"
+    );
 }
 
 #[cfg(unix)]
@@ -775,10 +777,7 @@ async fn external_cli_worker_executes_in_isolated_snapshot_and_produces_reviewab
     let lead = Arc::new(MockProvider::with_steps(
         "anthropic",
         vec![
-            MockStep::tool(
-                "delegate_edit",
-                json!({"task":"Set hello.txt to after"}),
-            ),
+            MockStep::tool("delegate_edit", json!({"task":"Set hello.txt to after"})),
             MockStep::text("Reviewed external CLI diff."),
         ],
     ));
@@ -811,5 +810,8 @@ async fn external_cli_worker_executes_in_isolated_snapshot_and_produces_reviewab
     );
     assert!(proposal["diff"].as_str().unwrap().contains("+after"));
     // Real project root must remain untouched until user approves.
-    assert_eq!(fs::read_to_string(root.join("hello.txt")).unwrap(), "before\n");
+    assert_eq!(
+        fs::read_to_string(root.join("hello.txt")).unwrap(),
+        "before\n"
+    );
 }

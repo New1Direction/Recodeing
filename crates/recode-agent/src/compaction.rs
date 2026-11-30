@@ -169,12 +169,8 @@ pub(crate) async fn summarize(
     } else {
         COMPACT_SYSTEM
     };
-    let mut request = ModelRequest::simple(
-        model,
-        Channel::Bounce,
-        system,
-        vec![Message::user(prompt)],
-    );
+    let mut request =
+        ModelRequest::simple(model, Channel::Bounce, system, vec![Message::user(prompt)]);
     request.max_output_tokens = MAX_OUTPUT_TOKENS;
     request.show_thinking = false;
 
@@ -200,11 +196,13 @@ pub(crate) async fn summarize(
             | StreamEvent::ToolCallInput { delta, .. } => delta.len(),
             StreamEvent::ToolCallStart { id, name, .. } => id.len().saturating_add(name.len()),
             StreamEvent::Repair { label } => label.len(),
-            StreamEvent::BlockEnd { .. } | StreamEvent::Usage { .. } | StreamEvent::Done { .. } => 0,
+            StreamEvent::BlockEnd { .. } | StreamEvent::Usage { .. } | StreamEvent::Done { .. } => {
+                0
+            }
         };
-        bytes = bytes
-            .checked_add(added)
-            .ok_or_else(|| AgentError::Session("the summary response exceeded its byte limit".into()))?;
+        bytes = bytes.checked_add(added).ok_or_else(|| {
+            AgentError::Session("the summary response exceeded its byte limit".into())
+        })?;
         if events > MAX_EVENTS || bytes > MAX_EVENT_BYTES {
             return Err(AgentError::Session(
                 "the summary response exceeded its event or byte limit".into(),
@@ -225,7 +223,10 @@ pub(crate) async fn summarize(
         ));
     }
     if completion.message.role != Role::Assistant
-        || matches!(completion.stop, StopReason::Refusal { .. } | StopReason::Cancelled)
+        || matches!(
+            completion.stop,
+            StopReason::Refusal { .. } | StopReason::Cancelled
+        )
     {
         return Err(AgentError::Session(
             "the model did not produce a usable summary".into(),
@@ -242,12 +243,16 @@ pub(crate) async fn summarize(
         }
     }
     if raw_summary.trim().is_empty() {
-        return Err(AgentError::Session("the model returned an empty summary".into()));
+        return Err(AgentError::Session(
+            "the model returned an empty summary".into(),
+        ));
     }
 
     let bounded = truncate_utf8_clean(&raw_summary, MAX_SUMMARY_BODY_BYTES, TRUNCATION_NOTICE)?;
     if bounded.trim().is_empty() {
-        return Err(AgentError::Session("the summary was empty after sanitization".into()));
+        return Err(AgentError::Session(
+            "the summary was empty after sanitization".into(),
+        ));
     }
     Ok(bounded)
 }

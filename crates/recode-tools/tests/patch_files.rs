@@ -1025,7 +1025,10 @@ fn create_with_credential_and_combo_rollback_leave_disk_unchanged() {
         &root,
     );
     assert!(bad_prepare.is_err());
-    assert_eq!(fs::read_to_string(root.join("clean.txt")).unwrap(), "before\n");
+    assert_eq!(
+        fs::read_to_string(root.join("clean.txt")).unwrap(),
+        "before\n"
+    );
     assert!(!root.join("leaked.txt").exists());
 
     // Combo create + update + delete preview -> apply emits Display::Diff and binds review_id.
@@ -1062,7 +1065,13 @@ fn create_with_credential_and_combo_rollback_leave_disk_unchanged() {
         applied.display,
         Some(Display::Diff { added, removed, .. }) if added > 0 && removed > 0
     ));
-    assert_eq!(fs::read_to_string(root.join("created/new.txt")).unwrap(), "new line\n");
-    assert_eq!(fs::read_to_string(root.join("clean.txt")).unwrap(), "after\n");
+    assert_eq!(
+        fs::read_to_string(root.join("created/new.txt")).unwrap(),
+        "new line\n"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("clean.txt")).unwrap(),
+        "after\n"
+    );
     assert!(!root.join("gone.txt").exists());
 }

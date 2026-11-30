@@ -571,9 +571,9 @@ impl Router {
             use recode_core::config::AnthropicThinkingMode;
             match cfg.mode {
                 Some(AnthropicThinkingMode::Adaptive) => Some(ThinkingConfig::Adaptive),
-                Some(AnthropicThinkingMode::BudgetTokens) => {
-                    Some(ThinkingConfig::BudgetTokens(cfg.budget_tokens.unwrap_or(1024)))
-                }
+                Some(AnthropicThinkingMode::BudgetTokens) => Some(ThinkingConfig::BudgetTokens(
+                    cfg.budget_tokens.unwrap_or(1024),
+                )),
                 Some(AnthropicThinkingMode::Off) => Some(ThinkingConfig::Disabled),
                 None => cfg.budget_tokens.map(ThinkingConfig::BudgetTokens),
             }

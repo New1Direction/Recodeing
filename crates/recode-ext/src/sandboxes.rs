@@ -105,8 +105,11 @@ fn scan_dir(
             }
             Err(ReadError::Io(err)) => {
                 warnings.push(
-                    Warning::new("sandbox_unreadable", format!("could not read sandbox: {err}"))
-                        .at(&path),
+                    Warning::new(
+                        "sandbox_unreadable",
+                        format!("could not read sandbox: {err}"),
+                    )
+                    .at(&path),
                 );
                 continue;
             }
@@ -115,7 +118,10 @@ fn scan_dir(
             warnings.push(
                 Warning::new(
                     "sandbox_too_large",
-                    format!("sandbox preset exceeds {} KiB limit", MAX_PRESET_BYTES / 1024),
+                    format!(
+                        "sandbox preset exceeds {} KiB limit",
+                        MAX_PRESET_BYTES / 1024
+                    ),
                 )
                 .at(&path),
             );
@@ -229,7 +235,11 @@ mod tests {
         fs::write(dirs.user_sandboxes().join("python.jsonc"), py).unwrap();
 
         let override_quick = r#"{"id": "quick", "name": "Custom Quick", "mem_mb": 384}"#;
-        fs::write(project_sandboxes_dir(tmp.path()).join("quick.json"), override_quick).unwrap();
+        fs::write(
+            project_sandboxes_dir(tmp.path()).join("quick.json"),
+            override_quick,
+        )
+        .unwrap();
 
         let set = discover(&dirs, Some(tmp.path()));
         assert!(set.warnings.is_empty(), "warnings: {:?}", set.warnings);

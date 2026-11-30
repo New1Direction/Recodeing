@@ -677,7 +677,10 @@ mod tests {
             }
         }))
         .unwrap();
-        assert_eq!(settings.anthropic.api_version.as_deref(), Some("2024-06-20"));
+        assert_eq!(
+            settings.anthropic.api_version.as_deref(),
+            Some("2024-06-20")
+        );
         let thinking = settings.anthropic.thinking.unwrap();
         assert_eq!(thinking.mode, Some(AnthropicThinkingMode::BudgetTokens));
         assert_eq!(thinking.budget_tokens, Some(2048));

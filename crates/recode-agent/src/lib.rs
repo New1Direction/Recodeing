@@ -1403,7 +1403,8 @@ impl Agent {
             && self.bounce.threshold_percent > 0
             && self.bounce.threshold_percent <= 100
             && !cancel.is_cancelled()
-            && u128::from(used) * 100 >= u128::from(window) * u128::from(self.bounce.threshold_percent)
+            && u128::from(used) * 100
+                >= u128::from(window) * u128::from(self.bounce.threshold_percent)
         {
             match self.auto_compact(used, &cancel).await {
                 Ok((before, after)) => {
@@ -1650,9 +1651,7 @@ impl Agent {
                                 if stream_deltas {
                                     let tail_think = thinking_redactor.finish();
                                     if !tail_think.is_empty() {
-                                        on_observation(TurnObservation::ThinkingDelta(
-                                            &tail_think,
-                                        ));
+                                        on_observation(TurnObservation::ThinkingDelta(&tail_think));
                                         emitted_delta = true;
                                     }
                                     let safe = text_redactor.push(&delta);
@@ -1920,8 +1919,12 @@ impl Agent {
                                     (0..total).map(|_| None).collect();
                                 let mut items: Vec<Option<ParallelItem>> =
                                     prepared_batch.into_iter().map(Some).collect();
-                                let mut join_set: tokio::task::JoinSet<(usize, ToolCall, ToolOutput, u64)> =
-                                    tokio::task::JoinSet::new();
+                                let mut join_set: tokio::task::JoinSet<(
+                                    usize,
+                                    ToolCall,
+                                    ToolOutput,
+                                    u64,
+                                )> = tokio::task::JoinSet::new();
                                 let mut next_launch = 0usize;
                                 let mut next_emit = 0usize;
                                 let mut in_flight = 0usize;
@@ -1957,11 +1960,15 @@ impl Agent {
                                         Some(Ok(tuple)) => tuple,
                                         Some(Err(_)) => {
                                             join_set.abort_all();
-                                            return Err(unknown_tool_outcome("read_only_tool", None));
+                                            return Err(unknown_tool_outcome(
+                                                "read_only_tool",
+                                                None,
+                                            ));
                                         }
                                         None => break,
                                     };
-                                    let output = require_known_tool_outcome(raw_output, &call.name)?;
+                                    let output =
+                                        require_known_tool_outcome(raw_output, &call.name)?;
                                     completed[slot_idx] = Some((call, output, duration_ms));
 
                                     while next_emit < total
@@ -2675,9 +2682,11 @@ impl Agent {
                 }));
                 Ok(BuiltinPrepared::Run(Box::new(prepared), options))
             }
-            Decision::Block { code, message, by } => {
-                Ok(BuiltinPrepared::Finish(gate_blocked(code.as_str(), &message, &by)))
-            }
+            Decision::Block { code, message, by } => Ok(BuiltinPrepared::Finish(gate_blocked(
+                code.as_str(),
+                &message,
+                &by,
+            ))),
             Decision::Ask { .. } => Ok(BuiltinPrepared::Finish(ToolOutput::error(
                 "approval is not available in this version",
             ))),
@@ -2689,7 +2698,10 @@ impl Agent {
 }
 
 enum BuiltinPrepared {
-    Run(Box<recode_tools::PreparedCall>, recode_tools::ExecutionOptions),
+    Run(
+        Box<recode_tools::PreparedCall>,
+        recode_tools::ExecutionOptions,
+    ),
     Finish(ToolOutput),
 }
 
@@ -2759,8 +2771,7 @@ fn launch_parallel_item(
                 } else {
                     prepared.run_with(&root, &options)
                 };
-                let duration_ms =
-                    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                 (slot_idx, call, output, duration_ms)
             });
         }
@@ -2879,7 +2890,13 @@ fn push_paths_for_call(call: &ToolCall, root: &Path, out: &mut Vec<PathBuf>) {
 fn collect_tool_call_paths(calls: &[ToolCall], results: &[Block], root: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for (call, block) in calls.iter().zip(results.iter()) {
-        if matches!(block, Block::ToolResult { is_error: false, .. }) {
+        if matches!(
+            block,
+            Block::ToolResult {
+                is_error: false,
+                ..
+            }
+        ) {
             push_paths_for_call(call, root, &mut out);
         }
     }

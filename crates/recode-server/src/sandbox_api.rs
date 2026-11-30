@@ -2,7 +2,12 @@
 //! an isolated `unkernel` Instant Sandbox.
 
 use crate::{Shared, api_authenticated, json_response, status_response};
-use axum::{body::Bytes, extract::State, http::{HeaderMap, StatusCode}, response::Response};
+use axum::{
+    body::Bytes,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::Response,
+};
 use recode_core::paths::Dirs;
 use recode_core::sandbox::SandboxPreset;
 use recode_tape::redact::redact_string;
@@ -129,7 +134,14 @@ pub(crate) async fn get_status(State(state): State<Arc<Shared>>, headers: Header
         (presets, dir, ready, hint)
     })
     .await
-    .unwrap_or_else(|_| (Vec::new(), "~/.config/recode/sandboxes".into(), false, String::new()));
+    .unwrap_or_else(|_| {
+        (
+            Vec::new(),
+            "~/.config/recode/sandboxes".into(),
+            false,
+            String::new(),
+        )
+    });
 
     let active = state.sandbox_manager.info();
     json_response(
@@ -300,7 +312,8 @@ pub(crate) async fn exec_sandbox(
             || low.contains("cargo test")
             || low.contains("npm run")
     });
-    let result = tokio::task::spawn_blocking(move || handle.exec(&cmd, Some("/work"), timeout)).await;
+    let result =
+        tokio::task::spawn_blocking(move || handle.exec(&cmd, Some("/work"), timeout)).await;
 
     match result {
         Ok(Ok(res)) => {

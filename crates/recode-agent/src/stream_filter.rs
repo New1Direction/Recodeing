@@ -102,20 +102,20 @@ impl StreamRedactor {
         combined.push_str(piece);
 
         let (redacted_all, findings) = redact_string(&combined);
-        let out = if redacted_all.len() >= context_len && redacted_all.starts_with(&self.emitted_tail)
-        {
-            if !findings.is_empty() {
-                self.had_redaction = true;
-            }
-            redacted_all[context_len..].to_string()
-        } else {
-            // Defensive fallback if an unexpected rule altered context.
-            let (redacted_piece, piece_findings) = redact_string(piece);
-            if !piece_findings.is_empty() || !findings.is_empty() {
-                self.had_redaction = true;
-            }
-            redacted_piece
-        };
+        let out =
+            if redacted_all.len() >= context_len && redacted_all.starts_with(&self.emitted_tail) {
+                if !findings.is_empty() {
+                    self.had_redaction = true;
+                }
+                redacted_all[context_len..].to_string()
+            } else {
+                // Defensive fallback if an unexpected rule altered context.
+                let (redacted_piece, piece_findings) = redact_string(piece);
+                if !piece_findings.is_empty() || !findings.is_empty() {
+                    self.had_redaction = true;
+                }
+                redacted_piece
+            };
 
         self.update_tail(&out);
         out
@@ -229,8 +229,7 @@ fn trailing_prefix_of(text: &str, target: &str) -> Option<usize> {
     (1..=max)
         .rev()
         .find(|&len| {
-            text.is_char_boundary(text.len() - len)
-                && target.starts_with(&text[text.len() - len..])
+            text.is_char_boundary(text.len() - len) && target.starts_with(&text[text.len() - len..])
         })
         .map(|len| text.len() - len)
 }

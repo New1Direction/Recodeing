@@ -373,7 +373,10 @@ async fn sse_streams_reasoning_text_tool_calls_and_images() {
     assert_eq!(completion.usage.reasoning, Some(7));
     assert_eq!(completion.message.tool_calls().len(), 1);
     assert_eq!(completion.message.tool_calls()[0].name, "list_symbols");
-    assert_eq!(completion.message.tool_calls()[0].input, json!({"path": "src"}));
+    assert_eq!(
+        completion.message.tool_calls()[0].input,
+        json!({"path": "src"})
+    );
 
     let req = &server.requests()[0];
     let sent = req.json();

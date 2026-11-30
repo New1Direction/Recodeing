@@ -74,7 +74,10 @@ pub const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SandboxCommand {
     Status,
-    Start { preset: Option<String>, network: bool },
+    Start {
+        preset: Option<String>,
+        network: bool,
+    },
     Run(String),
     Reset,
     Stop,
@@ -193,7 +196,11 @@ impl AppState {
         self.entries.push(TranscriptEntry {
             kind: EntryKind::ToolCall {
                 name: format!("!{cmd}"),
-                status: if ok { ToolStatus::Done } else { ToolStatus::Error },
+                status: if ok {
+                    ToolStatus::Done
+                } else {
+                    ToolStatus::Error
+                },
                 detail: None,
                 diff: None,
             },
@@ -792,7 +799,11 @@ impl AppState {
                 self.theme = found;
                 self.push_notice(&format!("Switched theme to {name} ({id})."), false);
             } else {
-                let ids: Vec<&str> = self.available_themes.iter().map(|t| t.id.as_str()).collect();
+                let ids: Vec<&str> = self
+                    .available_themes
+                    .iter()
+                    .map(|t| t.id.as_str())
+                    .collect();
                 self.push_notice(
                     &format!(
                         "Unknown theme `{}`. Available: {}",
@@ -812,7 +823,10 @@ impl AppState {
             return UiAction::Handoff((!goal.is_empty()).then(|| goal.to_owned()));
         }
         if trimmed == "/ralph" {
-            self.push_notice("Usage: /ralph <goal> — drives iterative verification until checks pass.", true);
+            self.push_notice(
+                "Usage: /ralph <goal> — drives iterative verification until checks pass.",
+                true,
+            );
             return UiAction::None;
         }
         if let Some(rest) = trimmed.strip_prefix("/ralph ") {
@@ -851,7 +865,9 @@ impl AppState {
             let prompt = if q.is_empty() {
                 "Run the `code_graph` tool on the workspace and summarize key architectural hubs and dependencies concisely.".to_owned()
             } else {
-                format!("Run `code_graph` with query `{q}` and summarize relevant modules and dependencies cleanly.")
+                format!(
+                    "Run `code_graph` with query `{q}` and summarize relevant modules and dependencies cleanly."
+                )
             };
             self.entries.push(TranscriptEntry {
                 kind: EntryKind::User,
@@ -1300,8 +1316,14 @@ mod tests {
         assert_eq!(state.spinner_frame(), "⠋");
         state.tick_spinner();
         assert_eq!(state.spinner_frame(), "⠙");
-        assert!(matches!(state.submit_text("/ralph fix warnings".into()), UiAction::SubmitPrompt(p) if p.contains("Ralph verification loop")));
-        assert!(matches!(state.submit_text("/critique header".into()), UiAction::SubmitPrompt(p) if p.contains("DESIGN.md")));
-        assert!(matches!(state.submit_text("/graph auth".into()), UiAction::SubmitPrompt(p) if p.contains("code_graph")));
+        assert!(
+            matches!(state.submit_text("/ralph fix warnings".into()), UiAction::SubmitPrompt(p) if p.contains("Ralph verification loop"))
+        );
+        assert!(
+            matches!(state.submit_text("/critique header".into()), UiAction::SubmitPrompt(p) if p.contains("DESIGN.md"))
+        );
+        assert!(
+            matches!(state.submit_text("/graph auth".into()), UiAction::SubmitPrompt(p) if p.contains("code_graph"))
+        );
     }
 }

@@ -124,11 +124,17 @@ async fn reasoning_summary_and_brisk_tempo_and_web_search_are_sent() {
     let spec = ConnectionSpec::new("openai", ConnectionKind::OpenaiResponses, server.url())
         .with_key("OPENAI_API_KEY", Some("test-key"));
     let provider = OpenAiResponsesProvider::new(spec, &HttpOptions::default()).unwrap();
-    let mut request =
-        ModelRequest::simple("gpt-6-sol", Channel::Main, "help", vec![Message::user("go")]);
+    let mut request = ModelRequest::simple(
+        "gpt-6-sol",
+        Channel::Main,
+        "help",
+        vec![Message::user("go")],
+    );
     request.show_thinking = true;
     request.tempo = Tempo::Brisk;
-    request.server_tools.push(ServerTool::WebSearch { max_uses: None });
+    request
+        .server_tools
+        .push(ServerTool::WebSearch { max_uses: None });
     let completion = drain(
         provider
             .stream(request, CancellationToken::new())
@@ -230,8 +236,16 @@ async fn sse_streams_incrementally_and_supports_multimodal_and_cross_provider_re
     while let Some(item) = stream.next().await {
         events.push(item.unwrap());
     }
-    assert!(events.iter().any(|e| matches!(e, StreamEvent::Thinking { delta, .. } if delta == "Think ")));
-    assert!(events.iter().any(|e| matches!(e, StreamEvent::Text { delta, .. } if delta == "Hello ")));
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, StreamEvent::Thinking { delta, .. } if delta == "Think "))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, StreamEvent::Text { delta, .. } if delta == "Hello "))
+    );
     let done = events
         .iter()
         .find_map(|e| match e {

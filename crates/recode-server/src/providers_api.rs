@@ -3,7 +3,12 @@
 //! orchestrator + sub-agent model routing.
 
 use crate::{ModelOption, Shared, api_authenticated, json_response, status_response};
-use axum::{body::Bytes, extract::State, http::{HeaderMap, StatusCode}, response::Response};
+use axum::{
+    body::Bytes,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::Response,
+};
 use recode_core::config::CustomModelEntry;
 use recode_core::paths::Dirs;
 use recode_ext::{secrets, settings};
@@ -119,9 +124,17 @@ fn built_in_catalog() -> Vec<(&'static str, &'static str, &'static str)> {
         ("openai", "gpt-5", "GPT-5"),
         ("openai", "gpt-5-mini", "GPT-5 Mini"),
         ("openai", "o3", "OpenAI o3"),
-        ("openrouter", "anthropic/claude-sonnet-4", "Claude Sonnet 4 (OpenRouter)"),
+        (
+            "openrouter",
+            "anthropic/claude-sonnet-4",
+            "Claude Sonnet 4 (OpenRouter)",
+        ),
         ("openrouter", "openai/gpt-5", "GPT-5 (OpenRouter)"),
-        ("openrouter", "deepseek/deepseek-r1", "DeepSeek R1 (OpenRouter)"),
+        (
+            "openrouter",
+            "deepseek/deepseek-r1",
+            "DeepSeek R1 (OpenRouter)",
+        ),
         ("local", "qwen2.5-coder:14b", "Local Qwen 2.5 Coder 14B"),
     ]
 }
@@ -184,7 +197,11 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
             id: "openai",
             name: "OpenAI",
             connected: openai_key.is_some(),
-            auth_mode: if openai_key.is_some() { "api_key" } else { "none" },
+            auth_mode: if openai_key.is_some() {
+                "api_key"
+            } else {
+                "none"
+            },
             masked: openai_key.as_deref().map(secrets::mask),
             base_url: conn_url("openai"),
             supports_subscription: true,
@@ -202,11 +219,13 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
             id: "local",
             name: "Local / Custom Server",
             connected: local_base.is_some() || local_key.is_some(),
-            auth_mode: if local_base.is_some() { "endpoint" } else { "default" },
+            auth_mode: if local_base.is_some() {
+                "endpoint"
+            } else {
+                "default"
+            },
             masked: local_key.as_deref().map(secrets::mask),
-            base_url: Some(
-                local_base.unwrap_or_else(|| "http://127.0.0.1:11434/v1".to_string()),
-            ),
+            base_url: Some(local_base.unwrap_or_else(|| "http://127.0.0.1:11434/v1".to_string())),
             supports_subscription: false,
         },
     ];
@@ -312,7 +331,8 @@ pub(crate) async fn get_providers(
 
     let project = state.config.project.clone();
     let dirs_opt = state.resolve_dirs();
-    let loaded = tokio::task::spawn_blocking(move || build_roster_sync(&project, dirs_opt.as_ref())).await;
+    let loaded =
+        tokio::task::spawn_blocking(move || build_roster_sync(&project, dirs_opt.as_ref())).await;
     let Ok(RosterSnapshot {
         providers,
         models,
@@ -343,11 +363,8 @@ pub(crate) async fn get_providers(
         ),
     };
 
-    let switchable = available_models_from_roster(
-        lead_provider.as_deref(),
-        lead_model.as_deref(),
-        &models,
-    );
+    let switchable =
+        available_models_from_roster(lead_provider.as_deref(), lead_model.as_deref(), &models);
 
     json_response(
         &state,
@@ -475,8 +492,12 @@ pub(crate) async fn connect_provider(
                 "kind": default_connection_kind(provider),
                 "base_url": url,
             });
-            settings::write_setting(&settings_file, &["routing", "connections", provider], Some(&conn))
-                .map_err(|err| format!("Could not save endpoint URL: {err}"))?;
+            settings::write_setting(
+                &settings_file,
+                &["routing", "connections", provider],
+                Some(&conn),
+            )
+            .map_err(|err| format!("Could not save endpoint URL: {err}"))?;
         }
         Ok(())
     })

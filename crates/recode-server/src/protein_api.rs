@@ -548,15 +548,30 @@ fn project_complexity_bias(project: &Path) -> f64 {
 
 fn evaluate_harness_candidate(project: &Path, params: &[f64], trial_id: usize) -> ProteinTrial {
     let threshold = params.first().copied().unwrap_or(0.75).clamp(0.50, 0.95);
-    let retries = params.get(1).copied().unwrap_or(2.0).round().clamp(1.0, 3.0);
+    let retries = params
+        .get(1)
+        .copied()
+        .unwrap_or(2.0)
+        .round()
+        .clamp(1.0, 3.0);
     let handoff = params
         .get(2)
         .copied()
         .unwrap_or(75.0)
         .round()
         .clamp(55.0, 90.0);
-    let mode_idx = params.get(3).copied().unwrap_or(2.0).round().clamp(0.0, 3.0);
-    let sandbox = params.get(4).copied().unwrap_or(0.0).round().clamp(0.0, 1.0);
+    let mode_idx = params
+        .get(3)
+        .copied()
+        .unwrap_or(2.0)
+        .round()
+        .clamp(0.0, 3.0);
+    let sandbox = params
+        .get(4)
+        .copied()
+        .unwrap_or(0.0)
+        .round()
+        .clamp(0.0, 1.0);
     let mode = mode_from_idx(mode_idx);
 
     let mode_quality = match mode {
@@ -681,10 +696,7 @@ fn build_state_payload(project: &Path, trials: &[ProteinTrial]) -> serde_json::V
     })
 }
 
-pub(crate) async fn get_state(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-) -> Response {
+pub(crate) async fn get_state(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
@@ -693,7 +705,11 @@ pub(crate) async fn get_state(
         let _guard = state.protein_manager.lock.lock();
         load_trials(&project)
     };
-    json_response(&state, StatusCode::OK, build_state_payload(&project, &trials))
+    json_response(
+        &state,
+        StatusCode::OK,
+        build_state_payload(&project, &trials),
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -733,7 +749,10 @@ pub(crate) async fn run_sweep(
     let project = state.current_project();
     let manager = state.protein_manager.clone();
     let result = tokio::task::spawn_blocking(move || -> Result<Vec<ProteinTrial>, String> {
-        let _guard = manager.lock.lock().map_err(|_| "Lock poisoned".to_string())?;
+        let _guard = manager
+            .lock
+            .lock()
+            .map_err(|_| "Lock poisoned".to_string())?;
         let mut trials = load_trials(&project);
         let start_id = trials.iter().map(|t| t.id).max().unwrap_or(0) + 1;
 
@@ -979,8 +998,19 @@ pub(crate) async fn apply_trial(
         );
     };
 
-    let threshold = trial.params.first().copied().unwrap_or(0.75).clamp(0.50, 0.95);
-    let retries = trial.params.get(1).copied().unwrap_or(2.0).round().clamp(1.0, 3.0) as u8;
+    let threshold = trial
+        .params
+        .first()
+        .copied()
+        .unwrap_or(0.75)
+        .clamp(0.50, 0.95);
+    let retries = trial
+        .params
+        .get(1)
+        .copied()
+        .unwrap_or(2.0)
+        .round()
+        .clamp(1.0, 3.0) as u8;
     let use_sandbox = trial.params.get(4).copied().unwrap_or(0.0) > 0.5;
 
     if let Err(msg) =
@@ -1003,10 +1033,7 @@ pub(crate) async fn apply_trial(
     )
 }
 
-pub(crate) async fn reset_trials(
-    State(state): State<Arc<Shared>>,
-    headers: HeaderMap,
-) -> Response {
+pub(crate) async fn reset_trials(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }

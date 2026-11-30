@@ -198,7 +198,10 @@ impl PreparedCall {
                 writes,
                 ..CallFacts::default()
             }
-        } else if self.name == "write_file" || self.name == "edit_file" || self.name == "delete_file" {
+        } else if self.name == "write_file"
+            || self.name == "edit_file"
+            || self.name == "delete_file"
+        {
             CallFacts {
                 writes: vec![self.path.clone()],
                 ..CallFacts::default()
@@ -1338,7 +1341,8 @@ fn delete_file(root: &Path, path: &Path) -> Result<String, String> {
         .map_err(|error| format!("cannot inspect file: {error}"))?;
     reject_unsafe_target_metadata(&meta, "path")?;
     drop(file);
-    let lmeta = fs::symlink_metadata(path).map_err(|error| format!("cannot inspect path: {error}"))?;
+    let lmeta =
+        fs::symlink_metadata(path).map_err(|error| format!("cannot inspect path: {error}"))?;
     reject_unsafe_target_metadata(&lmeta, "path")?;
     fs::remove_file(path).map_err(|error| format!("cannot delete file: {error}"))?;
     Ok(format!("deleted {}", relative.display()))
@@ -1401,7 +1405,11 @@ fn move_file(root: &Path, from: &Path, to: &Path) -> Result<String, String> {
             }
         }
     }
-    Ok(format!("moved {} to {}", from_rel.display(), to_rel.display()))
+    Ok(format!(
+        "moved {} to {}",
+        from_rel.display(),
+        to_rel.display()
+    ))
 }
 
 #[cfg(all(test, unix))]

@@ -222,12 +222,7 @@ fn parse_rust_symbol(raw_line: &str, line_num: usize) -> Option<FoundSymbol> {
             .strip_prefix("pub ")
             .or(Some(trimmed))
             .and_then(|s| s.strip_prefix("const "))
-            .or_else(|| {
-                after_vis
-                    .is_empty()
-                    .then_some("")
-                    .filter(|_| false)
-            })
+            .or_else(|| after_vis.is_empty().then_some("").filter(|_| false))
         && let Some(name) = take_ident(after.trim_start())
         && trimmed.contains(':')
     {
@@ -578,7 +573,10 @@ fn list_symbols_inner(
                 stopped = Some("the symbol limit");
                 break 'files;
             }
-            let line = format!("{}:{} [{}] {}", display_path, sym.line, sym.kind, sym.signature);
+            let line = format!(
+                "{}:{} [{}] {}",
+                display_path, sym.line, sym.kind, sym.signature
+            );
             if output_bytes + line.len() + 1 > MAX_OUTPUT_BYTES {
                 stopped = Some("the 24 KiB output cap");
                 break 'files;
@@ -599,7 +597,9 @@ fn list_symbols_inner(
         ));
     }
     if skipped > 0 {
-        out.push_str(&format!("\n[{skipped} files skipped due to size, link, or binary safety rules]"));
+        out.push_str(&format!(
+            "\n[{skipped} files skipped due to size, link, or binary safety rules]"
+        ));
     }
     redact_complete_output(&out)
 }
@@ -651,14 +651,38 @@ mod tests {
         let all = run_symbols(&root, serde_json::json!({}));
         assert!(!all.is_error, "{}", all.text());
         let text = all.text();
-        assert!(text.contains("\"src/lib.rs\":1 [struct] pub struct Engine"), "{text}");
-        assert!(text.contains("\"src/lib.rs\":5 [fn] pub fn run(&self)"), "{text}");
-        assert!(text.contains("\"src/app.ts\":1 [interface] export interface UserConfig"), "{text}");
-        assert!(text.contains("\"src/app.ts\":4 [fn] export const mountApp = (id: string) =>"), "{text}");
-        assert!(text.contains("\"src/worker.py\":1 [class] class Runner"), "{text}");
-        assert!(text.contains("\"src/worker.py\":2 [method] def execute(self)"), "{text}");
-        assert!(text.contains("\"src/server.go\":3 [method] func (s *Server) Start()"), "{text}");
-        assert!(text.contains("\"src/server.go\":4 [fn] func NewServer() *Server"), "{text}");
+        assert!(
+            text.contains("\"src/lib.rs\":1 [struct] pub struct Engine"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\"src/lib.rs\":5 [fn] pub fn run(&self)"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\"src/app.ts\":1 [interface] export interface UserConfig"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\"src/app.ts\":4 [fn] export const mountApp = (id: string) =>"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\"src/worker.py\":1 [class] class Runner"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\"src/worker.py\":2 [method] def execute(self)"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\"src/server.go\":3 [method] func (s *Server) Start()"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\"src/server.go\":4 [fn] func NewServer() *Server"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -696,7 +720,8 @@ mod tests {
         assert!(text.contains("\"real.rs\""));
         assert!(!text.contains("\"link.rs\""));
 
-        let bad_kind = SymbolsOptions::parse(serde_json::json!({"kind": "bogus"}).as_object().unwrap());
+        let bad_kind =
+            SymbolsOptions::parse(serde_json::json!({"kind": "bogus"}).as_object().unwrap());
         assert!(bad_kind.is_err());
     }
 }
