@@ -119,6 +119,98 @@ impl LoadedSettings {
     }
 }
 
+/// Settings a project file is never allowed to decide, because each one starts a program or
+/// chooses where the user's credentials are sent:
+///
+/// - `routing.connections`: the address a model request goes to, the name of the variable that
+///   holds the key, and extra headers that can carry any environment variable;
+/// - `ui.verify_command`: a shell command run after delegated work;
+/// - `ui.external_cli_worker`: another agent program started inside the project;
+/// - `ui.escalation_provider` and `ui.escalation_model`: where a retry is sent.
+pub const USER_ONLY_SETTINGS: &[&[&str]] = &[
+    &["routing", "connections"],
+    &["ui", "verify_command"],
+    &["ui", "external_cli_worker"],
+    &["ui", "escalation_provider"],
+    &["ui", "escalation_model"],
+];
+
+impl LoadedSettings {
+    /// The settings to act on when the project file is not trusted: every
+    /// [`USER_ONLY_SETTINGS`] key the project had a say in is put back to what the user's file
+    /// and the command-line overrides say. The second value names each key that was ignored,
+    /// so the caller can tell the person instead of dropping it silently.
+    ///
+    /// # Limits
+    /// Only the listed keys are covered. Other project settings (gate mode, limits, theme, MCP
+    /// server definitions) are returned as merged; MCP servers have their own trust step.
+    pub fn without_project_authority(&self) -> Result<(Settings, Vec<String>), SettingsError> {
+        let mut trusted = Value::Object(serde_json::Map::new());
+        for layer in self
+            .layers
+            .iter()
+            .filter(|layer| layer.source != SettingsSource::Project)
+        {
+            merge_json(&mut trusted, layer.value.clone());
+        }
+        drop_nulls(&mut trusted);
+
+        let mut merged = self.merged.clone();
+        let mut ignored = Vec::new();
+        for path in USER_ONLY_SETTINGS {
+            let project_decides = self.layers.iter().any(|layer| {
+                layer.source == SettingsSource::Project && layer_decides(&layer.value, path)
+            });
+            if !project_decides {
+                continue;
+            }
+            set_at(&mut merged, path, value_at(&trusted, path).cloned());
+            ignored.push(path.join("."));
+        }
+        let settings = Settings::from_value(merged).map_err(|error| SettingsError::Invalid {
+            key: String::new(),
+            file: None,
+            message: error.to_string(),
+        })?;
+        Ok((settings, ignored))
+    }
+}
+
+fn value_at<'a>(root: &'a Value, path: &[&str]) -> Option<&'a Value> {
+    path.iter().try_fold(root, |node, key| node.get(*key))
+}
+
+/// Put `value` at `path`, or remove the key when `value` is `None`. Missing parents are created
+/// only when there is a value to hold.
+fn set_at(root: &mut Value, path: &[&str], value: Option<Value>) {
+    let Some((last, parents)) = path.split_last() else {
+        return;
+    };
+    let mut node = root;
+    for key in parents {
+        let Value::Object(map) = node else {
+            return;
+        };
+        if value.is_none() && !map.contains_key(*key) {
+            return;
+        }
+        node = map
+            .entry((*key).to_string())
+            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+    }
+    let Value::Object(map) = node else {
+        return;
+    };
+    match value {
+        Some(value) => {
+            map.insert((*last).to_string(), value);
+        }
+        None => {
+            map.remove(*last);
+        }
+    }
+}
+
 /// Whether a layer has a say in the value at `path`: it holds the key, or it holds something
 /// that is not an object on the way there. `merge_json` lets a `null` remove everything below it
 /// and lets a scalar or a list replace it, so either one decides every key underneath.

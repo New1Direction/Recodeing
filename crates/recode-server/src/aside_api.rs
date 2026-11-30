@@ -526,6 +526,17 @@ pub(crate) fn validate_safe_url(raw: &str) -> Result<Url, &'static str> {
                 if (seg0 & 0xffc0) == 0xfe80 {
                     return Err("IPv6 link-local addresses are blocked.");
                 }
+                // `::ffff:169.254.169.254` reaches the same IPv4 metadata address.
+                if v6
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| v4.octets()[0] == 169 && v4.octets()[1] == 254)
+                {
+                    return Err("Link-local and cloud metadata IPs are blocked.");
+                }
+                // The AWS IPv6 metadata address.
+                if v6.segments() == [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254] {
+                    return Err("Link-local and cloud metadata IPs are blocked.");
+                }
             }
         }
     }
@@ -1969,6 +1980,21 @@ pub(crate) async fn perform_action(
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     let global = global_browser_policy(&state);
+    // A `deny` policy, global or for the current site, blocks clicks and typing as well as
+    // navigation and WebMCP calls.
+    let (origin, policy, _) = state
+        .aside_manager
+        .effective_policy_for_current(&global)
+        .await;
+    if policy == "deny" {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": format!("Browser actions are blocked by policy (`deny`) for {origin}.")
+            })),
+        )
+            .into_response();
+    }
     {
         let mut guard = state.aside_manager.inner.lock().await;
         let Some(ref mut s) = guard.session else {

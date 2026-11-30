@@ -1353,7 +1353,10 @@
                       <span class="provider-badge" id="gate-hooks-count">0 hooks</span>
                     </div>
                     <p class="orch-config-sub">
-                      Run shell commands automatically on UserPromptSubmit, PreToolUse, PostToolUse, or Stop.
+                      Shell commands for UserPromptSubmit, PreToolUse, PostToolUse, or Stop.
+                      <strong>Not enforced yet:</strong> hooks and rules saved here are stored in
+                      the project settings file, but this build's agent does not run or apply them.
+                      Do not rely on them to block anything.
                     </p>
                     <div class="toolbox-actions" id="gate-hook-presets">
                       <button type="button" class="button secondary btn-xs" data-preset="format">

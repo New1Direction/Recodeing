@@ -931,16 +931,20 @@ async fn run_cli() -> Result<()> {
                 })
                 .await?;
                 println!(
-                    "Open this private, single-use link in your browser:\n{}",
+                    "Open this private link in your browser. It works until this command exits:\n{}",
                     dashboard.url()
                 );
-                if desktop_window {
-                    open_desktop_window(&dashboard.url());
-                }
+                // Held until the dashboard stops so the launch page outlives the browser start.
+                let launch_dir = if desktop_window {
+                    Some(open_desktop_window(&dashboard.url())?)
+                } else {
+                    None
+                };
                 println!(
                     "Keep this terminal open. Closing the browser interrupts the session; inspect any changes before retrying."
                 );
                 dashboard.serve().await?;
+                drop(launch_dir);
                 drop(demo_dir);
                 Ok(())
             }
@@ -1479,10 +1483,16 @@ async fn run_cli() -> Result<()> {
         .map(|dirs| settings::load(&dirs, Some(&cwd), None))
         .transpose()
         .context("cannot load settings")?;
-    let default_settings = Settings::default();
-    let settings = loaded_settings
-        .as_ref()
-        .map_or(&default_settings, |loaded| &loaded.settings);
+    // A project's own settings file is untrusted input: it may not choose where credentials are
+    // sent or name a command to run. Those keys fall back to the user's file, and each ignored
+    // key is reported below instead of being dropped silently.
+    let (trusted_settings, ignored_project_settings) = match loaded_settings.as_ref() {
+        Some(loaded) => loaded
+            .without_project_authority()
+            .context("cannot apply settings")?,
+        None => (Settings::default(), Vec::new()),
+    };
+    let settings = &trusted_settings;
     let provider = make_provider_with_settings(args.provider, args.mock.as_deref(), settings)?;
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -1905,6 +1915,16 @@ async fn run_cli() -> Result<()> {
     let tui_model = model.clone();
     let tui_show_thinking = args.thinking || settings.ui.show_thinking;
     let mut startup_notices: Vec<String> = Vec::new();
+    if !ignored_project_settings.is_empty() {
+        let notice = format!(
+            "[ignored from this project's .recode/settings.json: {}. A project cannot set these; put them in your own settings file if you want them.]",
+            ignored_project_settings.join(", ")
+        );
+        // Printed for one-shot and JSON runs, and queued for the terminal UI, so it is never
+        // dropped silently.
+        eprintln!("{notice}");
+        startup_notices.push(notice);
+    }
     let show_thinking = args.thinking
         || loaded_settings.as_ref().is_some_and(|loaded| {
             loaded.origin_of(&["ui", "show_thinking"]).is_some() && loaded.settings.ui.show_thinking
@@ -3777,8 +3797,48 @@ fn print_role_worker_status(role: &str, report: &swarm::RoleReport) {
     }
 }
 
-fn open_desktop_window(url: &str) {
-    let app_flag = format!("--app={url}");
+/// Write a page, readable only by this user, that sends the browser on to the private link.
+///
+/// Process arguments are visible to other local users and processes, so the link's secret is
+/// never passed to a browser on its command line. The browser is given this file instead.
+fn write_launch_page(dir: &Path, url: &str) -> Result<PathBuf> {
+    // The link is `http://127.0.0.1:PORT/#HEX`; anything else is refused rather than escaped.
+    let is_plain = url
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'/' | b'.' | b'#'));
+    if !is_plain {
+        bail!("dashboard link contains unexpected characters");
+    }
+    let page = dir.join("open.html");
+    let html = format!(
+        "<!doctype html>\n<meta charset=\"utf-8\">\n<title>Recodeing</title>\n\
+         <meta http-equiv=\"refresh\" content=\"0;url={url}\">\n\
+         <p><a href=\"{url}\">Open Recodeing</a></p>\n"
+    );
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(&page)
+        .context("cannot create the dashboard launch page")?;
+    std::io::Write::write_all(&mut file, html.as_bytes())
+        .context("cannot write the dashboard launch page")?;
+    Ok(page)
+}
+
+/// Open the dashboard in an app-style browser window, or the default browser as a fallback.
+/// The returned directory holds the launch page and must be kept until the dashboard stops.
+fn open_desktop_window(url: &str) -> Result<tempfile::TempDir> {
+    let launch_dir = recode_tools::private_tempdir("recode-open-", None)
+        .context("cannot create a private directory for the dashboard launch page")?;
+    let page = write_launch_page(launch_dir.path(), url)?;
+    let page_url = url::Url::from_file_path(&page)
+        .map_err(|()| anyhow::anyhow!("cannot form a file URL for the dashboard launch page"))?;
+    let app_flag = format!("--app={page_url}");
     let app_candidates: &[&str] = if cfg!(target_os = "macos") {
         &[
             "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -3804,7 +3864,7 @@ fn open_desktop_window(url: &str) {
             .spawn()
         {
             drop(child);
-            return;
+            return Ok(launch_dir);
         }
     }
     let opener = if cfg!(target_os = "macos") {
@@ -3812,12 +3872,40 @@ fn open_desktop_window(url: &str) {
     } else {
         "xdg-open"
     };
+    // Best effort: the link is also printed above for the person to open by hand.
     let _ = std::process::Command::new(opener)
-        .arg(url)
+        .arg(&page)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn();
+    Ok(launch_dir)
+}
+
+#[cfg(test)]
+mod launch_page_tests {
+    use super::write_launch_page;
+
+    #[test]
+    fn launch_page_carries_the_link_and_is_private_to_the_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = "http://127.0.0.1:4321/#0123abcd";
+        let page = write_launch_page(dir.path(), url).unwrap();
+        let html = std::fs::read_to_string(&page).unwrap();
+        assert!(html.contains("content=\"0;url=http://127.0.0.1:4321/#0123abcd\""));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&page).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn launch_page_refuses_a_link_that_could_break_out_of_the_markup() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(write_launch_page(dir.path(), "http://127.0.0.1:1/#\"><script>").is_err());
+    }
 }
 
 #[cfg(test)]

@@ -134,6 +134,12 @@ impl Dirs {
     pub fn mcp_project_trust_file(&self) -> PathBuf {
         self.data.join("mcp-project-trust.json")
     }
+
+    /// Records which dashboard automation commands the person has approved, per project.
+    /// It lives outside every project so a cloned repository cannot approve its own commands.
+    pub fn automation_approvals_file(&self) -> PathBuf {
+        self.data.join("automation-approvals.json")
+    }
 }
 
 /// `<root>/.recode`.

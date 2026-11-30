@@ -366,40 +366,24 @@ pub(crate) async fn set_gate_config(
 
     let project = state.current_project();
     let path = project_settings_path(&project);
-    if let Some(parent) = path.parent()
-        && let Err(err) = std::fs::create_dir_all(parent)
-    {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": format!("Failed creating .recode dir: {err}") })),
-        )
-            .into_response();
-    }
-
-    let mut root = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .filter(|v| v.is_object())
-        .unwrap_or_else(|| json!({}));
-
-    let gate_obj = root
-        .as_object_mut()
-        .map(|obj| obj.entry("gate".to_string()).or_insert_with(|| json!({})));
-    if let Some(serde_json::Value::Object(g)) = gate_obj {
-        g.insert("hooks".to_string(), json!(body.hooks));
-        g.insert("rules".to_string(), json!(body.rules));
-    }
-    let serialized = match serde_json::to_string_pretty(&root) {
-        Ok(s) => s,
-        Err(err) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": format!("Serialize failed: {err}") })),
-            )
-                .into_response();
-        }
-    };
-    if let Err(err) = std::fs::write(&path, serialized) {
+    // `.recode` or the settings file may have arrived with the project as a symlink; never
+    // write through one. `write_setting` then edits only the two gate keys and keeps the rest
+    // of the file, comments included, or refuses a file it cannot parse.
+    let relative = std::path::Path::new(".recode").join("settings.json");
+    let written = crate::project_fs::create_project_dir(&project, std::path::Path::new(".recode"))
+        .and_then(|_| crate::project_fs::check_no_symlink(&project, &relative))
+        .and_then(|_| {
+            recode_ext::settings::write_setting(&path, &["gate", "hooks"], Some(&json!(body.hooks)))
+                .and_then(|()| {
+                    recode_ext::settings::write_setting(
+                        &path,
+                        &["gate", "rules"],
+                        Some(&json!(body.rules)),
+                    )
+                })
+                .map_err(|err| err.to_string())
+        });
+    if let Err(err) = written {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": format!("Failed writing settings.json: {err}") })),

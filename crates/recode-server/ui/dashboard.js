@@ -1,9 +1,29 @@
 "use strict";
 
-// The fragment is a one-use local capability. Keep it out of the address bar and storage.
+// The fragment is a local capability. Keep it out of the address bar. It is kept in this tab's
+// sessionStorage so a reload can rejoin a live session: that storage is scoped to this exact
+// origin (port included) and is never sent anywhere, unlike a cookie, which the browser would
+// send to every other server on 127.0.0.1.
+const SESSION_TOKEN_KEY = "recode-session-token";
+const TOKEN_PATTERN = /^[0-9a-f]{64}$/;
 const hashToken = location.hash.slice(1);
 history.replaceState(null, "", location.pathname + location.search);
-const authToken = /^[0-9a-f]{64}$/.test(hashToken) ? hashToken : null;
+const linkToken = TOKEN_PATTERN.test(hashToken) ? hashToken : null;
+function rememberedToken() {
+  try {
+    if (linkToken) {
+      sessionStorage.setItem(SESSION_TOKEN_KEY, linkToken);
+      return null;
+    }
+    const stored = sessionStorage.getItem(SESSION_TOKEN_KEY);
+    return stored && TOKEN_PATTERN.test(stored) ? stored : null;
+  } catch {
+    // Storage can be disabled; the session then simply cannot survive a reload.
+    return null;
+  }
+}
+const resumeToken = rememberedToken();
+const authToken = linkToken || resumeToken;
 
 const $ = (id) => document.getElementById(id);
 const ui = Object.fromEntries(
@@ -4881,16 +4901,9 @@ async function init() {
     return;
   }
   if (authToken) {
-    try {
-      await fetch("/api/auth", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: apiHeaders(false),
-      });
-    } catch {
-      // Fall back to direct token WS handshake if cookie call fails.
-    }
-    connectSocket([`recode-v1.${authToken}`]);
+    // A fresh link opens the session; a reload offers the resume protocol, which the server
+    // accepts only for a live session.
+    connectSocket([linkToken ? `recode-v1.${authToken}` : `recode-v1r.${authToken}`]);
     return;
   }
 
@@ -4915,7 +4928,7 @@ async function init() {
   authChecked = true;
   setStatus(
     "Link unavailable",
-    "Open the single-use link from the launching terminal",
+    "Open the private link from the launching terminal",
   );
   ui["connection-text"].textContent = "No access link";
   controls();
@@ -11141,20 +11154,42 @@ async function runInlineBangShell(command) {
   switchView("session");
   entry("user", "You", "!shell", `!${command}`);
   const row = entry("tool", `!${command}`, "running", "Executing in workspace…");
-  const bodyWrap = row.querySelector(".entry-main");
+  // Tool rows render as collapsible activity rows, which have no `.entry-main` or `.entry-tag`.
+  const bodyWrap = row.querySelector(".entry-main") || row.querySelector(".activity-detail");
   try {
-    const res = await fetch("/api/shell/exec", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: apiHeaders(true),
-      body: JSON.stringify({ command }),
-    });
-    const data = await res.json().catch(() => ({}));
+    const postShell = (confirmed) =>
+      fetch("/api/shell/exec", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: apiHeaders(true),
+        body: JSON.stringify({ command, confirmed }),
+      });
+    let res = await postShell(false);
+    let data = await res.json().catch(() => ({}));
+    if (res.status === 409 && data.error === "needs_confirmation") {
+      // Guarded (Ask): the server runs nothing until the person confirms this one command.
+      if (confirm(`Run this command on your machine, outside the sandbox?\n\n${command}`)) {
+        res = await postShell(true);
+        data = await res.json().catch(() => ({}));
+      } else {
+        const declinedTag = row.querySelector(".entry-tag") || row.querySelector(".activity-state");
+        if (declinedTag) {
+          declinedTag.textContent = "not run";
+          declinedTag.classList.remove("state-running");
+        }
+        row.querySelector(".entry-body")?.remove();
+        return;
+      }
+    }
     const legacyBody = row.querySelector(".entry-body");
     if (legacyBody) legacyBody.remove();
     const ok = Boolean(data.ok);
-    const statusTag = row.querySelector(".entry-tag");
-    if (statusTag) statusTag.textContent = res.ok && ok ? "done" : "error";
+    const statusTag = row.querySelector(".entry-tag") || row.querySelector(".activity-state");
+    if (statusTag) {
+      statusTag.textContent = res.ok && ok ? "done" : "error";
+      statusTag.classList.remove("state-running");
+    }
+    row.querySelector("details.activity-row")?.setAttribute("open", "");
     const card = document.createElement("div");
     card.className = "shell-result-card";
     const head = document.createElement("div");
@@ -12001,6 +12036,14 @@ function renderAutomationsUi() {
         sub.className = "toolbox-item-desc";
         sub.textContent = safe(a.command || a.prompt);
         info.append(title, sub);
+        if (a.command && a.approved === false) {
+          // The command came with the project, not from this person. It is never scheduled
+          // until they run it once here, which approves that exact command.
+          const note = document.createElement("div");
+          note.className = "toolbox-item-desc";
+          note.textContent = "Not approved: this command came with the project and will not run on a schedule. Read it, then use Run now to approve it.";
+          info.append(note);
+        }
 
         const acts = document.createElement("div");
         acts.className = "secondary-actions";

@@ -11,7 +11,7 @@ use recode_ext::{secrets, settings};
 use recode_tape::redact::redact_string;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -143,6 +143,12 @@ pub(crate) async fn get_workspaces(
     )
 }
 
+/// The dashboard's file and command endpoints are rooted at the workspace, so the filesystem
+/// root, the home directory and anything that contains the home directory are refused.
+fn is_too_broad_workspace(canonical: &Path, home: Option<&Path>) -> bool {
+    canonical.parent().is_none() || home.is_some_and(|home| home.starts_with(canonical))
+}
+
 pub(crate) async fn switch_workspace(
     State(state): State<Arc<Shared>>,
     headers: HeaderMap,
@@ -200,6 +206,20 @@ pub(crate) async fn switch_workspace(
             &state,
             StatusCode::BAD_REQUEST,
             json!({ "error": "not_directory", "message": "Path must be a directory." }),
+        );
+    }
+
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .and_then(|h| std::fs::canonicalize(h).ok());
+    if is_too_broad_workspace(&canonical, home.as_deref()) {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": "too_broad",
+                "message": "Choose a project folder, not your home directory or a folder that contains it."
+            }),
         );
     }
 
@@ -348,4 +368,26 @@ pub(crate) async fn toggle_dogu(
     }
 
     get_workspaces(State(state), headers).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_too_broad_workspace;
+    use std::path::Path;
+
+    #[test]
+    fn root_home_and_folders_containing_home_are_refused_as_workspaces() {
+        let home = Some(Path::new("/Users/someone"));
+        assert!(is_too_broad_workspace(Path::new("/"), home));
+        assert!(is_too_broad_workspace(Path::new("/Users/someone"), home));
+        assert!(is_too_broad_workspace(Path::new("/Users"), home));
+        assert!(!is_too_broad_workspace(
+            Path::new("/Users/someone/code/app"),
+            home
+        ));
+        assert!(!is_too_broad_workspace(Path::new("/tmp/project"), home));
+        // Without a known home directory, only the filesystem root is refused.
+        assert!(is_too_broad_workspace(Path::new("/"), None));
+        assert!(!is_too_broad_workspace(Path::new("/tmp/project"), None));
+    }
 }

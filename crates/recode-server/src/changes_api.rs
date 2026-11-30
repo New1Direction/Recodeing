@@ -1639,6 +1639,11 @@ pub(crate) async fn create_pr(
     }
 }
 
+/// A GitHub Actions run id: digits only, at most the length of a `u64`.
+fn is_run_id(raw: &str) -> bool {
+    !raw.is_empty() && raw.len() <= 20 && raw.bytes().all(|b| b.is_ascii_digit())
+}
+
 pub(crate) async fn get_ci_logs(
     State(state): State<Arc<Shared>>,
     headers: HeaderMap,
@@ -1661,7 +1666,18 @@ pub(crate) async fn get_ci_logs(
         );
     }
     let branch = current_branch_name(&project).await;
-    let mut run_id = req.run_id.filter(|s| !s.trim().is_empty());
+    let mut run_id = req
+        .run_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    // The id becomes a `gh` argument, so anything but digits (a flag, for example) is refused.
+    if run_id.as_deref().is_some_and(|id| !is_run_id(id)) {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "run_id must be a numeric GitHub Actions run id." }),
+        );
+    }
     let mut run_name = String::from("CI run");
 
     if run_id.is_none() {
@@ -1748,6 +1764,16 @@ pub(crate) async fn get_ci_logs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn run_ids_are_digits_only_so_they_cannot_be_read_as_gh_flags() {
+        assert!(is_run_id("46513398808"));
+        assert!(!is_run_id(""));
+        assert!(!is_run_id("--web"));
+        assert!(!is_run_id("-R owner/repo"));
+        assert!(!is_run_id("123 --web"));
+        assert!(!is_run_id("123456789012345678901"));
+    }
 
     fn run_git_sync(dir: &Path, args: &[&str]) {
         let out = std::process::Command::new("git")

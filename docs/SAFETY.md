@@ -49,6 +49,26 @@ Durable goals use a workspace host, containers and a different verification mode
 [workspace guide](IMORB.md) and [runtime security limits](../orbd/docs/security-limitations.md)
 before using it; a container and passing checks are not guarantees of safety or correctness.
 
+## What a project cannot do on its own
+
+A project you cloned is untrusted input. Opening it, in the terminal or the dashboard, does not
+by itself run anything it ships or send your credentials anywhere it chooses:
+
+| What the project ships | What happens |
+| --- | --- |
+| `routing.connections` in `.recode/settings.json` (a model address, key variable or extra headers) | Ignored, with a notice. Only your own settings file and the command line decide where a key is sent. |
+| `ui.verify_command`, `ui.external_cli_worker`, escalation model settings | Ignored, with a notice. |
+| `.recode/automations.json` with a command | Listed as not approved and never scheduled until you run it once from the dashboard. |
+| Executables in `.recode/toolbox/` | Listed without being run. A description is read from a `# recode-tool:` comment line. A script runs only when you press Run. |
+| `.recode`, or a file in it, as a symbolic link | The dashboard refuses to write through it. |
+
+**Limits:** Other project settings still apply, including the gate mode, limits and theme, and
+project MCP servers have their own trust step. The Claude and Codex command-line tools started
+from the dashboard read the project's own configuration for those tools; Recodeing does not
+check what they will run. The hooks and gate rules editor in the dashboard saves to the project
+settings file, but the agent in this build does not run or apply them. Instructions inside
+project files, such as `AGENTS.md` and skills, are still read by the model.
+
 ## Copies, secrets, and handoff
 
 The snapshot is filtered. Ignored files, binaries, symlinks, large files, and some sensitive
