@@ -5,22 +5,23 @@ it shows the selected project, model source, permission mode and command sandbox
 it shows messages, tool activity, questions, approvals and reported usage. A short work receipt
 summarizes observed activity when a turn ends.
 
-![The live dashboard waiting for a task in an offline scripted session.](assets/live-dashboard.png)
+![The Recodeing v0.2.0 dashboard showing the workspace sidebar, orb brand, and structured demo turn.](assets/live-dashboard.png)
 
-*Screenshot from the local mock. Model responses are buffered until complete; this is not a
-token-by-token stream.*
+*Screenshot from the local `v0.2.0` offline demo. Real-time token streaming, multi-tab Files editing, Git Worktree threads, and strict-CSP Browser OS mode are built in.*
 
 ## Try it without an AI account
 
-From the repository root, build the binary and start the offline demo:
+From the repository root, build the binary (or install via `brew` / `curl | sh` / `bunx recodeing`) and start the offline demo:
 
 ```sh
 cargo build --locked
 ./target/debug/recode dashboard --demo
+# Or open directly in a frameless standalone window:
+./target/debug/recode desktop --demo
 ```
 
-Open the private link printed in the terminal. Choose **Try the demo**, send the suggested task,
-and answer the database question. The answer is scripted: this checks the interface, not model
+Open the private link printed in the terminal (or wait for `recode desktop` to open it automatically). Click **Try the demo**, send the suggested task,
+and answer the database question. You can also explore **Files** (`⌘L` to send highlighted code to Chat, `⌘S` to save), **History** (spawn isolated Git Worktree threads and click **Diff** / **Open PR**), or try the zero-install [Browser OS](https://new1direction.github.io/Recodeing/) (`?mode=web`). The demo answer is scripted: this checks the interface, not model
 quality. No AI provider is contacted. The demo uses a separate temporary project and deletes it
 when the listener exits normally. Keep the launching terminal open; after the session ends, press
 Ctrl-C there to stop the listener. Add `--exit-after-session` to stop the listener automatically

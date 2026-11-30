@@ -1,6 +1,6 @@
 # Recodeing
 
-![A team of small floating robots gathered around a luminous glass workspace.](docs/assets/orb-swarm-hero.png)
+![Recodeing v0.2.0 Workspace Dashboard showing the orb logo, grouped sidebar, and structured agent turn.](docs/assets/live-dashboard.png)
 
 **Build software with a coding assistant you can follow.**
 
@@ -21,17 +21,28 @@
 >
 > Launch the standalone app window with `recode desktop` (or build a macOS `.app` bundle via `./scripts/build-macos-app.sh`).
 
-Recodeing is an early-stage coding assistant with a terminal, a local dashboard, and a team of
-agents. Give it a task and its agents can investigate, build a proposal, and review it. Recodeing
-also supports durable workspaces and budgeted goals for work you want to follow over time.
+Recodeing is a local-first coding IDE, terminal TUI, and multi-agent orchestrator written in Rust. Give it a task and its agents can investigate, build a proposal, run checks in isolated git worktrees or sandboxes, and let you review every diff.
 
-Our goal is to make it easier for beginners and experienced developers to describe a task,
-understand what happened, and choose what to do next. Read the [product direction](docs/PRODUCT_DIRECTION.md)
-for the intended experience and what still needs to be built and tested.
+## What's New in `v0.2.0`
+
+- **Multi-Tab IDE Editor (`Files` -> `⌘L` Ask Chat):** Edit workspace files with syntax highlighting, send any highlighted range straight to Chat (`⌘L` / `Ask Chat`), and save with instant toast confirmation (`⌘S`).
+- **Isolated Git Worktree Threads (`History`):** Run background tasks in dedicated `recode/...` branches, inspect unified diffs inline (`Diff`), or push and open a pull request directly (`Open PR`).
+- **Native Screenshot Vision (`⌘V`):** Paste screenshots into the composer to attach `@.recode/attachments/...` native `Block::Image` context.
+- **Full Terminal TUI Parity:** Cycle `Smart` / `Deep` / `Plan` / `Rush` modes via `Shift+Tab`, autocomplete `@file` mentions with `Tab`, run `!cmd` inline shell commands (redacted locally without calling the LLM), and inspect checkpoints via `/rewind`.
+- **Standalone Desktop & Multi-Channel Install:** Open a frameless native browser window with `recode desktop`, build `Recodeing.app` via [`scripts/build-macos-app.sh`](scripts/build-macos-app.sh), or run immediately via `brew`, `install.sh`, or `bunx recodeing`.
+
+<details>
+<summary>Screenshots: Multi-Tab Files IDE Editor & Zero-Install Browser OS</summary>
+
+### Multi-Tab IDE Editor (`⌘L` Ask Chat)
+![Recodeing multi-tab Files IDE editor highlighting Python code with Save, Ask Chat, and Run actions.](docs/assets/files-ide.png)
+
+### Zero-Install Browser OS (WebGPU + `recode-wasm` OPFS Sandbox)
+![Recodeing Browser OS running in strict-CSP Web mode with in-browser edits and Changes badge.](docs/assets/browser-os.png)
+
+</details>
 
 [Understand the project](docs/EXPLAINED.md) · [Try the offline demo](#start-with-the-offline-demo) · [Set up workspaces](docs/IMORB.md) · [Explore the interactive guide](docs/explorer.html) · [Documentation](docs/README.md)
-
-*The artwork is a visual concept, not a screenshot of the software.*
 
 > **Early build:** review generated changes yourself. Model requests can include project data and
 > incur charges. In normal, non-swarm mode, the default permission setting allows file edits and
@@ -40,8 +51,7 @@ for the intended experience and what still needs to be built and tested.
 
 ## Start with the offline demo
 
-Try the dashboard without an AI account. You need Git, Rust 1.92 or newer, Cargo, and a C/C++
-toolchain. From a terminal:
+Try the dashboard without an AI account using a prebuilt binary (`recode dashboard --demo`, `recode desktop --demo`, or `bunx recodeing dashboard --demo`), or build from source with Git, Rust 1.92+, Cargo, and a C/C++ toolchain:
 
 ```sh
 git clone https://github.com/New1Direction/Recodeing.git
@@ -50,8 +60,7 @@ cargo build --locked
 ./target/debug/recode dashboard --demo
 ```
 
-While the repository is private, cloning it requires access to the GitHub repository.
-Open the private link printed in the terminal, choose **Try the demo**, and send the suggested
+Open the private link printed in the terminal, click **Try the demo**, and send the suggested
 task. The conversation is scripted and uses a temporary project; no AI provider is contacted.
 Keep the terminal open while you use it and press Ctrl-C there when finished. Building may
 download dependencies. See the [dashboard guide](docs/DASHBOARD.md) for controls and limits.
