@@ -336,12 +336,30 @@ pre,
 .rail-icon {
   display: grid;
   place-items: center;
-  color: var(--violet);
-  flex: 0 0 16px;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  border-radius: 999px;
+  background: url("./orb.png") center / cover no-repeat;
+  color: rgba(255, 255, 255, 0.86);
+  opacity: 0.78;
+  filter: saturate(0.88) brightness(0.92);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    filter 180ms ease,
+    box-shadow 180ms ease,
+    color 180ms ease;
 }
 
 .rail-item.active .rail-icon {
-  color: var(--mint);
+  opacity: 1;
+  color: #ffffff;
+  filter: saturate(1.25) brightness(1.18);
+  box-shadow:
+    0 0 12px rgba(196, 224, 255, 0.28),
+    0 2px 6px rgba(0, 0, 0, 0.55);
 }
 
 .rail-live {
@@ -5739,13 +5757,26 @@ body.is-resizing * {
   }
 }
 
+.brand-orb-img,
 .brand-logo svg {
-  filter: drop-shadow(0 0 8px rgba(167, 243, 208, 0.28));
+  display: block;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  object-fit: cover;
+  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.45));
 }
 
+.hero-orb-img,
 .empty-logo svg {
-  filter: drop-shadow(0 0 22px rgba(167, 243, 208, 0.24))
-    drop-shadow(0 0 36px rgba(196, 181, 253, 0.16));
+  display: block;
+  width: 56px;
+  height: 56px;
+  border-radius: 999px;
+  object-fit: cover;
+  filter:
+    drop-shadow(0 6px 20px rgba(0, 0, 0, 0.5))
+    drop-shadow(0 0 28px rgba(196, 224, 255, 0.14));
 }
 .button.crumb-project-btn {
   height: 26px;
@@ -8175,5 +8206,63 @@ body.is-resizing * {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 14px;
   }
+}
+
+/* ================================================================
+   Crystal Glass Orb Medallion Icons (Sidebar, Brand & Hero)
+   ================================================================ */
+.rail-icon svg {
+  width: 11px;
+  height: 11px;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.92));
+}
+
+.rail-item:hover .rail-icon {
+  opacity: 0.96;
+  filter: saturate(1.1) brightness(1.08);
+  transform: scale(1.06);
+  color: #ffffff;
+}
+
+.rail-note-icon {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  border-radius: 999px;
+  background: url("./orb.png") center / cover no-repeat;
+  color: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+.rail-note-icon svg {
+  width: 10px;
+  height: 10px;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.92));
+}
+
+@media (max-width: 1100px) {
+  .rail-item .rail-icon {
+    width: 22px;
+    height: 22px;
+    flex: 0 0 22px;
+  }
+}
+
+:root[data-theme-mode="light"] .rail-icon,
+:root[data-theme-mode="light"] .rail-note-icon {
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.22);
+}
+
+:root[data-theme-mode="light"] .rail-item.active .rail-icon {
+  box-shadow:
+    0 0 10px rgba(59, 130, 246, 0.25),
+    0 2px 6px rgba(15, 23, 42, 0.24);
+}
+
+:root[data-theme-mode="light"] .brand-orb-img,
+:root[data-theme-mode="light"] .hero-orb-img {
+  filter: drop-shadow(0 4px 12px rgba(15, 23, 42, 0.18));
 }
 

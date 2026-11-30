@@ -5,10 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
     <title>Recodeing</title>
-    <link
-      rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cdefs%3E%3CradialGradient id='g' cx='36%25' cy='32%25' r='68%25'%3E%3Cstop offset='0%25' stop-color='%23ecfdf5'/%3E%3Cstop offset='28%25' stop-color='%23a7f3d0'/%3E%3Cstop offset='68%25' stop-color='%238b7cf6'/%3E%3Cstop offset='100%25' stop-color='%231c1836'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='20' cy='20' r='16' fill='url(%23g)'/%3E%3Ccircle cx='20' cy='20' r='15.2' fill='none' stroke='%23ffffff' stroke-opacity='0.2' stroke-width='1.1'/%3E%3Cellipse cx='14.5' cy='13' rx='4.6' ry='2.6' transform='rotate(-26 14.5 13)' fill='%23ffffff' fill-opacity='0.36'/%3E%3C/svg%3E"
-    />
+    <link rel="icon" type="image/png" href="/orb.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="stylesheet" href="/dashboard.css" />
     <script src="/receipt.js" defer></script>
@@ -28,19 +25,7 @@
       <aside class="rail" aria-label="Workspace navigation">
         <div class="brand">
           <span class="brand-logo" aria-hidden="true">
-            <svg width="28" height="28" viewBox="0 0 40 40" fill="none">
-              <defs>
-                <radialGradient id="orb-grad-rail" cx="36%" cy="32%" r="68%">
-                  <stop offset="0%" stop-color="#ecfdf5" />
-                  <stop offset="28%" stop-color="#a7f3d0" />
-                  <stop offset="68%" stop-color="#8b7cf6" />
-                  <stop offset="100%" stop-color="#1c1836" />
-                </radialGradient>
-              </defs>
-              <circle cx="20" cy="20" r="16" fill="url(#orb-grad-rail)" />
-              <circle cx="20" cy="20" r="15.3" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1" />
-              <ellipse cx="14.5" cy="13" rx="4.6" ry="2.6" transform="rotate(-26 14.5 13)" fill="#ffffff" fill-opacity="0.38" />
-            </svg>
+            <img class="brand-orb-img" src="/orb.png" width="28" height="28" alt="" />
           </span>
           <span class="brand-text"
             >Recodeing<small id="brand-subtitle">Local</small></span
@@ -78,9 +63,8 @@
             aria-controls="session-view"
           >
             <span class="rail-icon" aria-hidden="true">
-              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" >
-                <rect x="2.5" y="3.5" width="15" height="11" rx="2.5" fill="currentColor" fill-opacity="0.14" />
-                <path d="M6.5 8h7M6.5 11h4.5M7 17l3-2.5L13 17" />
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M13.5 10a1.5 1.5 0 0 1-1.5 1.5H6l-3.2 2.4V4A1.5 1.5 0 0 1 4.3 2.5H12A1.5 1.5 0 0 1 13.5 4v6z" />
               </svg>
             </span>
             <span>Chat</span>
@@ -97,8 +81,8 @@
             aria-label="Files"
           >
             <span class="rail-icon" aria-hidden="true">
-              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" >
-                <path d="M3 5.2A1.8 1.8 0 0 1 4.8 3.4h3.6l1.7 1.9h5.1A1.8 1.8 0 0 1 17 7.1v7.7a1.8 1.8 0 0 1-1.8 1.8H4.8A1.8 1.8 0 0 1 3 14.8V5.2z" fill="currentColor" fill-opacity="0.14" />
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2.2 4.3A1.3 1.3 0 0 1 3.5 3h2.9l1.3 1.5h4.8A1.3 1.3 0 0 1 13.8 5.8v5.9a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3V4.3z" />
               </svg>
             </span>
             <span>Files</span>
@@ -114,9 +98,9 @@
             aria-label="Saved sessions"
           >
             <span class="rail-icon" aria-hidden="true">
-              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" >
-                <circle cx="10" cy="10" r="6.8" fill="currentColor" fill-opacity="0.14" />
-                <path d="M10 6.3v4l2.7 1.6" />
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="8" cy="8" r="5.5" />
+                <path d="M8 4.8v3.3l2.2 1.3" />
               </svg>
             </span>
             <span>History</span>
@@ -135,11 +119,11 @@
             aria-label="Rules &amp; Tools (Swarm)"
           >
             <span class="rail-icon" aria-hidden="true">
-              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" >
-                <circle cx="10" cy="4.2" r="2" fill="currentColor" fill-opacity="0.14" />
-                <circle cx="4.8" cy="15.2" r="2" fill="currentColor" fill-opacity="0.14" />
-                <circle cx="15.2" cy="15.2" r="2" fill="currentColor" fill-opacity="0.14" />
-                <path d="M9 6L5.8 13.3M11 6l3.2 7.3M6.8 15.2h6.4" />
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="8" cy="3.5" r="1.4" />
+                <circle cx="3.8" cy="12" r="1.4" />
+                <circle cx="12.2" cy="12" r="1.4" />
+                <path d="M7.2 4.8L4.6 10.7M8.8 4.8l2.6 5.9" />
               </svg>
             </span>
             <span>Rules &amp; Tools</span>
@@ -156,9 +140,9 @@
             aria-label="Sandbox"
           >
             <span class="rail-icon" aria-hidden="true">
-              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" >
-                <rect x="2.8" y="3.8" width="14.4" height="12.4" rx="2.6" fill="currentColor" fill-opacity="0.14" />
-                <path d="M6.4 8.2l2.6 2.1-2.6 2.1M10.5 12.4h3.2" />
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M8 2.2L13 5v6l-5 2.8L3 11V5l5-2.8z" />
+                <path d="M3 5l5 2.8L13 5M8 7.8v6" />
               </svg>
             </span>
             <span>Sandbox</span>
@@ -174,9 +158,9 @@
             aria-label="Browser (Aside)"
           >
             <span class="rail-icon" aria-hidden="true">
-              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" >
-                <circle cx="10" cy="10" r="6.8" fill="currentColor" fill-opacity="0.14" />
-                <path d="M3.6 10h12.8M10 3.2c2.2 2.4 2.2 11.2 0 13.6M10 3.2c-2.2 2.4-2.2 11.2 0 13.6" />
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="8" cy="8" r="5.5" />
+                <path d="M2.8 8h10.4M8 2.5c1.8 2 1.8 9 0 11M8 2.5c-1.8 2-1.8 9 0 11" />
               </svg>
             </span>
             <span>Browser</span>
@@ -192,9 +176,8 @@
             aria-label="Claude &amp; Codex CLI"
           >
             <span class="rail-icon" aria-hidden="true">
-              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" >
-                <rect x="2.8" y="3.8" width="14.4" height="12.4" rx="2.6" fill="currentColor" fill-opacity="0.14" />
-                <path d="M6.4 8l2.5 2-2.5 2M10.5 12h3.1M14.2 7.2h.01" />
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3.5 5l3 3-3 3M8.2 11.2h4.3" />
               </svg>
             </span>
             <span>CLI</span>
@@ -223,9 +206,9 @@
               aria-label="Arena &amp; Auto-Tune"
             >
               <span class="rail-icon" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" >
-                  <path d="M7.5 3.4h5v3.1l3.6 7.4a1.6 1.6 0 0 1-1.4 2.3H5.3a1.6 1.6 0 0 1-1.4-2.3l3.6-7.4V3.4z" fill="currentColor" fill-opacity="0.14" />
-                  <path d="M6.8 3.4h6.4M6 12.2h8" />
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M6 2.5h4v2.6l2.8 6a1.3 1.3 0 0 1-1.2 1.9H4.4a1.3 1.3 0 0 1-1.2-1.9l2.8-6V2.5z" />
+                  <path d="M5.2 2.5h5.6" />
                 </svg>
               </span>
               <span>Arena &amp; Auto-Tune</span>
@@ -241,9 +224,8 @@
               aria-label="RL Studio"
             >
               <span class="rail-icon" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" >
-                  <rect x="2.8" y="3.8" width="14.4" height="12.4" rx="2.6" fill="currentColor" fill-opacity="0.14" />
-                  <path d="M5.6 12.6l3-3.2 2.6 2 3.2-4" />
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M2.5 10l2.8-3 2.3 1.9 3-4.2 2.9 2.3" />
                 </svg>
               </span>
               <span>RL Studio</span>
@@ -260,9 +242,8 @@
           title="Click to switch permission level (Guarded Ask, Workspace Auto, or Full Access)"
         >
           <span class="rail-note-icon" aria-hidden="true">
-            <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" >
-              <path d="M10 2.5L16.2 5v4.8c0 3.9-2.6 6.7-6.2 7.8C6.4 16.5 3.8 13.7 3.8 9.8V5L10 2.5z" fill="currentColor" fill-opacity="0.14" />
-              <path d="M7.6 10.1l1.7 1.7 3.3-3.5" />
+            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 2.2l4.8 1.9v3.8c0 3-2 5.2-4.8 6-2.8-.8-4.8-3-4.8-6V4.1L8 2.2z" />
             </svg>
           </span>
           <span id="perm-label">Guarded · Ask</span>
@@ -679,19 +660,7 @@
                     <pre class="ascii-banner" id="ascii-banner" hidden></pre>
                     <p class="ascii-caption" id="ascii-caption" hidden></p>
                     <div class="empty-logo" id="empty-logo" aria-hidden="true">
-                      <svg width="52" height="52" viewBox="0 0 40 40" fill="none" >
-                        <defs>
-                          <radialGradient id="orb-grad-hero" cx="36%" cy="32%" r="68%">
-                            <stop offset="0%" stop-color="#ecfdf5" />
-                            <stop offset="28%" stop-color="#a7f3d0" />
-                            <stop offset="68%" stop-color="#8b7cf6" />
-                            <stop offset="100%" stop-color="#1c1836" />
-                          </radialGradient>
-                        </defs>
-                        <circle cx="20" cy="20" r="16" fill="url(#orb-grad-hero)" />
-                        <circle cx="20" cy="20" r="15.3" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1" />
-                        <ellipse cx="14.5" cy="13" rx="4.6" ry="2.6" transform="rotate(-26 14.5 13)" fill="#ffffff" fill-opacity="0.38" />
-                      </svg>
+                      <img class="hero-orb-img" src="/orb.png" width="56" height="56" alt="" />
                     </div>
                     <h2 id="empty-title">What are we building?</h2>
                     <p>
