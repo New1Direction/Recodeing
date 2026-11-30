@@ -90,6 +90,22 @@ pub enum UiAction {
     Quit,
 }
 
+const TUI_SLASH_COMMANDS: &[(&str, &str)] = &[
+    ("/help", "List commands & keybindings"),
+    ("/clear", "Clear transcript (or Ctrl-L)"),
+    ("/status", "Show session mode, model & tokens"),
+    ("/cost", "Show session token usage"),
+    ("/mode", "Switch smart, deep, plan, or rush"),
+    ("/thinking", "Toggle thinking display"),
+    ("/diff", "Show git status & diff summary"),
+    ("/shortcuts", "Show keyboard shortcuts"),
+    ("/theme", "List or switch terminal theme"),
+    ("/sandbox", "Control instant Linux sandbox"),
+    ("/handoff", "Carry context into a new take"),
+    ("/rewind", "Rewind to last saved checkpoint"),
+    ("/quit", "Exit Recode TUI"),
+];
+
 #[derive(Debug)]
 pub struct AppState {
     pub entries: Vec<TranscriptEntry>,
@@ -106,6 +122,9 @@ pub struct AppState {
     active_text_idx: Option<usize>,
     active_tools: HashMap<String, usize>,
     pending_submit: Option<String>,
+    input_history: Vec<String>,
+    history_cursor: Option<usize>,
+    history_draft: String,
 }
 
 impl AppState {
@@ -139,6 +158,9 @@ impl AppState {
             active_text_idx: None,
             active_tools: HashMap::new(),
             pending_submit: None,
+            input_history: Vec::new(),
+            history_cursor: None,
+            history_draft: String::new(),
         };
         for notice in startup_notices {
             state.push_notice(&notice, false);
@@ -245,6 +267,86 @@ impl AppState {
         true
     }
 
+    pub fn matching_slash_commands(&self) -> Vec<(&'static str, &'static str)> {
+        if !self.input.starts_with('/') || self.input.chars().any(char::is_whitespace) {
+            return Vec::new();
+        }
+        let needle = self.input.to_ascii_lowercase();
+        let mut starts = Vec::new();
+        let mut contains = Vec::new();
+        for &(cmd, desc) in TUI_SLASH_COMMANDS {
+            if cmd.starts_with(&needle) {
+                starts.push((cmd, desc));
+            } else if cmd.contains(needle.trim_start_matches('/')) {
+                contains.push((cmd, desc));
+            }
+        }
+        starts.extend(contains);
+        starts
+    }
+
+    fn complete_slash_command(&mut self) -> bool {
+        let matches = self.matching_slash_commands();
+        let Some((cmd, _)) = matches.first().copied() else {
+            return false;
+        };
+        let needs_space = matches!(cmd, "/mode" | "/theme" | "/sandbox" | "/handoff");
+        self.input = if needs_space {
+            format!("{cmd} ")
+        } else {
+            cmd.to_owned()
+        };
+        self.cursor = self.input.len();
+        true
+    }
+
+    fn record_input_history(&mut self, trimmed: &str) {
+        if trimmed.is_empty() {
+            return;
+        }
+        if self.input_history.last().map(String::as_str) != Some(trimmed) {
+            self.input_history.push(trimmed.to_owned());
+            if self.input_history.len() > 100 {
+                let drop_count = self.input_history.len() - 100;
+                self.input_history.drain(..drop_count);
+            }
+        }
+        self.history_cursor = None;
+        self.history_draft.clear();
+    }
+
+    fn history_up(&mut self) {
+        if self.input_history.is_empty() {
+            return;
+        }
+        let next_idx = match self.history_cursor {
+            None => {
+                self.history_draft = self.input.clone();
+                self.input_history.len() - 1
+            }
+            Some(0) => 0,
+            Some(i) => i - 1,
+        };
+        self.history_cursor = Some(next_idx);
+        self.input = self.input_history[next_idx].clone();
+        self.cursor = self.input.len();
+    }
+
+    fn history_down(&mut self) {
+        let Some(cur) = self.history_cursor else {
+            return;
+        };
+        if cur + 1 < self.input_history.len() {
+            let next_idx = cur + 1;
+            self.history_cursor = Some(next_idx);
+            self.input = self.input_history[next_idx].clone();
+        } else {
+            self.history_cursor = None;
+            self.input = std::mem::take(&mut self.history_draft);
+        }
+        self.cursor = self.input.len();
+    }
+
     pub fn push_notice(&mut self, text: &str, is_error: bool) {
         let clean = redact_and_sanitize(text);
         if clean.trim().is_empty() {
@@ -304,6 +406,14 @@ impl AppState {
                     self.cursor = self.input.len();
                     return UiAction::None;
                 }
+                KeyCode::Char('l') | KeyCode::Char('L') => {
+                    self.entries.clear();
+                    self.scroll_from_bottom = 0;
+                    self.active_thinking_idx = None;
+                    self.active_text_idx = None;
+                    self.active_tools.clear();
+                    return UiAction::None;
+                }
                 _ => {}
             }
         }
@@ -315,6 +425,18 @@ impl AppState {
             }
             KeyCode::PageDown => {
                 self.scroll_from_bottom = self.scroll_from_bottom.saturating_sub(5);
+                UiAction::None
+            }
+            KeyCode::Up => {
+                if !self.status.running {
+                    self.history_up();
+                }
+                UiAction::None
+            }
+            KeyCode::Down => {
+                if !self.status.running {
+                    self.history_down();
+                }
                 UiAction::None
             }
             KeyCode::Enter if shift_or_alt => {
@@ -368,7 +490,7 @@ impl AppState {
                 UiAction::None
             }
             KeyCode::Tab => {
-                if !self.status.running {
+                if !self.status.running && !self.complete_slash_command() {
                     self.complete_at_mention();
                 }
                 UiAction::None
@@ -473,13 +595,96 @@ impl AppState {
         if trimmed.is_empty() {
             return UiAction::None;
         }
+        self.record_input_history(trimmed);
         if trimmed == "/quit" {
             self.should_quit = true;
             return UiAction::Quit;
         }
         if trimmed == "/help" {
             self.push_notice(
-                "Commands: /help, /theme [name], /sandbox [start|run|stop], /sb <cmd>, /handoff [goal], /rewind, !<cmd>, /quit | Keys: Enter send, Shift+Tab mode, Tab @file complete, Shift+Enter newline, PageUp/PageDown scroll, Ctrl-C cancel",
+                "Commands: /help, /clear, /status, /cost, /mode [name], /thinking, /diff, /shortcuts, /theme [name], /sandbox [start|run|stop], /sb <cmd>, /handoff [goal], /rewind, !<cmd>, /quit | Keys: Enter send, Shift+Tab mode, Up/Down history, Tab complete, Ctrl-L clear, Ctrl-C cancel",
+                false,
+            );
+            return UiAction::None;
+        }
+        if trimmed == "/clear" {
+            self.entries.clear();
+            self.scroll_from_bottom = 0;
+            self.active_thinking_idx = None;
+            self.active_text_idx = None;
+            self.active_tools.clear();
+            self.push_notice("Transcript cleared.", false);
+            return UiAction::None;
+        }
+        if trimmed == "/status" || trimmed == "/cost" {
+            let ctx = match (self.status.context_used, self.status.context_window) {
+                (Some(used), Some(win)) => format!("{used}/{win} ctx"),
+                _ => format!(
+                    "in:{} out:{} tokens",
+                    self.status.total_input_tokens, self.status.total_output_tokens
+                ),
+            };
+            let take = if self.status.take_id.is_empty() {
+                "unsaved".to_owned()
+            } else {
+                sanitize_terminal_text(&self.status.take_id)
+            };
+            self.push_notice(
+                &format!(
+                    "Session: mode={} | model={} | gate={} | {} | take={}",
+                    self.status.mode, self.status.model, self.status.gate_mode, ctx, take
+                ),
+                false,
+            );
+            return UiAction::None;
+        }
+        if trimmed == "/mode" {
+            self.push_notice(
+                &format!(
+                    "Active mode: {} (available: smart, deep, plan, rush · cycle with Shift+Tab)",
+                    self.status.mode
+                ),
+                false,
+            );
+            return UiAction::None;
+        }
+        if let Some(rest) = trimmed.strip_prefix("/mode ") {
+            let wanted = rest.trim().to_ascii_lowercase();
+            match wanted.as_str() {
+                "smart" | "deep" | "plan" | "rush" => {
+                    self.status.mode = wanted.clone();
+                    self.push_notice(&format!("Mode switched to {wanted}."), false);
+                }
+                _ => {
+                    self.push_notice(
+                        &format!(
+                            "Unknown mode `{}`. Choose smart, deep, plan, or rush.",
+                            sanitize_terminal_text(&wanted)
+                        ),
+                        true,
+                    );
+                }
+            }
+            return UiAction::None;
+        }
+        if trimmed == "/thinking" {
+            self.status.show_thinking = !self.status.show_thinking;
+            self.push_notice(
+                if self.status.show_thinking {
+                    "Thinking display enabled."
+                } else {
+                    "Thinking display hidden."
+                },
+                false,
+            );
+            return UiAction::None;
+        }
+        if trimmed == "/diff" {
+            return UiAction::InlineShell("git status -sb && git diff --stat".to_owned());
+        }
+        if trimmed == "/shortcuts" {
+            self.push_notice(
+                "Shortcuts: Enter send · Shift+Enter newline · Up/Down history · Tab complete /cmd or @file · Shift+Tab cycle mode · !<cmd> shell · Ctrl-L clear · Ctrl-C cancel · Ctrl-D or /quit exit",
                 false,
             );
             return UiAction::None;
@@ -972,5 +1177,57 @@ mod tests {
             UiAction::InlineShell("git status -s".into())
         );
         assert_eq!(state.submit_text("/rewind".into()), UiAction::Rewind);
+    }
+
+    #[test]
+    fn prompt_history_slash_commands_and_ctrl_l_work() {
+        let mut state = AppState::new(test_status(), Vec::new());
+
+        // History navigation preserves unsent draft
+        assert_eq!(
+            state.submit_text("Explain crate layout".into()),
+            UiAction::SubmitPrompt("Explain crate layout".into())
+        );
+        assert_eq!(
+            state.submit_text("Fix flaky test".into()),
+            UiAction::SubmitPrompt("Fix flaky test".into())
+        );
+        state.input = "draft".into();
+        state.cursor = state.input.len();
+        state.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(state.input, "Fix flaky test");
+        state.handle_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(state.input, "Explain crate layout");
+        state.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(state.input, "Fix flaky test");
+        state.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(state.input, "draft");
+
+        // Slash command Tab completion
+        state.input = "/shor".into();
+        state.cursor = state.input.len();
+        state.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
+        assert_eq!(state.input, "/shortcuts");
+
+        // New everyday slash commands
+        assert_eq!(state.submit_text("/status".into()), UiAction::None);
+        assert!(state.entries.last().unwrap().text.contains("mode=smart"));
+        assert_eq!(state.submit_text("/mode plan".into()), UiAction::None);
+        assert_eq!(state.status.mode, "plan");
+        assert!(!state.status.show_thinking);
+        assert_eq!(state.submit_text("/thinking".into()), UiAction::None);
+        assert!(state.status.show_thinking);
+        assert_eq!(
+            state.submit_text("/diff".into()),
+            UiAction::InlineShell("git status -sb && git diff --stat".into())
+        );
+
+        // Ctrl-L & /clear empty transcript cleanly
+        assert!(!state.entries.is_empty());
+        state.handle_key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+        assert!(state.entries.is_empty());
+        state.push_notice("hello", false);
+        assert_eq!(state.submit_text("/clear".into()), UiAction::None);
+        assert_eq!(state.entries.last().unwrap().text, "Transcript cleared.");
     }
 }

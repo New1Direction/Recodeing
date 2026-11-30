@@ -4,8 +4,10 @@
 | --- | --- |
 | `orb-swarm-hero.png` | AI-generated conceptual artwork of a team around a shared workspace. |
 | `orb-workspace.png` | AI-generated conceptual artwork for the plain-English explainer. |
-| `live-dashboard.png` | Screenshot of the `v0.2.0` workspace dashboard during a scripted demo session. |
-| `files-ide.png` | Screenshot of the `v0.2.0` multi-tab Files IDE editor with syntax highlighting and `Ask Chat` (`⌘L`). |
+| `live-dashboard.png` | Screenshot of the workspace dashboard with `Space Grotesk` typography, crystal orb controls, and a completed agent turn. |
+| `files-ide.png` | Screenshot of the multi-tab Files & Editor IDE with folder tree, syntax highlighting, `⌘F` Find & Replace, and `⌘L` Ask Chat. |
+| `history-threads.png` | Screenshot of the frameless History & Parallel Worktree Threads view. |
+| `rules-tools.png` | Screenshot of the frameless Rules & Tools view (`AGENTS.md`, skills, `.recode/toolbox`, routing, and hooks). |
 | `browser-os.png` | Screenshot of the zero-install Browser OS (`?mode=web`) running with in-browser OPFS edits. |
 | `everyday-journey.svg` | Diagram of the proposed everyday experience for beginners and developers; not all steps are implemented. |
 | `orb-workflow.svg` | Editable diagram of the local swarm's parallel scouts, builder, optional check, reviewer, and handoff. |

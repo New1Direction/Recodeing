@@ -1,53 +1,86 @@
 # Recodeing
 
-![Recodeing v0.2.0 Workspace Dashboard showing the orb logo, grouped sidebar, and structured agent turn.](docs/assets/live-dashboard.png)
+![Recodeing Workspace Dashboard showing Space Grotesk typography, pure crystal orb controls, inline diff bar, and completed agent turn.](docs/assets/live-dashboard.png)
 
-**Build software with a coding assistant you can follow.**
+**Local-first AI coding IDE, terminal TUI, agent browser, and multi-agent workspace written in Rust — works with any frontier or local model, or zero-install right in your browser.**
 
-> **Zero-Install Browser OS (BYOK Frontier + WebGPU + Wasm + Offline PWA):** [Launch Recodeing in your browser](https://new1direction.github.io/Recodeing/) — offline-capable PWA (`sw.js`) supporting both **local WebGPU** (`@mlc-ai/web-llm`) and **BYOK cloud models** (OpenRouter / Anthropic / OpenAI in-browser), `recode-wasm` OPFS harness, **same-origin Alpine Linux `unkernel`** + **Pyodide `python3`/`pytest`** + sandboxed **JS Worker**, syntax-highlighted multi-tab **Files & Editor** (`⌘L` Ask Chat) with `@file` mentions and **Local Folder / GitHub / `.zip` Import**, hunk-level diffs & Git Commit/Push, and isolated **Git Worktree Threads** (`Diff` + `Open PR`).
->
-> **Quick Install (`v0.2.0`):**
->
-> ```sh
-> # Homebrew (macOS & Linux — recommended)
-> brew install New1Direction/tap/recodeing
->
-> # One-line shell installer (macOS & Linux, SHA256-verified)
-> curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
->
-> # Bun / npm launcher (downloads & SHA256-verifies the official Rust binary)
-> bunx recodeing --version
-> ```
->
-> Launch the standalone app window with `recode desktop` (or build a macOS `.app` bundle via `./scripts/build-macos-app.sh`).
+[**Launch Browser OS (Zero Install)**](https://new1direction.github.io/Recodeing/) · [**Quick Install**](#quick-install) · [**Terminal TUI & Shortcuts**](#terminal-tui--dashboard-ergonomics) · [**Documentation**](docs/README.md) · [**Interactive Field Guide**](docs/explorer.html)
 
-Recodeing is a local-first coding IDE, terminal TUI, and multi-agent orchestrator written in Rust. Give it a task and its agents can investigate, build a proposal, run checks in isolated git worktrees or sandboxes, and let you review every diff.
+---
 
-## What's New in `v0.2.0`
+## Why Recodeing?
 
-- **Multi-Tab IDE Editor (`Files` -> `⌘L` Ask Chat):** Edit workspace files with syntax highlighting, send any highlighted range straight to Chat (`⌘L` / `Ask Chat`), and save with instant toast confirmation (`⌘S`).
-- **Isolated Git Worktree Threads (`History`):** Run background tasks in dedicated `recode/...` branches, inspect unified diffs inline (`Diff`), or push and open a pull request directly (`Open PR`).
-- **Native Screenshot Vision (`⌘V`):** Paste screenshots into the composer to attach `@.recode/attachments/...` native `Block::Image` context.
-- **Full Terminal TUI Parity:** Cycle `Smart` / `Deep` / `Plan` / `Rush` modes via `Shift+Tab`, autocomplete `@file` mentions with `Tab`, run `!cmd` inline shell commands (redacted locally without calling the LLM), and inspect checkpoints via `/rewind`.
-- **Standalone Desktop & Multi-Channel Install:** Open a frameless native browser window with `recode desktop`, build `Recodeing.app` via [`scripts/build-macos-app.sh`](scripts/build-macos-app.sh), or run immediately via `brew`, `install.sh`, or `bunx recodeing`.
+| Capability | Recodeing | Typical Terminal CLI | Typical Cloud IDE |
+| --- | --- | --- | --- |
+| **Runtime & Speed** | Single static Rust binary (`~150 KB` gzipped dashboard UI) | Heavy Node/Electron runtime | Heavy Electron desktop app |
+| **Models & Privacy** | Anthropic, OpenAI, OpenRouter, Ollama/vLLM, or offline demo | Single vendor lock-in | Cloud-gated subscriptions |
+| **Zero-Install Mode** | Full Browser OS (WebGPU + Wasm + OPFS + Alpine `unkernel`) | Not available | Server-hosted only |
+| **Built-in IDE** | Multi-tab Files Editor, folder tree, `⌘F` replace, `⌘L` Ask Chat | Terminal-only | Separate editor tabs |
+| **Parallel Worktrees** | Isolated `recode/...` branches, inline `Diff`, 1-click `Open PR` | Manual git worktree scripts | Limited background runs |
+| **Agent Browser** | Built-in CDP/DOM ref automation + human-in-the-loop takeover | External MCP hacks | Extension-dependent |
+| **Terminal TUI** | Rounded Ratatui TUI with `↑/↓` history, `/diff`, `/mode`, `Shift+Tab`, `@file`, `!shell` | Basic REPL or fixed shortcuts | None / external terminal |
+
+---
+
+## Quick Install
+
+```sh
+# Homebrew (macOS & Linux — recommended)
+brew install New1Direction/tap/recodeing
+
+# One-line shell installer (macOS & Linux, SHA256-verified)
+curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
+
+# Bun / npm launcher (downloads & SHA256-verifies the official Rust binary)
+bunx recodeing --version
+```
+
+- **Try instantly with zero API keys:** `recode dashboard --demo` or `recode desktop --demo` (or open the [Zero-Install Browser OS](https://new1direction.github.io/Recodeing/)).
+- **Interactive Terminal TUI:** `cd your-repo && recode` (supports Anthropic, OpenAI, OpenRouter, or `--provider local`).
+- **Desktop Window:** `recode desktop` (or build `Recodeing.app` via [`scripts/build-macos-app.sh`](scripts/build-macos-app.sh)).
+
+---
+
+## Product Tour
+
+### Multi-Tab Files & Editor IDE (`⌘F`, `⌘L` Ask Chat)
+Browse your workspace tree with Git status indicators, inline create/rename/duplicate/delete, Find & Replace (`⌘F`), Markdown preview, and `⌘L` to send any highlighted lines directly to Chat.
+
+![Recodeing multi-tab Files IDE showing folder tree, Python syntax highlighting, and keyboard status bar.](docs/assets/files-ide.png)
+
+### Parallel Git Worktree Threads & History
+Spawn background tasks in isolated Git worktrees without interrupting Chat, inspect diffs inline (`Diff`), or push and open a pull request (`Open PR`).
+
+![Recodeing History and Parallel Worktree Command Bar in a frameless dark workspace.](docs/assets/history-threads.png)
+
+### Rules, Skills, Toolbox Scripts & Agent Pipeline
+Auto-discover `AGENTS.md`, scoped `.agents`/`.claude` skills, self-describing `.recode/toolbox` scripts, smart model routing (`Fast` / `Plan` / `Team`), and lifecycle hooks.
+
+![Recodeing Rules & Tools view showing AGENTS.md, Workspace Skills, and .recode/toolbox sections.](docs/assets/rules-tools.png)
 
 <details>
-<summary>Screenshots: Multi-Tab Files IDE Editor & Zero-Install Browser OS</summary>
+<summary>Screenshot: Zero-Install Browser OS (WebGPU + Wasm + OPFS)</summary>
 
-### Multi-Tab IDE Editor (`⌘L` Ask Chat)
-![Recodeing multi-tab Files IDE editor highlighting Python code with Save, Ask Chat, and Run actions.](docs/assets/files-ide.png)
-
-### Zero-Install Browser OS (WebGPU + `recode-wasm` OPFS Sandbox)
-![Recodeing Browser OS running in strict-CSP Web mode with in-browser edits and Changes badge.](docs/assets/browser-os.png)
+![Recodeing Browser OS running in strict-CSP Web mode with in-browser OPFS edits and Changes badge.](docs/assets/browser-os.png)
 
 </details>
 
-[Understand the project](docs/EXPLAINED.md) · [Try the offline demo](#start-with-the-offline-demo) · [Set up workspaces](docs/IMORB.md) · [Explore the interactive guide](docs/explorer.html) · [Documentation](docs/README.md)
+---
 
-> **Early build:** review generated changes yourself. Model requests can include project data and
-> incur charges. In normal, non-swarm mode, the default permission setting allows file edits and
-> commands without asking. Read [safety and boundaries](docs/SAFETY.md) before using a project
-> or data that matters to you.
+## Terminal TUI & Dashboard Ergonomics
+
+Designed to feel effortless for **first-time users** (`?` quick-guide modal, live `/` slash-command suggestions, clickable prompt starters, safe `Guarded · Ask` permission defaults) and **fast under your fingers** for experienced engineers:
+
+- **`⌘K` / `/cmd` Palette**: Jump to any view, split pane, model mix, permission tier, or theme in two keystrokes.
+- **`↑ / ↓` Prompt History**: Recall past prompts cleanly in both the Terminal TUI and Web/Desktop composer while preserving unsent drafts.
+- **`Shift+Tab` Mode Cycling**: Toggle `Rush`, `Smart`, `Deep`, or `Plan` modes cleanly without leaving the keyboard.
+- **`@file` & `!shell`**: Autocomplete project files (`Tab`) or run local shell diagnostics (`!git status`, `/diff`) with zero LLM tokens spent.
+- **TUI Power Commands**: `/help`, `/clear` (`Ctrl+L`), `/status`, `/cost`, `/mode`, `/thinking`, `/diff`, `/shortcuts`, `/theme`, `/sandbox`, `/handoff`, `/rewind`.
+- **Native Screenshot Vision (`⌘V`)**: Paste screenshots straight into the composer as `Block::Image` context.
+
+[Understand the project](docs/EXPLAINED.md) · [Workspace & Durable Goals](docs/IMORB.md) · [Dashboard & Editor Guide](docs/DASHBOARD.md) · [Safety & Boundaries](docs/SAFETY.md)
+
+> **Safety note:** Review generated diffs yourself before merging. Model requests can include project data and incur provider charges. Normal CLI mode defaults to allowing edits unless `--gate ask` is passed; the web/desktop dashboard starts in `Guarded · Ask` or `Full Access` depending on launch configuration. Read [safety and boundaries](docs/SAFETY.md) before running on sensitive repositories.
 
 ## Start with the offline demo
 

@@ -6,7 +6,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
 use recode_core::theme::parse_hex_rgb;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -33,18 +33,38 @@ pub fn draw(frame: &mut Frame<'_>, state: &AppState) {
         3
     };
 
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),
-            Constraint::Min(1),
-            Constraint::Length(input_height),
-        ])
-        .split(area);
+    let slash_matches = state.matching_slash_commands();
+    let show_slash_hint = area.height >= 8 && !slash_matches.is_empty();
 
-    draw_status_bar(frame, chunks[0], state);
-    draw_transcript(frame, chunks[1], state, compact);
-    draw_input(frame, chunks[2], state, compact);
+    if show_slash_hint {
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(1),
+                Constraint::Min(1),
+                Constraint::Length(1),
+                Constraint::Length(input_height),
+            ])
+            .split(area);
+
+        draw_status_bar(frame, chunks[0], state);
+        draw_transcript(frame, chunks[1], state, compact);
+        draw_slash_hint_bar(frame, chunks[2], &slash_matches, state);
+        draw_input(frame, chunks[3], state, compact);
+    } else {
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(1),
+                Constraint::Min(1),
+                Constraint::Length(input_height),
+            ])
+            .split(area);
+
+        draw_status_bar(frame, chunks[0], state);
+        draw_transcript(frame, chunks[1], state, compact);
+        draw_input(frame, chunks[2], state, compact);
+    }
 
     if let Some(modal) = &state.modal {
         draw_modal(frame, area, modal, state);
@@ -118,6 +138,31 @@ fn build_transcript_lines(
                     Style::default().fg(muted),
                 )));
             }
+            lines.push(Line::from(""));
+        }
+        if inner_height >= 8 && inner_width >= 44 {
+            let mode_label = match state.status.mode.as_str() {
+                "deep" => "Deep",
+                "plan" => "Plan",
+                "rush" => "Rush",
+                _ => "Smart",
+            };
+            lines.push(Line::from(vec![
+                Span::styled("Model ", Style::default().fg(muted)),
+                Span::styled(
+                    sanitize_terminal_text(&state.status.model),
+                    Style::default().fg(text_fg).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled("  ·  Mode ", Style::default().fg(muted)),
+                Span::styled(
+                    mode_label,
+                    Style::default().fg(accent).add_modifier(Modifier::BOLD),
+                ),
+            ]));
+            lines.push(Line::from(Span::styled(
+                "Type a task · / commands · @file · !shell · Shift+Tab mode · Up/Down history",
+                Style::default().fg(muted),
+            )));
             lines.push(Line::from(""));
         }
         lines.push(Line::from(Span::styled(
@@ -276,6 +321,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &AppState, compact:
     } else {
         let block = Block::default()
             .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(border_fg))
             .title("Transcript");
         let inner = block.inner(area);
@@ -323,6 +369,7 @@ fn draw_input(frame: &mut Frame<'_>, area: Rect, state: &AppState, compact: bool
         };
         let block = Block::default()
             .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(border_fg))
             .title(title);
         let inner = block.inner(area);
@@ -378,6 +425,7 @@ fn draw_modal(
     frame.render_widget(Clear, popup);
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title("Action Required")
         .style(Style::default().fg(secondary));
     let inner = block.inner(popup);
@@ -424,4 +472,33 @@ fn draw_modal(
 
     let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
     frame.render_widget(paragraph, inner);
+}
+
+fn draw_slash_hint_bar(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    matches: &[(&'static str, &'static str)],
+    state: &AppState,
+) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let c = &state.theme.colors;
+    let accent = theme_color(&c.accent, Color::Cyan);
+    let muted = theme_color(&c.muted, Color::DarkGray);
+    let mut spans = vec![Span::styled(" Tab: ", Style::default().fg(muted))];
+    for (idx, (cmd, _desc)) in matches.iter().take(4).enumerate() {
+        if idx > 0 {
+            spans.push(Span::styled(" · ", Style::default().fg(muted)));
+        }
+        spans.push(Span::styled(
+            *cmd,
+            if idx == 0 {
+                Style::default().fg(accent).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(muted)
+            },
+        ));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
