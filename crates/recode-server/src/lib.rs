@@ -482,6 +482,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/files/delete", post(files_api::delete_file))
         .route("/api/files/rename", post(files_api::rename_file))
         .route("/api/files/search", post(files_api::search_files))
+        .route("/api/graph", get(files_api::get_graph))
         .route("/api/workspaces", get(workspace_api::get_workspaces))
         .route(
             "/api/workspaces/switch",

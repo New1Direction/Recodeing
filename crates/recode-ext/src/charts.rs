@@ -75,6 +75,9 @@ use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
+/// Companion design-system guidance file auto-loaded alongside `AGENTS.md`.
+pub const DESIGN_FILE: &str = "DESIGN.md";
+
 /// Mention chains are never followed deeper than this, whatever the options say.
 const DEPTH_CEILING: usize = 16;
 const GLOB_WALK_DEPTH: usize = 12;
@@ -193,6 +196,10 @@ fn chain(dirs: &Dirs, cwd: &Path) -> Vec<(ChartScope, PathBuf)> {
     // A path has far fewer than 256 parents; the bound only guards against a surprise.
     for _ in 0..256 {
         let Some(current) = dir else { break };
+        let design = current.join(DESIGN_FILE);
+        if design.is_file() {
+            found.push(design);
+        }
         if let Some(file) = find_in_dir(&current) {
             found.push(file);
         }
@@ -1517,5 +1524,23 @@ Unclosed ` backtick then @after.md
              Contents of /w/docs/ts.md (mentioned by /w/AGENTS.md; applies to files matching **/*.ts):\n\nNo any."
         );
         assert_eq!(render(&[]), "");
+    }
+
+    #[test]
+    fn design_md_auto_loads_alongside_agents_md() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let work = home.join("proj");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join("AGENTS.md"), "# Agent rules").unwrap();
+        std::fs::write(work.join("DESIGN.md"), "# Design rules").unwrap();
+        let dirs = Dirs {
+            home,
+            config: tmp.path().join("cfg"),
+            data: tmp.path().join("data"),
+            cache: tmp.path().join("cache"),
+        };
+        let found = discover(&dirs, &work);
+        assert!(found.ends_with(&[work.join("AGENTS.md"), work.join("DESIGN.md")]), "{found:?}");
     }
 }

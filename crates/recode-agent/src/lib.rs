@@ -394,6 +394,7 @@ impl AgentProfile {
                         | "search_code"
                         | "find_files"
                         | "list_symbols"
+                        | "code_graph"
                         | "batch_read"
                 )
             }
@@ -404,6 +405,7 @@ impl AgentProfile {
                     | "search_code"
                     | "find_files"
                     | "list_symbols"
+                    | "code_graph"
                     | "batch_read"
                     | "write_file"
                     | "edit_file"
@@ -2714,6 +2716,7 @@ fn is_parallel_readonly_call(call: &ToolCall, tools: &mcp::Snapshot) -> bool {
             | "search_code"
             | "find_files"
             | "list_symbols"
+            | "code_graph"
             | "preview_patch"
     ) {
         return false;

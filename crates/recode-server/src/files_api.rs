@@ -572,3 +572,29 @@ pub(crate) async fn search_files(
         }),
     )
 }
+
+pub(crate) async fn get_graph(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Response {
+    if !api_authenticated(&headers, &state, false) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    let project = state.current_project();
+    let result = tokio::task::spawn_blocking(move || {
+        recode_tools::build_code_graph(
+            &project,
+            &project,
+            None,
+            160,
+            &recode_tools::ExecutionOptions::default(),
+        )
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("graph task panicked: {e}")));
+
+    match result {
+        Ok(graph) => json_response(&state, StatusCode::OK, json!({ "ok": true, "graph": graph })),
+        Err(message) => bad_request(&state, "graph_failed", &message),
+    }
+}

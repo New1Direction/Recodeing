@@ -739,6 +739,10 @@
                 <div class="composer-bang-pill" id="composer-bang-pill" hidden>
                   ! Shell · runs locally (Enter to execute)
                 </div>
+                <div class="composer-ralph-pill" id="composer-ralph-pill" hidden>
+                  <span id="composer-ralph-label">Ralph 1/5</span>
+                  <button type="button" class="button quiet tiny" id="composer-ralph-stop-btn">Stop loop</button>
+                </div>
                 <div class="composer-offline-bar" id="composer-offline-bar" hidden>
                   <span id="composer-offline-msg">Session link expired or missing.</span>
                   <button type="button" class="button quiet tiny" id="composer-browser-os-btn">Use Browser OS</button>
@@ -887,6 +891,19 @@
                       title="Browse slash commands (/)"
                     >
                       /
+                    </button>
+                    <button
+                      type="button"
+                      class="pill-btn mic-pill"
+                      id="composer-mic-btn"
+                      aria-label="Voice dictation"
+                      aria-pressed="false"
+                      title="Voice dictation (click to start/stop)"
+                    >
+                      <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="7" y="2.5" width="6" height="10" rx="3" />
+                        <path d="M4.5 10a5.5 5.5 0 0 0 11 0M10 15.5v2.5M7.5 18h5" />
+                      </svg>
                     </button>
                     <input
                       type="file"
@@ -1094,6 +1111,9 @@
                     <div class="toolbox-actions">
                       <button type="button" class="button secondary btn-xs" id="toolbox-add-agents-btn">
                         + AGENTS.md
+                      </button>
+                      <button type="button" class="button quiet btn-xs" id="toolbox-add-design-btn">
+                        + DESIGN.md
                       </button>
                       <button type="button" class="button quiet btn-xs" id="toolbox-add-rule-btn">
                         + Glob Rule
@@ -2491,6 +2511,9 @@
                         <button type="button" class="orch-subtab" id="files-mode-search" role="tab" aria-selected="false">
                           Search
                         </button>
+                        <button type="button" class="orch-subtab" id="files-mode-graph" role="tab" aria-selected="false">
+                          Graph
+                        </button>
                       </div>
                       <button type="button" class="button quiet tiny" id="files-changed-only-btn" title="Show only modified or untracked Git files">
                         Changed
@@ -2538,6 +2561,20 @@
                       </div>
                       <div class="files-search-meta" id="files-search-meta">Type to search across all workspace files.</div>
                       <ul id="files-search-results" class="files-tree-list"></ul>
+                    </div>
+
+                    <div id="files-graph-panel" class="files-subpanel" hidden>
+                      <input
+                        type="search"
+                        id="files-graph-filter"
+                        placeholder="Filter modules or hubs…"
+                        aria-label="Filter codebase knowledge graph"
+                      />
+                      <div class="files-search-meta" id="files-graph-meta">Click Graph to index local module dependencies.</div>
+                      <div class="files-graph-canvas-wrap">
+                        <canvas id="files-graph-canvas" aria-label="Workspace dependency graph"></canvas>
+                      </div>
+                      <ul id="files-graph-list" class="files-tree-list"></ul>
                     </div>
                   </aside>
 
