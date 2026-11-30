@@ -313,6 +313,9 @@ const ui = Object.fromEntries(
     "split-swap-btn",
     "split-close-btn",
     "sidebar-handoff-session",
+    "shortcuts-trigger",
+    "shortcuts-modal",
+    "shortcuts-close-btn",
     "cmdk-modal",
     "cmdk-input",
     "cmdk-list",
@@ -826,6 +829,71 @@ function saveLayoutState() {
 let cliLastOutputText = "";
 let slashSuggestions = [];
 let slashActiveIndex = 0;
+
+const PROMPT_HISTORY_KEY = "recode.promptHistory.v1";
+let promptHistory = loadPromptHistory();
+let promptHistoryCursor = -1;
+let promptHistoryDraft = "";
+
+function loadPromptHistory() {
+  try {
+    const raw = window.localStorage?.getItem(PROMPT_HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((item) => typeof item === "string" && item.trim()).slice(-50)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function recordPromptHistory(text) {
+  const clean = String(text || "").trim();
+  if (!clean) return;
+  if (promptHistory[promptHistory.length - 1] !== clean) {
+    promptHistory.push(clean);
+    if (promptHistory.length > 50) {
+      promptHistory = promptHistory.slice(-50);
+    }
+    try {
+      window.localStorage?.setItem(PROMPT_HISTORY_KEY, JSON.stringify(promptHistory));
+    } catch {
+      // Ignore storage quota/private mode errors.
+    }
+  }
+  promptHistoryCursor = -1;
+  promptHistoryDraft = "";
+}
+
+function stepPromptHistory(direction) {
+  const ta = ui.prompt;
+  if (!ta || promptHistory.length === 0) return false;
+  if (direction < 0) {
+    if (promptHistoryCursor === -1) {
+      promptHistoryDraft = ta.value;
+      promptHistoryCursor = promptHistory.length - 1;
+    } else if (promptHistoryCursor > 0) {
+      promptHistoryCursor -= 1;
+    }
+    ta.value = promptHistory[promptHistoryCursor] || "";
+  } else {
+    if (promptHistoryCursor === -1) return false;
+    if (promptHistoryCursor + 1 < promptHistory.length) {
+      promptHistoryCursor += 1;
+      ta.value = promptHistory[promptHistoryCursor] || "";
+    } else {
+      promptHistoryCursor = -1;
+      ta.value = promptHistoryDraft;
+    }
+  }
+  const endPos = ta.value.length;
+  ta.setSelectionRange(endPos, endPos);
+  syncPromptRows();
+  controls();
+  syncBangShellState();
+  return true;
+}
 let asideState = null;
 let asidePendingWebMcpCall = null;
 let timelineFollowing = true;
@@ -2798,6 +2866,7 @@ function onEvent(event) {
 async function submitPromptText(text) {
   const cleanText = String(text || "");
   if (!cleanText.trim() && pendingAttachments.length === 0) return false;
+  if (cleanText.trim()) recordPromptHistory(cleanText);
   hideAtPalette();
   timelineFollowing = true;
 
@@ -3165,6 +3234,29 @@ ui.prompt.addEventListener("keydown", (event) => {
       }
     }
   }
+  if (
+    !atOpen &&
+    !paletteOpen &&
+    !event.shiftKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    (event.key === "ArrowUp" || event.key === "ArrowDown")
+  ) {
+    const start = typeof ui.prompt.selectionStart === "number" ? ui.prompt.selectionStart : 0;
+    const end = typeof ui.prompt.selectionEnd === "number" ? ui.prompt.selectionEnd : start;
+    const val = ui.prompt.value || "";
+    const onFirstLine = !val.slice(0, start).includes("\n");
+    const onLastLine = !val.slice(end).includes("\n");
+    if (event.key === "ArrowUp" && onFirstLine && stepPromptHistory(-1)) {
+      event.preventDefault();
+      return;
+    }
+    if (event.key === "ArrowDown" && onLastLine && stepPromptHistory(1)) {
+      event.preventDefault();
+      return;
+    }
+  }
   if (event.key === "Enter") {
     if (event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
       return;
@@ -3448,7 +3540,22 @@ document.addEventListener("keydown", (event) => {
       return;
     }
   }
+  if (event.key === "?" && !hasMod && !event.altKey) {
+    const activeEl = document.activeElement;
+    const tag = activeEl?.tagName || "";
+    const isEditable =
+      tag === "INPUT" ||
+      tag === "TEXTAREA" ||
+      tag === "SELECT" ||
+      Boolean(activeEl?.isContentEditable);
+    if (!isEditable && ui["shortcuts-modal"]?.hidden) {
+      event.preventDefault();
+      openShortcutsModal();
+      return;
+    }
+  }
   if (event.key === "Escape") {
+    closeShortcutsModal();
     closeCmdk();
     closeSplitMenu();
     closeOrchestratorMenu();
@@ -7849,6 +7956,13 @@ function buildCmdkCatalog() {
       run: () => void exportBrowserZipUi(),
     },
     {
+      title: "Keyboard Shortcuts & Quick Guide",
+      desc: "View keyboard shortcuts, slash commands, and quick tips (?)",
+      cat: "Help",
+      keywords: "shortcuts help keys guide quickstart",
+      run: () => openShortcutsModal(),
+    },
+    {
       title: "Handoff Current Thread to Fresh Thread",
       desc: "Distill context & recent files into a new clean thread (/handoff)",
       cat: "Amp",
@@ -7983,6 +8097,33 @@ function renderCmdkList() {
     list.append(btn);
   });
 }
+
+function openShortcutsModal() {
+  const modal = ui["shortcuts-modal"];
+  if (!modal) return;
+  closeCmdk();
+  closeSplitMenu();
+  closeOrchestratorMenu();
+  modal.hidden = false;
+  ui["shortcuts-trigger"]?.setAttribute("aria-expanded", "true");
+  ui["shortcuts-close-btn"]?.focus();
+}
+
+function closeShortcutsModal() {
+  const modal = ui["shortcuts-modal"];
+  if (!modal) return;
+  modal.hidden = true;
+  ui["shortcuts-trigger"]?.setAttribute("aria-expanded", "false");
+}
+
+ui["shortcuts-trigger"]?.addEventListener("click", () => {
+  if (ui["shortcuts-modal"]?.hidden) openShortcutsModal();
+  else closeShortcutsModal();
+});
+ui["shortcuts-close-btn"]?.addEventListener("click", closeShortcutsModal);
+ui["shortcuts-modal"]?.addEventListener("click", (event) => {
+  if (event.target === ui["shortcuts-modal"]) closeShortcutsModal();
+});
 
 function openCmdk() {
   const modal = ui["cmdk-modal"];

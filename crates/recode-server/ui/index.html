@@ -433,6 +433,20 @@
               </svg>
             </button>
             <button
+              class="button quiet icon-btn"
+              id="shortcuts-trigger"
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded="false"
+              aria-label="Keyboard shortcuts & quick guide"
+              title="Keyboard shortcuts & quick guide (?)"
+            >
+              <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="10" cy="10" r="7.5" />
+                <path d="M8.1 7.6a2 2 0 0 1 3.7.8c0 1.4-1.8 1.8-1.8 3.1M10 14.3h.01" />
+              </svg>
+            </button>
+            <button
               class="button quiet"
               id="inspector-toggle"
               type="button"
@@ -1665,8 +1679,9 @@
               <div class="sandbox-presets" id="sandbox-presets"></div>
 
               <div class="sandbox-controls">
-                <label class="sandbox-net-label">
-                  <input type="checkbox" id="sandbox-net-toggle" />
+                <label class="threads-wt-pill sandbox-net-pill">
+                  <input type="checkbox" id="sandbox-net-toggle" class="threads-wt-input" />
+                  <span class="threads-wt-dot" aria-hidden="true"></span>
                   <span>Allow internet access</span>
                 </label>
                 <div class="sandbox-btn-group">
@@ -3375,6 +3390,48 @@
         Tip: Type <code>/perm ask</code>, <code>/perm workspace</code>, or <code>/perm full</code> anytime in chat.
       </div>
     </aside>
+
+    <div
+      class="cmdk-backdrop"
+      id="shortcuts-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="shortcuts-title"
+      hidden
+    >
+      <div class="shortcuts-dialog">
+        <div class="shortcuts-head">
+          <div>
+            <h2 id="shortcuts-title">Quick Guide &amp; Shortcuts</h2>
+            <p>Essential controls for new and experienced workflows.</p>
+          </div>
+          <button type="button" class="button quiet tiny" id="shortcuts-close-btn">
+            Esc
+          </button>
+        </div>
+
+        <div class="shortcuts-grid">
+          <div class="shortcuts-group">
+            <h3>Chat &amp; Input</h3>
+            <div class="shortcut-row"><span>Command palette</span><kbd>⌘K</kbd></div>
+            <div class="shortcut-row"><span>Send prompt / steer active turn</span><kbd>Enter / ⌘Enter</kbd></div>
+            <div class="shortcut-row"><span>Recall prompt history</span><kbd>↑ / ↓</kbd></div>
+            <div class="shortcut-row"><span>Cycle agent mode (Rush / Smart / Deep / Plan)</span><kbd>Shift+Tab</kbd></div>
+            <div class="shortcut-row"><span>Mention files or run commands</span><kbd>@file · /cmd</kbd></div>
+            <div class="shortcut-row"><span>Run zero-token local shell command</span><kbd>!command</kbd></div>
+          </div>
+          <div class="shortcuts-group">
+            <h3>Workspace &amp; Editor</h3>
+            <div class="shortcut-row"><span>Toggle left sidebar</span><kbd>⌘B</kbd></div>
+            <div class="shortcut-row"><span>Toggle session details</span><kbd>⌘I</kbd></div>
+            <div class="shortcut-row"><span>Toggle side-by-side split pane</span><kbd>⌘\</kbd></div>
+            <div class="shortcut-row"><span>Send editor selection to Chat</span><kbd>⌘L</kbd></div>
+            <div class="shortcut-row"><span>Find &amp; replace / Save file</span><kbd>⌘F · ⌘S</kbd></div>
+            <div class="shortcut-row"><span>Open this quick guide</span><kbd>?</kbd></div>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <div
       class="cmdk-backdrop"
