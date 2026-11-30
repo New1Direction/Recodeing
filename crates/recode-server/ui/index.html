@@ -1276,7 +1276,7 @@
                       ></select>
                     </div>
 
-                    <div class="delivery">
+                    <div class="delivery" hidden>
                       <select id="delivery" aria-label="Message delivery" hidden>
                         <option value="line_up">Queue</option>
                         <option value="punch_in">Steer</option>
@@ -1288,6 +1288,7 @@
                         aria-haspopup="menu"
                         aria-expanded="false"
                         aria-label="Message delivery"
+                        hidden
                       >
                         <span id="delivery-label">Queue</span>
                         <svg
@@ -1341,6 +1342,16 @@
                     <span id="compose-hint" class="compose-hint"
                       >⌘/Ctrl+Enter</span
                     >
+                    <button
+                      type="button"
+                      class="button quiet steer-btn"
+                      id="steer-btn"
+                      title="Steer active turn immediately (↑+←+Enter or ⌘/Ctrl+Enter)"
+                      hidden
+                      disabled
+                    >
+                      ↑←↵ Steer
+                    </button>
                     <button
                       type="button"
                       class="button quiet stop"

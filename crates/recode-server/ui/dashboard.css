@@ -6991,6 +6991,31 @@ body.is-resizing * {
   display: none;
 }
 
+.composer .delivery {
+  display: none;
+}
+
+.composer .steer-btn {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  background: rgba(59, 130, 246, 0.14);
+  color: #93c5fd;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.composer .steer-btn:hover:not(:disabled) {
+  background: rgba(59, 130, 246, 0.24);
+  color: #dbeafe;
+}
+
+.composer .steer-btn[hidden] {
+  display: none;
+}
+
 /* Sidebar + New Conversation & Conversation List */
 .rail-new-chat-btn {
   width: 100%;
