@@ -475,6 +475,8 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/files/read", post(files_api::read_file))
         .route("/api/files/write", post(files_api::write_file))
         .route("/api/files/delete", post(files_api::delete_file))
+        .route("/api/files/rename", post(files_api::rename_file))
+        .route("/api/files/search", post(files_api::search_files))
         .route("/api/workspaces", get(workspace_api::get_workspaces))
         .route(
             "/api/workspaces/switch",
@@ -2911,6 +2913,87 @@ mod tests {
         assert_eq!(cjson["branch"], "main");
         assert!(!cjson["commit_sha"].as_str().unwrap_or("").is_empty());
         assert!(cjson["files"].as_array().unwrap().is_empty());
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn files_api_rename_and_search_work_safely() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("repo");
+        std::fs::create_dir(&project).unwrap();
+        std::fs::write(project.join("alpha.py"), "def greet():\n    return 'HelloWorld'\n").unwrap();
+        std::fs::write(project.join("beta.md"), "# Heading\nhelloworld in docs\n").unwrap();
+        std::fs::write(project.join("existing.txt"), "keep\n").unwrap();
+
+        let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        state.project_dir = std::sync::RwLock::new(project.clone());
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        // Case-insensitive search finds both files
+        let s1: Value = client
+            .post(format!("{base}/api/files/search"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "query": "helloworld", "case_sensitive": false }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(s1["matches"].as_array().unwrap().len(), 2);
+
+        // Case-sensitive search narrows to exact match in alpha.py line 2
+        let s2: Value = client
+            .post(format!("{base}/api/files/search"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "query": "HelloWorld", "case_sensitive": true }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(s2["matches"].as_array().unwrap().len(), 1);
+        assert_eq!(s2["matches"][0]["path"], "alpha.py");
+        assert_eq!(s2["matches"][0]["line"], 2);
+
+        // Rename moves alpha.py into nested dir cleanly
+        let ren = client
+            .post(format!("{base}/api/files/rename"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "from": "alpha.py", "to": "src/greet.py" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ren.status(), StatusCode::OK);
+        assert!(!project.join("alpha.py").exists());
+        assert!(project.join("src/greet.py").exists());
+
+        // Reject overwriting existing file or escaping root
+        let conflict = client
+            .post(format!("{base}/api/files/rename"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "from": "src/greet.py", "to": "existing.txt" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(conflict.status(), StatusCode::BAD_REQUEST);
+
+        let escape = client
+            .post(format!("{base}/api/files/rename"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "from": "src/greet.py", "to": "../outside.py" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(escape.status(), StatusCode::BAD_REQUEST);
 
         server.abort();
     }

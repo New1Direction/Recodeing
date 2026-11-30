@@ -371,8 +371,11 @@ const ui = Object.fromEntries(
     "sandbox-wisp-url",
     "nav-files",
     "files-view",
+    "files-ide-grid",
+    "files-tree-pane",
     "files-root-label",
     "files-count-pill",
+    "files-tree-toggle",
     "files-new-btn",
     "files-import-toggle",
     "files-export-btn",
@@ -384,14 +387,34 @@ const ui = Object.fromEntries(
     "import-gh-input",
     "import-gh-btn",
     "files-import-status",
+    "files-mode-tree",
+    "files-mode-search",
+    "files-changed-only-btn",
+    "files-collapse-all-btn",
+    "files-inline-create",
+    "files-new-path-input",
+    "files-new-confirm-btn",
+    "files-new-cancel-btn",
+    "files-tree-panel",
+    "files-search-panel",
+    "files-search-input",
+    "files-search-case-btn",
+    "files-search-meta",
+    "files-search-results",
     "files-filter",
     "files-tree",
     "ide-editor-path",
+    "editor-copy-path-btn",
+    "editor-rename-btn",
     "editor-dirty-pill",
     "editor-meta",
     "editor-save-btn",
+    "editor-discard-btn",
+    "editor-find-btn",
+    "editor-preview-btn",
     "editor-ask-btn",
     "editor-run-btn",
+    "editor-duplicate-btn",
     "rail-new-chat-btn",
     "rail-convs-list",
     "chat-changes-bar",
@@ -400,10 +423,35 @@ const ui = Object.fromEntries(
     "chat-changes-del",
     "chat-changes-review-btn",
     "editor-delete-btn",
+    "editor-rename-bar",
+    "editor-rename-input",
+    "editor-rename-confirm-btn",
+    "editor-rename-cancel-btn",
+    "editor-delete-confirm",
+    "editor-delete-label",
+    "editor-delete-yes-btn",
+    "editor-delete-no-btn",
+    "editor-find-bar",
+    "editor-find-input",
+    "editor-find-count",
+    "editor-find-prev-btn",
+    "editor-find-next-btn",
+    "editor-replace-input",
+    "editor-replace-btn",
+    "editor-replace-all-btn",
+    "editor-find-close-btn",
+    "editor-wrap",
+    "editor-stage",
     "editor-gutter",
     "editor-tabs",
     "editor-highlight",
     "editor-textarea",
+    "editor-md-preview",
+    "editor-statusbar",
+    "editor-cursor-pos",
+    "editor-selection-info",
+    "editor-lang-pill",
+    "editor-wrap-btn",
     "at-palette",
     "sandbox-clear-btn",
     "byok-status-badge",
@@ -5100,6 +5148,9 @@ function renderChangesUi(data) {
   if (ui["chat-changes-del"]) {
     ui["chat-changes-del"].textContent = `-${totalRemoved}`;
   }
+  if (typeof renderFilesTree === "function" && workspaceFilesList.length > 0) {
+    renderFilesTree();
+  }
   if (ui["changes-branch-pill"]) {
     ui["changes-branch-pill"].textContent = safe(data.branch || (standaloneBrowserOs ? "browser-opfs" : "HEAD"));
   }
@@ -8684,6 +8735,51 @@ let currentEditorSavedContent = "";
 let editorDirty = false;
 let lastEditorLineCount = 0;
 let editorHighlightRaf = 0;
+const collapsedFolders = new Set();
+let filesChangedOnly = false;
+let filesExplorerMode = "tree";
+let filesTreeHidden = false;
+let lastClickedFolderPrefix = "";
+let workspaceSearchTimer = 0;
+let workspaceSearchCaseSensitive = false;
+let editorWordWrap = false;
+let editorPreviewOpen = false;
+let findMatches = [];
+let findActiveIdx = -1;
+
+const LANG_META = {
+  py: { badge: "PY", name: "Python", tone: "py", comment: "# " },
+  rs: { badge: "RS", name: "Rust", tone: "rs", comment: "// " },
+  ts: { badge: "TS", name: "TypeScript", tone: "js", comment: "// " },
+  tsx: { badge: "TSX", name: "TSX", tone: "js", comment: "// " },
+  js: { badge: "JS", name: "JavaScript", tone: "js", comment: "// " },
+  mjs: { badge: "JS", name: "JavaScript", tone: "js", comment: "// " },
+  jsx: { badge: "JSX", name: "JSX", tone: "js", comment: "// " },
+  md: { badge: "MD", name: "Markdown", tone: "md", comment: "<!-- " },
+  markdown: { badge: "MD", name: "Markdown", tone: "md", comment: "<!-- " },
+  json: { badge: "JSON", name: "JSON", tone: "cfg", comment: "// " },
+  toml: { badge: "TOML", name: "TOML", tone: "cfg", comment: "# " },
+  yaml: { badge: "YML", name: "YAML", tone: "cfg", comment: "# " },
+  yml: { badge: "YML", name: "YAML", tone: "cfg", comment: "# " },
+  html: { badge: "HTML", name: "HTML", tone: "web", comment: "<!-- " },
+  css: { badge: "CSS", name: "CSS", tone: "web", comment: "/* " },
+  sh: { badge: "SH", name: "Shell", tone: "py", comment: "# " },
+  sql: { badge: "SQL", name: "SQL", tone: "cfg", comment: "-- " },
+};
+
+function getFileLang(path) {
+  const ext = String(path || "").split(".").pop()?.toLowerCase() || "";
+  return LANG_META[ext] || {
+    badge: (ext || "TXT").slice(0, 4).toUpperCase(),
+    name: ext ? ext.toUpperCase() : "Plain Text",
+    tone: "txt",
+    comment: "// ",
+  };
+}
+
+function isMarkdownPath(path) {
+  return /\.(?:md|markdown|mdx)$/i.test(String(path || ""));
+}
 
 const EDITOR_TOKEN_RE_PY =
   /(#[^\n]*|"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:def|class|return|import|from|as|if|elif|else|for|while|in|try|except|finally|with|async|await|yield|pass|break|continue|raise|assert|lambda|True|False|None|and|or|not|is|export|local|then|fi|done|esac)\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*(?=\s*\())/g;
@@ -8762,6 +8858,54 @@ function scheduleEditorHighlight() {
   });
 }
 
+function updateEditorCursorStatus() {
+  const ta = ui["editor-textarea"];
+  if (!ta) return;
+  const val = ta.value || "";
+  const s = typeof ta.selectionStart === "number" ? ta.selectionStart : 0;
+  const e = typeof ta.selectionEnd === "number" ? ta.selectionEnd : s;
+  const before = val.slice(0, s);
+  const lines = before.split("\n");
+  const ln = lines.length;
+  const col = lines[lines.length - 1].length + 1;
+  if (ui["editor-cursor-pos"]) {
+    ui["editor-cursor-pos"].textContent = `Ln ${ln}, Col ${col}`;
+  }
+  if (ui["editor-selection-info"]) {
+    if (e > s) {
+      const sel = val.slice(s, e);
+      const selLines = sel.split("\n").length;
+      ui["editor-selection-info"].textContent =
+        selLines > 1 ? `(${selLines} lines · ${sel.length} chars selected)` : `(${sel.length} chars selected)`;
+    } else {
+      ui["editor-selection-info"].textContent = "";
+    }
+  }
+  if (ui["editor-lang-pill"]) {
+    ui["editor-lang-pill"].textContent = currentEditorPath ? getFileLang(currentEditorPath).name : "Plain Text";
+  }
+}
+
+function syncMarkdownPreview() {
+  const preview = ui["editor-md-preview"];
+  const wrap = ui["editor-wrap"];
+  const btn = ui["editor-preview-btn"];
+  const isMd = Boolean(currentEditorPath && isMarkdownPath(currentEditorPath));
+  if (!isMd) editorPreviewOpen = false;
+  if (btn) {
+    btn.hidden = !isMd;
+    btn.classList.toggle("active", editorPreviewOpen);
+    btn.textContent = editorPreviewOpen ? "Edit" : "Preview";
+  }
+  if (wrap) wrap.classList.toggle("is-preview", editorPreviewOpen);
+  if (preview) {
+    preview.hidden = !editorPreviewOpen;
+    if (editorPreviewOpen && ui["editor-textarea"]) {
+      preview.replaceChildren(renderMarkdown(ui["editor-textarea"].value || ""));
+    }
+  }
+}
+
 function renderEditorTabs() {
   const bar = ui["editor-tabs"];
   if (!bar) return;
@@ -8781,6 +8925,12 @@ function renderEditorTabs() {
       dot.setAttribute("aria-label", "Modified");
       tab.append(dot);
     }
+
+    const lang = getFileLang(path);
+    const badge = document.createElement("span");
+    badge.className = `files-lang-badge tone-${lang.tone}`;
+    badge.textContent = lang.badge;
+    tab.append(badge);
 
     const label = document.createElement("span");
     label.textContent = safe(path.split("/").pop() || path);
@@ -8802,11 +8952,23 @@ function renderEditorTabs() {
   }
 }
 
+function hideInlineEditorBars() {
+  if (ui["editor-rename-bar"]) ui["editor-rename-bar"].hidden = true;
+  if (ui["editor-delete-confirm"]) ui["editor-delete-confirm"].hidden = true;
+}
+
 function activateEditorTab(path) {
   const info = openEditorTabs.get(path);
   if (!info) return;
   currentEditorPath = path;
   currentEditorSavedContent = info.saved;
+  const parts = path.split("/");
+  if (parts.length > 1) {
+    lastClickedFolderPrefix = `${parts.slice(0, -1).join("/")}/`;
+  } else {
+    lastClickedFolderPrefix = "";
+  }
+  hideInlineEditorBars();
   if (ui["ide-editor-path"]) ui["ide-editor-path"].textContent = safe(path);
   if (ui["editor-textarea"]) {
     ui["editor-textarea"].value = info.draft;
@@ -8815,13 +8977,14 @@ function activateEditorTab(path) {
   }
   renderFilesTree();
   updateEditorDirtyState();
+  syncMarkdownPreview();
+  updateEditorCursorStatus();
+  if (ui["editor-find-bar"] && !ui["editor-find-bar"].hidden) {
+    updateFindMatches(false);
+  }
 }
 
 function closeEditorTab(path) {
-  const info = openEditorTabs.get(path);
-  if (info && info.draft !== info.saved) {
-    if (!window.confirm(`Discard unsaved edits in ${path}?`)) return;
-  }
   openEditorTabs.delete(path);
   if (currentEditorPath === path) {
     const next = Array.from(openEditorTabs.keys()).pop() || null;
@@ -8830,10 +8993,14 @@ function closeEditorTab(path) {
     } else {
       currentEditorPath = null;
       currentEditorSavedContent = "";
+      editorPreviewOpen = false;
+      hideInlineEditorBars();
       if (ui["ide-editor-path"]) ui["ide-editor-path"].textContent = "Select a file…";
       if (ui["editor-textarea"]) ui["editor-textarea"].value = "";
       renderFilesTree();
       updateEditorDirtyState();
+      syncMarkdownPreview();
+      updateEditorCursorStatus();
     }
   } else {
     renderEditorTabs();
@@ -8849,13 +9016,23 @@ function updateEditorDirtyState(fromInput = false) {
     currentEditorSavedContent = tab.saved;
   }
   const prevDirty = editorDirty;
+  const hasFile = Boolean(currentEditorPath);
   editorDirty = Boolean(currentEditorPath && ta.value !== currentEditorSavedContent);
   if (ui["editor-dirty-pill"]) ui["editor-dirty-pill"].hidden = !editorDirty;
-  if (ui["editor-save-btn"]) ui["editor-save-btn"].disabled = !currentEditorPath || !editorDirty;
-  if (ui["editor-ask-btn"]) ui["editor-ask-btn"].disabled = !currentEditorPath;
-  if (ui["editor-run-btn"]) ui["editor-run-btn"].disabled = !currentEditorPath;
-  if (ui["editor-delete-btn"]) ui["editor-delete-btn"].disabled = !currentEditorPath;
+  if (ui["editor-save-btn"]) ui["editor-save-btn"].disabled = !hasFile || !editorDirty;
+  if (ui["editor-discard-btn"]) ui["editor-discard-btn"].hidden = !editorDirty;
+  if (ui["editor-copy-path-btn"]) ui["editor-copy-path-btn"].hidden = !hasFile;
+  if (ui["editor-rename-btn"]) ui["editor-rename-btn"].hidden = !hasFile;
+  if (ui["editor-find-btn"]) ui["editor-find-btn"].disabled = !hasFile;
+  if (ui["editor-ask-btn"]) ui["editor-ask-btn"].disabled = !hasFile;
+  if (ui["editor-run-btn"]) ui["editor-run-btn"].disabled = !hasFile;
+  if (ui["editor-duplicate-btn"]) ui["editor-duplicate-btn"].disabled = !hasFile;
+  if (ui["editor-delete-btn"]) ui["editor-delete-btn"].disabled = !hasFile;
   updateEditorGutter();
+  updateEditorCursorStatus();
+  if (editorPreviewOpen) {
+    syncMarkdownPreview();
+  }
   if (fromInput) {
     scheduleEditorHighlight();
   } else {
@@ -8883,43 +9060,398 @@ function updateEditorGutter() {
   }
 }
 
+function buildChangedFilesMap() {
+  const map = new Map();
+  const changed = Array.isArray(changesState?.files) ? changesState.files : [];
+  for (const item of changed) {
+    if (!item || typeof item.path !== "string") continue;
+    const st = item.untracked ? "U" : String(item.status || "M").trim().slice(0, 2) || "M";
+    map.set(item.path, st);
+  }
+  return map;
+}
+
 function renderFilesTree() {
   const list = ui["files-tree"];
   if (!list) return;
   const q = safe(ui["files-filter"]?.value || "").trim().toLowerCase();
-  const filtered = q
-    ? workspaceFilesList.filter((f) => String(f.path || "").toLowerCase().includes(q))
-    : workspaceFilesList;
+  const changedMap = buildChangedFilesMap();
+
+  const filtered = workspaceFilesList.filter((f) => {
+    const p = String(f.path || "");
+    if (filesChangedOnly && !changedMap.has(p)) return false;
+    if (q && !p.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  if (ui["files-changed-only-btn"]) {
+    ui["files-changed-only-btn"].classList.toggle("active", filesChangedOnly);
+    const chCount = changedMap.size;
+    ui["files-changed-only-btn"].textContent = chCount > 0 ? `Changed (${chCount})` : "Changed";
+  }
 
   list.replaceChildren();
   if (filtered.length === 0) {
     const li = document.createElement("li");
     li.className = "saved-takes-empty";
-    li.textContent = workspaceFilesList.length === 0 ? "No files in workspace." : "No matching files.";
+    li.textContent =
+      workspaceFilesList.length === 0
+        ? "No files in workspace."
+        : filesChangedOnly
+          ? "No modified Git files match filter."
+          : "No matching files.";
     list.append(li);
     return;
   }
 
+  const root = { dirs: new Map(), files: [] };
   for (const f of filtered) {
-    const li = document.createElement("li");
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = `files-tree-item${f.path === currentEditorPath ? " active" : ""}`;
-    btn.title = safe(f.path);
-
-    const nameSpan = document.createElement("span");
-    nameSpan.className = "files-tree-name";
-    nameSpan.textContent = safe(f.path);
-
-    const sizeSpan = document.createElement("span");
-    sizeSpan.className = "files-tree-size";
-    sizeSpan.textContent = formatBytes(f.size);
-
-    btn.append(nameSpan, sizeSpan);
-    btn.addEventListener("click", () => void openEditorFile(f.path));
-    li.append(btn);
-    list.append(li);
+    const parts = String(f.path || "").split("/").filter(Boolean);
+    if (parts.length === 0) continue;
+    let node = root;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const seg = parts[i];
+      if (!node.dirs.has(seg)) {
+        node.dirs.set(seg, {
+          name: seg,
+          fullPath: parts.slice(0, i + 1).join("/"),
+          dirs: new Map(),
+          files: [],
+        });
+      }
+      node = node.dirs.get(seg);
+    }
+    node.files.push(f);
   }
+
+  const expandAll = Boolean(q || filesChangedOnly);
+
+  const countFilesInDir = (dirNode) => {
+    let total = dirNode.files.length;
+    for (const child of dirNode.dirs.values()) total += countFilesInDir(child);
+    return total;
+  };
+
+  const renderDir = (dirNode, depth) => {
+    const dirNames = Array.from(dirNode.dirs.keys()).sort((a, b) => a.localeCompare(b));
+    for (const name of dirNames) {
+      const sub = dirNode.dirs.get(name);
+      const isCollapsed = !expandAll && collapsedFolders.has(sub.fullPath);
+      const depthClass = `files-depth-${Math.min(depth, 5)}`;
+
+      const li = document.createElement("li");
+      li.className = "files-dir-li";
+
+      const row = document.createElement("div");
+      row.className = `files-folder-row ${depthClass}`;
+
+      const toggleBtn = document.createElement("button");
+      toggleBtn.type = "button";
+      toggleBtn.className = "files-folder-btn";
+      toggleBtn.setAttribute("aria-expanded", isCollapsed ? "false" : "true");
+      toggleBtn.title = safe(sub.fullPath);
+
+      const chev = document.createElement("span");
+      chev.className = "files-folder-chevron mono";
+      chev.textContent = isCollapsed ? "▸" : "▾";
+
+      const fname = document.createElement("span");
+      fname.className = "files-tree-name";
+      fname.textContent = safe(sub.name);
+
+      const fcount = document.createElement("span");
+      fcount.className = "files-tree-size";
+      fcount.textContent = String(countFilesInDir(sub));
+
+      toggleBtn.append(chev, fname, fcount);
+      toggleBtn.addEventListener("click", () => {
+        if (collapsedFolders.has(sub.fullPath)) {
+          collapsedFolders.delete(sub.fullPath);
+        } else {
+          collapsedFolders.add(sub.fullPath);
+        }
+        lastClickedFolderPrefix = `${sub.fullPath}/`;
+        renderFilesTree();
+      });
+
+      const quickAdd = document.createElement("button");
+      quickAdd.type = "button";
+      quickAdd.className = "files-folder-add";
+      quickAdd.textContent = "+";
+      quickAdd.title = `New file inside ${safe(sub.fullPath)}/`;
+      quickAdd.setAttribute("aria-label", `New file inside ${safe(sub.fullPath)}`);
+      quickAdd.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        openInlineCreateFile(`${sub.fullPath}/`);
+      });
+
+      row.append(toggleBtn, quickAdd);
+      li.append(row);
+      list.append(li);
+
+      if (!isCollapsed) {
+        renderDir(sub, depth + 1);
+      }
+    }
+
+    const sortedFiles = dirNode.files.slice().sort((a, b) =>
+      String(a.path || "").localeCompare(String(b.path || "")),
+    );
+    for (const f of sortedFiles) {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const depthClass = `files-depth-${Math.min(depth, 5)}`;
+      btn.className = `files-tree-item ${depthClass}${f.path === currentEditorPath ? " active" : ""}`;
+      btn.title = safe(f.path);
+
+      const left = document.createElement("span");
+      left.className = "files-tree-left";
+
+      const lang = getFileLang(f.path);
+      const langBadge = document.createElement("span");
+      langBadge.className = `files-lang-badge tone-${lang.tone}`;
+      langBadge.textContent = lang.badge;
+
+      const base = String(f.path || "").split("/").pop() || f.path;
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "files-tree-name";
+      nameSpan.textContent = safe(base);
+
+      left.append(langBadge, nameSpan);
+
+      const right = document.createElement("span");
+      right.className = "files-tree-right";
+      const gitStatus = changedMap.get(f.path);
+      if (gitStatus) {
+        const gp = document.createElement("span");
+        gp.className = `files-git-pill status-${gitStatus.toLowerCase().replace(/[^a-z]/g, "m")}`;
+        gp.textContent = gitStatus;
+        right.append(gp);
+      }
+      const sizeSpan = document.createElement("span");
+      sizeSpan.className = "files-tree-size";
+      sizeSpan.textContent = formatBytes(f.size);
+      right.append(sizeSpan);
+
+      btn.append(left, right);
+      btn.addEventListener("click", () => void openEditorFile(f.path));
+      li.append(btn);
+      list.append(li);
+    }
+  };
+
+  renderDir(root, 0);
+}
+
+function openInlineCreateFile(prefix = lastClickedFolderPrefix) {
+  switchFilesMode("tree");
+  if (!ui["files-inline-create"] || !ui["files-new-path-input"]) return;
+  ui["files-inline-create"].hidden = false;
+  ui["files-new-path-input"].value = prefix || "";
+  ui["files-new-path-input"].focus();
+  const len = ui["files-new-path-input"].value.length;
+  ui["files-new-path-input"].setSelectionRange(len, len);
+}
+
+function switchFilesMode(mode) {
+  filesExplorerMode = mode === "search" ? "search" : "tree";
+  const isSearch = filesExplorerMode === "search";
+  if (ui["files-mode-tree"]) {
+    ui["files-mode-tree"].classList.toggle("active", !isSearch);
+    ui["files-mode-tree"].setAttribute("aria-selected", !isSearch ? "true" : "false");
+  }
+  if (ui["files-mode-search"]) {
+    ui["files-mode-search"].classList.toggle("active", isSearch);
+    ui["files-mode-search"].setAttribute("aria-selected", isSearch ? "true" : "false");
+  }
+  if (ui["files-tree-panel"]) ui["files-tree-panel"].hidden = isSearch;
+  if (ui["files-search-panel"]) ui["files-search-panel"].hidden = !isSearch;
+  if (isSearch) {
+    ui["files-search-input"]?.focus();
+  }
+}
+
+function jumpEditorToLine(lineNum, colNum = 1, matchLen = 0) {
+  const ta = ui["editor-textarea"];
+  if (!ta) return;
+  const val = ta.value || "";
+  const lines = val.split("\n");
+  const targetLineIdx = Math.max(0, Math.min(lines.length - 1, Number(lineNum || 1) - 1));
+  let offset = 0;
+  for (let i = 0; i < targetLineIdx; i++) {
+    offset += lines[i].length + 1;
+  }
+  const colOffset = Math.max(0, Math.min(lines[targetLineIdx].length, Number(colNum || 1) - 1));
+  const start = offset + colOffset;
+  const end = matchLen > 0 ? Math.min(val.length, start + matchLen) : start;
+  ta.focus();
+  ta.setSelectionRange(start, end);
+  const ratio = lines.length > 1 ? targetLineIdx / lines.length : 0;
+  ta.scrollTop = Math.max(0, Math.round(ta.scrollHeight * ratio - ta.clientHeight * 0.35));
+  if (ui["editor-gutter"]) ui["editor-gutter"].scrollTop = ta.scrollTop;
+  if (ui["editor-highlight"]) ui["editor-highlight"].scrollTop = ta.scrollTop;
+  updateEditorCursorStatus();
+}
+
+async function runWorkspaceSearch() {
+  const query = safe(ui["files-search-input"]?.value || "").trim();
+  const meta = ui["files-search-meta"];
+  const resultsBox = ui["files-search-results"];
+  if (!resultsBox || !meta) return;
+  if (!query) {
+    meta.textContent = "Type to search across all workspace files.";
+    resultsBox.replaceChildren();
+    return;
+  }
+  meta.textContent = "Searching…";
+  try {
+    const res = await fetch("/api/files/search", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ query, case_sensitive: workspaceSearchCaseSensitive }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      meta.textContent = safe(data.message || "Search failed.");
+      return;
+    }
+    const matches = Array.isArray(data.matches) ? data.matches : [];
+    meta.textContent = data.truncated
+      ? `${matches.length}+ matches (showing first ${matches.length})`
+      : `${matches.length} ${matches.length === 1 ? "match" : "matches"}`;
+    resultsBox.replaceChildren();
+    if (matches.length === 0) {
+      const li = document.createElement("li");
+      li.className = "saved-takes-empty";
+      li.textContent = "No matches found.";
+      resultsBox.append(li);
+      return;
+    }
+    for (const m of matches) {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "files-search-hit";
+      btn.title = `${safe(m.path)}:${m.line}`;
+
+      const loc = document.createElement("div");
+      loc.className = "files-search-loc mono";
+      loc.textContent = `${safe(m.path)}:${m.line}`;
+
+      const prev = document.createElement("div");
+      prev.className = "files-search-prev mono";
+      prev.textContent = safe(m.preview || "");
+
+      btn.append(loc, prev);
+      btn.addEventListener("click", async () => {
+        await openEditorFile(m.path);
+        jumpEditorToLine(m.line, m.column || 1, query.length);
+      });
+      li.append(btn);
+      resultsBox.append(li);
+    }
+  } catch {
+    meta.textContent = "Workspace search error.";
+  }
+}
+
+function updateFindMatches(jumpFirst = true) {
+  const ta = ui["editor-textarea"];
+  const needle = ui["editor-find-input"]?.value || "";
+  findMatches = [];
+  findActiveIdx = -1;
+  if (ta && needle) {
+    const hay = ta.value || "";
+    const lowHay = hay.toLowerCase();
+    const lowNeedle = needle.toLowerCase();
+    let idx = 0;
+    while ((idx = lowHay.indexOf(lowNeedle, idx)) !== -1) {
+      findMatches.push({ start: idx, end: idx + needle.length });
+      idx += Math.max(1, lowNeedle.length);
+      if (findMatches.length >= 1000) break;
+    }
+    if (findMatches.length > 0 && jumpFirst) {
+      selectFindMatch(0);
+      return;
+    }
+  }
+  if (ui["editor-find-count"]) {
+    ui["editor-find-count"].textContent =
+      findMatches.length > 0 ? `${findActiveIdx + 1}/${findMatches.length}` : "0/0";
+  }
+}
+
+function selectFindMatch(index) {
+  const ta = ui["editor-textarea"];
+  if (!ta || findMatches.length === 0) {
+    if (ui["editor-find-count"]) ui["editor-find-count"].textContent = "0/0";
+    return;
+  }
+  findActiveIdx = ((index % findMatches.length) + findMatches.length) % findMatches.length;
+  const hit = findMatches[findActiveIdx];
+  if (ui["editor-find-count"]) {
+    ui["editor-find-count"].textContent = `${findActiveIdx + 1}/${findMatches.length}`;
+  }
+  const ln = (ta.value || "").slice(0, hit.start).split("\n").length;
+  const totalLines = Math.max(1, (ta.value || "").split("\n").length);
+  ta.focus();
+  ta.setSelectionRange(hit.start, hit.end);
+  ta.scrollTop = Math.max(0, Math.round((ta.scrollHeight * (ln - 1)) / totalLines - ta.clientHeight * 0.35));
+  if (ui["editor-gutter"]) ui["editor-gutter"].scrollTop = ta.scrollTop;
+  if (ui["editor-highlight"]) ui["editor-highlight"].scrollTop = ta.scrollTop;
+  updateEditorCursorStatus();
+}
+
+function openInFileFindBar() {
+  if (!currentEditorPath || !ui["editor-find-bar"] || !ui["editor-find-input"]) return;
+  const ta = ui["editor-textarea"];
+  ui["editor-find-bar"].hidden = false;
+  if (ta && ta.selectionEnd > ta.selectionStart) {
+    const sel = ta.value.slice(ta.selectionStart, ta.selectionEnd);
+    if (sel && !sel.includes("\n") && sel.length <= 120) {
+      ui["editor-find-input"].value = sel;
+    }
+  }
+  updateFindMatches(false);
+  ui["editor-find-input"].focus();
+  ui["editor-find-input"].select();
+}
+
+function replaceCurrentFindMatch(replaceAll = false) {
+  const ta = ui["editor-textarea"];
+  const needle = ui["editor-find-input"]?.value || "";
+  const rep = ui["editor-replace-input"]?.value ?? "";
+  if (!ta || !needle || !currentEditorPath) return;
+  if (replaceAll) {
+    if (findMatches.length === 0) updateFindMatches(false);
+    if (findMatches.length === 0) return;
+    const src = ta.value || "";
+    let out = "";
+    let pos = 0;
+    for (const m of findMatches) {
+      out += src.slice(pos, m.start) + rep;
+      pos = m.end;
+    }
+    out += src.slice(pos);
+    const replacedCount = findMatches.length;
+    ta.value = out;
+    updateEditorDirtyState(true);
+    updateFindMatches(false);
+    showMagicToast("Replaced all", `${replacedCount} occurrences`, "ok");
+    return;
+  }
+  if (findActiveIdx < 0 || findActiveIdx >= findMatches.length) {
+    updateFindMatches(true);
+    return;
+  }
+  const hit = findMatches[findActiveIdx];
+  ta.setRangeText(rep, hit.start, hit.end, "select");
+  updateEditorDirtyState(true);
+  const nextIdx = findActiveIdx;
+  updateFindMatches(false);
+  if (findMatches.length > 0) selectFindMatch(nextIdx);
 }
 
 async function loadFilesList() {
@@ -9012,9 +9544,8 @@ async function saveEditorFile() {
   }
 }
 
-async function createNewEditorFile() {
-  const raw = window.prompt("New relative file path (e.g. src/utils.py):", "notes.md");
-  const clean = safe(raw || "").trim();
+async function submitCreateNewEditorFile(rawPath) {
+  const clean = safe(rawPath || "").trim();
   if (!clean) return;
   const res = await fetch("/api/files/write", {
     method: "POST",
@@ -9024,18 +9555,88 @@ async function createNewEditorFile() {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    window.alert(safe(data.message || "Could not create file."));
+    setBanner(ui["files-import-status"], safe(data.message || "Could not create file."), "error");
+    showMagicToast("Create failed", safe(data.message || "Invalid path"), "error");
     return;
   }
+  if (ui["files-inline-create"]) ui["files-inline-create"].hidden = true;
+  if (ui["files-new-path-input"]) ui["files-new-path-input"].value = "";
   await loadFilesList();
   await openEditorFile(data.path || clean, true);
   void loadChanges(false);
   ui["editor-textarea"]?.focus();
+  showMagicToast("Created file", safe(data.path || clean), "ok");
 }
 
-async function deleteCurrentEditorFile() {
+async function renameCurrentEditorFile(rawDest) {
   if (!currentEditorPath) return;
-  if (!window.confirm(`Delete ${currentEditorPath}?`)) return;
+  const dest = safe(rawDest || "").trim();
+  if (!dest || dest === currentEditorPath) {
+    if (ui["editor-rename-bar"]) ui["editor-rename-bar"].hidden = true;
+    return;
+  }
+  const fromPath = currentEditorPath;
+  const res = await fetch("/api/files/rename", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: apiHeaders(true),
+    body: JSON.stringify({ from: fromPath, to: dest }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showMagicToast("Rename failed", safe(data.message || "Could not rename file."), "error");
+    return;
+  }
+  const toPath = String(data.to || dest);
+  const existingTab = openEditorTabs.get(fromPath);
+  if (existingTab) {
+    openEditorTabs.delete(fromPath);
+    openEditorTabs.set(toPath, existingTab);
+  }
+  if (ui["editor-rename-bar"]) ui["editor-rename-bar"].hidden = true;
+  await loadFilesList();
+  activateEditorTab(toPath);
+  void loadChanges(false);
+  showMagicToast("Moved file", `${safe(fromPath)} → ${safe(toPath)}`, "ok");
+}
+
+async function duplicateCurrentEditorFile() {
+  if (!currentEditorPath || !ui["editor-textarea"]) return;
+  const parts = currentEditorPath.split(".");
+  const candidate =
+    parts.length > 1
+      ? `${parts.slice(0, -1).join(".")}.copy.${parts[parts.length - 1]}`
+      : `${currentEditorPath}.copy`;
+  const res = await fetch("/api/files/write", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: apiHeaders(true),
+    body: JSON.stringify({ path: candidate, content: ui["editor-textarea"].value }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showMagicToast("Duplicate failed", safe(data.message || "Could not duplicate file."), "error");
+    return;
+  }
+  await loadFilesList();
+  await openEditorFile(data.path || candidate, true);
+  void loadChanges(false);
+  showMagicToast("Duplicated file", safe(data.path || candidate), "ok");
+}
+
+function requestDeleteCurrentEditorFile() {
+  if (!currentEditorPath) return;
+  if (ui["editor-delete-confirm"] && ui["editor-delete-label"]) {
+    ui["editor-delete-label"].textContent = `Delete ${safe(currentEditorPath)}?`;
+    ui["editor-delete-confirm"].hidden = false;
+    if (ui["editor-rename-bar"]) ui["editor-rename-bar"].hidden = true;
+    return;
+  }
+  void confirmDeleteCurrentEditorFile();
+}
+
+async function confirmDeleteCurrentEditorFile() {
+  if (!currentEditorPath) return;
   const target = currentEditorPath;
   const res = await fetch("/api/files/delete", {
     method: "POST",
@@ -9045,9 +9646,10 @@ async function deleteCurrentEditorFile() {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    window.alert(safe(data.message || "Could not delete file."));
+    showMagicToast("Delete failed", safe(data.message || "Could not delete file."), "error");
     return;
   }
+  if (ui["editor-delete-confirm"]) ui["editor-delete-confirm"].hidden = true;
   openEditorTabs.delete(target);
   const nextTab = Array.from(openEditorTabs.keys()).pop() || null;
   if (nextTab) {
@@ -9055,12 +9657,16 @@ async function deleteCurrentEditorFile() {
   } else {
     currentEditorPath = null;
     currentEditorSavedContent = "";
+    editorPreviewOpen = false;
     if (ui["ide-editor-path"]) ui["ide-editor-path"].textContent = "Select a file…";
     if (ui["editor-textarea"]) ui["editor-textarea"].value = "";
     updateEditorDirtyState();
+    syncMarkdownPreview();
+    updateEditorCursorStatus();
   }
   await loadFilesList();
   void loadChanges(false);
+  showMagicToast("Deleted file", safe(target), "ok");
 }
 
 function runCurrentFileInSandbox() {
@@ -9156,7 +9762,61 @@ async function importZipFileUi(file) {
 }
 
 ui["files-refresh-btn"]?.addEventListener("click", () => void loadFilesList());
-ui["files-new-btn"]?.addEventListener("click", () => void createNewEditorFile());
+ui["files-new-btn"]?.addEventListener("click", () => openInlineCreateFile());
+ui["files-new-cancel-btn"]?.addEventListener("click", () => {
+  if (ui["files-inline-create"]) ui["files-inline-create"].hidden = true;
+});
+ui["files-inline-create"]?.addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  void submitCreateNewEditorFile(ui["files-new-path-input"]?.value || "");
+});
+ui["files-new-path-input"]?.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && ui["files-inline-create"]) {
+    ui["files-inline-create"].hidden = true;
+  }
+});
+ui["files-tree-toggle"]?.addEventListener("click", () => {
+  filesTreeHidden = !filesTreeHidden;
+  ui["files-ide-grid"]?.classList.toggle("tree-collapsed", filesTreeHidden);
+  if (ui["files-tree-pane"]) ui["files-tree-pane"].hidden = filesTreeHidden;
+  if (ui["files-tree-toggle"]) {
+    ui["files-tree-toggle"].textContent = filesTreeHidden ? "Show tree" : "Hide tree";
+  }
+});
+ui["files-mode-tree"]?.addEventListener("click", () => switchFilesMode("tree"));
+ui["files-mode-search"]?.addEventListener("click", () => switchFilesMode("search"));
+ui["files-changed-only-btn"]?.addEventListener("click", () => {
+  filesChangedOnly = !filesChangedOnly;
+  renderFilesTree();
+});
+ui["files-collapse-all-btn"]?.addEventListener("click", () => {
+  const dirs = new Set();
+  for (const f of workspaceFilesList) {
+    const parts = String(f.path || "").split("/").filter(Boolean);
+    for (let i = 0; i < parts.length - 1; i++) {
+      dirs.add(parts.slice(0, i + 1).join("/"));
+    }
+  }
+  const anyExpanded = Array.from(dirs).some((d) => !collapsedFolders.has(d));
+  collapsedFolders.clear();
+  if (anyExpanded) {
+    for (const d of dirs) collapsedFolders.add(d);
+  }
+  if (ui["files-collapse-all-btn"]) {
+    ui["files-collapse-all-btn"].textContent = anyExpanded ? "Expand" : "Collapse";
+  }
+  renderFilesTree();
+});
+ui["files-search-input"]?.addEventListener("input", () => {
+  window.clearTimeout(workspaceSearchTimer);
+  workspaceSearchTimer = window.setTimeout(() => void runWorkspaceSearch(), 220);
+});
+ui["files-search-case-btn"]?.addEventListener("click", () => {
+  workspaceSearchCaseSensitive = !workspaceSearchCaseSensitive;
+  ui["files-search-case-btn"].classList.toggle("active", workspaceSearchCaseSensitive);
+  ui["files-search-case-btn"].setAttribute("aria-pressed", workspaceSearchCaseSensitive ? "true" : "false");
+  void runWorkspaceSearch();
+});
 ui["files-export-btn"]?.addEventListener("click", () => void exportBrowserZipUi());
 ui["files-import-toggle"]?.addEventListener("click", () => {
   if (!ui["files-import-bar"]) return;
@@ -9179,9 +9839,74 @@ ui["import-gh-input"]?.addEventListener("keydown", (ev) => {
 });
 ui["files-filter"]?.addEventListener("input", () => renderFilesTree());
 ui["editor-save-btn"]?.addEventListener("click", () => void saveEditorFile());
+ui["editor-discard-btn"]?.addEventListener("click", () => {
+  if (!currentEditorPath || !ui["editor-textarea"]) return;
+  ui["editor-textarea"].value = currentEditorSavedContent;
+  updateEditorDirtyState();
+  showMagicToast("Reverted edits", safe(currentEditorPath), "ok");
+});
+ui["editor-copy-path-btn"]?.addEventListener("click", async () => {
+  if (!currentEditorPath) return;
+  try {
+    await navigator.clipboard?.writeText(currentEditorPath);
+  } catch {}
+  showMagicToast("Copied path", safe(currentEditorPath), "ok");
+});
+ui["editor-rename-btn"]?.addEventListener("click", () => {
+  if (!currentEditorPath || !ui["editor-rename-bar"] || !ui["editor-rename-input"]) return;
+  if (ui["editor-delete-confirm"]) ui["editor-delete-confirm"].hidden = true;
+  ui["editor-rename-bar"].hidden = false;
+  ui["editor-rename-input"].value = currentEditorPath;
+  ui["editor-rename-input"].focus();
+  ui["editor-rename-input"].select();
+});
+ui["editor-rename-cancel-btn"]?.addEventListener("click", () => {
+  if (ui["editor-rename-bar"]) ui["editor-rename-bar"].hidden = true;
+});
+ui["editor-rename-bar"]?.addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  void renameCurrentEditorFile(ui["editor-rename-input"]?.value || "");
+});
+ui["editor-duplicate-btn"]?.addEventListener("click", () => void duplicateCurrentEditorFile());
+ui["editor-find-btn"]?.addEventListener("click", () => openInFileFindBar());
+ui["editor-find-close-btn"]?.addEventListener("click", () => {
+  if (ui["editor-find-bar"]) ui["editor-find-bar"].hidden = true;
+  ui["editor-textarea"]?.focus();
+});
+ui["editor-find-input"]?.addEventListener("input", () => updateFindMatches(true));
+ui["editor-find-input"]?.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    selectFindMatch(findActiveIdx + (ev.shiftKey ? -1 : 1));
+  } else if (ev.key === "Escape") {
+    ev.preventDefault();
+    if (ui["editor-find-bar"]) ui["editor-find-bar"].hidden = true;
+    ui["editor-textarea"]?.focus();
+  }
+});
+ui["editor-find-next-btn"]?.addEventListener("click", () => selectFindMatch(findActiveIdx + 1));
+ui["editor-find-prev-btn"]?.addEventListener("click", () => selectFindMatch(findActiveIdx - 1));
+ui["editor-replace-btn"]?.addEventListener("click", () => replaceCurrentFindMatch(false));
+ui["editor-replace-all-btn"]?.addEventListener("click", () => replaceCurrentFindMatch(true));
+ui["editor-preview-btn"]?.addEventListener("click", () => {
+  editorPreviewOpen = !editorPreviewOpen;
+  syncMarkdownPreview();
+});
+ui["editor-wrap-btn"]?.addEventListener("click", () => {
+  editorWordWrap = !editorWordWrap;
+  ui["editor-wrap"]?.classList.toggle("is-wrapped", editorWordWrap);
+  if (ui["editor-wrap-btn"]) {
+    ui["editor-wrap-btn"].textContent = editorWordWrap ? "Wrap: On" : "Wrap: Off";
+    ui["editor-wrap-btn"].setAttribute("aria-pressed", editorWordWrap ? "true" : "false");
+  }
+});
 ui["editor-ask-btn"]?.addEventListener("click", () => sendEditorSelectionToChat());
 ui["editor-run-btn"]?.addEventListener("click", () => runCurrentFileInSandbox());
-ui["editor-delete-btn"]?.addEventListener("click", () => void deleteCurrentEditorFile());
+ui["editor-delete-btn"]?.addEventListener("click", () => requestDeleteCurrentEditorFile());
+ui["editor-delete-yes-btn"]?.addEventListener("click", () => void confirmDeleteCurrentEditorFile());
+ui["editor-delete-no-btn"]?.addEventListener("click", () => {
+  if (ui["editor-delete-confirm"]) ui["editor-delete-confirm"].hidden = true;
+});
 
 function sendEditorSelectionToChat() {
   const ta = ui["editor-textarea"];
@@ -9209,6 +9934,9 @@ function sendEditorSelectionToChat() {
 }
 
 ui["editor-textarea"]?.addEventListener("input", () => updateEditorDirtyState(true));
+ui["editor-textarea"]?.addEventListener("click", () => updateEditorCursorStatus());
+ui["editor-textarea"]?.addEventListener("keyup", () => updateEditorCursorStatus());
+ui["editor-textarea"]?.addEventListener("select", () => updateEditorCursorStatus());
 ui["editor-textarea"]?.addEventListener("scroll", () => {
   const ta = ui["editor-textarea"];
   if (!ta) return;
@@ -9226,30 +9954,122 @@ ui["editor-textarea"]?.addEventListener("keydown", (ev) => {
     void saveEditorFile();
     return;
   }
+  if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "f") {
+    ev.preventDefault();
+    openInFileFindBar();
+    return;
+  }
   if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "l") {
     ev.preventDefault();
     sendEditorSelectionToChat();
     return;
   }
-  if (ev.key === "Tab") {
+  if ((ev.metaKey || ev.ctrlKey) && ev.key === "/") {
     ev.preventDefault();
+    const val = ta.value || "";
     const start = ta.selectionStart;
     const end = ta.selectionEnd;
-    ta.value = ta.value.slice(0, start) + "  " + ta.value.slice(end);
-    ta.selectionStart = ta.selectionEnd = start + 2;
-    updateEditorDirtyState();
+    const lineStart = val.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+    const nextNl = val.indexOf("\n", end);
+    const blockEnd = nextNl === -1 ? val.length : nextNl;
+    const block = val.slice(lineStart, blockEnd);
+    const prefix = getFileLang(currentEditorPath).comment;
+    const trimmedPref = prefix.trim();
+    const lines = block.split("\n");
+    const allCommented = lines.every((l) => !l.trim() || l.trimStart().startsWith(trimmedPref));
+    const updated = lines
+      .map((l) => {
+        if (!l.trim()) return l;
+        if (allCommented) {
+          return l.replace(new RegExp(`^(\\s*)${trimmedPref.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&")}\\s?`), "$1");
+        }
+        return l.replace(/^(\s*)/, `$1${prefix}`);
+      })
+      .join("\n");
+    ta.setRangeText(updated, lineStart, blockEnd, "select");
+    updateEditorDirtyState(true);
+    return;
+  }
+  if (ev.key === "Tab") {
+    ev.preventDefault();
+    const val = ta.value || "";
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    const sel = val.slice(start, end);
+    if (sel.includes("\n") || ev.shiftKey) {
+      const lineStart = val.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+      const nextNl = val.indexOf("\n", end);
+      const blockEnd = nextNl === -1 ? val.length : nextNl;
+      const lines = val.slice(lineStart, blockEnd).split("\n");
+      const out = lines
+        .map((l) => (ev.shiftKey ? l.replace(/^ {1,2}/, "") : `  ${l}`))
+        .join("\n");
+      ta.setRangeText(out, lineStart, blockEnd, "select");
+      updateEditorDirtyState(true);
+    } else {
+      ta.setRangeText("  ", start, end, "end");
+      updateEditorDirtyState(true);
+    }
+    return;
+  }
+  if (ev.key === "Enter") {
+    const val = ta.value || "";
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    if (start === end) {
+      const lineStart = val.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+      const lineBefore = val.slice(lineStart, start);
+      const indentMatch = lineBefore.match(/^[ \t]*/);
+      let indent = indentMatch ? indentMatch[0] : "";
+      const trimmedEnd = lineBefore.trimEnd();
+      if (trimmedEnd.endsWith("{") || trimmedEnd.endsWith(":") || trimmedEnd.endsWith("(")) {
+        indent += "  ";
+      }
+      if (indent) {
+        ev.preventDefault();
+        ta.setRangeText(`\n${indent}`, start, end, "end");
+        updateEditorDirtyState(true);
+      }
+    }
   }
 });
 
 ui["files-view"]?.addEventListener("dragover", (ev) => {
   ev.preventDefault();
 });
-ui["files-view"]?.addEventListener("drop", (ev) => {
+ui["files-view"]?.addEventListener("drop", async (ev) => {
   const file = ev.dataTransfer?.files?.[0];
-  if (file && file.name.toLowerCase().endsWith(".zip")) {
-    ev.preventDefault();
+  if (!file) return;
+  ev.preventDefault();
+  if (file.name.toLowerCase().endsWith(".zip")) {
     if (ui["files-import-bar"]) ui["files-import-bar"].hidden = false;
     void importZipFileUi(file);
+    return;
+  }
+  if (file.size > 256 * 1024) {
+    showMagicToast("File too large", `${safe(file.name)} exceeds 256 KB limit.`, "error");
+    return;
+  }
+  try {
+    const content = await file.text();
+    const targetPath = `${lastClickedFolderPrefix || ""}${file.name}`;
+    const res = await fetch("/api/files/write", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ path: targetPath, content }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showMagicToast("Drop failed", safe(data.message || "Could not import file."), "error");
+      return;
+    }
+    await loadFilesList();
+    await openEditorFile(data.path || targetPath, true);
+    void loadChanges(false);
+    showMagicToast("Imported file", safe(data.path || targetPath), "ok");
+  } catch {
+    showMagicToast("Drop failed", "Could not read dropped text file.", "error");
   }
 });
 
