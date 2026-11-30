@@ -44,21 +44,12 @@ jobs:
             os: macos-latest
           - target: x86_64-apple-darwin
             os: macos-latest
-          - target: x86_64-unknown-linux-musl
-            os: ubuntu-latest
-          - target: aarch64-unknown-linux-musl
-            os: ubuntu-latest
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install cross
-        if: runner.os == 'Linux'
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cross
       - uses: taiki-e/upload-rust-binary-action@v1
         with:
           bin: recode
@@ -70,3 +61,62 @@ jobs:
           dry-run: ${{ github.event_name == 'pull_request' }}
           dry-run-intended: ${{ github.event_name == 'pull_request' }}
           token: ${{ secrets.GITHUB_TOKEN }}
+
+  upload-linux-musl:
+    needs: create-release
+    if: ${{ !cancelled() && (needs.create-release.result == 'success' || github.event_name == 'pull_request') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build static musl binary in rust:1-alpine
+        run: |
+          mkdir -p release-out
+          docker run --rm \
+            -e TARGET="${{ matrix.target }}" \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            -e CARGO_TERM_COLOR=always \
+            -v "$PWD:/work" \
+            -w /work \
+            rust:1-alpine \
+            sh -euxc '
+              apk add --no-cache g++
+              rustc --version
+              g++ --version
+              RUSTFLAGS="-C target-feature=+crt-static -C linker=gcc -C link-self-contained=no" \
+                cargo build --release --locked --bin recode --target "$TARGET"
+              cp "target/$TARGET/release/recode" "release-out/recode"
+              chown -R "$HOST_UID:$HOST_GID" release-out target
+            '
+      - name: Verify static binary and package release archive
+        run: |
+          file release-out/recode
+          if ldd release-out/recode 2>&1 | grep -q "=> /"; then
+            echo "ERROR: expected static musl binary, got dynamic dependencies:"
+            ldd release-out/recode
+            exit 1
+          fi
+          ./release-out/recode --version
+          tar -C release-out -czf "release-out/recode-${{ matrix.target }}.tar.gz" recode
+          (cd release-out && sha256sum "recode-${{ matrix.target }}.tar.gz" > "recode-${{ matrix.target }}.sha256")
+          cat "release-out/recode-${{ matrix.target }}.sha256"
+          tar -tzf "release-out/recode-${{ matrix.target }}.tar.gz"
+      - name: Upload release assets
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" \
+            "release-out/recode-${{ matrix.target }}.tar.gz" \
+            "release-out/recode-${{ matrix.target }}.sha256" \
+            --clobber
