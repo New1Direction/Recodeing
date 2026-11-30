@@ -8883,3 +8883,50 @@ body.is-resizing * {
   border-color: #1e293b;
 }
 
+.composer-offline-bar[hidden] {
+  display: none;
+}
+
+.composer-offline-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  background: rgba(251, 191, 36, 0.1);
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  color: #fde68a;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.composer-offline-bar .button {
+  flex-shrink: 0;
+  color: #fff;
+  border-color: rgba(251, 191, 36, 0.4);
+  background: rgba(251, 191, 36, 0.16);
+}
+
+.composer-offline-bar .button:hover {
+  background: rgba(251, 191, 36, 0.28);
+}
+
+.composer.is-disabled #prompt:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+:root[data-theme-mode="light"] .composer-offline-bar {
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(217, 119, 6, 0.3);
+  color: #92400e;
+}
+
+:root[data-theme-mode="light"] .composer-offline-bar .button {
+  color: #78350f;
+  border-color: rgba(217, 119, 6, 0.35);
+  background: rgba(245, 158, 11, 0.14);
+}
+
