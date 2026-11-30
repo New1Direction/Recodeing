@@ -90,7 +90,7 @@ jobs:
             -w /work \
             rust:1-alpine \
             sh -euxc '
-              apk add --no-cache g++
+              apk add --no-cache g++ linux-headers
               rustc --version
               g++ --version
               RUSTFLAGS="-C target-feature=+crt-static -C linker=gcc -C link-self-contained=no" \
