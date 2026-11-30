@@ -74,16 +74,11 @@ const ui = Object.fromEntries(
     "orchestrator-btn",
     "orchestrator-label",
     "orchestrator-menu",
-    "delivery-btn",
-    "delivery-label",
-    "delivery-menu",
     "insp-orch-tag",
     "insp-orch-desc",
     "insp-orch-roles",
     "model-switcher",
     "model-select",
-    "saved-takes-card",
-    "saved-takes-list",
     "saved-sessions-refresh",
     "saved-sessions-full-list",
     "brand-subtitle",
@@ -130,7 +125,6 @@ const ui = Object.fromEntries(
     "custom-model-id",
     "custom-models-chips",
     "saved-sessions-new",
-    "sidebar-new-session",
     "insp-orch-models",
     "orch-open-models",
     "insp-orch-extras",
@@ -868,9 +862,6 @@ function controls() {
   ui.cut.disabled = !connected || !firstSent || !active || ended;
   ui.finish.disabled = !connected || !firstSent || finishing || ended;
   ui.delivery.disabled = !connected || !ready || finishing || ended;
-  if (ui["delivery-btn"]) {
-    ui["delivery-btn"].disabled = !connected || !ready || finishing || ended;
-  }
   ui.prompt.disabled = !connected || !ready || finishing || ended;
   if (ui["orchestrator-btn"]) {
     ui["orchestrator-btn"].disabled = !connected || !ready || finishing || ended || active;
@@ -920,27 +911,6 @@ function closeOrchestratorMenu() {
   if (!ui["orchestrator-menu"] || !ui["orchestrator-btn"]) return;
   ui["orchestrator-menu"].hidden = true;
   ui["orchestrator-btn"].setAttribute("aria-expanded", "false");
-}
-
-function closeDeliveryMenu() {
-  if (!ui["delivery-menu"] || !ui["delivery-btn"]) return;
-  ui["delivery-menu"].hidden = true;
-  ui["delivery-btn"].setAttribute("aria-expanded", "false");
-}
-
-function syncDeliveryUi(value) {
-  const mode = value === "punch_in" ? "punch_in" : "line_up";
-  if (ui.delivery && ui.delivery.value !== mode) {
-    ui.delivery.value = mode;
-  }
-  if (ui["delivery-label"]) {
-    ui["delivery-label"].textContent = mode === "punch_in" ? "Steer" : "Queue";
-  }
-  document.querySelectorAll(".delivery-choice").forEach((btn) => {
-    const selected = btn.dataset.delivery === mode;
-    btn.classList.toggle("active", selected);
-    btn.setAttribute("aria-checked", selected ? "true" : "false");
-  });
 }
 
 function setLabsExpanded(expanded) {
@@ -1818,7 +1788,6 @@ function syncModelSwitcher(provider, model, options) {
 }
 
 async function loadSavedTakes() {
-  if (ui["saved-takes-card"]) ui["saved-takes-card"].hidden = true;
   if (sessionMode !== "live") {
     renderTakesInto(ui["saved-sessions-full-list"], [], false);
     renderRailConversations([]);
@@ -1832,7 +1801,6 @@ async function loadSavedTakes() {
     if (!res.ok) return;
     const data = await res.json();
     const takes = Array.isArray(data.takes) ? data.takes : [];
-    renderTakesInto(ui["saved-takes-list"], takes, true);
     renderTakesInto(ui["saved-sessions-full-list"], takes, false);
     renderRailConversations(takes);
   } catch {
@@ -2828,7 +2796,6 @@ async function submitPromptText(text) {
 ui.composer.addEventListener("submit", async (event) => {
   event.preventDefault();
   closeOrchestratorMenu();
-  closeDeliveryMenu();
   hideSlashPalette();
   try {
     if (pendingAction) {
@@ -3166,9 +3133,6 @@ ui["saved-sessions-refresh"]?.addEventListener("click", () => loadSavedTakes());
 ui["saved-sessions-new"]?.addEventListener("click", () => {
   pendingAction = startNewSession();
 });
-ui["sidebar-new-session"]?.addEventListener("click", () => {
-  pendingAction = startNewSession();
-});
 ui["rail-new-chat-btn"]?.addEventListener("click", () => {
   if (appShell) appShell.classList.remove("mobile-rail-open");
   pendingAction = startNewSession();
@@ -3187,7 +3151,6 @@ ui["rail-cmdk-btn"]?.addEventListener("click", () => openCmdk());
 ui["split-trigger"]?.addEventListener("click", (event) => {
   event.stopPropagation();
   closeOrchestratorMenu();
-  closeDeliveryMenu();
   const menu = ui["split-menu"];
   if (!menu) return;
   const open = menu.hidden;
@@ -3236,7 +3199,6 @@ ui["model-select"]?.addEventListener("change", () => {
 
 ui["orchestrator-btn"]?.addEventListener("click", (event) => {
   event.stopPropagation();
-  closeDeliveryMenu();
   const menu = ui["orchestrator-menu"];
   if (!menu) return;
   const open = menu.hidden;
@@ -3254,39 +3216,11 @@ document.querySelectorAll(".orch-choice").forEach((btn) => {
   });
 });
 
-ui["delivery-btn"]?.addEventListener("click", (event) => {
-  event.stopPropagation();
-  closeOrchestratorMenu();
-  const menu = ui["delivery-menu"];
-  if (!menu) return;
-  const open = menu.hidden;
-  menu.hidden = !open;
-  ui["delivery-btn"].setAttribute("aria-expanded", open ? "true" : "false");
-});
-
-document.querySelectorAll(".delivery-choice").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    syncDeliveryUi(btn.dataset.delivery);
-    closeDeliveryMenu();
-  });
-});
-
-ui.delivery?.addEventListener("change", () => {
-  syncDeliveryUi(ui.delivery.value);
-});
-
-syncDeliveryUi(ui.delivery?.value);
-
 document.addEventListener("click", (event) => {
   const menu = ui["orchestrator-menu"];
   const btn = ui["orchestrator-btn"];
   if (menu && !menu.hidden && !menu.contains(event.target) && !btn?.contains(event.target)) {
     closeOrchestratorMenu();
-  }
-  const dMenu = ui["delivery-menu"];
-  const dBtn = ui["delivery-btn"];
-  if (dMenu && !dMenu.hidden && !dMenu.contains(event.target) && !dBtn?.contains(event.target)) {
-    closeDeliveryMenu();
   }
   const tPop = ui["theme-popover"];
   const tBtn = ui["theme-trigger"];
@@ -3373,8 +3307,7 @@ document.addEventListener("keydown", (event) => {
     closeCmdk();
     closeSplitMenu();
     closeOrchestratorMenu();
-    closeDeliveryMenu();
-    closeThemePopover();
+      closeThemePopover();
     closeModelsModal();
     closeWorkspacePopover();
     closeChangesModal();
@@ -3407,7 +3340,6 @@ function closeModelsModal() {
 
 function openModelsModal() {
   closeOrchestratorMenu();
-  closeDeliveryMenu();
   closeThemePopover();
   closeWorkspacePopover();
   closeChangesModal();
@@ -4867,7 +4799,6 @@ function closeWorkspacePopover() {
 
 function openWorkspacePopover() {
   closeOrchestratorMenu();
-  closeDeliveryMenu();
   closeThemePopover();
   closeModelsModal();
   closeChangesModal();
@@ -4885,7 +4816,6 @@ function closeChangesModal() {
 
 function openChangesModal() {
   closeOrchestratorMenu();
-  closeDeliveryMenu();
   closeThemePopover();
   closeModelsModal();
   closeWorkspacePopover();
@@ -5889,7 +5819,6 @@ function closePermPopover() {
 
 function openPermPopover() {
   closeOrchestratorMenu();
-  closeDeliveryMenu();
   closeThemePopover();
   closeModelsModal();
   closeWorkspacePopover();
@@ -7587,7 +7516,6 @@ function openCmdk() {
   if (!modal) return;
   closeSplitMenu();
   closeOrchestratorMenu();
-  closeDeliveryMenu();
   cmdkActiveIndex = 0;
   if (ui["cmdk-input"]) ui["cmdk-input"].value = "";
   renderCmdkList();
