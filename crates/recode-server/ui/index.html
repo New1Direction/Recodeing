@@ -1087,62 +1087,6 @@
                 <span class="session-state">Standby</span>
               </div>
 
-              <div class="swarm-grid">
-                <article class="swarm-card">
-                  <div class="card-label">
-                    Role 01
-                    <span class="swarm-badge" id="role-badge-investigator"
-                      >Idle</span
-                    >
-                  </div>
-                  <h2>Investigator</h2>
-                  <p id="role-status-investigator">
-                    Explores files and architecture read-only before planning.
-                  </p>
-                </article>
-                <article class="swarm-card">
-                  <div class="card-label">
-                    Role 02
-                    <span class="swarm-badge" id="role-badge-scout">Idle</span>
-                  </div>
-                  <h2>Test Scout</h2>
-                  <p id="role-status-scout">
-                    Finds relevant tests and project checks.
-                  </p>
-                </article>
-                <article class="swarm-card">
-                  <div class="card-label">
-                    Role 03
-                    <span class="swarm-badge" id="role-badge-builder"
-                      >Idle</span
-                    >
-                  </div>
-                  <h2>Builder</h2>
-                  <p id="role-status-builder">
-                    Makes focused edits inside an isolated copy.
-                  </p>
-                </article>
-                <article class="swarm-card">
-                  <div class="card-label">
-                    Role 04
-                    <span class="swarm-badge" id="role-badge-reviewer"
-                      >Idle</span
-                    >
-                  </div>
-                  <h2>Reviewer</h2>
-                  <p id="role-status-reviewer">
-                    Verifies diffs and checks before applying changes.
-                  </p>
-                </article>
-              </div>
-
-              <div class="orch-live-feed" id="orch-live-feed">
-                <div class="orch-live-feed-item">
-                  <span>Waiting for a Plan or Team task.</span>
-                  <span class="orch-live-feed-meta">Standby</span>
-                </div>
-              </div>
-
               <div class="orch-subtabs" role="tablist" aria-label="Rules and tools tabs">
                 <button
                   type="button"
@@ -1179,11 +1123,10 @@
               <div id="orch-panel-toolbox">
                 <div class="orch-config-grid">
                   <section class="orch-config-card">
-                    <div class="card-label">
-                      <span>Instructions &amp; Glob Rules</span>
+                    <div class="swarm-section-head">
+                      <h3>AGENTS.md &amp; Scoped Rules</h3>
                       <span class="provider-badge" id="toolbox-rules-count">0 active</span>
                     </div>
-                    <h3>AGENTS.md &amp; Scoped Rules</h3>
                     <p class="orch-config-sub">
                       Auto-loaded workspace instructions and path-scoped Markdown rules.
                     </p>
@@ -1199,11 +1142,10 @@
                   </section>
 
                   <section class="orch-config-card">
-                    <div class="card-label">
-                      <span>Auto-Discovered Skills</span>
+                    <div class="swarm-section-head">
+                      <h3>Workspace Skills</h3>
                       <span class="provider-badge" id="toolbox-skills-count">0 found</span>
                     </div>
-                    <h3>Workspace Skills</h3>
                     <p class="orch-config-sub">
                       Discovers SKILL.md definitions from .agents, .claude, and .recode folders.
                     </p>
@@ -1211,11 +1153,10 @@
                   </section>
 
                   <section class="orch-config-card">
-                    <div class="card-label">
-                      <span>Toolbox Scripts</span>
+                    <div class="swarm-section-head">
+                      <h3>.recode/toolbox</h3>
                       <span class="provider-badge" id="toolbox-tools-count">0 tools</span>
                     </div>
-                    <h3>.recode/toolbox</h3>
                     <p class="orch-config-sub">
                       Self-describing executable scripts exposed directly to agents without MCP servers.
                     </p>
@@ -1233,13 +1174,12 @@
                 </div>
 
                 <div class="orch-config-card orch-panel-card">
-                  <div class="card-label">
-                    <span>Project Rules</span>
+                  <div class="swarm-section-head">
+                    <h3>Suggested Rules (<code>.recode/rules.md</code>)</h3>
                     <span class="provider-badge" id="learn-takes-badge"
                       >0 sessions scanned</span
                     >
                   </div>
-                  <h3>Suggested Rules (<code>.recode/rules.md</code>)</h3>
                   <p class="orch-config-sub">
                     Suggests reusable project rules based on your stack and past runs.
                   </p>
@@ -1271,13 +1211,12 @@
               <div id="orch-panel-routing" hidden>
               <div class="orch-config-grid">
                 <section class="orch-config-card">
-                  <div class="card-label">
-                    <span>Auto Router</span>
+                  <div class="swarm-section-head">
+                    <h3>Smart Mode Router</h3>
                     <span class="provider-badge" id="decider-status-pill"
                       >Heuristic fallback</span
                     >
                   </div>
-                  <h3>Smart Mode Router</h3>
                   <p class="orch-config-sub">
                     When set to <strong>Auto</strong>, picks <strong>Fast</strong>, <strong>Plan</strong>, or <strong>Team</strong> per request.
                   </p>
@@ -1312,11 +1251,10 @@
                 </section>
 
                 <section class="orch-config-card">
-                  <div class="card-label">
-                    <span>Verified Checks</span>
+                  <div class="swarm-section-head">
+                    <h3>Test Check &amp; Fallback Model</h3>
                     <span class="provider-badge">Test &amp; retry</span>
                   </div>
-                  <h3>Test Check &amp; Fallback Model</h3>
                   <p class="orch-config-sub">
                     Runs your check command on changes before returning a diff, retrying on a stronger model if needed.
                   </p>
@@ -1380,18 +1318,18 @@
                       <select id="escalation-model-select"></select>
                     </label>
                   </div>
-                  <label class="orch-check-row">
-                    <input type="checkbox" id="verify-sandbox-toggle" />
+                  <label class="threads-wt-pill swarm-sandbox-pill">
+                    <input type="checkbox" id="verify-sandbox-toggle" class="threads-wt-input" />
+                    <span class="threads-wt-dot" aria-hidden="true"></span>
                     <span>Prefer Instant Linux Sandbox when available</span>
                   </label>
                 </section>
 
                 <section class="orch-config-card">
-                  <div class="card-label">
-                    <span>CLI Workers</span>
+                  <div class="swarm-section-head">
+                    <h3>External CLI Workers</h3>
                     <span class="provider-badge">Local CLIs</span>
                   </div>
-                  <h3>External CLI Workers</h3>
                   <p class="orch-config-sub">
                     Run helper tasks with your local Claude or Codex CLI in isolated workspace copies.
                   </p>
@@ -1430,11 +1368,10 @@
               <div id="orch-panel-hooks" hidden>
                 <div class="orch-config-grid">
                   <section class="orch-config-card">
-                    <div class="card-label">
-                      <span>Lifecycle Hooks</span>
+                    <div class="swarm-section-head">
+                      <h3>Pre / Post Tool &amp; Turn Hooks</h3>
                       <span class="provider-badge" id="gate-hooks-count">0 hooks</span>
                     </div>
-                    <h3>Pre / Post Tool &amp; Turn Hooks</h3>
                     <p class="orch-config-sub">
                       Run shell commands automatically on UserPromptSubmit, PreToolUse, PostToolUse, or Stop.
                     </p>
@@ -1463,11 +1400,10 @@
                   </section>
 
                   <section class="orch-config-card">
-                    <div class="card-label">
-                      <span>Tool Permission Rules</span>
+                    <div class="swarm-section-head">
+                      <h3>Allow / Ask / Block Patterns</h3>
                       <span class="provider-badge" id="gate-rules-count">0 rules</span>
                     </div>
-                    <h3>Allow / Ask / Block Patterns</h3>
                     <p class="orch-config-sub">
                       Fine-grained per-tool allowlists and guardrails saved into .recode/settings.json.
                     </p>
@@ -1495,6 +1431,56 @@
                   </section>
                 </div>
                 <div class="models-banner" id="gate-config-feedback" hidden></div>
+              </div>
+
+              <div class="swarm-pipeline-section">
+                <div class="saved-sessions-section-head">
+                  <span>Agent Pipeline</span>
+                </div>
+                <div class="swarm-pipeline-strip">
+                  <div class="swarm-role-item">
+                    <div class="swarm-role-top">
+                      <span class="swarm-role-name">Investigator</span>
+                      <span class="swarm-badge" id="role-badge-investigator">Idle</span>
+                    </div>
+                    <p class="swarm-role-desc" id="role-status-investigator">
+                      Explores files read-only before planning.
+                    </p>
+                  </div>
+                  <div class="swarm-role-item">
+                    <div class="swarm-role-top">
+                      <span class="swarm-role-name">Test Scout</span>
+                      <span class="swarm-badge" id="role-badge-scout">Idle</span>
+                    </div>
+                    <p class="swarm-role-desc" id="role-status-scout">
+                      Finds relevant tests and project checks.
+                    </p>
+                  </div>
+                  <div class="swarm-role-item">
+                    <div class="swarm-role-top">
+                      <span class="swarm-role-name">Builder</span>
+                      <span class="swarm-badge" id="role-badge-builder">Idle</span>
+                    </div>
+                    <p class="swarm-role-desc" id="role-status-builder">
+                      Makes focused edits in an isolated copy.
+                    </p>
+                  </div>
+                  <div class="swarm-role-item">
+                    <div class="swarm-role-top">
+                      <span class="swarm-role-name">Reviewer</span>
+                      <span class="swarm-badge" id="role-badge-reviewer">Idle</span>
+                    </div>
+                    <p class="swarm-role-desc" id="role-status-reviewer">
+                      Verifies diffs and checks before apply.
+                    </p>
+                  </div>
+                </div>
+                <div class="orch-live-feed" id="orch-live-feed">
+                  <div class="orch-live-feed-item">
+                    <span>Waiting for a Plan or Team task.</span>
+                    <span class="orch-live-feed-meta">Standby</span>
+                  </div>
+                </div>
               </div>
             </section>
 
