@@ -147,13 +147,17 @@ pub(crate) fn build_live_args(
         out.push(gate.into());
     }
     match orchestrator {
+        "rush" => {
+            out.push("--max-requests".into());
+            out.push("6".into());
+        }
         "plan" => {
             out.push("--delegate-readonly".into());
             out.push("--local-workers".into());
             out.push("--max-requests".into());
             out.push("12".into());
         }
-        "team" | "auto" => {
+        "deep" | "team" | "auto" => {
             out.push("--delegate-readonly".into());
             out.push("--delegate-edit".into());
             out.push("--delegate-edit-parallel".into());

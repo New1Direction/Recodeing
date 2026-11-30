@@ -392,6 +392,32 @@ const ui = Object.fromEntries(
     "inspector-close-btn",
     "queued-row",
     "context-label",
+    "effort-btn",
+    "effort-label",
+    "sidebar-export-thread",
+    "orch-tab-toolbox",
+    "orch-panel-toolbox",
+    "toolbox-rules-count",
+    "toolbox-rules-list",
+    "toolbox-add-agents-btn",
+    "toolbox-add-rule-btn",
+    "toolbox-skills-count",
+    "toolbox-skills-list",
+    "toolbox-tools-count",
+    "toolbox-tools-list",
+    "toolbox-add-script-btn",
+    "toolbox-refresh-btn",
+    "toolbox-output",
+    "changes-review-btn",
+    "changes-review-panel",
+    "changes-review-summary",
+    "changes-review-list",
+    "handoff-modal",
+    "handoff-close",
+    "handoff-goal-input",
+    "handoff-brief-input",
+    "handoff-cancel-btn",
+    "handoff-confirm-btn",
   ].map((id) => [id, $(id)]),
 );
 
@@ -408,17 +434,36 @@ function shortProjectLabel(value) {
 const appShell = document.querySelector(".app-shell");
 
 const ORCHESTRATORS = {
+  rush: {
+    label: "Rush",
+    desc: "Fast, lightweight loop for quick edits and direct questions.",
+    roles: [{ name: "Primary Agent", desc: "Low-latency edits & answers" }],
+  },
+  smart: {
+    label: "Smart",
+    desc: "Balanced daily coding loop with tool verification.",
+    roles: [{ name: "Primary Agent", desc: "Verified edits & tool loop" }],
+  },
+  deep: {
+    label: "Deep",
+    desc: "Autonomous multi-step research, parallel helpers, and check passes.",
+    roles: [
+      { name: "Investigator & Scouts", desc: "Deep codebase research" },
+      { name: "Parallel Builders", desc: "Isolated edit proposals" },
+      { name: "Reviewer & Checks", desc: "Verification before apply" },
+    ],
+  },
   auto: {
     label: "Auto",
-    desc: "Routes each prompt automatically via Strands Decider or local heuristics.",
+    desc: "Routes each prompt automatically between Rush, Smart, Deep, and Plan.",
     roles: [
-      { name: "System 1 Router", desc: "Selects Fast, Plan, or Team with confidence guard" },
-      { name: "Adaptive Agents", desc: "Runs scouts, builders, & post-condition checks" },
+      { name: "Smart Router", desc: "Selects optimal mode per task" },
+      { name: "Adaptive Agents", desc: "Scouts, builders & checks" },
     ],
   },
   fast: {
-    label: "Fast",
-    desc: "Direct agent loop — fast single-stream answers and file edits.",
+    label: "Rush",
+    desc: "Fast, lightweight loop for quick edits and direct questions.",
     roles: [{ name: "Primary Agent", desc: "Answers & runs gated tools directly" }],
   },
   plan: {
@@ -430,7 +475,7 @@ const ORCHESTRATORS = {
     ],
   },
   team: {
-    label: "Team",
+    label: "Deep",
     desc: "Parallel specialist helpers propose isolated diffs for your review.",
     roles: [
       { name: "Investigator & Scouts", desc: "Parallel codebase research" },
@@ -444,7 +489,9 @@ let socket;
 let connected = false;
 let ready = false;
 let sessionMode = "unknown";
-let activeOrchestrator = "fast";
+let activeOrchestrator = "smart";
+let activeEffort = "medium";
+globalThis.__recodeSessionPrefs = { mode: activeOrchestrator, effort: activeEffort };
 let pendingEditor = null;
 let loadedThemes = [];
 let loadedMods = { presets: [], riffs: [] };
@@ -675,8 +722,10 @@ function controls() {
 }
 
 function renderOrchestratorUi(mode) {
-  const key = ORCHESTRATORS[mode] ? mode : "fast";
+  const normalized = mode === "fast" ? "rush" : mode === "team" ? "deep" : mode;
+  const key = ORCHESTRATORS[normalized] ? normalized : "smart";
   activeOrchestrator = key;
+  globalThis.__recodeSessionPrefs = { mode: key, effort: activeEffort };
   const spec = ORCHESTRATORS[key];
 
   if (ui["orchestrator-label"]) ui["orchestrator-label"].textContent = spec.label;
@@ -1189,6 +1238,15 @@ function createEntryElement(kind, title, tag, text, detail, options = {}) {
     label.textContent = safe(tag);
     head.append(label);
   }
+  if (options.forkable !== false && (kind === "user" || kind === "assistant")) {
+    const forkBtn = document.createElement("button");
+    forkBtn.type = "button";
+    forkBtn.className = "entry-fork-btn";
+    forkBtn.textContent = "Fork";
+    forkBtn.title = "Fork conversation from this message into a fresh thread";
+    forkBtn.addEventListener("click", () => void forkFromEntry(row));
+    head.append(forkBtn);
+  }
   body.append(head);
 
   if (options.diff && options.diff.kind === "diff" && typeof options.diff.unified === "string") {
@@ -1572,25 +1630,34 @@ async function switchModel(provider, model) {
   }
 }
 
-async function switchOrchestrator(mode) {
-  if (sessionMode !== "live" || !ORCHESTRATORS[mode]) return;
+async function switchOrchestrator(mode, effortOverride) {
+  const targetMode = ORCHESTRATORS[mode] ? mode : "smart";
+  const nextEffort = effortOverride || activeEffort;
   const previous = activeOrchestrator;
-  renderOrchestratorUi(mode);
+  const prevEffort = activeEffort;
+  activeEffort = nextEffort;
+  renderOrchestratorUi(targetMode);
+  renderEffortUi();
+  if (sessionMode !== "live" && sessionMode !== "demo" && sessionMode !== "browser_os") {
+    return;
+  }
   try {
-    setStatus("Switching mode", ORCHESTRATORS[mode].label);
+    setStatus("Updating mode", `${ORCHESTRATORS[targetMode].label} · ${nextEffort}`);
     const res = await fetch("/api/orchestrator", {
       method: "POST",
       credentials: "same-origin",
       headers: apiHeaders(true),
-      body: JSON.stringify({ orchestrator: mode }),
+      body: JSON.stringify({ orchestrator: targetMode, effort: nextEffort }),
     });
     if (!res.ok) {
+      activeEffort = prevEffort;
       renderOrchestratorUi(previous);
+      renderEffortUi();
       entry(
         "warning",
-        "Orchestrator switch rejected",
+        "Mode switch rejected",
         `HTTP ${res.status}`,
-        "Could not switch orchestrator mode.",
+        "Could not update agent mode.",
       );
       setStatus("Ready", "Waiting for your next instruction");
       return;
@@ -1598,12 +1665,22 @@ async function switchOrchestrator(mode) {
     ended = false;
     finishing = false;
     active = false;
-    firstSent = false;
-    setStatus("Ready", `${ORCHESTRATORS[mode].label} orchestrator active`);
+    setStatus("Ready", `${ORCHESTRATORS[targetMode].label} mode (${nextEffort} effort)`);
     controls();
   } finally {
     pendingAction = null;
   }
+}
+
+function renderEffortUi() {
+  const labels = { low: "Low", medium: "Med", high: "High" };
+  if (ui["effort-label"]) {
+    ui["effort-label"].textContent = labels[activeEffort] || "Med";
+  }
+  if (ui["effort-btn"]) {
+    ui["effort-btn"].dataset.effort = activeEffort;
+  }
+  globalThis.__recodeSessionPrefs = { mode: activeOrchestrator, effort: activeEffort };
 }
 
 function showReady(event) {
@@ -1675,11 +1752,12 @@ function showReady(event) {
     }
   }
   if (ui["orchestrator-wrap"]) {
-    ui["orchestrator-wrap"].hidden = event.mode !== "live";
+    ui["orchestrator-wrap"].hidden = false;
   }
   renderOrchestratorUi(
-    typeof event.orchestrator === "string" ? event.orchestrator : "fast",
+    typeof event.orchestrator === "string" ? event.orchestrator : "smart",
   );
+  renderEffortUi();
   syncModelSwitcher(provider, model, event.available_models);
   loadSavedTakes();
   loadThemes();
@@ -2722,6 +2800,11 @@ document.addEventListener("click", (event) => {
   if (pPop && !pPop.hidden && !pPop.contains(event.target) && !pBtn?.contains(event.target)) {
     closePermPopover();
   }
+  const hMod = ui["handoff-modal"];
+  const hBtn = ui["sidebar-handoff-session"];
+  if (hMod && !hMod.hidden && !hMod.contains(event.target) && !hBtn?.contains(event.target)) {
+    closeHandoffModal();
+  }
   const sMenu = ui["split-menu"];
   const sBtn = ui["split-trigger"];
   if (sMenu && !sMenu.hidden && !sMenu.contains(event.target) && !sBtn?.contains(event.target)) {
@@ -2774,6 +2857,7 @@ document.addEventListener("keydown", (event) => {
     closeModelsModal();
     closeWorkspacePopover();
     closeChangesModal();
+    closeHandoffModal();
     closePermPopover();
     hideSlashPalette();
   }
@@ -3959,7 +4043,8 @@ async function bootStandaloneBrowserOs() {
 }
 
 async function init() {
-  renderOrchestratorUi("fast");
+  renderOrchestratorUi("smart");
+  renderEffortUi();
   const params = new URLSearchParams(window.location.search);
   if (params.get("mode") === "web") {
     await bootStandaloneBrowserOs();
@@ -4883,6 +4968,7 @@ function switchOrchSubtab(tab) {
     routing: { tab: ui["orch-tab-routing"], panel: ui["orch-panel-routing"] },
     arena: { tab: ui["orch-tab-arena"], panel: ui["orch-panel-arena"] },
     learn: { tab: ui["orch-tab-learn"], panel: ui["orch-panel-learn"] },
+    toolbox: { tab: ui["orch-tab-toolbox"], panel: ui["orch-panel-toolbox"] },
   };
   for (const [k, item] of Object.entries(panels)) {
     const activeTab = k === tab;
@@ -4895,6 +4981,9 @@ function switchOrchSubtab(tab) {
   if (tab === "learn") {
     void loadLearnSuggestions();
     void loadProteinState();
+  }
+  if (tab === "toolbox") {
+    void loadToolbox();
   }
 }
 
@@ -5120,6 +5209,7 @@ ui["checkpoint-rewind-btn"]?.addEventListener("click", () => {
 ui["orch-tab-routing"]?.addEventListener("click", () => switchOrchSubtab("routing"));
 ui["orch-tab-arena"]?.addEventListener("click", () => switchOrchSubtab("arena"));
 ui["orch-tab-learn"]?.addEventListener("click", () => switchOrchSubtab("learn"));
+ui["orch-tab-toolbox"]?.addEventListener("click", () => switchOrchSubtab("toolbox"));
 ui["arena-run-btn"]?.addEventListener("click", () => {
   pendingAction = runArenaComparison();
 });
@@ -5408,18 +5498,14 @@ async function executeSlashCommand(parsed) {
       if (!ORCHESTRATORS[target]) {
         entry(
           "warning",
-          "Unknown orchestrator mode",
+          "Unknown mode",
           args || "(missing)",
-          "Use `/mode fast`, `/mode plan`, `/mode auto`, or `/mode team`.",
+          "Use /mode rush, /mode smart, /mode deep, /mode plan, or /mode auto.",
         );
         return;
       }
-      if (sessionMode === "live") {
-        await switchOrchestrator(target);
-      } else {
-        renderOrchestratorUi(target);
-      }
-      entry("status", "Mode switched", ORCHESTRATORS[target].label, ORCHESTRATORS[target].desc);
+      await switchOrchestrator(target);
+      entry("status", "Mode updated", ORCHESTRATORS[target].label, ORCHESTRATORS[target].desc);
       return;
     }
     case "model": {
@@ -5494,6 +5580,24 @@ async function executeSlashCommand(parsed) {
     }
     case "oracle": {
       await runOracleConsultation(args);
+      return;
+    }
+    case "librarian": {
+      await runLibrarianSearch(args);
+      return;
+    }
+    case "review": {
+      openChangesModal();
+      await runChangesReview(args);
+      return;
+    }
+    case "fork": {
+      await forkThread(null, args);
+      return;
+    }
+    case "toolbox": {
+      switchView("swarm");
+      switchOrchSubtab("toolbox");
       return;
     }
     case "split": {
@@ -5613,7 +5717,14 @@ async function executeSlashCommand(parsed) {
       return;
     }
     case "export": {
-      await exportBrowserZipUi();
+      const fmt = args.trim().toLowerCase();
+      if (fmt === "zip") {
+        await exportBrowserZipUi();
+      } else if (fmt === "html") {
+        exportThread("html");
+      } else {
+        exportThread("md");
+      }
       return;
     }
     case "help": {
@@ -6441,18 +6552,40 @@ function collectHandoffBrief(nextGoal) {
   return lines.join("\n").slice(0, 2200);
 }
 
-async function performThreadHandoff(goalText) {
-  const brief = collectHandoffBrief(safe(goalText || "").trim());
+function closeHandoffModal() {
+  if (ui["handoff-modal"]) ui["handoff-modal"].hidden = true;
+}
+
+function openHandoffPreview(goalText) {
+  const goal = safe(goalText || "").trim();
+  const brief = collectHandoffBrief(goal);
+  if (!ui["handoff-modal"]) {
+    void finalizeHandoffWithBrief(brief);
+    return;
+  }
+  if (ui["handoff-goal-input"]) ui["handoff-goal-input"].value = goal;
+  if (ui["handoff-brief-input"]) ui["handoff-brief-input"].value = brief;
+  ui["handoff-modal"].hidden = false;
+  ui["handoff-brief-input"]?.focus();
+}
+
+async function finalizeHandoffWithBrief(briefText) {
+  closeHandoffModal();
+  const text = String(briefText || "").trim();
   await startNewSession();
   if (ui.prompt) {
-    ui.prompt.value = brief;
+    ui.prompt.value = text;
     ui.prompt.focus();
-    ui.prompt.setSelectionRange(brief.length, brief.length);
+    ui.prompt.setSelectionRange(text.length, text.length);
   }
   if (ui["compose-hint"]) {
-    ui["compose-hint"].textContent = "Thread handoff brief ready — review & press Send";
+    ui["compose-hint"].textContent = "Handoff ready — review & press Send";
   }
-  setStatus("Handoff ready", "Fresh thread initialized with distilled context");
+  setStatus("Handoff ready", "Fresh thread initialized with edited brief");
+}
+
+async function performThreadHandoff(goalText) {
+  openHandoffPreview(goalText);
 }
 
 async function runOracleConsultation(questionText) {
@@ -6463,12 +6596,68 @@ async function runOracleConsultation(questionText) {
       ui.prompt.value = "/oracle ";
       ui.prompt.focus();
     }
-    setStatus("Oracle deep reasoning", "Enter a question after /oracle to escalate reasoning");
+    setStatus("Oracle ready", "Enter a question after /oracle");
     return;
   }
   switchView("session");
-  const oraclePrompt = `[Oracle Deep Reasoning]\nAnalyze carefully before proposing edits: inspect root causes, edge cases, architectural trade-offs, and exact file impact.\n\nQuestion: ${q}`;
-  await submitPromptText(oraclePrompt);
+  setStatus("Oracle consulting", "Inspecting codebase read-only");
+  try {
+    const res = await fetch("/api/agents/oracle", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ question: q }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      entry("warning", "Oracle", "error", data.message || `HTTP ${res.status}`);
+      setStatus("Ready", "Waiting for your next instruction");
+      return;
+    }
+    const row = entry(
+      "assistant",
+      "Oracle",
+      `${data.model || "Oracle"} · ${data.mode || "read-only"}`,
+      data.summary || "Oracle completed read-only analysis.",
+      "",
+      { forkable: true },
+    );
+    const body = row.querySelector(".entry-main");
+    if (body && Array.isArray(data.findings) && data.findings.length > 0) {
+      const list = document.createElement("ul");
+      list.className = "agent-report-list";
+      for (const item of data.findings) {
+        const li = document.createElement("li");
+        li.className = "agent-report-item";
+        const head = document.createElement("div");
+        head.className = "agent-report-head";
+        const strong = document.createElement("strong");
+        strong.textContent = safe(item.title || "Finding");
+        head.append(strong);
+        if (item.path) {
+          const jump = document.createElement("button");
+          jump.type = "button";
+          jump.className = "button quiet tiny";
+          jump.textContent = safe(item.path);
+          jump.addEventListener("click", () => {
+            switchView("files");
+            void openEditorFile(item.path);
+          });
+          head.append(jump);
+        }
+        const pre = document.createElement("pre");
+        pre.className = "agent-report-code";
+        pre.textContent = safe(item.detail || "");
+        li.append(head, pre);
+        list.append(li);
+      }
+      body.append(list);
+    }
+    setStatus("Ready", "Oracle read-only review complete");
+  } catch {
+    entry("warning", "Oracle", "offline", "Could not reach Oracle endpoint.");
+    setStatus("Ready", "Waiting for your next instruction");
+  }
 }
 
 function attachSplitter({ el, onDrag, onReset, onNudge }) {
@@ -8052,3 +8241,451 @@ ui["files-view"]?.addEventListener("drop", (ev) => {
     void importZipFileUi(file);
   }
 });
+
+// --- Amp-Parity Features: Effort Dial, Librarian, Thread Fork/Export, Toolbox & Diff Review ---
+
+async function runLibrarianSearch(queryText) {
+  const q = safe(queryText || "").trim();
+  if (!q) {
+    switchView("session");
+    if (ui.prompt) {
+      ui.prompt.value = "/librarian ";
+      ui.prompt.focus();
+    }
+    setStatus("Librarian ready", "Enter a symbol, package, or question after /librarian");
+    return;
+  }
+  switchView("session");
+  setStatus("Librarian searching", `Indexing workspace for "${q}"`);
+  try {
+    const res = await fetch("/api/agents/librarian", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ query: q }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      entry("warning", "Librarian", "error", data.message || `HTTP ${res.status}`);
+      setStatus("Ready", "Waiting for your next instruction");
+      return;
+    }
+    const row = entry(
+      "assistant",
+      "Librarian",
+      `${Number(data.files_indexed || 0)} files`,
+      data.summary || `Results for ${q}`,
+      "",
+      { forkable: true },
+    );
+    const body = row.querySelector(".entry-main");
+    if (body) {
+      const list = document.createElement("ul");
+      list.className = "agent-report-list";
+      for (const m of (Array.isArray(data.matches) ? data.matches : []).slice(0, 8)) {
+        const li = document.createElement("li");
+        li.className = "agent-report-item";
+        const head = document.createElement("div");
+        head.className = "agent-report-head";
+        const jumpBtn = document.createElement("button");
+        jumpBtn.type = "button";
+        jumpBtn.className = "button quiet tiny";
+        jumpBtn.textContent = `${safe(m.path)}:${Number(m.line || 1)}`;
+        jumpBtn.addEventListener("click", () => {
+          switchView("files");
+          void openEditorFile(m.path);
+        });
+        const useBtn = document.createElement("button");
+        useBtn.type = "button";
+        useBtn.className = "button secondary tiny";
+        useBtn.textContent = "Use in Chat";
+        useBtn.addEventListener("click", () => {
+          switchView("session");
+          if (ui.prompt) {
+            ui.prompt.value = `@${safe(m.path)}:${Number(m.line || 1)} ${ui.prompt.value}`.trim();
+            ui.prompt.focus();
+          }
+        });
+        head.append(jumpBtn, useBtn);
+        const pre = document.createElement("pre");
+        pre.className = "agent-report-code";
+        pre.textContent = safe(m.snippet || "");
+        li.append(head, pre);
+        list.append(li);
+      }
+      if (list.childElementCount > 0) body.append(list);
+    }
+    setStatus("Ready", "Librarian search complete");
+  } catch {
+    entry("warning", "Librarian", "offline", "Could not run Librarian retrieval.");
+    setStatus("Ready", "Waiting for your next instruction");
+  }
+}
+
+function collectTimelineMessages(upToEl = null) {
+  const out = [];
+  if (!ui.timeline) return out;
+  const rows = Array.from(ui.timeline.querySelectorAll(".entry"));
+  for (const el of rows) {
+    if (!el.classList.contains("user") && !el.classList.contains("assistant")) {
+      if (el === upToEl) break;
+      continue;
+    }
+    const role = el.classList.contains("user") ? "user" : "assistant";
+    const text = el.querySelector(".entry-body")?.textContent?.trim() || "";
+    if (text) out.push({ role, text: text.slice(0, 1200) });
+    if (el === upToEl) break;
+  }
+  return out;
+}
+
+async function forkFromEntry(rowEl) {
+  await forkThread(rowEl, "");
+}
+
+async function forkThread(upToEl, noteText = "") {
+  const messages = collectTimelineMessages(upToEl);
+  try {
+    setStatus("Forking thread", "Creating branch from selected message");
+    const res = await fetch("/api/takes/fork", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({
+        title: noteText || ui.project?.textContent || "Forked thread",
+        messages,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      entry("warning", "Fork failed", `HTTP ${res.status}`, data.message || "Could not fork thread.");
+      setStatus("Ready", "Waiting for your next instruction");
+      return;
+    }
+    if (sessionMode !== "live") {
+      clearTimelineEntries();
+    } else {
+      await startNewSession();
+    }
+    const seed = safe(
+      (data.seed_prompt || "") + (noteText ? `\nFocus: ${noteText}` : ""),
+    );
+    if (ui.prompt) {
+      ui.prompt.value = seed;
+      ui.prompt.focus();
+      ui.prompt.setSelectionRange(seed.length, seed.length);
+    }
+    setStatus("Forked", `Branched with ${Number(data.forked_messages || messages.length)} message(s)`);
+  } catch {
+    entry("warning", "Fork failed", "network", "Could not fork thread.");
+    setStatus("Ready", "Waiting for your next instruction");
+  }
+}
+
+function escapeDocHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function exportThread(format = "md") {
+  const messages = collectTimelineMessages(null);
+  const project = safe(ui.project?.textContent || "workspace");
+  const model = safe(ui.model?.textContent || "agent");
+  const ts = new Date().toISOString();
+  let content = "";
+  let mime = "text/markdown;charset=utf-8";
+  let filename = `recodeing-thread-${project.replace(/[^a-z0-9_-]+/gi, "_")}.md`;
+
+  if (format === "html") {
+    mime = "text/html;charset=utf-8";
+    filename = `recodeing-thread-${project.replace(/[^a-z0-9_-]+/gi, "_")}.html`;
+    const itemsHtml = messages
+      .map(
+        (m) =>
+          `<section style="margin:16px 0;padding:14px 16px;border:1px solid #2a2838;border-radius:10px;background:#171622"><strong style="color:${m.role === "user" ? "#a7f3d0" : "#c4b5fd"}">${m.role === "user" ? "You" : "Recode"}</strong><pre style="white-space:pre-wrap;font-family:ui-monospace,monospace;font-size:13px;margin:8px 0 0;color:#f3f1f8">${escapeDocHtml(m.text)}</pre></section>`,
+      )
+      .join("\n");
+    content = `<!doctype html><html><head><meta charset="utf-8"><title>Recodeing Thread — ${escapeDocHtml(project)}</title></head><body style="max-width:820px;margin:32px auto;padding:0 20px;background:#0f0e17;color:#f3f1f8;font-family:system-ui,sans-serif"><h1>Recodeing Thread</h1><p style="color:#a1a1b5">Project: ${escapeDocHtml(project)} · Model: ${escapeDocHtml(model)} · Exported: ${escapeDocHtml(ts)}</p>${itemsHtml || "<p>No messages recorded.</p>"}</body></html>`;
+  } else {
+    const body = messages
+      .map((m) => `### ${m.role === "user" ? "You" : "Recode"}\n\n${m.text}`)
+      .join("\n\n---\n\n");
+    content = `# Recodeing Thread (${project})\n\n- **Model:** ${model}\n- **Exported:** ${ts}\n\n${body || "_No messages recorded._"}\n`;
+  }
+
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  entry("status", "Thread exported", format.toUpperCase(), `Downloaded ${filename} (${messages.length} messages).`);
+}
+
+function renderToolboxUi(data) {
+  const rules = Array.isArray(data?.instructions) ? data.instructions : [];
+  const skills = Array.isArray(data?.skills) ? data.skills : [];
+  const tools = Array.isArray(data?.tools) ? data.tools : [];
+
+  if (ui["toolbox-rules-count"]) ui["toolbox-rules-count"].textContent = `${rules.length} active`;
+  if (ui["toolbox-skills-count"]) ui["toolbox-skills-count"].textContent = `${skills.length} found`;
+  if (ui["toolbox-tools-count"]) ui["toolbox-tools-count"].textContent = `${tools.length} tools`;
+
+  if (ui["toolbox-rules-list"]) {
+    ui["toolbox-rules-list"].replaceChildren();
+    if (rules.length === 0) {
+      const empty = document.createElement("li");
+      empty.className = "toolbox-item";
+      empty.textContent = "No AGENTS.md or scoped rules found yet.";
+      ui["toolbox-rules-list"].append(empty);
+    } else {
+      for (const r of rules) {
+        const li = document.createElement("li");
+        li.className = "toolbox-item";
+        const main = document.createElement("div");
+        main.className = "toolbox-item-main";
+        const title = document.createElement("strong");
+        title.textContent = safe(r.path || "rule");
+        const desc = document.createElement("span");
+        desc.textContent = safe(r.description || r.preview || "");
+        main.append(title, desc);
+        if (Array.isArray(r.globs) && r.globs.length > 0) {
+          const globsWrap = document.createElement("div");
+          globsWrap.className = "toolbox-globs";
+          for (const g of r.globs) {
+            const pill = document.createElement("span");
+            pill.className = "toolbox-glob-pill";
+            pill.textContent = safe(g);
+            globsWrap.append(pill);
+          }
+          main.append(globsWrap);
+        }
+        const openBtn = document.createElement("button");
+        openBtn.type = "button";
+        openBtn.className = "button quiet tiny";
+        openBtn.textContent = "Edit";
+        openBtn.addEventListener("click", () => {
+          switchView("files");
+          void openEditorFile(r.path);
+        });
+        li.append(main, openBtn);
+        ui["toolbox-rules-list"].append(li);
+      }
+    }
+  }
+
+  if (ui["toolbox-skills-list"]) {
+    ui["toolbox-skills-list"].replaceChildren();
+    if (skills.length === 0) {
+      const empty = document.createElement("li");
+      empty.className = "toolbox-item";
+      empty.textContent = "Add SKILL.md folders under .agents/skills/ or .claude/skills/.";
+      ui["toolbox-skills-list"].append(empty);
+    } else {
+      for (const s of skills) {
+        const li = document.createElement("li");
+        li.className = "toolbox-item";
+        const main = document.createElement("div");
+        main.className = "toolbox-item-main";
+        const title = document.createElement("strong");
+        title.textContent = `${safe(s.name)} (${safe(s.source || "skill")})`;
+        const desc = document.createElement("span");
+        desc.textContent = safe(s.description || s.path || "");
+        main.append(title, desc);
+        li.append(main);
+        ui["toolbox-skills-list"].append(li);
+      }
+    }
+  }
+
+  if (ui["toolbox-tools-list"]) {
+    ui["toolbox-tools-list"].replaceChildren();
+    if (tools.length === 0) {
+      const empty = document.createElement("li");
+      empty.className = "toolbox-item";
+      empty.textContent = "No .recode/toolbox scripts yet — click + Starter Tool below.";
+      ui["toolbox-tools-list"].append(empty);
+    } else {
+      for (const t of tools) {
+        const li = document.createElement("li");
+        li.className = "toolbox-item";
+        const main = document.createElement("div");
+        main.className = "toolbox-item-main";
+        const title = document.createElement("strong");
+        title.textContent = safe(t.name || t.file);
+        const desc = document.createElement("span");
+        desc.textContent = safe(`${t.file} — ${t.description || ""}`);
+        main.append(title, desc);
+        const runBtn = document.createElement("button");
+        runBtn.type = "button";
+        runBtn.className = "button secondary tiny";
+        runBtn.textContent = "Run";
+        runBtn.addEventListener("click", () => void runToolboxTool(t.file));
+        li.append(main, runBtn);
+        ui["toolbox-tools-list"].append(li);
+      }
+    }
+  }
+}
+
+async function loadToolbox() {
+  try {
+    const res = await fetch("/api/toolbox", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    renderToolboxUi(data);
+  } catch {
+    // Non-fatal toolbox load failure.
+  }
+}
+
+async function createToolboxStarter(kind) {
+  try {
+    const res = await fetch("/api/toolbox/create-starter", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ kind }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      renderToolboxUi(data);
+      if (ui["toolbox-output"] && data.created) {
+        ui["toolbox-output"].hidden = false;
+        ui["toolbox-output"].textContent = `Created starter: ${safe(data.created)}`;
+      }
+    }
+  } catch {
+    // Ignore errors cleanly.
+  }
+}
+
+async function runToolboxTool(scriptName) {
+  try {
+    const res = await fetch("/api/toolbox/run", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({ name: scriptName, args: {} }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (ui["toolbox-output"]) {
+      ui["toolbox-output"].hidden = false;
+      ui["toolbox-output"].textContent = safe(
+        [data.stdout, data.stderr].filter(Boolean).join("\n") || `(exit ${data.exit_code ?? 0})`,
+      );
+    }
+  } catch {
+    // Ignore errors cleanly.
+  }
+}
+
+async function runChangesReview(pathFilter = "") {
+  if (!ui["changes-review-panel"]) return;
+  ui["changes-review-panel"].hidden = false;
+  if (ui["changes-review-summary"]) {
+    ui["changes-review-summary"].textContent = "Reviewing changes…";
+  }
+  ui["changes-review-list"]?.replaceChildren();
+  try {
+    const res = await fetch("/api/changes/review", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify(pathFilter ? { path: pathFilter } : {}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (ui["changes-review-summary"]) {
+        ui["changes-review-summary"].textContent = data.message || `Review failed (${res.status})`;
+      }
+      return;
+    }
+    if (ui["changes-review-summary"]) {
+      ui["changes-review-summary"].textContent = safe(data.summary || "Review complete.");
+    }
+    const findings = Array.isArray(data.findings) ? data.findings : [];
+    for (const f of findings) {
+      const li = document.createElement("li");
+      li.className = "changes-review-row";
+      const meta = document.createElement("div");
+      meta.className = "changes-review-meta";
+      const titleRow = document.createElement("div");
+      titleRow.className = "changes-review-title";
+      const sev = document.createElement("span");
+      sev.className = `review-sev-pill ${safe(f.severity || "suggestion")}`;
+      sev.textContent = safe(f.severity || "note");
+      const title = document.createElement("strong");
+      title.textContent = safe(f.title || "Finding");
+      const fileLink = document.createElement("button");
+      fileLink.type = "button";
+      fileLink.className = "button quiet tiny";
+      fileLink.textContent = `${safe(f.path)}:${Number(f.line || 1)}`;
+      fileLink.addEventListener("click", () => {
+        closeChangesModal();
+        switchView("files");
+        void openEditorFile(f.path);
+      });
+      titleRow.append(sev, title, fileLink);
+      const detail = document.createElement("span");
+      detail.className = "changes-review-detail";
+      detail.textContent = safe(f.detail || "");
+      meta.append(titleRow, detail);
+
+      const fixBtn = document.createElement("button");
+      fixBtn.type = "button";
+      fixBtn.className = "button secondary tiny";
+      fixBtn.textContent = "Fix in Chat";
+      fixBtn.addEventListener("click", () => {
+        closeChangesModal();
+        switchView("session");
+        if (ui.prompt) {
+          ui.prompt.value = safe(f.fix_prompt || `Fix issue in @${f.path}:${f.line}`);
+          ui.prompt.focus();
+        }
+      });
+      li.append(meta, fixBtn);
+      ui["changes-review-list"]?.append(li);
+    }
+  } catch {
+    if (ui["changes-review-summary"]) {
+      ui["changes-review-summary"].textContent = "Could not complete diff review.";
+    }
+  }
+}
+
+ui["effort-btn"]?.addEventListener("click", () => {
+  const order = ["low", "medium", "high"];
+  const next = order[(order.indexOf(activeEffort) + 1) % order.length];
+  pendingAction = switchOrchestrator(activeOrchestrator, next);
+});
+
+ui["sidebar-export-thread"]?.addEventListener("click", () => exportThread("md"));
+ui["handoff-close"]?.addEventListener("click", closeHandoffModal);
+ui["handoff-cancel-btn"]?.addEventListener("click", closeHandoffModal);
+ui["handoff-goal-input"]?.addEventListener("input", () => {
+  if (ui["handoff-brief-input"]) {
+    ui["handoff-brief-input"].value = collectHandoffBrief(
+      ui["handoff-goal-input"].value.trim(),
+    );
+  }
+});
+ui["handoff-confirm-btn"]?.addEventListener("click", () => {
+  const brief = ui["handoff-brief-input"]?.value || collectHandoffBrief("");
+  pendingAction = finalizeHandoffWithBrief(brief);
+});
+
+ui["toolbox-add-agents-btn"]?.addEventListener("click", () => void createToolboxStarter("agents_md"));
+ui["toolbox-add-rule-btn"]?.addEventListener("click", () => void createToolboxStarter("glob_rule"));
+ui["toolbox-add-script-btn"]?.addEventListener("click", () => void createToolboxStarter("toolbox_script"));
+ui["toolbox-refresh-btn"]?.addEventListener("click", () => void loadToolbox());
+ui["changes-review-btn"]?.addEventListener("click", () => void runChangesReview());

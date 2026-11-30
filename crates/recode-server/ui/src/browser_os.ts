@@ -221,7 +221,82 @@ let wasmRlParams = { lr: 0.0025, gamma: 0.96, ent_coef: 0.02, num_envs: 32 };
 let standalonePerm = "workspace";
 let standaloneThreshold = 0.75;
 let standaloneRetries = 2;
+let standaloneMode = "smart";
+let standaloneEffort = "medium";
 let activeWorkspaceLabel = "OPFS Browser Box";
+
+function scanWasmWorkspaceFiles(mod: any): Array<{ path: string; content: string }> {
+  let paths: string[] = [];
+  try {
+    paths = JSON.parse(mod.ws_list_files());
+  } catch {
+    paths = [];
+  }
+  const out: Array<{ path: string; content: string }> = [];
+  for (const rel of paths) {
+    try {
+      const read = JSON.parse(mod.ws_read_file(rel));
+      if (read?.ok && typeof read.content === "string") {
+        out.push({ path: rel, content: read.content });
+      }
+    } catch {
+      // Ignore unreadable files.
+    }
+  }
+  return out;
+}
+
+function buildWasmToolboxInventory(mod: any) {
+  const files = scanWasmWorkspaceFiles(mod);
+  const instructions: Array<any> = [];
+  const skills: Array<any> = [];
+  const tools: Array<any> = [];
+
+  for (const f of files) {
+    if (f.path === "AGENTS.md" || f.path === "CLAUDE.md" || f.path === ".recode/rules.md" || ((f.path.startsWith(".recode/rules/") || f.path.startsWith(".agents/rules/")) && f.path.endsWith(".md"))) {
+      const globs: string[] = [];
+      let desc = f.path === "AGENTS.md" ? "Primary workspace instructions" : "Project rule";
+      const fm = f.content.match(/^---\n([\s\S]*?)\n---/);
+      if (fm) {
+        for (const line of fm[1].split("\n")) {
+          const dm = line.match(/^description:\s*(.+)$/);
+          if (dm) desc = dm[1].trim().replace(/^["']|["']$/g, "");
+          const gm = line.match(/^\s*-\s*["']?([^"'\n]+)["']?/);
+          if (gm) globs.push(gm[1].trim());
+        }
+      }
+      instructions.push({
+        path: f.path,
+        kind: globs.length > 0 ? "scoped-rule" : f.path === "AGENTS.md" ? "project" : "rule",
+        globs,
+        description: desc,
+        preview: f.content.replace(/^---[\s\S]*?---\n?/, "").trim().split("\n")[0] || "",
+        active: true,
+      });
+    } else if ((f.path.startsWith(".agents/skills/") || f.path.startsWith(".claude/skills/") || f.path.startsWith(".recode/skills/")) && f.path.endsWith("/SKILL.md")) {
+      const parts = f.path.split("/");
+      skills.push({
+        name: parts[2] || "skill",
+        description: f.content.trim().split("\n")[0] || "Custom skill",
+        path: f.path,
+        source: parts[0].replace(".", ""),
+      });
+    } else if (f.path.startsWith(".recode/toolbox/")) {
+      const file = f.path.split("/").pop() || f.path;
+      let description = "Browser sandbox toolbox script";
+      const descMatch = f.content.match(/"description"\s*:\s*"([^"]+)"/);
+      if (descMatch) description = descMatch[1];
+      tools.push({
+        name: file.replace(/\.[^.]+$/, ""),
+        file: f.path,
+        description,
+        parameters: {},
+        executable: true,
+      });
+    }
+  }
+  return { ok: true, instructions, skills, tools };
+}
 
 const SKIP_IMPORT_DIRS = new Set([
   ".git",
@@ -760,6 +835,177 @@ export async function installStandaloneFetch(): Promise<void> {
         workspaces: [{ path: "browser-opfs://workspace", name: "OPFS Browser Box" }],
         dogu: { installed: false, enabled: false },
       });
+    }
+    if (pathname === "/api/orchestrator") {
+      if (parsedBody.orchestrator) standaloneMode = String(parsedBody.orchestrator);
+      if (parsedBody.effort) standaloneEffort = String(parsedBody.effort);
+      return jsonResp({
+        orchestrator: standaloneMode,
+        effort: standaloneEffort,
+        take_id: null,
+        mode: "browser_os",
+      });
+    }
+    if (pathname === "/api/agents/oracle") {
+      const question = String(parsedBody.question || "").trim();
+      const files = scanWasmWorkspaceFiles(mod);
+      const tokens = question.toLowerCase().split(/[^a-z0-9_-]+/).filter((t) => t.length >= 2);
+      const findings: Array<{ title: string; path?: string; detail: string }> = [];
+      for (const f of files) {
+        const lines = f.content.split("\n");
+        for (let i = 0; i < lines.length; i++) {
+          const low = lines[i].toLowerCase();
+          if (tokens.some((t) => low.includes(t))) {
+            findings.push({
+              title: `Relevant match at line ${i + 1}`,
+              path: f.path,
+              detail: lines[i].trim().slice(0, 140),
+            });
+            break;
+          }
+        }
+        if (findings.length >= 6) break;
+      }
+      if (findings.length === 0) {
+        findings.push({
+          title: "Read-only Browser OS scan complete",
+          detail: `Scanned ${files.length} workspace file(s) in OPFS for "${question.slice(0, 80)}".`,
+        });
+      }
+      return jsonResp({
+        ok: true,
+        model: "Browser Oracle",
+        mode: "read-only",
+        files_checked: files.length,
+        summary: `Oracle inspected ${files.length} OPFS file(s) read-only for "${question.slice(0, 100)}" and surfaced ${findings.length} signal(s).`,
+        findings,
+      });
+    }
+    if (pathname === "/api/agents/librarian") {
+      const query = String(parsedBody.query || "").trim();
+      const files = scanWasmWorkspaceFiles(mod);
+      const tokens = query.toLowerCase().split(/[^a-z0-9_-]+/).filter((t) => t.length >= 2);
+      const manifests: Array<{ path: string; preview: string }> = [];
+      const matches: Array<{ path: string; line: number; snippet: string; score: number }> = [];
+      for (const f of files) {
+        if (/^(Cargo\.toml|package\.json|pyproject\.toml|README\.md|AGENTS\.md|CLAUDE\.md)$/i.test(f.path.split("/").pop() || "")) {
+          manifests.push({ path: f.path, preview: f.content.split("\n").slice(0, 6).join("\n").slice(0, 260) });
+        }
+        const lines = f.content.split("\n");
+        let perFile = 0;
+        for (let i = 0; i < lines.length; i++) {
+          const low = lines[i].toLowerCase();
+          const hits = tokens.filter((t) => low.includes(t)).length;
+          if (hits > 0) {
+            matches.push({ path: f.path, line: i + 1, snippet: lines[i].trim().slice(0, 160), score: hits });
+            perFile += 1;
+            if (perFile >= 3) break;
+          }
+        }
+      }
+      matches.sort((a, b) => b.score - a.score);
+      return jsonResp({
+        ok: true,
+        query,
+        files_indexed: files.length,
+        manifests: manifests.slice(0, 8),
+        matches: matches.slice(0, 16),
+        summary: `Librarian scanned ${files.length} OPFS file(s) for "${query}": found ${Math.min(16, matches.length)} match(es).`,
+      });
+    }
+    if (pathname === "/api/toolbox") {
+      return jsonResp(buildWasmToolboxInventory(mod));
+    }
+    if (pathname === "/api/toolbox/create-starter") {
+      const kind = String(parsedBody.kind || "").trim();
+      let created = "";
+      if (kind === "agents_md") {
+        created = "AGENTS.md";
+        mod.ws_write_file(created, "# Workspace Instructions\n\n- Keep edits small and tested in Sandbox.\n");
+      } else if (kind === "glob_rule") {
+        created = ".recode/rules/python-style.md";
+        mod.ws_write_file(created, "---\ndescription: Verify Python changes in Sandbox before finishing\nglobs:\n  - \"**/*.py\"\n---\n\nRun python3 -m pytest or python3 main.py after editing Python modules.\n");
+      } else if (kind === "toolbox_script") {
+        created = ".recode/toolbox/project-info.sh";
+        mod.ws_write_file(created, "#!/bin/sh\nif [ \"$1\" = \"--describe\" ]; then echo '{\"name\":\"project-info\",\"description\":\"List workspace files in /work\"}'; exit 0; fi\nls -la /work\n");
+      } else {
+        return jsonResp({ error: "bad_request", message: "Unsupported starter kind." }, 400);
+      }
+      await syncOpfsFromWasm();
+      return jsonResp({ ...buildWasmToolboxInventory(mod), created });
+    }
+    if (pathname === "/api/toolbox/run") {
+      const script = String(parsedBody.name || "").replace(/^\.recode\/toolbox\//, "").trim();
+      const targetPath = `.recode/toolbox/${script}`;
+      const read = JSON.parse(mod.ws_read_file(targetPath));
+      if (!read?.ok) {
+        return jsonResp({ error: "not_found", message: `Missing ${targetPath}` }, 404);
+      }
+      if (linux) {
+        const res = await linux.exec(`sh /work/${targetPath}`, mod);
+        return jsonResp({ ...res, tool: script });
+      }
+      return jsonResp({ ok: true, exit_code: 0, stdout: String(read.content || ""), stderr: "", tool: script });
+    }
+    if (pathname === "/api/changes/review") {
+      const diffRaw = JSON.parse(mod.ws_diff_json());
+      const changed = Array.isArray(diffRaw?.changed_files) ? diffRaw.changed_files : [];
+      const findings: Array<any> = [];
+      let nextId = 1;
+      for (const f of changed) {
+        const hunks = Array.isArray(f.hunks) ? f.hunks : [];
+        for (const h of hunks) {
+          const lines = Array.isArray(h.lines) ? h.lines : [];
+          for (let idx = 0; idx < lines.length; idx++) {
+            const raw = String(lines[idx] || "");
+            if (!raw.startsWith("+")) continue;
+            const text = raw.slice(1).trim();
+            if (text.includes("eval(") || text.includes("innerHTML")) {
+              findings.push({
+                id: `rev-${nextId++}`,
+                severity: "bug",
+                path: f.path,
+                line: idx + 1,
+                title: "Unsafe DOM / eval sink",
+                detail: `Remove \`${text.slice(0, 80)}\` to keep strict CSP compliance.`,
+                fix_prompt: `Fix unsafe sink in @${f.path}: ${text.slice(0, 80)}`,
+              });
+            } else if (text.includes("TODO") || text.includes("FIXME") || text.includes("console.log(") || text.includes("print(")) {
+              findings.push({
+                id: `rev-${nextId++}`,
+                severity: "suggestion",
+                path: f.path,
+                line: idx + 1,
+                title: "Debug statement or TODO",
+                detail: `Check \`${text.slice(0, 80)}\` in ${f.path}.`,
+                fix_prompt: `Clean up debug output or TODO in @${f.path}: ${text.slice(0, 80)}`,
+              });
+            }
+          }
+        }
+      }
+      return jsonResp({
+        ok: true,
+        reviewer: "Oracle Diff Reviewer",
+        files_reviewed: changed.length,
+        findings,
+        summary: changed.length === 0
+          ? "No modified OPFS files to review."
+          : findings.length === 0
+            ? `Reviewed ${changed.length} changed file(s) — zero issues flagged.`
+            : `Reviewed ${changed.length} changed file(s) and flagged ${findings.length} item(s).`,
+      });
+    }
+    if (pathname === "/api/takes/fork") {
+      const title = String(parsedBody.title || "Forked thread");
+      const msgs = Array.isArray(parsedBody.messages) ? parsedBody.messages.slice(0, 40) : [];
+      const lines = [`[Forked Thread: ${title}]`];
+      for (const m of msgs) {
+        const t = String(m?.text || "").trim().slice(0, 260);
+        if (t) lines.push(`- ${m?.role === "user" ? "User" : "Assistant"}: ${t}`);
+      }
+      lines.push("\nContinue from this checkpoint:");
+      return jsonResp({ ok: true, title, forked_messages: msgs.length, seed_prompt: lines.join("\n") });
     }
     if (pathname === "/api/takes/new") {
       return jsonResp({ ok: true });

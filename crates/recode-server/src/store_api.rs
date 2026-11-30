@@ -40,6 +40,24 @@ struct ModelSwitchRequest {
 #[derive(Debug, Deserialize)]
 struct OrchestratorSwitchRequest {
     orchestrator: String,
+    #[serde(default)]
+    effort: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ForkMessageItem {
+    #[serde(default)]
+    role: String,
+    #[serde(default)]
+    text: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ForkTakeRequest {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    messages: Vec<ForkMessageItem>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -591,13 +609,6 @@ pub(crate) async fn switch_orchestrator(
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let Some(manager) = state.live_manager.clone() else {
-        return json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "unsupported_mode", "message": "Switching orchestrators is only available in live mode." }),
-        );
-    };
     if body.len() > MAX_MODEL_BODY_BYTES {
         return json_response(
             &state,
@@ -626,14 +637,50 @@ pub(crate) async fn switch_orchestrator(
             json!({ "error": "bad_request", "message": "Missing orchestrator." }),
         );
     };
-    let orchestrator = req.orchestrator.trim().to_string();
-    if !matches!(orchestrator.as_str(), "auto" | "fast" | "plan" | "team") {
+    let orchestrator = req.orchestrator.trim().to_ascii_lowercase();
+    if !matches!(
+        orchestrator.as_str(),
+        "rush" | "smart" | "deep" | "auto" | "fast" | "plan" | "team"
+    ) {
         return json_response(
             &state,
             StatusCode::BAD_REQUEST,
             json!({ "error": "bad_request", "message": "Unsupported orchestrator mode." }),
         );
     }
+
+    let effort = match req.effort.as_deref().map(|s| s.trim().to_ascii_lowercase()) {
+        Some(e) if matches!(e.as_str(), "low" | "medium" | "high") => e,
+        Some(_) => {
+            return json_response(
+                &state,
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "bad_request", "message": "Effort must be low, medium, or high." }),
+            );
+        }
+        None => state
+            .effort
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| "medium".to_string()),
+    };
+
+    if let Ok(mut guard) = state.effort.lock() {
+        *guard = effort.clone();
+    }
+
+    let Some(manager) = state.live_manager.clone() else {
+        return json_response(
+            &state,
+            StatusCode::OK,
+            json!({
+                "orchestrator": orchestrator,
+                "effort": effort,
+                "take_id": Value::Null,
+                "mode": state.config.intro.mode,
+            }),
+        );
+    };
 
     match manager
         .switch_orchestrator(&state, orchestrator.clone())
@@ -644,6 +691,7 @@ pub(crate) async fn switch_orchestrator(
             StatusCode::OK,
             json!({
                 "orchestrator": orchestrator,
+                "effort": effort,
                 "take_id": take_id,
             }),
         ),
@@ -653,6 +701,79 @@ pub(crate) async fn switch_orchestrator(
             json!({ "error": "switch_failed", "message": msg }),
         ),
     }
+}
+
+pub(crate) async fn fork_take(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    if body.len() > 64 * 1024 {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Fork request payload too large." }),
+        );
+    }
+    let req = if body.is_empty() {
+        ForkTakeRequest {
+            title: None,
+            messages: Vec::new(),
+        }
+    } else {
+        let Ok(parsed) = serde_json::from_slice::<ForkTakeRequest>(&body) else {
+            return json_response(
+                &state,
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "bad_request", "message": "Invalid fork JSON payload." }),
+            );
+        };
+        parsed
+    };
+
+    if let Some(manager) = state.live_manager.clone()
+        && let Err(msg) = manager.start_fresh_take(&state).await
+    {
+        return json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "fork_failed", "message": msg }),
+        );
+    }
+
+    let title = req
+        .title
+        .map(|s| redact_string(s.trim()).0)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Forked thread".to_string());
+    let mut lines = vec![format!("[Forked Thread: {title}]")];
+    let kept: Vec<&ForkMessageItem> = req.messages.iter().take(40).collect();
+    for item in &kept {
+        let role = match item.role.trim().to_ascii_lowercase().as_str() {
+            "user" => "User",
+            "assistant" => "Assistant",
+            _ => "Context",
+        };
+        let snippet = truncate_chars(&redact_string(&item.text).0, 320);
+        if !snippet.is_empty() {
+            lines.push(format!("- {role}: {snippet}"));
+        }
+    }
+    lines.push("\nContinue from this checkpoint:".to_string());
+
+    json_response(
+        &state,
+        StatusCode::OK,
+        json!({
+            "ok": true,
+            "title": title,
+            "forked_messages": kept.len(),
+            "seed_prompt": lines.join("\n"),
+        }),
+    )
 }
 
 #[derive(Debug, Serialize)]

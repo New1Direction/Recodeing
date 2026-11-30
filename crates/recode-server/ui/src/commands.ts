@@ -105,10 +105,10 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
   {
     name: "mode",
     aliases: ["orch"],
-    usage: "/mode <fast|plan|auto|team|pipeline>",
-    description: "Switch live orchestrator mode",
+    usage: "/mode <rush|smart|deep|plan|auto>",
+    description: "Switch agent mode (Rush, Smart, Deep, Plan, or Auto)",
     category: "agents",
-    argHint: "fast | plan | auto | team | pipeline",
+    argHint: "rush | smart | deep | plan | auto",
   },
   {
     name: "model",
@@ -192,12 +192,48 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
   },
   {
     name: "oracle",
-    aliases: ["reason", "deep"],
+    aliases: ["reason"],
     usage: "/oracle <question>",
     description:
-      "Escalate a complex debugging or architecture question to deep reasoning",
+      "Run read-only deep reasoning & architectural review over the codebase",
     category: "agents",
     argHint: "<question>",
+  },
+  {
+    name: "librarian",
+    aliases: ["lib", "docs"],
+    usage: "/librarian <query>",
+    description:
+      "Search project files, manifests, and docs in a separate read-only context",
+    category: "agents",
+    argHint: "<query>",
+  },
+  {
+    name: "review",
+    aliases: ["rev"],
+    usage: "/review [path]",
+    description:
+      "Run structured diff review for bugs, safety risks, and quick fixes",
+    category: "workspace",
+    argHint: "[path]",
+  },
+  {
+    name: "fork",
+    aliases: [],
+    usage: "/fork [note]",
+    description:
+      "Fork the current conversation into a fresh branch thread",
+    category: "session",
+    argHint: "[note]",
+  },
+  {
+    name: "toolbox",
+    aliases: ["rules", "skills"],
+    usage: "/toolbox",
+    description:
+      "Open Agents -> Tools & Rules (AGENTS.md, glob rules, skills, toolbox scripts)",
+    category: "workspace",
+    argHint: "",
   },
   {
     name: "split",
@@ -255,11 +291,11 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
   {
     name: "export",
     aliases: ["zip", "download"],
-    usage: "/export",
+    usage: "/export [md|html|zip]",
     description:
-      "Download in-browser OPFS workspace files as recodeing-workspace.zip",
-    category: "workspace",
-    argHint: "",
+      "Export conversation as Markdown/HTML or download workspace .zip",
+    category: "session",
+    argHint: "md | html | zip",
   },
   {
     name: "help",
