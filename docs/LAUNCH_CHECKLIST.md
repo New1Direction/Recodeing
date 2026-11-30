@@ -11,10 +11,10 @@ results, and unresolved problems alongside the release you plan to publish.
 - [ ] Inspect the bundled evidence archives and generated assets for private project data,
       credentials, and usage rights. Automated secret scans do not establish that they are safe.
 - [ ] Confirm the rights and attribution for all Recodeing sources, including the workspace
-      runtime's [imported history](MERGE_NOTES.md), and review third-party notices. Choose and
-      include appropriate root license texts. Workspace package metadata currently declares
-      `MIT OR Apache-2.0`; the checkout does not include root license texts and the workspace
-      runtime has its own metadata and attribution.
+      runtime's [imported history](MERGE_NOTES.md), and review third-party notices. Root license
+      texts (`LICENSE-MIT`, `LICENSE-APACHE`) match the declared `MIT OR Apache-2.0`; the
+      workspace runtime's own metadata, its attribution, and a third-party notice file still
+      need review.
 - [ ] Choose a private security-reporting channel and make sure the instructions in
       [SECURITY.md](../SECURITY.md) work for people outside the project.
 - [ ] Decide what will be distributed. The documented first run currently builds from source;
