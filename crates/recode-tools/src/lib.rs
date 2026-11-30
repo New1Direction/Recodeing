@@ -16,6 +16,7 @@ mod files;
 mod find;
 pub mod sandbox;
 mod search;
+mod symbols;
 mod vm;
 
 pub use command::{Booth, ExecutionOptions, ReadPolicy};

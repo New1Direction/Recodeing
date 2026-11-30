@@ -79,7 +79,8 @@ async fn keyless_chat_round_trip_replays_the_original_assistant_and_tool_result(
     assert_eq!(sent[0].path, "/v1/chat/completions");
     assert_eq!(sent[0].header("authorization"), None);
     let initial = sent[0].json();
-    assert_eq!(initial["stream"], false);
+    assert_eq!(initial["stream"], true);
+    assert_eq!(initial["stream_options"]["include_usage"], true);
     assert_eq!(initial["tools"][0]["function"]["name"], "read_file");
     let follow_up = sent[1].json();
     assert_eq!(follow_up["messages"][2], assistant);
@@ -260,15 +261,21 @@ async fn unsupported_controls_and_missing_credentials_fail_before_sending() {
         &HttpOptions::default(),
     )
     .unwrap();
-    request.show_thinking = true;
+    request.tempo = recode_core::Tempo::Brisk;
     assert!(
         local
             .stream(request.clone(), CancellationToken::new())
             .await
             .is_err()
     );
-    request.show_thinking = false;
-    request.effort = Some(recode_core::Effort::Medium);
+    request.tempo = recode_core::Tempo::Steady;
+    request
+        .messages
+        .push(Message::user_blocks(vec![Block::Document {
+            media_type: "application/pdf".into(),
+            data: "aGVsbG8=".into(),
+            name: Some("a.pdf".into()),
+        }]));
     assert!(
         local
             .stream(request, CancellationToken::new())
@@ -299,4 +306,82 @@ async fn a_lost_response_is_not_retried() {
             .is_err()
     );
     assert_eq!(server.hits(), 1);
+}
+
+#[tokio::test]
+async fn sse_streams_reasoning_text_tool_calls_and_images() {
+    use futures_util::StreamExt;
+    use recode_core::{Effort, ImageSource, StreamEvent};
+
+    let sse = concat!(
+        "data: {\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"reasoning_content\":\"Thinking...\"}}]}\n\n",
+        "data: {\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Checking \"}}]}\n\n",
+        "data: {\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"repo.\"}}]}\n\n",
+        "data: {\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_42\",\"type\":\"function\",\"function\":{\"name\":\"list_symbols\",\"arguments\":\"{\\\"path\\\":\\\"\"}}]}}]}\n\n",
+        "data: {\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"src\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n",
+        "data: {\"model\":\"gpt-4o\",\"choices\":[],\"usage\":{\"prompt_tokens\":50,\"prompt_tokens_details\":{\"cached_tokens\":10},\"completion_tokens\":20,\"completion_tokens_details\":{\"reasoning_tokens\":7}}}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let server = TestServer::start(vec![Reply::sse(sse.as_bytes(), 23)]).await;
+    let provider = OpenAiChatProvider::new(
+        ConnectionSpec::new("openrouter", ConnectionKind::OpenaiChat, server.url()),
+        &HttpOptions::default(),
+    )
+    .unwrap();
+    let mut request = ModelRequest::simple(
+        "gpt-4o",
+        Channel::Main,
+        "sys",
+        vec![Message::user_blocks(vec![
+            Block::text("Inspect this screenshot"),
+            Block::Image {
+                source: ImageSource::Base64 {
+                    media_type: "image/png".into(),
+                    data: "AAAA".into(),
+                },
+            },
+        ])],
+    );
+    request.effort = Some(Effort::High);
+    request.show_thinking = true;
+
+    let mut stream = provider
+        .stream(request, CancellationToken::new())
+        .await
+        .unwrap();
+    let mut saw_thinking = false;
+    let mut saw_text = String::new();
+    let mut done = None;
+    while let Some(item) = stream.next().await {
+        match item.unwrap() {
+            StreamEvent::Thinking { delta, .. } => {
+                assert_eq!(delta, "Thinking...");
+                saw_thinking = true;
+            }
+            StreamEvent::Text { delta, .. } => saw_text.push_str(&delta),
+            StreamEvent::Done { completion } => done = Some(*completion),
+            _ => {}
+        }
+    }
+    assert!(saw_thinking);
+    assert_eq!(saw_text, "Checking repo.");
+    let completion = done.expect("completion");
+    assert_eq!(completion.stop, StopReason::ToolUse);
+    assert_eq!(completion.usage.input, Some(40));
+    assert_eq!(completion.usage.cache_read, Some(10));
+    assert_eq!(completion.usage.output, Some(20));
+    assert_eq!(completion.usage.reasoning, Some(7));
+    assert_eq!(completion.message.tool_calls().len(), 1);
+    assert_eq!(completion.message.tool_calls()[0].name, "list_symbols");
+    assert_eq!(completion.message.tool_calls()[0].input, json!({"path": "src"}));
+
+    let req = &server.requests()[0];
+    let sent = req.json();
+    assert_eq!(sent["stream"], true);
+    assert_eq!(sent["reasoning_effort"], "high");
+    assert_eq!(sent["messages"][1]["content"][1]["type"], "image_url");
+    assert_eq!(
+        sent["messages"][1]["content"][1]["image_url"]["url"],
+        "data:image/png;base64,AAAA"
+    );
 }

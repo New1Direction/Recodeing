@@ -389,7 +389,12 @@ impl AgentProfile {
             Self::Investigator | Self::TestScout | Self::Reviewer => {
                 matches!(
                     name,
-                    "list_files" | "read_file" | "search_code" | "find_files" | "batch_read"
+                    "list_files"
+                        | "read_file"
+                        | "search_code"
+                        | "find_files"
+                        | "list_symbols"
+                        | "batch_read"
                 )
             }
             Self::Builder => matches!(
@@ -398,6 +403,7 @@ impl AgentProfile {
                     | "read_file"
                     | "search_code"
                     | "find_files"
+                    | "list_symbols"
                     | "batch_read"
                     | "write_file"
                     | "edit_file"
@@ -2703,7 +2709,12 @@ fn is_parallel_readonly_call(call: &ToolCall, tools: &mcp::Snapshot) -> bool {
     }
     if !matches!(
         call.name.as_str(),
-        "list_files" | "read_file" | "search_code" | "find_files" | "preview_patch"
+        "list_files"
+            | "read_file"
+            | "search_code"
+            | "find_files"
+            | "list_symbols"
+            | "preview_patch"
     ) {
         return false;
     }

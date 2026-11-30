@@ -316,6 +316,8 @@ const ui = Object.fromEntries(
     "shortcuts-trigger",
     "shortcuts-modal",
     "shortcuts-close-btn",
+    "composer-at-btn",
+    "composer-slash-btn",
     "cmdk-modal",
     "cmdk-input",
     "cmdk-list",
@@ -1064,6 +1066,14 @@ function setStatus(label, description = "One local agent session") {
   ui["summary-detail"].textContent = description;
 }
 
+let pendingAttachments = [];
+
+function syncComposerReadyState() {
+  if (!ui.composer) return;
+  const hasInput = Boolean(ui.prompt?.value?.trim() || pendingAttachments.length > 0);
+  ui.composer.classList.toggle("has-input", hasInput);
+}
+
 function controls() {
   ui.send.disabled = !connected || !ready || finishing || ended;
   ui.send.title = active ? "Queue next (Enter)" : "Send (Enter)";
@@ -1074,12 +1084,14 @@ function controls() {
   if (ui["orchestrator-btn"]) {
     ui["orchestrator-btn"].disabled = !connected || !ready || finishing || ended || active;
   }
+  syncComposerReadyState();
 }
 
 function renderOrchestratorUi(mode) {
   const normalized = mode === "fast" ? "rush" : mode === "team" ? "deep" : mode;
   const key = ORCHESTRATORS[normalized] ? normalized : "smart";
   activeOrchestrator = key;
+  if (ui.composer) ui.composer.dataset.orchMode = key;
   globalThis.__recodeSessionPrefs = { mode: key, effort: activeEffort };
   const spec = ORCHESTRATORS[key];
 
@@ -3067,6 +3079,8 @@ function applyAtSelection(path) {
   const nextPos = tok.start + path.length + 2;
   ta.selectionStart = ta.selectionEnd = nextPos;
   hideAtPalette();
+  syncPromptRows();
+  syncComposerReadyState();
   ta.focus();
 }
 
@@ -3124,6 +3138,38 @@ ui.prompt.addEventListener("input", () => {
   updateSlashPalette();
   updateAtPalette();
   syncBangShellState();
+  syncComposerReadyState();
+});
+
+ui["composer-at-btn"]?.addEventListener("click", () => {
+  if (!ui.prompt || ui.prompt.disabled) return;
+  hideSlashPalette();
+  const val = ui.prompt.value;
+  if (!val || /\s$/.test(val)) {
+    ui.prompt.value = `${val}@`;
+  } else if (!/(?:^|\s)@[A-Za-z0-9_./-]*$/.test(val)) {
+    ui.prompt.value = `${val} @`;
+  }
+  const pos = ui.prompt.value.length;
+  ui.prompt.setSelectionRange(pos, pos);
+  syncPromptRows();
+  syncComposerReadyState();
+  updateAtPalette();
+  ui.prompt.focus();
+});
+
+ui["composer-slash-btn"]?.addEventListener("click", () => {
+  if (!ui.prompt || ui.prompt.disabled) return;
+  hideAtPalette();
+  if (!ui.prompt.value.trim().startsWith("/")) {
+    ui.prompt.value = "/";
+  }
+  const pos = ui.prompt.value.length;
+  ui.prompt.setSelectionRange(pos, pos);
+  syncPromptRows();
+  syncComposerReadyState();
+  updateSlashPalette();
+  ui.prompt.focus();
 });
 
 const heldSteerKeys = new Set();
@@ -3503,7 +3549,13 @@ document.addEventListener("click", (event) => {
     closeSplitMenu();
   }
   const sPal = ui["slash-palette"];
-  if (sPal && !sPal.hidden && !sPal.contains(event.target) && event.target !== ui.prompt) {
+  if (
+    sPal &&
+    !sPal.hidden &&
+    !sPal.contains(event.target) &&
+    event.target !== ui.prompt &&
+    !ui["composer-slash-btn"]?.contains(event.target)
+  ) {
     hideSlashPalette();
   }
 });
@@ -10683,7 +10735,6 @@ ui["changes-review-btn"]?.addEventListener("click", () => void runChangesReview(
 
 // ---------- Leapfrog Upgrades: Toasts/Notifications, !Shell, Vision, Plan Gate, Diff Comments & PR/CI, Worktree Command Center, Hooks & Gates, Automations ----------
 let desktopNotifyEnabled = false;
-let pendingAttachments = [];
 let pendingDiffComments = [];
 let threadsState = [];
 let threadsPollTimer = null;

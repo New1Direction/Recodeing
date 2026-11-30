@@ -14,7 +14,7 @@ use recode_core::{
 };
 use recode_ext::settings::{self, LoadedSettings};
 use recode_llm::{
-    AnthropicOptions, AnthropicProvider, ConnectionSpec, HttpOptions, MockProvider,
+    AnthropicOptions, AnthropicProvider, ConnectionSpec, GeminiProvider, HttpOptions, MockProvider,
     OpenAiChatProvider, OpenAiResponsesProvider, ThinkingConfig,
 };
 use recode_store::{ReelEntry, ReelPage, ReelQuery, Store};
@@ -341,6 +341,12 @@ enum Command {
         #[command(subcommand)]
         action: skill_review::Action,
     },
+    /// Check configured providers, local models, or save API keys to the 0600 lockbox.
+    Setup {
+        /// Probe credentials and local model endpoints without interactive prompts.
+        #[arg(long)]
+        check: bool,
+    },
     /// Plan and control an explicitly configured ImOrb swarm.
     Imorb {
         #[command(subcommand)]
@@ -366,6 +372,7 @@ enum GateArg {
 enum ProviderArg {
     Anthropic,
     Openai,
+    Gemini,
     Local,
     Openrouter,
 }
@@ -374,6 +381,7 @@ fn parse_provider_arg(raw: &str) -> Option<ProviderArg> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "anthropic" | "claude" => Some(ProviderArg::Anthropic),
         "openai" => Some(ProviderArg::Openai),
+        "gemini" | "google" => Some(ProviderArg::Gemini),
         "openrouter" => Some(ProviderArg::Openrouter),
         "local" => Some(ProviderArg::Local),
         _ => None,
@@ -557,6 +565,28 @@ fn make_provider_with_settings(
         }
         spec = apply_connection_headers(spec, conn)?;
         Ok(Arc::new(OpenAiResponsesProvider::new(spec, &http)?))
+    } else if matches!(provider, ProviderArg::Gemini) {
+        let conn = settings.routing.connections.get("gemini");
+        let base_url = non_empty_env("GEMINI_BASE_URL")
+            .or_else(|| conn.and_then(|c| c.base_url.clone()).filter(|u| !u.trim().is_empty()))
+            .unwrap_or_else(|| recode_llm::routing::GOOGLE_BASE_URL.to_owned());
+        let gemini_key = resolve_credential("GEMINI_API_KEY");
+        let google_key = resolve_credential("GOOGLE_API_KEY");
+        let conn_key_env = conn.and_then(|c| c.key_env.as_deref());
+        let conn_key = conn_key_env.and_then(resolve_credential);
+        if gemini_key.is_none() && google_key.is_none() && conn_key.is_none() {
+            bail!(
+                "set GEMINI_API_KEY or GOOGLE_API_KEY (or run `recode setup`) to use Gemini"
+            );
+        }
+        let mut spec = ConnectionSpec::new("gemini", ConnectionKind::Gemini, base_url)
+            .with_key("GEMINI_API_KEY", gemini_key.as_deref())
+            .with_key("GOOGLE_API_KEY", google_key.as_deref());
+        if let Some(key_env) = conn_key_env {
+            spec = spec.with_key(key_env, conn_key.as_deref());
+        }
+        spec = apply_connection_headers(spec, conn)?;
+        Ok(Arc::new(GeminiProvider::new(spec, &http)?))
     } else {
         let spec = match provider {
             ProviderArg::Local => {
@@ -745,6 +775,7 @@ async fn run_cli() -> Result<()> {
                 let provider_name = match provider {
                     ProviderArg::Anthropic => "anthropic",
                     ProviderArg::Openai => "openai",
+                    ProviderArg::Gemini => "gemini",
                     ProviderArg::Local => "local",
                     ProviderArg::Openrouter => "openrouter",
                 };
@@ -787,6 +818,12 @@ async fn run_cli() -> Result<()> {
                     if resolve_credential("OPENAI_API_KEY").is_some() {
                         push_model("openai", "gpt-5");
                         push_model("openai", "gpt-5-mini");
+                    }
+                    if resolve_credential("GEMINI_API_KEY").is_some()
+                        || resolve_credential("GOOGLE_API_KEY").is_some()
+                    {
+                        push_model("gemini", "gemini-2.5-pro");
+                        push_model("gemini", "gemini-2.5-flash");
                     }
                     if resolve_credential("OPENROUTER_API_KEY").is_some() {
                         push_model("openrouter", "anthropic/claude-sonnet-4");
@@ -902,6 +939,7 @@ async fn run_cli() -> Result<()> {
             Command::Mcp { action } => mcp::run(action).await,
             Command::Patch { action } => patch_review::run(action),
             Command::Skills { action } => skill_review::run(action).await,
+            Command::Setup { check } => run_setup(check).await,
             Command::Imorb { action } => imorb::run(action),
         };
     }
@@ -1445,6 +1483,7 @@ async fn run_cli() -> Result<()> {
         None => match args.provider {
             ProviderArg::Anthropic => "claude-sonnet-5-5".into(),
             ProviderArg::Openai => "gpt-6-sol".into(),
+            ProviderArg::Gemini => "gemini-2.5-pro".into(),
             ProviderArg::Local | ProviderArg::Openrouter if args.mock.is_some() => "mock".into(),
             ProviderArg::Local | ProviderArg::Openrouter => {
                 bail!("pass --model for the selected provider")
@@ -2156,6 +2195,7 @@ async fn run_cli() -> Result<()> {
                 let provider_label = match args.provider {
                     ProviderArg::Anthropic => "anthropic",
                     ProviderArg::Openai => "openai",
+                    ProviderArg::Gemini => "gemini",
                     ProviderArg::Openrouter => "openrouter",
                     ProviderArg::Local => "local",
                 };
@@ -2604,10 +2644,22 @@ fn print_local_readiness(args: &Args) {
             }
             ProviderArg::Openai => {
                 println!("Provider: OpenAI");
-                if env_has_value("OPENAI_API_KEY") {
+                if resolve_credential("OPENAI_API_KEY").is_some() {
                     println!("OPENAI_API_KEY: configured (value not shown).");
                 } else {
                     println!("OPENAI_API_KEY: missing; set it to use OpenAI.");
+                }
+            }
+            ProviderArg::Gemini => {
+                println!("Provider: Google Gemini");
+                if resolve_credential("GEMINI_API_KEY").is_some()
+                    || resolve_credential("GOOGLE_API_KEY").is_some()
+                {
+                    println!("Gemini credential: configured (value not shown).");
+                } else {
+                    println!(
+                        "Gemini credential: missing; set GEMINI_API_KEY or GOOGLE_API_KEY."
+                    );
                 }
             }
             ProviderArg::Local => {
@@ -2640,6 +2692,9 @@ fn print_local_readiness(args: &Args) {
             ProviderArg::Openai => {
                 println!("Model: repository default gpt-6-sol; availability was not verified.")
             }
+            ProviderArg::Gemini => {
+                println!("Model: repository default gemini-2.5-pro; availability was not verified.")
+            }
             ProviderArg::Local | ProviderArg::Openrouter => {
                 println!("Model: missing; pass --model or set RECODE_MODEL.")
             }
@@ -2669,6 +2724,137 @@ fn print_local_readiness(args: &Args) {
             "not found on PATH"
         }
     );
+}
+
+async fn probe_loopback_models(host_port: &str, path: &str, array_key: &str) -> Option<usize> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let timeout = std::time::Duration::from_millis(750);
+    let mut stream = tokio::time::timeout(timeout, tokio::net::TcpStream::connect(host_port))
+        .await
+        .ok()?
+        .ok()?;
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\nAccept: application/json\r\n\r\n"
+    );
+    tokio::time::timeout(timeout, stream.write_all(request.as_bytes()))
+        .await
+        .ok()?
+        .ok()?;
+    let mut raw = Vec::new();
+    let _ = tokio::time::timeout(timeout, (&mut stream).take(128 * 1024).read_to_end(&mut raw)).await;
+    let text = std::str::from_utf8(&raw).ok()?;
+    let body = text.split_once("\r\n\r\n")?.1;
+    let parsed: serde_json::Value = serde_json::from_str(body.trim()).ok()?;
+    parsed.get(array_key)?.as_array().map(Vec::len)
+}
+
+fn secret_status(
+    dirs: Option<&Dirs>,
+    lockbox: &std::collections::BTreeMap<String, String>,
+    keys: &[&str],
+) -> &'static str {
+    for key in keys {
+        if non_empty_env(key).is_some() {
+            return "configured (env)";
+        }
+        if lockbox.get(*key).is_some_and(|v| !v.trim().is_empty())
+            || recode_ext::secrets::resolve(dirs, key).is_some()
+        {
+            return "configured (lockbox)";
+        }
+    }
+    "missing"
+}
+
+fn format_setup_report(
+    dirs: Option<&Dirs>,
+    ollama_models: Option<usize>,
+    lmstudio_models: Option<usize>,
+) -> String {
+    let lockbox = dirs
+        .map(recode_ext::secrets::load)
+        .unwrap_or_default();
+    let providers = [
+        ("Anthropic", &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"][..]),
+        ("OpenAI", &["OPENAI_API_KEY"][..]),
+        ("Google Gemini", &["GEMINI_API_KEY", "GOOGLE_API_KEY"][..]),
+        ("OpenRouter", &["OPENROUTER_API_KEY"][..]),
+    ];
+    let mut lines = Vec::new();
+    lines.push("Recodeing Setup Check".to_string());
+    lines.push("---------------------".to_string());
+    lines.push("Cloud Providers:".to_string());
+    for (name, keys) in providers {
+        let status = secret_status(dirs, &lockbox, keys);
+        lines.push(format!("  {name:<15} {status}  ({})", keys.join(" / ")));
+    }
+    lines.push(String::new());
+    lines.push("Local Model Servers:".to_string());
+    match ollama_models {
+        Some(count) => lines.push(format!("  Ollama          running on 127.0.0.1:11434 ({count} models)")),
+        None => lines.push("  Ollama          not detected on 127.0.0.1:11434".to_string()),
+    }
+    match lmstudio_models {
+        Some(count) => lines.push(format!("  LM Studio       running on 127.0.0.1:1234 ({count} models)")),
+        None => lines.push("  LM Studio       not detected on 127.0.0.1:1234".to_string()),
+    }
+    lines.push(String::new());
+    lines.push("Quick Start:".to_string());
+    lines.push("  recode --provider anthropic          # Claude".to_string());
+    lines.push("  recode --provider openai             # OpenAI".to_string());
+    lines.push("  recode --provider gemini             # Google Gemini".to_string());
+    lines.push("  recode --provider local --model <m>  # Ollama / LM Studio".to_string());
+    lines.push("  recode dashboard --demo              # Instant Browser OS walkthrough".to_string());
+    lines.join("\n")
+}
+
+async fn run_setup(check: bool) -> Result<()> {
+    let dirs = Dirs::from_env().ok();
+    let (ollama, lmstudio) = tokio::join!(
+        probe_loopback_models("127.0.0.1:11434", "/api/tags", "models"),
+        probe_loopback_models("127.0.0.1:1234", "/v1/models", "data"),
+    );
+    println!("{}", format_setup_report(dirs.as_ref(), ollama, lmstudio));
+
+    if check || !io::stdin().is_terminal() {
+        return Ok(());
+    }
+
+    let Some(dirs) = dirs else {
+        println!("\nCould not resolve user config directory; set environment variables directly.");
+        return Ok(());
+    };
+    println!();
+    println!("Save an API key to your 0600 lockbox ({}):", dirs.secrets_file().display());
+    println!("  1) Anthropic (ANTHROPIC_API_KEY)");
+    println!("  2) OpenAI (OPENAI_API_KEY)");
+    println!("  3) Google Gemini (GEMINI_API_KEY)");
+    println!("  4) OpenRouter (OPENROUTER_API_KEY)");
+    print!("Select 1-4 to save a key (or press Enter to finish): ");
+    io::stdout().flush()?;
+
+    let mut choice = String::new();
+    io::stdin().lock().read_line(&mut choice)?;
+    let key_name = match choice.trim() {
+        "1" => "ANTHROPIC_API_KEY",
+        "2" => "OPENAI_API_KEY",
+        "3" => "GEMINI_API_KEY",
+        "4" => "OPENROUTER_API_KEY",
+        _ => return Ok(()),
+    };
+
+    print!("Paste {key_name}: ");
+    io::stdout().flush()?;
+    let mut secret = String::new();
+    io::stdin().lock().read_line(&mut secret)?;
+    let trimmed = secret.trim();
+    if trimmed.is_empty() {
+        println!("Skipped (empty input).");
+        return Ok(());
+    }
+    recode_ext::secrets::set(&dirs, key_name, Some(trimmed)).map_err(anyhow::Error::msg)?;
+    println!("Saved {key_name} to {}.", dirs.secrets_file().display());
+    Ok(())
 }
 
 fn env_has_value(name: &str) -> bool {
@@ -3692,5 +3878,22 @@ mod choice_tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn cli_accepts_setup_check_and_gemini_provider() {
+        let setup = Args::try_parse_from(["recode", "setup", "--check"])
+            .expect("recode setup --check should parse cleanly");
+        assert!(matches!(setup.command, Some(Command::Setup { check: true })));
+
+        let gemini = Args::try_parse_from(["recode", "--provider", "gemini", "--doctor"])
+            .expect("recode --provider gemini --doctor should parse cleanly");
+        assert!(matches!(gemini.provider, ProviderArg::Gemini));
+        assert!(matches!(parse_provider_arg("google"), Some(ProviderArg::Gemini)));
+
+        let report = format_setup_report(None, Some(2), None);
+        assert!(report.contains("Google Gemini"));
+        assert!(report.contains("Ollama          running on 127.0.0.1:11434 (2 models)"));
+        assert!(report.contains("LM Studio       not detected on 127.0.0.1:1234"));
     }
 }
