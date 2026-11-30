@@ -372,6 +372,13 @@ const ui = Object.fromEntries(
     "editor-save-btn",
     "editor-ask-btn",
     "editor-run-btn",
+    "rail-new-chat-btn",
+    "rail-convs-list",
+    "chat-changes-bar",
+    "chat-changes-count",
+    "chat-changes-add",
+    "chat-changes-del",
+    "chat-changes-review-btn",
     "editor-delete-btn",
     "editor-gutter",
     "editor-tabs",
@@ -606,6 +613,93 @@ let selectedCliTool = "claude";
 let selectedCliMode = "turn";
 let cliRunning = false;
 let cliPollTimer = null;
+let activeThreadTitle = "";
+const toolRowMap = new Map();
+
+function formatToolActionSummary(name, input, phase) {
+  const n = safe(name || "Tool");
+  let detailLabel = "";
+  if (input && typeof input === "object") {
+    if (typeof input.path === "string" && input.path) {
+      detailLabel = input.path;
+    } else if (Array.isArray(input.edits) && input.edits.length > 0) {
+      const firstPath = safe(input.edits[0]?.path || "");
+      detailLabel = input.edits.length === 1
+        ? firstPath
+        : `${firstPath} (+${input.edits.length - 1} more)`;
+    } else if (typeof input.question === "string" && input.question) {
+      detailLabel = input.question;
+    } else if (typeof input.command === "string" && input.command) {
+      detailLabel = input.command;
+    }
+  }
+  const verbMap = {
+    read_file: "Read",
+    write_file: "Wrote",
+    edit_file: "Edited",
+    patch_files: "Edited",
+    list_files: "Listed",
+    find_files: "Found",
+    ask_choice: "Asked",
+  };
+  const verb = verbMap[n] || n;
+  const base = detailLabel ? `${verb} ${detailLabel}` : verb;
+  if (phase === "running") return `${base}…`;
+  return base;
+}
+
+function setActiveThreadTitle(rawText) {
+  const clean = safe(rawText || "").replace(/\s+/g, " ").trim();
+  if (!clean || activeThreadTitle) return;
+  activeThreadTitle = clean.length > 52 ? `${clean.slice(0, 49)}…` : clean;
+  if (currentView === "session" && ui["breadcrumb-view"]) {
+    ui["breadcrumb-view"].textContent = activeThreadTitle;
+  }
+}
+
+function formatRelativeAge(tsMs) {
+  const n = Number(tsMs || 0);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const secs = Math.max(1, Math.floor((Date.now() - n) / 1000));
+  if (secs < 60) return `${secs}s`;
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  return `${Math.floor(hrs / 24)}d`;
+}
+
+function renderRailConversations(takes) {
+  const host = ui["rail-convs-list"];
+  if (!host) return;
+  host.replaceChildren();
+  const list = Array.isArray(takes) ? takes.slice(0, 6) : [];
+  if (list.length === 0) {
+    host.hidden = true;
+    return;
+  }
+  const label = document.createElement("div");
+  label.className = "rail-group-label";
+  label.textContent = "Conversations";
+  host.append(label);
+  for (const take of list) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "rail-conv-item";
+    const t = document.createElement("span");
+    t.className = "rail-conv-title";
+    t.textContent = safe(take.title || take.preview || "Saved conversation");
+    const age = document.createElement("span");
+    age.className = "rail-conv-age";
+    age.textContent = formatRelativeAge(take.updated_at_ms || take.created_at_ms) || "";
+    btn.append(t, age);
+    btn.addEventListener("click", () => {
+      pendingAction = resumeTake(take.id);
+    });
+    host.append(btn);
+  }
+  host.hidden = false;
+}
 
 const LAYOUT_STORAGE_KEY = "recode.layout.v1";
 const LAYOUT_DEFAULTS = {
@@ -916,8 +1010,12 @@ function syncRailVisibility() {
   const collapsed = Boolean(layoutState.railCollapsed);
   if (appShell) appShell.classList.toggle("rail-collapsed", collapsed);
   if (ui["rail-toggle"]) {
-    ui["rail-toggle"].setAttribute("aria-expanded", collapsed ? "false" : "true");
-    ui["rail-toggle"].classList.toggle("active", !collapsed);
+    const isNarrow = window.innerWidth <= 780;
+    const expanded = isNarrow
+      ? Boolean(appShell?.classList.contains("mobile-rail-open"))
+      : !collapsed;
+    ui["rail-toggle"].setAttribute("aria-expanded", expanded ? "true" : "false");
+    ui["rail-toggle"].classList.toggle("active", expanded);
   }
 }
 
@@ -991,6 +1089,11 @@ function applyLayoutState() {
 }
 
 function toggleRail() {
+  if (window.innerWidth <= 780 && appShell) {
+    appShell.classList.toggle("mobile-rail-open");
+    syncRailVisibility();
+    return;
+  }
   layoutState.railCollapsed = !layoutState.railCollapsed;
   applyLayoutState();
   saveLayoutState();
@@ -1088,9 +1191,11 @@ function switchView(view) {
     setLabsExpanded(true);
   }
   currentView = view;
+  if (appShell) appShell.classList.remove("mobile-rail-open");
   const map = getViewMap();
   if (ui["breadcrumb-view"] && map[view]) {
-    ui["breadcrumb-view"].textContent = map[view].label;
+    ui["breadcrumb-view"].textContent =
+      view === "session" && activeThreadTitle ? activeThreadTitle : map[view].label;
   }
   syncInspectorVisibility();
   syncSplitLayout();
@@ -1110,9 +1215,26 @@ function appendInlineMarkdown(parent, rawText) {
       parent.append(document.createTextNode(rawText.slice(last, match.index)));
     }
     if (match[1] !== undefined) {
-      const code = document.createElement("code");
-      code.textContent = match[1];
-      parent.append(code);
+      const token = match[1];
+      const looksLikePath =
+        /^(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,8}$/.test(token) ||
+        /^(?:README\.md|Cargo\.toml|package\.json|install\.sh)$/.test(token);
+      if (looksLikePath && typeof openEditorFile === "function") {
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "md-file-pill";
+        pill.textContent = token;
+        pill.title = `Open ${token} in Files`;
+        pill.addEventListener("click", () => {
+          switchView("files");
+          void openEditorFile(token, true);
+        });
+        parent.append(pill);
+      } else {
+        const code = document.createElement("code");
+        code.textContent = token;
+        parent.append(code);
+      }
     } else if (match[2] !== undefined && match[3] !== undefined) {
       let safeHref = null;
       try {
@@ -1138,11 +1260,11 @@ function appendInlineMarkdown(parent, rawText) {
       }
     } else if (match[4] !== undefined) {
       const strong = document.createElement("strong");
-      strong.textContent = match[4];
+      appendInlineMarkdown(strong, match[4]);
       parent.append(strong);
     } else if (match[5] !== undefined) {
       const em = document.createElement("em");
-      em.textContent = match[5];
+      appendInlineMarkdown(em, match[5]);
       parent.append(em);
     }
     last = tokenRe.lastIndex;
@@ -1301,6 +1423,47 @@ function createEntryElement(kind, title, tag, text, detail, options = {}) {
   ui["empty-state"].hidden = true;
   const row = document.createElement("article");
   row.className = `entry ${kind}`;
+
+  if (kind === "tool" || kind === "thinking") {
+    row.classList.add("activity-entry");
+    const fold = document.createElement("details");
+    fold.className = "activity-row";
+    const summary = document.createElement("summary");
+    summary.className = "activity-summary";
+    const labelSpan = document.createElement("span");
+    labelSpan.className = "activity-label";
+    labelSpan.textContent = safe(title || (kind === "thinking" ? "Thought" : "Tool"));
+    summary.append(labelSpan);
+    if (tag) {
+      const stateSpan = document.createElement("span");
+      stateSpan.className = `activity-state state-${safe(tag).replace(/[^a-z0-9_-]/gi, "")}`;
+      stateSpan.textContent = safe(tag);
+      summary.append(stateSpan);
+    }
+    const detailWrap = document.createElement("div");
+    detailWrap.className = "activity-detail";
+    if (options.diff && options.diff.kind === "diff" && typeof options.diff.unified === "string") {
+      const diffWrap = document.createElement("div");
+      diffWrap.className = "entry-body";
+      diffWrap.append(renderDiff(options.diff));
+      detailWrap.append(diffWrap);
+    } else if (text) {
+      const bodyEl = document.createElement("div");
+      bodyEl.className = "entry-body";
+      bodyEl.textContent = displayText(text);
+      detailWrap.append(bodyEl);
+    }
+    if (detail) {
+      const pre = document.createElement("pre");
+      pre.className = "activity-pre";
+      pre.textContent = displayText(detail);
+      detailWrap.append(pre);
+    }
+    fold.append(summary, detailWrap);
+    row.append(fold);
+    return row;
+  }
+
   const icon = document.createElement("div");
   icon.className = "entry-icon";
   icon.setAttribute("aria-hidden", "true");
@@ -1318,15 +1481,6 @@ function createEntryElement(kind, title, tag, text, detail, options = {}) {
     label.className = "entry-tag";
     label.textContent = safe(tag);
     head.append(label);
-  }
-  if (options.forkable !== false && (kind === "user" || kind === "assistant")) {
-    const forkBtn = document.createElement("button");
-    forkBtn.type = "button";
-    forkBtn.className = "entry-fork-btn";
-    forkBtn.textContent = "Fork";
-    forkBtn.title = "Fork conversation from this message into a fresh thread";
-    forkBtn.addEventListener("click", () => void forkFromEntry(row));
-    head.append(forkBtn);
   }
   body.append(head);
 
@@ -1370,8 +1524,130 @@ function createEntryElement(kind, title, tag, text, detail, options = {}) {
     if (strip.childElementCount > 0) body.append(strip);
   }
 
+  if (options.forkable !== false && kind === "assistant") {
+    const footer = document.createElement("div");
+    footer.className = "entry-footer";
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "entry-action-btn";
+    copyBtn.textContent = "Copy";
+    copyBtn.title = "Copy response";
+    copyBtn.addEventListener("click", () => {
+      const txt = body.querySelector(".entry-body")?.textContent || "";
+      if (txt && navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(txt).then(() => showMagicToast("Copied reply", ""));
+      }
+    });
+    const forkBtn = document.createElement("button");
+    forkBtn.type = "button";
+    forkBtn.className = "entry-action-btn entry-fork-btn";
+    forkBtn.textContent = "Fork";
+    forkBtn.title = "Fork conversation from this message into a fresh thread";
+    forkBtn.addEventListener("click", () => void forkFromEntry(row));
+    const timeSpan = document.createElement("span");
+    timeSpan.className = "entry-time";
+    timeSpan.textContent = "just now";
+    footer.append(copyBtn, forkBtn, timeSpan);
+    body.append(footer);
+  }
+
   row.append(icon, body);
   return row;
+}
+
+function upsertToolEntry(key, name, phase, inputOrDetail, diffObj) {
+  let existing = key ? toolRowMap.get(key) : null;
+  if (!existing && (phase === "running" || phase === "done" || phase === "error")) {
+    const targetName = name || "Tool";
+    for (const candidate of toolRowMap.values()) {
+      if (
+        candidate.row?.isConnected &&
+        candidate.name === targetName &&
+        (candidate.phase === "queued" || candidate.phase === "running")
+      ) {
+        existing = candidate;
+        if (key) toolRowMap.set(key, candidate);
+        break;
+      }
+    }
+  }
+  const parsedInput =
+    inputOrDetail && typeof inputOrDetail === "object" ? inputOrDetail : existing?.input || null;
+  const labelText = formatToolActionSummary(name || existing?.name || "Tool", parsedInput, phase);
+  const tagText = phase;
+  const detailText =
+    typeof inputOrDetail === "string"
+      ? inputOrDetail
+      : parsedInput
+        ? JSON.stringify(parsedInput, null, 2)
+        : existing?.detail || "";
+  if (existing && existing.row?.isConnected) {
+    existing.name = name || existing.name;
+    existing.phase = phase;
+    existing.input = parsedInput;
+    if (detailText) existing.detail = detailText;
+    const labelEl = existing.row.querySelector(".activity-label");
+    if (labelEl) labelEl.textContent = safe(labelText);
+    const stateEl = existing.row.querySelector(".activity-state");
+    if (stateEl) {
+      stateEl.className = `activity-state state-${safe(tagText).replace(/[^a-z0-9_-]/gi, "")}`;
+      stateEl.textContent = safe(tagText);
+    } else {
+      const sum = existing.row.querySelector(".activity-summary");
+      if (sum) {
+        const s = document.createElement("span");
+        s.className = `activity-state state-${safe(tagText).replace(/[^a-z0-9_-]/gi, "")}`;
+        s.textContent = safe(tagText);
+        sum.append(s);
+      }
+    }
+    const detailWrap = existing.row.querySelector(".activity-detail");
+    if (detailWrap) {
+      detailWrap.replaceChildren();
+      if (diffObj && diffObj.kind === "diff" && typeof diffObj.unified === "string") {
+        const diffEl = document.createElement("div");
+        diffEl.className = "entry-body";
+        diffEl.append(renderDiff(diffObj));
+        detailWrap.append(diffEl);
+      }
+      if (detailText) {
+        const pre = document.createElement("pre");
+        pre.className = "activity-pre";
+        pre.textContent = displayText(detailText);
+        detailWrap.append(pre);
+      }
+    }
+    return existing.row;
+  }
+  const row = entry("tool", labelText, tagText, "", detailText, { diff: diffObj });
+  if (key) {
+    toolRowMap.set(key, {
+      row,
+      name: name || "Tool",
+      phase,
+      input: parsedInput,
+      detail: detailText,
+    });
+  }
+  return row;
+}
+
+function finalizeActiveToolRows(finalPhase = "done") {
+  for (const item of toolRowMap.values()) {
+    if (!item.row?.isConnected) continue;
+    if (item.phase === "queued" || item.phase === "running") {
+      item.phase = finalPhase;
+      const labelEl = item.row.querySelector(".activity-label");
+      if (labelEl) {
+        labelEl.textContent = safe(formatToolActionSummary(item.name, item.input, finalPhase));
+      }
+      const stateEl = item.row.querySelector(".activity-state");
+      if (stateEl) {
+        stateEl.className = `activity-state state-${finalPhase}`;
+        stateEl.textContent = finalPhase;
+      }
+    }
+  }
 }
 
 function entry(kind, title, tag, text, detail, options = {}) {
@@ -1397,6 +1673,11 @@ function clearTimelineEntries() {
   for (const el of ui.timeline.querySelectorAll(".entry")) el.remove();
   entries = 0;
   trimmed = false;
+  activeThreadTitle = "";
+  toolRowMap.clear();
+  if (currentView === "session" && ui["breadcrumb-view"]) {
+    ui["breadcrumb-view"].textContent = "Chat";
+  }
   resetStreaming();
   ui["empty-state"].hidden = false;
 }
@@ -1539,6 +1820,7 @@ async function loadSavedTakes() {
   if (ui["saved-takes-card"]) ui["saved-takes-card"].hidden = true;
   if (sessionMode !== "live") {
     renderTakesInto(ui["saved-sessions-full-list"], [], false);
+    renderRailConversations([]);
     return;
   }
   try {
@@ -1551,6 +1833,7 @@ async function loadSavedTakes() {
     const takes = Array.isArray(data.takes) ? data.takes : [];
     renderTakesInto(ui["saved-takes-list"], takes, true);
     renderTakesInto(ui["saved-sessions-full-list"], takes, false);
+    renderRailConversations(takes);
   } catch {
     // Non-fatal UI refresh failure.
   }
@@ -1839,11 +2122,17 @@ function showReady(event) {
       ? "Project content may be sent to the selected provider and calls may cost money. Provider and model availability have not been verified; configured gate rules may allow calls."
       : "No AI provider is contacted. Scripted tool calls can still request project actions; gate rules apply.";
   ui["demo-note"].hidden = event.mode !== "demo";
+  if (ui["session-config"]) ui["session-config"].open = false;
   if (event.mode === "demo") {
-    const suggestion = document.querySelector(".suggestion");
-    if (suggestion) {
-      suggestion.dataset.prompt = "Help me choose a database";
-      suggestion.textContent = "Try the demo";
+    const sugButtons = document.querySelectorAll("#suggestions .suggestion");
+    if (sugButtons[0]) {
+      sugButtons[0].dataset.prompt =
+        "Add a TTL LRU cache and sliding-window rate limiter to src/server.py and add tests.";
+      sugButtons[0].textContent = "Build TTL cache & rate limiter";
+    }
+    if (sugButtons[1]) {
+      sugButtons[1].dataset.prompt = "Inspect the files in this workspace and explain the caching design.";
+      sugButtons[1].textContent = "Inspect workspace files";
     }
   }
   if (ui["orchestrator-wrap"]) {
@@ -2115,6 +2404,7 @@ function renderStoredOrLiveMessage(event) {
     for (const block of event.message.content) {
       if (block.type === "text" && typeof block.text === "string") {
         if (ui["session-config"]) ui["session-config"].open = false;
+        setActiveThreadTitle(block.text);
         entry(
           "user",
           "You",
@@ -2131,13 +2421,13 @@ function renderStoredOrLiveMessage(event) {
           typeof event.tool.display.unified === "string"
             ? event.tool.display
             : null;
-        entry(
-          block.is_error ? "warning" : "tool",
+        const callKey = block.tool_use_id || event.tool?.id || event.tool?.name || null;
+        upsertToolEntry(
+          callKey,
           event.tool?.name || "Tool result",
-          block.is_error ? "error" : "complete",
-          "",
+          block.is_error ? "error" : "done",
           content || "No text result reported.",
-          { diff },
+          diff,
         );
       }
     }
@@ -2178,12 +2468,12 @@ function renderStoredOrLiveMessage(event) {
           });
         }
       } else if (block.type === "tool_use") {
-        entry(
-          "tool",
+        upsertToolEntry(
+          block.id || block.name || null,
           block.name || "Tool",
-          "proposed",
-          "",
-          block.input ? JSON.stringify(block.input, null, 2) : "",
+          "queued",
+          block.input || null,
+          null,
         );
       }
     }
@@ -2277,6 +2567,7 @@ function onEvent(event) {
         break;
       case "idle":
         resetStreaming();
+        finalizeActiveToolRows("done");
         active = false;
         setStatus("Ready", "Waiting for your next instruction");
         controls();
@@ -2293,15 +2584,17 @@ function onEvent(event) {
       case "meter":
         showMeter(event);
         break;
-      case "tool_started":
-        entry(
-          "tool",
+      case "tool_started": {
+        const fallbackKey = event.call_id || event.id || event.name || null;
+        upsertToolEntry(
+          fallbackKey,
           event.name || "Tool",
-          "started",
-          "Passed gate checks and started.",
-          event.input ? JSON.stringify(event.input, null, 2) : "",
+          "running",
+          event.input || null,
+          null,
         );
         break;
+      }
       case "gate":
         if (event.verdict === "blocked") {
           entry(
@@ -2313,8 +2606,13 @@ function onEvent(event) {
         }
         break;
       case "notice":
-        if (typeof event.text === "string")
-          entry("tool", "Session", event.level || "notice", event.text);
+        if (typeof event.text === "string") {
+          if (/^Model response for step \d+ is arriving\.?$/.test(event.text.trim())) {
+            setStatus("Working", event.text.trim());
+          } else {
+            entry("tool", "Session", event.level || "notice", event.text);
+          }
+        }
         break;
       case "turn_failed":
         resetStreaming();
@@ -2328,6 +2626,7 @@ function onEvent(event) {
         break;
       case "turn_finished":
         resetStreaming();
+        finalizeActiveToolRows("done");
         void loadChanges(false);
         if (event.stop_reason === "cancelled") {
           active = false;
@@ -2406,6 +2705,7 @@ async function submitPromptText(text) {
     pendingAttachments = [];
     renderComposerAttachments();
     syncBangShellState();
+    setActiveThreadTitle(cleanText);
     entry("user", "You", "", cleanText || "[Image attachment]", "", { attachments: snapAttachments });
     const byok = window.RecodeWebGPU?.getByokConfig?.();
     const isByok = Boolean(window.RecodeWebGPU?.isByokActive?.());
@@ -2835,6 +3135,14 @@ ui["saved-sessions-new"]?.addEventListener("click", () => {
 });
 ui["sidebar-new-session"]?.addEventListener("click", () => {
   pendingAction = startNewSession();
+});
+ui["rail-new-chat-btn"]?.addEventListener("click", () => {
+  if (appShell) appShell.classList.remove("mobile-rail-open");
+  pendingAction = startNewSession();
+});
+ui["chat-changes-review-btn"]?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  ui["changes-trigger"]?.click();
 });
 ui["sidebar-handoff-session"]?.addEventListener("click", () => {
   pendingAction = performThreadHandoff("");
@@ -4732,6 +5040,21 @@ function renderChangesUi(data) {
   if (badge) {
     badge.hidden = files.length === 0;
     badge.textContent = String(files.length);
+  }
+  const totalAdded = files.reduce((acc, f) => acc + Number(f?.added || 0), 0);
+  const totalRemoved = files.reduce((acc, f) => acc + Number(f?.removed || 0), 0);
+  if (ui["chat-changes-bar"]) {
+    ui["chat-changes-bar"].hidden = files.length === 0;
+  }
+  if (ui["chat-changes-count"]) {
+    ui["chat-changes-count"].textContent =
+      files.length === 1 ? "1 file changed" : `${files.length} files changed`;
+  }
+  if (ui["chat-changes-add"]) {
+    ui["chat-changes-add"].textContent = `+${totalAdded}`;
+  }
+  if (ui["chat-changes-del"]) {
+    ui["chat-changes-del"].textContent = `-${totalRemoved}`;
   }
   if (ui["changes-branch-pill"]) {
     ui["changes-branch-pill"].textContent = safe(data.branch || (standaloneBrowserOs ? "browser-opfs" : "HEAD"));

@@ -72,6 +72,16 @@
           <kbd>⌘K</kbd>
         </button>
 
+        <button
+          type="button"
+          class="rail-new-chat-btn"
+          id="rail-new-chat-btn"
+          title="Start a fresh conversation"
+        >
+          <span aria-hidden="true">+</span>
+          <span>New Conversation</span>
+        </button>
+
         <nav class="rail-nav" role="tablist" aria-label="Dashboard views">
           <div class="rail-group-label">Workspace</div>
           <button
@@ -173,6 +183,7 @@
             <span class="rail-count-badge" id="rail-threads-badge" hidden>0</span>
           </button>
           <div class="rail-threads-mini" id="rail-threads-list" hidden></div>
+          <div class="rail-convs-list" id="rail-convs-list" hidden></div>
 
           <button
             type="button"
@@ -823,7 +834,7 @@
               <section class="demo-note" id="demo-note" hidden>
                 <strong>Demo mode</strong>
                 <p>
-                  Fixed scripted walkthrough in a temporary workspace. Send “Help me choose a database” to try it.
+                  No AI provider is contacted. Scripted multi-file Git showcase — click “Build TTL cache &amp; rate limiter” to try it.
                 </p>
               </section>
 
@@ -1050,6 +1061,23 @@
                 </div>
               </section>
 
+              <div class="chat-changes-bar" id="chat-changes-bar" hidden>
+                <div class="chat-changes-summary">
+                  <span class="chat-changes-count" id="chat-changes-count">0 files changed</span>
+                  <span class="chat-changes-stats">
+                    <span class="diff-stat-add" id="chat-changes-add">+0</span>
+                    <span class="diff-stat-del" id="chat-changes-del">-0</span>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  class="button secondary btn-xs chat-changes-review"
+                  id="chat-changes-review-btn"
+                >
+                  Review
+                </button>
+              </div>
+
               <form class="composer" id="composer">
                 <div
                   class="slash-palette"
@@ -1220,17 +1248,17 @@
                       title="Attach image (⌘V or drag & drop)"
                     >
                       <svg
-                        width="13"
-                        height="13"
+                        width="14"
+                        height="14"
                         viewBox="0 0 20 20"
                         fill="none"
                         stroke="currentColor"
-                        stroke-width="1.8"
+                        stroke-width="2"
                         stroke-linecap="round"
                         stroke-linejoin="round"
                         aria-hidden="true"
                       >
-                        <path d="M13.8 6.8l-5.6 5.6a2.1 2.1 0 1 0 3 3l6.4-6.4a4.2 4.2 0 1 0-6-6L4.6 10a6.3 6.3 0 0 0 9 9l5.2-5.2" />
+                        <path d="M10 4.2v11.6M4.2 10h11.6" />
                       </svg>
                     </button>
                     <input
@@ -1323,11 +1351,25 @@
                     </button>
                     <button
                       type="submit"
-                      class="button primary"
+                      class="button primary composer-send-btn"
                       id="send"
+                      aria-label="Send task"
+                      title="Send (⌘/Ctrl+Enter)"
                       disabled
                     >
-                      Send
+                      <svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 20 20"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2.1"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M10 15.5V4.5M5.2 9.3L10 4.5l4.8 4.8" />
+                      </svg>
                     </button>
                   </div>
                 </div>
