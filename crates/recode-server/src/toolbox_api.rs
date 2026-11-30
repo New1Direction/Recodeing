@@ -623,18 +623,58 @@ pub(crate) async fn run_oracle(
     };
 
     let clean_q = bounded_utf8(&redact_string(&question).0, 180);
+    let mut engine = "local".to_string();
+    let mut active_model = redact_string(&model).0;
+    let mut synthesis: Option<String> = None;
+
+    if !findings.is_empty() {
+        let context_block = findings
+            .iter()
+            .take(6)
+            .map(|f| {
+                format!(
+                    "- {} ({}): {}",
+                    f.path.as_deref().unwrap_or("workspace"),
+                    f.title,
+                    f.detail
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let llm_user = format!(
+            "Question: {question}\n\nIndexed workspace context ({files_checked} files scanned):\n{context_block}\n\nGive a crisp architectural answer citing concrete files."
+        );
+        if let Some((llm_model, answer)) = try_llm_synthesis(
+            "You are Recodeing's read-only Oracle architect. Answer strictly from the provided workspace snippets concisely.",
+            &llm_user,
+            Some(&model),
+        )
+        .await
+        {
+            engine = "llm".to_string();
+            active_model = redact_string(&llm_model).0;
+            synthesis = Some(bounded_utf8(&redact_string(&answer).0, 4096));
+        }
+    }
+
+    let summary = synthesis.clone().unwrap_or_else(|| {
+        format!(
+            "Oracle inspected {files_checked} workspace files read-only for \"{clean_q}\" and surfaced {} high-signal location(s).",
+            findings.len()
+        )
+    });
+
     json_response(
         &state,
         StatusCode::OK,
         json!({
             "ok": true,
-            "model": redact_string(&model).0,
+            "engine": engine,
+            "model": active_model,
             "mode": "read-only",
             "files_checked": files_checked,
-            "summary": format!(
-                "Oracle inspected {files_checked} workspace files read-only for \"{clean_q}\" and surfaced {} high-signal location(s).",
-                findings.len()
-            ),
+            "synthesis": synthesis,
+            "summary": summary,
             "findings": findings,
         }),
     )
@@ -751,20 +791,50 @@ pub(crate) async fn run_librarian(
     };
 
     let clean_query = redact_string(&query).0;
+    let mut engine = "local".to_string();
+    let mut synthesis: Option<String> = None;
+    if !matches.is_empty() || !manifests.is_empty() {
+        let snippets = matches
+            .iter()
+            .take(8)
+            .map(|m| format!("{}:{}: {}", m.path, m.line, m.snippet))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let llm_user = format!(
+            "Librarian search query: {query}\n\nMatches:\n{snippets}\n\nSummarize how these symbols/modules fit together."
+        );
+        if let Some((_, answer)) = try_llm_synthesis(
+            "You are Recodeing's read-only Librarian. Summarize the indexed code matches concisely.",
+            &llm_user,
+            None,
+        )
+        .await
+        {
+            engine = "llm".to_string();
+            synthesis = Some(bounded_utf8(&redact_string(&answer).0, 3072));
+        }
+    }
+
+    let summary = synthesis.clone().unwrap_or_else(|| {
+        format!(
+            "Librarian scanned {files_indexed} files for \"{clean_query}\": found {} matching line(s) across {} manifest/doc reference(s).",
+            matches.len(),
+            manifests.len()
+        )
+    });
+
     json_response(
         &state,
         StatusCode::OK,
         json!({
             "ok": true,
+            "engine": engine,
             "query": clean_query,
             "files_indexed": files_indexed,
             "manifests": manifests,
             "matches": matches,
-            "summary": format!(
-                "Librarian scanned {files_indexed} files for \"{clean_query}\": found {} matching line(s) across {} manifest/doc reference(s).",
-                matches.len(),
-                manifests.len()
-            ),
+            "synthesis": synthesis,
+            "summary": summary,
         }),
     )
 }
@@ -978,6 +1048,378 @@ pub(crate) async fn create_starter(
             "instructions": instructions,
             "skills": skills,
             "tools": tools,
+        }),
+    )
+}
+
+async fn try_llm_synthesis(
+    system_prompt: &str,
+    user_prompt: &str,
+    requested_model: Option<&str>,
+) -> Option<(String, String)> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .ok()?;
+
+    if let Ok(key) = std::env::var("ANTHROPIC_API_KEY")
+        && !key.trim().is_empty()
+    {
+        let model = requested_model
+            .filter(|m| m.contains("claude"))
+            .unwrap_or("claude-3-5-sonnet-latest");
+        let resp = client
+            .post("https://api.anthropic.com/v1/messages")
+            .header("x-api-key", key.trim())
+            .header("anthropic-version", "2023-06-01")
+            .json(&json!({
+                "model": model,
+                "max_tokens": 600,
+                "system": system_prompt,
+                "messages": [{ "role": "user", "content": user_prompt }],
+            }))
+            .send()
+            .await
+            .ok()?;
+        if resp.status().is_success()
+            && let Ok(val) = resp.json::<Value>().await
+            && let Some(text) = val
+                .get("content")
+                .and_then(|c| c.as_array())
+                .and_then(|arr| arr.first())
+                .and_then(|b| b.get("text"))
+                .and_then(|t| t.as_str())
+        {
+            return Some((model.to_string(), text.trim().to_string()));
+        }
+    }
+
+    if let Ok(key) = std::env::var("OPENAI_API_KEY")
+        && !key.trim().is_empty()
+    {
+        let model = requested_model
+            .filter(|m| m.starts_with("gpt") || m.starts_with('o'))
+            .unwrap_or("gpt-4o-mini");
+        let resp = client
+            .post("https://api.openai.com/v1/chat/completions")
+            .bearer_auth(key.trim())
+            .json(&json!({
+                "model": model,
+                "max_tokens": 600,
+                "messages": [
+                    { "role": "system", "content": system_prompt },
+                    { "role": "user", "content": user_prompt },
+                ],
+            }))
+            .send()
+            .await
+            .ok()?;
+        if resp.status().is_success()
+            && let Ok(val) = resp.json::<Value>().await
+            && let Some(text) = val
+                .get("choices")
+                .and_then(|c| c.as_array())
+                .and_then(|arr| arr.first())
+                .and_then(|c| c.get("message"))
+                .and_then(|m| m.get("content"))
+                .and_then(|t| t.as_str())
+        {
+            return Some((model.to_string(), text.trim().to_string()));
+        }
+    }
+
+    if let Ok(key) = std::env::var("OPENROUTER_API_KEY")
+        && !key.trim().is_empty()
+    {
+        let model = requested_model
+            .filter(|m| m.contains('/'))
+            .unwrap_or("anthropic/claude-3.5-sonnet");
+        let resp = client
+            .post("https://openrouter.ai/api/v1/chat/completions")
+            .bearer_auth(key.trim())
+            .json(&json!({
+                "model": model,
+                "max_tokens": 600,
+                "messages": [
+                    { "role": "system", "content": system_prompt },
+                    { "role": "user", "content": user_prompt },
+                ],
+            }))
+            .send()
+            .await
+            .ok()?;
+        if resp.status().is_success()
+            && let Ok(val) = resp.json::<Value>().await
+            && let Some(text) = val
+                .get("choices")
+                .and_then(|c| c.as_array())
+                .and_then(|arr| arr.first())
+                .and_then(|c| c.get("message"))
+                .and_then(|m| m.get("content"))
+                .and_then(|t| t.as_str())
+        {
+            return Some((model.to_string(), text.trim().to_string()));
+        }
+    }
+
+    None
+}
+
+#[derive(Debug, Deserialize)]
+struct ShellExecRequest {
+    command: String,
+}
+
+fn is_destructive_shell(cmd: &str) -> bool {
+    let lower = cmd.to_ascii_lowercase();
+    lower.contains("rm -rf /")
+        || lower.contains("rm -fr /")
+        || lower.contains("mkfs.")
+        || lower.contains(":(){")
+        || lower.contains("dd if=/dev/")
+}
+
+pub(crate) async fn exec_inline_shell(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    if body.len() > 16 * 1024 {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Command body too large." }),
+        );
+    }
+    let Ok(req) = serde_json::from_slice::<ShellExecRequest>(&body) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Expected JSON with command." }),
+        );
+    };
+    let command = req.command.trim().to_string();
+    if command.is_empty() || command.len() > 8192 {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Command must be 1..8192 chars." }),
+        );
+    }
+
+    let gate_mode = state
+        .permission_state
+        .lock()
+        .map(|g| g.gate_mode.clone())
+        .unwrap_or_else(|_| "ask".to_string());
+    if gate_mode == "ask" && is_destructive_shell(&command) {
+        return json_response(
+            &state,
+            StatusCode::FORBIDDEN,
+            json!({
+                "error": "blocked_by_gate",
+                "message": "Blocked destructive command under Guarded (Ask) permission tier."
+            }),
+        );
+    }
+
+    let project = state.current_project();
+    let started = std::time::Instant::now();
+    let mut cmd = Command::new("sh");
+    cmd.arg("-c").arg(&command).current_dir(&project);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.kill_on_drop(true);
+    match tokio::time::timeout(Duration::from_secs(15), cmd.output()).await {
+        Ok(Ok(out)) => {
+            let stdout = bounded_utf8(&redact_string(&String::from_utf8_lossy(&out.stdout)).0, 32 * 1024);
+            let stderr = bounded_utf8(&redact_string(&String::from_utf8_lossy(&out.stderr)).0, 32 * 1024);
+            let exit_code = out.status.code().unwrap_or(if out.status.success() { 0 } else { 1 });
+            json_response(
+                &state,
+                StatusCode::OK,
+                json!({
+                    "ok": out.status.success(),
+                    "command": bounded_utf8(&redact_string(&command).0, 512),
+                    "exit_code": exit_code,
+                    "stdout": stdout,
+                    "stderr": stderr,
+                    "duration_ms": started.elapsed().as_millis() as u64,
+                }),
+            )
+        }
+        Ok(Err(err)) => json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "exec_failed", "message": format!("Failed to spawn shell: {err}") }),
+        ),
+        Err(_) => json_response(
+            &state,
+            StatusCode::OK,
+            json!({
+                "ok": false,
+                "command": bounded_utf8(&redact_string(&command).0, 512),
+                "exit_code": 124,
+                "stdout": "",
+                "stderr": "Command timed out after 15s.",
+                "duration_ms": started.elapsed().as_millis() as u64,
+            }),
+        ),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct AttachmentRequest {
+    name: String,
+    mime: String,
+    data_base64: String,
+    #[serde(default)]
+    width: Option<u32>,
+    #[serde(default)]
+    height: Option<u32>,
+}
+
+fn decode_base64(raw: &str) -> Result<Vec<u8>, &'static str> {
+    let cleaned: Vec<u8> = raw
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if !cleaned.len().is_multiple_of(4) {
+        return Err("Invalid base64 length");
+    }
+    let val_of = |b: u8| -> Result<u8, &'static str> {
+        match b {
+            b'A'..=b'Z' => Ok(b - b'A'),
+            b'a'..=b'z' => Ok(b - b'a' + 26),
+            b'0'..=b'9' => Ok(b - b'0' + 52),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            _ => Err("Invalid base64 character"),
+        }
+    };
+    let mut out = Vec::with_capacity((cleaned.len() / 4) * 3);
+    for chunk in cleaned.chunks_exact(4) {
+        let a = val_of(chunk[0])?;
+        let b = val_of(chunk[1])?;
+        let c_pad = chunk[2] == b'=';
+        let d_pad = chunk[3] == b'=';
+        if c_pad && !d_pad {
+            return Err("Invalid base64 padding");
+        }
+        let c = if c_pad { 0 } else { val_of(chunk[2])? };
+        let d = if d_pad { 0 } else { val_of(chunk[3])? };
+        out.push((a << 2) | (b >> 4));
+        if !c_pad {
+            out.push((b << 4) | (c >> 2));
+        }
+        if !d_pad {
+            out.push((c << 6) | d);
+        }
+    }
+    Ok(out)
+}
+
+fn sanitize_filename_stem(raw: &str) -> String {
+    let base = Path::new(raw)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("screenshot");
+    let mut clean: String = base
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(40)
+        .collect();
+    if clean.is_empty() {
+        clean = "screenshot".to_string();
+    }
+    clean
+}
+
+pub(crate) async fn save_attachment(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !api_authenticated(&headers, &state, true) {
+        return status_response(&state, StatusCode::FORBIDDEN);
+    }
+    if body.len() > (25 * 1024 * 1024) / 10 {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "too_large", "message": "Attachment exceeds 2.5 MB limit." }),
+        );
+    }
+    let Ok(req) = serde_json::from_slice::<AttachmentRequest>(&body) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_request", "message": "Invalid attachment JSON." }),
+        );
+    };
+    let ext = match req.mime.trim().to_ascii_lowercase().as_str() {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        _ => {
+            return json_response(
+                &state,
+                StatusCode::BAD_REQUEST,
+                json!({ "error": "unsupported_mime", "message": "Only PNG, JPEG, WebP, and GIF images are supported." }),
+            );
+        }
+    };
+    let b64_payload = req
+        .data_base64
+        .split_once(',')
+        .map(|(_, rhs)| rhs)
+        .unwrap_or(req.data_base64.as_str());
+    let Ok(bytes) = decode_base64(b64_payload) else {
+        return json_response(
+            &state,
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "bad_base64", "message": "Could not decode image base64 data." }),
+        );
+    };
+
+    let project = state.current_project();
+    let dir = project.join(".recode").join("attachments");
+    if let Err(err) = fs::create_dir_all(&dir) {
+        return json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "write_failed", "message": format!("Failed to create attachments dir: {err}") }),
+        );
+    }
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let stem = sanitize_filename_stem(&req.name);
+    let fname = format!("{ts}-{stem}.{ext}");
+    let target = dir.join(&fname);
+    if let Err(err) = fs::write(&target, &bytes) {
+        return json_response(
+            &state,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({ "error": "write_failed", "message": format!("Failed writing attachment: {err}") }),
+        );
+    }
+    let rel = format!(".recode/attachments/{fname}");
+    json_response(
+        &state,
+        StatusCode::OK,
+        json!({
+            "ok": true,
+            "path": target.display().to_string(),
+            "relative_path": rel,
+            "bytes": bytes.len(),
+            "mime": req.mime,
+            "width": req.width,
+            "height": req.height,
         }),
     )
 }

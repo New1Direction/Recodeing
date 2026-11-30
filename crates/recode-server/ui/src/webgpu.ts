@@ -48,6 +48,12 @@ export interface ByokConfig {
   readonly persistLocal: boolean;
 }
 
+export interface VisionAttachment {
+  readonly name: string;
+  readonly mime: string;
+  readonly dataUrl: string;
+}
+
 export interface RecodeWebGpuApi {
   readonly models: readonly WebGpuModelSpec[];
   readonly activeModelId: string | null;
@@ -66,11 +72,17 @@ export interface RecodeWebGpuApi {
     onStatus?: (msg: string) => void,
     onProgress?: (pct: number, text: string) => void,
   ): Promise<{ ok: boolean; modelId: string; mlcLive: boolean; message: string }>;
+  runSubagentSynthesis?(
+    role: "oracle" | "librarian",
+    question: string,
+    contextSnippets: string,
+  ): Promise<{ engine: "llm"; model: string; text: string } | null>;
   runBrowserPrompt(
     prompt: string,
     wasmApi: Record<string, (...args: never[]) => string> | null,
     onDelta?: (chunk: string) => void,
     linuxExec?: LinuxExecFn | null,
+    attachments?: readonly VisionAttachment[],
   ): Promise<{ text: string; toolsUsed: string[]; tokPerSec: number; steps: number }>;
 }
 
@@ -215,14 +227,16 @@ export function clearByokConfig(): ByokConfig {
   return byokConfig;
 }
 
+type ChatMessageContent = string | Array<Record<string, any>>;
+
 async function callByokCompletion(
   cfg: ByokConfig,
-  messages: Array<{ role: string; content: string }>,
+  messages: Array<{ role: string; content: ChatMessageContent }>,
 ): Promise<string> {
   if (cfg.provider === "anthropic") {
     const sys = messages
       .filter((m) => m.role === "system")
-      .map((m) => m.content)
+      .map((m) => (typeof m.content === "string" ? m.content : ""))
       .join("\n\n");
     const convo = messages
       .filter((m) => m.role !== "system")
@@ -282,6 +296,76 @@ async function callByokCompletion(
     throw new Error(data?.error?.message || `${cfg.provider} HTTP ${res.status}`);
   }
   return String(data?.choices?.[0]?.message?.content || "");
+}
+
+function buildMultimodalUserContent(
+  provider: ByokProvider,
+  text: string,
+  attachments?: readonly VisionAttachment[],
+): ChatMessageContent {
+  if (!attachments || attachments.length === 0) return text;
+  if (provider === "anthropic") {
+    const blocks: Array<Record<string, any>> = [];
+    for (const att of attachments.slice(0, 4)) {
+      const idx = att.dataUrl.indexOf(",");
+      const b64 = idx >= 0 ? att.dataUrl.slice(idx + 1) : att.dataUrl;
+      blocks.push({
+        type: "image",
+        source: { type: "base64", media_type: att.mime || "image/png", data: b64 },
+      });
+    }
+    blocks.push({ type: "text", text });
+    return blocks;
+  }
+  const parts: Array<Record<string, any>> = [{ type: "text", text }];
+  for (const att of attachments.slice(0, 4)) {
+    parts.push({ type: "image_url", image_url: { url: att.dataUrl } });
+  }
+  return parts;
+}
+
+export async function runSubagentSynthesis(
+  role: "oracle" | "librarian",
+  question: string,
+  contextSnippets: string,
+): Promise<{ engine: "llm"; model: string; text: string } | null> {
+  const sys =
+    role === "oracle"
+      ? "You are Recodeing's read-only Oracle architect. Give a clear architectural answer grounded strictly in the provided snippets."
+      : "You are Recodeing's read-only Librarian. Summarize the relevant modules, files, and usage concisely.";
+  const user = `${role === "oracle" ? "Question" : "Query"}: ${question}\n\nWorkspace Context:\n${contextSnippets}`;
+  if (isByokActive()) {
+    try {
+      const text = await callByokCompletion(byokConfig, [
+        { role: "system", content: sys },
+        { role: "user", content: user },
+      ]);
+      if (text.trim()) {
+        return { engine: "llm", model: `${byokConfig.provider}/${byokConfig.model}`, text: text.trim() };
+      }
+    } catch {
+      return null;
+    }
+  } else if (mlcEngine && mlcLive) {
+    try {
+      const res = await mlcEngine.chat.completions.create({
+        messages: [
+          { role: "system", content: sys },
+          { role: "user", content: user },
+        ],
+        stream: false,
+        temperature: 0.2,
+        max_tokens: 450,
+      });
+      const text = String(res?.choices?.[0]?.message?.content || "").trim();
+      if (text) {
+        return { engine: "llm", model: loadedModelId || "WebGPU", text };
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 export function isMlcLoaded(): boolean {
@@ -687,6 +771,7 @@ export async function runBrowserPrompt(
   wasmApi: Record<string, (...args: never[]) => string> | null,
   onDelta?: (chunk: string) => void,
   linuxExec?: LinuxExecFn | null,
+  attachments?: readonly VisionAttachment[],
 ): Promise<{ text: string; toolsUsed: string[]; tokPerSec: number; steps: number }> {
   const clean = prompt.trim();
   const lower = clean.toLowerCase();
@@ -728,10 +813,16 @@ export async function runBrowserPrompt(
       `{"tool":"delete_file","path":"..."}, {"tool":"search_files","query":"..."}, ` +
       `or {"tool":"exec_linux","command":"..."}. Tool outputs will be returned in the next turn so you can verify edits and fix failures. Keep answers crisp.${agentsNote}`;
 
-    const messages: Array<{ role: string; content: string }> = [
+    const userContent: ChatMessageContent = useByok
+      ? buildMultimodalUserContent(byokConfig.provider, clean, attachments)
+      : attachments && attachments.length > 0
+        ? `${clean}\n\n[Attached images (${attachments.length}): ${attachments.map((a) => a.name).join(", ")}]`
+        : clean;
+
+    const messages: Array<{ role: string; content: ChatMessageContent }> = [
       { role: "system", content: sysPrompt },
       ...chatHistory.slice(-10),
-      { role: "user", content: clean },
+      { role: "user", content: userContent },
     ];
     let fullTranscript = "";
     let stepCount = 0;
@@ -930,6 +1021,7 @@ const recodeWebGpu: RecodeWebGpuApi = {
   probeWebGpu,
   runComputeBenchmark,
   loadModel,
+  runSubagentSynthesis,
   runBrowserPrompt,
 };
 

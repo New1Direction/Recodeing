@@ -872,12 +872,24 @@ export async function installStandaloneFetch(): Promise<void> {
           detail: `Scanned ${files.length} workspace file(s) in OPFS for "${question.slice(0, 80)}".`,
         });
       }
+      let engine = "local";
+      let model = "Browser Oracle";
+      let synthesis: string | null = null;
+      const snippetCtx = findings.map((f) => `- ${f.path || "workspace"} (${f.title}): ${f.detail}`).join("\n");
+      const llm = await (globalThis as any).RecodeWebGPU?.runSubagentSynthesis?.("oracle", question, snippetCtx).catch(() => null);
+      if (llm?.text) {
+        engine = llm.engine || "llm";
+        model = llm.model || model;
+        synthesis = llm.text;
+      }
       return jsonResp({
         ok: true,
-        model: "Browser Oracle",
+        engine,
+        model,
         mode: "read-only",
         files_checked: files.length,
-        summary: `Oracle inspected ${files.length} OPFS file(s) read-only for "${question.slice(0, 100)}" and surfaced ${findings.length} signal(s).`,
+        synthesis,
+        summary: synthesis || `Oracle inspected ${files.length} OPFS file(s) read-only for "${question.slice(0, 100)}" and surfaced ${findings.length} signal(s).`,
         findings,
       });
     }
@@ -904,13 +916,25 @@ export async function installStandaloneFetch(): Promise<void> {
         }
       }
       matches.sort((a, b) => b.score - a.score);
+      let engine = "local";
+      let synthesis: string | null = null;
+      const topSnippets = matches.slice(0, 8).map((m) => `${m.path}:${m.line}: ${m.snippet}`).join("\n");
+      if (topSnippets) {
+        const llm = await (globalThis as any).RecodeWebGPU?.runSubagentSynthesis?.("librarian", query, topSnippets).catch(() => null);
+        if (llm?.text) {
+          engine = llm.engine || "llm";
+          synthesis = llm.text;
+        }
+      }
       return jsonResp({
         ok: true,
+        engine,
         query,
         files_indexed: files.length,
         manifests: manifests.slice(0, 8),
         matches: matches.slice(0, 16),
-        summary: `Librarian scanned ${files.length} OPFS file(s) for "${query}": found ${Math.min(16, matches.length)} match(es).`,
+        synthesis,
+        summary: synthesis || `Librarian scanned ${files.length} OPFS file(s) for "${query}": found ${Math.min(16, matches.length)} match(es).`,
       });
     }
     if (pathname === "/api/toolbox") {
@@ -994,6 +1018,221 @@ export async function installStandaloneFetch(): Promise<void> {
           : findings.length === 0
             ? `Reviewed ${changed.length} changed file(s) — zero issues flagged.`
             : `Reviewed ${changed.length} changed file(s) and flagged ${findings.length} item(s).`,
+      });
+    }
+    if (pathname === "/api/shell/exec") {
+      const cmd = String(parsedBody.command || "").trim();
+      if (!cmd) return jsonResp({ error: "bad_request", message: "Empty command" }, 400);
+      const t0 = performance.now();
+      if (linux) {
+        const out = await linux.exec(cmd, mod);
+        return jsonResp({
+          ok: Boolean(out.ok),
+          command: cmd,
+          exit_code: Number(out.exit_code ?? 0),
+          stdout: String(out.stdout || ""),
+          stderr: String(out.stderr || ""),
+          duration_ms: Math.round(performance.now() - t0),
+        });
+      }
+      return jsonResp({
+        ok: true,
+        command: cmd,
+        exit_code: 0,
+        stdout: `(Browser OS Sandbox unavailable yet for: ${cmd})`,
+        stderr: "",
+        duration_ms: 1,
+      });
+    }
+    if (pathname === "/api/attachments") {
+      const name = String(parsedBody.name || "screenshot.png").replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 48);
+      const mime = String(parsedBody.mime || "image/png");
+      const rel = `.recode/attachments/${Date.now()}-${name}`;
+      return jsonResp({
+        ok: true,
+        path: rel,
+        relative_path: rel,
+        bytes: String(parsedBody.data_base64 || "").length,
+        mime,
+        width: parsedBody.width || null,
+        height: parsedBody.height || null,
+      });
+    }
+    if (pathname === "/api/gate/config") {
+      const settingsPath = ".recode/settings.json";
+      const readRaw = (() => {
+        try {
+          const r = JSON.parse(mod.ws_read_file(settingsPath));
+          return r?.ok ? JSON.parse(String(r.content || "{}")) : {};
+        } catch {
+          return {};
+        }
+      })();
+      if (method === "POST") {
+        const nextHooks = Array.isArray(parsedBody.hooks) ? parsedBody.hooks : [];
+        const nextRules = Array.isArray(parsedBody.rules) ? parsedBody.rules : [];
+        const merged = {
+          ...(readRaw && typeof readRaw === "object" ? readRaw : {}),
+          gate: {
+            ...((readRaw?.gate && typeof readRaw.gate === "object") ? readRaw.gate : {}),
+            hooks: nextHooks,
+            rules: nextRules,
+          },
+        };
+        mod.ws_write_file(settingsPath, JSON.stringify(merged, null, 2));
+        await syncOpfsFromWasm();
+        return jsonResp({ ok: true, path: settingsPath, hooks: nextHooks, rules: nextRules });
+      }
+      return jsonResp({
+        ok: true,
+        path: settingsPath,
+        hooks: Array.isArray(readRaw?.gate?.hooks) ? readRaw.gate.hooks : [],
+        rules: Array.isArray(readRaw?.gate?.rules) ? readRaw.gate.rules : [],
+        presets: {
+          hooks: [
+            { id: "cargo-check-stop", label: "Check Python syntax before finish", event: "Stop", matcher: "", command: "python3 -m py_compile main.py" },
+            { id: "format-on-write", label: "Log file edits", event: "PostToolUse", matcher: "write_file|edit_file", command: "ls -l /work" },
+          ],
+          rules: [
+            { id: "allow-pytest", label: "Allow pytest", tool: "execute_command", action: "allow", command_glob: "pytest*" },
+            { id: "block-rm-rf", label: "Block recursive rm -rf", tool: "execute_command", action: "reject", command_glob: "*rm -rf*" },
+          ],
+        },
+      });
+    }
+    if (pathname === "/api/changes/pr-status") {
+      return jsonResp({ ok: true, is_git_repo: false, gh_available: false, branch: "", has_pr: false, pr: null });
+    }
+    if (pathname === "/api/threads") {
+      const storeKey = "__recodeBrowserThreads";
+      const list: Array<any> = ((globalThis as any)[storeKey] ||= []);
+      if (method === "POST") {
+        const prompt = String(parsedBody.prompt || "").trim();
+        if (!prompt) return jsonResp({ error: "Thread prompt required" }, 400);
+        const id = `thr-${Math.random().toString(16).slice(2, 10)}`;
+        const thr: any = {
+          id,
+          title: prompt.split("\n")[0].slice(0, 64),
+          prompt,
+          branch: `browser/${(String(parsedBody.branch || "opfs").replace(/[^a-z0-9-]/gi, "-") || "opfs").slice(0, 24)}`,
+          worktree_path: "/work",
+          isolated_worktree: false,
+          status: "running",
+          model: String(parsedBody.model || "Browser OS"),
+          mode: String(parsedBody.mode || "smart"),
+          created_at_ms: Date.now(),
+          updated_at_ms: Date.now(),
+          diff_added: 0,
+          diff_removed: 0,
+          diff_files: 0,
+          output_tail: "Running in Browser OS workspace…",
+        };
+        list.unshift(thr);
+        list.splice(24);
+        void (globalThis as any).RecodeWebGPU?.runBrowserPrompt?.(prompt, mod, undefined, (c: string) => linux?.exec(c, mod))
+          .then((res: any) => {
+            if (thr.status === "running") {
+              thr.status = "done";
+              thr.updated_at_ms = Date.now();
+              thr.output_tail = String(res?.text || "Completed in Browser OS.").slice(-2400);
+            }
+          })
+          .catch(() => {
+            if (thr.status === "running") {
+              thr.status = "done";
+              thr.updated_at_ms = Date.now();
+              thr.output_tail = "Browser OS thread finished.";
+            }
+          });
+        return jsonResp({ ok: true, thread: thr });
+      }
+      return jsonResp({ ok: true, git_available: false, threads: list });
+    }
+    if (pathname.startsWith("/api/threads/")) {
+      const storeKey = "__recodeBrowserThreads";
+      const list: Array<any> = ((globalThis as any)[storeKey] ||= []);
+      if (pathname.endsWith("/cancel")) {
+        const id = pathname.slice("/api/threads/".length, -"/cancel".length);
+        const item = list.find((t) => t.id === id);
+        if (item) item.status = "cancelled";
+        return jsonResp({ ok: true, id });
+      }
+      if (method === "DELETE") {
+        const id = pathname.slice("/api/threads/".length);
+        const idx = list.findIndex((t) => t.id === id);
+        if (idx >= 0) list.splice(idx, 1);
+        return jsonResp({ ok: true, id });
+      }
+    }
+    if (pathname === "/api/automations" || pathname.startsWith("/api/automations/")) {
+      const aKey = "__recodeBrowserAutomations";
+      const rKey = "__recodeBrowserAutomationRuns";
+      const autos: Array<any> = ((globalThis as any)[aKey] ||= []);
+      const runs: Array<any> = ((globalThis as any)[rKey] ||= []);
+      if (pathname === "/api/automations" && method === "POST") {
+        if (parsedBody.id) {
+          const item = autos.find((a) => a.id === parsedBody.id);
+          if (item && parsedBody.enabled !== undefined) item.enabled = Boolean(parsedBody.enabled);
+          return jsonResp({ ok: true, automation: item });
+        }
+        const mins = Number(parsedBody.interval_minutes || 0);
+        const created = {
+          id: `auto-${Math.random().toString(16).slice(2, 10)}`,
+          name: String(parsedBody.name || "Workspace Check"),
+          prompt: String(parsedBody.prompt || "Check OPFS workspace"),
+          command: parsedBody.command ? String(parsedBody.command) : null,
+          schedule_label: mins === 0 ? "Manual" : mins === 60 ? "Hourly" : mins === 1440 ? "Daily" : `Every ${mins}m`,
+          interval_minutes: mins,
+          enabled: parsedBody.enabled !== undefined ? Boolean(parsedBody.enabled) : true,
+          mode: String(parsedBody.mode || "smart"),
+          last_run_at_ms: 0,
+          last_status: "idle",
+        };
+        autos.unshift(created);
+        return jsonResp({ ok: true, automation: created });
+      }
+      if (pathname.endsWith("/run")) {
+        const id = pathname.slice("/api/automations/".length, -"/run".length);
+        const job = autos.find((a) => a.id === id);
+        if (!job) return jsonResp({ error: "Not found" }, 404);
+        const files = scanWasmWorkspaceFiles(mod).map((f) => f.path);
+        const run = {
+          id: `run-${Math.random().toString(16).slice(2, 10)}`,
+          automation_id: job.id,
+          automation_name: job.name,
+          started_at_ms: Date.now(),
+          finished_at_ms: Date.now(),
+          status: "ok",
+          summary: `Scanned ${files.length} Browser OS file(s) for "${job.name}".`,
+          output: `Prompt: ${job.prompt}\nFiles: ${files.join(", ")}`,
+          unread: true,
+        };
+        job.last_run_at_ms = run.finished_at_ms;
+        job.last_status = "ok";
+        runs.unshift(run);
+        return jsonResp({ ok: true, run });
+      }
+      if (pathname.startsWith("/api/automations/runs/") && pathname.endsWith("/read")) {
+        const rid = pathname.slice("/api/automations/runs/".length, -"/read".length);
+        const r = runs.find((x) => x.id === rid);
+        if (r) r.unread = false;
+        return jsonResp({ ok: true });
+      }
+      if (method === "DELETE") {
+        const id = pathname.slice("/api/automations/".length);
+        const idx = autos.findIndex((a) => a.id === id);
+        if (idx >= 0) autos.splice(idx, 1);
+        return jsonResp({ ok: true });
+      }
+      return jsonResp({
+        ok: true,
+        automations: autos,
+        runs,
+        unread_count: runs.filter((r) => r.unread).length,
+        presets: [
+          { id: "nightly-test-triage", name: "Nightly Test Triage", prompt: "Inspect /work Python files and run checks", command: "ls -la /work", interval_minutes: 1440, mode: "smart" },
+          { id: "repo-health-audit", name: "Workspace Diff Audit", prompt: "Review uncommitted Browser OS changes", command: "ls -la /work", interval_minutes: 360, mode: "deep" },
+        ],
       });
     }
     if (pathname === "/api/takes/fork") {

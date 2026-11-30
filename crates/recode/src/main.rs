@@ -40,6 +40,14 @@ mod patch_review;
 mod skill_inventory;
 mod skill_review;
 
+#[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
+enum OutputFormatArg {
+    Text,
+    Json,
+    #[value(name = "stream-json")]
+    StreamJson,
+}
+
 #[derive(Parser)]
 #[command(
     version,
@@ -51,8 +59,11 @@ struct Args {
     #[command(subcommand)]
     command: Option<Command>,
     /// Run one prompt and exit. Without this, read prompts from stdin.
-    #[arg(short = 'x', long)]
+    #[arg(short = 'x', visible_short_alias = 'p', long)]
     prompt: Option<String>,
+    /// Print format for -p/-x headless runs: text, json, or stream-json.
+    #[arg(long, value_enum, default_value = "text")]
+    output_format: OutputFormatArg,
     /// Read up to 16 queued text-only recode-line@v1 user messages from stdin until EOF.
     #[arg(long, conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
     stream_input: bool,
@@ -583,6 +594,12 @@ fn main() -> Result<()> {
 
 async fn run_cli() -> Result<()> {
     let mut args = Args::parse();
+    if matches!(args.output_format, OutputFormatArg::StreamJson) {
+        if args.prompt.is_none() && !args.stream_input && !args.live_input {
+            bail!("--output-format stream-json requires -p/-x, --stream-input, or --live-input");
+        }
+        args.stream_json = true;
+    }
     if (!args.mcp_servers.is_empty() || !args.project_mcp_servers.is_empty())
         && matches!(args.booth, BoothArg::Required)
     {
@@ -1905,7 +1922,10 @@ async fn run_cli() -> Result<()> {
         || args.output_per_request.is_some()
         || args.max_requested_output.is_some()
         || args.max_reserved_micro_usd.is_some();
-    let budget = if report_budget || args.stream_json {
+    let budget = if report_budget
+        || args.stream_json
+        || matches!(args.output_format, OutputFormatArg::Json)
+    {
         let budget = Arc::new(RunBudget::with_cost_reservation(
             RunLimits {
                 max_requests: args.max_requests.unwrap_or(u32::MAX),
@@ -2052,6 +2072,27 @@ async fn run_cli() -> Result<()> {
                         partial_messages: args.partial_messages,
                         thinking: show_thinking,
                     },
+                )
+                .await
+            } else if matches!(args.output_format, OutputFormatArg::Json) {
+                let mut combined_prompt = Vec::new();
+                for (blocks, _) in &prompts {
+                    combined_prompt.push(blocks_text(blocks));
+                }
+                let single_prompt = combined_prompt.join("\n\n");
+                let provider_label = match args.provider {
+                    ProviderArg::Anthropic => "anthropic",
+                    ProviderArg::Openai => "openai",
+                    ProviderArg::Openrouter => "openrouter",
+                    ProviderArg::Local => "local",
+                };
+                run_json_summary(
+                    &mut agent,
+                    &single_prompt,
+                    &interrupts,
+                    provider_label,
+                    line_model.as_deref(),
+                    budget.as_deref(),
                 )
                 .await
             } else {
@@ -2660,6 +2701,86 @@ fn install_interrupts() -> Result<Arc<InterruptState>> {
         }
     });
     Ok(state)
+}
+
+async fn run_json_summary(
+    agent: &mut Agent,
+    prompt: &str,
+    interrupts: &InterruptState,
+    provider: &str,
+    model: Option<&str>,
+    budget: Option<&RunBudget>,
+) -> Result<()> {
+    let cancel = CancellationToken::new();
+    let prompt_cancel = cancel.clone();
+    *interrupts
+        .active
+        .lock()
+        .map_err(|_| anyhow::anyhow!("interrupt controller unavailable"))? = Some(cancel);
+
+    let mut text_out = String::new();
+    let mut streamed_any = false;
+    let mut tools_used: Vec<String> = Vec::new();
+    let result = agent
+        .turn_asking_with_cancel(
+            prompt,
+            |update| match update {
+                Update::TextDelta(t) => {
+                    streamed_any = true;
+                    text_out.push_str(t);
+                }
+                Update::Text(t) if !streamed_any => {
+                    text_out.push_str(t);
+                }
+                Update::ToolCall(call) => {
+                    streamed_any = false;
+                    tools_used.push(call.name.clone());
+                }
+                _ => {}
+            },
+            false,
+            |_| Answer::Dismissed,
+            prompt_cancel,
+        )
+        .await;
+
+    let usage_json = budget
+        .and_then(|b| b.usage().ok())
+        .map(|u| {
+            serde_json::json!({
+                "requests": u.completed_requests,
+                "input_tokens": u.input_tokens,
+                "output_tokens": u.output_tokens,
+            })
+        })
+        .unwrap_or(serde_json::Value::Null);
+
+    match result {
+        Ok(()) => {
+            let clean_text = recode_tape::redact::redact_string(text_out.trim()).0;
+            let payload = serde_json::json!({
+                "ok": true,
+                "provider": provider,
+                "model": model.unwrap_or("default"),
+                "text": clean_text,
+                "tools": tools_used,
+                "usage": usage_json,
+            });
+            println!("{}", serde_json::to_string_pretty(&payload)?);
+            Ok(())
+        }
+        Err(err) => {
+            let payload = serde_json::json!({
+                "ok": false,
+                "provider": provider,
+                "model": model.unwrap_or("default"),
+                "error": terminal_safe_field(&format!("{err:#}")),
+                "tools": tools_used,
+            });
+            println!("{}", serde_json::to_string_pretty(&payload)?);
+            Err(anyhow::anyhow!("{err:#}"))
+        }
+    }
 }
 
 async fn run(
@@ -3429,5 +3550,17 @@ mod choice_tests {
         assert_eq!(parse_choice_answer(&question, "0"), None);
         assert_eq!(parse_choice_answer(&question, "1\u{202e}"), None);
         assert_eq!(parse_choice_answer(&question, &"a".repeat(2049)), None);
+    }
+
+    #[test]
+    fn cli_accepts_short_p_and_output_format_flags() {
+        let parsed = Args::try_parse_from(["recode", "-p", "hello world", "--output-format", "json"]);
+        let args = parsed.expect("-p and --output-format json should parse cleanly");
+        assert_eq!(args.prompt.as_deref(), Some("hello world"));
+        assert_eq!(args.output_format, OutputFormatArg::Json);
+
+        let stream = Args::try_parse_from(["recode", "-p", "hi", "--output-format", "stream-json"])
+            .expect("-p and --output-format stream-json should parse cleanly");
+        assert_eq!(stream.output_format, OutputFormatArg::StreamJson);
     }
 }
