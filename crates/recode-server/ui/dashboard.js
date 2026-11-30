@@ -418,6 +418,10 @@ const ui = Object.fromEntries(
     "handoff-brief-input",
     "handoff-cancel-btn",
     "handoff-confirm-btn",
+    "nav-labs",
+    "labs-view",
+    "rail-labs-toggle",
+    "rail-labs-list",
   ].map((id) => [id, $(id)]),
 );
 
@@ -787,6 +791,13 @@ function syncDeliveryUi(value) {
   });
 }
 
+function setLabsExpanded(expanded) {
+  if (ui["rail-labs-list"]) ui["rail-labs-list"].hidden = !expanded;
+  if (ui["rail-labs-toggle"]) {
+    ui["rail-labs-toggle"].setAttribute("aria-expanded", expanded ? "true" : "false");
+  }
+}
+
 function getViewMap() {
   return {
     session: { nav: ui["nav-session"], panel: ui["session-view"], label: "Chat", shortLabel: "Chat" },
@@ -796,7 +807,8 @@ function getViewMap() {
       label: "History",
       shortLabel: "History",
     },
-    swarm: { nav: ui["nav-swarm"], panel: ui["swarm-view"], label: "Agents", shortLabel: "Agents" },
+    swarm: { nav: ui["nav-swarm"], panel: ui["swarm-view"], label: "Rules & Tools", shortLabel: "Rules" },
+    labs: { nav: ui["nav-labs"], panel: ui["labs-view"], label: "Arena & Auto-Tune", shortLabel: "Arena" },
     sandbox: { nav: ui["nav-sandbox"], panel: ui["sandbox-view"], label: "Sandbox", shortLabel: "Sandbox" },
     cli: { nav: ui["nav-cli"], panel: ui["cli-view"], label: "CLI", shortLabel: "CLI" },
     aside: { nav: ui["nav-aside"], panel: ui["aside-view"], label: "Browser", shortLabel: "Browser" },
@@ -808,8 +820,12 @@ function getViewMap() {
 function ensureViewLoaded(view) {
   if (view === "sessions") loadSavedTakes();
   if (view === "swarm") {
+    void loadToolbox();
     void loadOrchestratorConfig();
     void loadLearnSuggestions();
+  }
+  if (view === "labs") {
+    void loadOrchestratorConfig();
     void loadProteinState();
   }
   if (view === "sandbox") void loadSandboxStatus();
@@ -1005,6 +1021,9 @@ function switchView(view) {
   }
   if (layoutState.splitView === view && previousView !== view) {
     layoutState.splitView = previousView;
+  }
+  if (view === "labs" || view === "rl") {
+    setLabsExpanded(true);
   }
   currentView = view;
   const map = getViewMap();
@@ -2645,6 +2664,11 @@ ui["other-answer"].addEventListener("submit", (event) => {
 ui["nav-session"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("session") : switchView("session")));
 ui["nav-sessions"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("sessions") : switchView("sessions")));
 ui["nav-swarm"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("swarm") : switchView("swarm")));
+ui["rail-labs-toggle"]?.addEventListener("click", () => {
+  const expanded = ui["rail-labs-toggle"]?.getAttribute("aria-expanded") === "true";
+  setLabsExpanded(!expanded);
+});
+ui["nav-labs"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("labs") : switchView("labs")));
 ui["nav-sandbox"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("sandbox") : switchView("sandbox")));
 ui["nav-cli"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("cli") : switchView("cli")));
 ui["nav-aside"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("aside") : switchView("aside")));
@@ -4964,13 +4988,16 @@ function observeOrchestrationEvent(event) {
 }
 
 function switchOrchSubtab(tab) {
-  const panels = {
+  const rulesGroup = {
+    toolbox: { tab: ui["orch-tab-toolbox"], panel: ui["orch-panel-toolbox"] },
     routing: { tab: ui["orch-tab-routing"], panel: ui["orch-panel-routing"] },
+  };
+  const labsGroup = {
     arena: { tab: ui["orch-tab-arena"], panel: ui["orch-panel-arena"] },
     learn: { tab: ui["orch-tab-learn"], panel: ui["orch-panel-learn"] },
-    toolbox: { tab: ui["orch-tab-toolbox"], panel: ui["orch-panel-toolbox"] },
   };
-  for (const [k, item] of Object.entries(panels)) {
+  const targetGroup = Object.hasOwn(labsGroup, tab) ? labsGroup : rulesGroup;
+  for (const [k, item] of Object.entries(targetGroup)) {
     const activeTab = k === tab;
     if (item.tab) {
       item.tab.classList.toggle("active", activeTab);
@@ -4978,12 +5005,12 @@ function switchOrchSubtab(tab) {
     }
     if (item.panel) item.panel.hidden = !activeTab;
   }
-  if (tab === "learn") {
-    void loadLearnSuggestions();
-    void loadProteinState();
-  }
   if (tab === "toolbox") {
     void loadToolbox();
+    void loadLearnSuggestions();
+  }
+  if (tab === "learn") {
+    void loadProteinState();
   }
 }
 
@@ -5070,7 +5097,7 @@ async function runArenaComparison() {
       ui["arena-feedback"],
       data.note ||
         (data.protein_recorded
-          ? "Comparison completed & empirical trials recorded to Protein Pareto."
+          ? "Comparison completed & results recorded to Auto-Tune."
           : "Comparison completed."),
       data.mode === "live" ? "ok" : "",
     );
@@ -5667,7 +5694,7 @@ async function executeSlashCommand(parsed) {
     }
     case "protein": {
       const arg = args.toLowerCase();
-      switchView("swarm");
+      switchView("labs");
       switchOrchSubtab("learn");
       if (arg === "reset") {
         await resetProteinTrials();
@@ -6764,12 +6791,12 @@ function buildCmdkCatalog() {
       run: () => setSplitView("rl"),
     },
     {
-      title: "Run Protein Pareto Harness Sweep",
-      desc: "Map Cost vs. Pass-Rate Pareto frontier via PufferLib CARBS (/protein)",
-      cat: "Protein",
-      keywords: "protein pareto sweep optimizer carbs",
+      title: "Run Speed vs. Accuracy Auto-Tune Sweep",
+      desc: "Explore speed vs. pass-rate trade-offs in Labs (/protein)",
+      cat: "Labs",
+      keywords: "protein pareto sweep optimizer carbs autotune",
       run: () => {
-        switchView("swarm");
+        switchView("labs");
         switchOrchSubtab("learn");
         void runProteinSweep(8);
       },
@@ -6786,7 +6813,7 @@ function buildCmdkCatalog() {
     },
     {
       title: "Verify recode-wasm Browser Harness",
-      desc: "Load WebAssembly virtual workspace, Protein & PufferRL runtime (/wasm)",
+      desc: "Load WebAssembly virtual workspace & browser RL runtime (/wasm)",
       cat: "Wasm",
       keywords: "wasm recode-wasm browser os opfs",
       run: () => {
@@ -7120,13 +7147,13 @@ function renderProteinState(data) {
         `Selected #${chosen.id} [${srcTag}] (${safe(chosen.label)}): ${chosen.pass_rate_pct}% ${rateVerb} · ${Math.round(chosen.cost_ms)}ms · retries=${chosen.params.verify_retries} · handoff=${chosen.params.handoff_pct}% · sandbox=${chosen.params.prefer_sandbox ? "on" : "off"}`;
     } else {
       ui["protein-selected-summary"].textContent =
-        "Select any dot on the Pareto curve or run a sweep to inspect configurations.";
+        "Click any point on the chart or run a sweep to inspect settings.";
     }
   }
   if (ui["protein-next-summary"] && data.next_suggestion) {
     const ns = data.next_suggestion;
     ui["protein-next-summary"].textContent =
-      `Next CARBS probe: ${safe(ns.label)} (predicted ${Math.round((ns.predicted_score || 0) * 100)}% @ ${Math.round(ns.predicted_cost_ms || 0)}ms)`;
+      `Next recommendation: ${safe(ns.label)} (predicted ${Math.round((ns.predicted_score || 0) * 100)}% @ ${Math.round(ns.predicted_cost_ms || 0)}ms)`;
   }
 
   if (ui["protein-pareto-canvas"] && window.RecodeRL) {
@@ -7151,7 +7178,7 @@ async function loadProteinState() {
 }
 
 async function runProteinSweep(iterations = 8) {
-  setBanner(ui["protein-feedback"], "Running PufferLib Protein CARBS Bayesian sweep…");
+  setBanner(ui["protein-feedback"], "Running Bayesian speed vs. accuracy auto-tune sweep…");
   if (ui["protein-sweep-btn"]) ui["protein-sweep-btn"].disabled = true;
   try {
     const res = await fetch("/api/protein/sweep", {
@@ -7165,7 +7192,7 @@ async function runProteinSweep(iterations = 8) {
       renderProteinState(data);
       setBanner(
         ui["protein-feedback"],
-        `Protein sweep mapped ${data.trials?.length || 0} trials (${data.pareto_ids?.length || 0} Pareto optimal).`,
+        `Auto-tune sweep mapped ${data.trials?.length || 0} trials (${data.pareto_ids?.length || 0} optimal).`,
         "ok",
       );
     } else {
@@ -7449,7 +7476,7 @@ async function exportRlC() {
 }
 
 async function runRlAutotune() {
-  setBanner(ui["rl-feedback"], "Running 6-trial Protein CARBS PPO hyperparameter sweep…");
+  setBanner(ui["rl-feedback"], "Running 6-trial PPO hyperparameter auto-tune sweep…");
   if (ui["rl-autotune-btn"]) ui["rl-autotune-btn"].disabled = true;
   try {
     const res = await fetch("/api/rl/autotune", {
@@ -7461,7 +7488,7 @@ async function runRlAutotune() {
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
       if (data.status) renderRlStatus(data.status);
-      setBanner(ui["rl-feedback"], safe(data.summary || "Protein Auto-Tune complete."), "ok");
+      setBanner(ui["rl-feedback"], safe(data.summary || "Auto-Tune complete."), "ok");
     } else {
       setBanner(ui["rl-feedback"], safe(data.message || "Auto-Tune failed."), "error");
     }
