@@ -386,7 +386,10 @@
         </button>
 
         <div class="rail-footer">
-          <span class="status-dot" aria-hidden="true"></span> Local session
+          <span class="connection" id="connection"
+            ><span class="status-dot" aria-hidden="true"></span
+            ><span id="connection-text">Connecting</span></span
+          >
         </div>
       </aside>
       <div
@@ -426,6 +429,33 @@
               </svg>
             </button>
             <strong id="breadcrumb-view">Current thread</strong>
+            <button
+              class="button quiet crumb-project-btn"
+              id="workspace-trigger"
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded="false"
+              title="Switch project workspace folder"
+            >
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path
+                  d="M2.8 5.2h4.7l1.8 1.9h7.9v8.2a1.4 1.4 0 0 1-1.4 1.4H4.2a1.4 1.4 0 0 1-1.4-1.4V5.2z"
+                  fill="currentColor"
+                  fill-opacity="0.14"
+                />
+              </svg>
+              <span id="workspace-name">Project</span>
+            </button>
             <span class="orch-pill" id="top-orch-pill" hidden>Fast</span>
             <span class="session-state" id="state">Starting</span>
           </div>
@@ -560,33 +590,6 @@
             </div>
             <button
               class="button quiet theme-trigger"
-              id="workspace-trigger"
-              type="button"
-              aria-haspopup="dialog"
-              aria-expanded="false"
-              title="Switch project workspace folder"
-            >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 20 20"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.75"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path
-                  d="M2.8 5.2h4.7l1.8 1.9h7.9v8.2a1.4 1.4 0 0 1-1.4 1.4H4.2a1.4 1.4 0 0 1-1.4-1.4V5.2z"
-                  fill="currentColor"
-                  fill-opacity="0.14"
-                />
-              </svg>
-              <span id="workspace-name">Project</span>
-            </button>
-            <button
-              class="button quiet theme-trigger"
               id="changes-trigger"
               type="button"
               aria-haspopup="dialog"
@@ -631,11 +634,12 @@
               <span>Models</span>
             </button>
             <button
-              class="button quiet theme-trigger"
+              class="button quiet icon-btn theme-trigger"
               id="theme-trigger"
               type="button"
               aria-haspopup="dialog"
               aria-expanded="false"
+              aria-label="Themes, typography & mods"
               title="Themes, typography & mods"
             >
               <svg
@@ -658,22 +662,29 @@
                 <circle cx="9.6" cy="6.6" r="1" fill="currentColor" />
                 <circle cx="13.2" cy="7.6" r="1" fill="currentColor" />
               </svg>
-              <span>Style</span>
             </button>
             <button
               class="button quiet"
               id="inspector-toggle"
               type="button"
-              aria-expanded="true"
+              aria-expanded="false"
               title="Show or hide session details drawer"
             >
-              Details
-            </button>
-            <span class="connection" id="connection"
-              ><span class="status-dot"></span
-              ><span id="connection-text">Connecting</span></span
-            ><button class="button quiet" id="finish" type="button" disabled>
-              End session
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="2.8" y="3.8" width="14.4" height="12.4" rx="2.4" />
+                <path d="M12.4 3.8v12.4" />
+              </svg>
+              <span>Details</span>
             </button>
           </div>
         </header>
@@ -2501,78 +2512,65 @@
           ></div>
 
           <aside class="inspector" aria-label="Session details">
-            <div class="inspector-card">
-              <div class="card-label">
-                <span>Session status</span>
-                <button
-                  type="button"
-                  class="button quiet btn-xs"
-                  id="sidebar-handoff-session"
-                  title="Distill current thread context into a fresh thread (/handoff)"
-                >
-                  Handoff
-                </button>
-              </div>
+            <div class="inspector-header">
+              <span>Session details</span>
+              <button
+                type="button"
+                class="button quiet icon-btn tiny"
+                id="inspector-close-btn"
+                aria-label="Close details"
+                title="Close details"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div class="inspector-section">
               <div class="status-line">
                 <span class="status-ring" aria-hidden="true"></span>
-                <div>
-                  <strong id="summary-state">Waiting for connection</strong>
-                  <small id="summary-detail">One local agent session</small>
+                <div class="status-line-body">
+                  <div class="status-line-head">
+                    <strong id="summary-state">Waiting for connection</strong>
+                    <span class="orch-mode-tag" id="insp-orch-tag">Fast</span>
+                  </div>
+                  <small id="summary-detail" class="status-detail-line">Local session</small>
                 </div>
               </div>
-              <div class="divider"></div>
-              <dl class="facts">
+              <dl class="facts inspector-facts">
                 <div>
                   <dt>Project</dt>
-                  <dd id="project">Not reported yet</dd>
+                  <dd id="project" class="fact-truncate">—</dd>
                 </div>
                 <div>
                   <dt>Model</dt>
-                  <dd id="model">Not reported yet</dd>
+                  <dd id="model" class="fact-truncate">—</dd>
                 </div>
-                <div>
+                <div id="queued-row" hidden>
                   <dt>Queued</dt>
-                  <dd id="queued">Unknown</dd>
+                  <dd id="queued">0</dd>
                 </div>
               </dl>
+
+              <details class="inspector-disclosure" id="pipeline-card">
+                <summary>Agent routing</summary>
+                <p class="pipeline-desc" id="insp-orch-desc">
+                  Single direct agent answering and editing step by step.
+                </p>
+                <div class="pipeline-models" id="insp-orch-models">
+                  Lead: Default · Helpers: Same
+                </div>
+                <div class="pipeline-extras" id="insp-orch-extras" hidden></div>
+                <ul class="pipeline-roles" id="insp-orch-roles"></ul>
+              </details>
             </div>
 
-            <div class="inspector-card" id="pipeline-card">
-              <div class="card-label">
-                <span>Orchestrator</span>
-                <span class="orch-mode-tag" id="insp-orch-tag">Fast</span>
-              </div>
-              <p class="pipeline-desc" id="insp-orch-desc">
-                Single direct agent answering and editing step by step.
-              </p>
-              <div class="pipeline-models" id="insp-orch-models">
-                Lead: Default · Helpers: Same
-              </div>
-              <div class="pipeline-extras" id="insp-orch-extras" hidden></div>
-              <ul class="pipeline-roles" id="insp-orch-roles"></ul>
-            </div>
-
-            <div class="inspector-card" id="saved-takes-card">
-              <div class="card-label">
-                <span>Saved sessions</span>
-                <button
-                  type="button"
-                  class="button quiet btn-xs"
-                  id="sidebar-new-session"
-                >
-                  + New
-                </button>
-              </div>
-              <ul id="saved-takes-list" class="saved-takes-list"></ul>
-            </div>
-
-            <div class="inspector-card">
-              <div class="card-label">
-                <span>Context &amp; usage</span>
-              </div>
+            <div class="inspector-section">
               <div class="meter-top">
-                <strong id="context">Unknown</strong>
-                <span id="context-label">context</span>
+                <span class="inspector-sublabel">Context</span>
+                <span>
+                  <strong id="context">—</strong>
+                  <span id="context-label" hidden>tokens</span>
+                </span>
               </div>
               <div class="meter-track"><span id="context-bar"></span></div>
               <details class="usage-breakdown" id="usage-breakdown">
@@ -2581,26 +2579,51 @@
                 <dl class="facts">
                   <div>
                     <dt>Input</dt>
-                    <dd id="input-tokens">Unknown</dd>
+                    <dd id="input-tokens">—</dd>
                   </div>
                   <div>
                     <dt>Cache read</dt>
-                    <dd id="cache-read">Unknown</dd>
+                    <dd id="cache-read">—</dd>
                   </div>
                   <div>
                     <dt>Cache write</dt>
-                    <dd id="cache-write">Unknown</dd>
+                    <dd id="cache-write">—</dd>
                   </div>
                   <div>
                     <dt>Output</dt>
-                    <dd id="output-tokens">Unknown</dd>
+                    <dd id="output-tokens">—</dd>
                   </div>
                   <div>
                     <dt>Cost</dt>
-                    <dd id="cost">Unknown</dd>
+                    <dd id="cost">—</dd>
                   </div>
                 </dl>
               </details>
+            </div>
+
+            <div class="inspector-legacy-hidden" id="saved-takes-card" hidden>
+              <button type="button" id="sidebar-new-session" hidden>+ New</button>
+              <ul id="saved-takes-list"></ul>
+            </div>
+
+            <div class="inspector-footer">
+              <button
+                type="button"
+                class="button quiet btn-xs"
+                id="sidebar-handoff-session"
+                title="Distill current thread context into a fresh thread (/handoff)"
+              >
+                Handoff
+              </button>
+              <button
+                type="button"
+                class="button quiet btn-xs"
+                id="finish"
+                disabled
+                title="Finish and close this session"
+              >
+                End session
+              </button>
             </div>
           </aside>
         </div>

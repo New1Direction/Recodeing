@@ -389,8 +389,22 @@ const ui = Object.fromEntries(
     "changes-commit-msg",
     "changes-commit-btn",
     "changes-push-btn",
+    "inspector-close-btn",
+    "queued-row",
+    "context-label",
   ].map((id) => [id, $(id)]),
 );
+
+function shortProjectLabel(value) {
+  const raw = safe(value).trim();
+  if (!raw || raw === "Unknown") return "—";
+  if (raw.startsWith("browser-opfs://")) return "OPFS workspace";
+  const cleaned = raw.replace(/\s+\(redacted\)$/, "");
+  const suffix = raw !== cleaned ? " (redacted)" : "";
+  const parts = cleaned.split(/[/\\]+/).filter(Boolean);
+  const last = parts.length > 0 ? parts[parts.length - 1] : cleaned;
+  return `${last}${suffix}`;
+}
 const appShell = document.querySelector(".app-shell");
 
 const ORCHESTRATORS = {
@@ -489,7 +503,7 @@ const LAYOUT_STORAGE_KEY = "recode.layout.v1";
 const LAYOUT_DEFAULTS = {
   railWidth: 224,
   railCollapsed: false,
-  inspectorWidth: 276,
+  inspectorWidth: 256,
   inspectorPinned: null,
   splitView: null,
   splitRatio: 52,
@@ -511,7 +525,7 @@ function loadLayoutState() {
     const raw = window.localStorage?.getItem(LAYOUT_STORAGE_KEY);
     if (!raw) return { ...LAYOUT_DEFAULTS };
     const parsed = JSON.parse(raw);
-    const validViews = new Set(["session", "sessions", "swarm", "sandbox", "cli", "aside", "rl"]);
+    const validViews = new Set(["session", "sessions", "swarm", "sandbox", "cli", "aside", "rl", "files"]);
     return {
       railWidth: clampNumber(parsed.railWidth, 176, 360, LAYOUT_DEFAULTS.railWidth),
       railCollapsed: Boolean(parsed.railCollapsed),
@@ -781,7 +795,7 @@ function syncRailVisibility() {
 }
 
 function syncInspectorVisibility() {
-  const show = inspectorPinned === null ? currentView === "session" : inspectorPinned;
+  const show = inspectorPinned === true;
   if (appShell) appShell.classList.toggle("inspector-collapsed", !show);
   if (ui["inspector-toggle"]) {
     ui["inspector-toggle"].setAttribute("aria-expanded", show ? "true" : "false");
@@ -867,7 +881,7 @@ function toggleFocusMode() {
   const bothHidden = layoutState.railCollapsed && appShell?.classList.contains("inspector-collapsed");
   if (bothHidden) {
     layoutState.railCollapsed = false;
-    inspectorPinned = true;
+    inspectorPinned = false;
   } else {
     layoutState.railCollapsed = true;
     inspectorPinned = false;
@@ -910,6 +924,11 @@ function setSplitView(targetView) {
     return;
   }
   layoutState.splitView = targetView;
+  if (inspectorPinned === true) {
+    inspectorPinned = false;
+    layoutState.inspectorPinned = false;
+    syncInspectorVisibility();
+  }
   syncSplitLayout();
   ensureViewLoaded(targetView);
   saveLayoutState();
@@ -1364,12 +1383,11 @@ function syncModelSwitcher(provider, model, options) {
 }
 
 async function loadSavedTakes() {
+  if (ui["saved-takes-card"]) ui["saved-takes-card"].hidden = true;
   if (sessionMode !== "live") {
-    if (ui["saved-takes-card"]) ui["saved-takes-card"].hidden = true;
     renderTakesInto(ui["saved-sessions-full-list"], [], false);
     return;
   }
-  if (ui["saved-takes-card"]) ui["saved-takes-card"].hidden = false;
   try {
     const res = await fetch("/api/takes", {
       credentials: "same-origin",
@@ -1621,7 +1639,8 @@ function showReady(event) {
         : "Scripted mock";
   ui["start-project"].textContent =
     project + (event.project_redacted ? " (redacted)" : "");
-  ui.project.textContent = ui["start-project"].textContent;
+  ui.project.textContent = shortProjectLabel(ui["start-project"].textContent);
+  ui.project.title = ui["start-project"].textContent;
   ui["start-model"].textContent =
     source + (event.model_redacted ? " (redacted)" : "");
   ui.model.textContent = ui["start-model"].textContent;
@@ -1858,7 +1877,7 @@ function textBlocks(content) {
 function numberOrUnknown(value) {
   return Number.isSafeInteger(value) && value >= 0
     ? value.toLocaleString()
-    : "Unknown";
+    : "—";
 }
 
 function showMeter(event) {
@@ -1874,7 +1893,7 @@ function showMeter(event) {
     Number.isFinite(event.total_cost_usd) &&
     event.total_cost_usd >= 0
       ? `$${event.total_cost_usd.toFixed(4)}`
-      : "Unknown";
+      : "—";
   const used = event.context_used,
     windowSize = event.context_window;
   const pct =
@@ -1884,10 +1903,13 @@ function showMeter(event) {
     windowSize > 0
       ? Math.min(100, (used / windowSize) * 100)
       : null;
-  ui.context.textContent =
-    Number.isSafeInteger(used) && used >= 0
-      ? `${numberOrUnknown(used)}${Number.isSafeInteger(windowSize) && windowSize > 0 ? ` / ${numberOrUnknown(windowSize)}` : ""}`
-      : "Unknown";
+  const hasContext = Number.isSafeInteger(used) && used >= 0;
+  ui.context.textContent = hasContext
+    ? `${numberOrUnknown(used)}${Number.isSafeInteger(windowSize) && windowSize > 0 ? ` / ${numberOrUnknown(windowSize)}` : ""}`
+    : "—";
+  if (ui["context-label"]) {
+    ui["context-label"].hidden = !hasContext;
+  }
   ui["context-bar"].style.width = pct !== null ? `${pct}%` : "0%";
   const tokTotal =
     Number(total.input_tokens || 0) +
@@ -2085,9 +2107,12 @@ function onEvent(event) {
         loadSavedTakes();
         void loadChanges(false);
         break;
-      case "pending":
-        ui.queued.textContent = numberOrUnknown(event.count);
+      case "pending": {
+        const count = Number.isSafeInteger(event.count) && event.count > 0 ? event.count : 0;
+        ui.queued.textContent = String(count);
+        if (ui["queued-row"]) ui["queued-row"].hidden = count === 0;
         break;
+      }
       case "meter":
         showMeter(event);
         break;
@@ -2559,6 +2584,7 @@ ui["sidebar-handoff-session"]?.addEventListener("click", () => {
 });
 ui["rail-toggle"]?.addEventListener("click", toggleRail);
 ui["inspector-toggle"]?.addEventListener("click", toggleInspector);
+ui["inspector-close-btn"]?.addEventListener("click", toggleInspector);
 ui["rail-cmdk-btn"]?.addEventListener("click", () => openCmdk());
 ui["split-trigger"]?.addEventListener("click", (event) => {
   event.stopPropagation();
@@ -3914,7 +3940,10 @@ async function bootStandaloneBrowserOs() {
   if (ui["connection-text"]) ui["connection-text"].textContent = "Browser OS";
   if (ui["brand-subtitle"]) ui["brand-subtitle"].textContent = "Browser OS · Wasm + WebGPU";
   if (ui["workspace-name"]) ui["workspace-name"].textContent = "OPFS Box";
-  if (ui.project) ui.project.textContent = "browser-opfs://workspace";
+  if (ui.project) {
+    ui.project.textContent = shortProjectLabel("browser-opfs://workspace");
+    ui.project.title = "browser-opfs://workspace";
+  }
   if (ui.model) ui.model.textContent = "WebGPU + recode-wasm";
   if (ui["perm-label"]) ui["perm-label"].textContent = "Workspace Auto";
   if (ui["mode-label"]) ui["mode-label"].textContent = "Browser OS (Wasm)";
@@ -4306,6 +4335,10 @@ function renderWorkspacesUi(data) {
   workspacesState = data;
   if (ui["workspace-name"]) {
     ui["workspace-name"].textContent = safe(data.current_name || "Project");
+  }
+  if (ui.project && data.current_path) {
+    ui.project.textContent = shortProjectLabel(data.current_path);
+    ui.project.title = safe(data.current_path);
   }
   const list = ui["workspace-recent-list"];
   if (list) {
