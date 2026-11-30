@@ -4,7 +4,8 @@ cd "$(dirname "$0")/.."
 bun build crates/recode-server/ui/src/backdrop.ts \
   --outfile=crates/recode-server/ui/backdrop.js \
   --target=browser \
-  --format=iife
+  --format=iife \
+  --minify
 bun build crates/recode-server/ui/src/commands.ts \
   --outfile=crates/recode-server/ui/commands.js \
   --target=browser \

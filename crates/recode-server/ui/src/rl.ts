@@ -1,39 +1,35 @@
 /**
- * Effect 4 RL Studio & Protein Pareto Canvas Renderer.
+ * RL Studio & Protein Pareto Canvas Renderer.
  * Compiled to ../rl.js via scripts/build-ui.sh (`bun build`).
  * Zero innerHTML, zero eval, strict CSP compliant.
  */
 
-import { Effect, Schema } from "effect";
+export interface EntityPos {
+  readonly x: number;
+  readonly y: number;
+  readonly kind: string;
+  readonly value: number;
+}
 
-export const EntityPosSchema = Schema.Struct({
-  x: Schema.Number,
-  y: Schema.Number,
-  kind: Schema.String,
-  value: Schema.Number,
-});
+export interface CartPoleSnapshot {
+  readonly x: number;
+  readonly theta: number;
+  readonly x_dot: number;
+  readonly theta_dot: number;
+}
 
-export const CartPoleSnapshotSchema = Schema.Struct({
-  x: Schema.Number,
-  theta: Schema.Number,
-  x_dot: Schema.Number,
-  theta_dot: Schema.Number,
-});
-
-export const RlFrameSchema = Schema.Struct({
-  env_id: Schema.String,
-  grid_w: Schema.Number,
-  grid_h: Schema.Number,
-  entities: Schema.Array(EntityPosSchema),
-  snake: Schema.Array(Schema.Tuple([Schema.Number, Schema.Number])),
-  cartpole: Schema.NullOr(CartPoleSnapshotSchema),
-  episode_return: Schema.Number,
-  episode_step: Schema.Number,
-  last_action: Schema.String,
-  status_note: Schema.String,
-});
-
-export type RlFrame = typeof RlFrameSchema.Type;
+export interface RlFrame {
+  readonly env_id: string;
+  readonly grid_w: number;
+  readonly grid_h: number;
+  readonly entities: readonly EntityPos[];
+  readonly snake: readonly (readonly [number, number])[];
+  readonly cartpole: CartPoleSnapshot | null;
+  readonly episode_return: number;
+  readonly episode_step: number;
+  readonly last_action: string;
+  readonly status_note: string;
+}
 
 export interface RlMetricPoint {
   readonly total_steps: number;
@@ -93,15 +89,60 @@ declare global {
   var RecodeRL: RecodeRlApi | undefined;
 }
 
-const decodeFrameOpt = Schema.decodeUnknownOption(RlFrameSchema);
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return typeof val === "object" && val !== null && !Array.isArray(val);
+}
+
+function isEntityPos(val: unknown): val is EntityPos {
+  return (
+    isPlainRecord(val) &&
+    typeof val.x === "number" &&
+    typeof val.y === "number" &&
+    typeof val.kind === "string" &&
+    typeof val.value === "number"
+  );
+}
+
+function isCartPoleSnapshot(val: unknown): val is CartPoleSnapshot {
+  return (
+    isPlainRecord(val) &&
+    typeof val.x === "number" &&
+    typeof val.theta === "number" &&
+    typeof val.x_dot === "number" &&
+    typeof val.theta_dot === "number"
+  );
+}
 
 export function parseFrame(raw: unknown): RlFrame | null {
-  return Effect.runSync(
-    Effect.sync(() => {
-      const parsed = decodeFrameOpt(raw);
-      return parsed._tag === "Some" ? parsed.value : null;
-    }),
-  );
+  if (!isPlainRecord(raw)) return null;
+  if (
+    typeof raw.env_id !== "string" ||
+    typeof raw.grid_w !== "number" ||
+    typeof raw.grid_h !== "number" ||
+    !Array.isArray(raw.entities) ||
+    !Array.isArray(raw.snake) ||
+    typeof raw.episode_return !== "number" ||
+    typeof raw.episode_step !== "number" ||
+    typeof raw.last_action !== "string" ||
+    typeof raw.status_note !== "string"
+  ) {
+    return null;
+  }
+  if (raw.cartpole !== null && !isCartPoleSnapshot(raw.cartpole)) return null;
+  for (const e of raw.entities) {
+    if (!isEntityPos(e)) return null;
+  }
+  for (const seg of raw.snake) {
+    if (
+      !Array.isArray(seg) ||
+      seg.length !== 2 ||
+      typeof seg[0] !== "number" ||
+      typeof seg[1] !== "number"
+    ) {
+      return null;
+    }
+  }
+  return raw as unknown as RlFrame;
 }
 
 function getThemeColors() {
@@ -248,7 +289,7 @@ function drawCartpole(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-  cp: typeof CartPoleSnapshotSchema.Type,
+  cp: CartPoleSnapshot,
   c: ReturnType<typeof getThemeColors>,
 ): void {
   const trackY = Math.floor(h * 0.72);
