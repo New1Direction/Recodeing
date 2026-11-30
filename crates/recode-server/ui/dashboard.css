@@ -5431,7 +5431,14 @@ body.is-resizing * {
   }
 }
 
-/* Decluttered top-right bar, breadcrumb project pill, & 2-section Session Details drawer */
+.brand-logo svg {
+  filter: drop-shadow(0 0 8px rgba(167, 243, 208, 0.28));
+}
+
+.empty-logo svg {
+  filter: drop-shadow(0 0 22px rgba(167, 243, 208, 0.24))
+    drop-shadow(0 0 36px rgba(196, 181, 253, 0.16));
+}
 .button.crumb-project-btn {
   height: 26px;
   min-height: 26px;
