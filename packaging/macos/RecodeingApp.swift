@@ -373,12 +373,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }
 
     /// Full screen has no window buttons, so the page takes its room back.
+    /// In full screen the empty toolbar would turn into a solid bar across the top of the page,
+    /// so it is taken away there and put back on the way out.
     func windowWillEnterFullScreen(_ notification: Notification) {
+        window.toolbar?.isVisible = false
         webView.evaluateJavaScript("document.documentElement.dataset.shellFullscreen = 'true'")
     }
 
     func windowWillExitFullScreen(_ notification: Notification) {
+        window.toolbar?.isVisible = true
         webView.evaluateJavaScript("delete document.documentElement.dataset.shellFullscreen")
+    }
+
+    func window(
+        _ window: NSWindow,
+        willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = []
+    ) -> NSApplication.PresentationOptions {
+        [.fullScreen, .autoHideMenuBar, .autoHideDock, .autoHideToolbar]
     }
 
     // MARK: Page
