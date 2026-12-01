@@ -385,6 +385,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         webView.evaluateJavaScript("delete document.documentElement.dataset.shellFullscreen")
     }
 
+    /// The toolbar set during the animation does not always stick, so it is set again after it.
+    func windowDidExitFullScreen(_ notification: Notification) {
+        window.toolbar?.isVisible = true
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        window.toolbar?.isVisible = false
+    }
+
     func window(
         _ window: NSWindow,
         willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = []
