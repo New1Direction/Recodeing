@@ -2039,6 +2039,15 @@ function mergeAvailableModels(existing, incoming) {
   return merged;
 }
 
+const PROVIDER_NAMES = {
+  anthropic: "Claude",
+  chatgpt: "ChatGPT plan",
+  openai: "OpenAI API",
+  openrouter: "OpenRouter",
+  gemini: "Gemini",
+  local: "Local server",
+};
+
 function syncModelSwitcher(provider, model, options) {
   if (!ui["model-switcher"] || !ui["model-select"]) return;
   if (sessionMode !== "live" || !Array.isArray(options) || options.length === 0) {
@@ -2048,14 +2057,26 @@ function syncModelSwitcher(provider, model, options) {
   availableModels = options;
   ui["model-select"].replaceChildren();
   let matchedIndex = 0;
+  const groups = new Map();
   options.forEach((opt, idx) => {
     const el = document.createElement("option");
     el.value = String(idx);
-    el.textContent = safe(opt.label || `${opt.provider} / ${opt.model}`);
+    const groupName = PROVIDER_NAMES[opt.provider] || opt.provider;
+    const hasOwnLabel =
+      opt.label && opt.label !== opt.model && opt.label !== `${opt.provider} / ${opt.model}`;
+    el.textContent = safe(hasOwnLabel ? opt.label.replace(` (${groupName})`, "") : opt.model);
+    if (hasOwnLabel) el.dataset.note = safe(opt.model);
     if (opt.provider === provider && opt.model === model) matchedIndex = idx;
-    ui["model-select"].append(el);
+    if (!groups.has(opt.provider)) {
+      const group = document.createElement("optgroup");
+      group.label = safe(groupName);
+      groups.set(opt.provider, group);
+      ui["model-select"].append(group);
+    }
+    groups.get(opt.provider).append(el);
   });
-  ui["model-select"].selectedIndex = matchedIndex;
+  // Grouping reorders the options, so select by value, not by position.
+  ui["model-select"].value = String(matchedIndex);
   ui["model-switcher"].hidden = false;
 }
 
@@ -3567,7 +3588,7 @@ globalThis.RecodeModelsPanel?.init({
     pendingAction = connectProvider(payload);
   },
 });
-globalThis.RecodeDropdown?.enhanceAll(ui["models-modal"]);
+globalThis.RecodeDropdown?.enhanceEverywhere();
 ui["custom-model-form"]?.addEventListener("submit", (event) => {
   event.preventDefault();
   const provider = ui["custom-model-provider"]?.value || "openrouter";
