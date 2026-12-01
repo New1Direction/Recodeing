@@ -29,6 +29,18 @@ mkdir -p "$BUNDLE_DIR/Contents/MacOS" "$BUNDLE_DIR/Contents/Resources"
 cp "$BIN_PATH" "$BUNDLE_DIR/Contents/MacOS/recode"
 chmod +x "$BUNDLE_DIR/Contents/MacOS/recode"
 
+# The app is a small native window (packaging/macos/RecodeingApp.swift) when the Swift compiler
+# is present. Without it, a script launcher opens the dashboard in an installed browser.
+NATIVE_WINDOW=0
+if command -v swiftc >/dev/null 2>&1 &&
+  swiftc -O -o "$BUNDLE_DIR/Contents/MacOS/Recodeing" \
+    "$ROOT_DIR/packaging/macos/RecodeingApp.swift" -framework Cocoa -framework WebKit; then
+  NATIVE_WINDOW=1
+else
+  echo "Swift compiler not available; building the browser launcher instead." >&2
+fi
+
+if [[ "$NATIVE_WINDOW" == 0 ]]; then
 cat > "$BUNDLE_DIR/Contents/MacOS/Recodeing" <<'LAUNCHER'
 #!/usr/bin/env bash
 # Starts Recodeing's desktop window when the app is opened from Finder, the Dock or Spotlight.
@@ -176,7 +188,25 @@ nohup "$SELF_DIR/recode" "${args[@]}" < /dev/null >> "$LOG" 2>&1 &
 echo "$!" > "$PID_FILE"
 disown
 LAUNCHER
+fi
 chmod +x "$BUNDLE_DIR/Contents/MacOS/Recodeing"
+
+# The native window is a normal app with a Dock icon. The script launcher has no window of its
+# own, so it must not appear as a running app.
+if [[ "$NATIVE_WINDOW" == 1 ]]; then
+  MODE_KEYS='  <key>NSPrincipalClass</key>
+  <string>NSApplication</string>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Recodeing uses the microphone only when you press the voice button.</string>'
+else
+  MODE_KEYS='  <key>LSUIElement</key>
+  <true/>'
+fi
 
 cat > "$BUNDLE_DIR/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -205,8 +235,7 @@ cat > "$BUNDLE_DIR/Contents/Info.plist" <<PLIST
   <string>${VERSION}</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
-  <key>LSUIElement</key>
-  <true/>
+${MODE_KEYS}
   <key>NSHighResolutionCapable</key>
   <true/>
 </dict>
