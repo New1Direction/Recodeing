@@ -9451,7 +9451,7 @@ body.is-resizing * {
  */
 :root[data-shell="mac-app"]:not([data-shell-fullscreen]) {
   --window-buttons-row: 34px;
-  --window-buttons-width: 84px;
+  --window-buttons-width: 92px;
 }
 
 :root[data-shell="mac-app"]:not([data-shell-fullscreen]) .rail {
