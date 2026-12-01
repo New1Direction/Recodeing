@@ -9406,6 +9406,11 @@ body.is-resizing * {
     display: none;
   }
 
+  /* Conversation titles need the full-width rail; here they would show as clipped words. */
+  .rail-convs-list {
+    display: none;
+  }
+
   .rail-new-chat-btn,
   button.rail-guard-pill {
     width: 40px;
