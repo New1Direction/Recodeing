@@ -11,6 +11,7 @@
   const LIST_MIN_WIDTH_PX = 264;
   const VIEWPORT_MARGIN_PX = 8;
   const SIGN_IN_POLL_MS = 1500;
+  const SELECT_QUERY = "select:not([multiple]):not([data-native])";
 
   const make = (tag, className, text) => {
     const node = document.createElement(tag);
@@ -64,6 +65,7 @@
         : select.dataset.placeholder || "Nothing to choose yet";
       note.textContent = chosen?.dataset.note || "";
       button.disabled = select.disabled || all.length === 0;
+      wrap.hidden = select.hidden;
     };
 
     const optionNodes = () => (list ? Array.from(list.querySelectorAll(".dd-opt")) : []);
@@ -280,7 +282,7 @@
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["disabled", "label"],
+      attributeFilter: ["disabled", "label", "hidden"],
     });
 
     refresh();
@@ -291,10 +293,20 @@
 
   globalThis.RecodeDropdown = {
     enhance,
-    enhanceAll(root) {
-      for (const select of (root || document).querySelectorAll("select[data-dropdown]")) {
-        enhance(select);
-      }
+    // Every single-choice <select> in the app, now and when one is added later.
+    enhanceEverywhere() {
+      const each = (root) => {
+        if (root.matches?.(SELECT_QUERY)) enhance(root);
+        for (const select of root.querySelectorAll?.(SELECT_QUERY) || []) enhance(select);
+      };
+      each(document);
+      new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node.nodeType === Node.ELEMENT_NODE) each(node);
+          }
+        }
+      }).observe(document.body, { childList: true, subtree: true });
     },
     closeAll() {
       if (openDropdown) openDropdown(false);

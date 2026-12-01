@@ -617,3 +617,22 @@
     transition: none;
   }
 }
+
+/* ---- Dropdowns outside the Models panel -------------------------------------------------- */
+
+.dd[hidden] {
+  display: none;
+}
+
+.model-switcher .dd-btn,
+.delivery .dd-btn {
+  height: 32px;
+  max-width: 240px;
+  padding: 0 9px 0 11px;
+  border-radius: 9px;
+  font-size: 12px;
+}
+
+.model-switcher .dd-btn {
+  background: transparent;
+}

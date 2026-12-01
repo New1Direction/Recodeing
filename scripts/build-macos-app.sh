@@ -112,6 +112,35 @@ open_window() {
   disown
 }
 
+# Brings the window that already shows the session to the front. A session serves one window,
+# so a second one would only say "disconnected". Falls back to opening a window when none shows
+# the session, and to bringing the browser forward when macOS does not let this app ask it.
+show_window() {
+  local origin="$1" link="$2" app answer
+  for app in "Google Chrome" "Microsoft Edge"; do
+    pgrep -xq "$app" || continue
+    # `origin` is http://127.0.0.1:<digits>, checked by the pattern that found the link.
+    if answer="$(osascript -e "tell application \"$app\"
+      repeat with w in windows
+        if URL of active tab of w starts with \"$origin\" then
+          set index of w to 1
+          activate
+          return \"shown\"
+        end if
+      end repeat
+      return \"none\"
+    end tell" 2> /dev/null)"; then
+      if [[ "$answer" == "shown" ]]; then
+        return 0
+      fi
+    else
+      open -a "$app"
+      return 0
+    fi
+  done
+  open_window "$link"
+}
+
 # Opening the app while a session is running shows that session again instead of starting a
 # second one. The launcher itself always exits at once: it is a script, and macOS reports a
 # script that stays running behind a Dock icon as "not responding".
@@ -124,8 +153,8 @@ if [[ -f "$PID_FILE" ]]; then
       /^http:\/\/127\.0\.0\.1:[0-9]+\/#[0-9a-f]+$/ { link = $0 }
       END { print link }' "$LOG" | grep -xE 'http://127\.0\.0\.1:[0-9]+/#[0-9a-f]{64}' || true)"
     if [[ -n "$link" ]]; then
-      printf '%s reopening the running session (pid %s)\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$pid" >> "$LOG"
-      open_window "$link"
+      printf '%s showing the running session (pid %s)\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$pid" >> "$LOG"
+      show_window "${link%%/#*}" "$link"
       exit 0
     fi
   fi
