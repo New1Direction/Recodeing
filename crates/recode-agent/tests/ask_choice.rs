@@ -56,16 +56,37 @@ async fn choice_is_offered_and_the_selected_answer_reaches_the_model() {
 }
 
 #[tokio::test]
-async fn unattended_question_stops_before_another_model_request() {
+async fn a_question_with_nobody_to_ask_tells_the_model_to_decide_and_the_turn_goes_on() {
+    // A one-shot run has no one to answer. The question must not end the whole task: the model
+    // is told to choose, say what it chose, and continue.
     let dir = tempfile::tempdir().unwrap();
     let provider = provider();
     let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
-    let error = agent
-        .turn_asking("Help choose", |_| {}, false, |_| panic!("no UI"))
+    let mut told_to_decide = false;
+    let mut stop_flag = false;
+    agent
+        .turn_asking(
+            "Help choose",
+            |update| {
+                if let Update::ToolResult(output) = update {
+                    told_to_decide = output.is_error
+                        && output.data["answer_unavailable"] == true
+                        && output.parts.iter().any(|part| {
+                            format!("{part:?}")
+                                .contains("Choose the most reasonable option yourself")
+                        });
+                    stop_flag = output.data["answer_required"] == true;
+                }
+            },
+            false,
+            |_| panic!("no UI"),
+        )
         .await
-        .unwrap_err();
-    assert!(error.to_string().contains("answer"));
-    assert_eq!(provider.request_count(), 1);
+        .expect("the turn continues after an unanswerable question");
+    assert!(told_to_decide);
+    assert!(!stop_flag);
+    // The model got a second request, with the guidance as the tool result.
+    assert_eq!(provider.request_count(), 2);
 }
 
 #[tokio::test]
@@ -254,9 +275,10 @@ async fn unanswered_saved_turn_records_a_known_failed_tool_call() {
     let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
     let store = Arc::new(Store::open_in_memory().unwrap());
     let take = agent.attach_store(store.clone(), None).await.unwrap();
+    // A person is there and dismisses the question: that still stops the turn.
     assert!(
         agent
-            .turn_asking("Choose", |_| {}, false, |_| panic!("no UI"))
+            .turn_asking("Choose", |_| {}, true, |_| Answer::Dismissed)
             .await
             .is_err()
     );
