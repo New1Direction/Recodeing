@@ -568,10 +568,8 @@ pub(crate) async fn switch_model(
     };
     let provider = req.provider.trim().to_string();
     let model = req.model.trim().to_string();
-    if !matches!(
-        provider.as_str(),
-        "anthropic" | "openai" | "openrouter" | "local"
-    ) || model.is_empty()
+    if crate::providers_api::valid_provider(&provider) != Some(provider.as_str())
+        || model.is_empty()
         || model.len() > 256
         || model.starts_with('-')
         || model.chars().any(char::is_control)

@@ -46,7 +46,7 @@ pub const SCRIPT_FORMAT: &str = "recode-mock@v1";
 const DEFAULT_CHUNKS: u32 = 3;
 
 /// Every error code a script may name. They are the stable codes of `LlmError`.
-pub const ERROR_CODES: [&str; 14] = [
+pub const ERROR_CODES: [&str; 15] = [
     "no_credentials",
     "auth_failed",
     "rate_limited",
@@ -61,6 +61,7 @@ pub const ERROR_CODES: [&str; 14] = [
     "cancelled",
     "unknown_model",
     "routing_error",
+    "plan_refused",
 ];
 
 /// Rules and steps for one mock connection.
@@ -299,6 +300,11 @@ impl MockError {
                 model: model.to_string(),
             },
             "routing_error" => LlmError::Routing(message),
+            "plan_refused" => LlmError::Plan {
+                connection,
+                code: "scripted".to_string(),
+                message,
+            },
             "stream_error" => LlmError::Stream { message },
             other => LlmError::Stream {
                 message: format!("the mock script names an unknown error code `{other}`"),
@@ -418,7 +424,9 @@ impl MockStep {
             LlmError::ContextOverflow { message }
             | LlmError::Network { message, .. }
             | LlmError::Stream { message } => (None, None, Some(message.clone())),
-            LlmError::Routing(message) => (None, None, Some(message.clone())),
+            LlmError::Routing(message) | LlmError::Plan { message, .. } => {
+                (None, None, Some(message.clone()))
+            }
             LlmError::Timeout { .. }
             | LlmError::Incomplete
             | LlmError::Cancelled

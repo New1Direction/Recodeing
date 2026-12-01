@@ -9,6 +9,7 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="stylesheet" href="/dashboard.css" />
     <link rel="stylesheet" href="/material.css" />
+    <link rel="stylesheet" href="/models-panel.css" />
     <script src="/receipt.js" defer></script>
     <script src="/backdrop.js" defer></script>
     <script src="/wallpaper-scenes.js" defer></script>
@@ -16,6 +17,7 @@
     <script src="/material-schema.js" defer></script>
     <script src="/material-render.js" defer></script>
     <script src="/material-studio.js" defer></script>
+    <script src="/models-panel.js" defer></script>
     <script src="/commands.js" defer></script>
     <script src="/webmcp.js" defer></script>
     <script src="/aside.js" defer></script>
@@ -1883,6 +1885,14 @@
                   >
                     Codex CLI
                   </button>
+                  <button
+                    type="button"
+                    class="font-pill"
+                    id="cli-tool-pi"
+                    data-cli-tool="pi"
+                  >
+                    Pi
+                  </button>
                 </div>
 
                 <div class="cli-mode-switch" id="cli-mode-pills">
@@ -3004,7 +3014,7 @@
       <div class="theme-pop-head">
         <div>
           <strong>Models</strong>
-          <small>Connect an API key, load a local WebGPU model, or add a custom endpoint.</small>
+          <small>Choose what runs, and connect the accounts that pay for it.</small>
         </div>
         <button
           type="button"
@@ -3016,153 +3026,162 @@
         </button>
       </div>
 
-      <div class="models-banner" id="models-feedback" hidden></div>
+      <div class="models-banner" id="models-feedback" role="status" hidden></div>
 
-      <div class="theme-pop-section">
-        <div class="theme-pop-label">
-          <span>Model routing</span>
-        </div>
-        <div class="routing-grid">
-          <label class="routing-field">
-            <span>Lead model</span>
-            <select id="orch-lead-select"></select>
-          </label>
-          <label class="routing-field">
-            <span>Helper models</span>
-            <select id="orch-sub-select"></select>
-          </label>
-        </div>
-        <div class="routing-actions">
-          <button type="button" class="button primary btn-xs" id="orch-models-apply">
-            Apply
-          </button>
-          <span class="theme-pop-hint">Pair different lead and helper models</span>
-        </div>
-      </div>
-
-      <div class="theme-pop-section">
-        <div class="theme-pop-label">
-          <span>Connected accounts</span>
-        </div>
-        <div class="providers-list" id="providers-list"></div>
-      </div>
-
-      <div class="theme-pop-section">
-        <div class="theme-pop-label">
-          <span>Custom model</span>
-          <span class="theme-pop-hint">Any provider model ID</span>
-        </div>
-        <form class="custom-model-form" id="custom-model-form">
-          <select id="custom-model-provider" aria-label="Provider">
-            <option value="openrouter">OpenRouter</option>
-            <option value="anthropic">Claude</option>
-            <option value="openai">OpenAI</option>
-            <option value="local">Local / Custom</option>
-          </select>
-          <input
-            id="custom-model-id"
-            type="text"
-            maxlength="256"
-            placeholder="Model ID (e.g. claude-sonnet-4, gpt-5)"
-            required
-          />
-          <button type="submit" class="button secondary btn-xs">+ Add</button>
-        </form>
-        <div class="custom-models-chips" id="custom-models-chips"></div>
-      </div>
-
-      <div class="theme-pop-section" id="webgpu-card">
-        <div class="theme-pop-label">
-          <span>Local WebGPU model</span>
-          <span class="provider-badge" id="webgpu-status-badge">Probing GPU</span>
-        </div>
-        <p class="provider-row-hint" id="webgpu-adapter-info">
-          Checking WebGPU support and local browser runtime…
-        </p>
-        <div class="webgpu-meta-row">
-          <select id="webgpu-model-select" aria-label="In-Browser WebGPU Model"></select>
-          <span class="provider-badge" id="wasm-runtime-badge">Standby</span>
-        </div>
-        <div class="routing-actions webgpu-actions">
-          <button type="button" class="button secondary btn-xs" id="webgpu-bench-btn">
-            Check GPU
-          </button>
-          <button type="button" class="button primary btn-xs" id="webgpu-load-btn">
-            Load model
-          </button>
-          <button type="button" class="button quiet btn-xs" id="wasm-check-btn">
-            Check runtime
-          </button>
-        </div>
-        <div class="webgpu-progress-track" id="webgpu-progress-wrap" hidden>
-          <div class="webgpu-progress-bar" id="webgpu-progress-bar"></div>
-        </div>
-        <div class="models-banner" id="webgpu-feedback" hidden></div>
-        <div class="byok-section" id="byok-section">
-          <div class="theme-pop-label">
-            <span>API Key (Browser-only)</span>
-            <span class="provider-badge" id="byok-status-badge">Off</span>
+      <section class="mp-section" aria-label="Models in use" data-mode="server">
+        <div class="mp-routing">
+          <div class="mp-field">
+            <span class="mp-field-label" id="orch-lead-label">Lead model</span>
+            <select
+              id="orch-lead-select"
+              data-dropdown
+              data-placeholder="Connect an account first"
+              aria-labelledby="orch-lead-label"
+            ></select>
           </div>
-          <p class="provider-row-hint">
-            Connect OpenRouter, Anthropic, or OpenAI directly in the browser. Keys never leave your device.
-          </p>
-          <div class="byok-grid">
-            <select id="byok-provider" aria-label="BYOK provider">
-              <option value="openrouter">OpenRouter</option>
-              <option value="anthropic">Anthropic</option>
-              <option value="openai">OpenAI</option>
-            </select>
-            <input
-              id="byok-model"
-              type="text"
-              placeholder="anthropic/claude-sonnet-4"
-              aria-label="BYOK model ID"
-            />
-            <input
-              id="byok-key"
-              type="password"
-              placeholder="API Key (sk-or-... / sk-ant-... / sk-...)"
-              aria-label="BYOK API Key"
-            />
+          <div class="mp-field">
+            <span class="mp-field-label" id="orch-sub-label">Helper model</span>
+            <select
+              id="orch-sub-select"
+              data-dropdown
+              aria-labelledby="orch-sub-label"
+            ></select>
           </div>
-          <div class="byok-actions">
-            <label class="byok-remember-label">
-              <input type="checkbox" id="byok-persist" />
-              <span>Remember key</span>
-            </label>
-            <div class="byok-btn-group">
-              <button type="button" class="button primary btn-xs" id="byok-save-btn">
-                Save key
-              </button>
-              <button type="button" class="button quiet btn-xs" id="byok-clear-btn">
-                Clear
-              </button>
+        </div>
+      </section>
+
+      <section class="mp-section" aria-labelledby="mp-accounts-label" data-mode="server">
+        <div class="mp-label" id="mp-accounts-label">
+          <span>Accounts</span>
+          <small>Keys stay on this computer</small>
+        </div>
+        <div class="mp-list" id="providers-list"></div>
+      </section>
+
+      <section class="mp-section" aria-labelledby="mp-more-label">
+        <div class="mp-label" id="mp-more-label"><span>More</span></div>
+        <div class="mp-list">
+          <details class="mp-row" name="models-acc" data-mode="server">
+            <summary>
+              <span class="mp-row-name">Add a model by ID</span>
+              <span class="provider-badge" id="custom-models-count" hidden></span>
+            </summary>
+            <div class="mp-row-body">
+              <form class="mp-form has-select" id="custom-model-form">
+                <select id="custom-model-provider" data-dropdown aria-label="Account for the model">
+                  <option value="anthropic">Claude</option>
+                  <option value="chatgpt">ChatGPT plan</option>
+                  <option value="openai">OpenAI API</option>
+                  <option value="openrouter">OpenRouter</option>
+                  <option value="gemini">Gemini</option>
+                  <option value="local">Local server</option>
+                </select>
+                <input
+                  class="mp-input"
+                  id="custom-model-id"
+                  type="text"
+                  maxlength="256"
+                  spellcheck="false"
+                  placeholder="Model ID, as the provider writes it"
+                  aria-label="Model ID"
+                  required
+                />
+                <button type="submit" class="mp-btn">Add</button>
+              </form>
+              <div class="custom-models-chips" id="custom-models-chips"></div>
+              <p class="mp-hint">
+                For a model that is not in the list yet. It is sent to the provider exactly as typed.
+              </p>
             </div>
-          </div>
-        </div>
-        <div class="native-install-row">
-          <code class="native-install-cmd" id="native-install-cmd">curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh</code>
-          <button type="button" class="button quiet btn-xs" id="copy-install-cmd-btn">
-            Copy install
-          </button>
-        </div>
-      </div>
+          </details>
 
-      <div class="theme-pop-section">
-        <div class="theme-pop-label">
-          <span>MCP Tools (dogu)</span>
-          <span class="provider-badge" id="dogu-status-badge">Checking</span>
+          <details class="mp-row" name="models-acc" id="webgpu-card">
+            <summary>
+              <span class="mp-row-name">Run a model in this browser</span>
+              <span class="provider-badge" id="webgpu-status-badge">Checking</span>
+            </summary>
+            <div class="mp-row-body">
+              <p class="mp-hint" id="webgpu-adapter-info">
+                Checking WebGPU support and the local browser runtime…
+              </p>
+              <div class="webgpu-meta-row">
+                <select id="webgpu-model-select" data-dropdown aria-label="Model to run in the browser"></select>
+                <span class="provider-badge" id="wasm-runtime-badge">Standby</span>
+              </div>
+              <div class="mp-actions">
+                <button type="button" class="mp-btn is-primary" id="webgpu-load-btn">Load model</button>
+                <button type="button" class="mp-btn" id="webgpu-bench-btn">Check GPU</button>
+                <button type="button" class="mp-btn" id="wasm-check-btn">Check runtime</button>
+              </div>
+              <div class="webgpu-progress-track" id="webgpu-progress-wrap" hidden>
+                <div class="webgpu-progress-bar" id="webgpu-progress-bar"></div>
+              </div>
+              <div class="models-banner" id="webgpu-feedback" hidden></div>
+            </div>
+          </details>
+
+          <details class="mp-row" name="models-acc" id="byok-section" data-mode="web">
+            <summary>
+              <span class="mp-row-name">Key kept in the browser only</span>
+              <span class="provider-badge" id="byok-status-badge">Off</span>
+            </summary>
+            <div class="mp-row-body">
+              <p class="mp-hint">
+                For the web version with no Recodeing program behind it. The browser talks to the
+                provider directly and the key never leaves this device.
+              </p>
+              <div class="byok-grid">
+                <select id="byok-provider" data-dropdown aria-label="Provider for the browser key">
+                  <option value="openrouter">OpenRouter</option>
+                  <option value="anthropic">Anthropic</option>
+                  <option value="openai">OpenAI</option>
+                </select>
+                <input
+                  id="byok-model"
+                  type="text"
+                  spellcheck="false"
+                  placeholder="anthropic/claude-sonnet-4"
+                  aria-label="Model ID for the browser key"
+                />
+                <input
+                  id="byok-key"
+                  type="password"
+                  autocomplete="off"
+                  placeholder="API key"
+                  aria-label="API key kept in the browser"
+                />
+              </div>
+              <div class="mp-actions">
+                <button type="button" class="mp-btn is-primary" id="byok-save-btn">Save key</button>
+                <button type="button" class="mp-btn" id="byok-clear-btn">Clear</button>
+                <label class="byok-remember-label">
+                  <input type="checkbox" id="byok-persist" />
+                  <span>Remember key</span>
+                </label>
+              </div>
+              <div class="native-install-row">
+                <code class="native-install-cmd" id="native-install-cmd">curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh</code>
+                <button type="button" class="mp-btn" id="copy-install-cmd-btn">Copy install</button>
+              </div>
+            </div>
+          </details>
+
+          <details class="mp-row" name="models-acc">
+            <summary>
+              <span class="mp-row-name">MCP tools through dogu</span>
+              <span class="provider-badge" id="dogu-status-badge">Checking</span>
+            </summary>
+            <div class="mp-row-body">
+              <p class="mp-hint" id="dogu-hint">
+                Run MCP servers through dogu code-mode to reduce context overhead.
+              </p>
+              <div class="mp-actions">
+                <button type="button" class="mp-btn" id="dogu-toggle-btn">Enable dogu MCP</button>
+              </div>
+            </div>
+          </details>
         </div>
-        <p class="provider-row-hint" id="dogu-hint">
-          Run MCP servers through dogu code-mode to reduce context overhead.
-        </p>
-        <div class="routing-actions">
-          <button type="button" class="button secondary btn-xs" id="dogu-toggle-btn">
-            Enable dogu MCP
-          </button>
-          <span class="theme-pop-hint">Loads only the tools needed</span>
-        </div>
-      </div>
+      </section>
     </aside>
 
     <aside

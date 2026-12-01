@@ -2595,15 +2595,19 @@ name = "recode-llm"
 version = "0.5.0"
 dependencies = [
  "async-trait",
+ "aws-lc-rs",
  "base64 0.23.1",
  "bytes",
  "futures-util",
  "recode-core",
+ "recode-llm",
  "reqwest",
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
+ "url",
 ]
 
 [[package]]
@@ -2646,6 +2650,7 @@ dependencies = [
  "recode-decider",
  "recode-ext",
  "recode-line",
+ "recode-llm",
  "recode-store",
  "recode-tape",
  "recode-tools",

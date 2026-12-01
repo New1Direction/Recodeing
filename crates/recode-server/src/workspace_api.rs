@@ -78,9 +78,17 @@ pub(crate) async fn get_workspaces(
             "ANTHROPIC_API_KEY",
             "OPENAI_API_KEY",
             "OPENROUTER_API_KEY",
+            "GEMINI_API_KEY",
+            "GOOGLE_API_KEY",
         ]
         .into_iter()
-        .any(|k| secrets::resolve(dirs_opt.as_ref(), k).is_some());
+        .any(|k| secrets::resolve(dirs_opt.as_ref(), k).is_some())
+            // A stored ChatGPT plan sign-in counts as a connected provider too.
+            || dirs_opt.as_ref().is_some_and(|dirs| {
+                recode_llm::chatgpt::AuthStore::new(dirs.chatgpt_auth_file())
+                    .load()
+                    .is_ok_and(|record| record.usable_tokens().is_ok())
+            });
 
         (
             recent,

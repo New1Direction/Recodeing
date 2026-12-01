@@ -1,6 +1,19 @@
-//! Authenticated REST endpoints for connecting provider keys/subscriptions (`0600` lockbox),
-//! adding custom model IDs (`fable-5.2`, `gpt-6.2`, etc.), and configuring heterogeneous
-//! orchestrator + sub-agent model routing.
+//! Authenticated REST endpoints for the Models panel: connecting provider API keys (`0600`
+//! lockbox), the ChatGPT plan sign-in's place in the list, custom model IDs, and the lead and
+//! sub-agent model choice.
+//!
+//! Providers are listed in a fixed order: `anthropic`, `chatgpt`, `openai`, `openrouter`,
+//! `gemini`, `local`. `chatgpt` (a ChatGPT plan, connected by signing in) and `openai` (an API
+//! key) are separate providers. One never stands in for the other.
+//!
+//! # Limits
+//!
+//! - `connected` means a credential is stored or set in the environment. Nothing here checks it
+//!   with the provider.
+//! - A pasted Claude subscription token is not accepted. A token in `ANTHROPIC_AUTH_TOKEN` from
+//!   the environment still counts as connected, and `clear` removes a stored one.
+//! - The built-in model list is a starting point, not what an account can use. Only the ChatGPT
+//!   plan's list is read from the provider.
 
 use crate::{ModelOption, Shared, api_authenticated, json_response, status_response};
 use axum::{
@@ -12,6 +25,7 @@ use axum::{
 use recode_core::config::CustomModelEntry;
 use recode_core::paths::Dirs;
 use recode_ext::{secrets, settings};
+use recode_llm::chatgpt::AuthStore;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -23,11 +37,14 @@ const MAX_CUSTOM_MODELS: usize = 32;
 struct ProviderStatusView {
     id: &'static str,
     name: &'static str,
+    /// How the provider is connected: `api_key`, `sign_in` or `endpoint`.
+    method: &'static str,
     connected: bool,
     auth_mode: &'static str,
     masked: Option<String>,
+    /// For `chatgpt`: the signed-in email, for display only.
+    account: Option<String>,
     base_url: Option<String>,
-    supports_subscription: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -42,8 +59,6 @@ struct RosterModelView {
 #[derive(Debug, Deserialize)]
 struct ConnectProviderRequest {
     provider: String,
-    #[serde(default)]
-    auth_mode: Option<String>,
     #[serde(default)]
     token: Option<String>,
     #[serde(default)]
@@ -73,11 +88,13 @@ struct OrchestratorModelsRequest {
     subagent_model: Option<String>,
 }
 
-fn valid_provider(raw: &str) -> Option<&'static str> {
+pub(crate) fn valid_provider(raw: &str) -> Option<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "anthropic" => Some("anthropic"),
+        "chatgpt" => Some("chatgpt"),
         "openai" => Some("openai"),
         "openrouter" => Some("openrouter"),
+        "gemini" => Some("gemini"),
         "local" => Some("local"),
         _ => None,
     }
@@ -112,15 +129,16 @@ fn default_connection_kind(provider: &str) -> &'static str {
     match provider {
         "anthropic" => "anthropic",
         "openai" => "openai-responses",
+        "gemini" => "gemini",
         _ => "openai-chat",
     }
 }
 
 fn built_in_catalog() -> Vec<(&'static str, &'static str, &'static str)> {
     vec![
+        ("anthropic", "claude-opus-5-5", "Claude Opus 5.5"),
         ("anthropic", "claude-sonnet-5-5", "Claude Sonnet 5.5"),
-        ("anthropic", "claude-opus-4-6", "Claude Opus 4.6"),
-        ("anthropic", "claude-haiku-4-5", "Claude Haiku 4.5"),
+        ("anthropic", "claude-haiku-5-5", "Claude Haiku 5.5"),
         ("openai", "gpt-5", "GPT-5"),
         ("openai", "gpt-5-mini", "GPT-5 Mini"),
         ("openai", "o3", "OpenAI o3"),
@@ -135,6 +153,8 @@ fn built_in_catalog() -> Vec<(&'static str, &'static str, &'static str)> {
             "deepseek/deepseek-r1",
             "DeepSeek R1 (OpenRouter)",
         ),
+        ("gemini", "gemini-2.5-pro", "Gemini 2.5 Pro"),
+        ("gemini", "gemini-2.5-flash", "Gemini 2.5 Flash"),
         ("local", "qwen2.5-coder:14b", "Local Qwen 2.5 Coder 14B"),
     ]
 }
@@ -150,11 +170,19 @@ struct RosterSnapshot {
 fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSnapshot {
     let loaded = dirs.and_then(|d| settings::load(d, Some(project), None).ok());
 
-    let anth_sub = secrets::resolve(dirs, "ANTHROPIC_AUTH_TOKEN");
-    let anth_key = secrets::resolve(dirs, "ANTHROPIC_API_KEY");
-    let openai_key = secrets::resolve(dirs, "OPENAI_API_KEY");
-    let or_key = secrets::resolve(dirs, "OPENROUTER_API_KEY");
-    let local_key = secrets::resolve(dirs, "LOCAL_API_KEY");
+    let key = |name: &str| secrets::resolve(dirs, name);
+    // A key first; a token from the environment (or one stored by an older version) second.
+    let anthropic = key("ANTHROPIC_API_KEY").or_else(|| key("ANTHROPIC_AUTH_TOKEN"));
+    let openai = key("OPENAI_API_KEY");
+    let openrouter = key("OPENROUTER_API_KEY");
+    let gemini = key("GEMINI_API_KEY").or_else(|| key("GOOGLE_API_KEY"));
+    let local_key = key("LOCAL_API_KEY");
+    // The ChatGPT sign-in is read from its own file in the user's data directory. A file that
+    // cannot be read counts as not connected here; the status route says why.
+    let chatgpt_account: Option<Option<String>> = dirs.and_then(|d| {
+        let record = AuthStore::new(d.chatgpt_auth_file()).load().ok()?;
+        Some(record.usable_tokens().ok()?.email.clone())
+    });
 
     let conn_url = |name: &str| -> Option<String> {
         loaded
@@ -164,60 +192,47 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
             .filter(|u| !u.trim().is_empty())
     };
 
-    let anth_connected = anth_sub.is_some() || anth_key.is_some();
-    let anth_mode = if anth_sub.is_some() {
-        "subscription"
-    } else if anth_key.is_some() {
-        "api_key"
-    } else {
-        "none"
-    };
-    let anth_masked = anth_sub
-        .as_deref()
-        .or(anth_key.as_deref())
-        .map(secrets::mask);
-
     let local_base = conn_url("local").or_else(|| {
         std::env::var("RECODE_LOCAL_CHAT_URL")
             .ok()
             .filter(|s| !s.trim().is_empty())
     });
 
+    let with_key =
+        |id: &'static str, name: &'static str, secret: Option<String>| ProviderStatusView {
+            id,
+            name,
+            method: "api_key",
+            connected: secret.is_some(),
+            auth_mode: if secret.is_some() { "api_key" } else { "none" },
+            masked: secret.as_deref().map(secrets::mask),
+            account: None,
+            base_url: conn_url(id),
+        };
     let providers = vec![
+        with_key("anthropic", "Claude", anthropic),
         ProviderStatusView {
-            id: "anthropic",
-            name: "Claude (Anthropic)",
-            connected: anth_connected,
-            auth_mode: anth_mode,
-            masked: anth_masked,
-            base_url: conn_url("anthropic"),
-            supports_subscription: true,
-        },
-        ProviderStatusView {
-            id: "openai",
-            name: "OpenAI",
-            connected: openai_key.is_some(),
-            auth_mode: if openai_key.is_some() {
-                "api_key"
+            id: "chatgpt",
+            name: "ChatGPT plan",
+            method: "sign_in",
+            connected: chatgpt_account.is_some(),
+            auth_mode: if chatgpt_account.is_some() {
+                "chatgpt"
             } else {
                 "none"
             },
-            masked: openai_key.as_deref().map(secrets::mask),
-            base_url: conn_url("openai"),
-            supports_subscription: true,
+            masked: None,
+            account: chatgpt_account.flatten(),
+            // The plan's token goes to OpenAI's own address. It is not shown as a setting.
+            base_url: None,
         },
-        ProviderStatusView {
-            id: "openrouter",
-            name: "OpenRouter (100+ Models)",
-            connected: or_key.is_some(),
-            auth_mode: if or_key.is_some() { "api_key" } else { "none" },
-            masked: or_key.as_deref().map(secrets::mask),
-            base_url: conn_url("openrouter"),
-            supports_subscription: false,
-        },
+        with_key("openai", "OpenAI API", openai),
+        with_key("openrouter", "OpenRouter", openrouter),
+        with_key("gemini", "Gemini", gemini),
         ProviderStatusView {
             id: "local",
-            name: "Local / Custom Server",
+            name: "Local server",
+            method: "endpoint",
             connected: local_base.is_some() || local_key.is_some(),
             auth_mode: if local_base.is_some() {
                 "endpoint"
@@ -225,8 +240,8 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
                 "default"
             },
             masked: local_key.as_deref().map(secrets::mask),
+            account: None,
             base_url: Some(local_base.unwrap_or_else(|| "http://127.0.0.1:11434/v1".to_string())),
-            supports_subscription: false,
         },
     ];
 
@@ -328,25 +343,60 @@ pub(crate) async fn get_providers(
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
+    providers_response(&state, None).await
+}
 
+/// The providers payload. `chatgpt_notice` is a sentence for the person about the ChatGPT
+/// sign-in, sent as a top-level `chatgpt_notice` when there is one.
+async fn providers_response(state: &Arc<Shared>, chatgpt_notice: Option<String>) -> Response {
     let project = state.config.project.clone();
     let dirs_opt = state.resolve_dirs();
     let loaded =
         tokio::task::spawn_blocking(move || build_roster_sync(&project, dirs_opt.as_ref())).await;
     let Ok(RosterSnapshot {
         providers,
-        models,
+        mut models,
         custom_models,
         subagent_provider: disk_sub_p,
         subagent_model: disk_sub_m,
     }) = loaded
     else {
         return json_response(
-            &state,
+            state,
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({ "error": "providers_unavailable", "message": "Could not load provider status." }),
         );
     };
+
+    // The plan's own model list, when ChatGPT is connected. It is read once and kept in memory;
+    // this waits a few seconds at most, and a failure adds no models and says why.
+    let chatgpt_connected = providers.iter().any(|p| p.id == "chatgpt" && p.connected);
+    let mut chatgpt_models_error: Option<String> = None;
+    if chatgpt_connected {
+        let listed = match state.chatgpt.auth(state) {
+            Ok(auth) => state.chatgpt.plan_models(auth).await,
+            Err(error) => Err(crate::chatgpt_api::plain_message(&error)),
+        };
+        match listed {
+            Ok(plan_models) => {
+                for model in plan_models {
+                    if !models
+                        .iter()
+                        .any(|m| m.provider == "chatgpt" && m.model == model.slug)
+                    {
+                        models.push(RosterModelView {
+                            provider: "chatgpt".to_string(),
+                            model: model.slug,
+                            label: model.display_name,
+                            custom: false,
+                            connected: true,
+                        });
+                    }
+                }
+            }
+            Err(message) => chatgpt_models_error = Some(message),
+        }
+    }
 
     let (lead_provider, lead_model, mem_sub_p, mem_sub_m) = match state.routing_state.lock() {
         Ok(guard) => (
@@ -366,21 +416,24 @@ pub(crate) async fn get_providers(
     let switchable =
         available_models_from_roster(lead_provider.as_deref(), lead_model.as_deref(), &models);
 
-    json_response(
-        &state,
-        StatusCode::OK,
-        json!({
-            "mode": state.config.intro.mode,
-            "orchestrator_provider": lead_provider,
-            "orchestrator_model": lead_model,
-            "subagent_provider": mem_sub_p.or(disk_sub_p),
-            "subagent_model": mem_sub_m.or(disk_sub_m),
-            "providers": providers,
-            "models": models,
-            "custom_models": custom_models,
-            "available_models": switchable,
-        }),
-    )
+    let mut body = json!({
+        "mode": state.config.intro.mode,
+        "orchestrator_provider": lead_provider,
+        "orchestrator_model": lead_model,
+        "subagent_provider": mem_sub_p.or(disk_sub_p),
+        "subagent_model": mem_sub_m.or(disk_sub_m),
+        "providers": providers,
+        "models": models,
+        "custom_models": custom_models,
+        "available_models": switchable,
+    });
+    if let Some(message) = chatgpt_models_error {
+        body["chatgpt_models_error"] = json!(message);
+    }
+    if let Some(message) = chatgpt_notice {
+        body["chatgpt_notice"] = json!(message);
+    }
+    json_response(state, StatusCode::OK, body)
 }
 
 pub(crate) async fn connect_provider(
@@ -445,12 +498,6 @@ pub(crate) async fn connect_provider(
         }
     };
 
-    let auth_mode = req
-        .auth_mode
-        .as_deref()
-        .unwrap_or("api_key")
-        .trim()
-        .to_ascii_lowercase();
     let clear = req.clear.unwrap_or(false);
     let token = req
         .token
@@ -459,31 +506,53 @@ pub(crate) async fn connect_provider(
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
 
+    // The ChatGPT plan is connected by signing in. It takes no key and no address, and
+    // disconnecting removes its tokens (the host id and issued client id are kept).
+    if provider == "chatgpt" {
+        if token.is_some() || base_url.is_some() {
+            return json_response(
+                &state,
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "error": "bad_request",
+                    "message": "A ChatGPT plan is connected by signing in. It takes no key and no address.",
+                }),
+            );
+        }
+        if !clear {
+            return providers_response(&state, None).await;
+        }
+        return match state.chatgpt.disconnect(&state).await {
+            Ok(notice) => providers_response(&state, notice).await,
+            Err(error) => json_response(
+                &state,
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "error": "connect_failed",
+                    "message": crate::chatgpt_api::plain_message(&error),
+                }),
+            ),
+        };
+    }
+
     let dirs_opt = state.resolve_dirs();
     let result = tokio::task::spawn_blocking(move || -> Result<(), String> {
         let dirs = dirs_opt.ok_or_else(|| "User directories are unavailable.".to_string())?;
+        // What `clear` removes. A pasted token is always stored as the first, the API key.
+        let key_names: &[&str] = match provider {
+            "anthropic" => &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
+            "openai" => &["OPENAI_API_KEY"],
+            "openrouter" => &["OPENROUTER_API_KEY"],
+            "gemini" => &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+            "local" => &["LOCAL_API_KEY"],
+            _ => &[],
+        };
         if clear {
-            match provider {
-                "anthropic" => {
-                    secrets::set(&dirs, "ANTHROPIC_API_KEY", None)?;
-                    secrets::set(&dirs, "ANTHROPIC_AUTH_TOKEN", None)?;
-                }
-                "openai" => secrets::set(&dirs, "OPENAI_API_KEY", None)?,
-                "openrouter" => secrets::set(&dirs, "OPENROUTER_API_KEY", None)?,
-                "local" => secrets::set(&dirs, "LOCAL_API_KEY", None)?,
-                _ => {}
+            for name in key_names {
+                secrets::set(&dirs, name, None)?;
             }
-        } else if let Some(tok) = token {
-            match provider {
-                "anthropic" if auth_mode == "subscription" => {
-                    secrets::set(&dirs, "ANTHROPIC_AUTH_TOKEN", Some(&tok))?;
-                }
-                "anthropic" => secrets::set(&dirs, "ANTHROPIC_API_KEY", Some(&tok))?,
-                "openai" => secrets::set(&dirs, "OPENAI_API_KEY", Some(&tok))?,
-                "openrouter" => secrets::set(&dirs, "OPENROUTER_API_KEY", Some(&tok))?,
-                "local" => secrets::set(&dirs, "LOCAL_API_KEY", Some(&tok))?,
-                _ => {}
-            }
+        } else if let (Some(tok), Some(name)) = (token, key_names.first()) {
+            secrets::set(&dirs, name, Some(&tok))?;
         }
 
         if let Some(url) = base_url {
@@ -504,7 +573,7 @@ pub(crate) async fn connect_provider(
     .await;
 
     match result {
-        Ok(Ok(())) => get_providers(State(state), headers).await,
+        Ok(Ok(())) => providers_response(&state, None).await,
         Ok(Err(msg)) => json_response(
             &state,
             StatusCode::BAD_REQUEST,

@@ -7,7 +7,8 @@
 //! # Limits
 //!
 //! A key is read from the environment once, when the spec is built. A token that expires while the
-//! program runs is not refreshed.
+//! program runs is not refreshed. The ChatGPT plan's token is the exception and does not pass
+//! through a spec at all: see [`crate::chatgpt`].
 
 use recode_core::LlmError;
 use recode_core::config::ConnectionKind;

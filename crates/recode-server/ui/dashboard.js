@@ -144,6 +144,7 @@ const ui = Object.fromEntries(
     "custom-model-provider",
     "custom-model-id",
     "custom-models-chips",
+    "custom-models-count",
     "saved-sessions-new",
     "insp-orch-models",
     "orch-open-models",
@@ -3552,9 +3553,21 @@ ui["orch-open-models"]?.addEventListener("click", (event) => {
   openModelsModal();
 });
 ui["models-close"]?.addEventListener("click", closeModelsModal);
-ui["orch-models-apply"]?.addEventListener("click", () => {
-  pendingAction = applyOrchestratorModels();
+for (const id of ["orch-lead-select", "orch-sub-select"]) {
+  ui[id]?.addEventListener("change", () => {
+    pendingAction = applyOrchestratorModels();
+  });
+}
+globalThis.RecodeModelsPanel?.init({
+  list: ui["providers-list"],
+  apiHeaders,
+  feedback: setModelsFeedback,
+  reload: () => loadProviders(true),
+  connect: (payload) => {
+    pendingAction = connectProvider(payload);
+  },
 });
+globalThis.RecodeDropdown?.enhanceAll(ui["models-modal"]);
 ui["custom-model-form"]?.addEventListener("submit", (event) => {
   event.preventDefault();
   const provider = ui["custom-model-provider"]?.value || "openrouter";
@@ -3606,7 +3619,7 @@ document.addEventListener("click", (event) => {
   if (
     mModal &&
     !mModal.hidden &&
-    !mModal.contains(event.target) &&
+    !event.composedPath().includes(mModal) &&
     !mBtn?.contains(event.target) &&
     !mOrch?.contains(event.target)
   ) {
@@ -3711,9 +3724,14 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+const MODELS_FEEDBACK_OK_MS = 3500;
+let modelsFeedbackTimer = null;
+
 function setModelsFeedback(msg, tone = "") {
   const box = ui["models-feedback"];
   if (!box) return;
+  if (modelsFeedbackTimer) clearTimeout(modelsFeedbackTimer);
+  modelsFeedbackTimer = null;
   if (!msg) {
     box.hidden = true;
     box.textContent = "";
@@ -3723,9 +3741,14 @@ function setModelsFeedback(msg, tone = "") {
   box.hidden = false;
   box.textContent = safe(msg);
   box.className = tone ? `models-banner ${tone}` : "models-banner";
+  // Good news does not need to stay; errors stay until the next action.
+  if (tone === "ok") {
+    modelsFeedbackTimer = setTimeout(() => setModelsFeedback(""), MODELS_FEEDBACK_OK_MS);
+  }
 }
 
 function closeModelsModal() {
+  globalThis.RecodeDropdown?.closeAll();
   if (ui["models-modal"]) ui["models-modal"].hidden = true;
   if (ui["models-trigger"]) {
     ui["models-trigger"].setAttribute("aria-expanded", "false");
@@ -3742,10 +3765,15 @@ function openModelsModal() {
   if (ui["models-trigger"]) {
     ui["models-trigger"].setAttribute("aria-expanded", "true");
   }
+  // Accounts need the Recodeing program; the browser-only key is for the web version without it.
+  for (const part of ui["models-modal"].querySelectorAll("[data-mode]")) {
+    part.hidden = (part.dataset.mode === "server") === standaloneBrowserOs;
+  }
   setModelsFeedback("");
   void loadProviders(false);
   void loadWorkspaces();
   void refreshWebGpuAndWasmUi();
+  globalThis.RecodeModelsPanel?.opened();
 }
 
 function formatModelMixSummary(data) {
@@ -3765,52 +3793,52 @@ function populateRoutingSelect(selectEl, models, selectedProvider, selectedModel
   if (allowSame) {
     const sameOpt = document.createElement("option");
     sameOpt.value = "";
-    sameOpt.textContent = "Same as Lead (auto)";
+    sameOpt.textContent = "Same as lead";
     selectEl.append(sameOpt);
   }
 
+  const providerNames = new Map(
+    (Array.isArray(providersState?.providers) ? providersState.providers : []).map((p) => [
+      p.id,
+      p.name,
+    ]),
+  );
+  const groups = new Map();
   const seen = new Set();
-  const addChoice = (provider, model, label, badge) => {
+  const addChoice = (provider, model, label) => {
     if (!provider || !model) return;
     const key = `${provider}::${model}`;
     if (seen.has(key)) return;
     seen.add(key);
     const opt = document.createElement("option");
     opt.value = key;
-    const suffix = badge ? ` · ${badge}` : "";
-    opt.textContent = safe(`${provider} / ${model}${suffix}`);
-    selectEl.append(opt);
+    const groupName = providerNames.get(provider) || provider;
+    const hasOwnLabel = label && label !== model && label !== `${provider} / ${model}`;
+    // The group heading already names the account.
+    const shortLabel = hasOwnLabel ? label.replace(` (${groupName})`, "") : model;
+    opt.textContent = safe(shortLabel);
+    if (hasOwnLabel) opt.dataset.note = safe(model);
+    if (!groups.has(provider)) {
+      const group = document.createElement("optgroup");
+      group.label = safe(providerNames.get(provider) || provider);
+      groups.set(provider, group);
+      selectEl.append(group);
+    }
+    groups.get(provider).append(opt);
   };
 
+  const usable = (Array.isArray(models) ? models : []).filter(
+    (item) =>
+      item.connected ||
+      item.custom ||
+      (item.provider === selectedProvider && item.model === selectedModel),
+  );
+  for (const item of usable) addChoice(item.provider, item.model, item.label);
   if (selectedProvider && selectedModel) {
-    addChoice(selectedProvider, selectedModel, selectedModel, "active");
-  }
-  if (Array.isArray(models)) {
-    for (const item of models) {
-      const badge = item.custom ? "custom" : item.connected ? "connected" : "";
-      addChoice(item.provider, item.model, item.label, badge);
-    }
-  }
-
-  if (selectedProvider && selectedModel) {
+    addChoice(selectedProvider, selectedModel, selectedModel);
     selectEl.value = `${selectedProvider}::${selectedModel}`;
   } else if (allowSame) {
     selectEl.value = "";
-  }
-}
-
-function providerHintText(provider) {
-  switch (provider.id) {
-    case "anthropic":
-      return "Claude subscription token or Anthropic API key.";
-    case "openai":
-      return "OpenAI API key or subscription token.";
-    case "openrouter":
-      return "Access Claude, GPT, Gemini, DeepSeek, and open models with one key.";
-    case "local":
-      return "Local Ollama, LM Studio, or vLLM OpenAI-compatible server.";
-    default:
-      return "";
   }
 }
 
@@ -3836,118 +3864,14 @@ function renderProvidersModal(data) {
   syncEscalationSelect(data.models, orchConfigState?.verification);
   syncArenaMixSelects(data.models);
 
-  const listEl = ui["providers-list"];
-  if (listEl) {
-    listEl.replaceChildren();
-    for (const p of Array.isArray(data.providers) ? data.providers : []) {
-      const row = document.createElement("div");
-      row.className = "provider-row";
+  globalThis.RecodeModelsPanel?.render(data.providers, {
+    chatgptModelsError: data.chatgpt_models_error,
+  });
 
-      const head = document.createElement("div");
-      head.className = "provider-row-head";
-      const name = document.createElement("span");
-      name.className = "provider-row-name";
-      name.textContent = safe(p.name || p.id);
-      const badge = document.createElement("span");
-      badge.className = p.connected ? "provider-badge connected" : "provider-badge";
-      if (p.connected) {
-        const modeLabel = p.auth_mode === "subscription" ? "subscription" : p.auth_mode || "connected";
-        badge.textContent = safe(
-          p.masked ? `Connected · ${modeLabel} (${p.masked})` : `Connected · ${modeLabel}`,
-        );
-      } else {
-        badge.textContent = "Not connected";
-      }
-      head.append(name, badge);
-
-      const hint = document.createElement("div");
-      hint.className = "provider-row-hint";
-      hint.textContent = providerHintText(p);
-
-      const controlsRow = document.createElement("div");
-      controlsRow.className = "provider-row-controls";
-
-      let modeSelect = null;
-      if (p.supports_subscription) {
-        modeSelect = document.createElement("select");
-        modeSelect.setAttribute("aria-label", `${p.name} authentication mode`);
-        const optSub = document.createElement("option");
-        optSub.value = "subscription";
-        optSub.textContent = p.id === "anthropic" ? "Claude Sub" : "Subscription";
-        const optKey = document.createElement("option");
-        optKey.value = "api_key";
-        optKey.textContent = "API Key";
-        modeSelect.append(optSub, optKey);
-        modeSelect.value =
-          p.auth_mode === "subscription" || (!p.connected && p.id === "anthropic")
-            ? "subscription"
-            : "api_key";
-        controlsRow.append(modeSelect);
-      } else {
-        const kindTag = document.createElement("span");
-        kindTag.className = "provider-badge";
-        kindTag.textContent = p.id === "local" ? "Endpoint URL" : "API Key";
-        controlsRow.append(kindTag);
-      }
-
-      const input = document.createElement("input");
-      if (p.id === "local") {
-        input.type = "url";
-        input.value = p.base_url || "http://127.0.0.1:11434/v1";
-        input.placeholder = "http://127.0.0.1:11434/v1";
-      } else {
-        input.type = "password";
-        input.autocomplete = "off";
-        input.placeholder =
-          p.id === "anthropic"
-            ? "sk-ant-oat01-... or sk-ant-..."
-            : p.id === "openai"
-              ? "sk-... or subscription token"
-              : "sk-or-...";
-      }
-      controlsRow.append(input);
-
-      const btnGroup = document.createElement("div");
-      btnGroup.className = "secondary-actions";
-      const saveBtn = document.createElement("button");
-      saveBtn.type = "button";
-      saveBtn.className = "button secondary btn-xs";
-      saveBtn.textContent = p.id === "local" ? "Save URL" : "Connect";
-      saveBtn.addEventListener("click", () => {
-        if (p.id === "local") {
-          const url = input.value.trim();
-          if (!url) return;
-          pendingAction = connectProvider({ provider: p.id, base_url: url });
-        } else {
-          const token = input.value.trim();
-          if (!token) {
-            setModelsFeedback(`Enter a ${p.name} key or subscription token first.`, "error");
-            return;
-          }
-          pendingAction = connectProvider({
-            provider: p.id,
-            auth_mode: modeSelect ? modeSelect.value : "api_key",
-            token,
-          });
-        }
-      });
-      btnGroup.append(saveBtn);
-
-      if (p.connected && p.id !== "local") {
-        const clearBtn = document.createElement("button");
-        clearBtn.type = "button";
-        clearBtn.className = "button quiet btn-xs";
-        clearBtn.textContent = "Remove";
-        clearBtn.addEventListener("click", () => {
-          pendingAction = connectProvider({ provider: p.id, clear: true });
-        });
-        btnGroup.append(clearBtn);
-      }
-
-      controlsRow.append(btnGroup);
-      row.append(head, hint, controlsRow);
-      listEl.append(row);
-    }
+  const customCount = Array.isArray(data.custom_models) ? data.custom_models.length : 0;
+  if (ui["custom-models-count"]) {
+    ui["custom-models-count"].hidden = customCount === 0;
+    ui["custom-models-count"].textContent = String(customCount);
   }
 
   const chipsEl = ui["custom-models-chips"];
@@ -3991,9 +3915,16 @@ async function loadProviders(syncToolbar = false) {
   }
 }
 
+function providerDisplayName(id) {
+  const found = (Array.isArray(providersState?.providers) ? providersState.providers : []).find(
+    (p) => p.id === id,
+  );
+  return found?.name || id;
+}
+
 async function connectProvider(payload) {
   try {
-    setModelsFeedback("Saving connection in 0600 lockbox...");
+    setModelsFeedback("Saving…");
     const res = await fetch("/api/providers/connect", {
       method: "POST",
       credentials: "same-origin",
@@ -4016,10 +3947,16 @@ async function connectProvider(payload) {
     }
     setModelsFeedback(
       payload.clear
-        ? `Removed credentials for ${payload.provider}.`
-        : `Connected ${payload.provider}. Ready to select models.`,
+        ? payload.provider === "chatgpt"
+          ? "Signed out of ChatGPT."
+          : `Removed ${providerDisplayName(payload.provider)}.`
+        : `${providerDisplayName(payload.provider)} is connected. Its models are in the lists above.`,
       "ok",
     );
+    // Signing out removes the local sign-in either way; this says when OpenAI did not confirm.
+    if (typeof data.chatgpt_notice === "string" && data.chatgpt_notice) {
+      setModelsFeedback(data.chatgpt_notice, "error");
+    }
   } catch {
     setModelsFeedback("Network error while saving provider credentials.", "error");
   } finally {
@@ -4070,7 +4007,7 @@ async function applyOrchestratorModels() {
   const subRaw = ui["orch-sub-select"]?.value || "";
   const [provider, model] = leadRaw.includes("::") ? leadRaw.split("::") : ["", ""];
   const [subagent_provider, subagent_model] = subRaw.includes("::") ? subRaw.split("::") : ["", ""];
-  const validProviders = new Set(["anthropic", "openai", "openrouter", "local"]);
+  const validProviders = new Set(["anthropic", "chatgpt", "openai", "openrouter", "gemini", "local"]);
   const body = {};
   if (validProviders.has(provider) && model) {
     body.provider = provider;
@@ -4081,7 +4018,7 @@ async function applyOrchestratorModels() {
     body.subagent_model = subagent_model;
   }
   try {
-    setModelsFeedback("Applying orchestrator & sub-agent routing...");
+    setModelsFeedback("Switching models…");
     const res = await fetch("/api/orchestrator/models", {
       method: "POST",
       credentials: "same-origin",
@@ -4107,8 +4044,8 @@ async function applyOrchestratorModels() {
     }
     setModelsFeedback(
       subagent_model
-        ? `Mix active: ${data.orchestrator_model || model} lead + ${subagent_model} sub-agents.`
-        : `Routing active on ${data.orchestrator_model || model || "selected model"}.`,
+        ? `Now using ${data.orchestrator_model || model} to lead and ${subagent_model} for helpers.`
+        : `Now using ${data.orchestrator_model || model || "the selected model"}.`,
       "ok",
     );
   } catch {
@@ -5262,7 +5199,8 @@ function renderOnboarding(data) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "button primary btn-xs";
-      btn.textContent = `Use ${cli === "claude" ? "Claude CLI" : "Codex CLI"}`;
+      const cliNames = { claude: "Claude Code", codex: "Codex CLI", pi: "Pi" };
+      btn.textContent = `Use ${cliNames[cli] || cli}`;
       btn.addEventListener("click", () => {
         if (ui["cli-worker-select"]) ui["cli-worker-select"].value = cli;
         pendingAction = saveOrchestratorConfig();
@@ -6400,7 +6338,8 @@ async function executeSlashCommand(parsed) {
       return;
     }
     case "claude":
-    case "codex": {
+    case "codex":
+    case "pi": {
       selectedCliTool = parsed.name;
       switchView("cli");
       renderCliToolAndModeButtons();
@@ -7804,7 +7743,7 @@ window.RecodeWebMCP?.registerDashboardTools({
   },
   setPermissionMode: (mode) => setPermissionMode(mode, mode === "free"),
   openCli: (tool, prompt = "") => {
-    selectedCliTool = tool === "codex" ? "codex" : "claude";
+    selectedCliTool = tool === "codex" || tool === "pi" ? tool : "claude";
     switchView("cli");
     renderCliToolAndModeButtons();
     if (prompt) return runCliCommand(selectedCliTool, "turn", prompt);
@@ -9071,7 +9010,7 @@ ui["copy-install-cmd-btn"]?.addEventListener("click", async () => {
     if (ui["copy-install-cmd-btn"]) {
       ui["copy-install-cmd-btn"].textContent = "Copied!";
       setTimeout(() => {
-        if (ui["copy-install-cmd-btn"]) ui["copy-install-cmd-btn"].textContent = "Copy CLI Install";
+        if (ui["copy-install-cmd-btn"]) ui["copy-install-cmd-btn"].textContent = "Copy install";
       }, 1600);
     }
   } catch {

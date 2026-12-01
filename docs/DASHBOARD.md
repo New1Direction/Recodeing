@@ -46,6 +46,61 @@ selectable; the chat adapter has scripted-server coverage, not real-service comp
 verification. The link is local to the machine running the command. The terminal launcher does
 not automatically open it.
 
+## Connect a provider in the Models panel
+
+The **Models** button opens a panel that lists the providers in a fixed order and shows which
+are connected.
+
+| Provider | How it is connected | What is stored |
+| --- | --- | --- |
+| Claude (`anthropic`) | Paste an API key | `ANTHROPIC_API_KEY` in the lockbox |
+| ChatGPT plan (`chatgpt`) | **Continue with ChatGPT**: sign in in your browser. See [Use a ChatGPT plan](CHATGPT_PLAN.md) | Tokens in `~/.local/share/recode/chatgpt-auth.json`, mode `0600` |
+| OpenAI API (`openai`) | Paste an API key | `OPENAI_API_KEY` in the lockbox |
+| OpenRouter (`openrouter`) | Paste an API key | `OPENROUTER_API_KEY` in the lockbox |
+| Gemini (`gemini`) | Paste an API key | `GEMINI_API_KEY` in the lockbox |
+| Local server (`local`) | Give the address of an OpenAI-compatible server | The address in your settings file |
+
+The lockbox is `~/.local/share/recode/secrets.json`, mode `0600`. A key set in the environment
+wins over a stored one. The panel shows a key only in masked form. Disconnecting removes the
+stored key or sign-in.
+
+There is no field for a Claude subscription token. Anthropic does not allow those tokens in
+other tools, so the panel stores what you paste for Claude as an API key. A token already in
+`ANTHROPIC_AUTH_TOKEN` in your environment is still used by the agent, and disconnecting Claude
+removes one that an earlier version stored.
+
+The ChatGPT plan and the OpenAI API are two providers. A plan is never used in place of a key, or
+a key in place of a plan.
+
+**Limits:** "Connected" means a credential is stored or set. The panel does not check it with the
+provider. The built-in model list is a starting point and may name models your account cannot
+use; only the ChatGPT plan's list is read from the provider, once per sign-in. Keys and tokens
+are plain text in owner-only files, not in an operating-system keychain.
+
+## Run Claude Code, Codex or Pi on the CLI page
+
+The **CLI** page runs a command-line agent that is already installed on your computer, inside the
+project folder. Recodeing looks for `claude`, `codex` and `pi` on your `PATH` and shows which are
+installed. `/claude`, `/codex` and `/pi` open the page with that tool selected. Each tool uses its
+own sign-in and its own settings; Recodeing does not read or store them.
+
+The dashboard's permission mode is passed to each tool in the way that tool supports:
+
+| Permission mode | Claude Code | Codex | Pi |
+| --- | --- | --- | --- |
+| Ask | Its own prompts | Its own prompts | Read-only tools (`read`, `grep`, `find`, `ls`); project-local extensions off |
+| Workspace | Edits accepted | `--full-auto` | The read-only tools plus `edit` and `write`; no shell; project-local extensions off |
+| Free | No prompts | No approvals and no sandbox | All tools |
+
+Pi does not ask before it uses a tool, so the mode is applied by taking tools away. The session
+log says which limit applied.
+
+**Limits:** These tools are other programs. Recodeing starts them and shows their output; it
+does not check what they run, and their work does not appear in the work receipt. Pi's
+tool limit also removes tools added by Pi extensions, so extensions that need the shell work
+only in Free mode. Pi cannot be chosen as the helper-agent runtime. The Pi arguments are covered
+by tests; a real Pi session was not run in automated tests.
+
 ## Before you send a task
 
 Review the project, provider and model displayed on the page. These are the selected settings, not

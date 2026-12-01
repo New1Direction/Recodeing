@@ -15,9 +15,11 @@ use recode_core::{
     QuestionKind, Role, ServerTool,
 };
 use recode_ext::settings::{self, LoadedSettings};
+use recode_llm::chatgpt::Endpoints as ChatGptEndpoints;
 use recode_llm::{
-    AnthropicOptions, AnthropicProvider, ConnectionSpec, GeminiProvider, HttpOptions, MockProvider,
-    OpenAiChatProvider, OpenAiResponsesProvider, ThinkingConfig,
+    AnthropicOptions, AnthropicProvider, ChatGptAuth, ChatGptProvider, ConnectionSpec,
+    GeminiProvider, HttpOptions, MockProvider, OpenAiChatProvider, OpenAiResponsesProvider,
+    ThinkingConfig,
 };
 use recode_store::{ReelEntry, ReelPage, ReelQuery, Store};
 use recode_tools::{Booth, ExecutionOptions};
@@ -373,6 +375,8 @@ enum GateArg {
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum ProviderArg {
     Anthropic,
+    /// A ChatGPT plan through "Continue with ChatGPT". Never an API key.
+    Chatgpt,
     Openai,
     Gemini,
     Local,
@@ -382,6 +386,7 @@ enum ProviderArg {
 fn parse_provider_arg(raw: &str) -> Option<ProviderArg> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "anthropic" | "claude" => Some(ProviderArg::Anthropic),
+        "chatgpt" => Some(ProviderArg::Chatgpt),
         "openai" => Some(ProviderArg::Openai),
         "gemini" | "google" => Some(ProviderArg::Gemini),
         "openrouter" => Some(ProviderArg::Openrouter),
@@ -393,6 +398,35 @@ fn parse_provider_arg(raw: &str) -> Option<ProviderArg> {
 fn resolve_credential(name: &str) -> Option<String> {
     let dirs = Dirs::from_env().ok();
     recode_ext::secrets::resolve(dirs.as_ref(), name)
+}
+
+/// The `chatgpt` connection: the plan's stored sign-in, and nothing else. An API key that is set
+/// is never used here, and there is no fallback to the `openai` connection.
+///
+/// `settings` must be the trusted settings (a project's `routing.connections` already removed).
+/// Only the user's own settings file can name another API address, for a gateway of their own.
+fn chatgpt_provider(settings: &Settings, http: &HttpOptions) -> Result<ChatGptProvider> {
+    let dirs =
+        Dirs::from_env().context("cannot find the directory that holds the ChatGPT sign-in")?;
+    let endpoints = match settings
+        .routing
+        .connections
+        .get(recode_llm::chatgpt::CONNECTION)
+        .and_then(|connection| connection.base_url.as_deref())
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+    {
+        Some(url) => ChatGptEndpoints::openai().with_api_base_url(url),
+        None => ChatGptEndpoints::openai(),
+    };
+    let auth = ChatGptAuth::new(endpoints, dirs.chatgpt_auth_file(), http)
+        .context("cannot open the ChatGPT sign-in")?;
+    if let Err(error) = auth.account() {
+        bail!(
+            "{error}. Open the dashboard (`recode dashboard`), go to Models and choose Continue with ChatGPT. `--provider chatgpt` never uses an API key"
+        );
+    }
+    Ok(ChatGptProvider::new(auth, http)?)
 }
 
 fn local_chat_base_url() -> Result<String> {
@@ -557,6 +591,8 @@ fn make_provider_with_settings(
         Ok(Arc::new(
             AnthropicProvider::new(spec, &http)?.with_options(options),
         ))
+    } else if matches!(provider, ProviderArg::Chatgpt) {
+        Ok(Arc::new(chatgpt_provider(settings, &http)?))
     } else if matches!(provider, ProviderArg::Openai) {
         let conn = settings.routing.connections.get("openai");
         let base_url = non_empty_env("OPENAI_BASE_URL")
@@ -785,6 +821,7 @@ async fn run_cli() -> Result<()> {
                 };
                 let provider_name = match provider {
                     ProviderArg::Anthropic => "anthropic",
+                    ProviderArg::Chatgpt => "chatgpt",
                     ProviderArg::Openai => "openai",
                     ProviderArg::Gemini => "gemini",
                     ProviderArg::Local => "local",
@@ -1504,7 +1541,14 @@ async fn run_cli() -> Result<()> {
             ProviderArg::Anthropic => "claude-sonnet-5-5".into(),
             ProviderArg::Openai => "gpt-6-sol".into(),
             ProviderArg::Gemini => "gemini-2.5-pro".into(),
-            ProviderArg::Local | ProviderArg::Openrouter if args.mock.is_some() => "mock".into(),
+            ProviderArg::Local | ProviderArg::Openrouter | ProviderArg::Chatgpt
+                if args.mock.is_some() =>
+            {
+                "mock".into()
+            }
+            ProviderArg::Chatgpt => bail!(
+                "pass --model with a model from your ChatGPT plan; the dashboard's Models panel lists them"
+            ),
             ProviderArg::Local | ProviderArg::Openrouter => {
                 bail!("pass --model for the selected provider")
             }
@@ -2220,6 +2264,7 @@ async fn run_cli() -> Result<()> {
                 let single_prompt = combined_prompt.join("\n\n");
                 let provider_label = match args.provider {
                     ProviderArg::Anthropic => "anthropic",
+                    ProviderArg::Chatgpt => "chatgpt",
                     ProviderArg::Openai => "openai",
                     ProviderArg::Gemini => "gemini",
                     ProviderArg::Openrouter => "openrouter",
@@ -2668,6 +2713,21 @@ fn print_local_readiness(args: &Args) {
                     );
                 }
             }
+            ProviderArg::Chatgpt => {
+                println!("Provider: ChatGPT plan (Continue with ChatGPT)");
+                let stored = Dirs::from_env().ok().map(|dirs| {
+                    recode_llm::chatgpt::AuthStore::new(dirs.chatgpt_auth_file()).load()
+                });
+                match stored {
+                    Some(Ok(record)) if record.usable_tokens().is_ok() => println!(
+                        "ChatGPT sign-in: stored (not shown); it was not checked with OpenAI."
+                    ),
+                    Some(Ok(_)) | None => println!(
+                        "ChatGPT sign-in: missing; use Continue with ChatGPT in the dashboard's Models panel."
+                    ),
+                    Some(Err(_)) => println!("ChatGPT sign-in: the stored file cannot be read."),
+                }
+            }
             ProviderArg::Openai => {
                 println!("Provider: OpenAI");
                 if resolve_credential("OPENAI_API_KEY").is_some() {
@@ -2719,7 +2779,7 @@ fn print_local_readiness(args: &Args) {
             ProviderArg::Gemini => {
                 println!("Model: repository default gemini-2.5-pro; availability was not verified.")
             }
-            ProviderArg::Local | ProviderArg::Openrouter => {
+            ProviderArg::Local | ProviderArg::Openrouter | ProviderArg::Chatgpt => {
                 println!("Model: missing; pass --model or set RECODE_MODEL.")
             }
         },

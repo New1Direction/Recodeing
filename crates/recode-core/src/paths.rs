@@ -73,6 +73,12 @@ impl Dirs {
         self.data.join("secrets.json")
     }
 
+    /// The ChatGPT plan sign-in: host id, issued client id and tokens. Mode `0600`. It sits next
+    /// to the lockbox, outside every project.
+    pub fn chatgpt_auth_file(&self) -> PathBuf {
+        self.data.join("chatgpt-auth.json")
+    }
+
     /// Everything belonging to one take.
     pub fn take_dir(&self, take: &TakeId) -> PathBuf {
         self.data.join("takes").join(take.as_str())
@@ -360,6 +366,10 @@ mod tests {
         assert_eq!(
             dirs.mcp_project_trust_file(),
             PathBuf::from("/tmp/r/data/mcp-project-trust.json")
+        );
+        assert_eq!(
+            dirs.chatgpt_auth_file(),
+            PathBuf::from("/tmp/r/data/chatgpt-auth.json")
         );
     }
 

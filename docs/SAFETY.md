@@ -65,7 +65,8 @@ by itself run anything it ships or send your credentials anywhere it chooses:
 **Limits:** Other project settings still apply, including the gate mode, limits and theme, and
 project MCP servers have their own trust step. The Claude and Codex command-line tools started
 from the dashboard read the project's own configuration for those tools; Recodeing does not
-check what they will run. The hooks and gate rules editor in the dashboard saves to the project
+check what they will run. Pi is started with its project-local files ignored unless the gate
+mode is `free`. The hooks and gate rules editor in the dashboard saves to the project
 settings file, but the agent in this build does not run or apply them. Instructions inside
 project files, such as `AGENTS.md` and skills, are still read by the model.
 

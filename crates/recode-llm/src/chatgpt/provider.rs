@@ -1,0 +1,89 @@
+//! [`ChatGptProvider`]: the `chatgpt` connection. It speaks the same Responses wire format as the
+//! `openai` connection, with the bearer token taken from the stored ChatGPT sign-in.
+//!
+//! What differs from `openai`:
+//!
+//! | | `openai` | `chatgpt` |
+//! | --- | --- | --- |
+//! | Credential | `OPENAI_API_KEY` | the plan's access token, refreshed as needed |
+//! | Extra headers from settings | sent | never sent |
+//! | Request body | as built | `store: false`, `stream: true`, and no field the plan route rejects |
+//! | HTTP 429 | retried | never retried |
+//! | Plan refusals | not applicable | `LlmError::Plan`, code `plan_refused`, never retried |
+//! | Price | from the model table | unknown: the plan is billed by OpenAI, not per token here |
+//!
+//! # Limits
+//!
+//! - There is no fallback. With no usable sign-in the request fails with `NoCredentials`; an API
+//!   key that happens to be set is not used.
+//! - The output limit a caller asks for is not sent, because the plan route rejects the field.
+//! - The reply must be a stream. A plain JSON reply is refused.
+//! - Reasoning items are requested encrypted for replay (`include`), as for `openai`. Whether the
+//!   plan route accepts that has not been checked against the real service.
+//! - Messages written through `openai` are replayed as they are. Encrypted reasoning made under
+//!   an API key may be refused by the plan route, and the other way round.
+
+use super::{CONNECTION, ChatGptAuth};
+use crate::caps;
+use crate::http::{HttpOptions, Transport};
+use async_trait::async_trait;
+use recode_core::{CancellationToken, EventStream, LlmError, ModelCaps, ModelRequest, Provider};
+
+/// The `chatgpt` connection.
+#[derive(Debug)]
+pub struct ChatGptProvider {
+    auth: ChatGptAuth,
+    transport: Transport,
+}
+
+impl ChatGptProvider {
+    /// Build the provider around a stored sign-in. Makes no request and does not need tokens yet.
+    pub fn new(auth: ChatGptAuth, http: &HttpOptions) -> Result<Self, LlmError> {
+        let transport = Transport::new(CONNECTION, &auth.endpoints().api_base_url, http)?;
+        Ok(Self { auth, transport })
+    }
+
+    /// The sign-in this provider reads its token from.
+    pub fn auth(&self) -> &ChatGptAuth {
+        &self.auth
+    }
+}
+
+#[async_trait]
+impl Provider for ChatGptProvider {
+    fn family(&self) -> &'static str {
+        crate::openai_responses::FAMILY
+    }
+
+    fn connection(&self) -> &str {
+        CONNECTION
+    }
+
+    fn caps(&self, model: &str) -> ModelCaps {
+        ModelCaps {
+            // Plan usage has no per-token price here. Unknown, not zero.
+            price: None,
+            ..caps::caps(model)
+        }
+    }
+
+    async fn stream(
+        &self,
+        request: ModelRequest,
+        cancel: CancellationToken,
+    ) -> Result<EventStream, LlmError> {
+        let token = self
+            .auth
+            .access_token()
+            .await
+            .map_err(|error| error.into_llm_error())?;
+        crate::openai_responses_impl::stream_plan(
+            &self.auth.endpoints().api_base_url,
+            &self.transport,
+            &token,
+            request,
+            cancel,
+        )
+        .await
+    }
+}
