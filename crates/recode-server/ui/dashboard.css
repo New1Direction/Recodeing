@@ -9557,3 +9557,14 @@ body.is-resizing * {
 .rail-glyph.orb-spinning {
   animation: none;
 }
+
+/* Full screen on a Mac has no window buttons, so the top bar offers the two that are missed. */
+.shell-window-controls {
+  display: none;
+  align-items: center;
+  gap: 4px;
+}
+
+:root[data-shell="mac-app"][data-shell-fullscreen] .shell-window-controls {
+  display: inline-flex;
+}

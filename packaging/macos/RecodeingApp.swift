@@ -115,6 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     private var origin: String?
     private var pending = Data()
     private var isQuitting = false
+    private var minimizeAfterFullScreen = false
     private var log: FileHandle?
 
     // MARK: Start
@@ -365,6 +366,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         else { return }
         if what == "zoom" {
             window.zoom(nil)
+        } else if what == "fullscreen" {
+            window.toggleFullScreen(nil)
+        } else if what == "minimize" {
+            // macOS cannot minimize a full screen window, so it leaves full screen first.
+            if window.styleMask.contains(.fullScreen) {
+                minimizeAfterFullScreen = true
+                window.toggleFullScreen(nil)
+            } else {
+                window.miniaturize(nil)
+            }
         } else if what == "drag", let event = NSApp.currentEvent,
             event.type == .leftMouseDown || event.type == .leftMouseDragged
         {
@@ -388,6 +399,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     /// The toolbar set during the animation does not always stick, so it is set again after it.
     func windowDidExitFullScreen(_ notification: Notification) {
         window.toolbar?.isVisible = true
+        if minimizeAfterFullScreen {
+            minimizeAfterFullScreen = false
+            window.miniaturize(nil)
+        }
     }
 
     func windowDidEnterFullScreen(_ notification: Notification) {
