@@ -146,6 +146,14 @@ test("layout and readability accept only their known values", () => {
   assert.equal(state.layout.compact, false);
 });
 
+test("the sidebar and top bar stay joined unless that is switched off", () => {
+  assert.equal(schema.defaultState().layout.joined, true);
+  // A state saved before the option existed, and a value that is not a boolean, stay joined.
+  assert.equal(schema.validateState({ layout: {} }).state.layout.joined, true);
+  assert.equal(schema.validateState({ layout: { joined: "no" } }).state.layout.joined, true);
+  assert.equal(schema.validateState({ layout: { joined: false } }).state.layout.joined, false);
+});
+
 test("a workspace theme round-trips and carries only built-in scenes", () => {
   const materials = schema.defaultState();
   materials.surfaces.conversation = { preset: "liquid", material: schema.findPreset("liquid").material };

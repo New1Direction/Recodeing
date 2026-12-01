@@ -65,7 +65,8 @@ first of these off.
 
 When both the sidebar and the top bar have a material, they are drawn as one L-shaped pane with
 a curved inner corner, instead of two rounded panes that meet at a notch. The joined pane takes
-the sidebar's material.
+the sidebar's material. **Join the sidebar and top bar into one pane** in Material Studio turns
+this off; it is on by default and is saved with the rest of the appearance.
 
 **Limits:** The top bar's own material is not shown while the two are joined, so a different
 top bar preset has no visible effect until the sidebar is hidden. The join is off below 781 px

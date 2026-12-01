@@ -320,6 +320,11 @@
         (value) => value.layout.compact,
         (next, on) => (next.layout.compact = on),
       ),
+      toggleRow(
+        "Join the sidebar and top bar into one pane",
+        (value) => value.layout.joined,
+        (next, on) => (next.layout.joined = on),
+      ),
       element("p", "ms-group-title", "Surfaces"),
       toggleRow(
         "Link composer, sidebar and top bar to the conversation",
