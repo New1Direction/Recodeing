@@ -77,6 +77,28 @@ provider. The built-in model list is a starting point and may name models your a
 use; only the ChatGPT plan's list is read from the provider, once per sign-in. Keys and tokens
 are plain text in owner-only files, not in an operating-system keychain.
 
+## The Mac app
+
+`scripts/build-macos-app.sh [output_dir] [binary_path]` builds `Recodeing.app`. The app is a small
+native window: it starts `recode dashboard`, shows it in its own window with its own Dock icon,
+and stops it when you quit. It does not need a browser. Opening the app while it is running
+brings its window forward.
+
+The app has no working directory, so the project and model come from
+`~/Library/Application Support/Recodeing/launch.conf` (`project=`, `provider=`, `model=`). With
+none set, the offline demo opens. Output goes to `~/Library/Logs/Recodeing.log`, which only you
+can read; the private session link is never written there. Links to other sites, including the
+ChatGPT sign-in, open in your default browser.
+
+**Limits:** The window uses the system web view (WebKit), so effects that need Chromium, such as
+the refraction in the liquid glass material, do not show. The window source is one Swift file,
+`packaging/macos/RecodeingApp.swift`; it is packaging and holds no agent logic. Building it
+needs the Swift compiler from Apple's command line tools. Without it the script builds a
+launcher that opens the dashboard in Chrome, Edge or Arc instead. The app is signed ad hoc and
+is not notarised, so a copy downloaded from elsewhere is blocked by macOS until you allow it.
+Opening the Models panel, quitting and reopening were checked by hand on one Mac; file upload,
+downloads and the microphone button in the app window were not.
+
 ## Run Claude Code, Codex or Pi on the CLI page
 
 The **CLI** page runs a command-line agent that is already installed on your computer, inside the

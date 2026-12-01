@@ -1,0 +1,459 @@
+// Recodeing's Mac window.
+//
+// A small native app: it starts `recode dashboard` (the same local server the terminal command
+// starts), shows the dashboard in its own window, and stops the server when the app quits. No
+// browser has to be installed or running.
+//
+// The project and model come from ~/Library/Application Support/Recodeing/launch.conf, because
+// an app opened from the Dock has no working directory. With none set, the offline demo opens.
+//
+// The session link holds a private token. It is read from the server's output in memory and is
+// never written to the log or passed on a command line.
+
+import Cocoa
+import WebKit
+
+private let logURL = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Logs/Recodeing.log")
+private let supportURL = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Application Support/Recodeing")
+private let allowedProviders: Set<String> = [
+    "anthropic", "chatgpt", "openai", "gemini", "openrouter", "local",
+]
+private let confTemplate = """
+    # Recodeing desktop app settings. Lines are name=value; lines starting with # are ignored.
+    #
+    # Until both project and model are set, the app opens the offline demo.
+    #
+    # project   the folder to work in
+    # provider  anthropic, chatgpt, openai, gemini, openrouter or local
+    # model     a model id your account can use
+    #
+    # No key is stored here. Connect an account from the Models button in the app.
+    #
+    # project=/Users/you/code/my-app
+    # provider=anthropic
+    # model=
+
+    """
+private let backgroundColor = NSColor(red: 0.043, green: 0.047, blue: 0.063, alpha: 1)
+private let linkPattern = try! NSRegularExpression(  // A fixed pattern; it cannot fail to compile.
+    pattern: "http://127\\.0\\.0\\.1:[0-9]+/#[0-9a-f]{64}")
+
+/// What to start, read from launch.conf as plain text. Nothing in the file is executed.
+struct Launch {
+    var arguments: [String]
+    var directory: URL
+
+    static func read() -> Launch {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let conf = supportURL.appendingPathComponent("launch.conf")
+        try? FileManager.default.createDirectory(at: supportURL, withIntermediateDirectories: true)
+        if !FileManager.default.fileExists(atPath: conf.path) {
+            try? confTemplate.write(to: conf, atomically: true, encoding: .utf8)
+        }
+        var values: [String: String] = [:]
+        let text = (try? String(contentsOf: conf, encoding: .utf8)) ?? ""
+        for line in text.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.hasPrefix("#"), let equals = trimmed.firstIndex(of: "=") else { continue }
+            let name = String(trimmed[..<equals]).trimmingCharacters(in: .whitespaces)
+            let value = String(trimmed[trimmed.index(after: equals)...])
+                .trimmingCharacters(in: .whitespaces)
+            values[name] = value
+        }
+        let project = values["project"] ?? ""
+        let model = values["model"] ?? ""
+        var isFolder: ObjCBool = false
+        let hasProject =
+            !project.isEmpty
+            && FileManager.default.fileExists(atPath: project, isDirectory: &isFolder)
+            && isFolder.boolValue
+        // A model that starts with a dash would be read as an option.
+        guard hasProject, !model.isEmpty, !model.hasPrefix("-") else {
+            return Launch(arguments: ["dashboard", "--demo"], directory: home)
+        }
+        var arguments = ["dashboard", "--project", project, "--model", model]
+        if let provider = values["provider"], allowedProviders.contains(provider) {
+            arguments += ["--provider", provider]
+        }
+        return Launch(arguments: arguments, directory: URL(fileURLWithPath: project))
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate,
+    WKDownloadDelegate
+{
+    private var window: NSWindow!
+    private var webView: WKWebView!
+    private var status: NSTextField!
+    private var server: Process?
+    private var origin: String?
+    private var pending = Data()
+    private var isQuitting = false
+    private var log: FileHandle?
+
+    // MARK: Start
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        buildMenu()
+        buildWindow()
+        openLog()
+        startServer()
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        isQuitting = true
+        stopServer()
+    }
+
+    private func buildWindow() {
+        let frame = NSRect(x: 0, y: 0, width: 1320, height: 880)
+        window = NSWindow(
+            contentRect: frame,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered, defer: false)
+        window.title = "Recodeing"
+        window.minSize = NSSize(width: 820, height: 560)
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = backgroundColor
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.isReleasedWhenClosed = false
+        window.center()
+        window.setFrameAutosaveName("RecodeingMainWindow")
+
+        let configuration = WKWebViewConfiguration()
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+        webView = WKWebView(frame: frame, configuration: configuration)
+        webView.autoresizingMask = [.width, .height]
+        webView.uiDelegate = self
+        webView.navigationDelegate = self
+        webView.setValue(false, forKey: "drawsBackground")
+        webView.isHidden = true
+
+        status = NSTextField(labelWithString: "Starting Recodeing…")
+        status.textColor = NSColor(white: 1, alpha: 0.6)
+        status.font = NSFont.systemFont(ofSize: 13)
+        status.alignment = .center
+        status.maximumNumberOfLines = 4
+        status.translatesAutoresizingMaskIntoConstraints = false
+
+        let content = NSView(frame: frame)
+        content.wantsLayer = true
+        content.layer?.backgroundColor = backgroundColor.cgColor
+        content.addSubview(webView)
+        content.addSubview(status)
+        NSLayoutConstraint.activate([
+            status.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            status.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            status.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -80),
+        ])
+        window.contentView = content
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func buildMenu() {
+        let main = NSMenu()
+
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(
+            withTitle: "About Recodeing",
+            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(
+            withTitle: "Hide Recodeing", action: #selector(NSApplication.hide(_:)),
+            keyEquivalent: "h")
+        appMenu.addItem(
+            withTitle: "Quit Recodeing", action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q")
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+
+        // Without an Edit menu, copy, paste and undo do nothing inside the page.
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(
+            withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(
+            withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+        main.addItem(editItem)
+
+        let viewItem = NSMenuItem()
+        let viewMenu = NSMenu(title: "View")
+        viewMenu.addItem(
+            withTitle: "Actual Size", action: #selector(zoomReset(_:)), keyEquivalent: "0")
+        viewMenu.addItem(withTitle: "Zoom In", action: #selector(zoomIn(_:)), keyEquivalent: "+")
+        viewMenu.addItem(withTitle: "Zoom Out", action: #selector(zoomOut(_:)), keyEquivalent: "-")
+        viewMenu.addItem(.separator())
+        viewMenu.addItem(
+            withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)),
+            keyEquivalent: "f"
+        ).keyEquivalentModifierMask = [.command, .control]
+        viewItem.submenu = viewMenu
+        main.addItem(viewItem)
+
+        let windowItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(
+            withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)),
+            keyEquivalent: "m")
+        windowMenu.addItem(
+            withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowItem.submenu = windowMenu
+        main.addItem(windowItem)
+        NSApp.windowsMenu = windowMenu
+
+        NSApp.mainMenu = main
+    }
+
+    @objc private func zoomReset(_ sender: Any?) { webView.pageZoom = 1 }
+    @objc private func zoomIn(_ sender: Any?) { webView.pageZoom = min(webView.pageZoom + 0.1, 2) }
+    @objc private func zoomOut(_ sender: Any?) {
+        webView.pageZoom = max(webView.pageZoom - 0.1, 0.6)
+    }
+
+    // MARK: Server
+
+    private func openLog() {
+        let manager = FileManager.default
+        try? manager.createDirectory(
+            at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if !manager.fileExists(atPath: logURL.path) {
+            manager.createFile(atPath: logURL.path, contents: nil)
+        }
+        try? manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: logURL.path)
+        log = try? FileHandle(forWritingTo: logURL)
+        _ = try? log?.seekToEnd()
+    }
+
+    private func writeLog(_ text: String) {
+        guard let data = text.data(using: .utf8) else { return }
+        try? log?.write(contentsOf: data)
+    }
+
+    private func startServer() {
+        guard let binary = Bundle.main.executableURL?.deletingLastPathComponent()
+            .appendingPathComponent("recode"),
+            FileManager.default.isExecutableFile(atPath: binary.path)
+        else {
+            show(problem: "The recode program is missing from this app. Build the app again.")
+            return
+        }
+        let launch = Launch.read()
+        let process = Process()
+        process.executableURL = binary
+        process.arguments = launch.arguments
+        process.currentDirectoryURL = launch.directory
+        process.standardInput = FileHandle.nullDevice
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
+        output.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty else { return }
+            DispatchQueue.main.async { self?.received(data) }
+        }
+        process.terminationHandler = { [weak self] finished in
+            DispatchQueue.main.async { self?.serverStopped(status: finished.terminationStatus) }
+        }
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        writeLog("\(stamp) starting: recode \(launch.arguments.joined(separator: " "))\n")
+        do {
+            try process.run()
+            server = process
+        } catch {
+            show(problem: "Recodeing could not start: \(error.localizedDescription)")
+        }
+    }
+
+    /// Server output, a line at a time. The line with the private link is used and not logged.
+    private func received(_ data: Data) {
+        pending.append(data)
+        while let newline = pending.firstIndex(of: 0x0A) {
+            let lineData = pending.subdata(in: pending.startIndex..<newline)
+            pending.removeSubrange(pending.startIndex...newline)
+            let line = String(decoding: lineData, as: UTF8.self)
+            let range = NSRange(line.startIndex..., in: line)
+            if let match = linkPattern.firstMatch(in: line, range: range),
+                let found = Range(match.range, in: line)
+            {
+                if origin == nil { open(link: String(line[found])) }
+            } else {
+                writeLog(line + "\n")
+            }
+        }
+    }
+
+    private func open(link: String) {
+        guard let url = URL(string: link), let port = url.port else { return }
+        origin = "http://127.0.0.1:\(port)"
+        webView.load(URLRequest(url: url))
+    }
+
+    private func serverStopped(status code: Int32) {
+        server = nil
+        guard !isQuitting else { return }
+        show(
+            problem:
+                "Recodeing stopped (code \(code)). The reason is at the end of ~/Library/Logs/Recodeing.log. Quit and open the app again to start a new session."
+        )
+    }
+
+    private func stopServer() {
+        guard let process = server, process.isRunning else { return }
+        process.terminate()
+    }
+
+    private func show(problem: String) {
+        webView.isHidden = true
+        status.stringValue = problem
+        status.isHidden = false
+    }
+
+    // MARK: Page
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        status.isHidden = true
+        webView.isHidden = false
+        window.makeFirstResponder(webView)
+    }
+
+    func webView(
+        _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+        withError error: Error
+    ) {
+        show(problem: "The Recodeing window could not load: \(error.localizedDescription)")
+    }
+
+    private func isOwnPage(_ url: URL?) -> Bool {
+        guard let url, let origin else { return false }
+        if url.scheme == "about" || url.scheme == "blob" || url.scheme == "data" { return true }
+        return url.absoluteString == origin || url.absoluteString.hasPrefix(origin + "/")
+    }
+
+    private func openOutside(_ url: URL?) {
+        guard let url, url.scheme == "https" || url.scheme == "http" else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// The window only ever shows Recodeing. A link to anywhere else opens in the browser.
+    func webView(
+        _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        if navigationAction.shouldPerformDownload {
+            decisionHandler(.download)
+            return
+        }
+        let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        if isMainFrame && !isOwnPage(navigationAction.request.url) {
+            openOutside(navigationAction.request.url)
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(
+        _ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+    ) {
+        decisionHandler(navigationResponse.canShowMIMEType ? .allow : .download)
+    }
+
+    /// `window.open`, used for the ChatGPT sign-in: it belongs in the person's own browser.
+    func webView(
+        _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        openOutside(navigationAction.request.url)
+        return nil
+    }
+
+    func webView(
+        _ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void
+    ) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.beginSheetModal(for: window) { response in
+            completionHandler(response == .OK ? panel.urls : nil)
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.beginSheetModal(for: window) { _ in completionHandler() }
+    }
+
+    func webView(
+        _ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { response in
+            completionHandler(response == .alertFirstButtonReturn)
+        }
+    }
+
+    /// The microphone button. Only Recodeing's own page may ask; macOS still asks the person.
+    func webView(
+        _ webView: WKWebView, requestMediaCapturePermissionFor securityOrigin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+        decisionHandler: @escaping (WKPermissionDecision) -> Void
+    ) {
+        let own = "\(securityOrigin.protocol)://\(securityOrigin.host):\(securityOrigin.port)"
+        decisionHandler(own == origin && type == .microphone ? .grant : .deny)
+    }
+
+    // MARK: Downloads
+
+    func webView(
+        _ webView: WKWebView, navigationAction: WKNavigationAction,
+        didBecome download: WKDownload
+    ) {
+        download.delegate = self
+    }
+
+    func webView(
+        _ webView: WKWebView, navigationResponse: WKNavigationResponse,
+        didBecome download: WKDownload
+    ) {
+        download.delegate = self
+    }
+
+    func download(
+        _ download: WKDownload, decideDestinationUsing response: URLResponse,
+        suggestedFilename: String, completionHandler: @escaping (URL?) -> Void
+    ) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = suggestedFilename
+        panel.beginSheetModal(for: window) { response in
+            completionHandler(response == .OK ? panel.url : nil)
+        }
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()
