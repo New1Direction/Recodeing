@@ -120,9 +120,30 @@ impl Endpoints {
 
     /// The same endpoints with the API base replaced. For a gateway named in the user's own
     /// settings file; a project's settings never reach this.
-    pub fn with_api_base_url(mut self, base_url: &str) -> Self {
-        self.api_base_url = base_url.trim().trim_end_matches('/').to_string();
-        self
+    ///
+    /// The plan's bearer token is sent to this address, so it must be `https`, or `http` to this
+    /// computer. Anything else is refused and the built-in address stays in use.
+    pub fn with_api_base_url(mut self, base_url: &str) -> Result<Self, ChatGptError> {
+        let trimmed = base_url.trim().trim_end_matches('/');
+        let parsed = url::Url::parse(trimmed).map_err(|_| {
+            ChatGptError::Settings(
+                "the ChatGPT plan address in your settings is not a URL".to_string(),
+            )
+        })?;
+        let is_this_computer = matches!(
+            parsed.host(),
+            Some(url::Host::Ipv4(ip)) if ip.is_loopback()
+        ) || matches!(parsed.host(), Some(url::Host::Ipv6(ip)) if ip.is_loopback())
+            || parsed.host_str() == Some("localhost");
+        let allowed = parsed.scheme() == "https" || (parsed.scheme() == "http" && is_this_computer);
+        if !allowed {
+            return Err(ChatGptError::Settings(
+                "the ChatGPT plan address in your settings must use https, or http to this computer"
+                    .to_string(),
+            ));
+        }
+        self.api_base_url = trimmed.to_string();
+        Ok(self)
     }
 
     /// `<api base>/<path>`, adding `/v1` when the base does not end with it.
@@ -185,11 +206,15 @@ pub enum ChatGptError {
     /// The operating system gave no random bytes.
     #[error("the operating system gave no random bytes")]
     Random,
+    /// A setting for the ChatGPT plan cannot be used.
+    #[error("{0}")]
+    Settings(String),
 }
 
 impl Coded for ChatGptError {
     fn code(&self) -> &'static str {
         match self {
+            ChatGptError::Settings(_) => "chatgpt_settings",
             ChatGptError::NotSignedIn => "chatgpt_not_signed_in",
             ChatGptError::SignInEnded { .. } => "chatgpt_sign_in_ended",
             ChatGptError::Declined { .. } => "chatgpt_declined",
@@ -221,6 +246,7 @@ impl Coded for ChatGptError {
             | ChatGptError::Client { .. }
             | ChatGptError::Protocol(_)
             | ChatGptError::Store { .. }
+            | ChatGptError::Settings(_)
             | ChatGptError::Random => false,
         }
     }
@@ -285,8 +311,38 @@ mod tests {
             "http://127.0.0.1:9/api/accounts/oauth/token"
         );
         assert_eq!(fake.api_url("responses"), "http://127.0.0.1:8/v1/responses");
-        let gateway = fake.with_api_base_url("http://gw.example/");
-        assert_eq!(gateway.api_url("models"), "http://gw.example/v1/models");
+        let gateway = fake
+            .clone()
+            .with_api_base_url("https://gw.example/")
+            .unwrap();
+        assert_eq!(gateway.api_url("models"), "https://gw.example/v1/models");
+    }
+
+    #[test]
+    fn the_plan_token_is_never_sent_in_the_clear_to_another_computer() {
+        let openai = Endpoints::openai();
+        for refused in [
+            "http://gw.example/v1",
+            "ftp://gw.example",
+            "not a url",
+            "gw.example",
+        ] {
+            assert!(
+                openai.clone().with_api_base_url(refused).is_err(),
+                "{refused}"
+            );
+        }
+        for allowed in [
+            "https://gw.example/v1",
+            "http://127.0.0.1:8080/v1",
+            "http://localhost:8080",
+            "http://[::1]:8080",
+        ] {
+            assert!(
+                openai.clone().with_api_base_url(allowed).is_ok(),
+                "{allowed}"
+            );
+        }
     }
 
     #[test]

@@ -416,7 +416,9 @@ fn chatgpt_provider(settings: &Settings, http: &HttpOptions) -> Result<ChatGptPr
         .map(str::trim)
         .filter(|url| !url.is_empty())
     {
-        Some(url) => ChatGptEndpoints::openai().with_api_base_url(url),
+        Some(url) => ChatGptEndpoints::openai()
+            .with_api_base_url(url)
+            .context("cannot use the ChatGPT plan address in your settings")?,
         None => ChatGptEndpoints::openai(),
     };
     let auth = ChatGptAuth::new(endpoints, dirs.chatgpt_auth_file(), http)

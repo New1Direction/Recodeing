@@ -119,7 +119,10 @@ if [[ -f "$PID_FILE" ]]; then
   pid="$(cat "$PID_FILE" 2> /dev/null || true)"
   if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2> /dev/null &&
     ps -p "$pid" -o command= | grep -q "/recode desktop"; then
-    link="$(grep -oE 'http://127\.0\.0\.1:[0-9]+/#[0-9a-f]{64}' "$LOG" | tail -n 1 || true)"
+    # Only a link printed by this run counts: the log also holds links from sessions that ended.
+    link="$(awk '/ starting: recode desktop/ { link = "" }
+      /^http:\/\/127\.0\.0\.1:[0-9]+\/#[0-9a-f]+$/ { link = $0 }
+      END { print link }' "$LOG" | grep -xE 'http://127\.0\.0\.1:[0-9]+/#[0-9a-f]{64}' || true)"
     if [[ -n "$link" ]]; then
       printf '%s reopening the running session (pid %s)\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$pid" >> "$LOG"
       open_window "$link"
