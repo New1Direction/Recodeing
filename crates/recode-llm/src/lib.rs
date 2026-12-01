@@ -11,6 +11,7 @@
 //! | [`openai_responses`] | The OpenAI Responses adapter (buffered text and function calls) |
 //! | [`openai_chat`] | Live SSE streaming and buffered JSON fallback over Chat Completions |
 //! | [`chatgpt`] | "Continue with ChatGPT": sign-in, token refresh and the `chatgpt` connection |
+//! | [`claude_agent`] | "Claude plan": local `claude` CLI harness over `stream-json` |
 //! | [`gemini`] | Google Gemini adapter (`streamGenerateContent?alt=sse`) |
 //! | [`mock`] | [`MockProvider`]: a scripted provider for the whole product's tests |
 //! | [`caps`] | The table of known models: limits, efforts, prices |
@@ -30,6 +31,7 @@
 pub mod anthropic;
 pub mod caps;
 pub mod chatgpt;
+pub mod claude_agent;
 pub mod conn;
 pub mod gemini;
 pub mod http;
@@ -44,6 +46,7 @@ pub mod sse;
 
 pub use anthropic::{AnthropicOptions, AnthropicProvider, ThinkingConfig};
 pub use chatgpt::{ChatGptAuth, ChatGptError, ChatGptProvider};
+pub use claude_agent::{ClaudeAgentConfig, ClaudeAgentError, ClaudeAgentProvider};
 pub use conn::{ConnectionSpec, Secret};
 pub use gemini::GeminiProvider;
 pub use http::{HttpOptions, RetryPolicy};
@@ -207,6 +210,8 @@ mod tests {
         shareable::<Resolved>();
         shareable::<MockProvider>();
         shareable::<AnthropicProvider>();
+        shareable::<ChatGptProvider>();
+        shareable::<ClaudeAgentProvider>();
         shareable::<OpenAiResponsesProvider>();
         shareable::<OpenAiChatProvider>();
         shareable::<GeminiProvider>();

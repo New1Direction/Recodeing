@@ -17,9 +17,9 @@ use recode_core::{
 use recode_ext::settings::{self, LoadedSettings};
 use recode_llm::chatgpt::Endpoints as ChatGptEndpoints;
 use recode_llm::{
-    AnthropicOptions, AnthropicProvider, ChatGptAuth, ChatGptProvider, ConnectionSpec,
-    GeminiProvider, HttpOptions, MockProvider, OpenAiChatProvider, OpenAiResponsesProvider,
-    ThinkingConfig,
+    AnthropicOptions, AnthropicProvider, ChatGptAuth, ChatGptProvider, ClaudeAgentConfig,
+    ClaudeAgentProvider, ConnectionSpec, GeminiProvider, HttpOptions, MockProvider,
+    OpenAiChatProvider, OpenAiResponsesProvider, ThinkingConfig,
 };
 use recode_store::{ReelEntry, ReelPage, ReelQuery, Store};
 use recode_tools::{Booth, ExecutionOptions};
@@ -375,6 +375,9 @@ enum GateArg {
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum ProviderArg {
     Anthropic,
+    /// A Claude Pro/Max/Ultra plan via the local `claude` CLI harness. Never an API key.
+    #[value(name = "claude-agent")]
+    ClaudeAgent,
     /// A ChatGPT plan through "Continue with ChatGPT". Never an API key.
     Chatgpt,
     Openai,
@@ -386,6 +389,7 @@ enum ProviderArg {
 fn parse_provider_arg(raw: &str) -> Option<ProviderArg> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "anthropic" | "claude" => Some(ProviderArg::Anthropic),
+        "claude-agent" | "claude_agent" | "claude-plan" => Some(ProviderArg::ClaudeAgent),
         "chatgpt" => Some(ProviderArg::Chatgpt),
         "openai" => Some(ProviderArg::Openai),
         "gemini" | "google" => Some(ProviderArg::Gemini),
@@ -429,6 +433,22 @@ fn chatgpt_provider(settings: &Settings, http: &HttpOptions) -> Result<ChatGptPr
         );
     }
     Ok(ChatGptProvider::new(auth, http)?)
+}
+
+/// The `claude-agent` connection: runs the user's local `claude` CLI (`claude auth login`)
+/// without ever reading or using `ANTHROPIC_API_KEY`.
+fn claude_agent_provider(cwd: Option<PathBuf>) -> Result<ClaudeAgentProvider> {
+    recode_llm::claude_agent::resolve_executable(None).map_err(|_| {
+        anyhow::anyhow!(
+            "Claude Code CLI (`claude`) was not found on PATH. Install Claude Code and run `claude auth login`, or set {}. `--provider claude-agent` never uses ANTHROPIC_API_KEY",
+            recode_llm::claude_agent::EXECUTABLE_ENV
+        )
+    })?;
+    Ok(ClaudeAgentProvider::new(ClaudeAgentConfig {
+        executable: None,
+        cwd,
+        ..ClaudeAgentConfig::default()
+    }))
 }
 
 fn local_chat_base_url() -> Result<String> {
@@ -593,6 +613,10 @@ fn make_provider_with_settings(
         Ok(Arc::new(
             AnthropicProvider::new(spec, &http)?.with_options(options),
         ))
+    } else if matches!(provider, ProviderArg::ClaudeAgent) {
+        Ok(Arc::new(claude_agent_provider(
+            std::env::current_dir().ok(),
+        )?))
     } else if matches!(provider, ProviderArg::Chatgpt) {
         Ok(Arc::new(chatgpt_provider(settings, &http)?))
     } else if matches!(provider, ProviderArg::Openai) {
@@ -823,6 +847,7 @@ async fn run_cli() -> Result<()> {
                 };
                 let provider_name = match provider {
                     ProviderArg::Anthropic => "anthropic",
+                    ProviderArg::ClaudeAgent => "claude-agent",
                     ProviderArg::Chatgpt => "chatgpt",
                     ProviderArg::Openai => "openai",
                     ProviderArg::Gemini => "gemini",
@@ -882,6 +907,19 @@ async fn run_cli() -> Result<()> {
                     if let Some(loaded) = &loaded_dash_settings {
                         for entry in &loaded.settings.ui.custom_models {
                             push_model(&entry.provider, &entry.model);
+                        }
+                    }
+                    if let Ok(dirs) = Dirs::from_env()
+                        && let Ok(state) = recode_llm::claude_agent::StateStore::new(
+                            dirs.claude_agent_state_file(),
+                        )
+                        .load()
+                        && state.enabled
+                    {
+                        for m in &state.models {
+                            if m.value != "default" {
+                                push_model("claude-agent", &m.value);
+                            }
                         }
                     }
                 }
@@ -1543,11 +1581,17 @@ async fn run_cli() -> Result<()> {
             ProviderArg::Anthropic => "claude-sonnet-5-5".into(),
             ProviderArg::Openai => "gpt-6-sol".into(),
             ProviderArg::Gemini => "gemini-2.5-pro".into(),
-            ProviderArg::Local | ProviderArg::Openrouter | ProviderArg::Chatgpt
+            ProviderArg::Local
+            | ProviderArg::Openrouter
+            | ProviderArg::Chatgpt
+            | ProviderArg::ClaudeAgent
                 if args.mock.is_some() =>
             {
                 "mock".into()
             }
+            ProviderArg::ClaudeAgent => bail!(
+                "pass --model (for example `opus`, `sonnet`, or `haiku`) or set RECODE_MODEL when using --provider claude-agent"
+            ),
             ProviderArg::Chatgpt => bail!(
                 "pass --model with a model from your ChatGPT plan; the dashboard's Models panel lists them"
             ),
@@ -2266,6 +2310,7 @@ async fn run_cli() -> Result<()> {
                 let single_prompt = combined_prompt.join("\n\n");
                 let provider_label = match args.provider {
                     ProviderArg::Anthropic => "anthropic",
+                    ProviderArg::ClaudeAgent => "claude-agent",
                     ProviderArg::Chatgpt => "chatgpt",
                     ProviderArg::Openai => "openai",
                     ProviderArg::Gemini => "gemini",
@@ -2715,6 +2760,19 @@ fn print_local_readiness(args: &Args) {
                     );
                 }
             }
+            ProviderArg::ClaudeAgent => {
+                println!("Provider: Claude plan (local Claude Code harness)");
+                match recode_llm::claude_agent::resolve_executable(None) {
+                    Ok(path) => println!(
+                        "Claude Code CLI: found at {} (login/version checked at runtime).",
+                        path.display()
+                    ),
+                    Err(_) => println!(
+                        "Claude Code CLI: not found; install Claude Code and run `claude auth login`, or set {}.",
+                        recode_llm::claude_agent::EXECUTABLE_ENV
+                    ),
+                }
+            }
             ProviderArg::Chatgpt => {
                 println!("Provider: ChatGPT plan (Continue with ChatGPT)");
                 let stored = Dirs::from_env().ok().map(|dirs| {
@@ -2781,7 +2839,10 @@ fn print_local_readiness(args: &Args) {
             ProviderArg::Gemini => {
                 println!("Model: repository default gemini-2.5-pro; availability was not verified.")
             }
-            ProviderArg::Local | ProviderArg::Openrouter | ProviderArg::Chatgpt => {
+            ProviderArg::Local
+            | ProviderArg::Openrouter
+            | ProviderArg::Chatgpt
+            | ProviderArg::ClaudeAgent => {
                 println!("Model: missing; pass --model or set RECODE_MODEL.")
             }
         },

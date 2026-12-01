@@ -56,6 +56,8 @@ struct ArenaRunRequest {
 fn valid_provider(raw: &str) -> Option<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "anthropic" => Some("anthropic"),
+        "claude-agent" => Some("claude-agent"),
+        "chatgpt" => Some("chatgpt"),
         "openai" => Some("openai"),
         "openrouter" => Some("openrouter"),
         "local" => Some("local"),

@@ -1,0 +1,371 @@
+//! Local fake `claude` CLI binary for deterministic unit and integration tests.
+//!
+//! Never touches the network or the real `~/.claude` directory.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_DIR_ID: AtomicU64 = AtomicU64::new(1);
+
+struct OwnedTempDir(PathBuf);
+
+impl OwnedTempDir {
+    fn new() -> Self {
+        let id = NEXT_DIR_ID.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("recode-fake-claude-{}-{}", std::process::id(), id));
+        fs::create_dir_all(&dir).expect("create FakeClaude tempdir");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+        }
+        Self(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for OwnedTempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Configurable scenario for the fake `claude` executable.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FakeScenario {
+    pub version: String,
+    pub logged_in: bool,
+    pub email: Option<String>,
+    pub subscription_type: Option<String>,
+    /// Models advertised in the `initialize` response.
+    pub models: Vec<Value>,
+    /// Text returned on a plain text turn.
+    pub reply_text: String,
+    /// Optional thinking text emitted before `reply_text`.
+    pub thinking_text: Option<String>,
+    /// Model id reported inside `message_start` / `assistant` messages.
+    pub reported_model: String,
+    /// Optional tool sequence for the first assistant reply before answering with `reply_text`.
+    /// Each item is `(wire_tool_name, tool_call_id, input_json)`.
+    pub tool_calls: Vec<(String, String, Value)>,
+    /// Optional unoffered tool call emitted before the real response (to verify ignoring it).
+    pub unoffered_tool: Option<(String, String, Value)>,
+    /// Optional error simulation: `"rate_limit"`, `"auth"`, `"server_500"`.
+    pub error_mode: Option<String>,
+}
+
+impl Default for FakeScenario {
+    fn default() -> Self {
+        Self {
+            version: "2.1.333".to_string(),
+            logged_in: true,
+            email: Some("person@example.com".to_string()),
+            subscription_type: Some("Claude Max".to_string()),
+            models: vec![
+                json!({
+                    "value": "default",
+                    "resolvedModel": "claude-opus-5-5",
+                    "displayName": "Default (recommended)",
+                    "description": "Opus 5.5",
+                    "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]
+                }),
+                json!({
+                    "value": "opus",
+                    "resolvedModel": "claude-opus-5-5",
+                    "displayName": "Opus 5.5",
+                    "description": "Opus 5.5",
+                    "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]
+                }),
+                json!({
+                    "value": "sonnet",
+                    "resolvedModel": "claude-sonnet-5-5",
+                    "displayName": "Sonnet 5.5",
+                    "description": "Sonnet 5.5",
+                    "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]
+                }),
+                json!({
+                    "value": "haiku",
+                    "resolvedModel": "claude-haiku-5-5",
+                    "displayName": "Haiku 5.5",
+                    "description": "Haiku 5.5",
+                    "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"]
+                }),
+            ],
+            reply_text: "COPPER-OTTER".to_string(),
+            thinking_text: None,
+            reported_model: "claude-sonnet-5-5".to_string(),
+            tool_calls: Vec::new(),
+            unoffered_tool: None,
+            error_mode: None,
+        }
+    }
+}
+
+/// Recorded invocation written by the fake `claude` script.
+#[derive(Clone, Debug, Deserialize)]
+pub struct RecordedRun {
+    pub args: Vec<String>,
+    pub env: serde_json::Map<String, Value>,
+    pub stdin_messages: Vec<Value>,
+}
+
+/// Manages a temporary executable fake `claude` binary and its scenario/recording files.
+pub struct FakeClaude {
+    _dir: OwnedTempDir,
+    bin_path: PathBuf,
+    config_path: PathBuf,
+    records_dir: PathBuf,
+}
+
+impl FakeClaude {
+    /// Create a new fake `claude` binary in a temporary directory with `scenario`.
+    pub fn new(scenario: FakeScenario) -> Self {
+        let dir = OwnedTempDir::new();
+        let bin_path = dir.path().join("claude");
+        let config_path = dir.path().join("scenario.json");
+        let records_dir = dir.path().join("records");
+        fs::create_dir_all(&records_dir).expect("create FakeClaude records dir");
+
+        let script = format!(
+            r#"#!/usr/bin/env python3
+import json
+import os
+import sys
+
+CONFIG_PATH = {config_path:?}
+RECORDS_DIR = {records_dir:?}
+
+with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+    cfg = json.load(f)
+
+recorded_msgs = []
+record_file = os.path.join(RECORDS_DIR, f"run_{{os.getpid()}}.json")
+
+def save_record():
+    entry = {{
+        "args": sys.argv[1:],
+        "env": {{k: v for k, v in os.environ.items() if k.startswith("CLAUDE_") or k in ("DISABLE_AUTO_COMPACT", "ENABLE_TOOL_SEARCH", "MAX_MCP_OUTPUT_TOKENS", "MCP_TOOL_TIMEOUT")}},
+        "stdin_messages": recorded_msgs,
+    }}
+    tmp = record_file + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as rf:
+        json.dump(entry, rf)
+    os.replace(tmp, record_file)
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+def read_msg():
+    line = sys.stdin.readline()
+    if not line:
+        return None
+    msg = json.loads(line)
+    recorded_msgs.append(msg)
+    save_record()
+    return msg
+
+def build_account():
+    if not cfg.get("logged_in", True):
+        return {{"tokenSource": "none", "apiKeySource": "none"}}
+    acct = {{"apiProvider": "firstParty"}}
+    if cfg.get("email"):
+        acct["email"] = cfg["email"]
+    if cfg.get("subscription_type"):
+        acct["subscriptionType"] = cfg["subscription_type"]
+    return acct
+
+def send_text_turn(text, thinking, model):
+    msg_id = "msg_fake_text"
+    emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "message_start", "message": {{"id": msg_id, "model": model, "usage": {{"input_tokens": 12, "output_tokens": 1}}}}}}}})
+    idx = 0
+    content = []
+    if thinking:
+        emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "content_block_start", "index": idx, "content_block": {{"type": "thinking", "thinking": ""}}}}}})
+        emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "content_block_delta", "index": idx, "delta": {{"type": "thinking_delta", "thinking": thinking}}}}}})
+        emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "content_block_stop", "index": idx}}}})
+        content.append({{"type": "thinking", "thinking": thinking}})
+        idx += 1
+    emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "content_block_start", "index": idx, "content_block": {{"type": "text", "text": ""}}}}}})
+    emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "content_block_delta", "index": idx, "delta": {{"type": "text_delta", "text": text}}}}}})
+    emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "content_block_stop", "index": idx}}}})
+    content.append({{"type": "text", "text": text}})
+    emit({{"type": "assistant", "parent_tool_use_id": None, "message": {{"id": msg_id, "model": model, "role": "assistant", "content": content, "usage": {{"input_tokens": 12, "output_tokens": 7}}}}}})
+    emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "message_delta", "delta": {{"stop_reason": "end_turn"}}, "usage": {{"input_tokens": 12, "output_tokens": 7}}}}}})
+    emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "message_stop"}}}})
+    emit({{"type": "result", "subtype": "success", "is_error": False, "stop_reason": "end_turn", "num_turns": 1, "result": text, "usage": {{"input_tokens": 12, "output_tokens": 7}}}})
+
+def main():
+    turn_count = 0
+    while True:
+        msg = read_msg()
+        if msg is None:
+            break
+        save_record()
+        if msg.get("type") == "control_request":
+            req_id = msg.get("request_id")
+            subtype = msg.get("request", {{}}).get("subtype")
+            if subtype == "initialize":
+                emit({{
+                    "type": "control_response",
+                    "response": {{
+                        "subtype": "success",
+                        "request_id": req_id,
+                        "response": {{
+                            "claude_code_version": cfg["version"],
+                            "account": build_account(),
+                            "models": cfg.get("models", []),
+                        }}
+                    }}
+                }})
+            elif subtype == "interrupt":
+                emit({{
+                    "type": "control_response",
+                    "response": {{"subtype": "success", "request_id": req_id, "response": {{}}}}
+                }})
+            continue
+
+        if msg.get("type") == "user":
+            turn_count += 1
+            err_mode = cfg.get("error_mode")
+            if err_mode == "rate_limit":
+                emit({{"type": "rate_limit_event", "rate_limit_info": {{"status": "rejected", "rateLimitType": "five_hour", "resetsAt": 1800000000}}}})
+                emit({{"type": "assistant", "parent_tool_use_id": None, "error": "rate_limit", "message": {{"id": "msg_err", "model": cfg["reported_model"], "content": []}}}})
+                emit({{"type": "result", "subtype": "success", "is_error": True, "api_error_status": 429, "result": "You've hit your limit"}})
+                continue
+            if err_mode == "auth":
+                emit({{"type": "assistant", "parent_tool_use_id": None, "error": "authentication_failed", "message": {{"id": "msg_err", "model": cfg["reported_model"], "content": []}}}})
+                emit({{"type": "result", "subtype": "success", "is_error": True, "api_error_status": 401, "result": "Please run /login"}})
+                continue
+            if err_mode == "server_500":
+                emit({{"type": "result", "subtype": "success", "is_error": True, "api_error_status": 500, "result": "Internal server error"}})
+                continue
+
+            model = cfg["reported_model"]
+            unoffered = cfg.get("unoffered_tool")
+            if unoffered and turn_count == 1:
+                u_name, u_id, u_input = unoffered
+                emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "message_start", "message": {{"id": "msg_u", "model": model, "usage": {{"input_tokens": 5, "output_tokens": 2}}}}}}}})
+                emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "content_block_start", "index": 0, "content_block": {{"type": "tool_use", "id": u_id, "name": u_name, "input": {{}}}}}}}})
+                emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "content_block_delta", "index": 0, "delta": {{"type": "input_json_delta", "partial_json": json.dumps(u_input)}}}}}})
+                emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "content_block_stop", "index": 0}}}})
+                emit({{"type": "assistant", "parent_tool_use_id": None, "message": {{"id": "msg_u", "model": model, "role": "assistant", "content": [{{"type": "tool_use", "id": u_id, "name": u_name, "input": u_input}}]}}}})
+                emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "message_delta", "delta": {{"stop_reason": "tool_use"}}}}}})
+                emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "message_stop"}}}})
+                send_text_turn(cfg["reply_text"], cfg.get("thinking_text"), model)
+                continue
+
+            tool_calls = cfg.get("tool_calls") or []
+            if tool_calls and turn_count == 1:
+                msg_id = "msg_tools_1"
+                emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "message_start", "message": {{"id": msg_id, "model": model, "usage": {{"input_tokens": 10, "output_tokens": 4}}}}}}}})
+                for idx, (wname, cid, cinp) in enumerate(tool_calls):
+                    emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "content_block_start", "index": idx, "content_block": {{"type": "tool_use", "id": cid, "name": wname, "input": {{}}}}}}}})
+                    emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "content_block_delta", "index": idx, "delta": {{"type": "input_json_delta", "partial_json": json.dumps(cinp)}}}}}})
+                    tool_block = {{"type": "tool_use", "id": cid, "name": wname, "input": cinp}}
+                    emit({{"type": "assistant", "parent_tool_use_id": None, "message": {{"id": msg_id, "model": model, "role": "assistant", "content": [tool_block], "usage": {{"input_tokens": 10, "output_tokens": 8}}}}}})
+                    emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "content_block_stop", "index": idx}}}})
+                emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "message_delta", "delta": {{"stop_reason": "tool_use"}}, "usage": {{"input_tokens": 10, "output_tokens": 8}}}}}})
+                emit({{"type": "stream_event", "parent_tool_use_id": None, "event": {{"type": "message_stop"}}}})
+
+                tool_outputs = []
+                for idx, (wname, cid, cinp) in enumerate(tool_calls):
+                    short = wname.replace("mcp__recode__", "", 1)
+                    creq_id = f"mcp_req_{{idx}}"
+                    emit({{
+                        "type": "control_request",
+                        "request_id": creq_id,
+                        "request": {{
+                            "subtype": "mcp_message",
+                            "server_name": "recode",
+                            "message": {{
+                                "jsonrpc": "2.0",
+                                "id": idx + 1,
+                                "method": "tools/call",
+                                "params": {{
+                                    "name": short,
+                                    "arguments": cinp,
+                                    "_meta": {{"claudecode/toolUseId": cid}}
+                                }}
+                            }}
+                        }}
+                    }})
+                    while True:
+                        resp = read_msg()
+                        if resp is None:
+                            save_record()
+                            return
+                        if resp.get("type") == "control_response" and resp.get("response", {{}}).get("request_id") == creq_id:
+                            mcp_res = resp["response"]["response"]["mcp_response"]["result"]
+                            texts = [c.get("text", "") for c in mcp_res.get("content", []) if c.get("type") == "text"]
+                            tool_outputs.append(" ".join(texts))
+                            break
+                final_text = f"{{cfg['reply_text']}} | tools={{','.join(tool_outputs)}}"
+                send_text_turn(final_text, cfg.get("thinking_text"), model)
+                continue
+
+            send_text_turn(cfg["reply_text"], cfg.get("thinking_text"), model)
+
+    save_record()
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BrokenPipeError:
+        save_record()
+"#,
+            config_path = config_path.display().to_string(),
+            records_dir = records_dir.display().to_string(),
+        );
+
+        fs::write(&bin_path, script).expect("write FakeClaude script");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&bin_path, fs::Permissions::from_mode(0o755))
+                .expect("chmod FakeClaude script");
+        }
+
+        let fake = Self {
+            _dir: dir,
+            bin_path,
+            config_path,
+            records_dir,
+        };
+        fake.set_scenario(scenario);
+        fake
+    }
+
+    pub fn set_scenario(&self, scenario: FakeScenario) {
+        let json = serde_json::to_string_pretty(&scenario).expect("serialize FakeScenario");
+        fs::write(&self.config_path, json).expect("write FakeScenario");
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.bin_path
+    }
+
+    pub fn recorded_runs(&self) -> Vec<RecordedRun> {
+        let Ok(entries) = fs::read_dir(&self.records_dir) else {
+            return Vec::new();
+        };
+        let mut paths: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
+            .collect();
+        paths.sort();
+        paths
+            .into_iter()
+            .filter_map(|p| fs::read_to_string(p).ok())
+            .filter_map(|text| serde_json::from_str::<RecordedRun>(&text).ok())
+            .collect()
+    }
+}

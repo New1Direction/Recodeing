@@ -1,0 +1,382 @@
+//! Claude plan (`claude-agent`) provider: run the user's local Claude Code CLI (`claude auth login`)
+//! as a sandboxed, isolated model harness over its `--output-format stream-json --input-format stream-json`
+//! NDJSON control protocol.
+//!
+//! Recodeing never reads, copies, stores, or scrapes Claude OAuth tokens or
+//! `~/.claude/.credentials.json`, and never falls back silently to `ANTHROPIC_API_KEY`. Claude Code's
+//! own built-in tools, settings, memory, hooks, and auto-compaction are disabled; Recodeing's tools
+//! are offered through Claude Code's SDK MCP server protocol (`sdkMcpServers` / `mcp_message`).
+//!
+//! # Limits
+//!
+//! - Requires a local `claude` binary (`>= 2.1.248`) already signed in via `claude auth login`.
+//! - Never works in hosted/remote environments without a local `claude` binary.
+//! - Cost is shown as unknown (`None`) because usage is billed under the user's Claude plan.
+//! - `temperature`, `top_p`, `top_k`, and stop sequences are not forwarded.
+
+pub mod probe;
+pub mod process;
+pub mod protocol;
+pub mod provider;
+#[cfg(any(test, feature = "testkit"))]
+pub mod testkit;
+
+pub use probe::{probe, resolve_executable};
+pub use provider::ClaudeAgentProvider;
+
+use recode_core::{Coded, LlmError};
+use serde::{Deserialize, Serialize};
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// The connection and provider id.
+pub const CONNECTION: &str = "claude-agent";
+/// The wire family name stored in `Origin::family`.
+pub const FAMILY: &str = "claude-agent";
+/// Minimum Claude Code version required for isolated verbatim streaming.
+pub const MINIMUM_VERSION: &str = "2.1.248";
+/// Environment variable that overrides the `claude` binary path.
+pub const EXECUTABLE_ENV: &str = "RECODE_CLAUDE_PATH";
+/// SDK MCP server name exposed to Claude Code.
+pub const MCP_SERVER_NAME: &str = "recode";
+/// Tool name prefix Claude Code uses when invoking tools from our SDK MCP server.
+pub const TOOL_PREFIX: &str = "mcp__recode__";
+/// Format tag written to `claude-agent.json`.
+pub const STATE_FORMAT: &str = "recode-claude-agent@v1";
+
+const MAX_STATE_BYTES: u64 = 512 * 1024;
+const DEFAULT_PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Configuration for [`ClaudeAgentProvider`] and [`probe`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClaudeAgentConfig {
+    /// Explicit path to the `claude` binary; otherwise checks `RECODE_CLAUDE_PATH` and `PATH`.
+    pub executable: Option<PathBuf>,
+    /// Working directory passed to the spawned `claude` process.
+    pub cwd: Option<PathBuf>,
+    /// Maximum wait for the zero-token `initialize` probe handshake.
+    pub probe_timeout: Duration,
+}
+
+impl Default for ClaudeAgentConfig {
+    fn default() -> Self {
+        Self {
+            executable: None,
+            cwd: None,
+            probe_timeout: DEFAULT_PROBE_TIMEOUT,
+        }
+    }
+}
+
+/// Non-secret account metadata reported by `claude`'s `initialize` control response.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaudeAccountInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organization: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subscription_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key_source: Option<String>,
+}
+
+impl ClaudeAccountInfo {
+    /// Whether `claude` reported an active login (subscription, OAuth, or key source).
+    pub fn is_logged_in(&self) -> bool {
+        let non_none = |val: Option<&str>| val.is_some_and(|s| !s.trim().is_empty() && s != "none");
+        self.email.as_deref().is_some_and(|s| !s.trim().is_empty())
+            || self
+                .subscription_type
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || non_none(self.api_key_source.as_deref())
+            || non_none(self.token_source.as_deref())
+    }
+
+    /// Best human-readable label for display in the dashboard (`email` or `subscription_type`).
+    pub fn display_account(&self) -> Option<String> {
+        self.email
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                self.subscription_type
+                    .clone()
+                    .filter(|s| !s.trim().is_empty())
+            })
+    }
+}
+
+/// One model advertised by `claude`'s `initialize` control response.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaudeModelInfo {
+    pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_model: Option<String>,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub supported_effort_levels: Vec<String>,
+}
+
+/// Result of a zero-token [`probe`] against the local `claude` binary.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClaudeProbeResult {
+    pub version: Option<String>,
+    pub account: ClaudeAccountInfo,
+    pub models: Vec<ClaudeModelInfo>,
+}
+
+/// Non-secret connection state persisted to `claude-agent.json`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClaudeAgentState {
+    #[serde(default)]
+    pub format: String,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub account: ClaudeAccountInfo,
+    #[serde(default)]
+    pub models: Vec<ClaudeModelInfo>,
+}
+
+/// Atomic reader/writer for `claude-agent.json` (non-secret metadata only).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StateStore {
+    path: PathBuf,
+}
+
+impl StateStore {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Load persisted state; returns disabled default when the file does not exist yet.
+    pub fn load(&self) -> Result<ClaudeAgentState, ClaudeAgentError> {
+        let metadata = match std::fs::metadata(&self.path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(ClaudeAgentState::default());
+            }
+            Err(err) => {
+                return Err(ClaudeAgentError::State {
+                    message: format!("cannot stat state file: {err}"),
+                });
+            }
+        };
+        if metadata.len() > MAX_STATE_BYTES {
+            return Err(ClaudeAgentError::State {
+                message: "state file is too large".to_string(),
+            });
+        }
+        let text = std::fs::read_to_string(&self.path).map_err(|err| ClaudeAgentError::State {
+            message: format!("cannot read state file: {err}"),
+        })?;
+        let state: ClaudeAgentState =
+            serde_json::from_str(&text).map_err(|err| ClaudeAgentError::State {
+                message: format!("state file is not valid JSON: {err}"),
+            })?;
+        if !state.format.is_empty() && state.format != STATE_FORMAT {
+            return Err(ClaudeAgentError::State {
+                message: format!("unknown state format `{}`", state.format),
+            });
+        }
+        Ok(state)
+    }
+
+    /// Atomically write `state` to disk.
+    pub fn save(&self, state: &ClaudeAgentState) -> Result<(), ClaudeAgentError> {
+        let parent = self.path.parent().ok_or_else(|| ClaudeAgentError::State {
+            message: "state path has no parent directory".to_string(),
+        })?;
+        if !parent.is_dir() {
+            std::fs::create_dir_all(parent).map_err(|err| ClaudeAgentError::State {
+                message: format!("cannot create state directory: {err}"),
+            })?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+        let mut out = state.clone();
+        out.format = STATE_FORMAT.to_string();
+        let text = serde_json::to_string_pretty(&out).map_err(|err| ClaudeAgentError::State {
+            message: format!("cannot serialize state: {err}"),
+        })?;
+        let file_name = self
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("claude-agent.json");
+        let tmp = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
+        let write_res = write_owner_only(&tmp, text.as_bytes())
+            .and_then(|()| std::fs::rename(&tmp, &self.path));
+        if let Err(err) = write_res {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(ClaudeAgentError::State {
+                message: format!("cannot write state file: {err}"),
+            });
+        }
+        Ok(())
+    }
+
+    /// Remove the state file if it exists.
+    pub fn clear(&self) -> Result<(), ClaudeAgentError> {
+        match std::fs::remove_file(&self.path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(ClaudeAgentError::State {
+                message: format!("cannot remove state file: {err}"),
+            }),
+        }
+    }
+}
+
+fn write_owner_only(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file: File = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+/// Errors from probing, launching, or communicating with the local `claude` CLI.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ClaudeAgentError {
+    #[error(
+        "Claude Code CLI (`claude`) was not found on PATH. Install Claude Code and run `claude auth login`, or set {EXECUTABLE_ENV}"
+    )]
+    MissingExecutable,
+    #[error("Claude Code {found} is too old; {minimum} or later is required. Run `claude update`")]
+    OutdatedVersion { found: String, minimum: String },
+    #[error("Claude Code is not logged in. Run `claude auth login` in a terminal")]
+    NotLoggedIn,
+    #[error("failed to start Claude Code CLI: {message}")]
+    Spawn { message: String },
+    #[error("Claude Code CLI protocol error: {message}")]
+    Protocol { message: String },
+    #[error("Claude Code CLI did not respond within {seconds}s")]
+    Timeout { seconds: u64 },
+    #[error("Claude plan state error: {message}")]
+    State { message: String },
+}
+
+impl Coded for ClaudeAgentError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::MissingExecutable => "claude_missing",
+            Self::OutdatedVersion { .. } => "claude_outdated",
+            Self::NotLoggedIn => "not_logged_in",
+            Self::Spawn { .. } => "claude_spawn_failed",
+            Self::Protocol { .. } => "claude_protocol_error",
+            Self::Timeout { .. } => "timeout",
+            Self::State { .. } => "claude_state_error",
+        }
+    }
+}
+
+impl ClaudeAgentError {
+    /// Convert into [`LlmError`] for callers inside `Provider::stream`.
+    pub fn into_llm_error(self) -> LlmError {
+        match self {
+            Self::MissingExecutable | Self::NotLoggedIn | Self::OutdatedVersion { .. } => {
+                LlmError::NoCredentials {
+                    connection: CONNECTION.to_string(),
+                    hint: self.to_string(),
+                }
+            }
+            Self::Timeout { seconds } => LlmError::Timeout {
+                connection: CONNECTION.to_string(),
+                idle_ms: seconds.saturating_mul(1000),
+            },
+            Self::Spawn { message } | Self::Protocol { message } | Self::State { message } => {
+                LlmError::Stream { message }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn state_store_roundtrip_and_clear() {
+        let dir = TempDir::new().unwrap();
+        let store = StateStore::new(dir.path().join("claude-agent.json"));
+        assert!(!store.load().unwrap().enabled);
+
+        let state = ClaudeAgentState {
+            format: String::new(),
+            enabled: true,
+            version: Some("2.1.333".into()),
+            account: ClaudeAccountInfo {
+                email: Some("user@example.com".into()),
+                subscription_type: Some("Claude Max".into()),
+                ..ClaudeAccountInfo::default()
+            },
+            models: vec![ClaudeModelInfo {
+                value: "opus".into(),
+                resolved_model: Some("claude-opus-5-5".into()),
+                display_name: "Opus 5.5".into(),
+                description: None,
+                supported_effort_levels: vec!["low".into(), "medium".into(), "high".into()],
+            }],
+        };
+        store.save(&state).unwrap();
+        let loaded = store.load().unwrap();
+        assert!(loaded.enabled);
+        assert_eq!(loaded.format, STATE_FORMAT);
+        assert_eq!(
+            loaded.account.display_account().as_deref(),
+            Some("user@example.com")
+        );
+        assert_eq!(loaded.models.len(), 1);
+
+        store.clear().unwrap();
+        assert!(!store.load().unwrap().enabled);
+    }
+
+    #[test]
+    fn account_login_detection() {
+        let empty = ClaudeAccountInfo::default();
+        assert!(!empty.is_logged_in());
+
+        let none_source = ClaudeAccountInfo {
+            token_source: Some("none".into()),
+            api_key_source: Some("none".into()),
+            ..ClaudeAccountInfo::default()
+        };
+        assert!(!none_source.is_logged_in());
+
+        let sub = ClaudeAccountInfo {
+            subscription_type: Some("Claude Max".into()),
+            ..ClaudeAccountInfo::default()
+        };
+        assert!(sub.is_logged_in());
+    }
+}

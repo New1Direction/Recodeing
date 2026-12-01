@@ -83,11 +83,14 @@ pub(crate) async fn get_workspaces(
         ]
         .into_iter()
         .any(|k| secrets::resolve(dirs_opt.as_ref(), k).is_some())
-            // A stored ChatGPT plan sign-in counts as a connected provider too.
+            // A stored ChatGPT plan sign-in or enabled Claude plan counts as a connected provider too.
             || dirs_opt.as_ref().is_some_and(|dirs| {
                 recode_llm::chatgpt::AuthStore::new(dirs.chatgpt_auth_file())
                     .load()
                     .is_ok_and(|record| record.usable_tokens().is_ok())
+                    || recode_llm::claude_agent::StateStore::new(dirs.claude_agent_state_file())
+                        .load()
+                        .is_ok_and(|state| state.enabled)
             });
 
         (

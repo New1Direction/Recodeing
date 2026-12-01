@@ -82,6 +82,8 @@ fn clean_opt_str(raw: Option<&str>, max_len: usize) -> Result<Option<String>, &'
 fn valid_provider_id(raw: &str) -> Option<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "anthropic" => Some("anthropic"),
+        "claude-agent" => Some("claude-agent"),
+        "chatgpt" => Some("chatgpt"),
         "openai" => Some("openai"),
         "openrouter" => Some("openrouter"),
         "local" => Some("local"),

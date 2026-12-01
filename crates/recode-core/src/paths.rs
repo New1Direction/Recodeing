@@ -79,6 +79,12 @@ impl Dirs {
         self.data.join("chatgpt-auth.json")
     }
 
+    /// Non-secret Claude plan (`claude-agent`) connection state and cached model metadata.
+    /// Credentials never leave Claude Code itself.
+    pub fn claude_agent_state_file(&self) -> PathBuf {
+        self.data.join("claude-agent.json")
+    }
+
     /// Everything belonging to one take.
     pub fn take_dir(&self, take: &TakeId) -> PathBuf {
         self.data.join("takes").join(take.as_str())
@@ -370,6 +376,10 @@ mod tests {
         assert_eq!(
             dirs.chatgpt_auth_file(),
             PathBuf::from("/tmp/r/data/chatgpt-auth.json")
+        );
+        assert_eq!(
+            dirs.claude_agent_state_file(),
+            PathBuf::from("/tmp/r/data/claude-agent.json")
         );
     }
 

@@ -65,8 +65,8 @@ if [[ ! -f "$CONF" ]]; then
 # Until both project and model are set, the app opens the offline demo.
 #
 # project   the folder to work in
-# provider  anthropic, chatgpt, openai, gemini, openrouter or local
-#           (chatgpt uses a ChatGPT plan; sign in once from the Models button)
+# provider  anthropic, claude-agent, chatgpt, openai, gemini, openrouter or local
+#           (claude-agent uses your Claude Code login; chatgpt uses a ChatGPT plan)
 # model     a model id your account can use
 #
 # The API key is not stored here. Connect a provider once from the Models button in the app,

@@ -2062,6 +2062,7 @@ function mergeAvailableModels(existing, incoming) {
 
 const PROVIDER_NAMES = {
   anthropic: "Claude",
+  "claude-agent": "Claude plan",
   chatgpt: "ChatGPT plan",
   openai: "OpenAI API",
   openrouter: "OpenRouter",
@@ -3617,6 +3618,7 @@ globalThis.RecodeModelsPanel?.init({
   connect: (payload) => {
     pendingAction = connectProvider(payload);
   },
+  onConnected: (providerId) => activateConnectedProviderIfInterrupted(providerId),
 });
 globalThis.RecodeDropdown?.enhanceEverywhere();
 ui["custom-model-form"]?.addEventListener("submit", (event) => {
@@ -4000,7 +4002,9 @@ async function connectProvider(payload) {
       payload.clear
         ? payload.provider === "chatgpt"
           ? "Signed out of ChatGPT."
-          : `Removed ${providerDisplayName(payload.provider)}.`
+          : payload.provider === "claude-agent"
+            ? "Disconnected Claude plan."
+            : `Removed ${providerDisplayName(payload.provider)}.`
         : `${providerDisplayName(payload.provider)} is connected. Its models are in the lists above.`,
       "ok",
     );
@@ -4058,7 +4062,7 @@ async function applyOrchestratorModels() {
   const subRaw = ui["orch-sub-select"]?.value || "";
   const [provider, model] = leadRaw.includes("::") ? leadRaw.split("::") : ["", ""];
   const [subagent_provider, subagent_model] = subRaw.includes("::") ? subRaw.split("::") : ["", ""];
-  const validProviders = new Set(["anthropic", "chatgpt", "openai", "openrouter", "gemini", "local"]);
+  const validProviders = new Set(["anthropic", "claude-agent", "chatgpt", "openai", "openrouter", "gemini", "local"]);
   const body = {};
   if (validProviders.has(provider) && model) {
     body.provider = provider;
@@ -4082,27 +4086,66 @@ async function applyOrchestratorModels() {
       return;
     }
     renderProvidersModal(data);
+    const nextProvider = data.orchestrator_provider || provider;
+    const nextModel = data.orchestrator_model || model;
     const merged = mergeAvailableModels(availableModels, data.available_models);
     if (merged.length > 0) {
       syncModelSwitcher(
-        data.orchestrator_provider || provider || merged[0].provider,
-        data.orchestrator_model || model || merged[0].model,
+        nextProvider || merged[0].provider,
+        nextModel || merged[0].model,
         merged,
       );
     }
-    if (data.orchestrator_provider && data.orchestrator_model && ui.model) {
-      ui.model.textContent = safe(`${data.orchestrator_provider} / ${data.orchestrator_model}`);
+    if (nextProvider && nextModel && ui.model) {
+      ui.model.textContent = safe(`${nextProvider} / ${nextModel}`);
+    }
+    if (body.provider && body.model && sessionMode === "live") {
+      ended = false;
+      finishing = false;
+      active = false;
+      firstSent = false;
+      setStatus("Ready", `Using ${nextModel || body.model}`);
+      controls();
     }
     setModelsFeedback(
       subagent_model
-        ? `Now using ${data.orchestrator_model || model} to lead and ${subagent_model} for helpers.`
-        : `Now using ${data.orchestrator_model || model || "the selected model"}.`,
+        ? `Now using ${nextModel} to lead and ${subagent_model} for helpers.`
+        : `Now using ${nextModel || "the selected model"}.`,
       "ok",
     );
   } catch {
     setModelsFeedback("Network error while saving model routing.", "error");
   } finally {
     pendingAction = null;
+  }
+}
+
+async function activateConnectedProviderIfInterrupted(providerId) {
+  if (!providerId || sessionMode !== "live" || (!finishing && !ended)) {
+    return;
+  }
+  const models = Array.isArray(providersState?.models) ? providersState.models : [];
+  const candidates = models.filter((m) => m.provider === providerId && m.connected);
+  if (candidates.length === 0) {
+    return;
+  }
+  const preferredOrder = providerId === "claude-agent"
+    ? ["opus", "sonnet", "haiku"]
+    : providerId === "chatgpt"
+      ? ["gpt-6.1-sol"]
+      : [];
+  let chosen = null;
+  for (const id of preferredOrder) {
+    chosen = candidates.find((m) => m.model === id) || null;
+    if (chosen) break;
+  }
+  if (!chosen) {
+    chosen = candidates[0];
+  }
+  await switchModel(providerId, chosen.model);
+  const merged = mergeAvailableModels(availableModels, providersState?.available_models);
+  if (merged.length > 0) {
+    syncModelSwitcher(providerId, chosen.model, merged);
   }
 }
 

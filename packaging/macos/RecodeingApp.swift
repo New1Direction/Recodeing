@@ -18,7 +18,7 @@ private let logURL = FileManager.default.homeDirectoryForCurrentUser
 private let supportURL = FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Library/Application Support/Recodeing")
 private let allowedProviders: Set<String> = [
-    "anthropic", "chatgpt", "openai", "gemini", "openrouter", "local",
+    "anthropic", "claude-agent", "chatgpt", "openai", "gemini", "openrouter", "local",
 ]
 private let confTemplate = """
     # Recodeing desktop app settings. Lines are name=value; lines starting with # are ignored.
@@ -26,7 +26,7 @@ private let confTemplate = """
     # Until both project and model are set, the app opens the offline demo.
     #
     # project   the folder to work in
-    # provider  anthropic, chatgpt, openai, gemini, openrouter or local
+    # provider  anthropic, claude-agent, chatgpt, openai, gemini, openrouter or local
     # model     a model id your account can use
     #
     # No key is stored here. Connect an account from the Models button in the app.
@@ -289,6 +289,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         process.executableURL = binary
         process.arguments = launch.arguments
         process.currentDirectoryURL = launch.directory
+        var env = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let extraPaths = "\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin"
+        if let existing = env["PATH"], !existing.isEmpty {
+            env["PATH"] = "\(extraPaths):\(existing)"
+        } else {
+            env["PATH"] = "\(extraPaths):/usr/bin:/bin:/usr/sbin:/sbin"
+        }
+        process.environment = env
         process.standardInput = FileHandle.nullDevice
         let output = Pipe()
         process.standardOutput = output

@@ -27,7 +27,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | --- | --- | --- |
 | `recode-core` | Types and traits. No I/O | nothing internal |
 | `recode-ffi` | Builds `native/` and `engine/`; safe wrappers | nothing internal |
-| `recode-llm` | Provider adapters over raw HTTP (Anthropic, OpenAI Responses and Chat), a Gemini placeholder, the ChatGPT plan sign-in and its `chatgpt` connection, SSE framing and repair, routing, the mock provider | core |
+| `recode-llm` | Provider adapters over raw HTTP (Anthropic, OpenAI Responses and Chat), a Gemini placeholder, the ChatGPT plan sign-in (`chatgpt`), the local Claude plan CLI harness (`claude-agent`), SSE framing and repair, routing, the mock provider | core |
 | `recode-tape` | `korg-ledger@v1` writer and verifier, content refs, `korg-redact@v1` | core, ffi |
 | `recode-store` | SQLite: takes, messages, runs, the reel, full-text search | core |
 | `recode-gate` | The pipeline every tool call crosses | core |
@@ -38,7 +38,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | `recode-agent` | The loop: turns, dispatch, punch-in, bounce, overdubs, players | all of the above |
 | `recode-line` | Line out (`recode-line@v1`) | core |
 | `recode-tui` | The terminal UI | core, ffi |
-| `recode-server` | Loopback-only, single-session browser bridge for the live line protocol | core, line, llm (the ChatGPT plan sign-in and model list only) |
+| `recode-server` | Loopback-only, single-session browser bridge for the live line protocol | core, line, llm (the ChatGPT plan sign-in, Claude plan CLI probe, and model lists only) |
 | `recode` | The binary: argument parsing and wiring | everything |
 
 `recode-core::paths::sensitive_project_component` and `sensitive_project_path` supply conservative
@@ -81,6 +81,7 @@ paths also scan file contents for recognized credentials before writing their co
 | One take | `~/.local/share/recode/takes/<take>/` with `tape.jsonl` and `blobs/` |
 | Secrets (lockbox) | `~/.local/share/recode/secrets.json`, mode `0600` |
 | ChatGPT plan sign-in | `~/.local/share/recode/chatgpt-auth.json`, mode `0600`; see `docs/CHATGPT_PLAN.md` |
+| Claude plan state | `~/.local/share/recode/claude-agent.json`, mode `0600` (non-secret metadata only); see `docs/CLAUDE_AGENT.md` |
 | Logs | `~/.cache/recode/logs/recode.log` |
 
 `RECODE_HOME` moves all of it under one directory. Tests always set it.
@@ -94,6 +95,7 @@ paths also scan file contents for recognized credentials before writing their co
 | `recode-line@v1` | `spec/recode-line-v1.md` | Line out: one JSON object per line |
 | `recode-cli-capabilities@v56` | `crates/recode/src/line.rs` | Built-in dashboard, provider options, JSON, multi-file edits, steering, questions, skills, history, delegation, handoff and MCP capabilities; does not probe accounts, permissions or sandboxes |
 | `recode-chatgpt-auth@v1` | `crates/recode-llm/src/chatgpt/store.rs` | The ChatGPT plan sign-in file: host id, issued client id and tokens, owner-only; plain text, no keychain, not checked with OpenAI when read |
+| `recode-claude-agent@v1` | `crates/recode-llm/src/claude_agent/mod.rs` | Non-secret Claude plan (`claude-agent`) connection state and cached model metadata; credentials stay in Claude Code |
 | `recode-dashboard@v2` | `crates/recode-server/src/lib.rs` | Redacted selected startup settings, local bridge lifecycle and input errors alongside `recode-line@v1`; no provider readiness verification, remote or multi-session control |
 | `recode-editor-context@v1` | `crates/recode/src/dashboard.rs` | One bounded, explicitly selected editor excerpt for review before inclusion in a task; redaction is not guaranteed to find every secret |
 | `recode-patch-review@v3` | `crates/recode-tools/src/files/patch.rs` | A paged preview and optional content-bound ID for the multi-file edit tool, including the rendered redacted diff; v1 and v2 IDs require a new preview. The ID is not authentication or proof of review |

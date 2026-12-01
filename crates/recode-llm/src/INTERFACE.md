@@ -267,6 +267,30 @@ builds the provider itself for `--provider chatgpt`.
 key and none to another connection. Extra headers from settings are not sent. The tokens are
 plain text in a `0600` file. The ID token is not kept, so `id_token_hint` is never sent.
 
+## Claude plan (`claude_agent`)
+
+`claude_agent` lets a person use their existing Claude Pro/Max/Ultra subscription inside Recodeing
+by running the user's locally installed `claude` CLI (`claude auth login`) over its
+`--output-format stream-json --input-format stream-json` NDJSON control protocol (`docs/CLAUDE_AGENT.md`).
+
+```rust
+let probe = recode_llm::claude_agent::probe(&ClaudeAgentConfig::default()).await?;
+let provider = ClaudeAgentProvider::new(ClaudeAgentConfig::default()); // connection "claude-agent"
+```
+
+| Item | What it gives you |
+| --- | --- |
+| `claude_agent::probe(&cfg)` | Zero-token `initialize` handshake reporting version, account info, and advertised models |
+| `claude_agent::StateStore` | Non-secret `recode-claude-agent@v1` state file (`claude-agent.json`) |
+| `ClaudeAgentProvider` | Family `claude-agent`, connection `claude-agent`. Price is unknown (`None`) |
+| `ClaudeAgentError` | `Coded`. Maps missing binary, outdated version, or missing login to `NoCredentials` |
+| `claude_agent::testkit::FakeClaude` | Feature `testkit`: local fake `claude` executable for deterministic tests |
+
+**Limits:** Requires a local `claude` binary (`>= 2.1.248`) already signed in via
+`claude auth login`. Never reads `~/.claude/.credentials.json` directly and never falls back to
+`ANTHROPIC_API_KEY`. Claude Code's built-in tools, settings, memory, hooks, and auto-compaction
+are disabled; Recodeing's tools are bridged over SDK MCP (`mcp__recode__*`).
+
 ## OpenAI-compatible Chat Completions
 
 `OpenAiChatProvider` sends text and function calls using a non-streaming Chat Completions request.

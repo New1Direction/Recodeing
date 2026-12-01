@@ -862,7 +862,7 @@ mod tests {
         assert_eq!(code, StatusCode::OK);
         assert!(!text.contains("SECRET"), "{text}");
         let body: Value = serde_json::from_str(&text).unwrap();
-        let chatgpt = &body["providers"][1];
+        let chatgpt = &body["providers"][2];
         assert_eq!(
             chatgpt,
             &json!({
@@ -904,9 +904,9 @@ mod tests {
             .await;
         assert_eq!(code, StatusCode::OK, "{text}");
         let body: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(body["providers"][1]["connected"], false);
-        assert_eq!(body["providers"][1]["auth_mode"], "none");
-        assert_eq!(body["providers"][1]["account"], Value::Null);
+        assert_eq!(body["providers"][2]["connected"], false);
+        assert_eq!(body["providers"][2]["auth_mode"], "none");
+        assert_eq!(body["providers"][2]["account"], Value::Null);
         assert!(body.get("chatgpt_notice").is_none());
         assert!(
             body["models"]
@@ -971,7 +971,7 @@ mod tests {
         );
         let (_, text) = bench.get("/api/providers").await;
         let body: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(body["providers"][1]["connected"], false);
+        assert_eq!(body["providers"][2]["connected"], false);
     }
 
     #[tokio::test]
@@ -1085,7 +1085,7 @@ mod tests {
         let (code, text) = bench.get("/api/providers").await;
         assert_eq!(code, StatusCode::OK);
         let body: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(body["providers"][1]["connected"], true);
+        assert_eq!(body["providers"][2]["connected"], true);
         assert!(
             body["models"]
                 .as_array()
@@ -1166,6 +1166,7 @@ mod tests {
             ids,
             vec![
                 "anthropic",
+                "claude-agent",
                 "chatgpt",
                 "openai",
                 "openrouter",
@@ -1181,6 +1182,7 @@ mod tests {
             names,
             vec![
                 "Claude",
+                "Claude plan",
                 "ChatGPT plan",
                 "OpenAI API",
                 "OpenRouter",
@@ -1195,7 +1197,13 @@ mod tests {
         assert_eq!(
             methods,
             vec![
-                "api_key", "sign_in", "api_key", "api_key", "api_key", "endpoint"
+                "api_key",
+                "claude_cli",
+                "sign_in",
+                "api_key",
+                "api_key",
+                "api_key",
+                "endpoint"
             ]
         );
         for provider in providers {
@@ -1220,7 +1228,7 @@ mod tests {
             );
             assert!(matches!(
                 provider["auth_mode"].as_str().unwrap(),
-                "api_key" | "chatgpt" | "endpoint" | "default" | "none"
+                "api_key" | "claude_agent" | "chatgpt" | "endpoint" | "default" | "none"
             ));
         }
         let catalog: Vec<&str> = body["models"]
@@ -1252,9 +1260,9 @@ mod tests {
         assert_eq!(code, StatusCode::OK, "{text}");
         assert!(!text.contains("gemini-key-abcdefghijklmnop"));
         let body: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(body["providers"][4]["id"], "gemini");
-        assert_eq!(body["providers"][4]["connected"], true);
-        assert_eq!(body["providers"][4]["auth_mode"], "api_key");
+        assert_eq!(body["providers"][5]["id"], "gemini");
+        assert_eq!(body["providers"][5]["connected"], true);
+        assert_eq!(body["providers"][5]["auth_mode"], "api_key");
         assert_eq!(
             secrets::load(&dirs)
                 .get("GEMINI_API_KEY")

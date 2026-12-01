@@ -320,7 +320,12 @@
       mark: "Cl",
       idle: "API key",
       placeholder: "sk-ant-…",
-      hint: "Paste a key from console.anthropic.com. A Claude subscription cannot be used here: Anthropic allows those only in its own apps.",
+      hint: "Paste a key from console.anthropic.com. To use a Claude Pro/Max/Ultra subscription, connect Claude plan below instead.",
+    },
+    "claude-agent": {
+      mark: "Cp",
+      idle: "Pro, Max or Ultra via Claude Code",
+      hint: "Uses your local Claude Code login (`claude auth login`) through the Claude Code harness. No API key needed.",
     },
     chatgpt: {
       mark: "Ch",
@@ -358,6 +363,7 @@
   let providers = [];
   let openId = null;
   let signIn = { state: "idle", message: null, url: null };
+  let claudeCli = { state: "idle", message: null };
   let pollTimer = null;
   let planModelsError = null;
 
@@ -368,6 +374,7 @@
     const copy = copyFor(provider);
     if (!provider.connected) return copy.idle;
     if (provider.method === "sign_in") return provider.account || "Signed in";
+    if (provider.method === "claude_cli") return provider.account || "Claude Code connected";
     if (provider.method === "endpoint") return provider.base_url || copy.idle;
     return provider.masked ? `Key ${provider.masked}` : "Key saved";
   }
@@ -375,6 +382,9 @@
   function stateBadge(provider) {
     if (provider.method === "sign_in" && (signIn.state === "waiting" || signIn.state === "starting")) {
       return make("span", "acct-state is-wait", "Waiting…");
+    }
+    if (provider.method === "claude_cli" && claudeCli.state === "checking") {
+      return make("span", "acct-state is-wait", "Checking…");
     }
     if (provider.connected) return make("span", "acct-state is-on", "Connected");
     return make("span", "acct-state is-off", provider.method === "endpoint" ? "Set up" : "Connect");
@@ -488,6 +498,79 @@
     return body;
   }
 
+  function claudeCliBody(provider) {
+    const copy = copyFor(provider);
+    const body = make("div", "mp-row-body");
+    if (provider.connected && claudeCli.state !== "checking") {
+      body.append(
+        make(
+          "p",
+          "mp-hint",
+          "Requests run locally through your Claude Code login (`claude auth login`) with Recodeing's tools and permissions.",
+        ),
+      );
+      const actions = make("div", "mp-actions");
+      const refresh = make("button", "mp-btn", "Refresh models");
+      refresh.type = "button";
+      refresh.addEventListener("click", () => void connectClaudeCli());
+      const disconnect = make("button", "mp-btn is-danger", "Disconnect");
+      disconnect.type = "button";
+      disconnect.addEventListener("click", () => {
+        claudeCli = { state: "idle", message: null };
+        deps.connect({ provider: provider.id, clear: true });
+      });
+      actions.append(refresh, disconnect);
+      body.append(actions);
+      if (claudeCli.state === "failed" && claudeCli.message) {
+        body.append(make("p", "mp-hint is-error", claudeCli.message));
+      }
+      return body;
+    }
+    if (claudeCli.state === "checking") {
+      body.append(make("p", "mp-hint", "Checking local `claude` CLI login and model list…"));
+      return body;
+    }
+    const start = make("button", "mp-btn is-primary is-wide", "Connect Claude Code");
+    start.type = "button";
+    start.addEventListener("click", () => void connectClaudeCli());
+    body.append(start);
+    if (claudeCli.state === "failed" && claudeCli.message) {
+      body.append(make("p", "mp-hint is-error", claudeCli.message));
+    }
+    body.append(make("p", "mp-hint", copy.hint));
+    return body;
+  }
+
+  async function connectClaudeCli() {
+    claudeCli = { state: "checking", message: null };
+    openId = "claude-agent";
+    draw();
+    try {
+      const res = await fetch("/api/providers/claude-agent/connect", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: deps.apiHeaders(true),
+        body: "{}",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.state !== "connected") {
+        claudeCli = {
+          state: "failed",
+          message: data.message || `Could not connect Claude Code (${res.status}).`,
+        };
+        draw();
+        return;
+      }
+      claudeCli = { state: "idle", message: null };
+      deps.feedback("Claude plan connected via Claude Code.", "ok");
+      await deps.reload();
+      await deps.onConnected?.("claude-agent");
+    } catch {
+      claudeCli = { state: "failed", message: "Could not reach Recodeing to probe Claude Code." };
+      draw();
+    }
+  }
+
   function accountRow(provider) {
     const row = make("details", provider.connected ? "mp-row acct is-on" : "mp-row acct");
     row.name = "models-acc";
@@ -500,6 +583,7 @@
     summary.append(make("span", "acct-mark", copyFor(provider).mark), title, stateBadge(provider));
     row.append(summary);
     if (provider.method === "sign_in") row.append(signInBody(provider));
+    else if (provider.method === "claude_cli") row.append(claudeCliBody(provider));
     else if (provider.method === "endpoint") row.append(endpointBody(provider));
     else row.append(keyBody(provider));
     row.addEventListener("toggle", () => {
@@ -558,7 +642,10 @@
       stopPolling();
       if (wasWaiting) {
         deps.feedback("ChatGPT plan connected.", "ok");
-        void deps.reload();
+        void (async () => {
+          await deps.reload();
+          await deps.onConnected?.("chatgpt");
+        })();
         return;
       }
     } else if (state === "failed") {

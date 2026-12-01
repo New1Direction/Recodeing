@@ -7,6 +7,7 @@ mod aside_api;
 mod automations_api;
 mod changes_api;
 mod chatgpt_api;
+mod claude_agent_api;
 mod cli_api;
 mod files_api;
 mod materials_api;
@@ -252,6 +253,7 @@ pub(crate) struct Shared {
     pub(crate) wallpaper_manager: Arc<wallpaper_api::WallpaperManager>,
     pub(crate) dirs_override: Option<recode_core::paths::Dirs>,
     pub(crate) chatgpt: Arc<chatgpt_api::ChatGptManager>,
+    pub(crate) claude_agent: Arc<claude_agent_api::ClaudeAgentManager>,
 }
 
 impl Shared {
@@ -344,6 +346,7 @@ impl Dashboard {
             wallpaper_manager: Arc::new(wallpaper_api::WallpaperManager::default()),
             dirs_override: None,
             chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
+            claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
         });
         Ok(Self {
             listener,
@@ -517,6 +520,14 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/providers/chatgpt/start", post(chatgpt_api::start))
         .route("/api/providers/chatgpt/status", get(chatgpt_api::status))
         .route("/api/providers/chatgpt/cancel", post(chatgpt_api::cancel))
+        .route(
+            "/api/providers/claude-agent/status",
+            get(claude_agent_api::status),
+        )
+        .route(
+            "/api/providers/claude-agent/connect",
+            post(claude_agent_api::connect),
+        )
         .route(
             "/api/models/custom",
             post(providers_api::manage_custom_model),
@@ -1233,6 +1244,7 @@ mod tests {
             wallpaper_manager: Arc::new(wallpaper_api::WallpaperManager::default()),
             dirs_override: None,
             chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
+            claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
         })
     }
 

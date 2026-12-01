@@ -91,6 +91,7 @@ struct OrchestratorModelsRequest {
 pub(crate) fn valid_provider(raw: &str) -> Option<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "anthropic" => Some("anthropic"),
+        "claude-agent" => Some("claude-agent"),
         "chatgpt" => Some("chatgpt"),
         "openai" => Some("openai"),
         "openrouter" => Some("openrouter"),
@@ -183,6 +184,12 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
         let record = AuthStore::new(d.chatgpt_auth_file()).load().ok()?;
         Some(record.usable_tokens().ok()?.email.clone())
     });
+    let claude_agent_state = dirs.and_then(|d| {
+        recode_llm::claude_agent::StateStore::new(d.claude_agent_state_file())
+            .load()
+            .ok()
+            .filter(|s| s.enabled)
+    });
 
     let conn_url = |name: &str| -> Option<String> {
         loaded
@@ -211,6 +218,22 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
         };
     let providers = vec![
         with_key("anthropic", "Claude", anthropic),
+        ProviderStatusView {
+            id: "claude-agent",
+            name: "Claude plan",
+            method: "claude_cli",
+            connected: claude_agent_state.is_some(),
+            auth_mode: if claude_agent_state.is_some() {
+                "claude_agent"
+            } else {
+                "none"
+            },
+            masked: None,
+            account: claude_agent_state
+                .as_ref()
+                .and_then(|s| s.account.display_account()),
+            base_url: None,
+        },
         ProviderStatusView {
             id: "chatgpt",
             name: "ChatGPT plan",
@@ -288,6 +311,53 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
                 custom: false,
                 connected: is_connected(prov),
             });
+        }
+    }
+
+    if let Some(state) = &claude_agent_state {
+        let mut added_claude_agent = 0usize;
+        for entry in &state.models {
+            if entry.value == "default" {
+                continue;
+            }
+            if !models
+                .iter()
+                .any(|m| m.provider == "claude-agent" && m.model == entry.value)
+            {
+                let label = if entry.display_name.trim().is_empty() {
+                    entry.value.clone()
+                } else {
+                    entry.display_name.clone()
+                };
+                models.push(RosterModelView {
+                    provider: "claude-agent".to_string(),
+                    model: entry.value.clone(),
+                    label,
+                    custom: false,
+                    connected: true,
+                });
+                added_claude_agent += 1;
+            }
+        }
+        if added_claude_agent == 0 {
+            for (model_id, label) in [
+                ("opus", "Claude Opus (plan)"),
+                ("sonnet", "Claude Sonnet (plan)"),
+                ("haiku", "Claude Haiku (plan)"),
+            ] {
+                if !models
+                    .iter()
+                    .any(|m| m.provider == "claude-agent" && m.model == model_id)
+                {
+                    models.push(RosterModelView {
+                        provider: "claude-agent".to_string(),
+                        model: model_id.to_string(),
+                        label: label.to_string(),
+                        custom: false,
+                        connected: true,
+                    });
+                }
+            }
         }
     }
 
@@ -505,6 +575,33 @@ pub(crate) async fn connect_provider(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
+
+    if provider == "claude-agent" {
+        if token.is_some() || base_url.is_some() {
+            return json_response(
+                &state,
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "error": "bad_request",
+                    "message": "Claude plan uses your local Claude Code login. It takes no key and no address.",
+                }),
+            );
+        }
+        if !clear {
+            return providers_response(&state, None).await;
+        }
+        return match state.claude_agent.disconnect(&state) {
+            Ok(()) => providers_response(&state, None).await,
+            Err(message) => json_response(
+                &state,
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "error": "connect_failed",
+                    "message": message,
+                }),
+            ),
+        };
+    }
 
     // The ChatGPT plan is connected by signing in. It takes no key and no address, and
     // disconnecting removes its tokens (the host id and issued client id are kept).

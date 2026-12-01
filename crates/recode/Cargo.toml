@@ -40,4 +40,5 @@ tempfile.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+recode-llm = { workspace = true, features = ["testkit"] }
 tokio-tungstenite = "0.29"

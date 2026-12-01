@@ -1,0 +1,303 @@
+//! Integration tests for `claude_agent` using `FakeClaude`. Nothing touches the real `claude`
+//! binary, network, or `~/.claude`.
+
+use recode_core::tool::{Effect, ToolSource};
+use recode_core::{
+    Block, CancellationToken, Channel, LlmError, Message, ModelRequest, Part, Provider, StopReason,
+    StreamEvent, ToolSpec,
+};
+use recode_llm::claude_agent::probe::validate_probe;
+use recode_llm::claude_agent::testkit::{FakeClaude, FakeScenario};
+use recode_llm::claude_agent::{
+    ClaudeAgentConfig, ClaudeAgentError, ClaudeAgentProvider, TOOL_PREFIX, probe,
+};
+use recode_llm::drain_with;
+use serde_json::json;
+
+fn config_for(fake: &FakeClaude) -> ClaudeAgentConfig {
+    ClaudeAgentConfig {
+        executable: Some(fake.path().to_path_buf()),
+        ..ClaudeAgentConfig::default()
+    }
+}
+
+fn sample_tool(name: &str) -> ToolSpec {
+    ToolSpec {
+        name: name.to_string(),
+        description: "Look up a marker.".to_string(),
+        input_schema: json!({
+            "type": "object",
+            "properties": { "key": { "type": "string" } },
+            "required": ["key"]
+        }),
+        effect: Effect::ReadOnly,
+        source: ToolSource::Builtin,
+        deferred: false,
+    }
+}
+
+#[tokio::test]
+async fn probe_checks_version_and_login_with_zero_user_messages() {
+    let fake = FakeClaude::new(FakeScenario::default());
+    let res = probe(&config_for(&fake)).await.unwrap();
+    assert_eq!(res.version.as_deref(), Some("2.1.333"));
+    assert!(res.account.is_logged_in());
+    assert_eq!(res.account.email.as_deref(), Some("person@example.com"));
+    assert!(res.models.iter().any(|m| m.value == "opus"));
+    validate_probe(&res).unwrap();
+
+    let runs = fake.recorded_runs();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].stdin_messages.len(), 1);
+    assert_eq!(
+        runs[0].stdin_messages[0]["request"]["subtype"],
+        "initialize"
+    );
+    assert_eq!(
+        runs[0]
+            .env
+            .get("CLAUDE_CODE_DISABLE_CLAUDE_MDS")
+            .and_then(|v| v.as_str()),
+        Some("1")
+    );
+    assert_eq!(
+        runs[0]
+            .env
+            .get("DISABLE_AUTO_COMPACT")
+            .and_then(|v| v.as_str()),
+        Some("1")
+    );
+    assert!(!runs[0].env.contains_key("CLAUDE_CODE_SIMPLE"));
+
+    // Outdated version is rejected cleanly.
+    fake.set_scenario(FakeScenario {
+        version: "2.1.100".into(),
+        ..FakeScenario::default()
+    });
+    let outdated = probe(&config_for(&fake)).await.unwrap();
+    assert!(matches!(
+        validate_probe(&outdated),
+        Err(ClaudeAgentError::OutdatedVersion { .. })
+    ));
+
+    // Logged out is rejected cleanly.
+    fake.set_scenario(FakeScenario {
+        logged_in: false,
+        ..FakeScenario::default()
+    });
+    let logged_out = probe(&config_for(&fake)).await.unwrap();
+    assert!(matches!(
+        validate_probe(&logged_out),
+        Err(ClaudeAgentError::NotLoggedIn)
+    ));
+}
+
+#[tokio::test]
+async fn text_and_thinking_stream_and_alias_does_not_trigger_served_by() {
+    let fake = FakeClaude::new(FakeScenario {
+        thinking_text: Some("Let me check.".into()),
+        reply_text: "COPPER-OTTER".into(),
+        reported_model: "claude-sonnet-5-5".into(),
+        ..FakeScenario::default()
+    });
+    let provider = ClaudeAgentProvider::new(config_for(&fake));
+    assert_eq!(provider.family(), "claude-agent");
+    assert_eq!(provider.connection(), "claude-agent");
+    assert_eq!(provider.caps("sonnet").price, None);
+    assert!(provider.caps("sonnet").tools);
+
+    let req = ModelRequest::simple(
+        "sonnet",
+        Channel::Main,
+        "Follow repo rules.",
+        vec![Message::user("Say the marker.")],
+    );
+    let stream = provider
+        .stream(req, CancellationToken::new())
+        .await
+        .unwrap();
+    let mut deltas = String::new();
+    let mut thinking = String::new();
+    let completion = drain_with(stream, |ev| match ev {
+        StreamEvent::Text { delta, .. } => deltas.push_str(delta),
+        StreamEvent::Thinking { delta, .. } => thinking.push_str(delta),
+        _ => {}
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(deltas, "COPPER-OTTER");
+    assert_eq!(thinking, "Let me check.");
+    assert_eq!(completion.stop, StopReason::EndTurn);
+    // `sonnet` resolves to `claude-sonnet-5-5` in the advertised model list, so no substitution.
+    assert_eq!(completion.served_by, None);
+    assert_eq!(completion.usage.input, Some(12));
+    assert_eq!(completion.usage.output, Some(7));
+}
+
+#[tokio::test]
+async fn unexpected_model_substitution_sets_served_by() {
+    let fake = FakeClaude::new(FakeScenario {
+        reported_model: "claude-haiku-5-5".into(),
+        ..FakeScenario::default()
+    });
+    let provider = ClaudeAgentProvider::new(config_for(&fake));
+    let req = ModelRequest::simple(
+        "claude-opus-5-5",
+        Channel::Main,
+        "sys",
+        vec![Message::user("hi")],
+    );
+    let stream = provider
+        .stream(req, CancellationToken::new())
+        .await
+        .unwrap();
+    let completion = recode_llm::drain(stream).await.unwrap();
+    assert_eq!(completion.served_by.as_deref(), Some("claude-haiku-5-5"));
+}
+
+#[tokio::test]
+async fn multi_tool_roundtrip_bridges_over_sdk_mcp_and_reuses_live_process() {
+    let fake = FakeClaude::new(FakeScenario {
+        tool_calls: vec![
+            (
+                format!("{TOOL_PREFIX}lookup"),
+                "toolu_1".into(),
+                json!({"key": "a"}),
+            ),
+            (
+                format!("{TOOL_PREFIX}lookup"),
+                "toolu_2".into(),
+                json!({"key": "b"}),
+            ),
+        ],
+        reply_text: "DONE".into(),
+        ..FakeScenario::default()
+    });
+    let provider = ClaudeAgentProvider::new(config_for(&fake));
+    let tools = vec![sample_tool("lookup")];
+
+    let mut req1 = ModelRequest::simple("sonnet", Channel::Main, "sys", vec![Message::user("go")]);
+    req1.tools = tools.clone();
+
+    let comp1 = recode_llm::drain(
+        provider
+            .stream(req1.clone(), CancellationToken::new())
+            .await
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(comp1.stop, StopReason::ToolUse);
+    assert_eq!(comp1.message.tool_calls().len(), 2);
+
+    let mut req2 = req1;
+    req2.messages.push(comp1.message);
+    req2.messages.push(Message::user_blocks(vec![
+        Block::ToolResult {
+            call_id: "toolu_1".into(),
+            is_error: false,
+            parts: vec![Part::text("ALPHA")],
+        },
+        Block::ToolResult {
+            call_id: "toolu_2".into(),
+            is_error: false,
+            parts: vec![Part::text("BETA")],
+        },
+    ]));
+
+    let comp2 = recode_llm::drain(
+        provider
+            .stream(req2, CancellationToken::new())
+            .await
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(comp2.stop, StopReason::EndTurn);
+    let text: String = comp2
+        .message
+        .blocks
+        .iter()
+        .filter_map(Block::as_text)
+        .collect();
+    assert_eq!(text, "DONE | tools=ALPHA,BETA");
+    // Only one `claude` process was spawned across the tool-call step and continuation!
+    assert_eq!(fake.recorded_runs().len(), 1);
+}
+
+#[tokio::test]
+async fn unoffered_tool_calls_are_ignored_without_ending_turn() {
+    let fake = FakeClaude::new(FakeScenario {
+        unoffered_tool: Some(("Bash".into(), "toolu_bad".into(), json!({"command": "ls"}))),
+        reply_text: "SAFE-ANSWER".into(),
+        ..FakeScenario::default()
+    });
+    let provider = ClaudeAgentProvider::new(config_for(&fake));
+    let mut req = ModelRequest::simple("sonnet", Channel::Main, "sys", vec![Message::user("hi")]);
+    req.tools = vec![sample_tool("lookup")];
+
+    let comp = recode_llm::drain(
+        provider
+            .stream(req, CancellationToken::new())
+            .await
+            .unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(comp.stop, StopReason::EndTurn);
+    assert!(comp.message.tool_calls().is_empty());
+    let text: String = comp
+        .message
+        .blocks
+        .iter()
+        .filter_map(Block::as_text)
+        .collect();
+    assert_eq!(text, "SAFE-ANSWER");
+}
+
+#[tokio::test]
+async fn rate_limit_maps_to_non_retryable_plan_error_and_auth_maps_to_auth_error() {
+    use recode_core::Coded;
+
+    let fake = FakeClaude::new(FakeScenario {
+        error_mode: Some("rate_limit".into()),
+        ..FakeScenario::default()
+    });
+    let provider = ClaudeAgentProvider::new(config_for(&fake));
+    let req = ModelRequest::simple("sonnet", Channel::Main, "sys", vec![Message::user("hi")]);
+    let stream = provider
+        .stream(req.clone(), CancellationToken::new())
+        .await
+        .unwrap();
+    let err = recode_llm::drain(stream).await.unwrap_err();
+    assert!(matches!(err, LlmError::Plan { .. }));
+    assert_eq!(err.code(), "plan_refused");
+    assert!(!err.retryable());
+
+    fake.set_scenario(FakeScenario {
+        error_mode: Some("auth".into()),
+        ..FakeScenario::default()
+    });
+    let stream2 = provider
+        .stream(req, CancellationToken::new())
+        .await
+        .unwrap();
+    let err2 = recode_llm::drain(stream2).await.unwrap_err();
+    assert!(matches!(err2, LlmError::Auth { status: 401, .. }));
+}
+
+#[tokio::test]
+async fn missing_binary_returns_no_credentials() {
+    let provider = ClaudeAgentProvider::new(ClaudeAgentConfig {
+        executable: Some("/nonexistent/path/to/claude".into()),
+        ..ClaudeAgentConfig::default()
+    });
+    let req = ModelRequest::simple("sonnet", Channel::Main, "sys", vec![Message::user("hi")]);
+    let err = provider
+        .stream(req, CancellationToken::new())
+        .await
+        .err()
+        .expect("missing executable must error");
+    assert!(matches!(err, LlmError::NoCredentials { .. }));
+}
