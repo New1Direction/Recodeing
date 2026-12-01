@@ -91,6 +91,19 @@ fn needs_answer(question: &Question) -> ToolOutput {
     ToolOutput::error(text).with_data(json!({"answer_required":true}))
 }
 
+/// The reply when a question is asked in a run with nobody to answer it (a one-shot `-x` run,
+/// for example). The turn goes on: the model is told to decide and to say what it decided, so
+/// the choice is visible in the output instead of being made silently.
+fn no_one_to_ask(question: &Question) -> ToolOutput {
+    ToolOutput::error(format!(
+        "No one is available to answer in this run, so \"{}\" cannot be asked. Do not ask again. \
+         Choose the most reasonable option yourself, state in your answer which one you chose and \
+         why, and continue the task.",
+        question.title
+    ))
+    .with_data(json!({"answer_unavailable":true}))
+}
+
 pub(crate) async fn call(
     call: &ToolCall,
     can_ask: bool,
@@ -132,7 +145,9 @@ pub(crate) async fn call(
     } else if can_ask {
         ask(&question)
     } else {
-        Answer::Unavailable
+        // Nobody is attached to this run at all. Stopping here would throw away a whole
+        // one-shot task over a question; a person who is present but declines still stops it.
+        return Ok(no_one_to_ask(&question));
     };
     match answer {
         Answer::Chose { value } => {

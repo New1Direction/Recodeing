@@ -123,7 +123,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | `get_thread_status` | `take_status` | Crosstalk. | planned |
 | `wait_for_threads` | `wait_for_takes` | Crosstalk. | planned |
 | `list_agent_modes` | `list_players` | List gain settings and players. | planned |
-| `ask_user_choice` | `ask_choice` | Ask for a choice in a terminal or live JSON; unavailable answers stop the turn. | partial |
+| `ask_user_choice` | `ask_choice` | Ask for a choice in a terminal or live JSON; a dismissed or lost answer stops the turn, and in a one-shot run with nobody to ask the agent is told to decide, say what it chose, and continue. | partial |
 | `artifact` | `pressing` | Read, write and publish a pressing. | planned |
 | `tool_search` | `find_tools` | Look up tools that are not loaded yet (large MCP catalogs). | planned |
 | `code_exec` (code mode) | none | Runs model-written JavaScript against MCP tools. Needs a JavaScript runtime. | not planned |
