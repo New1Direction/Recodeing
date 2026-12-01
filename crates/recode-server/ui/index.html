@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="/dashboard.css" />
     <script src="/receipt.js" defer></script>
     <script src="/backdrop.js" defer></script>
+    <script src="/wallpaper.js" defer></script>
     <script src="/commands.js" defer></script>
     <script src="/webmcp.js" defer></script>
     <script src="/aside.js" defer></script>
@@ -21,6 +22,10 @@
   </head>
   <body>
     <div class="backdrop-layer" id="backdrop-layer" aria-hidden="true" hidden></div>
+    <div class="wallpaper-layer" id="wallpaper-layer" aria-hidden="true" hidden>
+      <div class="wallpaper-media"></div>
+      <div class="wallpaper-scrim"></div>
+    </div>
     <div class="app-shell">
       <aside class="rail" aria-label="Workspace navigation">
         <div class="brand">
@@ -2892,6 +2897,8 @@
           </button>
         </div>
       </div>
+
+      <div class="theme-pop-section wp-section" id="wallpaper-controls"></div>
 
       <div class="theme-pop-section">
         <div class="theme-pop-label">

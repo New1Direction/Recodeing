@@ -3490,6 +3490,264 @@ input[type="checkbox"] {
   z-index: 1;
 }
 
+/* Live wallpaper: media under a legibility scrim, both behind the app. */
+.wallpaper-layer {
+  --wp-dim: 45%;
+  --wp-blur: 0px;
+  --wp-zoom: 1;
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.wallpaper-media,
+.wallpaper-scrim {
+  position: absolute;
+  inset: 0;
+}
+
+.wallpaper-item {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  object-fit: cover;
+  opacity: 0;
+  filter: blur(var(--wp-blur));
+  transform: scale(var(--wp-zoom));
+  transition: opacity 0.7s ease;
+}
+
+.wallpaper-item.is-shown {
+  opacity: 1;
+}
+
+/* The scrim keeps text readable over any wallpaper and carries the finish/failure pulse. */
+.wallpaper-scrim {
+  --wp-pulse: 0;
+  background:
+    radial-gradient(
+      120% 70% at 50% 110%,
+      color-mix(in srgb, var(--mint) calc(var(--wp-pulse) * 34%), transparent),
+      transparent 70%
+    ),
+    color-mix(in srgb, var(--bg) var(--wp-dim), transparent);
+}
+
+.wallpaper-scrim[data-tone="alert"] {
+  background:
+    radial-gradient(
+      120% 70% at 50% 110%,
+      color-mix(in srgb, var(--coral, #fb7185) calc(var(--wp-pulse) * 40%), transparent),
+      transparent 70%
+    ),
+    color-mix(in srgb, var(--bg) var(--wp-dim), transparent);
+}
+
+/* Wallpaper picker inside the appearance menu. */
+.wp-section {
+  border-radius: 10px;
+  transition: outline-color 0.14s ease;
+  outline: 2px dashed transparent;
+  outline-offset: 4px;
+}
+
+.wp-section.is-dropping {
+  outline-color: var(--mint-border);
+}
+
+.wp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 8px;
+}
+
+.wp-tile {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  padding: 5px 5px 7px;
+  min-width: 0;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--text);
+  text-align: left;
+  transition:
+    border-color 0.14s ease,
+    transform 0.14s ease,
+    background 0.14s ease;
+}
+
+.wp-tile:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--surface-hover);
+  transform: translateY(-1px);
+}
+
+.wp-tile:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
+}
+
+.wp-tile.active {
+  border-color: var(--mint-border);
+  background: var(--mint-soft);
+}
+
+.wp-tile:focus-visible,
+.wp-remove:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+
+.wp-tile:disabled {
+  opacity: 0.55;
+}
+
+.wp-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg) 70%, var(--text) 6%);
+}
+
+.wp-thumb canvas,
+.wp-thumb img,
+.wp-thumb video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.wp-thumb.is-none {
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 7px,
+    color-mix(in srgb, var(--text) 9%, transparent) 7px 8px
+  );
+}
+
+.wp-glyph {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.wp-caption {
+  display: grid;
+  gap: 1px;
+  padding: 0 3px;
+  min-width: 0;
+}
+
+.wp-name,
+.wp-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wp-name {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.wp-note {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.wp-remove {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.wp-tile:hover .wp-remove,
+.wp-tile:focus-within .wp-remove,
+.wp-remove:focus-visible {
+  opacity: 1;
+}
+
+.wp-looks {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.wp-looks[hidden] {
+  display: none;
+}
+
+.wp-slider {
+  display: grid;
+  grid-template-columns: 38px 1fr 44px;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.wp-slider input[type="range"] {
+  width: 100%;
+  accent-color: var(--mint);
+}
+
+.wp-slider-value {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.wp-status {
+  min-height: 16px;
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.wp-status[data-tone="error"] {
+  color: var(--coral, #fb7185);
+}
+
+/* A theme's own scene steps aside while a live wallpaper is on. */
+:root[data-wallpaper-active="true"] .backdrop-layer {
+  display: none;
+}
+
+@media (hover: none) {
+  .wp-remove {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wallpaper-item,
+  .wp-tile {
+    transition: none;
+  }
+}
+
 :root[data-backdrop-active="true"] body {
   background: transparent;
 }

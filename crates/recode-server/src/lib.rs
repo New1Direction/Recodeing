@@ -18,6 +18,7 @@ mod sandbox_api;
 mod session;
 mod store_api;
 mod toolbox_api;
+mod wallpaper_api;
 mod workspace_api;
 mod worktree_api;
 
@@ -60,6 +61,7 @@ static HTML_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/index.ht
 static CSS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/dashboard.css"));
 static JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/dashboard.js"));
 static BACKDROP_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/backdrop.js"));
+static WALLPAPER_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/wallpaper.js"));
 static COMMANDS_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/commands.js"));
 static WEBMCP_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/webmcp.js"));
 static ASIDE_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/aside.js"));
@@ -232,6 +234,7 @@ pub(crate) struct Shared {
     pub(crate) sandbox_manager: Arc<sandbox_api::SandboxManager>,
     pub(crate) worktree_manager: Arc<worktree_api::WorktreeManager>,
     pub(crate) automation_manager: Arc<automations_api::AutomationManager>,
+    pub(crate) wallpaper_manager: Arc<wallpaper_api::WallpaperManager>,
     pub(crate) dirs_override: Option<recode_core::paths::Dirs>,
 }
 
@@ -322,6 +325,7 @@ impl Dashboard {
             sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
             worktree_manager: Arc::new(worktree_api::WorktreeManager::default()),
             automation_manager: Arc::new(automations_api::AutomationManager::default()),
+            wallpaper_manager: Arc::new(wallpaper_api::WallpaperManager::default()),
             dirs_override: None,
         });
         Ok(Self {
@@ -389,6 +393,27 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/dashboard.css", get(css))
         .route("/dashboard.js", get(js))
         .route("/backdrop.js", get(backdrop_js))
+        .route("/wallpaper.js", get(wallpaper_js))
+        .route("/wallpaper/t/{ticket}", get(wallpaper_api::serve_ticket))
+        .route("/api/wallpapers", get(wallpaper_api::list_wallpapers))
+        .route(
+            "/api/wallpapers/upload",
+            post(wallpaper_api::upload_wallpaper).layer(axum::extract::DefaultBodyLimit::max(
+                wallpaper_api::MAX_WALLPAPER_BYTES,
+            )),
+        )
+        .route(
+            "/api/wallpapers/selection",
+            post(wallpaper_api::save_selection),
+        )
+        .route(
+            "/api/wallpapers/{name}/ticket",
+            post(wallpaper_api::create_ticket),
+        )
+        .route(
+            "/api/wallpapers/{name}",
+            delete(wallpaper_api::delete_wallpaper),
+        )
         .route("/commands.js", get(commands_js))
         .route("/webmcp.js", get(webmcp_js))
         .route("/aside.js", get(aside_js))
@@ -638,7 +663,7 @@ fn authenticated(headers: &HeaderMap, state: &Shared) -> bool {
 
 fn apply_security_headers(response: &mut Response, state: &Shared) {
     let csp = format!(
-        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; connect-src 'self' ws://{}; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; connect-src 'self' ws://{}; img-src 'self' data:; media-src 'self'; frame-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         state.host
     );
     let headers = response.headers_mut();
@@ -756,6 +781,14 @@ async fn backdrop_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Re
         &state,
         "text/javascript; charset=utf-8",
         &BACKDROP_JS_ASSET,
+    )
+}
+async fn wallpaper_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        &WALLPAPER_JS_ASSET,
     )
 }
 async fn commands_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
@@ -1108,6 +1141,7 @@ mod tests {
             sandbox_manager: Arc::new(sandbox_api::SandboxManager::default()),
             worktree_manager: Arc::new(worktree_api::WorktreeManager::default()),
             automation_manager: Arc::new(automations_api::AutomationManager::default()),
+            wallpaper_manager: Arc::new(wallpaper_api::WallpaperManager::default()),
             dirs_override: None,
         })
     }
@@ -1159,6 +1193,164 @@ mod tests {
         // The description comes from the comment line, not from running the script.
         assert!(text.contains("Static text"));
         assert!(!text.contains("from-run"));
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn wallpapers_upload_serve_by_ticket_and_stay_sandboxed() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut state =
+            Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
+        state.dirs_override = Some(temp_dirs(&temp.path().join("recode-home")));
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        // Every wallpaper API route needs the session token.
+        let unauth = client
+            .get(format!("{base}/api/wallpapers"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::FORBIDDEN);
+
+        // A script is refused; a video and an HTML page are accepted.
+        let refused = client
+            .post(format!("{base}/api/wallpapers/upload?name=run.sh"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .body("#!/bin/sh")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+        let clip: Vec<u8> = (0..=255_u8).cycle().take(1000).collect();
+        for (name, body) in [
+            ("..%2F..%2Floop.webm", clip.clone()),
+            (
+                "scene.html",
+                b"<script>document.title='x'</script>".to_vec(),
+            ),
+        ] {
+            let saved = client
+                .post(format!("{base}/api/wallpapers/upload?name={name}"))
+                .header("Origin", &base)
+                .bearer_auth(&token)
+                .body(body)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(saved.status(), StatusCode::OK);
+        }
+        // The traversal in the name was dropped: the file landed in the wallpapers folder.
+        let folder = temp.path().join("recode-home/config/wallpapers");
+        assert!(folder.join("loop.webm").is_file());
+        assert!(!temp.path().join("loop.webm").exists());
+
+        let listed: Value = client
+            .get(format!("{base}/api/wallpapers"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(listed["items"].as_array().unwrap().len(), 2);
+        assert_eq!(listed["selection"]["source"], "none");
+
+        // A ticket serves that one file, with ranges, and carries no session token.
+        let ticket: Value = client
+            .post(format!("{base}/api/wallpapers/loop.webm/ticket"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let media_url = format!("{base}{}", ticket["url"].as_str().unwrap());
+        assert!(!media_url.contains(&token));
+        let part = client
+            .get(&media_url)
+            .header("Range", "bytes=10-19")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(part.headers()["content-range"], "bytes 10-19/1000");
+        assert_eq!(part.headers()["content-type"], "video/webm");
+        assert_eq!(part.bytes().await.unwrap().as_ref(), &clip[10..20]);
+        let guessed = client
+            .get(format!("{base}/wallpaper/t/{}", "0".repeat(48)))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(guessed.status(), StatusCode::NOT_FOUND);
+
+        // An HTML wallpaper is served sandboxed, offline, and frameable only by this page.
+        let html_ticket: Value = client
+            .post(format!("{base}/api/wallpapers/scene.html/ticket"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let page = client
+            .get(format!("{base}{}", html_ticket["url"].as_str().unwrap()))
+            .send()
+            .await
+            .unwrap();
+        let policy = page.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(policy.starts_with("sandbox allow-scripts;"));
+        assert!(policy.contains("connect-src 'none'"));
+        assert!(!policy.contains("allow-same-origin"));
+
+        // Selecting, then deleting the selected file, clears the selection.
+        let chosen = client
+            .post(format!("{base}/api/wallpapers/selection"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "source": "file:loop.webm", "dim": 200, "blur": 3, "reactive": true }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(chosen.status(), StatusCode::OK);
+        assert_eq!(
+            chosen.json::<Value>().await.unwrap()["selection"]["dim"],
+            90
+        );
+        let missing = client
+            .post(format!("{base}/api/wallpapers/selection"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "source": "file:gone.mp4", "dim": 1, "blur": 0, "reactive": true }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(missing.status(), StatusCode::BAD_REQUEST);
+        let deleted: Value = client
+            .delete(format!("{base}/api/wallpapers/loop.webm"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(deleted["selection"]["source"], "none");
+        assert_eq!(
+            client.get(&media_url).send().await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
 
         server.abort();
     }
