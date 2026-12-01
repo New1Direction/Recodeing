@@ -34,6 +34,9 @@ use std::time::Duration;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Largest reply body that is read.
 const MAX_REPLY_BYTES: usize = 512 * 1024;
+/// The plan's model list carries long per-model text, and the real reply is larger than the
+/// sign-in replies. Only `slug`, `display_name` and `visibility` are kept from it.
+const MAX_MODELS_REPLY_BYTES: usize = 8 * 1024 * 1024;
 /// Seconds of clock difference allowed when checking an ID token's expiry.
 const CLOCK_TOLERANCE_SECS: u64 = 5;
 /// Refresh errors that mean the refresh token can never be used again.
@@ -312,22 +315,36 @@ async fn read_reply(
     action: &str,
     request: reqwest::RequestBuilder,
 ) -> Result<(u16, Vec<u8>), ChatGptError> {
-    let response = request
+    read_reply_up_to(action, request, MAX_REPLY_BYTES).await
+}
+
+/// Reads a reply a piece at a time and stops as soon as it passes `max_bytes`, so an
+/// oversized reply is never held in memory whole.
+async fn read_reply_up_to(
+    action: &str,
+    request: reqwest::RequestBuilder,
+    max_bytes: usize,
+) -> Result<(u16, Vec<u8>), ChatGptError> {
+    let mut response = request
         .timeout(REQUEST_TIMEOUT)
         .send()
         .await
         .map_err(|error| network(action, error))?;
     let status = response.status().as_u16();
-    let body = response
-        .bytes()
+    let mut body = Vec::new();
+    while let Some(piece) = response
+        .chunk()
         .await
-        .map_err(|error| network(action, error))?;
-    if body.len() > MAX_REPLY_BYTES {
-        return Err(ChatGptError::Protocol(format!(
-            "the reply to {action} was too large"
-        )));
+        .map_err(|error| network(action, error))?
+    {
+        if body.len() + piece.len() > max_bytes {
+            return Err(ChatGptError::Protocol(format!(
+                "the reply to {action} was too large"
+            )));
+        }
+        body.extend_from_slice(&piece);
     }
-    Ok((status, body.to_vec()))
+    Ok((status, body))
 }
 
 async fn post_form(
@@ -601,11 +618,12 @@ pub async fn list_models(
     let mut bearer = reqwest::header::HeaderValue::from_str(&format!("Bearer {access_token}"))
         .map_err(|_| ChatGptError::Protocol("the stored token cannot be sent".into()))?;
     bearer.set_sensitive(true);
-    let (status, body) = read_reply(
+    let (status, body) = read_reply_up_to(
         action,
         http.get(endpoints.api_url("models"))
             .header(AUTHORIZATION, bearer)
             .header(ACCEPT, "application/json"),
+        MAX_MODELS_REPLY_BYTES,
     )
     .await?;
     if status != 200 {
