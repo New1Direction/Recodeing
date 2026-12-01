@@ -348,3 +348,145 @@
 
   globalThis.RecodeMaterial = { render, paint, supports, needsProtection, resolve, sampleScene };
 })();
+
+// ---- One surface for the sidebar and the top bar -------------------------------------------
+// With materials on, the sidebar and the top bar were two rounded panes that met at a notch.
+// Here they are painted as one L-shaped pane with a curved inner corner. The pane takes the
+// sidebar's material; the two hosts drop their own layers.
+(() => {
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const MIN_WIDTH_PX = 781;
+  const INNER_CORNER_PX = 22;
+  const COPIED = [
+    "--m-tint",
+    "--m-tint-pct",
+    "--m-opacity-pct",
+    "--m-backdrop",
+    "--m-border-width",
+    "--m-border-color",
+    "--m-border-pct",
+    "--m-radius",
+    "--m-specular",
+    "--m-iridescence",
+    "--m-aberration",
+    "--m-dither-image",
+    "--m-grain-image",
+    "--m-anim-duration",
+    "--m-anim-state",
+  ];
+
+  let shell = null;
+  let fill = null;
+  let front = null;
+  let rimPath = null;
+  let scheduled = false;
+
+  const build = (host) => {
+    shell = document.createElement("div");
+    shell.className = "shell-merge";
+    shell.setAttribute("aria-hidden", "true");
+    fill = document.createElement("div");
+    fill.className = "shell-merge-fill";
+    const rim = document.createElementNS(SVG_NS, "svg");
+    rim.setAttribute("class", "shell-merge-rim");
+    rimPath = document.createElementNS(SVG_NS, "path");
+    rim.append(rimPath);
+    // The same highlight layer the panes use, once across the joined shape, so it has no seam.
+    front = document.createElement("div");
+    front.className = "mat-front shell-merge-front";
+    shell.append(fill, front, rim);
+    host.prepend(shell);
+  };
+
+  // The outline of the two panes joined, clockwise from the top-left corner.
+  const outline = (rail, bar, radius) => {
+    const inset = 0.5;
+    const left = rail.left + inset;
+    const top = Math.min(rail.top, bar.top) + inset;
+    const right = bar.right - inset;
+    const barBottom = bar.bottom - inset;
+    const railRight = rail.right - inset;
+    const bottom = rail.bottom - inset;
+    const r = Math.max(0, Math.min(radius, (railRight - left) / 2, (barBottom - top) / 2));
+    const f = Math.max(0, Math.min(INNER_CORNER_PX, right - railRight - r, bottom - barBottom - r));
+    return [
+      `M${left + r} ${top}`,
+      `H${right - r}`,
+      `A${r} ${r} 0 0 1 ${right} ${top + r}`,
+      `V${barBottom - r}`,
+      `A${r} ${r} 0 0 1 ${right - r} ${barBottom}`,
+      `H${railRight + f}`,
+      `A${f} ${f} 0 0 0 ${railRight} ${barBottom + f}`,
+      `V${bottom - r}`,
+      `A${r} ${r} 0 0 1 ${railRight - r} ${bottom}`,
+      `H${left + r}`,
+      `A${r} ${r} 0 0 1 ${left} ${bottom - r}`,
+      `V${top + r}`,
+      `A${r} ${r} 0 0 1 ${left + r} ${top}`,
+      "Z",
+    ].join(" ");
+  };
+
+  const update = () => {
+    scheduled = false;
+    const host = document.querySelector(".app-shell");
+    const rail = host?.querySelector(":scope > .rail");
+    const bar = host?.querySelector(".main > .topbar");
+    if (!host || !rail || !bar) return;
+    const railBox = rail.getBoundingClientRect();
+    const barBox = bar.getBoundingClientRect();
+    const isJoinable =
+      window.innerWidth >= MIN_WIDTH_PX &&
+      rail.classList.contains("mat-host") &&
+      bar.classList.contains("mat-host") &&
+      railBox.width > 0 &&
+      barBox.width > 0 &&
+      barBox.left >= railBox.right - 1;
+    rail.classList.toggle("shell-merged", isJoinable);
+    bar.classList.toggle("shell-merged", isJoinable);
+    if (!isJoinable) {
+      if (shell) shell.hidden = true;
+      return;
+    }
+    if (!shell) build(host);
+    shell.hidden = false;
+    const hostBox = host.getBoundingClientRect();
+    const shift = (box) => ({
+      left: box.left - hostBox.left,
+      top: box.top - hostBox.top,
+      right: box.right - hostBox.left,
+      bottom: box.bottom - hostBox.top,
+    });
+    const styles = getComputedStyle(rail);
+    for (const name of COPIED) shell.style.setProperty(name, styles.getPropertyValue(name));
+    const radius = Number.parseFloat(styles.getPropertyValue("--m-radius")) || 0;
+    const path = outline(shift(railBox), shift(barBox), radius);
+    fill.style.clipPath = `path("${path}")`;
+    front.style.clipPath = fill.style.clipPath;
+    rimPath.setAttribute("d", path);
+  };
+
+  const schedule = () => {
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(update);
+  };
+
+  const start = () => {
+    const host = document.querySelector(".app-shell");
+    const rail = host?.querySelector(":scope > .rail");
+    const bar = host?.querySelector(".main > .topbar");
+    if (!host || !rail || !bar) return;
+    const sizes = new ResizeObserver(schedule);
+    for (const node of [host, rail, bar]) sizes.observe(node);
+    const changes = new MutationObserver(schedule);
+    for (const node of [host, rail, bar]) {
+      changes.observe(node, { attributes: true, attributeFilter: ["class", "style"] });
+    }
+    window.addEventListener("resize", schedule);
+    schedule();
+  };
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+  else start();
+})();
