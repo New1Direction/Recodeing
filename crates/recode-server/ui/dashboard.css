@@ -9386,3 +9386,55 @@ body.is-resizing * {
   background: rgba(245, 158, 11, 0.14);
 }
 
+
+/*
+ * Icon rail, for windows between the phone layout and the full sidebar (781 to 1100px).
+ *
+ * The rail narrows to 64px here. Controls added after the original breakpoint rules (search,
+ * new conversation, the permission pill) kept their full-width styles and spilled out of it, so
+ * each is restated at the end of the sheet as an icon-sized control. The rail never scrolls
+ * sideways.
+ */
+@media (min-width: 781px) and (max-width: 1100px) {
+  .rail {
+    overflow-x: hidden;
+    gap: 10px;
+  }
+
+  /* Search stays on its shortcut and in the top bar; there is no room for a field here. */
+  .rail-cmdk-btn {
+    display: none;
+  }
+
+  .rail-new-chat-btn,
+  button.rail-guard-pill {
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0;
+    justify-content: center;
+    gap: 0;
+    flex: 0 0 auto;
+  }
+
+  .rail-new-chat-btn > span:not([aria-hidden]),
+  button.rail-guard-pill > span:not(.rail-note-icon) {
+    display: none;
+  }
+
+  .rail-new-chat-btn > span[aria-hidden] {
+    font-size: 17px;
+    line-height: 1;
+  }
+
+  button.rail-guard-pill {
+    border-radius: 999px;
+  }
+
+  .rail .brand,
+  .rail-nav {
+    width: 100%;
+    align-items: center;
+  }
+}
