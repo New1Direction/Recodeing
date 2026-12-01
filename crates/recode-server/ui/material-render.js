@@ -340,6 +340,7 @@
     else delete root.dataset.matLayout;
     root.style.setProperty("--mat-width", `${layout.width}px`);
     root.dataset.matCompact = layout.compact ? "on" : "off";
+    root.dataset.matJoined = layout.joined ? "on" : "off";
     syncAmbient(state);
   }
 
@@ -436,6 +437,7 @@
     const railBox = rail.getBoundingClientRect();
     const barBox = bar.getBoundingClientRect();
     const isJoinable =
+      document.documentElement.dataset.matJoined !== "off" &&
       window.innerWidth >= MIN_WIDTH_PX &&
       rail.classList.contains("mat-host") &&
       bar.classList.contains("mat-host") &&
@@ -483,6 +485,11 @@
     for (const node of [host, rail, bar]) {
       changes.observe(node, { attributes: true, attributeFilter: ["class", "style"] });
     }
+    // The switch in Material Studio.
+    changes.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-mat-joined"],
+    });
     window.addEventListener("resize", schedule);
     schedule();
   };

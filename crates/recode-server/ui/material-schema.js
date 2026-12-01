@@ -197,7 +197,7 @@
       linked: true,
       readability: "auto",
       effects: true,
-      layout: { width: LAYOUT_WIDTH[2], mode: "default", compact: false },
+      layout: { width: LAYOUT_WIDTH[2], mode: "default", compact: false, joined: true },
       surfaces,
       customPresets: [],
     };
@@ -235,6 +235,8 @@
       width: snap(layout.width, [LAYOUT_WIDTH[0], LAYOUT_WIDTH[1], 4, LAYOUT_WIDTH[2]]),
       mode: LAYOUT_MODES.includes(layout.mode) ? layout.mode : "default",
       compact: layout.compact === true,
+      // On unless it was switched off: states saved before this option existed stay joined.
+      joined: layout.joined !== false,
     };
     const surfaces = isObject(source.surfaces) ? source.surfaces : {};
     for (const surface of SURFACES) {
