@@ -3574,6 +3574,15 @@ ui["orch-open-models"]?.addEventListener("click", (event) => {
   openModelsModal();
 });
 ui["models-close"]?.addEventListener("click", closeModelsModal);
+// Only the Mac app listens; in a browser these buttons are never shown.
+for (const [id, what] of [
+  ["shell-exit-fullscreen", "fullscreen"],
+  ["shell-minimize", "minimize"],
+]) {
+  document.getElementById(id)?.addEventListener("click", () => {
+    window.webkit?.messageHandlers?.recodeWindow?.postMessage(what);
+  });
+}
 for (const id of ["orch-lead-select", "orch-sub-select"]) {
   ui[id]?.addEventListener("change", () => {
     pendingAction = applyOrchestratorModels();

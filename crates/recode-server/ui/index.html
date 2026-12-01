@@ -244,6 +244,30 @@
       <main class="main">
         <header class="topbar">
           <div class="breadcrumb">
+            <div class="shell-window-controls" role="group" aria-label="Window">
+              <button
+                class="button quiet icon-btn"
+                id="shell-exit-fullscreen"
+                type="button"
+                aria-label="Exit full screen"
+                title="Exit full screen (⌃⌘F)"
+              >
+                <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M8 3.5V8H3.5M12 16.5V12h4.5" />
+                </svg>
+              </button>
+              <button
+                class="button quiet icon-btn"
+                id="shell-minimize"
+                type="button"
+                aria-label="Minimize window"
+                title="Minimize (leaves full screen first)"
+              >
+                <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+                  <path d="M5 10h10" />
+                </svg>
+              </button>
+            </div>
             <button
               class="button quiet icon-btn"
               id="rail-toggle"
