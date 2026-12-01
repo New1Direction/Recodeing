@@ -11,7 +11,7 @@ BIN_PATH="${2:-$ROOT_DIR/target/release/recode}"
 APP_NAME="Recodeing.app"
 BUNDLE_DIR="$OUT_DIR/$APP_NAME"
 VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$ROOT_DIR/Cargo.toml" | head -n 1)"
-VERSION="${VERSION:-0.5.0}"
+VERSION="${VERSION:-0.6.0}"
 
 if [[ ! -x "$BIN_PATH" ]]; then
   if [[ -x "$ROOT_DIR/target/debug/recode" ]]; then
