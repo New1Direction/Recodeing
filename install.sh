@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
 #
 # Settings, all optional:
-#   RECODE_VERSION=v0.4.0      a release tag. Default: the latest release
+#   RECODE_VERSION=v0.5.0      a release tag. Default: the latest release
 #   RECODE_INSTALL_DIR=~/bin   where to put the binary. Default: ~/.local/bin
 set -eu
 
