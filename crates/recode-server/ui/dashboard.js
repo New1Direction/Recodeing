@@ -1266,9 +1266,30 @@ function closeSplitMenu() {
   ui["split-trigger"].setAttribute("aria-expanded", "false");
 }
 
+// Where the sidebar button sat while the sidebar was open, so hiding the sidebar does not move it.
+let railToggleLeftWhenOpen = null;
+
 function syncRailVisibility() {
   const collapsed = Boolean(layoutState.railCollapsed);
+  const toggle = ui["rail-toggle"];
+  const bar = toggle?.closest(".topbar");
+  const isDesktop = window.innerWidth > 780;
+  if (toggle && appShell && !appShell.classList.contains("rail-collapsed")) {
+    const left = toggle.getBoundingClientRect().left;
+    if (left > 0) railToggleLeftWhenOpen = left;
+  }
   if (appShell) appShell.classList.toggle("rail-collapsed", collapsed);
+  if (bar) {
+    // The button stays under the pointer: the top bar grows to the left under it instead.
+    bar.style.paddingLeft = "";
+    if (collapsed && isDesktop && railToggleLeftWhenOpen !== null) {
+      const shift = railToggleLeftWhenOpen - toggle.getBoundingClientRect().left;
+      if (shift > 0) {
+        const base = Number.parseFloat(getComputedStyle(bar).paddingLeft) || 0;
+        bar.style.paddingLeft = `${base + shift}px`;
+      }
+    }
+  }
   if (ui["rail-toggle"]) {
     const isNarrow = window.innerWidth <= 780;
     const expanded = isNarrow
