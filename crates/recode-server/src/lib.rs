@@ -62,6 +62,8 @@ static CSS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/dashboard
 static JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/dashboard.js"));
 static BACKDROP_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/backdrop.js"));
 static WALLPAPER_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/wallpaper.js"));
+static WALLPAPER_SCENES_JS_ASSET: CachedAsset =
+    CachedAsset::new(include_bytes!("../ui/wallpaper-scenes.js"));
 static COMMANDS_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/commands.js"));
 static WEBMCP_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/webmcp.js"));
 static ASIDE_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/aside.js"));
@@ -394,6 +396,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/dashboard.js", get(js))
         .route("/backdrop.js", get(backdrop_js))
         .route("/wallpaper.js", get(wallpaper_js))
+        .route("/wallpaper-scenes.js", get(wallpaper_scenes_js))
         .route("/wallpaper/t/{ticket}", get(wallpaper_api::serve_ticket))
         .route("/api/wallpapers", get(wallpaper_api::list_wallpapers))
         .route(
@@ -781,6 +784,14 @@ async fn backdrop_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Re
         &state,
         "text/javascript; charset=utf-8",
         &BACKDROP_JS_ASSET,
+    )
+}
+async fn wallpaper_scenes_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        &WALLPAPER_SCENES_JS_ASSET,
     )
 }
 async fn wallpaper_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {

@@ -84,8 +84,9 @@ scripts, and holds the permission tier.
 
 ![The Rules & Tools view listing AGENTS.md, workspace skills and toolbox scripts.](docs/assets/rules-tools.png)
 
-The appearance menu can put a [live wallpaper](docs/WALLPAPERS.md) behind the workspace: a
-built-in scene, your own video or image, or a sandboxed HTML/WebGL page. It doubles as status,
+The appearance menu can put a [live wallpaper](docs/WALLPAPERS.md) behind the workspace: one
+of 24 built-in generative scenes (a koi pond, kintsugi, a woodblock sea, slime-mould networks,
+a black hole and others), your own video or image, or a sandboxed HTML/WebGL page. It doubles as status,
 speeding up while the agent works and glowing when a turn ends.
 
 Screenshots are from the offline demo and may trail the current build.

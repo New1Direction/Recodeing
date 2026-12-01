@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recodeing wallpaper gallery</title>
+<style>
+  :root { --bg:#0b0c10; --text:#eceef2; --muted:#9aa0ad; --mint:#4ade80; --panel:rgba(18,20,27,.72); --line:rgba(255,255,255,.09); }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--text); font:14px/1.45 ui-sans-serif,system-ui,sans-serif; }
+  a { color:inherit; }
+  header { position:sticky; top:0; z-index:5; display:flex; gap:14px; align-items:center; padding:10px 16px; background:rgba(11,12,16,.86); backdrop-filter:blur(10px); border-bottom:1px solid var(--line); }
+  header h1 { font-size:14px; margin:0; font-weight:600; }
+  header select, header button { background:#181a22; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:5px 9px; font:inherit; }
+  .sheet { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:12px; padding:16px; }
+  .card { position:relative; border:1px solid var(--line); border-radius:10px; overflow:hidden; background:#101218; text-decoration:none; }
+  .card img, .card canvas { display:block; width:100%; aspect-ratio:16/9; object-fit:cover; background:#000; }
+  .card .meta { display:flex; justify-content:space-between; gap:8px; padding:7px 10px; font-size:12px; }
+  .card .fam { color:var(--muted); font-family:ui-monospace,monospace; font-size:11px; }
+  .card .err { color:#f87171; font-size:11px; padding:0 10px 8px; white-space:pre-wrap; }
+  /* Single-scene stage with a stand-in for the dashboard, to judge readability. */
+  .stage { position:fixed; inset:0; }
+  .stage canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
+  .scrim { position:absolute; inset:0; background:color-mix(in srgb,var(--bg) var(--dim,35%),transparent); pointer-events:none; }
+  .mock { position:absolute; inset:0; display:grid; grid-template-columns:224px 1fr; pointer-events:none; }
+  .mock .rail { background:var(--panel); backdrop-filter:blur(14px) saturate(1.18); border-right:1px solid var(--line); padding:18px 14px; display:grid; gap:10px; align-content:start; }
+  .mock .rail b { font-size:15px; }
+  .mock .rail span { color:var(--muted); font-size:13px; padding:6px 8px; border-radius:8px; }
+  .mock .rail span.on { background:rgba(255,255,255,.06); color:var(--text); }
+  .mock .main { display:grid; grid-template-rows:54px 1fr auto; }
+  .mock .top { background:var(--panel); backdrop-filter:blur(14px); border-bottom:1px solid var(--line); display:flex; align-items:center; padding:0 18px; font-weight:600; }
+  .mock .thread { width:min(744px,calc(100% - 32px)); margin:14px auto; background:var(--panel); backdrop-filter:blur(14px) saturate(1.16); border:1px solid var(--line); border-radius:12px; padding:18px 20px; overflow:hidden; }
+  .mock .thread p { margin:0 0 10px; }
+  .mock .thread code { font-family:ui-monospace,monospace; font-size:12.5px; background:rgba(255,255,255,.07); padding:1px 5px; border-radius:5px; }
+  .mock .thread .dim { color:var(--muted); font-size:13px; }
+  .mock .composer { width:min(744px,calc(100% - 32px)); margin:0 auto 16px; background:var(--panel); backdrop-filter:blur(14px); border:1px solid var(--line); border-radius:14px; padding:22px 20px 34px; color:var(--muted); }
+  .hud { position:fixed; right:10px; bottom:10px; z-index:6; font:11px/1.5 ui-monospace,monospace; background:rgba(0,0,0,.6); padding:6px 9px; border-radius:8px; white-space:pre; }
+  body.bare .mock, body.bare .scrim, body.bare .hud, body.bare header { display:none; }
+</style>
+</head>
+<body>
+<header>
+  <h1><a href="./">Wallpaper gallery</a></h1>
+  <select id="palette" title="Theme colours"></select>
+  <span id="count" style="color:var(--muted)"></span>
+</header>
+<main id="root"></main>
+<div class="hud" id="hud" hidden></div>
+<script>
+"use strict";
+// Scene sources are loaded one file at a time straight from the source folder, so a mistake in
+// one scene never stops the others from loading. Needs a static server that lists directories
+// (python3 -m http.server does). Add ?bundle=1 to load the built wallpaper-scenes.js instead.
+const SOURCE_DIR = "../../crates/recode-server/ui/src/wallpapers/";
+function loadScript(src) {
+  return new Promise((resolve) => {
+    const tag = document.createElement("script");
+    tag.src = src;
+    tag.onload = () => resolve(true);
+    tag.onerror = () => resolve(false);
+    document.head.append(tag);
+  });
+}
+async function loadScenes() {
+  if (new URLSearchParams(location.search).get("bundle")) return loadScript("../../crates/recode-server/ui/wallpaper-scenes.js");
+  const listing = await (await fetch(SOURCE_DIR)).text();
+  const files = [...listing.matchAll(/href="([0-9][^"]*\.js)"/g)].map((match) => match[1]).sort();
+  await loadScript(`${SOURCE_DIR}_runtime.js?${Date.now()}`);
+  for (const file of files) await loadScript(`${SOURCE_DIR}${file}?${Date.now()}`);
+  return true;
+}
+window.addEventListener("error", (event) => {
+  // A scene file with a syntax error shows up here instead of failing silently.
+  const note = document.createElement("div");
+  note.style.cssText = "position:fixed;left:8px;bottom:8px;z-index:9;background:#7f1d1d;color:#fff;padding:6px 9px;border-radius:8px;font:11px ui-monospace,monospace;max-width:60vw";
+  note.textContent = `${event.message} (${String(event.filename).split("/").pop()}:${event.lineno})`;
+  document.body.append(note);
+});
+loadScenes().then(startGallery);
+function startGallery() {
+// Development gallery. Not served by the app. Open through a static server from the repo root:
+//   python3 -m http.server 8765   then   http://127.0.0.1:8765/tools/wallpaper-gallery/
+// Query: ?scene=<id> for one scene behind a stand-in dashboard; add &bare=1 for the scene alone,
+// &dim=<0-90> for the scrim, &palette=<name>, &act=<0-1> for agent activity.
+const PALETTES = {
+  prism: { bg: "#0b0c10", a: "#4ade80", b: "#a5b4fc" },
+  tokyo: { bg: "#1a1b26", a: "#7aa2f7", b: "#bb9af7" },
+  amber: { bg: "#120d06", a: "#ffb000", b: "#ff6b35" },
+  synth: { bg: "#130926", a: "#22d3ee", b: "#ff4d9e" },
+  paper: { bg: "#f5f1e8", a: "#2f6f4f", b: "#7c3aed" },
+};
+const params = new URLSearchParams(location.search);
+const rgb = (hex) => { const v = parseInt(hex.slice(1), 16); return [((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255]; };
+let paletteName = PALETTES[params.get("palette")] ? params.get("palette") : "prism";
+const colors = () => { const p = PALETTES[paletteName]; return { bg: rgb(p.bg), a: rgb(p.a), b: rgb(p.b) }; };
+const select = document.getElementById("palette");
+for (const name of Object.keys(PALETTES)) select.add(new Option(name, name, false, name === paletteName));
+select.addEventListener("change", () => { params.set("palette", select.value); location.search = params.toString(); });
+document.documentElement.style.setProperty("--bg", PALETTES[paletteName].bg);
+if (paletteName === "paper") { document.documentElement.style.setProperty("--text", "#1c1917"); document.documentElement.style.setProperty("--muted", "#57534e"); document.documentElement.style.setProperty("--panel", "rgba(250,247,240,.74)"); document.documentElement.style.setProperty("--line", "rgba(0,0,0,.1)"); }
+
+const root = document.getElementById("root");
+const scenes = RecodeScenes.list();
+document.getElementById("count").textContent = `${scenes.length} scenes`;
+const sceneId = params.get("scene");
+
+function luma(canvas) {
+  // Mean and peak relative luminance of the current frame, overall and behind the text column.
+  const probe = document.createElement("canvas");
+  probe.width = 96; probe.height = 54;
+  const ctx = probe.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(canvas, 0, 0, probe.width, probe.height);
+  const data = ctx.getImageData(0, 0, probe.width, probe.height).data;
+  let sum = 0, peak = 0, textSum = 0, textCount = 0;
+  for (let y = 0; y < probe.height; y++) for (let x = 0; x < probe.width; x++) {
+    const i = (y * probe.width + x) * 4;
+    const value = (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+    sum += value; peak = Math.max(peak, value);
+    if (x > probe.width * 0.36 && x < probe.width * 0.78) { textSum += value; textCount++; }
+  }
+  const round = (v) => Math.round(v * 1000) / 1000;
+  return { mean: round(sum / (probe.width * probe.height)), peak: round(peak), text: round(textSum / textCount) };
+}
+
+if (sceneId) {
+  if (params.get("bare")) document.body.classList.add("bare");
+  root.innerHTML = `<div class="stage"><canvas id="c"></canvas><div class="scrim"></div>
+    <div class="mock"><div class="rail"><b>Recodeing</b><span class="on">Chat</span><span>Files</span><span>History</span><span>Rules &amp; Tools</span><span>Sandbox</span><span>Browser</span></div>
+    <div class="main"><div class="top">Add a TTL LRU cache and sliding-window rate limiter</div>
+    <div class="thread"><p class="dim">Thought · Read src/cache.py · Edited src/cache.py (+2 more)</p>
+    <p>Added a bounded <b>TTL LRU cache</b> and <b>sliding-window rate limiter</b>, and updated the cache test suite.</p>
+    <p><b>1. TTL LRU Cache</b> (<code>src/cache.py</code>): replaced <code>SimpleCache</code> with <code>TTLCache(max_size=256, ttl_seconds=60.0)</code> backed by <code>OrderedDict</code>, expiring stale keys on read and evicting least-recently-used entries when over capacity.</p>
+    <p><b>2. Sliding-Window Rate Guard</b> (<code>src/server.py</code>): added <code>allow_client()</code> before cache lookup so bursts beyond <code>limit</code> return HTTP <code>429</code> while cache hits avoid recomputation.</p>
+    <p class="dim">All 3 files are staged — click Review below the thread or inspect Changes to view line-by-line diffs.</p></div>
+    <div class="composer">Ask anything… (/ commands, @ files)</div></div></div></div>`;
+  document.querySelector(".scrim").style.setProperty("--dim", `${params.get("dim") ?? 35}%`);
+  const canvas = document.getElementById("c");
+  const fpsOverride = Number(params.get("fps")) || undefined;
+  const player = RecodeScenes.play(canvas, sceneId, { colors, fps: fpsOverride });
+  const hud = document.getElementById("hud");
+  hud.hidden = false;
+  if (!player) {
+    hud.textContent = `FAILED: ${RecodeScenes.problem(sceneId) || "unsupported or unknown scene"}`;
+  } else {
+    player.setActivity(Number(params.get("act") ?? 0.12));
+    let frames = 0, since = performance.now();
+    setInterval(() => {
+      const stats = player.stats();
+      const now = performance.now();
+      const fps = ((stats.frames - frames) * 1000) / (now - since);
+      frames = stats.frames; since = now;
+      hud.textContent = `${sceneId}\n${fps.toFixed(0)} fps · q ${stats.quality.toFixed(2)} · ${stats.width}×${stats.height}`;
+    }, 1000);
+    // Hooks for automated inspection and benchmarking.
+    window.gallery = {
+      player,
+      problem: () => RecodeScenes.problem(sceneId),
+      setActivity: (v) => player.setActivity(v),
+      pulse: (v) => player.pulse(v),
+      luma: () => { player.drawNow(1 / 30); return luma(canvas); },
+      /**
+       * Frames actually presented per second over `seconds`, with the 95th-percentile gap.
+       * Open with &fps=240 to remove the scene's own cap: holding the display rate then means
+       * the scene has at least that much headroom over its normal 30 frames a second.
+       */
+      pace(seconds = 4) {
+        return new Promise((resolve) => {
+          const startFrames = player.stats().frames;
+          const gaps = [];
+          let last = performance.now();
+          const end = last + seconds * 1000;
+          (function tick(now) {
+            gaps.push(now - last);
+            last = now;
+            if (now < end) return requestAnimationFrame(tick);
+            gaps.sort((a, b) => a - b);
+            const stats = player.stats();
+            resolve({ sceneFps: Math.round(((stats.frames - startFrames) / seconds) * 10) / 10, displayFps: Math.round((gaps.length / seconds) * 10) / 10,
+              p95GapMs: Math.round(gaps[Math.floor(gaps.length * 0.95)] * 10) / 10, quality: Math.round(stats.quality * 100) / 100, size: `${stats.width}x${stats.height}` });
+          })(last);
+        });
+      },
+      /**
+       * GPU milliseconds per frame, read from the driver with a timer query around each frame.
+       * Resolves to null for Canvas 2D scenes or where the browser hides the timer.
+       */
+      async gpu(count = 40) {
+        const gl2 = canvas.getContext("webgl2");
+        const gl = gl2 || canvas.getContext("webgl");
+        if (!gl) return null;
+        const ext = gl2 ? gl.getExtension("EXT_disjoint_timer_query_webgl2") : gl.getExtension("EXT_disjoint_timer_query");
+        if (!ext) return null;
+        const begin = (query) => (gl2 ? gl.beginQuery(ext.TIME_ELAPSED_EXT, query) : ext.beginQueryEXT(ext.TIME_ELAPSED_EXT, query));
+        const end = () => (gl2 ? gl.endQuery(ext.TIME_ELAPSED_EXT) : ext.endQueryEXT(ext.TIME_ELAPSED_EXT));
+        const create = () => (gl2 ? gl.createQuery() : ext.createQueryEXT());
+        const ready = (query) => (gl2 ? gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE) : ext.getQueryObjectEXT(query, ext.QUERY_RESULT_AVAILABLE_EXT));
+        const value = (query) => (gl2 ? gl.getQueryParameter(query, gl.QUERY_RESULT) : ext.getQueryObjectEXT(query, ext.QUERY_RESULT_EXT));
+        const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+        const queries = [];
+        for (let i = 0; i < count + 5; i++) {
+          await frame();
+          const query = create();
+          begin(query);
+          player.drawNow(1 / 30);
+          end();
+          if (i >= 5) queries.push(query); // the first few frames warm caches
+        }
+        const times = [];
+        for (let waited = 0; waited < 120 && times.length < queries.length; waited++) {
+          await frame();
+          for (const query of queries.splice(0)) {
+            if (ready(query)) times.push(value(query) / 1e6);
+            else queries.push(query);
+          }
+        }
+        if (!times.length || gl.getParameter(ext.GPU_DISJOINT_EXT)) return null;
+        times.sort((a, b) => a - b);
+        const round = (v) => Math.round(v * 100) / 100;
+        return { median: round(times[Math.floor(times.length / 2)]), p90: round(times[Math.floor(times.length * 0.9)]), samples: times.length };
+      },
+      /** Main-thread milliseconds per frame: JavaScript and command submission, no GPU wait. */
+      cpu(count = 120) {
+        const start = performance.now();
+        for (let i = 0; i < count; i++) player.drawNow(1 / 30);
+        return Math.round(((performance.now() - start) / count) * 100) / 100;
+      },
+      /**
+       * Milliseconds of work per frame. Reading a pixel back makes the GPU finish, but the
+       * readback itself costs several milliseconds, so it is done once per batch and a
+       * one-frame batch is subtracted: (time for `count` frames - time for 1) / (count - 1).
+       */
+      bench(count = 120) {
+        const probe = document.createElement("canvas"); probe.width = probe.height = 1;
+        const ctx = probe.getContext("2d", { willReadFrequently: true });
+        const batch = (frames) => {
+          const start = performance.now();
+          for (let i = 0; i < frames; i++) player.drawNow(1 / 30);
+          ctx.drawImage(canvas, 0, 0, 1, 1); ctx.getImageData(0, 0, 1, 1);
+          return performance.now() - start;
+        };
+        batch(20); // settle
+        const single = Math.min(batch(1), batch(1), batch(1), batch(1), batch(1));
+        const many = Math.min(batch(count), batch(count));
+        const stats = player.stats();
+        const round = (value) => Math.round(value * 100) / 100;
+        return { msPerFrame: round(Math.max(0, (many - single) / (count - 1))), readbackMs: round(single), size: `${stats.width}x${stats.height}`,
+          pixels: stats.width * stats.height, heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 104857.6) / 10 : null };
+      },
+    };
+  }
+} else {
+  const sheet = document.createElement("div");
+  sheet.className = "sheet";
+  root.append(sheet);
+  // Stills, rendered one per frame so the page stays responsive. Each links to its live view.
+  let index = 0;
+  (function next() {
+    if (index >= scenes.length) return;
+    const scene = scenes[index++];
+    const card = document.createElement("a");
+    card.className = "card";
+    card.href = `?scene=${scene.id}&palette=${paletteName}`;
+    const url = RecodeScenes.thumbnail(scene.id, colors(), 640, 360);
+    const image = document.createElement("img");
+    if (url) image.src = url;
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.innerHTML = `<span><b></b> — <span class="note"></span></span><span class="fam"></span>`;
+    meta.querySelector("b").textContent = scene.name;
+    meta.querySelector(".note").textContent = scene.note;
+    meta.querySelector(".fam").textContent = scene.family;
+    card.append(image, meta);
+    // Animated preview: the scene runs live in the card while the pointer is over it. One at a
+    // time, so the page never holds more than one extra GPU context.
+    let live = null;
+    card.addEventListener("pointerenter", () => {
+      if (live) return;
+      const canvas = document.createElement("canvas");
+      image.replaceWith(canvas);
+      const player = RecodeScenes.play(canvas, scene.id, { colors });
+      live = { canvas, player };
+      if (!player) { canvas.replaceWith(image); live = null; }
+    });
+    card.addEventListener("pointerleave", () => {
+      if (!live) return;
+      live.player.dispose();
+      live.canvas.replaceWith(image);
+      live = null;
+    });
+    const problem = RecodeScenes.problem(scene.id);
+    if (!url || problem) { const err = document.createElement("div"); err.className = "err"; err.textContent = problem || "unsupported"; card.append(err); }
+    sheet.append(card);
+    requestAnimationFrame(next);
+  })();
+}
+}
+</script>
+</body>
+</html>
