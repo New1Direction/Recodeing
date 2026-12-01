@@ -24,6 +24,7 @@ const MAX_CLI_PROMPT_BYTES: usize = 16 * 1024;
 pub(crate) enum CliTool {
     Claude,
     Codex,
+    Pi,
 }
 
 impl CliTool {
@@ -31,6 +32,7 @@ impl CliTool {
         match raw.trim().to_ascii_lowercase().as_str() {
             "claude" | "claude-code" => Some(Self::Claude),
             "codex" | "codex-cli" => Some(Self::Codex),
+            "pi" => Some(Self::Pi),
             _ => None,
         }
     }
@@ -39,6 +41,7 @@ impl CliTool {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Pi => "pi",
         }
     }
 
@@ -46,6 +49,7 @@ impl CliTool {
         match self {
             Self::Claude => "Claude Code",
             Self::Codex => "Codex CLI",
+            Self::Pi => "Pi",
         }
     }
 
@@ -53,6 +57,7 @@ impl CliTool {
         let env_key = match self {
             Self::Claude => "RECODE_TEST_CLAUDE_BIN",
             Self::Codex => "RECODE_TEST_CODEX_BIN",
+            Self::Pi => "RECODE_TEST_PI_BIN",
         };
         if let Ok(override_path) = std::env::var(env_key) {
             let trimmed = override_path.trim();
@@ -136,6 +141,90 @@ fn sanitize_terminal_text(raw: &str) -> String {
     out
 }
 
+/// Pi tools that cannot change anything.
+const PI_READ_ONLY_TOOLS: &str = "read,grep,find,ls";
+/// Read-only tools plus file edits, without a shell.
+const PI_WORKSPACE_TOOLS: &str = "read,grep,find,ls,edit,write";
+
+/// What a permission mode means for a tool that cannot ask, in words for the session log.
+fn gate_note(tool: CliTool, gate_mode: &str) -> Option<&'static str> {
+    if tool != CliTool::Pi {
+        return None;
+    }
+    Some(match gate_mode {
+        "free" => "Pi has all of its tools. It does not ask before using them.",
+        "workspace" => {
+            "Pi cannot ask before acting, so it is limited to reading and editing files: no shell, and no project-local extensions."
+        }
+        _ => {
+            "Pi cannot ask before acting, so it is limited to reading files: no edits, no shell, and no project-local extensions. Change the permission mode to allow more."
+        }
+    })
+}
+
+/// Command-line arguments for one embedded CLI session.
+fn cli_args(tool: CliTool, is_turn: bool, prompt: &str, gate_mode: &str) -> Vec<String> {
+    let mut args: Vec<String> = Vec::new();
+    match tool {
+        CliTool::Claude => {
+            if is_turn {
+                args.push("-p".to_string());
+                args.push(prompt.to_string());
+            }
+            match gate_mode {
+                "free" => args.push("--dangerously-skip-permissions".to_string()),
+                "workspace" => {
+                    args.push("--permission-mode".to_string());
+                    args.push("acceptEdits".to_string());
+                }
+                _ => {}
+            }
+        }
+        CliTool::Pi => {
+            // Pi never asks before a tool runs, so the permission mode is applied by taking tools
+            // away instead. Project-local Pi extensions are code from the project: only `free`
+            // lets them load.
+            match gate_mode {
+                "free" => {}
+                "workspace" => {
+                    args.push("--no-approve".to_string());
+                    args.push("--tools".to_string());
+                    args.push(PI_WORKSPACE_TOOLS.to_string());
+                }
+                _ => {
+                    args.push("--no-approve".to_string());
+                    args.push("--tools".to_string());
+                    args.push(PI_READ_ONLY_TOOLS.to_string());
+                }
+            }
+            if is_turn {
+                args.push("-p".to_string());
+                // `--` so a prompt that starts with a dash is not read as an option.
+                args.push("--".to_string());
+                args.push(prompt.to_string());
+            }
+        }
+        CliTool::Codex => {
+            if is_turn {
+                args.push("exec".to_string());
+                match gate_mode {
+                    "free" => args.push("--dangerously-bypass-approvals-and-sandbox".to_string()),
+                    "workspace" => args.push("--full-auto".to_string()),
+                    _ => {}
+                }
+                args.push(prompt.to_string());
+            } else {
+                match gate_mode {
+                    "free" => args.push("--dangerously-bypass-approvals-and-sandbox".to_string()),
+                    "workspace" => args.push("--full-auto".to_string()),
+                    _ => {}
+                }
+            }
+        }
+    }
+    args
+}
+
 impl CliManager {
     async fn push_line(&self, stream: &str, text: String) {
         let mut guard = self.inner.lock().await;
@@ -194,45 +283,8 @@ impl CliManager {
     ) -> Result<(), String> {
         self.stop().await;
 
-        let mut args: Vec<String> = Vec::new();
         let is_turn = mode == "turn";
-        match tool {
-            CliTool::Claude => {
-                if is_turn {
-                    args.push("-p".to_string());
-                    args.push(prompt.to_string());
-                }
-                match gate_mode {
-                    "free" => args.push("--dangerously-skip-permissions".to_string()),
-                    "workspace" => {
-                        args.push("--permission-mode".to_string());
-                        args.push("acceptEdits".to_string());
-                    }
-                    _ => {}
-                }
-            }
-            CliTool::Codex => {
-                if is_turn {
-                    args.push("exec".to_string());
-                    match gate_mode {
-                        "free" => {
-                            args.push("--dangerously-bypass-approvals-and-sandbox".to_string())
-                        }
-                        "workspace" => args.push("--full-auto".to_string()),
-                        _ => {}
-                    }
-                    args.push(prompt.to_string());
-                } else {
-                    match gate_mode {
-                        "free" => {
-                            args.push("--dangerously-bypass-approvals-and-sandbox".to_string())
-                        }
-                        "workspace" => args.push("--full-auto".to_string()),
-                        _ => {}
-                    }
-                }
-            }
-        }
+        let args = cli_args(tool, is_turn, prompt, gate_mode);
 
         let direct_test = std::env::var("RECODE_TEST_CLI_DIRECT").as_deref() == Ok("1");
         let use_script_pty = !is_turn
@@ -288,6 +340,9 @@ impl CliManager {
                     gate_mode
                 ),
             );
+            if let Some(note) = gate_note(tool, gate_mode) {
+                Self::push_line_locked(&mut guard, "system", note.to_string());
+            }
             if !is_turn
                 && !prompt.trim().is_empty()
                 && let Some(ref mut s) = guard.stdin
@@ -414,6 +469,7 @@ impl CliManager {
         let guard = self.inner.lock().await;
         let claude_bin = CliTool::Claude.resolve_binary();
         let codex_bin = CliTool::Codex.resolve_binary();
+        let pi_bin = CliTool::Pi.resolve_binary();
         json!({
             "running": guard.running,
             "tool": guard.tool,
@@ -434,6 +490,12 @@ impl CliManager {
                     "label": "Codex CLI",
                     "installed": codex_bin.is_some(),
                     "path": codex_bin.as_ref().map(|p| p.display().to_string())
+                },
+                {
+                    "id": "pi",
+                    "label": "Pi",
+                    "installed": pi_bin.is_some(),
+                    "path": pi_bin.as_ref().map(|p| p.display().to_string())
                 }
             ]
         })
@@ -585,4 +647,77 @@ pub(crate) async fn clear_cli(State(state): State<Arc<Shared>>, headers: HeaderM
     let gate = current_gate(&state);
     let project = state.current_project();
     Json(state.cli_manager.snapshot(&gate, &project).await).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CliTool, cli_args, gate_note};
+
+    #[test]
+    fn pi_is_a_known_tool_and_shell_names_are_not() {
+        assert_eq!(CliTool::parse(" Pi "), Some(CliTool::Pi));
+        assert_eq!(CliTool::Pi.id(), "pi");
+        assert_eq!(CliTool::parse("bash"), None);
+    }
+
+    #[test]
+    fn pi_is_read_only_unless_the_permission_mode_allows_more() {
+        let ask = cli_args(CliTool::Pi, true, "review this", "ask");
+        assert_eq!(
+            ask,
+            [
+                "--no-approve",
+                "--tools",
+                "read,grep,find,ls",
+                "-p",
+                "--",
+                "review this"
+            ]
+        );
+        // An unknown mode must never widen what Pi can do.
+        assert_eq!(
+            cli_args(CliTool::Pi, true, "x", "something-new"),
+            cli_args(CliTool::Pi, true, "x", "ask")
+        );
+
+        let workspace = cli_args(CliTool::Pi, false, "", "workspace");
+        assert_eq!(
+            workspace,
+            ["--no-approve", "--tools", "read,grep,find,ls,edit,write"]
+        );
+        assert!(!workspace.iter().any(|arg| arg.contains("bash")));
+
+        assert_eq!(
+            cli_args(CliTool::Pi, true, "go", "free"),
+            ["-p", "--", "go"]
+        );
+    }
+
+    #[test]
+    fn a_pi_prompt_that_starts_with_a_dash_stays_a_prompt() {
+        let args = cli_args(CliTool::Pi, true, "--approve everything", "ask");
+        let separator = args.iter().position(|arg| arg == "--").unwrap();
+        assert_eq!(args[separator + 1], "--approve everything");
+        assert_eq!(args.len(), separator + 2);
+    }
+
+    #[test]
+    fn the_session_log_says_what_pi_was_limited_to() {
+        assert!(
+            gate_note(CliTool::Pi, "ask")
+                .unwrap()
+                .contains("reading files")
+        );
+        assert!(
+            gate_note(CliTool::Pi, "workspace")
+                .unwrap()
+                .contains("no shell")
+        );
+        assert!(
+            gate_note(CliTool::Pi, "free")
+                .unwrap()
+                .contains("does not ask")
+        );
+        assert_eq!(gate_note(CliTool::Claude, "ask"), None);
+    }
 }
