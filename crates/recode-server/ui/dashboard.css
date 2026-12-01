@@ -9484,3 +9484,76 @@ body.is-resizing * {
     padding-left: calc(var(--window-buttons-width) + 8px);
   }
 }
+
+/* ---- Sidebar icons ----------------------------------------------------------------------
+ * Each view has its own line icon, so the views can be told apart when the sidebar shows
+ * icons only. The orb stays as the logo.
+ */
+.rail-glyph,
+.rail-icon.rail-glyph,
+.rail-note-icon.rail-glyph {
+  display: block;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  filter: none;
+  opacity: 0.82;
+  color: inherit;
+  transition:
+    opacity 160ms ease,
+    color 160ms ease,
+    transform 160ms ease;
+}
+
+.rail-item:hover .rail-icon.rail-glyph,
+.rail-guard-pill:hover .rail-note-icon.rail-glyph,
+.rail-item.active .rail-icon.rail-glyph {
+  opacity: 1;
+  filter: none;
+  box-shadow: none;
+  transform: none;
+}
+
+.rail-item.active .rail-icon.rail-glyph {
+  color: var(--mint);
+}
+
+.rail-item:active .rail-icon.rail-glyph,
+.rail-guard-pill:active .rail-note-icon.rail-glyph {
+  transform: scale(0.92);
+}
+
+.rail-new-glyph {
+  width: 16px;
+  height: 16px;
+  flex-basis: 16px;
+}
+
+/* The Labs heading shows its icon only when there is no room for the word. */
+.rail-labs-glyph {
+  display: none;
+}
+
+@media (min-width: 781px) and (max-width: 1100px) {
+  .rail-labs-glyph {
+    display: block;
+  }
+  .rail-labs-toggle .rail-labs-chevron {
+    display: none;
+  }
+  .rail-new-chat-btn span {
+    display: none;
+  }
+}
+
+:root[data-theme-mode="light"] .rail-icon.rail-glyph,
+:root[data-theme-mode="light"] .rail-note-icon.rail-glyph {
+  box-shadow: none;
+}
+
+.rail-glyph.orb-spinning {
+  animation: none;
+}
