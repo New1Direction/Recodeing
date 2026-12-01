@@ -16,6 +16,7 @@ team and leaves the decision to apply a proposal with you.
 | Build it and run an offline demo | [Getting started](GETTING_STARTED.md) |
 | Follow a task through the swarm | [Swarm guide](SWARM_GUIDE.md) |
 | Follow a normal agent live or start it from an editor | [Live dashboard and editor launchers](DASHBOARD.md) |
+| Put a live wallpaper behind the dashboard, or write one | [Live wallpapers](WALLPAPERS.md) |
 | Use durable workspaces and goals | [Workspace guide](IMORB.md) |
 | Connect tools from another program or service | [MCP guide](MCP_GUIDE.md) |
 | Understand permissions and where data goes | [Safety and boundaries](SAFETY.md) |

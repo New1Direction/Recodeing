@@ -714,6 +714,8 @@ let onboardingDismissed = false;
 let liveFeedInitialized = false;
 let themeFilter = "all";
 let backdropEnabled = true;
+/** Live wallpaper controller, set once the page has its API headers. */
+let wallpaper = null;
 let sceneTimeOverride = "auto";
 let latestMeterSnapshot = { pct: "--", tokens: "0", cost: "$0.00" };
 let currentPermissionMode = "ask";
@@ -1096,6 +1098,9 @@ function resetStreaming() {
 }
 
 function setStatus(label, description = "One local agent session") {
+  // The wallpaper doubles as ambient status: it follows every status change.
+  wallpaper?.setStatus(label);
+  if (label === "Ready" && ui.state.textContent === "Working") wallpaper?.turnFinished();
   ui.state.textContent = label;
   ui["summary-state"].textContent = label;
   ui["summary-detail"].textContent = description;
@@ -4182,8 +4187,11 @@ function applyTheme(theme, fontOverride) {
     root.style.setProperty("--radius", `${rad}px`);
   }
 
+  // A live wallpaper replaces the theme's scene; the glass surfaces stay on for either.
+  const wallpaperActive = Boolean(wallpaper?.isActive());
   const rendered = Boolean(
-    theme.backdrop &&
+    !wallpaperActive &&
+      theme.backdrop &&
       backdropEnabled &&
       window.RecodeBackdrop?.render(
         ui["backdrop-layer"],
@@ -4192,7 +4200,8 @@ function applyTheme(theme, fontOverride) {
         latestMeterSnapshot,
       ),
   );
-  root.dataset.backdropActive = rendered ? "true" : "false";
+  root.dataset.backdropActive = rendered || wallpaperActive ? "true" : "false";
+  wallpaper?.refreshColors();
   if (ui["backdrop-layer"]) {
     ui["backdrop-layer"].hidden = !rendered;
     if (!rendered) {
@@ -4892,7 +4901,17 @@ async function bootStandaloneBrowserOs() {
   });
 }
 
+function initWallpaper() {
+  wallpaper = window.RecodeWallpaper?.init({ apiHeaders }) || null;
+  // Re-apply the theme when a wallpaper turns on or off so the scene and glass follow it.
+  window.addEventListener("recode:wallpaper-change", () => {
+    const current = loadedThemes.find((t) => t.id === activeThemeId) || loadedThemes[0];
+    if (current) applyTheme(current, activeFontOverride);
+  });
+}
+
 async function init() {
+  initWallpaper();
   renderOrchestratorUi("smart");
   renderEffortUi();
   const params = new URLSearchParams(window.location.search);

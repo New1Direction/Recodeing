@@ -113,6 +113,11 @@ impl Dirs {
         self.config.join("themes")
     }
 
+    /// The person's live wallpapers for the dashboard. Never read from a project.
+    pub fn user_wallpapers(&self) -> PathBuf {
+        self.config.join("wallpapers")
+    }
+
     pub fn user_sandboxes(&self) -> PathBuf {
         self.config.join("sandboxes")
     }
