@@ -81,8 +81,32 @@ struct Launch {
     }
 }
 
+/// Runs in the page before anything else. It tells the page it is inside the Mac app, so the
+/// page leaves room for the window buttons, and it lets the bare parts of the top bar and the
+/// top of the sidebar move the window, since there is no title bar to drag.
+private let shellScript = """
+    (() => {
+      document.documentElement.dataset.shell = "mac-app";
+      const BUSY = "button, a, input, select, textarea, summary, label, [role=button], [contenteditable], .dd";
+      const SIDEBAR_DRAG_HEIGHT = 46;
+      const isDragArea = (event) => {
+        const target = event.target;
+        if (!(target instanceof Element) || target.closest(BUSY)) return false;
+        if (target.closest(".topbar")) return true;
+        return Boolean(target.closest(".rail")) && event.clientY < SIDEBAR_DRAG_HEIGHT;
+      };
+      const tell = (what) => window.webkit?.messageHandlers?.recodeWindow?.postMessage(what);
+      document.addEventListener("mousedown", (event) => {
+        if (event.button === 0 && event.detail === 1 && isDragArea(event)) tell("drag");
+      });
+      document.addEventListener("dblclick", (event) => {
+        if (isDragArea(event)) tell("zoom");
+      });
+    })();
+    """
+
 final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate,
-    WKDownloadDelegate
+    WKDownloadDelegate, WKScriptMessageHandler, NSWindowDelegate
 {
     private var window: NSWindow!
     private var webView: WKWebView!
@@ -114,11 +138,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         let frame = NSRect(x: 0, y: 0, width: 1320, height: 880)
         window = NSWindow(
             contentRect: frame,
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
         window.title = "Recodeing"
         window.minSize = NSSize(width: 820, height: 560)
+        // The page fills the whole window and the window buttons sit over its top-left corner.
+        // An empty unified toolbar makes the button row tall enough to line up with the page's
+        // own top bar.
         window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.toolbar = NSToolbar()
+        window.toolbarStyle = .unified
+        window.delegate = self
         window.backgroundColor = backgroundColor
         window.appearance = NSAppearance(named: .darkAqua)
         window.isReleasedWhenClosed = false
@@ -127,6 +158,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
         let configuration = WKWebViewConfiguration()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: shellScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        configuration.userContentController.add(self, name: "recodeWindow")
         webView = WKWebView(frame: frame, configuration: configuration)
         webView.autoresizingMask = [.width, .height]
         webView.uiDelegate = self
@@ -318,6 +352,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         webView.isHidden = true
         status.stringValue = problem
         status.isHidden = false
+    }
+
+    // MARK: Window
+
+    /// "drag" and "zoom" from the page, only from Recodeing's own page.
+    func userContentController(
+        _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+    ) {
+        guard message.frameInfo.isMainFrame, isOwnPage(message.frameInfo.request.url),
+            let what = message.body as? String
+        else { return }
+        if what == "zoom" {
+            window.zoom(nil)
+        } else if what == "drag", let event = NSApp.currentEvent,
+            event.type == .leftMouseDown || event.type == .leftMouseDragged
+        {
+            window.performDrag(with: event)
+        }
+    }
+
+    /// Full screen has no window buttons, so the page takes its room back.
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        webView.evaluateJavaScript("document.documentElement.dataset.shellFullscreen = 'true'")
+    }
+
+    func windowWillExitFullScreen(_ notification: Notification) {
+        webView.evaluateJavaScript("delete document.documentElement.dataset.shellFullscreen")
     }
 
     // MARK: Page
