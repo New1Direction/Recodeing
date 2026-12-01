@@ -510,6 +510,36 @@ async fn the_model_list_keeps_listed_models_in_order() {
 }
 
 #[tokio::test]
+async fn a_model_list_with_long_per_model_text_is_read_and_a_huge_one_is_refused() {
+    // The real reply carries long text per model and is well over the sign-in reply limit.
+    let fake = FakeOpenAi::start().await;
+    let dir = TempDir::new().unwrap();
+    let auth = auth_at(&fake, &dir);
+    sign_in(&fake, &auth).await.unwrap();
+    let long_text = "x".repeat(700 * 1024);
+    let large = serde_json::json!({"models": [
+        {"slug": "gpt-6.2-sol", "display_name": "GPT-6.2 Sol", "visibility": "list",
+         "base_instructions": long_text},
+        {"slug": "gpt-6.1-sol", "display_name": "GPT-6.1 Sol", "visibility": "list",
+         "base_instructions": long_text},
+    ]})
+    .to_string();
+    assert!(large.len() > 1024 * 1024);
+    fake.with(|s| s.models = (200, large));
+    let models = auth.models().await.unwrap();
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[1].slug, "gpt-6.1-sol");
+
+    let huge = serde_json::json!({"models": [
+        {"slug": "a", "display_name": "A", "visibility": "list", "pad": "x".repeat(9 * 1024 * 1024)},
+    ]})
+    .to_string();
+    fake.with(|s| s.models = (200, huge));
+    let error = auth.models().await.unwrap_err().to_string();
+    assert!(error.contains("too large"), "{error}");
+}
+
+#[tokio::test]
 async fn disconnect_revokes_removes_the_tokens_and_keeps_the_registration() {
     let fake = FakeOpenAi::start().await;
     let dir = TempDir::new().unwrap();
