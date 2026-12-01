@@ -43,6 +43,7 @@ SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SUPPORT_DIR="$HOME/Library/Application Support/Recodeing"
 CONF="$SUPPORT_DIR/launch.conf"
 LOG="$HOME/Library/Logs/Recodeing.log"
+PID_FILE="$SUPPORT_DIR/desktop.pid"
 mkdir -p "$SUPPORT_DIR" "$(dirname "$LOG")"
 
 if [[ ! -f "$CONF" ]]; then
@@ -52,7 +53,8 @@ if [[ ! -f "$CONF" ]]; then
 # Until both project and model are set, the app opens the offline demo.
 #
 # project   the folder to work in
-# provider  anthropic, openai, gemini, openrouter or local
+# provider  anthropic, chatgpt, openai, gemini, openrouter or local
+#           (chatgpt uses a ChatGPT plan; sign in once from the Models button)
 # model     a model id your account can use
 #
 # The API key is not stored here. Connect a provider once from the Models button in the app,
@@ -81,10 +83,56 @@ if [[ $# -gt 0 ]]; then
   exec "$SELF_DIR/recode" desktop "$@" >> "$LOG" 2>&1
 fi
 
+# The log holds the private session link, so only the owner may read it.
+touch "$LOG"
+chmod 600 "$LOG"
+
+# Opens a session link in an app window. The link goes through a private page, as
+# `recode desktop` does, so it never appears in a process list.
+open_window() {
+  local link="$1" dir page bin
+  dir="$(mktemp -d "${TMPDIR:-/tmp}/recode-open-XXXXXX")"
+  chmod 700 "$dir"
+  page="$dir/open.html"
+  (umask 077 && printf '<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=%s"><title>Recodeing</title>\n' "$link" > "$page")
+  for bin in \
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" \
+    "/Applications/Arc.app/Contents/MacOS/Arc"; do
+    if [[ -x "$bin" ]]; then
+      "$bin" "--app=file://$page" > /dev/null 2>&1 &
+      disown
+      (sleep 30; rm -rf "$dir") > /dev/null 2>&1 &
+      disown
+      return 0
+    fi
+  done
+  open "$page"
+  (sleep 30; rm -rf "$dir") > /dev/null 2>&1 &
+  disown
+}
+
+# Opening the app while a session is running shows that session again instead of starting a
+# second one. The launcher itself always exits at once: it is a script, and macOS reports a
+# script that stays running behind a Dock icon as "not responding".
+if [[ -f "$PID_FILE" ]]; then
+  pid="$(cat "$PID_FILE" 2> /dev/null || true)"
+  if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2> /dev/null &&
+    ps -p "$pid" -o command= | grep -q "/recode desktop"; then
+    link="$(grep -oE 'http://127\.0\.0\.1:[0-9]+/#[0-9a-f]{64}' "$LOG" | tail -n 1 || true)"
+    if [[ -n "$link" ]]; then
+      printf '%s reopening the running session (pid %s)\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$pid" >> "$LOG"
+      open_window "$link"
+      exit 0
+    fi
+  fi
+  rm -f "$PID_FILE"
+fi
+
 if [[ -n "$project" && -d "$project" && -n "$model" ]]; then
   args=(desktop --exit-after-session --project "$project" --model "$model")
   case "$provider" in
-    anthropic | openai | gemini | openrouter | local) args+=(--provider "$provider") ;;
+    anthropic | chatgpt | openai | gemini | openrouter | local) args+=(--provider "$provider") ;;
   esac
   cd "$project"
 else
@@ -92,7 +140,9 @@ else
   cd "$HOME"
 fi
 printf '%s starting: recode %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "${args[*]}" >> "$LOG"
-exec "$SELF_DIR/recode" "${args[@]}" >> "$LOG" 2>&1
+nohup "$SELF_DIR/recode" "${args[@]}" < /dev/null >> "$LOG" 2>&1 &
+echo "$!" > "$PID_FILE"
+disown
 LAUNCHER
 chmod +x "$BUNDLE_DIR/Contents/MacOS/Recodeing"
 
@@ -123,6 +173,8 @@ cat > "$BUNDLE_DIR/Contents/Info.plist" <<PLIST
   <string>${VERSION}</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
+  <key>LSUIElement</key>
+  <true/>
   <key>NSHighResolutionCapable</key>
   <true/>
 </dict>
