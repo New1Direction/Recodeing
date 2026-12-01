@@ -475,7 +475,38 @@ async fn a_stream_that_never_completes_is_not_a_success() {
         .err()
         .unwrap();
     assert_eq!(error.code(), "stream_error");
-    let _ = completed_stream("m", "unused here");
+
+    // A JSON error body is described with OpenAI's own code, not as "not a stream".
+    fake.with(|s| {
+        s.responses = (
+            200,
+            "application/json".into(),
+            br#"{"error":{"code":"some_plan_code","message":"plain words"}}"#.to_vec(),
+        );
+    });
+    let error = provider
+        .stream(request("gpt-6.1-sol"), CancellationToken::new())
+        .await
+        .err()
+        .unwrap();
+    let text = error.to_string();
+    assert!(
+        text.contains("some_plan_code") && text.contains("plain words"),
+        "{text}"
+    );
+
+    // The real plan route does not always label its stream as an event stream. It is still
+    // read as one, and still has to complete.
+    for content_type in ["", "application/octet-stream", "text/plain"] {
+        fake.with(|s| {
+            s.responses = (200, content_type.into(), completed_stream("m", "unlabeled"));
+        });
+        let stream = provider
+            .stream(request("gpt-6.1-sol"), CancellationToken::new())
+            .await
+            .unwrap();
+        assert!(drain(stream).await.is_ok(), "{content_type:?}");
+    }
 }
 
 #[tokio::test]

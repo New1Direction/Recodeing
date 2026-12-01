@@ -934,6 +934,50 @@ pub(crate) async fn stream_plan(
     .await
 }
 
+/// How much of an unexpected JSON reply from the plan route is read to describe it.
+const MAX_PLAN_NOTICE_BYTES: usize = 64 * 1024;
+/// The longest piece of OpenAI's own wording that is repeated in an error.
+const MAX_PLAN_NOTICE_CHARS: usize = 200;
+
+/// Plain words for a JSON reply where a stream was expected, with OpenAI's error code and
+/// message when the body has them.
+fn plan_json_notice(body: &[u8]) -> String {
+    let plain = |text: &str| -> String {
+        text.chars()
+            .filter(|c| !c.is_control())
+            .take(MAX_PLAN_NOTICE_CHARS)
+            .collect()
+    };
+    let value: Option<Value> = serde_json::from_slice(body).ok();
+    let error = value.as_ref().and_then(|value| value.get("error"));
+    let code = error
+        .and_then(|error| error.get("code").or_else(|| error.get("type")))
+        .and_then(Value::as_str)
+        .map(plain);
+    let message = error
+        .and_then(|error| {
+            error
+                .get("message")
+                .and_then(Value::as_str)
+                .or(error.as_str())
+        })
+        .map(plain);
+    match (code, message) {
+        (Some(code), Some(message)) => {
+            format!(
+                "the ChatGPT plan answered with an error instead of a stream ({code}): {message}"
+            )
+        }
+        (None, Some(message)) => {
+            format!("the ChatGPT plan answered with an error instead of a stream: {message}")
+        }
+        (Some(code), None) => {
+            format!("the ChatGPT plan answered with an error instead of a stream ({code})")
+        }
+        (None, None) => "the ChatGPT plan answered with JSON instead of a stream".to_string(),
+    }
+}
+
 async fn send(
     base_url: &str,
     transport: &Transport,
@@ -957,20 +1001,29 @@ async fn send(
     let response_body = transport
         .post_json(&url, &headers, Bytes::from(body), classify, &cancel)
         .await?;
-    let is_sse = response_body
+    let content_type = response_body
         .headers()
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
-        .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/event-stream"));
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let is_json = content_type.contains("json");
+    // The plan route always streams, and it does not always label the stream. Anything that is
+    // not JSON is read as a stream: the decoder still accepts only a reply that completes.
+    let is_sse =
+        content_type.contains("text/event-stream") || (shape == Shape::ChatGptPlan && !is_json);
     if is_sse {
         let decoder = OpenAiResponsesDecoder::new(request.model);
         return Ok(decode_sse(response_body, decoder, cancel));
     }
     if shape == Shape::ChatGptPlan {
-        // The plan route only streams. A reply that is not a stream cannot be told apart from a
-        // finished one, so it is not accepted.
+        // A JSON body here is not a finished answer. Say what it was instead of guessing.
+        let body = response_body
+            .collect(MAX_PLAN_NOTICE_BYTES, &cancel)
+            .await
+            .unwrap_or_default();
         return Err(LlmError::Stream {
-            message: "the ChatGPT plan reply was not a stream".into(),
+            message: plan_json_notice(&body),
         });
     }
     let body = response_body.collect(MAX_RESPONSE, &cancel).await?;
