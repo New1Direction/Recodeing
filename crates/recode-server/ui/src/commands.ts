@@ -74,6 +74,14 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
     argHint: "[prompt]",
   },
   {
+    name: "pi",
+    aliases: [],
+    usage: "/pi [prompt]",
+    description: "Open embedded Pi CLI workspace (optional prompt)",
+    category: "agents",
+    argHint: "[prompt]",
+  },
+  {
     name: "browser",
     aliases: ["aside"],
     usage: "/browser [url]",
