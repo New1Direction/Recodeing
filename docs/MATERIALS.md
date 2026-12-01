@@ -61,6 +61,17 @@ shadow, and code and tool output keep a solid ground. On a pale, solid surface s
 the text and controls on that surface turn dark. Set **Protect text** to Never to turn the
 first of these off.
 
+## The sidebar and top bar as one pane
+
+When both the sidebar and the top bar have a material, they are drawn as one L-shaped pane with
+a curved inner corner, instead of two rounded panes that meet at a notch. The joined pane takes
+the sidebar's material.
+
+**Limits:** The top bar's own material is not shown while the two are joined, so a different
+top bar preset has no visible effect until the sidebar is hidden. The join is off below 781 px
+of width and when the sidebar is collapsed. It was looked at in Chrome and in the Mac app on one
+Mac, in dark mode, with one material.
+
 ## Saving and sharing
 
 - **Save as…** names the current material; **Duplicate** copies it; **Delete** removes one of

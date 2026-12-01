@@ -459,3 +459,61 @@
     transition: none;
   }
 }
+
+/* ---- One surface for the sidebar and the top bar ---------------------------------------- */
+
+.shell-merge {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.shell-merge[hidden] {
+  display: none;
+}
+
+.shell-merge-fill {
+  position: absolute;
+  inset: 0;
+  background: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--m-tint) var(--m-tint-pct), var(--panel, #12141b)) var(--m-opacity-pct),
+    transparent
+  );
+  -webkit-backdrop-filter: var(--m-backdrop);
+  backdrop-filter: var(--m-backdrop);
+}
+
+.shell-merge-rim {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.shell-merge-rim path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--m-border-color) var(--m-border-pct), transparent);
+  stroke-width: var(--m-border-width);
+}
+
+.shell-merge-front {
+  position: absolute;
+  inset: 0;
+}
+
+/* The joined pane paints the fill, the highlights and the edge for both hosts. */
+.mat-host.shell-merged > .mat-layer {
+  display: none;
+}
+
+.rail.mat-host.shell-merged {
+  border-top-right-radius: 0 !important;
+}
+
+.topbar.mat-host.shell-merged {
+  border-top-left-radius: 0 !important;
+  border-bottom-left-radius: 0 !important;
+}
