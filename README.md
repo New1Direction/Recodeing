@@ -1,6 +1,10 @@
 # Recodeing
 
-![The Recodeing dashboard: a chat thread, an inline diff bar and a completed agent turn.](docs/assets/live-dashboard.png)
+[![The Recodeing Mac app with a finished agent turn, while the live wallpaper and the glass material behind it change.](docs/assets/demo.gif)](https://github.com/New1Direction/Recodeing/releases/download/v0.6.0/recodeing-demo.mp4)
+
+*The Mac app, recorded as it ran: the offline demo's finished turn, with the live wallpaper and
+surface material changing behind it. The demo is scripted and calls no model. Click for the
+37-second film.*
 
 **A local coding agent written in Rust: a terminal assistant (`recode`), a loopback-only browser
 dashboard, and a multi-role swarm that proposes changes for you to review.**
