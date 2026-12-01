@@ -17,6 +17,7 @@ team and leaves the decision to apply a proposal with you.
 | Follow a task through the swarm | [Swarm guide](SWARM_GUIDE.md) |
 | Follow a normal agent live or start it from an editor | [Live dashboard and editor launchers](DASHBOARD.md) |
 | Put a live wallpaper behind the dashboard, or write one | [Live wallpapers](WALLPAPERS.md) |
+| Change what the dashboard's surfaces are made of | [Surface materials](MATERIALS.md) |
 | Use durable workspaces and goals | [Workspace guide](IMORB.md) |
 | Connect tools from another program or service | [MCP guide](MCP_GUIDE.md) |
 | Understand permissions and where data goes | [Safety and boundaries](SAFETY.md) |

@@ -8,6 +8,7 @@ orbd/scripts/check.sh
 python3 -B -m unittest discover -s examples -p 'test_*.py'
 node --test integrations/vscode/test/extension.test.js
 node --test crates/recode-server/tests/receipt.test.cjs
+node --test crates/recode-server/tests/material.test.cjs
 if command -v nvim >/dev/null 2>&1; then
   nvim_home=$(mktemp -d)
   trap 'rm -rf "$nvim_home"' EXIT

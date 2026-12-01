@@ -1,0 +1,167 @@
+"use strict";
+
+// Material schema: presets, validation of outside data, and import safety.
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const schema = require("../ui/material-schema.js");
+
+test("there are at least nine built-in materials and each differs from every other", () => {
+  assert.ok(schema.PRESETS.length >= 9);
+  const signatures = schema.PRESETS.map((preset) => JSON.stringify(preset.material));
+  assert.equal(new Set(signatures).size, schema.PRESETS.length);
+  assert.equal(new Set(schema.PRESETS.map((preset) => preset.id)).size, schema.PRESETS.length);
+});
+
+test("every built-in material is already valid, so validating it changes nothing", () => {
+  for (const preset of schema.PRESETS) {
+    assert.deepEqual(schema.validateMaterial(preset.material), preset.material, preset.id);
+  }
+});
+
+test("the default state leaves every surface to the theme", () => {
+  const state = schema.defaultState();
+  for (const surface of schema.SURFACES) assert.equal(state.surfaces[surface].preset, schema.THEME_PRESET);
+  assert.deepEqual(schema.validateState(state), { ok: true, state });
+});
+
+test("invisible really has no fill, border or shadow, and blur stays independent of opacity", () => {
+  const invisible = schema.findPreset("invisible").material;
+  assert.equal(invisible.opacity, 0);
+  assert.equal(invisible.borderWidth, 0);
+  assert.equal(invisible.shadow, 0);
+  const clearButBlurred = schema.validateMaterial({ opacity: 0, blur: 40 });
+  assert.equal(clearButBlurred.opacity, 0);
+  assert.equal(clearButBlurred.blur, 40);
+});
+
+test("numbers are clamped and snapped; bad values fall back to defaults", () => {
+  const material = schema.validateMaterial({
+    opacity: 9999,
+    blur: -5,
+    borderWidth: 1.3,
+    radius: "12px",
+    saturation: Number.NaN,
+    grain: Infinity,
+  });
+  assert.equal(material.opacity, 100);
+  assert.equal(material.blur, 0);
+  assert.equal(material.borderWidth, 1.5);
+  assert.equal(material.radius, schema.NUMBER_FIELDS.radius[3]);
+  assert.equal(material.saturation, schema.NUMBER_FIELDS.saturation[3]);
+  assert.equal(material.grain, schema.NUMBER_FIELDS.grain[3]);
+});
+
+test("colours must be #rrggbb; anything that could carry CSS or a URL is replaced", () => {
+  const hostile = [
+    "red",
+    "#fff",
+    "url(https://evil.example/x.png)",
+    "#12141b; background: url(//evil.example)",
+    "expression(alert(1))",
+    "var(--secret)",
+    "javascript:alert(1)",
+    123,
+    null,
+  ];
+  for (const value of hostile) {
+    const material = schema.validateMaterial({ tint: value, borderColor: value });
+    assert.equal(material.tint, schema.COLOR_FIELDS.tint[0], String(value));
+    assert.equal(material.borderColor, schema.COLOR_FIELDS.borderColor[0], String(value));
+  }
+  assert.equal(schema.validateMaterial({ tint: "#AABBCC" }).tint, "#aabbcc");
+});
+
+test("unknown fields never survive validation", () => {
+  const material = schema.validateMaterial({ opacity: 10, onclick: "alert(1)", style: "x", __proto__: { polluted: true } });
+  assert.deepEqual(Object.keys(material).sort(), Object.keys(schema.defaultMaterial()).sort());
+  const result = schema.validateState({ version: 1, script: "<script>alert(1)</script>", surfaces: { conversation: { preset: "frosted", html: "<img onerror=x>" } } });
+  assert.ok(result.ok);
+  assert.equal(JSON.stringify(result.state).includes("script"), false);
+  assert.equal(JSON.stringify(result.state).includes("onerror"), false);
+  assert.equal({}.polluted, undefined);
+});
+
+test("an import with markup in a name is cleaned to plain text", () => {
+  const result = schema.parseImport(
+    JSON.stringify({
+      version: 1,
+      customPresets: [{ id: "mine", name: '<img src=x onerror="alert(1)">Glass', material: { opacity: 30 } }],
+      surfaces: { conversation: { preset: "mine", material: { opacity: 30 } } },
+    }),
+  );
+  assert.ok(result.ok);
+  const [preset] = result.state.customPresets;
+  assert.equal(/[<>"=]/.test(preset.name), false);
+  assert.equal(result.state.surfaces.conversation.preset, "mine");
+});
+
+test("a surface that names an unknown preset falls back to the theme", () => {
+  const result = schema.validateState({ surfaces: { conversation: { preset: "does-not-exist" } } });
+  assert.equal(result.state.surfaces.conversation.preset, schema.THEME_PRESET);
+});
+
+test("custom presets are capped, need a plain id, and cannot shadow a built-in", () => {
+  const many = Array.from({ length: 80 }, (_, index) => ({ id: `p${index}`, name: `P${index}`, material: {} }));
+  assert.equal(schema.validateState({ customPresets: many }).state.customPresets.length, schema.MAX_CUSTOM_PRESETS);
+  const odd = schema.validateState({
+    customPresets: [
+      { id: "frosted", name: "Fake frosted", material: {} },
+      { id: "../etc", name: "Path", material: {} },
+      { id: "ok-one", name: "Fine", material: {} },
+      { id: "ok-one", name: "Duplicate", material: {} },
+    ],
+  }).state.customPresets;
+  assert.deepEqual(
+    odd.map((preset) => preset.id),
+    ["ok-one"],
+  );
+});
+
+test("a file from a newer version is refused, not half-read", () => {
+  const result = schema.validateState({ version: schema.VERSION + 1, surfaces: {} });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /newer version/);
+});
+
+test("imports that are not JSON, not objects, or too large are refused with a reason", () => {
+  assert.equal(schema.parseImport("not json").ok, false);
+  assert.equal(schema.parseImport("[1,2,3]").ok, false);
+  assert.equal(schema.parseImport("null").ok, false);
+  assert.equal(schema.parseImport(`{"pad":"${"x".repeat(300 * 1024)}"}`).ok, false);
+});
+
+test("a single shared material imports as a custom preset", () => {
+  const result = schema.parseImport(JSON.stringify({ name: "Sea glass", material: { opacity: 20, blur: 12, tint: "#113355" } }));
+  assert.ok(result.ok);
+  assert.equal(result.preset.name, "Sea glass");
+  assert.equal(result.preset.material.tint, "#113355");
+});
+
+test("layout and readability accept only their known values", () => {
+  const state = schema.validateState({ readability: "shout", layout: { width: 99999, mode: "sideways", compact: "yes" } }).state;
+  assert.equal(state.readability, "auto");
+  assert.equal(state.layout.width, schema.LAYOUT_WIDTH[1]);
+  assert.equal(state.layout.mode, "default");
+  assert.equal(state.layout.compact, false);
+});
+
+test("a workspace theme round-trips and carries only built-in scenes", () => {
+  const materials = schema.defaultState();
+  materials.surfaces.conversation = { preset: "liquid", material: schema.findPreset("liquid").material };
+  const theme = schema.buildWorkspaceTheme({
+    name: "Night pond",
+    theme: "tokyo-night",
+    font: "mono",
+    wallpaper: { source: "builtin:koi", dim: 20, blur: 4, reactive: false },
+    materials,
+  });
+  const parsed = schema.parseWorkspaceTheme(JSON.stringify(theme));
+  assert.ok(parsed.ok);
+  assert.deepEqual(parsed.theme, theme);
+  const local = schema.buildWorkspaceTheme({ wallpaper: { source: "file:/etc/passwd" }, materials });
+  assert.equal(local.wallpaper.source, "none");
+  assert.equal(schema.parseWorkspaceTheme(JSON.stringify({ format: "something-else" })).ok, false);
+  // parseImport also accepts a workspace theme and takes its materials.
+  assert.equal(schema.parseImport(JSON.stringify(theme)).state.surfaces.conversation.preset, "liquid");
+});

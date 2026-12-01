@@ -4903,6 +4903,7 @@ async function bootStandaloneBrowserOs() {
 
 function initWallpaper() {
   wallpaper = window.RecodeWallpaper?.init({ apiHeaders }) || null;
+  window.RecodeMaterialStudio?.init({ apiHeaders });
   // Re-apply the theme when a wallpaper turns on or off so the scene and glass follow it.
   window.addEventListener("recode:wallpaper-change", () => {
     const current = loadedThemes.find((t) => t.id === activeThemeId) || loadedThemes[0];
