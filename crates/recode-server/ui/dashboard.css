@@ -9443,3 +9443,44 @@ body.is-resizing * {
     align-items: center;
   }
 }
+
+/* ---- Inside the Mac app -----------------------------------------------------------------
+ * The app window has no title bar: the page fills it and the window buttons sit over the
+ * top-left corner. The sidebar leaves a row for them, and where there is no sidebar the top
+ * bar starts to their right. Full screen has no window buttons, so nothing moves there.
+ */
+:root[data-shell="mac-app"]:not([data-shell-fullscreen]) {
+  --window-buttons-row: 34px;
+  --window-buttons-width: 84px;
+}
+
+:root[data-shell="mac-app"]:not([data-shell-fullscreen]) .rail {
+  padding-top: calc(18px + var(--window-buttons-row));
+}
+
+:root[data-shell="mac-app"]:not([data-shell-fullscreen]) .app-shell.rail-collapsed .topbar {
+  padding-left: calc(var(--window-buttons-width) + 8px);
+}
+
+:root[data-shell="mac-app"] .topbar {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+@media (min-width: 781px) and (max-width: 1100px) {
+  /* The icon rail is narrower than the window buttons, so it widens to hold them. */
+  :root[data-shell="mac-app"]:not([data-shell-fullscreen]) .app-shell:not(.rail-collapsed) {
+    grid-template-columns: var(--window-buttons-width) minmax(0, 1fr);
+  }
+
+  :root[data-shell="mac-app"] .brand {
+    justify-content: center;
+    padding: 2px 0;
+  }
+}
+
+@media (max-width: 780px) {
+  :root[data-shell="mac-app"]:not([data-shell-fullscreen]) .topbar {
+    padding-left: calc(var(--window-buttons-width) + 8px);
+  }
+}
