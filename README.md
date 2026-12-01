@@ -40,7 +40,7 @@ latest one, checks its SHA-256 against the release, and puts `recode` in `~/.loc
 curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
 ```
 
-Read [`install.sh`](install.sh) first if you prefer; it is short. Set `RECODE_VERSION=v0.4.0` to
+Read [`install.sh`](install.sh) first if you prefer; it is short. Set `RECODE_VERSION=v0.5.0` to
 pin a release or `RECODE_INSTALL_DIR` to choose the directory. A Homebrew formula and an npm
 launcher exist in this repository ([`packaging/`](packaging/homebrew/recode.rb),
 [`packages/`](packages/recodeing/README.md)) but neither is published yet.
