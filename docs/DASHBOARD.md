@@ -88,17 +88,19 @@ The dashboard's permission mode is passed to each tool in the way that tool supp
 
 | Permission mode | Claude Code | Codex | Pi |
 | --- | --- | --- | --- |
-| Ask | Its own prompts | Its own prompts | Read-only tools (`read`, `grep`, `find`, `ls`); project-local extensions off |
-| Workspace | Edits accepted | `--full-auto` | The read-only tools plus `edit` and `write`; no shell; project-local extensions off |
+| Ask | Its own prompts | Its own prompts | Read-only tools (`read`, `grep`, `find`, `ls`); MCP servers, extensions and project-local Pi files off |
+| Workspace | Edits accepted | `--full-auto` | The read-only tools plus `edit` and `write`; no shell tool; MCP servers, extensions and project-local Pi files off |
 | Free | No prompts | No approvals and no sandbox | All tools |
 
 Pi does not ask before it uses a tool, so the mode is applied by taking tools away. The session
 log says which limit applied.
 
 **Limits:** These tools are other programs. Recodeing starts them and shows their output; it
-does not check what they run, and their work does not appear in the work receipt. Pi's
-tool limit also removes tools added by Pi extensions, so extensions that need the shell work
-only in Free mode. Pi cannot be chosen as the helper-agent runtime. The Pi arguments are covered
+does not check what they run, and their work does not appear in the work receipt. Outside Free
+mode Pi runs without its extensions and MCP servers, so anything that needs them works only in
+Free mode. The limit is on the tools the model can call: in an interactive Pi session, a line
+you type yourself that starts with `!` is still run by Pi as a shell command. In Workspace mode
+Pi can write any file you can, including files that another tool later treats as configuration. Pi cannot be chosen as the helper-agent runtime. The Pi arguments are covered
 by tests; a real Pi session was not run in automated tests.
 
 ## Before you send a task

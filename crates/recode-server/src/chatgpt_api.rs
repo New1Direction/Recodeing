@@ -116,6 +116,7 @@ pub(crate) fn plain_message(error: &ChatGptError) -> String {
         | ChatGptError::Protocol(_)
         | ChatGptError::Http { .. }
         | ChatGptError::Store { .. }
+        | ChatGptError::Settings(_)
         | ChatGptError::Random => {
             let text = error.to_string();
             let mut chars = text.chars();
@@ -326,7 +327,7 @@ impl ChatGptManager {
             })
             .filter(|url| !url.trim().is_empty());
         let endpoints = match user_base_url {
-            Some(url) => self.endpoints.clone().with_api_base_url(&url),
+            Some(url) => self.endpoints.clone().with_api_base_url(&url)?,
             None => self.endpoints.clone(),
         };
         let auth = ChatGptAuth::new(endpoints, dirs.chatgpt_auth_file(), &HttpOptions::default())?;

@@ -146,6 +146,11 @@ const PI_READ_ONLY_TOOLS: &str = "read,grep,find,ls";
 /// Read-only tools plus file edits, without a shell.
 const PI_WORKSPACE_TOOLS: &str = "read,grep,find,ls,edit,write";
 
+/// Flags for every mode except `free`. Pi's `--tools` list keeps MCP tools, and extensions can
+/// add tools of their own, so both are switched off or the tool list would not be a limit.
+/// `--no-approve` ignores Pi files inside the project.
+const PI_LIMITED_FLAGS: [&str; 3] = ["--no-approve", "--no-mcp", "--no-extensions"];
+
 /// What a permission mode means for a tool that cannot ask, in words for the session log.
 fn gate_note(tool: CliTool, gate_mode: &str) -> Option<&'static str> {
     if tool != CliTool::Pi {
@@ -154,10 +159,10 @@ fn gate_note(tool: CliTool, gate_mode: &str) -> Option<&'static str> {
     Some(match gate_mode {
         "free" => "Pi has all of its tools. It does not ask before using them.",
         "workspace" => {
-            "Pi cannot ask before acting, so it is limited to reading and editing files: no shell, and no project-local extensions."
+            "Pi cannot ask before acting, so its tools are limited to reading and editing files: no shell tool, no MCP servers and no extensions."
         }
         _ => {
-            "Pi cannot ask before acting, so it is limited to reading files: no edits, no shell, and no project-local extensions. Change the permission mode to allow more."
+            "Pi cannot ask before acting, so its tools are limited to reading files: no edits, no shell tool, no MCP servers and no extensions. Change the permission mode to allow more."
         }
     })
 }
@@ -187,12 +192,12 @@ fn cli_args(tool: CliTool, is_turn: bool, prompt: &str, gate_mode: &str) -> Vec<
             match gate_mode {
                 "free" => {}
                 "workspace" => {
-                    args.push("--no-approve".to_string());
+                    args.extend(PI_LIMITED_FLAGS.iter().map(ToString::to_string));
                     args.push("--tools".to_string());
                     args.push(PI_WORKSPACE_TOOLS.to_string());
                 }
                 _ => {
-                    args.push("--no-approve".to_string());
+                    args.extend(PI_LIMITED_FLAGS.iter().map(ToString::to_string));
                     args.push("--tools".to_string());
                     args.push(PI_READ_ONLY_TOOLS.to_string());
                 }
@@ -667,6 +672,8 @@ mod tests {
             ask,
             [
                 "--no-approve",
+                "--no-mcp",
+                "--no-extensions",
                 "--tools",
                 "read,grep,find,ls",
                 "-p",
@@ -683,8 +690,20 @@ mod tests {
         let workspace = cli_args(CliTool::Pi, false, "", "workspace");
         assert_eq!(
             workspace,
-            ["--no-approve", "--tools", "read,grep,find,ls,edit,write"]
+            [
+                "--no-approve",
+                "--no-mcp",
+                "--no-extensions",
+                "--tools",
+                "read,grep,find,ls,edit,write"
+            ]
         );
+        // The tool list alone keeps MCP tools, so every limited mode must also switch them off.
+        for mode in ["ask", "workspace", "something-new"] {
+            let args = cli_args(CliTool::Pi, false, "", mode);
+            assert!(args.iter().any(|arg| arg == "--no-mcp"), "{mode}");
+            assert!(args.iter().any(|arg| arg == "--no-extensions"), "{mode}");
+        }
         assert!(!workspace.iter().any(|arg| arg.contains("bash")));
 
         assert_eq!(
