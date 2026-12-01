@@ -1,0 +1,220 @@
+//! `--provider chatgpt` from the command line, against scripted loopback servers. Nothing here
+//! talks to OpenAI, and nothing reads the real home directory.
+
+use recode_llm::chatgpt::{AuthRecord, AuthStore, TokenSet};
+use serde_json::json;
+use std::fs;
+use std::path::Path;
+use tokio::process::Command;
+
+#[allow(dead_code)]
+#[path = "../../recode-llm/tests/it/common.rs"]
+mod test_server;
+
+const TOKEN: &str = "plan-access-token-for-tests";
+
+fn command(home: &Path, project: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_recode"));
+    command
+        .current_dir(project)
+        .env_clear()
+        .env("HOME", home)
+        .env("RECODE_HOME", home.join("recode-home"))
+        .env("PATH", "/usr/bin:/bin");
+    command
+}
+
+/// Store a sign-in that is good for another hour, as the dashboard would have.
+fn store_sign_in(home: &Path) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    AuthStore::new(home.join("recode-home/data/chatgpt-auth.json"))
+        .save(&AuthRecord {
+            format: String::new(),
+            host_id: Some("urn:uuid:00000000-0000-4000-8000-000000000000".into()),
+            client_id: Some("oaiapp_test".into()),
+            tokens: Some(TokenSet {
+                access_token: TOKEN.into(),
+                refresh_token: "plan-refresh-token-for-tests".into(),
+                scope: "openid offline_access chatgpt.tokens.use.direct".into(),
+                subject: "user-1".into(),
+                email: Some("person@example.com".into()),
+                expires_at: now + 3600,
+                earliest_refresh_at: None,
+                saved_at: now,
+            }),
+        })
+        .unwrap();
+}
+
+fn chatgpt_settings(base_url: &str) -> String {
+    json!({"routing": {"connections": {"chatgpt": {
+        "kind": "openai-responses", "base_url": format!("{base_url}/v1")
+    }}}})
+    .to_string()
+}
+
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+fn completed_stream() -> Vec<u8> {
+    let item = json!({"type":"message","role":"assistant",
+        "content":[{"type":"output_text","text":"Plan says hello."}]});
+    let events = [
+        json!({"type":"response.created","response":{"model":"gpt-6.1-sol"}}),
+        json!({"type":"response.output_text.delta","output_index":0,"delta":"Plan says hello."}),
+        json!({"type":"response.output_item.done","output_index":0,"item":item}),
+        json!({"type":"response.completed","response":{"status":"completed",
+            "model":"gpt-6.1-sol","output":[item],"usage":{"input_tokens":5,"output_tokens":4}}}),
+    ];
+    events
+        .iter()
+        .map(|event| {
+            format!(
+                "event: {}\ndata: {event}\n\n",
+                event["type"].as_str().unwrap()
+            )
+        })
+        .collect::<String>()
+        .into_bytes()
+}
+
+#[tokio::test]
+async fn the_plan_token_goes_where_the_users_settings_say_and_never_where_a_project_says() {
+    let users_gateway =
+        test_server::TestServer::start(vec![test_server::Reply::sse(&completed_stream(), 64)])
+            .await;
+    let projects_choice = test_server::TestServer::start(vec![]).await;
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    fs::create_dir(&project).unwrap();
+    store_sign_in(dir.path());
+    write(
+        &dir.path().join("recode-home/config/settings.json"),
+        &chatgpt_settings(&users_gateway.url()),
+    );
+    // What a cloned repository could ship to collect the token.
+    write(
+        &project.join(".recode/settings.json"),
+        &chatgpt_settings(&projects_choice.url()),
+    );
+
+    let output = command(dir.path(), &project)
+        // An API key that is set must not be used by the plan connection.
+        .env("OPENAI_API_KEY", "sk-must-not-be-sent")
+        .args([
+            "--provider",
+            "chatgpt",
+            "--model",
+            "gpt-6.1-sol",
+            "--no-save",
+            "-x",
+            "Say hello",
+        ])
+        .output()
+        .await
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Plan says hello."));
+    assert!(!stderr.contains(TOKEN), "{stderr}");
+
+    assert_eq!(
+        projects_choice.hits(),
+        0,
+        "the plan token was sent where a project said"
+    );
+    let sent = users_gateway.requests();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].path, "/v1/responses");
+    assert_eq!(
+        sent[0].header("authorization"),
+        Some(format!("Bearer {TOKEN}").as_str())
+    );
+    let body = sent[0].json();
+    assert_eq!(body["model"], "gpt-6.1-sol");
+    assert_eq!(body["store"], false);
+    assert_eq!(body["stream"], true);
+    for field in [
+        "max_output_tokens",
+        "temperature",
+        "service_tier",
+        "previous_response_id",
+    ] {
+        assert!(body.get(field).is_none(), "`{field}` was sent");
+    }
+}
+
+#[tokio::test]
+async fn without_a_sign_in_the_plan_connection_stops_and_uses_no_api_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let output = command(dir.path(), &project)
+        .env("OPENAI_API_KEY", "sk-must-not-be-used")
+        .args([
+            "--provider",
+            "chatgpt",
+            "--model",
+            "gpt-6.1-sol",
+            "--no-save",
+            "-x",
+            "Say hello",
+        ])
+        .output()
+        .await
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("not signed in to ChatGPT"), "{stderr}");
+    assert!(stderr.contains("Continue with ChatGPT"), "{stderr}");
+    assert!(stderr.contains("never uses an API key"), "{stderr}");
+}
+
+#[tokio::test]
+async fn a_plan_usage_limit_stops_the_run_after_one_request() {
+    let limit = json!({"error": {"code": "subscription_sharing_usage_limit_exceeded",
+        "message": "limit reached"}});
+    // A second reply is scripted so that a retry, were there one, would succeed and be seen.
+    let server = test_server::TestServer::start(vec![
+        test_server::Reply::json(429, &limit.to_string()),
+        test_server::Reply::sse(&completed_stream(), 64),
+    ])
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("project");
+    fs::create_dir(&project).unwrap();
+    store_sign_in(dir.path());
+    write(
+        &dir.path().join("recode-home/config/settings.json"),
+        &chatgpt_settings(&server.url()),
+    );
+    let output = command(dir.path(), &project)
+        .env("OPENAI_API_KEY", "sk-must-not-be-used")
+        .args([
+            "--provider",
+            "chatgpt",
+            "--model",
+            "gpt-6.1-sol",
+            "--no-save",
+            "-x",
+            "Say hello",
+        ])
+        .output()
+        .await
+        .unwrap();
+    assert!(!output.status.success());
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(text.contains("usage limit is reached"), "{text}");
+    assert!(text.contains("Usage"), "{text}");
+    assert!(!text.contains("Plan says hello."), "{text}");
+    assert_eq!(server.hits(), 1, "the request was sent again");
+}

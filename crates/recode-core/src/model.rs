@@ -374,6 +374,15 @@ pub enum LlmError {
     UnknownModel { connection: String, model: String },
     #[error("routing is not configured: {0}")]
     Routing(String),
+    /// The account's plan refused the request: its usage limit is reached, the plan may not be
+    /// used this way, or plan usage is switched off. `code` is the provider's own code. Never
+    /// retried, and never answered by another connection or another kind of credential.
+    #[error("{message}")]
+    Plan {
+        connection: String,
+        code: String,
+        message: String,
+    },
 }
 
 impl Coded for LlmError {
@@ -393,6 +402,7 @@ impl Coded for LlmError {
             LlmError::Cancelled => "cancelled",
             LlmError::UnknownModel { .. } => "unknown_model",
             LlmError::Routing(_) => "routing_error",
+            LlmError::Plan { .. } => "plan_refused",
         }
     }
 
@@ -480,6 +490,18 @@ mod tests {
             .retryable()
         );
         assert_eq!(LlmError::Incomplete.code(), "outcome_unknown");
+    }
+
+    #[test]
+    fn a_plan_refusal_has_its_own_code_and_is_never_retried() {
+        let error = LlmError::Plan {
+            connection: "chatgpt".into(),
+            code: "subscription_sharing_usage_limit_exceeded".into(),
+            message: "the plan's usage limit is reached".into(),
+        };
+        assert_eq!(error.code(), "plan_refused");
+        assert!(!error.retryable());
+        assert_eq!(error.to_string(), "the plan's usage limit is reached");
     }
 
     #[test]

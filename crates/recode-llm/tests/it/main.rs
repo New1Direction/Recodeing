@@ -8,6 +8,7 @@ mod common;
 
 mod anthropic_request;
 mod anthropic_stream;
+mod chatgpt;
 mod http_retry;
 mod openai_chat;
 mod openai_responses;

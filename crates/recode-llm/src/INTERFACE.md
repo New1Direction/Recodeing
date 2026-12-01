@@ -224,6 +224,49 @@ Replies are buffered, not streamed live; images, documents, server-side tools, r
 summaries and non-default request tempos are not supported.
 The adapter has local HTTP round-trip tests but has not been verified against the live service.
 
+## ChatGPT plan (`chatgpt/`)
+
+"Continue with ChatGPT": the `chatgpt` connection sends Responses requests with a ChatGPT plan's
+access token instead of an API key. `docs/CHATGPT_PLAN.md` is the guide for people; this is the
+part other crates build on.
+
+```rust
+let auth = ChatGptAuth::new(Endpoints::openai(), dirs.chatgpt_auth_file(), &http)?;
+let (attempt, url) = auth.begin_sign_in("http://127.0.0.1:1455/auth/callback").await?;
+// ... open `url` in the browser; a loopback listener receives the redirect ...
+auth.complete_sign_in(&attempt, &CallbackParams { state, code, error, client_id }).await?;
+let provider = ChatGptProvider::new(auth.clone(), &http)?;   // connection "chatgpt"
+```
+
+| Item | What it gives you |
+| --- | --- |
+| `chatgpt::Endpoints::openai()` | OpenAI's addresses. `Endpoints::at(auth_base, api_base)` is the seam for tests; `.with_api_base_url(url)` is for a gateway named in the user's own settings. No environment variable changes an address |
+| `ChatGptAuth::begin_sign_in(redirect_uri)` | Saves a host id if there is none, then returns a fresh `Attempt` (state, nonce, PKCE verifier) and the authorize address |
+| `ChatGptAuth::complete_sign_in(&attempt, &params)` | Checks the state first, then exchanges the code, checks the ID token (RS256 signature against the JWKS, issuer, audience, expiry, nonce) and the granted scope, and saves the tokens. `StateMismatch` means nothing was sent |
+| `ChatGptAuth::access_token()` | The bearer. Refreshes when under five minutes are left, never before `earliest_refresh_at` while the token works, one refresh at a time across tasks and processes |
+| `ChatGptAuth::models()` | `.models[]` entries with `visibility == "list"`, in order |
+| `ChatGptAuth::disconnect()` | Revokes when it can, removes the tokens either way, keeps the host id and issued client id. Returns `Revocation` |
+| `ChatGptAuth::account()` | The stored account's email, without a request |
+| `ChatGptProvider` | Family `openai-responses`, connection `chatgpt`. Price is unknown |
+| `ChatGptError` | `Coded`. `into_llm_error()` turns a missing or ended sign-in into `NoCredentials` for `chatgpt` |
+| `chatgpt::testkit::FakeOpenAi` | Feature `testkit`: a local fake of the sign-in and API hosts |
+
+Errors a caller will see from `ChatGptProvider::stream`: `NoCredentials` (not signed in, sign-in
+ended, plan scope missing), `Plan` with code `plan_refused` (usage limit, not eligible, plan
+usage refused; also when it arrives as `response.failed` after the stream began), and the usual
+ones. A `Plan` error is never retried.
+
+The router does not build this connection: it has no sign-in file to read. Hand it one with
+`router.with_provider(Arc::new(ChatGptProvider::new(auth, &http)?))` and route to
+`chatgpt/<model>`. A `routing.connections.chatgpt` entry in settings read by the router is an
+ordinary connection with its own key; it never receives the plan's token. The `recode` binary
+builds the provider itself for `--provider chatgpt`.
+
+**Limits:** Nothing here has been run against OpenAI's real service. The plan route rejects
+`max_output_tokens`, so the caller's output limit is not sent. There is no fallback to an API
+key and none to another connection. Extra headers from settings are not sent. The tokens are
+plain text in a `0600` file. The ID token is not kept, so `id_token_hint` is never sent.
+
 ## OpenAI-compatible Chat Completions
 
 `OpenAiChatProvider` sends text and function calls using a non-streaming Chat Completions request.
@@ -280,8 +323,8 @@ of a single event, longer than 64 MiB ends the stream with `LlmError::Stream`.
 - The Gemini adapter. Routes to that connection resolve, but requests fail with
   `routing is not configured: adapter not built`.
 - Image generation. The router resolves `sleeve` to an image model id; no adapter can call one.
-- OAuth token refresh, and reading the `ant` CLI's profile files. A token is taken from the
-  environment once.
+- OAuth token refresh for Anthropic, and reading the `ant` CLI's profile files. An Anthropic
+  token is taken from the environment once. (The ChatGPT plan sign-in does refresh; see above.)
 - `count_tokens`, the models list, cache pre-warm, compaction, context editing, mid-conversation
   tool changes, per-message effort, turn-scoped system messages, structured output and
   `tool_choice`: none of these Anthropic features is wired up.

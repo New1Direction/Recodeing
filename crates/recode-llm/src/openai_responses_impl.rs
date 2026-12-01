@@ -1,8 +1,9 @@
 //! Streaming, multimodal, and cross-provider mapping for the stateless OpenAI Responses API.
 
-use crate::conn::ConnectionSpec;
+use crate::conn::{ConnectionSpec, Secret};
 use crate::http::{
-    Flow, FrameDecoder, Transport, classify_generic, decode_sse, set_extra_headers, set_header,
+    Flow, FrameDecoder, HttpFailure, Transport, Verdict, classify_generic, decode_sse,
+    set_extra_headers, set_header,
 };
 use crate::json::ToolInput;
 use crate::sse::{SseFrame, SsePayload};
@@ -199,7 +200,39 @@ fn input_messages(messages: &[Message]) -> Result<Vec<Value>, LlmError> {
     Ok(input)
 }
 
-fn request_body(request: &ModelRequest) -> Result<Value, LlmError> {
+/// Which rules the request body follows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shape {
+    /// The Responses API with an API key.
+    Api,
+    /// ChatGPT plan usage: `store: false` and `stream: true` always, and none of the fields the
+    /// plan route rejects (`max_output_tokens`, a `service_tier` override and the rest of
+    /// [`PLAN_UNSUPPORTED_FIELDS`]).
+    ChatGptPlan,
+}
+
+/// Top-level request fields the ChatGPT plan route rejects. None of them may be sent.
+pub(crate) const PLAN_UNSUPPORTED_FIELDS: [&str; 17] = [
+    "background",
+    "conversation",
+    "max_output_tokens",
+    "max_tool_calls",
+    "metadata",
+    "moderation",
+    "multi_agent",
+    "previous_response_id",
+    "prompt",
+    "prompt_cache_retention",
+    "safety_identifier",
+    "service_tier",
+    "temperature",
+    "top_logprobs",
+    "top_p",
+    "truncation",
+    "user",
+];
+
+pub(crate) fn request_body(request: &ModelRequest, shape: Shape) -> Result<Value, LlmError> {
     let mut tools: Vec<Value> = request
         .tools
         .iter()
@@ -260,7 +293,90 @@ fn request_body(request: &ModelRequest) -> Result<Value, LlmError> {
     if request.tempo == Tempo::Brisk && model_caps.brisk {
         body["service_tier"] = json!("priority");
     }
+    if shape == Shape::ChatGptPlan
+        && let Some(fields) = body.as_object_mut()
+    {
+        for field in PLAN_UNSUPPORTED_FIELDS {
+            fields.remove(field);
+        }
+    }
     Ok(body)
+}
+
+/// Words for a plan error code, or `None` when the code is not one of the plan's.
+fn plan_message(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "subscription_sharing_usage_limit_exceeded" => {
+            "the ChatGPT plan's usage limit is reached. Check ChatGPT settings, Usage. The request was not retried and no API key was used"
+        }
+        "subscription_sharing_user_not_eligible" => {
+            "this ChatGPT account may not use its plan in this app. The request was not retried and no API key was used"
+        }
+        "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable" => {
+            "ChatGPT plan usage is not available right now. Nothing was retried; try again later"
+        }
+        "subscription_sharing_route_not_supported"
+        | "chatpass_v2_scope_not_authorized"
+        | "chatpass_v2_invalid_authorization_context" => {
+            "OpenAI refused ChatGPT plan usage for this app. The request was not retried and no API key was used"
+        }
+        _ => return None,
+    })
+}
+
+/// A plan refusal for `code`, when it is one of the plan's codes.
+fn plan_error(code: &str) -> Option<LlmError> {
+    plan_message(code).map(|message| LlmError::Plan {
+        connection: crate::chatgpt::CONNECTION.to_string(),
+        code: code.to_string(),
+        message: format!("{message} ({code})"),
+    })
+}
+
+/// Read a failed plan request. A plan refusal is final. So is every 429: the plan's usage
+/// limit arrives as one, and OpenAI says not to retry it. Only the two "unavailable" codes,
+/// which arrive as 503 before any work, are left to the transport's bounded retry.
+pub(crate) fn classify_plan(failure: &HttpFailure) -> Verdict {
+    let value: Option<Value> = serde_json::from_str(&failure.body).ok();
+    let code = value
+        .as_ref()
+        .and_then(|value| value.pointer("/error/code"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    match code {
+        "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable"
+            if failure.status == 503 =>
+        {
+            Verdict::retryable(LlmError::Overloaded {
+                connection: failure.connection.clone(),
+                status: failure.status,
+            })
+        }
+        "subscription_sharing_unsupported_capability" => {
+            let param = value
+                .as_ref()
+                .and_then(|value| value.pointer("/error/param"))
+                .and_then(Value::as_str)
+                .unwrap_or("not named");
+            Verdict::fatal(LlmError::InvalidRequest {
+                status: failure.status,
+                message: format!(
+                    "the ChatGPT plan route does not support part of this request (param: {param})"
+                ),
+            })
+        }
+        _ => match plan_error(code) {
+            Some(error) => Verdict::fatal(error),
+            None => {
+                let generic = classify_generic(failure);
+                if failure.status == 429 {
+                    Verdict::fatal(generic.error)
+                } else {
+                    generic
+                }
+            }
+        },
+    }
 }
 
 fn response(value: Value, requested_model: &str) -> Result<Completion, LlmError> {
@@ -668,6 +784,16 @@ impl FrameDecoder for OpenAiResponsesDecoder {
                 return Ok(Flow::Finished);
             }
             "response.failed" | "response.cancelled" => {
+                // A plan refusal can arrive after the stream began. It keeps its own code and
+                // is never retried.
+                if let Some(error) = value
+                    .pointer("/response/error/code")
+                    .or_else(|| value.pointer("/error/code"))
+                    .and_then(Value::as_str)
+                    .and_then(plan_error)
+                {
+                    return Err(error);
+                }
                 let message = value
                     .pointer("/response/error/message")
                     .or_else(|| value.pointer("/error/message"))
@@ -678,6 +804,14 @@ impl FrameDecoder for OpenAiResponsesDecoder {
                 });
             }
             "error" => {
+                if let Some(error) = value
+                    .pointer("/error/code")
+                    .or_else(|| value.get("code"))
+                    .and_then(Value::as_str)
+                    .and_then(plan_error)
+                {
+                    return Err(error);
+                }
                 let message = value
                     .pointer("/error/message")
                     .or_else(|| value.get("message"))
@@ -762,22 +896,66 @@ pub(crate) async fn stream(
         )?;
     }
     set_extra_headers(&mut headers, &spec.headers, &[])?;
-    let body = serde_json::to_vec(&request_body(&request)?)
+    send(
+        &spec.base_url,
+        transport,
+        headers,
+        request,
+        Shape::Api,
+        cancel,
+    )
+    .await
+}
+
+/// Send one ChatGPT plan request to `base_url` with `token` as the bearer and nothing else: no
+/// API key, and no extra headers from settings.
+pub(crate) async fn stream_plan(
+    base_url: &str,
+    transport: &Transport,
+    token: &Secret,
+    request: ModelRequest,
+    cancel: CancellationToken,
+) -> Result<EventStream, LlmError> {
+    let mut headers = HeaderMap::new();
+    set_header(
+        &mut headers,
+        "authorization",
+        &format!("Bearer {}", token.expose()),
+        true,
+    )?;
+    send(
+        base_url,
+        transport,
+        headers,
+        request,
+        Shape::ChatGptPlan,
+        cancel,
+    )
+    .await
+}
+
+async fn send(
+    base_url: &str,
+    transport: &Transport,
+    headers: HeaderMap,
+    request: ModelRequest,
+    shape: Shape,
+    cancel: CancellationToken,
+) -> Result<EventStream, LlmError> {
+    let body = serde_json::to_vec(&request_body(&request, shape)?)
         .map_err(|_| LlmError::Routing("could not encode OpenAI request".into()))?;
-    let base = spec.base_url.trim_end_matches('/');
+    let base = base_url.trim_end_matches('/');
     let url = if base.ends_with("/v1") {
         format!("{base}/responses")
     } else {
         format!("{base}/v1/responses")
     };
+    let classify: &(dyn Fn(&HttpFailure) -> Verdict + Send + Sync) = match shape {
+        Shape::Api => &classify_generic,
+        Shape::ChatGptPlan => &classify_plan,
+    };
     let response_body = transport
-        .post_json(
-            &url,
-            &headers,
-            Bytes::from(body),
-            &classify_generic,
-            &cancel,
-        )
+        .post_json(&url, &headers, Bytes::from(body), classify, &cancel)
         .await?;
     let is_sse = response_body
         .headers()
@@ -788,10 +966,112 @@ pub(crate) async fn stream(
         let decoder = OpenAiResponsesDecoder::new(request.model);
         return Ok(decode_sse(response_body, decoder, cancel));
     }
+    if shape == Shape::ChatGptPlan {
+        // The plan route only streams. A reply that is not a stream cannot be told apart from a
+        // finished one, so it is not accepted.
+        return Err(LlmError::Stream {
+            message: "the ChatGPT plan reply was not a stream".into(),
+        });
+    }
     let body = response_body.collect(MAX_RESPONSE, &cancel).await?;
     let value: Value = serde_json::from_slice(&body).map_err(|_| LlmError::Stream {
         message: "OpenAI response was not valid JSON".into(),
     })?;
     let completion = response(value, &request.model)?;
     buffered_events(completion, request.model)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use recode_core::{Channel, Coded};
+    use reqwest::header::HeaderMap;
+
+    fn request() -> ModelRequest {
+        let mut request = ModelRequest::simple(
+            "gpt-6.1-sol",
+            Channel::Main,
+            "be brief",
+            vec![Message::user("hi")],
+        );
+        request.tempo = Tempo::Brisk;
+        request
+    }
+
+    #[test]
+    fn a_plan_request_streams_is_not_stored_and_has_no_rejected_field() {
+        let body = request_body(&request(), Shape::ChatGptPlan).unwrap();
+        assert_eq!(body["store"], false);
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["instructions"], "be brief");
+        assert!(body["input"].is_array());
+        for field in PLAN_UNSUPPORTED_FIELDS {
+            assert!(body.get(field).is_none(), "{field} was sent");
+        }
+        // The API-key shape keeps its output limit.
+        let api = request_body(&request(), Shape::Api).unwrap();
+        assert!(api.get("max_output_tokens").is_some());
+    }
+
+    #[test]
+    fn system_messages_never_become_system_items() {
+        let mut request = request();
+        request.messages.push(Message::harness("a note"));
+        let body = request_body(&request, Shape::ChatGptPlan).unwrap();
+        for item in body["input"].as_array().unwrap() {
+            assert_ne!(item["role"], "system");
+        }
+    }
+
+    fn failure(status: u16, body: &str) -> HttpFailure {
+        HttpFailure {
+            status,
+            headers: HeaderMap::new(),
+            body: body.to_string(),
+            connection: "chatgpt".into(),
+        }
+    }
+
+    #[test]
+    fn the_usage_limit_is_a_plan_refusal_that_is_not_retried() {
+        let verdict = classify_plan(&failure(
+            429,
+            r#"{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"x"}}"#,
+        ));
+        assert!(!verdict.retry);
+        assert_eq!(verdict.error.code(), "plan_refused");
+        assert!(!verdict.error.retryable());
+        let text = verdict.error.to_string();
+        assert!(text.contains("Usage"), "{text}");
+        assert!(
+            text.contains("subscription_sharing_usage_limit_exceeded"),
+            "{text}"
+        );
+
+        let not_eligible = classify_plan(&failure(
+            403,
+            r#"{"error":{"code":"subscription_sharing_user_not_eligible"}}"#,
+        ));
+        assert!(!not_eligible.retry);
+        assert_eq!(not_eligible.error.code(), "plan_refused");
+    }
+
+    #[test]
+    fn no_429_is_retried_on_the_plan_route_but_unavailable_503_may_be() {
+        let unknown = classify_plan(&failure(429, r#"{"detail":"slow down"}"#));
+        assert!(!unknown.retry);
+        assert_eq!(unknown.error.code(), "rate_limited");
+        let unavailable = classify_plan(&failure(
+            503,
+            r#"{"error":{"code":"subscription_sharing_usage_unavailable"}}"#,
+        ));
+        assert!(unavailable.retry);
+        assert_eq!(unavailable.error.code(), "overloaded");
+        let capability = classify_plan(&failure(
+            400,
+            r#"{"error":{"code":"subscription_sharing_unsupported_capability","param":"temperature"}}"#,
+        ));
+        assert!(!capability.retry);
+        assert!(capability.error.to_string().contains("temperature"));
+    }
 }

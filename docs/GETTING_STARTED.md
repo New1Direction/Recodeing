@@ -71,7 +71,18 @@ For a running OpenAI-compatible model server on this machine, use
 To use a different loopback port, set `RECODE_LOCAL_CHAT_URL`, for example
 `http://127.0.0.1:1234/v1`. The endpoint cannot name a remote host, include credentials, or have
 a query or fragment. Start the server and install its model separately. For OpenRouter, set
-`OPENROUTER_API_KEY` and use `--provider openrouter --model PROVIDER/MODEL`.
+`OPENROUTER_API_KEY` and use `--provider openrouter --model PROVIDER/MODEL`. For Gemini, set
+`GEMINI_API_KEY` (or `GOOGLE_API_KEY`) and use `--provider gemini --model YOUR_GEMINI_MODEL`.
+
+Keys can also be saved from the dashboard's Models panel instead of the environment; see
+[the dashboard guide](DASHBOARD.md#connect-a-provider-in-the-models-panel). The panel takes API
+keys only. It has no field for a Claude subscription token.
+
+To use a ChatGPT plan instead of an API key, sign in once from the Models panel
+(**Continue with ChatGPT**) and then use `--provider chatgpt --model MODEL_FROM_YOUR_PLAN`. This
+is a separate provider from `openai`: it never uses `OPENAI_API_KEY`, and it stops instead of
+falling back when the plan refuses a request. See [Use a ChatGPT plan](CHATGPT_PLAN.md) for what
+is sent where and for its limits; it has not been run against OpenAI's real service.
 
 **Provider limits:** The chat adapter uses buffered text and function calls, not live token
 streaming, images, or reasoning controls. It has been tested with a scripted local server, not a

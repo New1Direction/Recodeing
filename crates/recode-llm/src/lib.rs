@@ -10,6 +10,7 @@
 //! | [`anthropic`] | The Anthropic Messages adapter |
 //! | [`openai_responses`] | The OpenAI Responses adapter (buffered text and function calls) |
 //! | [`openai_chat`] | Live SSE streaming and buffered JSON fallback over Chat Completions |
+//! | [`chatgpt`] | "Continue with ChatGPT": sign-in, token refresh and the `chatgpt` connection |
 //! | [`gemini`] | Google Gemini adapter (`streamGenerateContent?alt=sse`) |
 //! | [`mock`] | [`MockProvider`]: a scripted provider for the whole product's tests |
 //! | [`caps`] | The table of known models: limits, efforts, prices |
@@ -22,11 +23,13 @@
 //!
 //! - The OpenAI Responses adapter buffers replies and does not support images or server-side
 //!   tools. Live providers have not been tested here.
-//! - Nothing here stores, logs or prints a key. Nothing here writes to disk.
+//! - Nothing here stores, logs or prints a key. Only [`chatgpt`] writes to disk: the ChatGPT
+//!   sign-in file, owner-only, at the path its caller gives.
 //! - All async functions must run inside a tokio runtime.
 
 pub mod anthropic;
 pub mod caps;
+pub mod chatgpt;
 pub mod conn;
 pub mod gemini;
 pub mod http;
@@ -40,6 +43,7 @@ pub mod routing;
 pub mod sse;
 
 pub use anthropic::{AnthropicOptions, AnthropicProvider, ThinkingConfig};
+pub use chatgpt::{ChatGptAuth, ChatGptError, ChatGptProvider};
 pub use conn::{ConnectionSpec, Secret};
 pub use gemini::GeminiProvider;
 pub use http::{HttpOptions, RetryPolicy};

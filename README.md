@@ -18,7 +18,7 @@ what was not. See the [launch checklist](docs/LAUNCH_CHECKLIST.md) for open work
 | Area | What you get | How far it has been checked |
 | --- | --- | --- |
 | Terminal agent | `recode` runs one agent in your project, as a terminal UI, a plain REPL or a one-shot `-x` run with JSON output. | Covered by the test suite with a mock provider and local test servers. |
-| Model providers | `--provider anthropic`, `openai`, `openrouter` or `local` (an OpenAI-compatible server). | Tested against recorded and scripted responses. The chat adapter has not been verified against a real gateway. |
+| Model providers | `--provider anthropic`, `openai`, `gemini`, `openrouter`, `local` (an OpenAI-compatible server) or `chatgpt` (a [ChatGPT plan](docs/CHATGPT_PLAN.md) instead of an API key). | Tested against recorded and scripted responses. The chat adapter has not been verified against a real gateway. ChatGPT plan usage is a preview at OpenAI and has not been run against the real service. |
 | Permissions | `--gate ask` asks before changes; `--booth required` runs shell commands in an OS sandbox that restricts writes and network, not reads. | The CLI default is `--gate free --booth off`. Pass both flags on any project you care about. |
 | Dashboard | `recode dashboard` serves a single-session page on `127.0.0.1` with chat, a file editor, saved sessions, Git worktree threads and a sandbox terminal. | The offline demo was run by hand on macOS. The server is covered by tests; the page itself has few. |
 | Local swarm | Two scouts read a filtered copy, a builder edits a separate copy, a reviewer reports. Nothing is applied until you apply a plan. | Scripted runs only. Fixed responses exercise the workflow, not model quality. |
@@ -311,6 +311,7 @@ evidence, and limitations.
 | [Swarm guide](docs/SWARM_GUIDE.md) | Follow a local task from investigation to handoff |
 | [Workspace guide](docs/IMORB.md) | Set up and follow durable goals |
 | [Live dashboard and editors](docs/DASHBOARD.md) | Run the local dashboard and launch it from VS Code or Neovim |
+| [Use a ChatGPT plan](docs/CHATGPT_PLAN.md) | Sign in with ChatGPT instead of an API key: what is sent where, and its limits |
 | [Product direction](docs/PRODUCT_DIRECTION.md) | The everyday experience we are aiming for and how to measure it |
 | [Safety and boundaries](docs/SAFETY.md) | Permissions, copies, model providers, and data |
 | [FAQ](docs/FAQ.md) · [CLI reference](docs/REFERENCE.md) | Answers, commands, and implementation limits |

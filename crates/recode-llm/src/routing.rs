@@ -42,6 +42,9 @@
 //!   in this file. They are not benchmarks.
 //! - A route to a connection is checked for credentials when it is resolved, not for whether the
 //!   model exists. A wrong model id is reported by the provider on the first request.
+//! - The ChatGPT plan connection (`chatgpt`) is not a built-in here, because the router has no
+//!   sign-in file to read. Register a [`crate::ChatGptProvider`] with [`Router::with_provider`].
+//!   A `chatgpt` entry in settings is an ordinary connection and never gets the plan's token.
 
 use crate::anthropic::{self, AnthropicOptions, AnthropicProvider, ThinkingConfig};
 use crate::caps::{self, ModelKind};

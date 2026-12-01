@@ -6,6 +6,7 @@ mod arena_api;
 mod aside_api;
 mod automations_api;
 mod changes_api;
+mod chatgpt_api;
 mod cli_api;
 mod files_api;
 mod materials_api;
@@ -72,6 +73,10 @@ static MATERIAL_RENDER_JS_ASSET: CachedAsset =
     CachedAsset::new(include_bytes!("../ui/material-render.js"));
 static MATERIAL_STUDIO_JS_ASSET: CachedAsset =
     CachedAsset::new(include_bytes!("../ui/material-studio.js"));
+static MODELS_PANEL_CSS_ASSET: CachedAsset =
+    CachedAsset::new(include_bytes!("../ui/models-panel.css"));
+static MODELS_PANEL_JS_ASSET: CachedAsset =
+    CachedAsset::new(include_bytes!("../ui/models-panel.js"));
 static COMMANDS_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/commands.js"));
 static WEBMCP_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/webmcp.js"));
 static ASIDE_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/aside.js"));
@@ -246,6 +251,7 @@ pub(crate) struct Shared {
     pub(crate) automation_manager: Arc<automations_api::AutomationManager>,
     pub(crate) wallpaper_manager: Arc<wallpaper_api::WallpaperManager>,
     pub(crate) dirs_override: Option<recode_core::paths::Dirs>,
+    pub(crate) chatgpt: Arc<chatgpt_api::ChatGptManager>,
 }
 
 impl Shared {
@@ -337,6 +343,7 @@ impl Dashboard {
             automation_manager: Arc::new(automations_api::AutomationManager::default()),
             wallpaper_manager: Arc::new(wallpaper_api::WallpaperManager::default()),
             dirs_override: None,
+            chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
         });
         Ok(Self {
             listener,
@@ -409,6 +416,8 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/material-schema.js", get(material_schema_js))
         .route("/material-render.js", get(material_render_js))
         .route("/material-studio.js", get(material_studio_js))
+        .route("/models-panel.css", get(models_panel_css))
+        .route("/models-panel.js", get(models_panel_js))
         .route(
             "/api/appearance/materials",
             get(materials_api::get_materials)
@@ -505,6 +514,9 @@ fn router(state: Arc<Shared>) -> Router {
             "/api/providers/connect",
             post(providers_api::connect_provider),
         )
+        .route("/api/providers/chatgpt/start", post(chatgpt_api::start))
+        .route("/api/providers/chatgpt/status", get(chatgpt_api::status))
+        .route("/api/providers/chatgpt/cancel", post(chatgpt_api::cancel))
         .route(
             "/api/models/custom",
             post(providers_api::manage_custom_model),
@@ -810,6 +822,22 @@ async fn material_css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> R
         &state,
         "text/css; charset=utf-8",
         &MATERIAL_CSS_ASSET,
+    )
+}
+async fn models_panel_css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(
+        &headers,
+        &state,
+        "text/css; charset=utf-8",
+        &MODELS_PANEL_CSS_ASSET,
+    )
+}
+async fn models_panel_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        &MODELS_PANEL_JS_ASSET,
     )
 }
 async fn material_schema_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
@@ -1138,7 +1166,7 @@ mod tests {
     use recode_core::{Gain, Message, ModelRef};
     use recode_store::{NewTake, Store};
 
-    fn test_state(mode: &str, db_path: Option<PathBuf>) -> Arc<Shared> {
+    pub(crate) fn test_state(mode: &str, db_path: Option<PathBuf>) -> Arc<Shared> {
         let live_manager = if mode == "live" {
             Some(Arc::new(session::LiveSessionManager::new(
                 Some("anthropic".into()),
@@ -1204,10 +1232,11 @@ mod tests {
             automation_manager: Arc::new(automations_api::AutomationManager::default()),
             wallpaper_manager: Arc::new(wallpaper_api::WallpaperManager::default()),
             dirs_override: None,
+            chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
         })
     }
 
-    fn temp_dirs(root: &std::path::Path) -> recode_core::paths::Dirs {
+    pub(crate) fn temp_dirs(root: &std::path::Path) -> recode_core::paths::Dirs {
         recode_core::paths::Dirs {
             home: root.to_path_buf(),
             config: root.join("config"),
@@ -1606,7 +1635,9 @@ mod tests {
         assert!(project.join("pwned").exists());
     }
 
-    async fn spawn_test_server(mut state: Shared) -> (String, String, tokio::task::JoinHandle<()>) {
+    pub(crate) async fn spawn_test_server(
+        mut state: Shared,
+    ) -> (String, String, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let addr = listener.local_addr().unwrap();
         let host = format!("127.0.0.1:{}", addr.port());
@@ -2049,7 +2080,7 @@ mod tests {
             .unwrap();
         assert_eq!(prov.status(), StatusCode::OK);
         let pjson: Value = prov.json().await.unwrap();
-        assert_eq!(pjson["providers"].as_array().unwrap().len(), 4);
+        assert_eq!(pjson["providers"].as_array().unwrap().len(), 6);
         assert!(pjson["models"].as_array().unwrap().len() >= 10);
 
         let new_resp = client
