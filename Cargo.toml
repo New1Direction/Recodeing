@@ -4,7 +4,7 @@ members = ["crates/*", "orbd", "orbd/runner"]
 default-members = ["crates/recode", "orbd", "orbd/runner"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT OR Apache-2.0"
