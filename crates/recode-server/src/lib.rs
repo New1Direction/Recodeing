@@ -8,6 +8,7 @@ mod automations_api;
 mod changes_api;
 mod cli_api;
 mod files_api;
+mod materials_api;
 mod permissions_api;
 mod project_fs;
 mod protein_api;
@@ -64,6 +65,13 @@ static BACKDROP_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/b
 static WALLPAPER_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/wallpaper.js"));
 static WALLPAPER_SCENES_JS_ASSET: CachedAsset =
     CachedAsset::new(include_bytes!("../ui/wallpaper-scenes.js"));
+static MATERIAL_CSS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/material.css"));
+static MATERIAL_SCHEMA_JS_ASSET: CachedAsset =
+    CachedAsset::new(include_bytes!("../ui/material-schema.js"));
+static MATERIAL_RENDER_JS_ASSET: CachedAsset =
+    CachedAsset::new(include_bytes!("../ui/material-render.js"));
+static MATERIAL_STUDIO_JS_ASSET: CachedAsset =
+    CachedAsset::new(include_bytes!("../ui/material-studio.js"));
 static COMMANDS_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/commands.js"));
 static WEBMCP_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/webmcp.js"));
 static ASIDE_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/aside.js"));
@@ -397,6 +405,16 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/backdrop.js", get(backdrop_js))
         .route("/wallpaper.js", get(wallpaper_js))
         .route("/wallpaper-scenes.js", get(wallpaper_scenes_js))
+        .route("/material.css", get(material_css))
+        .route("/material-schema.js", get(material_schema_js))
+        .route("/material-render.js", get(material_render_js))
+        .route("/material-studio.js", get(material_studio_js))
+        .route(
+            "/api/appearance/materials",
+            get(materials_api::get_materials)
+                .post(materials_api::save_materials)
+                .delete(materials_api::delete_materials),
+        )
         .route("/wallpaper/t/{ticket}", get(wallpaper_api::serve_ticket))
         .route("/api/wallpapers", get(wallpaper_api::list_wallpapers))
         .route(
@@ -784,6 +802,38 @@ async fn backdrop_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Re
         &state,
         "text/javascript; charset=utf-8",
         &BACKDROP_JS_ASSET,
+    )
+}
+async fn material_css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(
+        &headers,
+        &state,
+        "text/css; charset=utf-8",
+        &MATERIAL_CSS_ASSET,
+    )
+}
+async fn material_schema_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        &MATERIAL_SCHEMA_JS_ASSET,
+    )
+}
+async fn material_render_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        &MATERIAL_RENDER_JS_ASSET,
+    )
+}
+async fn material_studio_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        &MATERIAL_STUDIO_JS_ASSET,
     )
 }
 async fn wallpaper_scenes_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
@@ -1204,6 +1254,103 @@ mod tests {
         // The description comes from the comment line, not from running the script.
         assert!(text.contains("Static text"));
         assert!(!text.contains("from-run"));
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn materials_are_saved_globally_and_per_project_outside_the_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let mut state =
+            Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
+        state.config.project = project.clone();
+        state.project_dir = std::sync::RwLock::new(project.clone());
+        state.dirs_override = Some(temp_dirs(&temp.path().join("recode-home")));
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+        let url = format!("{base}/api/appearance/materials");
+
+        assert_eq!(
+            client.get(&url).send().await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+        let empty: Value = client
+            .get(&url)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(empty["global"].is_null() && empty["project"].is_null());
+
+        for (scope, marker) in [("global", "everywhere"), ("project", "here")] {
+            let saved = client
+                .post(&url)
+                .header("Origin", &base)
+                .bearer_auth(&token)
+                .json(&json!({ "scope": scope, "state": { "version": 1, "marker": marker } }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(saved.status(), StatusCode::OK);
+        }
+        let both: Value = client
+            .get(&url)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(both["global"]["marker"], "everywhere");
+        assert_eq!(both["project"]["marker"], "here");
+        // Stored in the user's config folder; nothing is written into the project.
+        assert!(
+            temp.path()
+                .join("recode-home/config/materials.json")
+                .is_file()
+        );
+        assert!(!project.join(".recode").exists());
+
+        for bad in [
+            json!({ "scope": "elsewhere", "state": {} }),
+            json!({ "scope": "global", "state": "not an object" }),
+        ] {
+            let refused = client
+                .post(&url)
+                .header("Origin", &base)
+                .bearer_auth(&token)
+                .json(&bad)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+        }
+
+        let removed = client
+            .delete(format!("{url}?scope=project"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(removed.status(), StatusCode::OK);
+        let after: Value = client
+            .get(&url)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(after["project"].is_null());
+        assert_eq!(after["global"]["marker"], "everywhere");
 
         server.abort();
     }
