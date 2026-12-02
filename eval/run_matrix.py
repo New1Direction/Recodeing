@@ -6,6 +6,7 @@ import json
 import os
 import random
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -85,6 +86,16 @@ def cli_version_of(exe: str) -> str:
         return "unknown"
 
 
+def _kill_proc_tree(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
 def _maybe_trigger_mutation(
     task: TaskSpec,
     workdir: Path,
@@ -125,7 +136,10 @@ def _maybe_trigger_mutation(
                 matched = True
                 break
     if matched:
-        task.mid_task_mutation(workdir)
+        try:
+            task.mid_task_mutation(workdir)
+        except AssertionError:
+            return mutated_count
         return mutated_count + 1
     return mutated_count
 
@@ -178,15 +192,13 @@ def _run_recode_trial(
         text=True,
         bufsize=1,
         env=env,
+        start_new_session=True,
     )
 
     def watchdog() -> None:
         nonlocal timed_out
         timed_out = True
-        try:
-            proc.kill()
-        except OSError:
-            pass
+        _kill_proc_tree(proc)
 
     timer = threading.Timer(timeout_s, watchdog)
     timer.daemon = True
@@ -285,8 +297,16 @@ def _run_recode_trial(
                     metrics["runner_error"] = str(ev.get("error") or "execution_error")
     finally:
         timer.cancel()
-        stderr_text = proc.stderr.read() if proc.stderr else ""
-        proc.wait()
+        if proc.poll() is None:
+            _kill_proc_tree(proc)
+        try:
+            stderr_text = proc.stderr.read() if proc.stderr else ""
+        except Exception:
+            stderr_text = ""
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            _kill_proc_tree(proc)
 
     if timed_out:
         metrics["runner_error"] = "timeout"
@@ -346,15 +366,13 @@ def _run_claude_code_trial(
         text=True,
         bufsize=1,
         env=env,
+        start_new_session=True,
     )
 
     def watchdog() -> None:
         nonlocal timed_out
         timed_out = True
-        try:
-            proc.kill()
-        except OSError:
-            pass
+        _kill_proc_tree(proc)
 
     timer = threading.Timer(timeout_s, watchdog)
     timer.daemon = True
@@ -411,7 +429,7 @@ def _run_claude_code_trial(
                     # Allow current tool round to run only up to strict turn cap
                     if metrics["requests_used"] > max_requests:
                         cap_killed = True
-                        proc.kill()
+                        _kill_proc_tree(proc)
                         break
             elif ev_type == "user":
                 msg = ev.get("message") or {}
@@ -450,8 +468,16 @@ def _run_claude_code_trial(
                     metrics["runner_error"] = err_txt[:400]
     finally:
         timer.cancel()
-        stderr_text = proc.stderr.read() if proc.stderr else ""
-        proc.wait()
+        if proc.poll() is None:
+            _kill_proc_tree(proc)
+        try:
+            stderr_text = proc.stderr.read() if proc.stderr else ""
+        except Exception:
+            stderr_text = ""
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            _kill_proc_tree(proc)
 
     if timed_out:
         metrics["runner_error"] = "timeout"
@@ -490,17 +516,28 @@ def _run_codex_cli_trial(
     env["CARGO_TARGET_DIR"] = str(Path.home() / ".cache" / "recode-eval-cargo-target")
 
     t0 = time.monotonic()
-    proc = subprocess.run(
+    timed_out = False
+    proc = subprocess.Popen(
         cmd,
         cwd=str(workdir),
-        capture_output=True,
-        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         stdin=subprocess.DEVNULL,
-        timeout=timeout_s,
+        text=True,
         env=env,
+        start_new_session=True,
     )
-    msg_err = ""
-    for line in (proc.stdout or "").splitlines():
+    try:
+        stdout_text, stderr_text = proc.communicate(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        _kill_proc_tree(proc)
+        try:
+            stdout_text, stderr_text = proc.communicate(timeout=5)
+        except Exception:
+            stdout_text, stderr_text = "", ""
+    msg_err = "timeout" if timed_out else ""
+    for line in (stdout_text or "").splitlines():
         if not line.startswith("{"):
             continue
         try:
@@ -511,7 +548,7 @@ def _run_codex_cli_trial(
             err = ev.get("error", {})
             msg_err = err.get("message") if isinstance(err, dict) else str(ev.get("message") or err)
     if not msg_err and proc.returncode != 0:
-        msg_err = (proc.stderr or proc.stdout or f"exit {proc.returncode}")[-400:]
+        msg_err = (stderr_text or stdout_text or f"exit {proc.returncode}")[-400:]
     return {
         "requests_used": 0,
         "tool_calls": 0,
@@ -734,17 +771,58 @@ def main() -> int:
         delays = [15, 30, 60]
         rec: dict = {}
         for attempt in range(len(delays) + 1):
-            rec = execute_one_trial(
-                cfg,
-                cli_versions[cfg.name],
-                model_alias,
-                task,
-                suite_name,
-                run_idx,
-                repos,
-                args.max_requests,
-                args.timeout,
-            )
+            try:
+                rec = execute_one_trial(
+                    cfg,
+                    cli_versions[cfg.name],
+                    model_alias,
+                    task,
+                    suite_name,
+                    run_idx,
+                    repos,
+                    args.max_requests,
+                    args.timeout,
+                )
+            except Exception as exc:
+                rec = {
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "status": "completed",
+                    "error_taxonomy": "runner_error",
+                    "config": cfg.name,
+                    "backend": cfg.kind,
+                    "cli_version": cli_versions[cfg.name],
+                    "model_alias": model_alias,
+                    "model_reported": MODEL_MAP[model_alias][cfg.kind],
+                    "suite": suite_name,
+                    "task_id": task.id,
+                    "category": task.category,
+                    "repo": task.repo,
+                    "run_idx": run_idx,
+                    "passed": False,
+                    "passed_recheck": False,
+                    "grader_consistent": True,
+                    "verify_detail": f"harness_exception: {exc}",
+                    "verify_recheck_detail": "",
+                    "requests_used": 0,
+                    "max_requests": args.max_requests,
+                    "cap_hit": False,
+                    "tool_calls": 0,
+                    "edit_calls": 0,
+                    "failed_edits": 0,
+                    "failed_edit_rate_pct": 0.0,
+                    "truncated_outputs": 0,
+                    "truncated_output_rate_pct": 0.0,
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                    "cache_read_tokens": 0,
+                    "cache_creation_tokens": 0,
+                    "cached_tokens": 0,
+                    "total_tokens": 0,
+                    "wall_time_s": 0.0,
+                    "mutated_mid_task": False,
+                    "runner_error": f"harness_exception: {exc}"[:400],
+                }
+                break
             if rec["status"] != "rate_limited":
                 break
             if attempt < len(delays):
