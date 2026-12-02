@@ -12,6 +12,7 @@ use axum::response::{IntoResponse, Response};
 use flate2::{Compression, write::DeflateEncoder};
 use recode_core::{Block, MessageKind, Part, Role};
 use recode_store::{ReelPage, ReelQuery, Store, Take};
+use recode_tape::receipt::extract_receipt;
 use recode_tape::redact::{redact, redact_string};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -137,6 +138,7 @@ pub(crate) struct BundleInfo {
 struct VaultStats {
     total_takes: usize,
     pending_takes: usize,
+    verified_pass_takes: usize,
     total_messages: u64,
     total_bundles: u64,
     total_traces_exported: u64,
@@ -705,15 +707,25 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
+struct ConvertedRecord {
+    trajectory: Value,
+    sft_record: Value,
+    message_count: usize,
+    redactions: usize,
+    rl_grade: String,
+}
+
 fn convert_take_to_records(
     store: &Store,
     take: &Take,
     scrubber: &ScrubContext,
     license: &str,
-) -> Result<(Value, Value, usize, usize), String> {
+) -> Result<ConvertedRecord, String> {
     let messages = store
         .messages(&take.id)
         .map_err(|err| format!("Failed reading messages for take {}: {err}", take.id))?;
+    let raw_msgs: Vec<recode_core::Message> = messages.iter().map(|s| s.message.clone()).collect();
+    let receipt = extract_receipt(&raw_msgs);
     let mut redactions = 0usize;
     let project_id = anonymize_project_id(&take.project_root, &take.cwd);
     let project_opt = (!take.project_root.trim().is_empty()).then_some(take.project_root.as_str());
@@ -891,6 +903,30 @@ fn convert_take_to_records(
         }
     }
 
+    let scrubbed_files: Vec<String> = receipt
+        .files_modified
+        .iter()
+        .map(|p| {
+            let (clean, h) = scrubber.scrub_str(p, project_opt);
+            redactions += h;
+            clean
+        })
+        .collect();
+    let scrubbed_commands: Vec<Value> = receipt
+        .commands
+        .iter()
+        .map(|cmd| {
+            let (clean_cmd, h) = scrubber.scrub_str(&cmd.command, project_opt);
+            redactions += h;
+            json!({
+                "command": clean_cmd,
+                "exit_code": cmd.exit_code,
+                "is_verification": cmd.is_verification,
+                "is_error": cmd.is_error,
+            })
+        })
+        .collect();
+
     let trajectory = json!({
         "schema": "recode.trajectory.v1",
         "id": take.id.to_string(),
@@ -901,6 +937,15 @@ fn convert_take_to_records(
         "created_ms": take.created_ms,
         "updated_ms": take.updated_ms,
         "message_count": kept_message_count,
+        "verification": {
+            "rl_grade": receipt.rl_grade,
+            "verified_pass": receipt.verified_pass,
+            "files_modified": scrubbed_files,
+            "checks_passed": receipt.checks_passed,
+            "checks_failed": receipt.checks_failed,
+            "shell_fallbacks": receipt.shell_fallbacks,
+            "commands": scrubbed_commands,
+        },
         "tokens": {
             "input": take.totals.usage.input.unwrap_or(0),
             "output": take.totals.usage.output.unwrap_or(0),
@@ -922,10 +967,21 @@ fn convert_take_to_records(
             "updated_ms": take.updated_ms,
             "message_count": kept_message_count,
             "total_tokens": total_tokens,
+            "rl_grade": receipt.rl_grade,
+            "verified_pass": receipt.verified_pass,
+            "files_modified_count": scrubbed_files.len(),
+            "checks_passed": receipt.checks_passed,
+            "checks_failed": receipt.checks_failed,
         }
     });
 
-    Ok((trajectory, sft_record, kept_message_count, redactions))
+    Ok(ConvertedRecord {
+        trajectory,
+        sft_record,
+        message_count: kept_message_count,
+        redactions,
+        rl_grade: receipt.rl_grade,
+    })
 }
 
 fn build_bundle_sync(
@@ -975,33 +1031,46 @@ fn build_bundle_sync(
     let mut total_input_tokens = 0u64;
     let mut total_output_tokens = 0u64;
     let mut total_redactions = 0usize;
+    let mut verified_pass_count = 0usize;
+    let mut verified_fail_count = 0usize;
+    let mut unverified_count = 0usize;
     let mut exported_pairs: Vec<(String, u64)> = Vec::with_capacity(eligible.len());
 
     for take in &eligible {
-        let (traj, sft, msg_count, redactions) =
+        let converted =
             convert_take_to_records(&store, take, &scrubber, &vault_state.config.license)?;
-        let traj_line = serde_json::to_string(&traj)
+        let traj_line = serde_json::to_string(&converted.trajectory)
             .map_err(|err| format!("Failed serializing trajectory: {err}"))?;
-        let sft_line = serde_json::to_string(&sft)
+        let sft_line = serde_json::to_string(&converted.sft_record)
             .map_err(|err| format!("Failed serializing SFT record: {err}"))?;
         trajectories_jsonl.push_str(&traj_line);
         trajectories_jsonl.push('\n');
         sft_jsonl.push_str(&sft_line);
         sft_jsonl.push('\n');
 
-        if let Some(model_name) = traj.get("model").and_then(|v| v.as_str()) {
+        if let Some(model_name) = converted.trajectory.get("model").and_then(|v| v.as_str()) {
             models_seen.insert(model_name.to_string());
         }
-        total_messages += msg_count;
+        match converted.rl_grade.as_str() {
+            "verified_pass" => verified_pass_count += 1,
+            "verified_fail" => verified_fail_count += 1,
+            _ => unverified_count += 1,
+        }
+        total_messages += converted.message_count;
         total_input_tokens += take.totals.usage.input.unwrap_or(0);
         total_output_tokens += take.totals.usage.output.unwrap_or(0);
-        total_redactions += redactions;
+        total_redactions += converted.redactions;
         exported_pairs.push((take.id.to_string(), take.updated_ms));
     }
 
     let created_ms = now_ms();
     let created_iso = format_iso_utc(created_ms);
     let models_vec: Vec<String> = models_seen.into_iter().collect();
+    let verified_pass_rate = if exported_pairs.is_empty() {
+        0.0
+    } else {
+        (verified_pass_count as f64) / (exported_pairs.len() as f64)
+    };
 
     let dataset_card = format!(
         "# Recodeing Coding Agent Trace Bundle\n\n\
@@ -1009,15 +1078,16 @@ fn build_bundle_sync(
         - **Generated:** `{created_iso}`\n\
         - **License:** `{license}`\n\
         - **Conversations (Traces):** {trace_count}\n\
+        - **RL Verification Grades:** {verified_pass_count} verified_pass, {verified_fail_count} verified_fail, {unverified_count} unverified\n\
         - **Total Turns / Messages:** {total_messages}\n\
         - **Input Tokens:** {total_input_tokens}\n\
         - **Output Tokens:** {total_output_tokens}\n\
         - **Models:** {models}\n\
         - **Privacy Scrubbing:** paths anonymized = `{anon}`, emails/IPs scrubbed = `{pii}`, secrets/tokens redacted (`{total_redactions}` replacements applied)\n\n\
         ## Included Files\n\n\
-        1. `trajectories.jsonl` — Full turn-by-turn coding trajectories (`recode.trajectory.v1`) including reasoning, tool calls, tool results, and token usage.\n\
-        2. `sft_messages.jsonl` — OpenAI/ShareGPT-compatible chat & tool-use JSONL ready for SFT/RL pipelines.\n\
-        3. `manifest.json` — Machine-readable bundle metadata and per-file SHA-256 checksums.\n",
+        1. `trajectories.jsonl` — Full turn-by-turn coding trajectories (`recode.trajectory.v1`) including verification receipts, tool calls, tool results, and token usage.\n\
+        2. `sft_messages.jsonl` — OpenAI/ShareGPT-compatible chat & tool-use JSONL with `rl_grade` metadata ready for SFT/RL pipelines.\n\
+        3. `manifest.json` — Machine-readable bundle metadata, RL pass rate, and per-file SHA-256 checksums.\n",
         license = vault_state.config.license,
         trace_count = exported_pairs.len(),
         models = if models_vec.is_empty() {
@@ -1042,6 +1112,10 @@ fn build_bundle_sync(
         "scrub_pii": vault_state.config.scrub_pii,
         "only_new": only_new,
         "trace_count": exported_pairs.len(),
+        "verified_pass_count": verified_pass_count,
+        "verified_fail_count": verified_fail_count,
+        "unverified_count": unverified_count,
+        "verified_pass_rate": verified_pass_rate,
         "message_count": total_messages,
         "total_input_tokens": total_input_tokens,
         "total_output_tokens": total_output_tokens,
@@ -1191,7 +1265,7 @@ fn compute_vault_snapshot(state: &Shared) -> Result<Value, String> {
     };
     let bundles = list_bundles(&vault_dir, &vault_state);
 
-    let (total_takes, pending_takes, total_messages) = if let Some(db_path) =
+    let (total_takes, pending_takes, verified_pass_takes, total_messages) = if let Some(db_path) =
         resolve_db_path(state).filter(|p| p.exists())
     {
         if let Ok(store) = Store::open(&db_path) {
@@ -1207,13 +1281,26 @@ fn compute_vault_snapshot(state: &Shared) -> Result<Value, String> {
                 .iter()
                 .filter(|t| vault_state.exported_takes.get(t.id.as_str()) != Some(&t.updated_ms))
                 .count();
+            let verified = non_empty
+                .iter()
+                .filter(|t| {
+                    store
+                        .messages(&t.id)
+                        .map(|msgs| {
+                            let raw: Vec<recode_core::Message> =
+                                msgs.into_iter().map(|s| s.message).collect();
+                            extract_receipt(&raw).verified_pass
+                        })
+                        .unwrap_or(false)
+                })
+                .count();
             let msgs: u64 = non_empty.iter().map(|t| t.message_count).sum();
-            (non_empty.len(), pending, msgs)
+            (non_empty.len(), pending, verified, msgs)
         } else {
-            (0, 0, 0)
+            (0, 0, 0, 0)
         }
     } else {
-        (0, 0, 0)
+        (0, 0, 0, 0)
     };
 
     let next_export_ms = if vault_state.config.enabled {
@@ -1230,6 +1317,7 @@ fn compute_vault_snapshot(state: &Shared) -> Result<Value, String> {
     let stats = VaultStats {
         total_takes,
         pending_takes,
+        verified_pass_takes,
         total_messages,
         total_bundles: vault_state.total_bundles,
         total_traces_exported: vault_state.total_traces_exported,
@@ -1789,6 +1877,9 @@ mod tests {
         let sft_text = String::from_utf8(files["sft_messages.jsonl"].clone()).unwrap();
         let manifest: Value = serde_json::from_slice(&files["manifest.json"]).unwrap();
         assert_eq!(manifest["trace_count"], 2);
+        assert_eq!(manifest["unverified_count"], 2);
+        let first_traj: Value = serde_json::from_str(traj_text.lines().next().unwrap()).unwrap();
+        assert_eq!(first_traj["verification"]["rl_grade"], "unverified");
         assert_eq!(
             manifest["files"]["trajectories.jsonl"]["sha256"],
             sha256_hex(&files["trajectories.jsonl"])

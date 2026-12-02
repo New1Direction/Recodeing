@@ -1486,6 +1486,45 @@ fn search_reports_columns_only_when_redaction_preserves_the_line() {
 }
 
 #[test]
+fn search_code_files_only_and_hotspot_truncation() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::write(root.join("a.txt"), "needle\nneedle\nneedle\n").unwrap();
+    std::fs::write(root.join("b.txt"), "needle\nother\n").unwrap();
+
+    let files_call = ToolCall {
+        id: "sc-files".into(),
+        name: "search_code".into(),
+        input: json!({ "pattern": "needle", "files_only": true }),
+    };
+    let res = recode_tools::prepare(&files_call, &root)
+        .unwrap()
+        .run(&root);
+    assert!(!res.is_error, "{}", res.text());
+    let res_text = res.text();
+    let lines: Vec<&str> = res_text.lines().collect();
+    assert_eq!(lines.len(), 2, "expected 1 line per file: {:?}", lines);
+
+    let capped_call = ToolCall {
+        id: "sc-cap".into(),
+        name: "search_code".into(),
+        input: json!({ "pattern": "needle", "max_results": 2 }),
+    };
+    let cap_res = recode_tools::prepare(&capped_call, &root)
+        .unwrap()
+        .run(&root);
+    assert!(!cap_res.is_error, "{}", cap_res.text());
+    assert!(
+        cap_res.text().contains("top matching files:"),
+        "{}",
+        cap_res.text()
+    );
+}
+
+#[test]
 fn redacted_reads_keep_original_line_numbers() {
     use recode_core::ToolCall;
     use serde_json::json;

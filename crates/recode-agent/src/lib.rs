@@ -23,6 +23,7 @@ mod history;
 pub mod imorb;
 mod mcp;
 mod mentions;
+mod recall;
 mod session;
 mod skills;
 mod stream_filter;
@@ -341,6 +342,8 @@ pub struct Agent {
     read_files: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
     notes: std::sync::Mutex<String>,
     last_dedicated_tool_failure: std::sync::Mutex<Option<(String, String)>>,
+    memory_dir: Option<PathBuf>,
+    memory_index_snippet: Option<String>,
     memory_take: TakeId,
 }
 
@@ -514,6 +517,7 @@ impl Agent {
             bounce: recode_core::config::BounceSettings {
                 enabled: false,
                 threshold_percent: 90,
+                mode: recode_core::config::BounceMode::Deterministic,
             },
             ultraspeed: false,
             max_parallel_tools: 8,
@@ -539,6 +543,8 @@ impl Agent {
             delegate_calls: AtomicUsize::new(0),
             mcp: None,
             skills: skills::Skills::default(),
+            memory_dir: None,
+            memory_index_snippet: None,
             memory_take: TakeId::new(),
         })
     }
@@ -664,6 +670,14 @@ impl Agent {
     /// Configure automatic context compaction threshold behavior.
     pub fn set_bounce(&mut self, settings: recode_core::config::BounceSettings) {
         self.bounce = settings;
+    }
+
+    /// Enable Bitter-Lesson deterministic memory projection and `recall_search` / `recall_read`
+    /// over `<dir>/projects/<slug>/` (plus loading a small static recent `INDEX.md` snippet).
+    pub fn set_memory_dir(&mut self, dir: PathBuf) {
+        let root_str = self.root.to_string_lossy().into_owned();
+        self.memory_index_snippet = recode_tape::memory::recent_index_snippet(&dir, &root_str, 24);
+        self.memory_dir = Some(dir);
     }
 
     /// Enable or disable UltraSpeed mode: adds a terse parallel-execution directive to the
@@ -982,23 +996,74 @@ impl Agent {
         Ok(())
     }
 
+    async fn project_session_to_memory(&self) -> Option<PathBuf> {
+        let mem_dir = self.memory_dir.clone()?;
+        let session = self.session.as_ref()?;
+        let store = session.store.clone();
+        let take_id = session.take.clone();
+        blocking(store, move |db| {
+            let take = db.resolve_take(take_id.as_str())?;
+            let stored = db.messages(&take.id)?;
+            if stored.is_empty() {
+                return Ok(None);
+            }
+            let refs: Vec<(u64, &Message)> = stored.iter().map(|s| (s.seq, &s.message)).collect();
+            let model_str = take.model.to_string();
+            let projected = recode_tape::memory::project_take_to_memory(
+                &mem_dir,
+                &recode_tape::memory::TakeProjectionInput {
+                    take_id: take.id.as_str(),
+                    title: take.title.as_deref(),
+                    project_root: &take.project_root,
+                    model: &model_str,
+                    created_ms: take.created_ms,
+                    updated_ms: take.updated_ms,
+                    messages: &refs,
+                },
+            )
+            .ok();
+            Ok(projected)
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
     async fn auto_compact(
         &mut self,
         used: u64,
         cancel: &CancellationToken,
     ) -> Result<(u64, u64), AgentError> {
-        let (compact_provider, compact_model) = match &self.delegate_backend {
-            Some((provider, model)) => (provider, model.as_str()),
-            None => (&self.provider, self.model.as_str()),
+        let summary = match self.bounce.mode {
+            recode_core::config::BounceMode::Deterministic => {
+                let projected_path = self.project_session_to_memory().await;
+                let hint = projected_path
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned());
+                let take_id_str = self.current_take_id().to_string();
+                let approx_seq = u64::try_from(self.messages.len()).unwrap_or(1);
+                compaction::build_deterministic_chapter(
+                    &take_id_str,
+                    &self.messages,
+                    approx_seq,
+                    hint.as_deref(),
+                )?
+            }
+            recode_core::config::BounceMode::Llm => {
+                let (compact_provider, compact_model) = match &self.delegate_backend {
+                    Some((provider, model)) => (provider, model.as_str()),
+                    None => (&self.provider, self.model.as_str()),
+                };
+                compaction::summarize(
+                    compact_provider,
+                    compact_model,
+                    &self.messages,
+                    None,
+                    cancel,
+                )
+                .await?
+            }
         };
-        let summary = compaction::summarize(
-            compact_provider,
-            compact_model,
-            &self.messages,
-            None,
-            cancel,
-        )
-        .await?;
         let summary_msg =
             compaction::build_summary_message("[Recodeing compacted context]", None, &summary)?;
         let current_notes = self
@@ -1497,6 +1562,9 @@ impl Agent {
                 }
             }
         }
+        if self.memory_dir.is_some() && self.session.is_some() {
+            let _ = self.project_session_to_memory().await;
+        }
         Ok(())
     }
 
@@ -1561,6 +1629,12 @@ impl Agent {
                 if self.history_read_enabled {
                     tools.push(history::read_spec());
                 }
+            }
+            if self.memory_dir.is_some() || self.history_store.is_some() {
+                tools.push(recall::search_spec());
+            }
+            if self.session.is_some() || self.history_store.is_some() {
+                tools.push(recall::read_spec());
             }
         }
         tools
@@ -1671,6 +1745,16 @@ impl Agent {
                 request
                     .system
                     .push(SystemPart::stable(ULTRASPEED_DIRECTIVE));
+            }
+            if self.memory_dir.is_some() && matches!(self.profile, AgentProfile::Normal) {
+                request.system.push(SystemPart::stable(
+                    "Bitter-Lesson Memory is active: raw conversation logs are never deleted and are projected into local searchable Markdown. When you need exact details, error text, commands, or file paths from earlier turns or past sessions, call recall_search and recall_read instead of guessing.",
+                ));
+                if let Some(snippet) = &self.memory_index_snippet {
+                    request.system.push(SystemPart::stable(format!(
+                        "Recent deterministic workspace memory index (zero-LLM pointers):\n{snippet}"
+                    )));
+                }
             }
             request.max_output_tokens = match &self.budget {
                 Some(budget) => budget.reserve()?,
@@ -2502,6 +2586,9 @@ impl Agent {
         }
         if call.name == "load_riff" {
             return Ok(self.skills.load(call));
+        }
+        if matches!(call.name.as_str(), "recall_search" | "recall_read") {
+            return self.handle_recall_tool(call, cancel).await;
         }
         if matches!(call.name.as_str(), "find_takes" | "playback_take") {
             let prepared = match history::prepare(call) {
@@ -4059,6 +4146,11 @@ mod tests {
         let mut agent =
             Agent::new(main_provider.clone(), "slow-model", &root, temp.path()).unwrap();
         agent.set_delegate_backend(fast_provider.clone(), "fast-haiku");
+        agent.set_bounce(recode_core::config::BounceSettings {
+            enabled: true,
+            threshold_percent: 90,
+            mode: recode_core::config::BounceMode::Llm,
+        });
         agent.turn("First prompt", |_| {}).await.unwrap();
 
         let cancel = CancellationToken::new();
@@ -4068,6 +4160,44 @@ mod tests {
         let compact_reqs = fast_provider.requests();
         assert_eq!(compact_reqs.len(), 1);
         assert_eq!(compact_reqs[0].model, "fast-haiku");
+    }
+
+    #[tokio::test]
+    async fn auto_compact_deterministic_builds_pointer_chapter_without_llm_call() {
+        use recode_llm::{MockProvider, MockStep};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+
+        let provider = Arc::new(MockProvider::with_steps(
+            "mock",
+            vec![MockStep::text("Implemented auth fix.")],
+        ));
+        let mut agent = Agent::new(provider.clone(), "slow-model", &root, temp.path()).unwrap();
+        agent
+            .turn("Fix Seatbelt bug in auth.rs", |_| {})
+            .await
+            .unwrap();
+
+        let cancel = CancellationToken::new();
+        agent.auto_compact(10_000, &cancel).await.unwrap();
+
+        // Zero extra LLM summarization requests in default deterministic mode:
+        assert_eq!(provider.requests().len(), 1);
+        let joined: String = agent
+            .messages
+            .iter()
+            .map(|m| m.text())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("Deterministic context rollover"),
+            "{joined}"
+        );
+        assert!(joined.contains("Fix Seatbelt bug in auth.rs"), "{joined}");
+        assert!(joined.contains("recall_read("), "{joined}");
     }
 
     #[tokio::test]

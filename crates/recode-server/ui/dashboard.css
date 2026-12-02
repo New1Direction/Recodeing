@@ -4266,6 +4266,80 @@ button.rail-guard-pill.is-full {
   padding: 8px 4px;
 }
 
+.main-chat-card {
+  width: min(560px, 100%);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 13px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--mint-border);
+  background: var(--mint-soft);
+  text-align: left;
+}
+
+.main-chat-card[hidden] {
+  display: none;
+}
+
+.main-chat-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.main-chat-info strong {
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.main-chat-info small {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main-chat-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.main-chat-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.take-rl-badge {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+}
+
+.take-rl-badge.pass {
+  border-color: var(--mint-border);
+  background: var(--mint-soft);
+  color: var(--text);
+}
+
+.take-rl-badge.fail {
+  border-color: var(--coral);
+  color: var(--coral);
+}
+
 .slash-palette {
   position: absolute;
   left: 10px;

@@ -692,6 +692,21 @@
                     <p>
                       Ask a question, edit files, or run code right here.
                     </p>
+                    <div class="main-chat-card" id="main-chat-card" hidden>
+                      <div class="main-chat-info">
+                        <strong>Continue Project Main Chat</strong>
+                        <small id="main-chat-meta">Latest continuous conversation in this workspace</small>
+                      </div>
+                      <div class="main-chat-controls">
+                        <label class="main-chat-auto" for="main-chat-auto-toggle">
+                          <input type="checkbox" id="main-chat-auto-toggle" />
+                          <span>Auto-resume</span>
+                        </label>
+                        <button type="button" class="button btn-xs" id="main-chat-resume-btn">
+                          Continue Main Chat
+                        </button>
+                      </div>
+                    </div>
                     <div class="suggestions" id="suggestions">
                       <button
                         type="button"
@@ -3663,10 +3678,14 @@
         <button type="button" class="button secondary btn-xs" id="vault-export-all">
           Export All Traces
         </button>
+        <button type="button" class="button quiet btn-xs" id="vault-sync-memory" title="Project raw recode.db conversations into greppable Bitter-Lesson Markdown logs">
+          Sync Memory Index
+        </button>
       </div>
 
       <div class="vault-bundle-head">
         <strong>Saved Bundles</strong>
+        <span id="vault-verified-summary">0 verified RL</span>
         <span id="vault-next-run">Manual only</span>
       </div>
       <div class="vault-bundle-list" id="vault-bundles">

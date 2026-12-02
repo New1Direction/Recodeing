@@ -307,12 +307,25 @@ impl Default for BoothSettings {
 // Bounce, tools, MCP, web, tape, UI, limits
 // ---------------------------------------------------------------------------------------------
 
+/// How automatic context compaction compresses older turns.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BounceMode {
+    /// Zero-LLM deterministic chapter card with exact `take#seq` pointers (preserves raw truth & cache).
+    #[default]
+    Deterministic,
+    /// Legacy LLM summarization of old turns.
+    Llm,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BounceSettings {
     pub enabled: bool,
     /// Bounce when the last request used at least this share of the context window.
     pub threshold_percent: u8,
+    /// Compaction strategy (`deterministic` pointer chapters vs `llm` summary).
+    pub mode: BounceMode,
 }
 
 impl Default for BounceSettings {
@@ -320,6 +333,7 @@ impl Default for BounceSettings {
         Self {
             enabled: true,
             threshold_percent: 90,
+            mode: BounceMode::Deterministic,
         }
     }
 }

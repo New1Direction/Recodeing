@@ -52,6 +52,12 @@ enum OutputFormatArg {
     StreamJson,
 }
 
+#[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
+enum CompactModeArg {
+    Deterministic,
+    Llm,
+}
+
 #[derive(Parser)]
 #[command(
     version,
@@ -120,6 +126,12 @@ struct Args {
     /// Trigger automatic context compaction once usage reaches this percentage (30..=95).
     #[arg(long, value_name = "PCT", value_parser = clap::value_parser!(u8).range(30..=95))]
     compact_at: Option<u8>,
+    /// Automatic context compaction strategy (`deterministic` zero-LLM pointer chapters, or `llm`).
+    #[arg(long, value_enum, value_name = "MODE")]
+    compact_mode: Option<CompactModeArg>,
+    /// Override directory where Bitter-Lesson deterministic `.md` transcripts and `INDEX.md` are stored.
+    #[arg(long, value_name = "DIR", env = "RECODE_MEMORY_DIR")]
+    memory_dir: Option<PathBuf>,
     /// Start a named personal MCP server for this conversation (repeat for several).
     #[arg(long = "mcp-server", value_name = "NAME", conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
     mcp_servers: Vec<String>,
@@ -2141,6 +2153,7 @@ async fn run_cli() -> Result<()> {
                         agent.set_bounce(recode_core::config::BounceSettings {
                             enabled: true,
                             threshold_percent: pct,
+                            mode: settings_clone.bounce.mode,
                         });
                     }
                     if let Some(fm) = fast_model_clone
@@ -2331,15 +2344,28 @@ async fn run_cli() -> Result<()> {
         agent.set_bounce(settings.bounce.clone());
     }
     agent.set_max_parallel_tools(usize::try_from(settings.limits.max_parallel_tools).unwrap_or(8));
+    let effective_bounce_mode = match args.compact_mode {
+        Some(CompactModeArg::Deterministic) => recode_core::config::BounceMode::Deterministic,
+        Some(CompactModeArg::Llm) => recode_core::config::BounceMode::Llm,
+        None => settings.bounce.mode,
+    };
     if let Some(pct) = args.compact_at {
         agent.set_bounce(recode_core::config::BounceSettings {
             enabled: true,
             threshold_percent: pct,
+            mode: effective_bounce_mode,
         });
     } else if args.ultraspeed && !bounce_explicit && args.mock.is_none() {
         agent.set_bounce(recode_core::config::BounceSettings {
             enabled: true,
             threshold_percent: 65,
+            mode: effective_bounce_mode,
+        });
+    } else if args.compact_mode.is_some() {
+        agent.set_bounce(recode_core::config::BounceSettings {
+            enabled: settings.bounce.enabled,
+            threshold_percent: settings.bounce.threshold_percent,
+            mode: effective_bounce_mode,
         });
     }
     if args.ultraspeed {
@@ -2477,6 +2503,13 @@ async fn run_cli() -> Result<()> {
         };
         let resumed = args.resume.is_some();
         let take = agent.attach_store(store.clone(), args.resume).await?;
+        if let Some(mem_dir) = args.memory_dir.clone().or_else(|| {
+            Dirs::from_env()
+                .ok()
+                .map(|d| recode_tape::memory::resolve_memory_dir(&d.data))
+        }) {
+            agent.set_memory_dir(mem_dir);
+        }
         if args.stream_json {
             let lookup = take.clone();
             let record =

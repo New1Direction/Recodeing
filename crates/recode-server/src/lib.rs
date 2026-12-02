@@ -11,6 +11,7 @@ mod claude_agent_api;
 mod cli_api;
 mod files_api;
 mod materials_api;
+mod memory_api;
 mod permissions_api;
 mod project_fs;
 mod protein_api;
@@ -599,6 +600,12 @@ fn router(state: Arc<Shared>) -> Router {
         .route(
             "/api/traces/vault/download/{filename}",
             get(trace_vault_api::download_bundle),
+        )
+        .route("/api/memory/status", get(memory_api::get_memory_status))
+        .route("/api/memory/backfill", post(memory_api::backfill_memory))
+        .route(
+            "/api/memory/search",
+            post(memory_api::search_memory_endpoint),
         )
         .route("/api/cli/status", get(cli_api::get_status))
         .route("/api/cli/run", post(cli_api::run_cli))

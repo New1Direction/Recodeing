@@ -248,8 +248,14 @@ const ui = Object.fromEntries(
     "vault-only-new",
     "vault-export-now",
     "vault-export-all",
+    "vault-sync-memory",
+    "vault-verified-summary",
     "vault-next-run",
     "vault-bundles",
+    "main-chat-card",
+    "main-chat-meta",
+    "main-chat-auto-toggle",
+    "main-chat-resume-btn",
     "slash-palette",
     "cli-perm-badge",
     "cli-status-pill",
@@ -733,6 +739,8 @@ let workspacesState = null;
 let changesState = null;
 let selectedDiffPath = null;
 let onboardingDismissed = false;
+let autoMainChatCheckedOnce = false;
+let latestMainTakeId = null;
 let liveFeedInitialized = false;
 let themeFilter = "all";
 let backdropEnabled = true;
@@ -2139,8 +2147,51 @@ async function loadSavedTakes() {
     const takes = Array.isArray(data.takes) ? data.takes : [];
     renderTakesInto(ui["saved-sessions-full-list"], takes, false);
     renderRailConversations(takes);
+    updateMainChatCard(takes);
   } catch {
     // Non-fatal UI refresh failure.
+  }
+}
+
+function updateMainChatCard(takes) {
+  const card = ui["main-chat-card"];
+  const meta = ui["main-chat-meta"];
+  const toggle = ui["main-chat-auto-toggle"];
+  if (toggle) {
+    try {
+      toggle.checked = window.localStorage?.getItem("recode.autoMainChat") === "1";
+    } catch {
+      toggle.checked = false;
+    }
+  }
+  const latest = Array.isArray(takes) && takes.length > 0 ? takes[0] : null;
+  latestMainTakeId = latest?.id || null;
+  if (!card) return;
+  if (!latest || sessionMode !== "live" || firstSent || entries > 0) {
+    card.hidden = true;
+    return;
+  }
+  const label = safe(latest.title || latest.preview || "Previous workspace thread");
+  const statusTag = latest.verified_pass
+    ? " · ✓ Verified"
+    : latest.rl_grade === "verified_fail"
+      ? " · ✗ Check failed"
+      : "";
+  if (meta) {
+    meta.textContent = `${label} (${Number(latest.message_count || 0)} msgs${statusTag})`;
+  }
+  card.hidden = false;
+  if (!autoMainChatCheckedOnce) {
+    autoMainChatCheckedOnce = true;
+    let shouldAuto = false;
+    try {
+      shouldAuto = window.localStorage?.getItem("recode.autoMainChat") === "1";
+    } catch {
+      shouldAuto = false;
+    }
+    if (shouldAuto && latest.id && !active) {
+      pendingAction = resumeTake(latest.id);
+    }
   }
 }
 
@@ -2209,6 +2260,12 @@ function renderTakesInto(listEl, takes, compact) {
     metaSpan.textContent = compact
       ? `Resume · ${safe(take.model || "")}`
       : `Resume · ${safe(take.model || "")} · ${Number(take.message_count || 0)} messages`;
+    if (take.verified_pass || take.rl_grade === "verified_fail") {
+      const badge = document.createElement("span");
+      badge.className = take.verified_pass ? "take-rl-badge pass" : "take-rl-badge fail";
+      badge.textContent = take.verified_pass ? "✓ Verified" : "✗ Check failed";
+      metaSpan.append(badge);
+    }
     btn.append(titleSpan, metaSpan);
     btn.addEventListener("click", () => {
       pendingAction = resumeTake(take.id);
@@ -6389,6 +6446,10 @@ function renderTraceVault(data) {
       Number(stats.total_bundles) || (Array.isArray(data.bundles) ? data.bundles.length : 0),
     );
   }
+  if (ui["vault-verified-summary"]) {
+    const vCount = Number(stats.verified_pass_takes) || 0;
+    ui["vault-verified-summary"].textContent = `${vCount} verified RL`;
+  }
   if (ui["vault-dir-path"]) {
     const dir = safe(data.vault_dir || "~/Documents/Recodeing-Traces");
     ui["vault-dir-path"].textContent = `Folder: ${dir}`;
@@ -6537,6 +6598,33 @@ async function exportTraceVault(onlyNewOverride = null) {
   } finally {
     if (btnNow) btnNow.disabled = false;
     if (btnAll) btnAll.disabled = false;
+  }
+}
+
+async function syncMemoryIndex() {
+  const btn = ui["vault-sync-memory"];
+  if (btn) btn.disabled = true;
+  setBanner(ui["vault-feedback"], "Projecting raw logs into Markdown memory…", "");
+  try {
+    const res = await fetch("/api/memory/backfill", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["vault-feedback"], safe(data.error || "Could not sync memory index."), "error");
+      return;
+    }
+    setBanner(
+      ui["vault-feedback"],
+      `Projected ${Number(data.projected_takes || 0)} sessions into ${safe(data.memory_dir || "memory/")}.`,
+      "ok",
+    );
+  } catch {
+    setBanner(ui["vault-feedback"], "Memory index sync failed.", "error");
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -7313,6 +7401,21 @@ ui["vault-export-now"]?.addEventListener("click", () => {
 });
 ui["vault-export-all"]?.addEventListener("click", () => {
   void exportTraceVault(false);
+});
+ui["vault-sync-memory"]?.addEventListener("click", () => {
+  void syncMemoryIndex();
+});
+ui["main-chat-resume-btn"]?.addEventListener("click", () => {
+  if (latestMainTakeId) {
+    pendingAction = resumeTake(latestMainTakeId);
+  }
+});
+ui["main-chat-auto-toggle"]?.addEventListener("change", (ev) => {
+  try {
+    window.localStorage?.setItem("recode.autoMainChat", ev.target.checked ? "1" : "0");
+  } catch {
+    // Ignore storage errors.
+  }
 });
 
 ui["cli-tool-pills"]?.querySelectorAll("[data-cli-tool]").forEach((btn) => {

@@ -9,6 +9,7 @@ use axum::{
 };
 use recode_core::{Block, MessageKind, Part, Role};
 use recode_store::{ReelPage, ReelQuery, Store, StoreError, Take};
+use recode_tape::receipt::extract_receipt;
 use recode_tape::redact::{redact, redact_string};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,6 +30,9 @@ pub(crate) struct TakeSummary {
     message_count: u64,
     created_ms: u64,
     updated_ms: u64,
+    rl_grade: String,
+    verified_pass: bool,
+    files_modified_count: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -129,6 +133,8 @@ fn take_to_summary(store: &Store, take: &Take) -> TakeSummary {
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| fallback_preview.clone());
     let model = redact_string(&take.model.to_string()).0;
+    let raw_msgs: Vec<recode_core::Message> = recent.iter().map(|s| s.message.clone()).collect();
+    let receipt = extract_receipt(&raw_msgs);
     TakeSummary {
         id: take.id.to_string(),
         title,
@@ -137,6 +143,9 @@ fn take_to_summary(store: &Store, take: &Take) -> TakeSummary {
         message_count: take.message_count,
         created_ms: take.created_ms,
         updated_ms: take.updated_ms,
+        rl_grade: receipt.rl_grade,
+        verified_pass: receipt.verified_pass,
+        files_modified_count: receipt.files_modified.len(),
     }
 }
 

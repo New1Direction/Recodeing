@@ -267,11 +267,97 @@ def analyze_run(run_dir: Path) -> dict:
     }
 
 
+def analyze_trials_matrix(run_dir: Path) -> dict:
+    trials_path = run_dir / "trials.jsonl"
+    rows = [
+        json.loads(line)
+        for line in trials_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    total = len(rows)
+    passed = sum(1 for r in rows if r.get("passed") or r.get("ok"))
+    failed_counter: Counter[str] = Counter()
+    shell_calls_total = 0
+    shell_writes_total = 0
+    fallback_causes: Counter[tuple[str, str]] = Counter()
+    tasks_with_fallback = 0
+    search_calls_total = 0
+    search_truncated_total = 0
+    search_redactions_total = 0
+
+    for row in rows:
+        is_passed = bool(row.get("passed") or row.get("ok"))
+        if not is_passed:
+            tid = str(row.get("task_id") or row.get("task") or "unknown")
+            failed_counter[tid] += 1
+        trace_rel = row.get("trace_path")
+        if trace_rel:
+            tp = Path(trace_rel) if Path(trace_rel).is_absolute() else (run_dir / trace_rel)
+            if tp.exists():
+                events = [
+                    json.loads(line)
+                    for line in tp.read_text(encoding="utf-8").splitlines()
+                    if line.strip()
+                ]
+                telemetry = summarize_shell_and_search(events)
+                shell_calls_total += telemetry["shell_calls"]
+                shell_writes_total += telemetry["shell_writes"]
+                search_calls_total += telemetry["search_calls"]
+                search_truncated_total += telemetry["search_truncated"]
+                search_redactions_total += telemetry["search_redactions"]
+                if telemetry["fallbacks"]:
+                    tasks_with_fallback += 1
+                    for item in telemetry["fallbacks"]:
+                        fallback_causes[item] += 1
+
+    pass_pct = (100.0 * passed / total) if total else 0.0
+    avg_calls = (sum(r.get("tool_calls", 0) for r in rows) / total) if total else 0.0
+    lines = [
+        f"# Matrix Failure Analysis: {run_dir.name}",
+        "",
+        f"- **Pass rate**: {passed}/{total} ({pass_pct:.1f}%)",
+        f"- **Avg tool calls/trial**: {avg_calls:.1f}",
+        f"- **execute_command calls**: {shell_calls_total} (`{shell_writes_total}` with detected shell writes)",
+        f"- **search_code truncation / redactions**: {search_truncated_total}/{search_calls_total} truncated, {search_redactions_total} redaction markers",
+        "",
+        "## Top Failing Tasks",
+        "",
+        "| Task | Failures |",
+        "| --- | --- |",
+    ]
+    for tid, count in failed_counter.most_common(15):
+        lines.append(f"| `{tid}` | {count} |")
+
+    out_path = run_dir / "failure_analysis.md"
+    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return {
+        "format": "trials_matrix",
+        "passed": passed,
+        "total": total,
+        "pass_rate_pct": round(pass_pct, 1),
+        "avg_tool_calls": round(avg_calls, 1),
+        "top_failing_tasks": dict(failed_counter.most_common(10)),
+        "shell_calls": shell_calls_total,
+        "shell_writes_detected": shell_writes_total,
+        "shell_fallbacks": sum(fallback_causes.values()),
+        "search_truncated": search_truncated_total,
+        "search_redactions": search_redactions_total,
+        "report_path": str(out_path),
+    }
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         print("Usage: analyze_traces.py <run_dir>", file=sys.stderr)
         sys.exit(2)
-    res = analyze_run(Path(sys.argv[1]))
+    target = Path(sys.argv[1])
+    if (target / "summary.json").exists():
+        res = analyze_run(target)
+    elif (target / "trials.jsonl").exists():
+        res = analyze_trials_matrix(target)
+    else:
+        print(f"Error: neither summary.json nor trials.jsonl found in {target}", file=sys.stderr)
+        sys.exit(1)
     print(json.dumps(res, indent=2))
 
 

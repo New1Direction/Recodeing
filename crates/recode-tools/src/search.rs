@@ -4,6 +4,7 @@ use ignore::WalkBuilder;
 use ignore::overrides::OverrideBuilder;
 use recode_core::ToolOutput;
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -21,6 +22,7 @@ pub(crate) struct SearchOptions {
     literal: bool,
     case_insensitive: bool,
     word: bool,
+    files_only: bool,
     globs: Vec<String>,
     limit: usize,
 }
@@ -72,6 +74,7 @@ impl SearchOptions {
             literal: boolean("literal")?,
             case_insensitive: boolean("case_insensitive")?,
             word: boolean("word")?,
+            files_only: boolean("files_only")?,
             globs,
             limit,
         })
@@ -137,6 +140,7 @@ fn search_inner(
     let mut results = Vec::new();
     let mut result_bytes = 0usize;
     let mut stopped = None;
+    let mut matches_per_file: BTreeMap<String, usize> = BTreeMap::new();
     'files: for item in walk.build() {
         if start.elapsed() >= DEADLINE {
             stopped = Some("the 20-second limit");
@@ -216,6 +220,36 @@ fn search_inner(
                 continue;
             }
         };
+        // Fast pre-match scan on raw lines before incurring full-file secret redaction overhead on
+        // tens of thousands of non-matching files in large repositories. Any file with a candidate
+        // match still undergoes full redaction before emitting output.
+        let mut raw_candidate_hit = false;
+        for raw_line in original.lines() {
+            if start.elapsed() >= DEADLINE {
+                stopped = Some("the 20-second limit");
+                break 'files;
+            }
+            let scan_raw = if raw_line.len() > MAX_SCAN_LINE {
+                let mut end = MAX_SCAN_LINE;
+                while !raw_line.is_char_boundary(end) {
+                    end -= 1;
+                }
+                &raw_line[..end]
+            } else {
+                raw_line
+            };
+            if regex
+                .find(scan_raw.as_bytes(), 0)
+                .map_err(|error| error.to_string())?
+                .is_some()
+            {
+                raw_candidate_hit = true;
+                break;
+            }
+        }
+        if !raw_candidate_hit {
+            continue;
+        }
         // Redact the entire file before matching or truncating. A snippet can start in the
         // middle of a private key, or contain only part of a credential at a line boundary.
         let text = match redact_complete_output(&original) {
@@ -254,6 +288,17 @@ fn search_inner(
                     stopped = Some("the result limit");
                     break 'files;
                 }
+                if search.files_only {
+                    let record = display_path.clone();
+                    if result_bytes + record.len() + 1 > MAX_OUTPUT_BYTES - 1024 {
+                        stopped = Some("the 24 KiB output limit");
+                        break 'files;
+                    }
+                    *matches_per_file.entry(display_path.clone()).or_insert(0) += 1;
+                    result_bytes += record.len() + 1;
+                    results.push(record);
+                    break;
+                }
                 let cut = line
                     .char_indices()
                     .map(|(index, _)| index)
@@ -279,6 +324,7 @@ fn search_inner(
                     stopped = Some("the 24 KiB output limit");
                     break 'files;
                 }
+                *matches_per_file.entry(display_path.clone()).or_insert(0) += 1;
                 result_bytes += record.len() + 1;
                 results.push(record);
             }
@@ -288,8 +334,23 @@ fn search_inner(
         results.push("no matches".into());
     }
     if let Some(reason) = stopped {
+        let mut hotspots: Vec<(String, usize)> = matches_per_file.into_iter().collect();
+        hotspots.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let top_hint = if hotspots.is_empty() {
+            String::new()
+        } else {
+            let preview: Vec<String> = hotspots
+                .into_iter()
+                .take(3)
+                .map(|(f, c)| format!("{f} ({c})"))
+                .collect();
+            format!(
+                "; top matching files: {}; narrow with `path`, `glob`, or `files_only=true`",
+                preview.join(", ")
+            )
+        };
         results.push(format!(
-            "[search stopped at {reason}; results may be incomplete]"
+            "[search stopped at {reason}{top_hint}; results may be incomplete]"
         ));
     }
     if skipped > 0 {
