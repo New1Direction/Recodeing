@@ -214,6 +214,19 @@
 
         <button
           type="button"
+          class="rail-guard-pill rail-vault-pill"
+          id="vault-trigger"
+          aria-haspopup="dialog"
+          aria-expanded="false"
+          title="Trace Vault: one-click auto-save and redacted .zip export for labs & data markets"
+        >
+          <svg class="rail-note-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5h16v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M3 4.5h18v3H3z"/><path d="M9.5 12h5"/></svg>
+          <span id="vault-label">Trace Vault</span>
+          <span class="vault-pill-state" id="vault-pill-state">Off</span>
+        </button>
+
+        <button
+          type="button"
           class="rail-guard-pill"
           id="perm-trigger"
           aria-haspopup="dialog"
@@ -3545,6 +3558,123 @@
 
       <div class="theme-pop-hint" id="perm-shortcut-hint">
         Tip: Type <code>/perm ask</code>, <code>/perm dev</code>, <code>/perm workspace</code>, <code>/perm full-auto</code>, or <code>/perm full</code> anytime in chat.
+      </div>
+    </aside>
+
+    <aside
+      class="models-modal vault-popover"
+      id="vault-popover"
+      role="dialog"
+      aria-label="Trace Vault market export"
+      hidden
+    >
+      <div class="theme-pop-head">
+        <div>
+          <strong>Trace Vault</strong>
+          <small>Auto-package redacted traces into market-ready <code>.zip</code> bundles.</small>
+        </div>
+        <button
+          type="button"
+          class="button quiet btn-xs"
+          id="vault-close"
+          aria-label="Close Trace Vault"
+        >
+          ✕
+        </button>
+      </div>
+
+      <div class="models-banner" id="vault-feedback" hidden></div>
+
+      <div class="vault-hero-card">
+        <label class="perm-flag-row" for="vault-enabled">
+          <input type="checkbox" id="vault-enabled" />
+          <span>
+            <strong>Auto-Save for Market</strong>
+            <small>Silently bundles new redacted traces in the background</small>
+          </span>
+        </label>
+        <label class="vault-select-row" for="vault-cadence">
+          <span>Every</span>
+          <select id="vault-cadence" aria-label="Auto-save cadence">
+            <option value="1">Daily (24h)</option>
+            <option value="3" selected>3 days</option>
+            <option value="7">Weekly</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="vault-stats-grid" id="vault-stats">
+        <div class="vault-stat-cell">
+          <strong id="vault-stat-total">0</strong>
+          <span>Saved traces</span>
+        </div>
+        <div class="vault-stat-cell">
+          <strong id="vault-stat-pending">0</strong>
+          <span>Ready to bundle</span>
+        </div>
+        <div class="vault-stat-cell">
+          <strong id="vault-stat-bundles">0</strong>
+          <span>Bundles built</span>
+        </div>
+      </div>
+
+      <div class="vault-dir-line" id="vault-dir-path" title="Local folder where .zip bundles are saved">
+        Folder: loading…
+      </div>
+
+      <div class="perm-flags vault-controls">
+        <label class="vault-select-row" for="vault-license">
+          <span>License tag</span>
+          <select id="vault-license" aria-label="Dataset license tag">
+            <option value="commercial-lab">Commercial / Lab Licensing</option>
+            <option value="cc-by-4.0">CC-BY-4.0</option>
+            <option value="mit">MIT</option>
+            <option value="apache-2.0">Apache-2.0</option>
+            <option value="custom">Custom</option>
+          </select>
+        </label>
+        <label class="perm-flag-row" for="vault-anon-paths">
+          <input type="checkbox" id="vault-anon-paths" checked />
+          <span>
+            <strong>Anonymize paths &amp; repo names</strong>
+            <small>Hash project IDs and replace home/repo directories</small>
+          </span>
+        </label>
+        <label class="perm-flag-row" for="vault-scrub-pii">
+          <input type="checkbox" id="vault-scrub-pii" checked />
+          <span>
+            <strong>Scrub secrets, emails &amp; IPs</strong>
+            <small>Strip API keys, tokens, emails, and IP addresses</small>
+          </span>
+        </label>
+        <label class="perm-flag-row" for="vault-only-new">
+          <input type="checkbox" id="vault-only-new" checked />
+          <span>
+            <strong>New traces only</strong>
+            <small>Deduplicate across bundles so each zip contains fresh traces</small>
+          </span>
+        </label>
+      </div>
+
+      <div class="vault-actions">
+        <button type="button" class="button btn-xs" id="vault-export-now">
+          Export .zip Now
+        </button>
+        <button type="button" class="button secondary btn-xs" id="vault-export-all">
+          Export All Traces
+        </button>
+      </div>
+
+      <div class="vault-bundle-head">
+        <strong>Saved Bundles</strong>
+        <span id="vault-next-run">Manual only</span>
+      </div>
+      <div class="vault-bundle-list" id="vault-bundles">
+        <div class="vault-empty">No .zip bundles created yet.</div>
+      </div>
+
+      <div class="theme-pop-hint">
+        Each <code>.zip</code> includes <code>trajectories.jsonl</code>, <code>sft_messages.jsonl</code>, <code>manifest.json</code> (SHA-256), and <code>DATASET_CARD.md</code>. Tip: <code>/vault now</code>
       </div>
     </aside>
 

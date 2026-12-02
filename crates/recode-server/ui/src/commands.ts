@@ -187,6 +187,14 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
     argHint: "[next goal]",
   },
   {
+    name: "vault",
+    aliases: ["traces", "export-traces"],
+    usage: "/vault [now|all|on|off]",
+    description: "Open Trace Vault or immediately bundle redacted .zip traces for labs",
+    category: "session",
+    argHint: "[now | all | on | off]",
+  },
+  {
     name: "oracle",
     aliases: ["reason"],
     usage: "/oracle <question>",

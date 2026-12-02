@@ -21,6 +21,7 @@ mod sandbox_api;
 mod session;
 mod store_api;
 mod toolbox_api;
+mod trace_vault_api;
 mod wallpaper_api;
 mod workspace_api;
 mod worktree_api;
@@ -254,6 +255,7 @@ pub(crate) struct Shared {
     pub(crate) dirs_override: Option<recode_core::paths::Dirs>,
     pub(crate) chatgpt: Arc<chatgpt_api::ChatGptManager>,
     pub(crate) claude_agent: Arc<claude_agent_api::ClaudeAgentManager>,
+    pub(crate) trace_vault: Arc<trace_vault_api::TraceVaultManager>,
 }
 
 impl Shared {
@@ -347,6 +349,7 @@ impl Dashboard {
             dirs_override: None,
             chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
             claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
+            trace_vault: Arc::new(trace_vault_api::TraceVaultManager::default()),
         });
         Ok(Self {
             listener,
@@ -371,6 +374,7 @@ impl Dashboard {
             loop {
                 ticker.tick().await;
                 automations_api::tick_due_automations(&sched_state).await;
+                trace_vault_api::tick_due_export(&sched_state).await;
             }
         });
         let app = router(state.clone());
@@ -583,6 +587,19 @@ fn router(state: Arc<Shared>) -> Router {
             "/api/gate/config",
             get(permissions_api::get_gate_config).post(permissions_api::set_gate_config),
         )
+        .route("/api/traces/vault", get(trace_vault_api::get_vault_status))
+        .route(
+            "/api/traces/vault/config",
+            post(trace_vault_api::update_vault_config),
+        )
+        .route(
+            "/api/traces/vault/export",
+            post(trace_vault_api::export_now),
+        )
+        .route(
+            "/api/traces/vault/download/{filename}",
+            get(trace_vault_api::download_bundle),
+        )
         .route("/api/cli/status", get(cli_api::get_status))
         .route("/api/cli/run", post(cli_api::run_cli))
         .route("/api/cli/input", post(cli_api::send_cli_input))
@@ -705,7 +722,7 @@ fn authenticated(headers: &HeaderMap, state: &Shared) -> bool {
     authenticate_ws(headers, state).is_some()
 }
 
-fn apply_security_headers(response: &mut Response, state: &Shared) {
+pub(crate) fn apply_security_headers(response: &mut Response, state: &Shared) {
     let csp = format!(
         "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; connect-src 'self' ws://{}; img-src 'self' data:; media-src 'self'; frame-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         state.host
@@ -1245,6 +1262,7 @@ mod tests {
             dirs_override: None,
             chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
             claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
+            trace_vault: Arc::new(trace_vault_api::TraceVaultManager::default()),
         })
     }
 

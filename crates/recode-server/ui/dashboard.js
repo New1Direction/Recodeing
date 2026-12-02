@@ -231,6 +231,25 @@ const ui = Object.fromEntries(
     "perm-full-confirm",
     "perm-full-confirm-btn",
     "perm-full-cancel-btn",
+    "vault-trigger",
+    "vault-pill-state",
+    "vault-popover",
+    "vault-close",
+    "vault-feedback",
+    "vault-enabled",
+    "vault-cadence",
+    "vault-stat-total",
+    "vault-stat-pending",
+    "vault-stat-bundles",
+    "vault-dir-path",
+    "vault-license",
+    "vault-anon-paths",
+    "vault-scrub-pii",
+    "vault-only-new",
+    "vault-export-now",
+    "vault-export-all",
+    "vault-next-run",
+    "vault-bundles",
     "slash-palette",
     "cli-perm-badge",
     "cli-status-pill",
@@ -2451,6 +2470,7 @@ function showReady(event) {
   loadSavedTakes();
   loadThemes();
   void loadPermissions();
+  void loadTraceVault();
   void loadProviders(true);
   void loadChanges(false);
   scheduleIdle(() => {
@@ -3696,6 +3716,11 @@ document.addEventListener("click", (event) => {
   if (pPop && !pPop.hidden && !pPop.contains(event.target) && !pBtn?.contains(event.target)) {
     closePermPopover();
   }
+  const vPop = ui["vault-popover"];
+  const vBtn = ui["vault-trigger"];
+  if (vPop && !vPop.hidden && !vPop.contains(event.target) && !vBtn?.contains(event.target)) {
+    closeVaultPopover();
+  }
   const hMod = ui["handoff-modal"];
   const hBtn = ui["sidebar-handoff-session"];
   if (hMod && !hMod.hidden && !hMod.contains(event.target) && !hBtn?.contains(event.target)) {
@@ -3775,6 +3800,7 @@ document.addEventListener("keydown", (event) => {
     closeChangesModal();
     closeHandoffModal();
     closePermPopover();
+    closeVaultPopover();
     hideSlashPalette();
   }
 });
@@ -6284,11 +6310,259 @@ function openPermPopover() {
   closeModelsModal();
   closeWorkspacePopover();
   closeChangesModal();
+  closeVaultPopover();
   if (!ui["perm-popover"]) return;
   ui["perm-popover"].hidden = false;
   ui["perm-trigger"]?.setAttribute("aria-expanded", "true");
   setBanner(ui["perm-feedback"], "");
   void loadPermissions();
+}
+
+function closeVaultPopover() {
+  if (ui["vault-popover"]) ui["vault-popover"].hidden = true;
+  ui["vault-trigger"]?.setAttribute("aria-expanded", "false");
+}
+
+function openVaultPopover() {
+  closeOrchestratorMenu();
+  closeThemePopover();
+  closeModelsModal();
+  closeWorkspacePopover();
+  closeChangesModal();
+  closePermPopover();
+  if (!ui["vault-popover"]) return;
+  ui["vault-popover"].hidden = false;
+  ui["vault-trigger"]?.setAttribute("aria-expanded", "true");
+  setBanner(ui["vault-feedback"], "");
+  void loadTraceVault();
+}
+
+function formatByteCount(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatRelativeOrDate(ms) {
+  if (!ms) return "—";
+  try {
+    return new Date(Number(ms)).toLocaleString([], {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return String(ms);
+  }
+}
+
+function renderTraceVault(data) {
+  if (!data || typeof data !== "object") return;
+  const cfg = data.config || {};
+  const stats = data.stats || {};
+  const enabled = Boolean(cfg.enabled);
+  const cadence = Number(cfg.cadence_days) || 3;
+
+  if (ui["vault-enabled"]) ui["vault-enabled"].checked = enabled;
+  if (ui["vault-cadence"]) ui["vault-cadence"].value = String(cadence);
+  if (ui["vault-license"]) ui["vault-license"].value = safe(cfg.license || "commercial-lab");
+  if (ui["vault-anon-paths"]) ui["vault-anon-paths"].checked = cfg.anonymize_paths !== false;
+  if (ui["vault-scrub-pii"]) ui["vault-scrub-pii"].checked = cfg.scrub_pii !== false;
+  if (ui["vault-only-new"]) ui["vault-only-new"].checked = cfg.only_new !== false;
+
+  if (ui["vault-trigger"]) ui["vault-trigger"].classList.toggle("active", enabled);
+  if (ui["vault-pill-state"]) {
+    const pending = Number(stats.pending_takes) || 0;
+    ui["vault-pill-state"].textContent = enabled
+      ? `Auto · ${cadence}d`
+      : pending > 0
+        ? `${pending} new`
+        : "Off";
+  }
+
+  if (ui["vault-stat-total"]) ui["vault-stat-total"].textContent = String(Number(stats.total_takes) || 0);
+  if (ui["vault-stat-pending"]) ui["vault-stat-pending"].textContent = String(Number(stats.pending_takes) || 0);
+  if (ui["vault-stat-bundles"]) {
+    ui["vault-stat-bundles"].textContent = String(
+      Number(stats.total_bundles) || (Array.isArray(data.bundles) ? data.bundles.length : 0),
+    );
+  }
+  if (ui["vault-dir-path"]) {
+    const dir = safe(data.vault_dir || "~/Documents/Recodeing-Traces");
+    ui["vault-dir-path"].textContent = `Folder: ${dir}`;
+    ui["vault-dir-path"].title = dir;
+  }
+  if (ui["vault-next-run"]) {
+    ui["vault-next-run"].textContent = enabled && stats.next_export_ms
+      ? `Next auto: ${formatRelativeOrDate(stats.next_export_ms)}`
+      : "Manual only";
+  }
+
+  const list = ui["vault-bundles"];
+  if (!list) return;
+  const bundles = Array.isArray(data.bundles) ? data.bundles : [];
+  if (bundles.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "vault-empty";
+    empty.textContent = "No .zip bundles created yet. Click Export .zip Now or turn Auto-Save on.";
+    list.replaceChildren(empty);
+    return;
+  }
+  const nodes = bundles.map((bundle) => {
+    const row = document.createElement("div");
+    row.className = "vault-bundle-row";
+
+    const meta = document.createElement("div");
+    meta.className = "vault-bundle-meta";
+
+    const nameEl = document.createElement("strong");
+    nameEl.textContent = safe(bundle.filename || "bundle.zip");
+
+    const infoParts = [formatByteCount(bundle.size_bytes)];
+    if (bundle.trace_count != null) infoParts.push(`${Number(bundle.trace_count)} traces`);
+    if (bundle.created_ms) infoParts.push(formatRelativeOrDate(bundle.created_ms));
+    const subEl = document.createElement("small");
+    subEl.textContent = infoParts.join(" · ");
+
+    meta.append(nameEl, subEl);
+
+    const dlBtn = document.createElement("button");
+    dlBtn.type = "button";
+    dlBtn.className = "button secondary btn-xs";
+    dlBtn.textContent = "Download";
+    dlBtn.addEventListener("click", () => {
+      void downloadVaultBundle(safe(bundle.filename));
+    });
+
+    row.append(meta, dlBtn);
+    return row;
+  });
+  list.replaceChildren(...nodes);
+}
+
+async function loadTraceVault() {
+  try {
+    const res = await fetch("/api/traces/vault", {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    renderTraceVault(data);
+  } catch {
+    // Non-fatal.
+  }
+}
+
+async function saveTraceVaultConfig(overridePatch = null) {
+  const payload = overridePatch || {
+    enabled: Boolean(ui["vault-enabled"]?.checked),
+    cadence_days: Number(ui["vault-cadence"]?.value) || 3,
+    license: ui["vault-license"]?.value || "commercial-lab",
+    anonymize_paths: Boolean(ui["vault-anon-paths"]?.checked),
+    scrub_pii: Boolean(ui["vault-scrub-pii"]?.checked),
+    only_new: Boolean(ui["vault-only-new"]?.checked),
+  };
+  try {
+    const res = await fetch("/api/traces/vault/config", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["vault-feedback"], safe(data.error || "Could not save Trace Vault settings."), "error");
+      return null;
+    }
+    renderTraceVault(data);
+    const enabled = Boolean(data.config?.enabled);
+    const cadence = Number(data.config?.cadence_days) || 3;
+    setBanner(
+      ui["vault-feedback"],
+      enabled
+        ? `Auto-Save enabled (every ${cadence} day${cadence === 1 ? "" : "s"}).`
+        : "Auto-Save paused.",
+      "ok",
+    );
+    return data;
+  } catch {
+    setBanner(ui["vault-feedback"], "Could not save Trace Vault settings.", "error");
+    return null;
+  }
+}
+
+async function exportTraceVault(onlyNewOverride = null) {
+  const btnNow = ui["vault-export-now"];
+  const btnAll = ui["vault-export-all"];
+  if (btnNow) btnNow.disabled = true;
+  if (btnAll) btnAll.disabled = true;
+  setBanner(ui["vault-feedback"], "Scrubbing & packaging .zip bundle…", "");
+  try {
+    const body = onlyNewOverride === null ? {} : { only_new: Boolean(onlyNewOverride) };
+    const res = await fetch("/api/traces/vault/export", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["vault-feedback"], safe(data.error || "Could not export traces."), "error");
+      return null;
+    }
+    if (data.status) renderTraceVault(data.status);
+    else void loadTraceVault();
+
+    if (data.exported && data.bundle) {
+      const b = data.bundle;
+      setBanner(
+        ui["vault-feedback"],
+        `Saved ${safe(b.filename)} (${Number(b.trace_count || 0)} traces, ${formatByteCount(b.size_bytes)}).`,
+        "ok",
+      );
+      return b;
+    }
+    setBanner(
+      ui["vault-feedback"],
+      "No new unexported traces yet. Use Export All Traces to re-bundle previous sessions.",
+      "ok",
+    );
+    return null;
+  } catch {
+    setBanner(ui["vault-feedback"], "Trace export failed.", "error");
+    return null;
+  } finally {
+    if (btnNow) btnNow.disabled = false;
+    if (btnAll) btnAll.disabled = false;
+  }
+}
+
+async function downloadVaultBundle(filename) {
+  if (!filename) return;
+  try {
+    const res = await fetch(`/api/traces/vault/download/${encodeURIComponent(filename)}`, {
+      credentials: "same-origin",
+      headers: apiHeaders(false),
+    });
+    if (!res.ok) {
+      setBanner(ui["vault-feedback"], "Could not download bundle.", "error");
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch {
+    setBanner(ui["vault-feedback"], "Could not download bundle.", "error");
+  }
 }
 
 async function loadPermissions() {
@@ -6474,6 +6748,37 @@ async function executeSlashCommand(parsed) {
           "Active agent and CLI permissions updated.",
         );
       }
+      return;
+    }
+    case "vault": {
+      const arg = args.toLowerCase();
+      if (!arg) {
+        openVaultPopover();
+        return;
+      }
+      if (arg === "now" || arg === "export") {
+        openVaultPopover();
+        await exportTraceVault(null);
+        return;
+      }
+      if (arg === "all") {
+        openVaultPopover();
+        await exportTraceVault(false);
+        return;
+      }
+      if (arg === "on" || arg === "off") {
+        const res = await saveTraceVaultConfig({ enabled: arg === "on" });
+        if (res) {
+          entry(
+            "status",
+            "Trace Vault",
+            arg === "on" ? "Auto-Save Enabled" : "Auto-Save Paused",
+            safe(res.vault_dir || ""),
+          );
+        }
+        return;
+      }
+      openVaultPopover();
       return;
     }
     case "claude":
@@ -6983,6 +7288,31 @@ ui["perm-ultraspeed"]?.addEventListener("change", (ev) => {
 });
 ui["perm-no-push"]?.addEventListener("change", (ev) => {
   void updatePermissionFlags({ no_push: Boolean(ev.target.checked) });
+});
+
+ui["vault-trigger"]?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  if (ui["vault-popover"]?.hidden) openVaultPopover();
+  else closeVaultPopover();
+});
+ui["vault-close"]?.addEventListener("click", closeVaultPopover);
+[
+  "vault-enabled",
+  "vault-cadence",
+  "vault-license",
+  "vault-anon-paths",
+  "vault-scrub-pii",
+  "vault-only-new",
+].forEach((id) => {
+  ui[id]?.addEventListener("change", () => {
+    void saveTraceVaultConfig();
+  });
+});
+ui["vault-export-now"]?.addEventListener("click", () => {
+  void exportTraceVault(null);
+});
+ui["vault-export-all"]?.addEventListener("click", () => {
+  void exportTraceVault(false);
 });
 
 ui["cli-tool-pills"]?.querySelectorAll("[data-cli-tool]").forEach((btn) => {
