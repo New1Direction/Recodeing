@@ -250,7 +250,12 @@ fn overlap_paths_cannot_reorder_terminal_text_and_json_preserves_the_name() {
         .join("../../examples/mock-delegate-edit-parallel.json");
     let mut script: Value = serde_json::from_slice(&fs::read(source).unwrap()).unwrap();
     for index in 0..2 {
-        script["rules"][index]["reply"]["tool_calls"][0]["input"]["path"] = path.into();
+        for tc in script["rules"][index]["reply"]["tool_calls"]
+            .as_array_mut()
+            .unwrap()
+        {
+            tc["input"]["path"] = path.into();
+        }
     }
     let script_path = temp.path().join("mock.json");
     fs::write(&script_path, serde_json::to_vec(&script).unwrap()).unwrap();

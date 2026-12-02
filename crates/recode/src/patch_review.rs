@@ -66,6 +66,7 @@ pub fn run(action: Action) -> Result<()> {
     if object.len() != 1 || !object.contains_key("edits") {
         bail!("preview input must contain only an edits array");
     }
+    object.insert("dry_run".into(), json!(true));
     if let Some(id) = review_id {
         object.insert("review_id".into(), Value::String(id));
     }
@@ -82,7 +83,7 @@ pub fn run(action: Action) -> Result<()> {
         .context("cannot resolve the project directory")?;
     let call = ToolCall {
         id: "direct_preview".into(),
-        name: "preview_patch".into(),
+        name: "patch".into(),
         input,
     };
     let prepared = recode_tools::prepare(&call, &root)

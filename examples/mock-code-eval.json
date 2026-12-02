@@ -3,6 +3,7 @@
   "steps": [
     {
       "tool_calls": [
+        {"name": "read_file", "input": {"path": "src/clamp.c"}},
         {
           "name": "write_file",
           "input": {
@@ -23,6 +24,7 @@
     },
     {
       "tool_calls": [
+        {"name": "read_file", "input": {"path": "src/clamp.c"}},
         {
           "name": "write_file",
           "input": {
@@ -40,6 +42,7 @@
     },
     {
       "tool_calls": [
+        {"name": "read_file", "input": {"path": "src/find.c"}},
         {
           "name": "write_file",
           "input": {
@@ -60,6 +63,7 @@
     },
     {
       "tool_calls": [
+        {"name": "read_file", "input": {"path": "src/find.c"}},
         {
           "name": "write_file",
           "input": {
@@ -77,6 +81,7 @@
     },
     {
       "tool_calls": [
+        {"name": "read_file", "input": {"path": "src/add.c"}},
         {
           "name": "write_file",
           "input": {
@@ -97,6 +102,7 @@
     },
     {
       "tool_calls": [
+        {"name": "read_file", "input": {"path": "src/add.c"}},
         {
           "name": "write_file",
           "input": {

@@ -239,7 +239,7 @@ fn gate_presets_json() -> serde_json::Value {
                 "id": "format-on-write",
                 "label": "Auto-format Rust after file edit",
                 "event": "PostToolUse",
-                "matcher": "write_file|edit_file",
+                "matcher": "write_file|patch",
                 "command": "rustfmt --check src/main.rs || true"
             }
         ],

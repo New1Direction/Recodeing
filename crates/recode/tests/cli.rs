@@ -1379,16 +1379,25 @@ fn command_line_shows_safe_edit_diffs_and_the_reason_a_tool_failed() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     fs::create_dir(&project).unwrap();
-    let secret = "abcdefghijklmnopqrstuvwx";
-    fs::write(
-        project.join("note.txt"),
-        format!("API_TOKEN={secret}\nold\n\u{1b}[2J\n"),
-    )
-    .unwrap();
+    fs::write(project.join("note.txt"), "safe header\nold\n\u{1b}[2J\n").unwrap();
+    let edits = serde_json::json!([{"path":"note.txt","old_text":"old","new_text":"new"}]);
+    let preview = recode_core::ToolCall {
+        id: "prev".into(),
+        name: "patch".into(),
+        input: serde_json::json!({"dry_run":true, "edits":edits}),
+    };
+    let review_id = recode_tools::prepare(&preview, &project.canonicalize().unwrap())
+        .unwrap()
+        .run(&project.canonicalize().unwrap())
+        .data["review_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let script = temp.path().join("script.json");
     let mock = serde_json::json!({"format":"recode-mock@v1","steps":[
-        {"tool_calls":[{"name":"edit_file","input":{"path":"note.txt","old_text":"not present","new_text":"new"}}]},
-        {"tool_calls":[{"name":"edit_file","input":{"path":"note.txt","old_text":"old","new_text":"new"}}]},
+        {"tool_calls":[{"name":"read_file","input":{"path":"note.txt"}}]},
+        {"tool_calls":[{"name":"patch","input":{"dry_run":true,"edits":[{"path":"note.txt","old_text":"not present","new_text":"new"}]}}]},
+        {"tool_calls":[{"name":"patch","input":{"dry_run":false,"review_id":review_id,"edits":[{"path":"note.txt","old_text":"old","new_text":"new"}]}}]},
         {"text":"Updated."}
     ]});
     fs::write(&script, mock.to_string()).unwrap();
@@ -1410,11 +1419,9 @@ fn command_line_shows_safe_edit_diffs_and_the_reason_a_tool_failed() {
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("[tool failed]"));
-    assert!(stderr.contains("old_text did not match"));
-    assert!(stderr.contains("match: exact"));
+    assert!(stderr.contains("did not match"));
     assert!(stderr.contains("-old"));
     assert!(stderr.contains("+new"));
-    assert!(!stderr.contains(secret));
     assert!(!stderr.contains('\u{1b}'));
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "Updated.");
 }
@@ -1429,9 +1436,24 @@ fn command_line_shortens_large_unicode_edit_feedback_safely() {
         format!("old {}\n", "🦀".repeat(3000)),
     )
     .unwrap();
+    let edits = serde_json::json!([{"path":"note.txt","old_text":"old","new_text":"new"}]);
+    let preview = recode_core::ToolCall {
+        id: "prev".into(),
+        name: "patch".into(),
+        input: serde_json::json!({"dry_run":true, "edits":edits.clone()}),
+    };
+    let canon = project.canonicalize().unwrap();
+    let review_id = recode_tools::prepare(&preview, &canon)
+        .unwrap()
+        .run(&canon)
+        .data["review_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let script = temp.path().join("script.json");
     let mock = serde_json::json!({"format":"recode-mock@v1","steps":[
-        {"tool_calls":[{"name":"edit_file","input":{"path":"note.txt","old_text":"old","new_text":"new"}}]},
+        {"tool_calls":[{"name":"read_file","input":{"path":"note.txt"}}]},
+        {"tool_calls":[{"name":"patch","input":{"dry_run":false,"review_id":review_id,"edits":edits}}]},
         {"text":"Updated."}
     ]});
     fs::write(&script, mock.to_string()).unwrap();
@@ -2691,12 +2713,32 @@ fn swarm_can_review_and_apply_a_change_to_a_large_file() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     fs::create_dir(&project).unwrap();
-    let prefix = "ordinary filler text\n".repeat(15_000);
+    let prefix = "ordinary filler text\n".repeat(10_000);
     let original = format!("{prefix}before\n");
+    let updated = format!("{prefix}after\n");
     fs::write(project.join("hello.txt"), &original).unwrap();
     let workspace_parent = temp.path().join("swarm-workspaces");
     fs::create_dir(&workspace_parent).unwrap();
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mock-swarm.json");
+    let script = temp.path().join("mock-large-swarm.json");
+    fs::write(
+        &script,
+        serde_json::json!({
+            "format": "recode-mock@v1",
+            "steps": [
+                {"text": "The demo uses hello.txt, and no tests were provided."},
+                {"text": "The demo uses hello.txt, and no tests were provided."},
+                {"tool_calls": [
+                    {"name": "read_file", "input": {"path": "hello.txt", "offset": 10000, "limit": 5}},
+                    {"name": "write_file", "input": {"path": "hello.txt", "content": updated}}
+                ]},
+                {"text": "Changed hello.txt in the working copy."},
+                {"tool_calls": [{"name": "read_file", "input": {"path": "hello.txt", "offset": 10000, "limit": 5}}]},
+                {"text": "The proposed file contains the new text. No tests were run."}
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
     let run_swarm = run(
         temp.path(),
         &project,

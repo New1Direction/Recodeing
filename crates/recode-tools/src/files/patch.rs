@@ -14,27 +14,29 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// Maximum number of distinct existing files in one patch.
+/// Maximum number of distinct files in one patch.
 // Gate approvals list at most eight write paths, so every requested path remains visible.
 pub const PATCH_MAX_EDITS: usize = 8;
-/// Maximum number of exact replacements across all files in one patch.
+/// Maximum number of replacements across all files in one patch.
 pub const PATCH_MAX_REPLACEMENTS: usize = 32;
-/// Maximum bytes in any input file or replacement result.
-pub const PATCH_MAX_FILE_BYTES: usize = 256 * 1024;
-/// Maximum combined bytes of paths and replacement text in a call.
-pub const PATCH_MAX_INPUT_BYTES: usize = 512 * 1024;
+/// Maximum bytes in any input file or replacement result (8 MiB).
+pub const PATCH_MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
+/// Maximum combined bytes of paths and replacement text in a call (1 MiB).
+pub const PATCH_MAX_INPUT_BYTES: usize = 1024 * 1024;
 /// Maximum bytes of the redacted diff body, excluding the truncation notice.
 pub const PATCH_MAX_DIFF_BYTES: usize = 24 * 1024;
-/// Default bytes returned from one page of a read-only preview.
-pub const PATCH_PREVIEW_DEFAULT_BYTES: usize = 2 * 1024;
+/// Default bytes returned from one page of a dry-run preview.
+pub const PATCH_PREVIEW_DEFAULT_BYTES: usize = 8 * 1024;
 /// Smallest page size: enough to include any single UTF-8 character.
 pub const PATCH_PREVIEW_MIN_BYTES: usize = 4;
 /// Format of the content-bound, unauthenticated preview identity.
 pub const PATCH_REVIEW_FORMAT: &str = "recode-patch-review@v3";
 
+#[derive(Clone)]
 struct Replacement {
     old: String,
     new: String,
+    replace_all: bool,
 }
 
 enum EditKind {
@@ -50,6 +52,7 @@ struct Edit {
 }
 
 pub(super) struct PreparedPatch {
+    dry_run: bool,
     edits: Vec<Edit>,
     review_id: Option<String>,
     diff_offset: usize,
@@ -92,12 +95,16 @@ fn unsafe_path_text(text: &str) -> bool {
 pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, String> {
     let object = input.as_object().ok_or("input must be an object")?;
     if !object.contains_key("edits")
-        || object
-            .keys()
-            .any(|key| !["edits", "review_id", "diff_offset", "diff_limit"].contains(&key.as_str()))
+        || object.keys().any(|key| {
+            !["dry_run", "edits", "review_id", "diff_offset", "diff_limit"].contains(&key.as_str())
+        })
     {
         return Err("unexpected patch input field".into());
     }
+    let dry_run = match object.get("dry_run") {
+        None => true,
+        Some(value) => value.as_bool().ok_or("dry_run must be a boolean")?,
+    };
     let review_id = match object.get("review_id") {
         None => None,
         Some(Value::String(id))
@@ -110,6 +117,15 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
         }
         _ => return Err("review_id must be 64 lowercase hexadecimal characters".into()),
     };
+    if !dry_run && review_id.is_none() {
+        return Err(
+            "applying a patch (dry_run=false) requires review_id from a prior patch(dry_run=true) preview"
+                .into(),
+        );
+    }
+    if !dry_run && (object.contains_key("diff_offset") || object.contains_key("diff_limit")) {
+        return Err("apply (dry_run=false) does not accept preview page fields".into());
+    }
     let diff_offset = match object.get("diff_offset") {
         None => 0,
         Some(value) => value
@@ -129,10 +145,12 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
             .ok_or("diff_limit is outside the supported page size")?,
     };
     let entries = object["edits"].as_array().ok_or("edits must be an array")?;
-    if entries.is_empty() || entries.len() > PATCH_MAX_EDITS {
-        return Err(format!("provide between 1 and {PATCH_MAX_EDITS} edits"));
+    if entries.is_empty() || entries.len() > PATCH_MAX_REPLACEMENTS {
+        return Err(format!(
+            "provide between 1 and {PATCH_MAX_EDITS} file edits"
+        ));
     }
-    let mut edits: Vec<Edit> = Vec::with_capacity(entries.len());
+    let mut edits: Vec<Edit> = Vec::with_capacity(entries.len().min(PATCH_MAX_EDITS));
     let mut total = 0usize;
     let mut replacement_count = 0usize;
     for entry in entries {
@@ -163,7 +181,14 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
         let allowed_keys = match op {
             Some("create") => &["path", "op", "content"][..],
             Some("delete") => &["path", "op"][..],
-            Some("update") => &["path", "op", "old_text", "new_text", "replacements"][..],
+            Some("update") => &[
+                "path",
+                "op",
+                "old_text",
+                "new_text",
+                "replace_all",
+                "replacements",
+            ][..],
             None if object.contains_key("content")
                 && !object.contains_key("old_text")
                 && !object.contains_key("new_text")
@@ -171,7 +196,13 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
             {
                 &["path", "content"][..]
             }
-            None => &["path", "old_text", "new_text", "replacements"][..],
+            None => &[
+                "path",
+                "old_text",
+                "new_text",
+                "replace_all",
+                "replacements",
+            ][..],
             Some(_) => return Err("op must be update, create, or delete".into()),
         };
         if object
@@ -208,14 +239,20 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
                 && object.contains_key("new_text")
                 && !object.contains_key("replacements")
             {
+                let replace_all = match object.get("replace_all") {
+                    None => false,
+                    Some(v) => v.as_bool().ok_or("replace_all must be a boolean")?,
+                };
                 vec![parse_replacement(
                     &object["old_text"],
                     &object["new_text"],
+                    replace_all,
                     &mut total,
                 )?]
             } else if object.contains_key("replacements")
                 && !object.contains_key("old_text")
                 && !object.contains_key("new_text")
+                && !object.contains_key("replace_all")
             {
                 let entries = object["replacements"]
                     .as_array()
@@ -230,15 +267,25 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
                     let replacement = entry
                         .as_object()
                         .ok_or("each replacement must be an object")?;
-                    if replacement.len() != 2
+                    if replacement
+                        .keys()
+                        .any(|k| !matches!(k.as_str(), "old_text" | "new_text" | "replace_all"))
                         || !replacement.contains_key("old_text")
                         || !replacement.contains_key("new_text")
                     {
-                        return Err("each replacement needs only old_text and new_text".into());
+                        return Err(
+                            "each replacement needs old_text and new_text (and optional replace_all)"
+                                .into(),
+                        );
                     }
+                    let replace_all = match replacement.get("replace_all") {
+                        None => false,
+                        Some(v) => v.as_bool().ok_or("replace_all must be a boolean")?,
+                    };
                     replacements.push(parse_replacement(
                         &replacement["old_text"],
                         &replacement["new_text"],
+                        replace_all,
                         &mut total,
                     )?);
                 }
@@ -261,18 +308,30 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
             return Err("patch paths must be project-relative".into());
         }
         let relative = normalized_file_path(requested)?;
-        if edits.iter().any(|edit| edit.relative == relative) {
-            return Err("patch paths must be distinct after normalization".into());
-        }
         let path = root.join(&relative);
         check_path(root, &path).map_err(|_| "a patch path cannot be used safely")?;
-        edits.push(Edit {
-            relative,
-            path,
-            kind,
-        });
+        if let Some(existing) = edits.iter_mut().find(|edit| edit.relative == relative) {
+            match (&mut existing.kind, kind) {
+                (EditKind::Update(prev), EditKind::Update(more)) => {
+                    prev.extend(more);
+                }
+                _ => {
+                    return Err("patch has conflicting operations for the same path".into());
+                }
+            }
+        } else {
+            if edits.len() >= PATCH_MAX_EDITS {
+                return Err(format!("provide between 1 and {PATCH_MAX_EDITS} edits"));
+            }
+            edits.push(Edit {
+                relative,
+                path,
+                kind,
+            });
+        }
     }
     Ok(PreparedPatch {
+        dry_run,
         edits,
         review_id,
         diff_offset,
@@ -280,7 +339,12 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
     })
 }
 
-fn parse_replacement(old: &Value, new: &Value, total: &mut usize) -> Result<Replacement, String> {
+fn parse_replacement(
+    old: &Value,
+    new: &Value,
+    replace_all: bool,
+    total: &mut usize,
+) -> Result<Replacement, String> {
     let old = old
         .as_str()
         .filter(|s| !s.is_empty())
@@ -305,6 +369,7 @@ fn parse_replacement(old: &Value, new: &Value, total: &mut usize) -> Result<Repl
     Ok(Replacement {
         old: old.to_owned(),
         new: new.to_owned(),
+        replace_all,
     })
 }
 
@@ -321,8 +386,28 @@ fn safe_label(path: &Path) -> Result<String, String> {
 }
 
 impl PreparedPatch {
+    pub(super) fn is_dry_run(&self) -> bool {
+        self.dry_run
+    }
+
     pub(super) fn paths(&self) -> Vec<PathBuf> {
         self.edits.iter().map(|edit| edit.path.clone()).collect()
+    }
+
+    pub(super) fn write_paths(&self) -> Vec<PathBuf> {
+        if self.dry_run {
+            Vec::new()
+        } else {
+            self.paths()
+        }
+    }
+
+    pub(super) fn update_or_delete_paths(&self) -> Vec<PathBuf> {
+        self.edits
+            .iter()
+            .filter(|edit| matches!(edit.kind, EditKind::Update(_) | EditKind::Delete))
+            .map(|edit| edit.path.clone())
+            .collect()
     }
 
     fn candidates(
@@ -393,19 +478,35 @@ impl PreparedPatch {
                         if cancelled(options) {
                             return Err("patch cancelled before writing".into());
                         }
-                        let start = original
-                            .find(&replacement.old)
-                            .ok_or_else(|| format!("old_text did not match {label}"))?;
-                        let first_char = replacement
-                            .old
-                            .chars()
-                            .next()
-                            .ok_or("old_text is empty")?
-                            .len_utf8();
-                        if original[start + first_char..].contains(&replacement.old) {
-                            return Err(format!("old_text matched more than once in {label}"));
+                        if replacement.replace_all {
+                            let mut count = 0usize;
+                            for (start, matched) in original.match_indices(&replacement.old) {
+                                count += 1;
+                                if count > 10_000 {
+                                    return Err(format!(
+                                        "replace_all exceeded 10000 matches in {label}; use more specific old_text"
+                                    ));
+                                }
+                                matches.push((start, start + matched.len(), replacement));
+                            }
+                            if count == 0 {
+                                return Err(format!("old_text did not match {label}"));
+                            }
+                        } else {
+                            let start = original
+                                .find(&replacement.old)
+                                .ok_or_else(|| format!("old_text did not match {label}"))?;
+                            let first_char = replacement
+                                .old
+                                .chars()
+                                .next()
+                                .ok_or("old_text is empty")?
+                                .len_utf8();
+                            if original[start + first_char..].contains(&replacement.old) {
+                                return Err(format!("old_text matched more than once in {label}"));
+                            }
+                            matches.push((start, start + replacement.old.len(), replacement));
                         }
-                        matches.push((start, start + replacement.old.len(), replacement));
                     }
                     matches.sort_by_key(|item| item.0);
                     if matches.windows(2).any(|pair| pair[0].1 > pair[1].0) {
@@ -1196,11 +1297,16 @@ mod tests {
         let root = dir.path().canonicalize().unwrap();
         fs::write(root.join("a"), "first").unwrap();
         fs::write(root.join("b"), "second").unwrap();
+        let edits = json!([
+            {"path":"a", "old_text":"first", "new_text":"one"},
+            {"path":"b", "old_text":"second", "new_text":"two"}
+        ]);
+        let preview = prepare(&json!({"dry_run":true, "edits":edits.clone()}), &root)
+            .unwrap()
+            .preview(&root, &ExecutionOptions::default());
+        let review_id = preview.data["review_id"].as_str().unwrap();
         let patch = prepare(
-            &json!({"edits":[
-                {"path":"a", "old_text":"first", "new_text":"one"},
-                {"path":"b", "old_text":"second", "new_text":"two"}
-            ]}),
+            &json!({"dry_run":false, "review_id":review_id, "edits":edits}),
             &root,
         )
         .unwrap();
@@ -1228,11 +1334,16 @@ mod tests {
         let root = dir.path().canonicalize().unwrap();
         fs::write(root.join("a"), "first").unwrap();
         fs::write(root.join("b"), "second").unwrap();
+        let edits = json!([
+            {"path":"a", "old_text":"first", "new_text":"one"},
+            {"path":"b", "old_text":"second", "new_text":"two"}
+        ]);
+        let preview = prepare(&json!({"dry_run":true, "edits":edits.clone()}), &root)
+            .unwrap()
+            .preview(&root, &ExecutionOptions::default());
+        let review_id = preview.data["review_id"].as_str().unwrap();
         let patch = prepare(
-            &json!({"edits":[
-                {"path":"a", "old_text":"first", "new_text":"one"},
-                {"path":"b", "old_text":"second", "new_text":"two"}
-            ]}),
+            &json!({"dry_run":false, "review_id":review_id, "edits":edits}),
             &root,
         )
         .unwrap();
@@ -1261,11 +1372,16 @@ mod tests {
         fs::write(root.join("a"), "first").unwrap();
         fs::write(root.join("b"), "second").unwrap();
         fs::set_permissions(root.join("b"), fs::Permissions::from_mode(0o644)).unwrap();
+        let edits = json!([
+            {"path":"a", "old_text":"first", "new_text":"one"},
+            {"path":"b", "old_text":"second", "new_text":"two"}
+        ]);
+        let preview = prepare(&json!({"dry_run":true, "edits":edits.clone()}), &root)
+            .unwrap()
+            .preview(&root, &ExecutionOptions::default());
+        let review_id = preview.data["review_id"].as_str().unwrap();
         let patch = prepare(
-            &json!({"edits":[
-                {"path":"a", "old_text":"first", "new_text":"one"},
-                {"path":"b", "old_text":"second", "new_text":"two"}
-            ]}),
+            &json!({"dry_run":false, "review_id":review_id, "edits":edits}),
             &root,
         )
         .unwrap();

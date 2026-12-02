@@ -62,18 +62,20 @@ async fn independent_helpers_overlap_and_return_separate_conflicting_proposals()
         .rule(
             MockRule::when_user_says(
                 "draft alpha",
-                MockStep::tool(
-                    "write_file",
-                    json!({"path":"hello.txt","content":"alpha\n"}),
-                )
-                .after_ms(600),
+                MockStep::tool("read_file", json!({"path":"hello.txt"}))
+                    .tool_call(
+                        "write_file",
+                        json!({"path":"hello.txt","content":"alpha\n"}),
+                    )
+                    .after_ms(600),
             )
             .times(1),
         )
         .rule(
             MockRule::when_user_says(
                 "draft beta",
-                MockStep::tool("write_file", json!({"path":"hello.txt","content":"beta\n"}))
+                MockStep::tool("read_file", json!({"path":"hello.txt"}))
+                    .tool_call("write_file", json!({"path":"hello.txt","content":"beta\n"}))
                     .after_ms(300),
             )
             .times(1),
@@ -201,14 +203,16 @@ async fn overlapping_proposals_with_identical_bytes_are_identified() {
         .rule(
             MockRule::when_user_says(
                 "same alpha",
-                MockStep::tool("write_file", json!({"path":"hello.txt","content":"same\n"})),
+                MockStep::tool("read_file", json!({"path":"hello.txt"}))
+                    .tool_call("write_file", json!({"path":"hello.txt","content":"same\n"})),
             )
             .times(1),
         )
         .rule(
             MockRule::when_user_says(
                 "same beta",
-                MockStep::tool("write_file", json!({"path":"hello.txt","content":"same\n"})),
+                MockStep::tool("read_file", json!({"path":"hello.txt"}))
+                    .tool_call("write_file", json!({"path":"hello.txt","content":"same\n"})),
             )
             .times(1),
         )
@@ -243,7 +247,7 @@ async fn overlapping_proposals_with_identical_bytes_are_identified() {
 }
 
 #[tokio::test]
-async fn content_comparison_does_not_confuse_different_redacted_secrets() {
+async fn patch_refuses_assembled_secrets_inside_parallel_copies() {
     let (_temp, root, home, dirs) = setup();
     let first = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456789");
     let second = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456788");
@@ -252,13 +256,13 @@ async fn content_comparison_does_not_confuse_different_redacted_secrets() {
         .step(MockStep::text("Done."))
         .rule(MockRule::when_user_says("secret alpha", MockStep::tool("write_file", json!({"path":"sample.txt","content":"sk-abc"}))).times(1))
         .rule(MockRule::when_user_says("secret beta", MockStep::tool("write_file", json!({"path":"sample.txt","content":"sk-abc"}))).times(1))
-        .rule(MockRule::when_tool_result_has("/work/sample.txt", MockStep::tool("edit_file", json!({
-            "path":"sample.txt","old_text":"abc","new_text":"abcdefghijklmnopqrstuvwxyz0123456789"
+        .rule(MockRule::when_tool_result_has("/work/sample.txt", MockStep::tool("patch", json!({
+            "dry_run":true, "edits":[{"path":"sample.txt","old_text":"abc","new_text":"abcdefghijklmnopqrstuvwxyz0123456789"}]
         }))).times(1))
-        .rule(MockRule::when_tool_result_has("/edit-work-1/sample.txt", MockStep::tool("edit_file", json!({
-            "path":"sample.txt","old_text":"abc","new_text":"abcdefghijklmnopqrstuvwxyz0123456788"
+        .rule(MockRule::when_tool_result_has("/edit-work-1/sample.txt", MockStep::tool("patch", json!({
+            "dry_run":true, "edits":[{"path":"sample.txt","old_text":"abc","new_text":"abcdefghijklmnopqrstuvwxyz0123456788"}]
         }))).times(1))
-        .rule(MockRule::when_tool_result_has("replaced 1 occurrence", MockStep::text("Done in copy.")).times(2));
+        .rule(MockRule::when_tool_result_has("credential-like", MockStep::text("Blocked secret assembly.")).times(2));
     let provider = Arc::new(MockProvider::new("mock", script));
     let mut agent = Agent::new(provider.clone(), "mock", &root, &home).unwrap();
     agent.set_budget(budget(10));
@@ -273,12 +277,8 @@ async fn content_comparison_does_not_confuse_different_redacted_secrets() {
         .await
         .unwrap();
     let batch = output.unwrap();
-    assert_eq!(
-        batch["overlap"]["paths"][0]["content_comparison"],
-        "different"
-    );
-    assert_eq!(batch["results"][0]["proposal"]["diff_redacted"], true);
-    assert_eq!(batch["results"][1]["proposal"]["diff_redacted"], true);
+    assert_eq!(batch["results"][0]["proposal"]["tool_errors"], 1);
+    assert_eq!(batch["results"][1]["proposal"]["tool_errors"], 1);
     let result = batch.to_string();
     assert!(!result.contains(&first) && !result.contains(&second));
     let sent = serde_json::to_string(&provider.requests()).unwrap();
@@ -541,7 +541,7 @@ async fn oversized_batch_stops_after_helpers_without_returning_or_retrying() {
         script = script.rule(
             MockRule::when_user_says(
                 label,
-                MockStep::tool(
+                MockStep::tool("read_file", json!({"path":"hello.txt"})).tool_call(
                     "write_file",
                     json!({"path":"hello.txt","content":large_file}),
                 ),
@@ -589,7 +589,7 @@ async fn one_helper_cannot_write_to_another_helpers_copy() {
         .rule(
             MockRule::when_user_says(
                 "edit alpha",
-                MockStep::tool(
+                MockStep::tool("read_file", json!({"path":"hello.txt"})).tool_call(
                     "write_file",
                     json!({"path":"hello.txt","content":"alpha\n"}),
                 ),

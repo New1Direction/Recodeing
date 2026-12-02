@@ -234,24 +234,25 @@ async fn cancellation_at_the_check_boundary_does_not_start_the_check_or_reviewer
 }
 
 #[tokio::test]
-async fn assembled_credentials_stop_before_a_requested_check() {
+async fn assembled_credentials_are_blocked_by_patch_before_writing() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     fs::create_dir(&project).unwrap();
     fs::write(project.join("file"), "safe").unwrap();
     let role = || mock(vec![MockStep::text("Done.")]);
     let builder = mock(vec![
+        MockStep::tool("read_file", json!({"path":"file"})),
         MockStep::tool(
             "write_file",
             json!({"path":"file","content":format!("Y{}", "a".repeat(36))}),
         ),
         MockStep::tool(
-            "edit_file",
-            json!({"path":"file","old_text":"Y","new_text":"ghp_"}),
+            "patch",
+            json!({"dry_run":true, "edits":[{"path":"file","old_text":"Y","new_text":"ghp_"}]}),
         ),
         MockStep::text("Done."),
     ]);
-    let reviewer = mock(vec![]);
+    let reviewer = mock(vec![MockStep::text("Reviewed.")]);
     let mut settings = options(temp.path(), &project, None);
     settings.check = Some(SwarmCheck {
         command: "true".into(),
@@ -259,7 +260,7 @@ async fn assembled_credentials_stop_before_a_requested_check() {
         timeout_ms: 10_000,
         vm: None,
     });
-    let result = swarm::run(
+    let report = swarm::run(
         settings,
         SwarmProviders {
             investigator: role(),
@@ -270,23 +271,22 @@ async fn assembled_credentials_stop_before_a_requested_check() {
         "Update file",
         |_| {},
     )
-    .await;
+    .await
+    .unwrap();
     let fake_secret = format!("ghp_{}", "a".repeat(36));
-    let workspace = match result {
-        Err(SwarmError::Compare { workspace, reason }) => {
-            assert!(reason.contains("credential-like"));
-            assert!(!reason.contains(&fake_secret));
-            workspace
-        }
-        _ => panic!("the unsafe check copy was not refused"),
-    };
+    assert_eq!(report.builder.tool_errors, 1);
     assert_eq!(fs::read_to_string(project.join("file")).unwrap(), "safe");
-    assert_eq!(
-        fs::read_to_string(workspace.join("work/file")).unwrap(),
-        fake_secret
+    assert!(
+        !fs::read_to_string(report.workspace.join("work/file"))
+            .unwrap()
+            .contains(&fake_secret)
     );
-    assert!(!workspace.join("check/file").exists());
-    assert!(reviewer.requests().is_empty());
+    assert!(
+        !reviewer
+            .requests()
+            .iter()
+            .any(|r| format!("{r:?}").contains(&fake_secret))
+    );
 }
 
 #[tokio::test]
@@ -758,15 +758,13 @@ async fn optional_review_repair_tracks_changes_and_marks_the_old_check_stale() {
     let investigator = mock(vec![MockStep::text("The code is in code.txt.")]);
     let test_scout = mock(vec![MockStep::text("Consider the final value.")]);
     let builder = mock(vec![
+        MockStep::tool("read_file", json!({"path":"code.txt"})),
         MockStep::tool(
-            "edit_file",
-            json!({"path":"code.txt","old_text":"old","new_text":"middle"}),
+            "write_file",
+            json!({"path":"code.txt","content":"middle\n"}),
         ),
         MockStep::text("First change."),
-        MockStep::tool(
-            "edit_file",
-            json!({"path":"code.txt","old_text":"middle","new_text":"new"}),
-        ),
+        MockStep::tool("write_file", json!({"path":"code.txt","content":"new\n"})),
         MockStep::text("Addressed the review."),
     ]);
     let reviewer = mock(vec![
@@ -839,21 +837,62 @@ async fn optional_review_repair_tracks_changes_and_marks_the_old_check_stale() {
 
 #[tokio::test]
 async fn swarm_builder_can_patch_two_files_in_its_copy() {
+    struct PatchBuilderProvider {
+        edits: serde_json::Value,
+        step: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl Provider for PatchBuilderProvider {
+        fn family(&self) -> &'static str {
+            "mock"
+        }
+        fn connection(&self) -> &str {
+            "mock"
+        }
+        fn caps(&self, _model: &str) -> ModelCaps {
+            ModelCaps::default()
+        }
+        async fn stream(
+            &self,
+            request: ModelRequest,
+            cancel: CancellationToken,
+        ) -> Result<EventStream, LlmError> {
+            let idx = self.step.fetch_add(1, Ordering::SeqCst);
+            let step = match idx {
+                0 => MockStep::tool("read_file", json!({"path":"a.txt"}))
+                    .tool_call("read_file", json!({"path":"b.txt"})),
+                1 => MockStep::tool("patch", json!({"dry_run":true, "edits":self.edits.clone()})),
+                2 => {
+                    let body = format!("{:?}", request.messages.last().unwrap().blocks);
+                    let marker = "Review ID: ";
+                    let pos = body.find(marker).expect("missing review id in preview");
+                    let id = &body[pos + marker.len()..pos + marker.len() + 64];
+                    MockStep::tool(
+                        "patch",
+                        json!({"dry_run":false, "review_id":id, "edits":self.edits.clone()}),
+                    )
+                }
+                _ => MockStep::text("Updated both files."),
+            };
+            MockProvider::with_steps("mock", vec![step])
+                .stream(request, cancel)
+                .await
+        }
+    }
+
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     fs::create_dir(&project).unwrap();
     fs::write(project.join("a.txt"), "first\n").unwrap();
     fs::write(project.join("b.txt"), "second\n").unwrap();
-    let builder = mock(vec![
-        MockStep::tool(
-            "patch_files",
-            json!({"edits":[
-                {"path":"a.txt", "old_text":"first", "new_text":"one"},
-                {"path":"b.txt", "old_text":"second", "new_text":"two"}
-            ]}),
-        ),
-        MockStep::text("Updated both files."),
-    ]);
+    let builder = Arc::new(PatchBuilderProvider {
+        edits: json!([
+            {"path":"a.txt", "old_text":"first", "new_text":"one"},
+            {"path":"b.txt", "old_text":"second", "new_text":"two"}
+        ]),
+        step: std::sync::atomic::AtomicUsize::new(0),
+    });
     let report = swarm::run(
         options(temp.path(), &project, None),
         SwarmProviders {
@@ -966,15 +1005,13 @@ async fn a_known_failed_check_is_repeated_once_after_repair_in_a_fresh_copy() {
         )),
     });
     let builder = mock(vec![
+        MockStep::tool("read_file", json!({"path":"code.txt"})),
         MockStep::tool(
-            "edit_file",
-            json!({"path":"code.txt","old_text":"old","new_text":"middle"}),
+            "write_file",
+            json!({"path":"code.txt","content":"middle\n"}),
         ),
         MockStep::text("First attempt."),
-        MockStep::tool(
-            "edit_file",
-            json!({"path":"code.txt","old_text":"middle","new_text":"new"}),
-        ),
+        MockStep::tool("write_file", json!({"path":"code.txt","content":"new\n"})),
         MockStep::text("Repaired."),
     ]);
     let report = swarm::run(
@@ -1061,10 +1098,8 @@ async fn an_unknown_vm_check_stops_before_repair_and_is_not_repeated() {
             test_scout: mock(vec![MockStep::text("Tests found.")]),
             builder: mock(vec![
                 MockStep::text("No initial change."),
-                MockStep::tool(
-                    "edit_file",
-                    json!({"path":"code.txt","old_text":"old","new_text":"new"}),
-                ),
+                MockStep::tool("read_file", json!({"path":"code.txt"})),
+                MockStep::tool("write_file", json!({"path":"code.txt","content":"new\n"})),
                 MockStep::text("Repaired."),
             ]),
             reviewer: reviewer.clone(),
@@ -1142,10 +1177,8 @@ async fn vm_check_on_non_x86_64_linux_fails_cleanly_without_running_qemu() {
             investigator: mock(vec![MockStep::text("Investigated.")]),
             test_scout: mock(vec![MockStep::text("Tests found.")]),
             builder: mock(vec![
-                MockStep::tool(
-                    "edit_file",
-                    json!({"path":"code.txt","old_text":"old","new_text":"new"}),
-                ),
+                MockStep::tool("read_file", json!({"path":"code.txt"})),
+                MockStep::tool("write_file", json!({"path":"code.txt","content":"new\n"})),
                 MockStep::text("Updated."),
             ]),
             reviewer: mock(vec![MockStep::text("Reviewed.")]),
@@ -1202,19 +1235,17 @@ async fn roles_run_safely_in_a_copy_and_report_a_native_diff() {
         first: AtomicBool::new(true),
     });
     let builder = mock(vec![
-        MockStep::tool(
-            "edit_file",
-            json!({"path":"code.txt","old_text":"old","new_text":"new"}),
-        )
-        .tool_call("execute_command", json!({"command":"touch bad3"}))
-        .tool_call("write_file", json!({"path":".GiT/config","content":"bad"}))
-        .tool_call("write_file", json!({"path":"../escape","content":"bad"}))
-        .tool_call("write_file", json!({"path":".npmrc","content":"bad"}))
-        .tool_call("write_file", json!({"path":"secrets.json","content":"bad"}))
-        .tool_call(
-            "write_file",
-            json!({"path":project.join("code.txt"),"content":"bad"}),
-        ),
+        MockStep::tool("read_file", json!({"path":"code.txt"})),
+        MockStep::tool("write_file", json!({"path":"code.txt","content":"new\n"}))
+            .tool_call("execute_command", json!({"command":"touch bad3"}))
+            .tool_call("write_file", json!({"path":".GiT/config","content":"bad"}))
+            .tool_call("write_file", json!({"path":"../escape","content":"bad"}))
+            .tool_call("write_file", json!({"path":".npmrc","content":"bad"}))
+            .tool_call("write_file", json!({"path":"secrets.json","content":"bad"}))
+            .tool_call(
+                "write_file",
+                json!({"path":project.join("code.txt"),"content":"bad"}),
+            ),
         MockStep::text("Changed code.txt."),
     ]);
     let reviewer = mock(vec![
@@ -1310,7 +1341,7 @@ async fn roles_run_safely_in_a_copy_and_report_a_native_diff() {
         builder.requests()[0]
             .tools
             .iter()
-            .any(|tool| tool.name == "edit_file")
+            .any(|tool| tool.name == "patch")
     );
     assert!(
         builder.requests()[0]
@@ -1559,6 +1590,7 @@ async fn the_saved_diff_cannot_send_terminal_control_sequences() {
     let investigator = mock(vec![MockStep::text("Found code.")]);
     let test_scout = mock(vec![MockStep::text("No tests.")]);
     let builder = mock(vec![
+        MockStep::tool("read_file", json!({"path":"code.txt"})),
         MockStep::tool(
             "write_file",
             json!({"path":"code.txt","content":"new\u{1b}[2J\n"}),
@@ -1600,10 +1632,8 @@ async fn a_user_check_requires_a_sandbox_and_is_journaled_without_running_unconf
     let investigator = mock(vec![MockStep::text("Found code.")]);
     let test_scout = mock(vec![MockStep::text("Found tests.")]);
     let builder = mock(vec![
-        MockStep::tool(
-            "edit_file",
-            json!({"path":"code.txt","old_text":"old","new_text":"new"}),
-        ),
+        MockStep::tool("read_file", json!({"path":"code.txt"})),
+        MockStep::tool("write_file", json!({"path":"code.txt","content":"new\n"})),
         MockStep::text("Changed code."),
     ]);
     let reviewer = mock(vec![MockStep::text("The check did not run.")]);
@@ -1695,13 +1725,20 @@ async fn openai_http_adapter_completes_a_swarm_tool_round_trip() {
         ]})
         .to_string()
     };
+    let read_call = json!({"status":"completed","model":"gpt-test","output":[
+        {"type":"function_call","id":"fc_0","call_id":"call_0","name":"read_file",
+         "arguments":"{\"path\":\"code.txt\"}","status":"completed"}
+    ]})
+    .to_string();
     let call = json!({"status":"completed","model":"gpt-test","output":[
-        {"type":"function_call","id":"fc_1","call_id":"call_1","name":"edit_file",
-         "arguments":"{\"path\":\"code.txt\",\"old_text\":\"old\",\"new_text\":\"new\"}","status":"completed"}
-    ]}).to_string();
+        {"type":"function_call","id":"fc_1","call_id":"call_1","name":"write_file",
+         "arguments":"{\"path\":\"code.txt\",\"content\":\"new\\n\"}","status":"completed"}
+    ]})
+    .to_string();
     let server = TestServer::start(vec![
         Reply::json(200, &text("Found the relevant code.")),
         Reply::json(200, &text("Found the relevant code.")),
+        Reply::json(200, &read_call),
         Reply::json(200, &call),
         Reply::json(200, &text("Changed code.txt.")),
         Reply::json(200, &text("Reviewed; tests were not run.")),
@@ -1732,8 +1769,8 @@ async fn openai_http_adapter_completes_a_swarm_tool_round_trip() {
         fs::read_to_string(report.workspace.join("work/code.txt")).unwrap(),
         "new\n"
     );
-    assert_eq!(server.requests().len(), 5);
-    let builder_followup = server.requests()[3].json();
+    assert_eq!(server.requests().len(), 6);
+    let builder_followup = server.requests()[4].json();
     assert!(
         builder_followup["input"]
             .as_array()
@@ -1742,7 +1779,7 @@ async fn openai_http_adapter_completes_a_swarm_tool_round_trip() {
             .any(|item| item["type"] == "function_call_output")
     );
     assert!(
-        server.requests()[4]
+        server.requests()[5]
             .json()
             .to_string()
             .contains("-old\\n+new")

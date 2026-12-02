@@ -3347,10 +3347,8 @@ async fn run(
                         || matches!(
                             active_tool.as_deref(),
                             Some(
-                                "edit_file"
+                                "patch"
                                     | "write_file"
-                                    | "patch_files"
-                                    | "preview_patch"
                                     | "delete_file"
                                     | "move_file"
                                     | "execute_command"

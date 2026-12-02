@@ -416,10 +416,10 @@ pub(crate) async fn run_role_measured(
             |event| match event {
                 Update::ToolCall(call) => {
                     batch_active = call.name == "batch_read";
-                    if matches!(
-                        call.name.as_str(),
-                        "write_file" | "edit_file" | "patch_files"
-                    ) {
+                    let is_write = call.name == "write_file"
+                        || (call.name == "patch"
+                            && call.input.get("dry_run").and_then(Value::as_bool) == Some(false));
+                    if is_write {
                         write_attempts += 1;
                     }
                 }

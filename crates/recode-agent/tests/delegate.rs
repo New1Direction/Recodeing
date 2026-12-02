@@ -117,7 +117,7 @@ async fn helper_has_separate_read_only_context_and_shares_the_request_budget() {
         tool.name.as_str(),
         "delegate_investigation"
             | "write_file"
-            | "edit_file"
+            | "patch"
             | "execute_command"
             | "ask_choice"
             | "list_riffs"
@@ -696,7 +696,7 @@ async fn editable_helper_runs_post_condition_and_escalates_on_failure() {
     let sub_primary = Arc::new(MockProvider::with_steps(
         "openai",
         vec![
-            MockStep::tool(
+            MockStep::tool("read_file", json!({"path":"status.txt"})).tool_call(
                 "write_file",
                 json!({"path":"status.txt","content":"broken\n"}),
             ),
@@ -706,7 +706,7 @@ async fn editable_helper_runs_post_condition_and_escalates_on_failure() {
     let sub_escalate = Arc::new(MockProvider::with_steps(
         "openrouter",
         vec![
-            MockStep::tool(
+            MockStep::tool("read_file", json!({"path":"status.txt"})).tool_call(
                 "write_file",
                 json!({"path":"status.txt","content":"fixed\n"}),
             ),

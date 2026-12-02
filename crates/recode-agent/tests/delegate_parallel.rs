@@ -128,7 +128,7 @@ async fn helpers_overlap_with_separate_contexts_and_ordered_results() {
             "delegate_investigation"
                 | "delegate_investigations"
                 | "write_file"
-                | "edit_file"
+                | "patch"
                 | "execute_command"
         )));
         let text = serde_json::to_string(request).unwrap();

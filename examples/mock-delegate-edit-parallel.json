@@ -7,6 +7,7 @@
       "reply": {
         "delay_ms": 100,
         "tool_calls": [
+          { "name": "read_file", "input": { "path": "hello.txt" } },
           { "name": "write_file", "input": { "path": "hello.txt", "content": "alpha\n" } }
         ]
       }
@@ -17,6 +18,7 @@
       "reply": {
         "delay_ms": 100,
         "tool_calls": [
+          { "name": "read_file", "input": { "path": "hello.txt" } },
           { "name": "write_file", "input": { "path": "hello.txt", "content": "beta\n" } }
         ]
       }

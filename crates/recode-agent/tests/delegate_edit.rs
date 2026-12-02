@@ -201,7 +201,7 @@ async fn editable_helper_reports_when_the_source_changes_during_its_work() {
             "mock",
             vec![
                 MockStep::tool("delegate_edit", json!({"task":"Update hello.txt"})),
-                MockStep::tool(
+                MockStep::tool("read_file", json!({"path":"hello.txt"})).tool_call(
                     "write_file",
                     json!({"path":"hello.txt","content":"helper\n"}),
                 ),
@@ -263,7 +263,7 @@ async fn editable_helper_reports_source_permission_changes_without_mistaking_the
             "mock",
             vec![
                 MockStep::tool("delegate_edit", json!({"task":"Update hello.txt"})),
-                MockStep::tool(
+                MockStep::tool("read_file", json!({"path":"hello.txt"})).tool_call(
                     "write_file",
                     json!({"path":"hello.txt","content":"helper\n"}),
                 ),
@@ -554,7 +554,7 @@ async fn editable_helper_cannot_escape_the_copy_or_run_commands() {
 }
 
 #[tokio::test]
-async fn editable_helper_redacts_a_secret_assembled_inside_the_copy() {
+async fn editable_helper_refuses_assembling_a_secret_inside_the_copy() {
     let (_temp, root, home, dirs) = setup();
     let secret = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456789");
     let provider = Arc::new(MockProvider::with_steps(
@@ -566,10 +566,10 @@ async fn editable_helper_redacts_a_secret_assembled_inside_the_copy() {
                 json!({"path":"sample.txt","content":"sk-abc"}),
             ),
             MockStep::tool(
-                "edit_file",
-                json!({"path":"sample.txt","old_text":"abc","new_text":"abcdefghijklmnopqrstuvwxyz0123456789"}),
+                "patch",
+                json!({"dry_run":true, "edits":[{"path":"sample.txt","old_text":"abc","new_text":"abcdefghijklmnopqrstuvwxyz0123456789"}]}),
             ),
-            MockStep::text("Updated the copy."),
+            MockStep::text("Stopped before writing secret."),
             MockStep::text("I will review the proposal."),
         ],
     ));
@@ -585,8 +585,7 @@ async fn editable_helper_redacts_a_secret_assembled_inside_the_copy() {
         })
         .await
         .unwrap();
-    assert_eq!(outputs[0]["changed_path_count"], 1);
-    assert_eq!(outputs[0]["diff_redacted"], true);
+    assert_eq!(outputs[0]["tool_errors"], 1);
     assert!(!outputs[0].to_string().contains(&secret));
     assert!(
         !serde_json::to_string(&provider.requests())
@@ -753,7 +752,8 @@ async fn large_diff_is_bounded_and_does_not_invent_an_omitted_size() {
         "mock",
         vec![
             MockStep::tool("delegate_edit", json!({"task":"Propose a large change"})),
-            MockStep::tool("write_file", json!({"path":"hello.txt","content":content})),
+            MockStep::tool("read_file", json!({"path":"hello.txt"}))
+                .tool_call("write_file", json!({"path":"hello.txt","content":content})),
             MockStep::text("Changed the copy."),
             MockStep::text("Done."),
         ],

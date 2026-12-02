@@ -248,9 +248,10 @@ pub(super) fn print_capabilities() -> Result<()> {
         "authenticates_run_conditions": false,
         "unix_only": true
     });
-    let file_edits = serde_json::json!({
-            "multi_file_tool": "patch_files",
-            "preview_tool": "preview_patch",
+    let mut file_edits = serde_json::json!({
+            "tool": "patch",
+            "multi_file_tool": "patch",
+            "preview_tool": "patch",
             "direct_preview_command": "recode patch preview",
             "direct_preview_format": super::patch_review::FORMAT,
             "direct_preview_max_input_bytes": super::patch_review::MAX_INPUT_BYTES,
@@ -261,7 +262,7 @@ pub(super) fn print_capabilities() -> Result<()> {
             "direct_preview_rejects_duplicate_json_keys": true,
             "direct_preview_preflight_error_may_have_no_json": true,
             "review_format": recode_tools::PATCH_REVIEW_FORMAT,
-            "review_id_optional": true,
+            "review_id_optional": false,
             "review_id_authenticates": false,
             "review_id_binds_project_inputs_contents_and_file_metadata": true,
             "review_id_binds_redacted_diff": true,
@@ -270,12 +271,16 @@ pub(super) fn print_capabilities() -> Result<()> {
             "preview_page_default_bytes": recode_tools::PATCH_PREVIEW_DEFAULT_BYTES,
             "preview_page_min_bytes": recode_tools::PATCH_PREVIEW_MIN_BYTES,
             "preview_page_max_bytes": recode_tools::PATCH_MAX_DIFF_BYTES,
+    });
+    if let (Some(dst), Some(extra)) = (
+        file_edits.as_object_mut(),
+        serde_json::json!({
             "max_files": recode_tools::PATCH_MAX_EDITS,
             "max_replacements": recode_tools::PATCH_MAX_REPLACEMENTS,
             "max_file_bytes": recode_tools::PATCH_MAX_FILE_BYTES,
             "max_input_bytes": recode_tools::PATCH_MAX_INPUT_BYTES,
             "max_diff_body_bytes": recode_tools::PATCH_MAX_DIFF_BYTES,
-            "existing_files_only": true,
+            "existing_files_only": false,
             "one_exact_replacement_per_file": false,
             "replacements_match_original_and_do_not_overlap": true,
             "checks_all_targets_before_writing": true,
@@ -290,7 +295,11 @@ pub(super) fn print_capabilities() -> Result<()> {
             "hidden_attributes_may_be_unobservable": true,
             "refuses_recognized_credentials": true,
             "concurrent_writers_safe": false
-    });
+        })
+        .as_object(),
+    ) {
+        dst.extend(extra.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
     let capabilities = serde_json::json!({
         "format": "recode-cli-capabilities@v56",
         "version": env!("CARGO_PKG_VERSION"),

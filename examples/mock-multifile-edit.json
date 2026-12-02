@@ -3,9 +3,13 @@
   "steps": [
     {
       "tool_calls": [
+        { "name": "read_file", "input": { "path": "a.txt" } },
+        { "name": "read_file", "input": { "path": "b.txt" } },
         {
-          "name": "patch_files",
+          "name": "patch",
           "input": {
+            "dry_run": false,
+            "review_id": "0000000000000000000000000000000000000000000000000000000000000000",
             "edits": [
               {"path": "a.txt", "replacements": [
                 {"old_text": "third", "new_text": "3"},

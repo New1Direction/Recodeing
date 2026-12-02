@@ -2,31 +2,41 @@
   "format": "recode-mock@v1",
   "steps": [
     {"tool_calls": [
-      {"name": "edit_file", "input": {"path": "src/config.py", "old_text": "MAX_RETRIES", "new_text": "RETRY_LIMIT"}},
-      {"name": "edit_file", "input": {"path": "docs/config.md", "old_text": "MAX_RETRIES", "new_text": "RETRY_LIMIT"}},
-      {"name": "edit_file", "input": {"path": "examples/config.txt", "old_text": "MAX_RETRIES", "new_text": "RETRY_LIMIT"}}
+      {"name": "read_file", "input": {"path": "src/config.py"}},
+      {"name": "read_file", "input": {"path": "docs/config.md"}},
+      {"name": "read_file", "input": {"path": "examples/config.txt"}},
+      {"name": "write_file", "input": {"path": "src/config.py", "content": "import os\n\ndef retry_limit():\n    return int(os.getenv(\"RETRY_LIMIT\", \"3\"))\n"}},
+      {"name": "write_file", "input": {"path": "docs/config.md", "content": "# Retries\nSet RETRY_LIMIT to limit retries.\n"}},
+      {"name": "write_file", "input": {"path": "examples/config.txt", "content": "RETRY_LIMIT=3\nTIMEOUT=10\n"}}
     ]},
     {"text": "Renamed the variable."},
     {"text": "Investigated the fixture."},
     {"text": "Investigated the fixture."},
     {"tool_calls": [
-      {"name": "edit_file", "input": {"path": "src/config.py", "old_text": "MAX_RETRIES", "new_text": "RETRY_LIMIT"}},
-      {"name": "edit_file", "input": {"path": "docs/config.md", "old_text": "MAX_RETRIES", "new_text": "RETRY_LIMIT"}},
-      {"name": "edit_file", "input": {"path": "examples/config.txt", "old_text": "MAX_RETRIES", "new_text": "RETRY_LIMIT"}}
+      {"name": "read_file", "input": {"path": "src/config.py"}},
+      {"name": "read_file", "input": {"path": "docs/config.md"}},
+      {"name": "read_file", "input": {"path": "examples/config.txt"}},
+      {"name": "write_file", "input": {"path": "src/config.py", "content": "import os\n\ndef retry_limit():\n    return int(os.getenv(\"RETRY_LIMIT\", \"3\"))\n"}},
+      {"name": "write_file", "input": {"path": "docs/config.md", "content": "# Retries\nSet RETRY_LIMIT to limit retries.\n"}},
+      {"name": "write_file", "input": {"path": "examples/config.txt", "content": "RETRY_LIMIT=3\nTIMEOUT=10\n"}}
     ]},
     {"text": "Renamed the variable."},
     {"text": "Reviewed the result."},
 
     {"tool_calls": [
-      {"name": "edit_file", "input": {"path": "config/server.json", "old_text": "\"port\":8080", "new_text": "\"port\":8443"}},
-      {"name": "edit_file", "input": {"path": "docs/quickstart.md", "old_text": "8080", "new_text": "8443"}}
+      {"name": "read_file", "input": {"path": "config/server.json"}},
+      {"name": "read_file", "input": {"path": "docs/quickstart.md"}},
+      {"name": "write_file", "input": {"path": "config/server.json", "content": "{\"api\":{\"host\":\"127.0.0.1\",\"port\":8443},\"debug\":false}\n"}},
+      {"name": "write_file", "input": {"path": "docs/quickstart.md", "content": "# Quickstart\nOpen http://127.0.0.1:8443/health\n"}}
     ]},
     {"text": "Updated the port."},
     {"text": "Investigated the fixture."},
     {"text": "Investigated the fixture."},
     {"tool_calls": [
-      {"name": "edit_file", "input": {"path": "config/server.json", "old_text": "\"port\":8080", "new_text": "\"port\":8443"}},
-      {"name": "edit_file", "input": {"path": "docs/quickstart.md", "old_text": "8080", "new_text": "8443"}}
+      {"name": "read_file", "input": {"path": "config/server.json"}},
+      {"name": "read_file", "input": {"path": "docs/quickstart.md"}},
+      {"name": "write_file", "input": {"path": "config/server.json", "content": "{\"api\":{\"host\":\"127.0.0.1\",\"port\":8443},\"debug\":false}\n"}},
+      {"name": "write_file", "input": {"path": "docs/quickstart.md", "content": "# Quickstart\nOpen http://127.0.0.1:8443/health\n"}}
     ]},
     {"text": "Updated the port."},
     {"text": "Reviewed the result."},

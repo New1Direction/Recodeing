@@ -4,40 +4,59 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 
+fn preview_call(edits: Value) -> ToolCall {
+    ToolCall {
+        id: "preview".into(),
+        name: "patch".into(),
+        input: json!({"dry_run":true, "edits":edits}),
+    }
+}
+
 fn call(edits: Value) -> ToolCall {
     ToolCall {
         id: "patch".into(),
-        name: "patch_files".into(),
-        input: json!({"edits":edits}),
+        name: "patch".into(),
+        input: json!({"dry_run":false, "review_id":"0".repeat(64), "edits":edits}),
     }
 }
 
 fn run(root: &Path, edits: Value) -> recode_core::ToolOutput {
-    recode_tools::prepare(&call(edits), root).unwrap().run(root)
+    let prev = recode_tools::prepare(&preview_call(edits.clone()), root)
+        .unwrap()
+        .run(root);
+    if prev.is_error {
+        return prev;
+    }
+    let review_id = prev.data["review_id"].as_str().unwrap().to_owned();
+    let apply = ToolCall {
+        id: "apply".into(),
+        name: "patch".into(),
+        input: json!({"dry_run":false, "review_id":review_id, "edits":edits}),
+    };
+    recode_tools::prepare(&apply, root).unwrap().run(root)
 }
 
 #[test]
-fn both_tools_advertise_the_multi_replacement_input_and_correct_effects() {
-    for (name, effect) in [
-        ("preview_patch", recode_core::Effect::ReadOnly),
-        ("patch_files", recode_core::Effect::NonIdempotentEffect),
-    ] {
-        let spec = recode_tools::specs()
-            .into_iter()
-            .find(|s| s.name == name)
-            .unwrap();
-        assert_eq!(spec.effect, effect);
-        let edits = &spec.input_schema["properties"]["edits"];
-        assert_eq!(edits["maxItems"], 8);
-        let properties = &edits["items"]["properties"];
-        assert_eq!(properties["old_text"]["type"], "string");
-        assert_eq!(properties["new_text"]["type"], "string");
-        assert_eq!(properties["replacements"]["maxItems"], 32);
-        assert_eq!(
-            properties["replacements"]["items"]["required"],
-            json!(["old_text", "new_text"])
-        );
-    }
+fn patch_tool_advertises_the_multi_replacement_input_and_correct_effect() {
+    let spec = recode_tools::specs()
+        .into_iter()
+        .find(|s| s.name == "patch")
+        .unwrap();
+    assert_eq!(spec.effect, recode_core::Effect::NonIdempotentEffect);
+    assert!(recode_tools::specs().iter().all(|s| !matches!(
+        s.name.as_str(),
+        "edit_file" | "patch_files" | "preview_patch"
+    )));
+    let edits = &spec.input_schema["properties"]["edits"];
+    assert_eq!(edits["maxItems"], 8);
+    let properties = &edits["items"]["properties"];
+    assert_eq!(properties["old_text"]["type"], "string");
+    assert_eq!(properties["new_text"]["type"], "string");
+    assert_eq!(properties["replacements"]["maxItems"], 32);
+    assert_eq!(
+        properties["replacements"]["items"]["required"],
+        json!(["old_text", "new_text"])
+    );
 }
 
 #[test]
@@ -57,8 +76,8 @@ fn one_review_can_preview_and_apply_multiple_replacements_per_file() {
     ]);
     let preview = ToolCall {
         id: "preview".into(),
-        name: "preview_patch".into(),
-        input: json!({"edits":edits.clone()}),
+        name: "patch".into(),
+        input: json!({"dry_run":true, "edits":edits.clone()}),
     };
     let prepared = recode_tools::prepare(&preview, &root).unwrap();
     assert_eq!(prepared.facts().reads, [root.join("a"), root.join("b")]);
@@ -76,8 +95,8 @@ fn one_review_can_preview_and_apply_multiple_replacements_per_file() {
     let review_id = preview.data["review_id"].as_str().unwrap();
     let apply = ToolCall {
         id: "apply".into(),
-        name: "patch_files".into(),
-        input: json!({"edits":edits, "review_id":review_id}),
+        name: "patch".into(),
+        input: json!({"dry_run":false, "edits":edits, "review_id":review_id}),
     };
     let prepared = recode_tools::prepare(&apply, &root).unwrap();
     assert_eq!(prepared.facts().writes, [root.join("a"), root.join("b")]);
@@ -129,8 +148,8 @@ fn a_review_id_refuses_reordered_replacements_even_if_the_result_matches() {
     ]}]);
     let preview = ToolCall {
         id: "preview".into(),
-        name: "preview_patch".into(),
-        input: json!({"edits":edits.clone()}),
+        name: "patch".into(),
+        input: json!({"dry_run":true, "edits":edits.clone()}),
     };
     let result = recode_tools::prepare(&preview, &root).unwrap().run(&root);
     assert!(!result.is_error, "{}", result.text());
@@ -138,8 +157,8 @@ fn a_review_id_refuses_reordered_replacements_even_if_the_result_matches() {
     edits[0]["replacements"].as_array_mut().unwrap().reverse();
     let apply = ToolCall {
         id: "apply".into(),
-        name: "patch_files".into(),
-        input: json!({"edits":edits, "review_id":review_id}),
+        name: "patch".into(),
+        input: json!({"dry_run":false, "edits":edits, "review_id":review_id}),
     };
     let result = recode_tools::prepare(&apply, &root).unwrap().run(&root);
     assert!(result.is_error);
@@ -237,10 +256,18 @@ fn multi_replacement_input_and_result_size_limits_apply_before_writing() {
         {"old_text":"one", "new_text":"x".repeat(recode_tools::PATCH_MAX_INPUT_BYTES)}
     ]}]);
     assert!(recode_tools::prepare(&call(oversized_input), &root).is_err());
+    fs::write(
+        root.join("b"),
+        format!(
+            "{} one two",
+            "z".repeat(recode_tools::PATCH_MAX_FILE_BYTES - 10)
+        ),
+    )
+    .unwrap();
     let oversized_result = json!([
         {"path":"a", "old_text":"first", "new_text":"changed"},
         {"path":"b", "replacements":[
-            {"old_text":"one", "new_text":"x".repeat(recode_tools::PATCH_MAX_FILE_BYTES)},
+            {"old_text":"one", "new_text":"x".repeat(100)},
             {"old_text":"two", "new_text":"2"}
         ]}
     ]);
@@ -248,7 +275,10 @@ fn multi_replacement_input_and_result_size_limits_apply_before_writing() {
     assert!(output.is_error);
     assert_eq!(output.data["outcome_unknown"], false);
     assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
-    assert_eq!(fs::read_to_string(root.join("b")).unwrap(), "one two");
+    assert_eq!(
+        fs::metadata(root.join("b")).unwrap().len(),
+        (recode_tools::PATCH_MAX_FILE_BYTES - 2) as u64
+    );
 }
 
 #[cfg(unix)]
@@ -299,8 +329,8 @@ fn old_review_ids_are_not_accepted_under_the_new_format() {
         ));
         let apply = ToolCall {
             id: "apply".into(),
-            name: "patch_files".into(),
-            input: json!({"edits":[{"path":"a", "old_text":"before", "new_text":"after"}], "review_id":old_id}),
+            name: "patch".into(),
+            input: json!({"dry_run":false, "edits":[{"path":"a", "old_text":"before", "new_text":"after"}], "review_id":old_id}),
         };
         let output = recode_tools::prepare(&apply, &root).unwrap().run(&root);
         assert!(output.is_error);
@@ -321,8 +351,8 @@ fn preview_can_bind_a_later_multi_file_edit_without_writing() {
     ]);
     let preview = ToolCall {
         id: "preview".into(),
-        name: "preview_patch".into(),
-        input: json!({"edits":edits.clone()}),
+        name: "patch".into(),
+        input: json!({"dry_run":true, "edits":edits.clone()}),
     };
     let prepared = recode_tools::prepare(&preview, &root).unwrap();
     assert!(prepared.facts().writes.is_empty());
@@ -337,8 +367,8 @@ fn preview_can_bind_a_later_multi_file_edit_without_writing() {
 
     let apply = ToolCall {
         id: "apply".into(),
-        name: "patch_files".into(),
-        input: json!({"edits":edits, "review_id":review_id}),
+        name: "patch".into(),
+        input: json!({"dry_run":false, "edits":edits, "review_id":review_id}),
     };
     let output = recode_tools::prepare(&apply, &root).unwrap().run(&root);
     assert!(!output.is_error, "{}", output.text());
@@ -366,8 +396,8 @@ fn a_review_id_refuses_changed_inputs_or_targets_before_any_write() {
         ]);
         let preview = ToolCall {
             id: "preview".into(),
-            name: "preview_patch".into(),
-            input: json!({"edits":edits.clone()}),
+            name: "patch".into(),
+            input: json!({"dry_run":true, "edits":edits.clone()}),
         };
         let result = recode_tools::prepare(&preview, &root).unwrap().run(&root);
         assert!(!result.is_error, "{}", result.text());
@@ -382,8 +412,8 @@ fn a_review_id_refuses_changed_inputs_or_targets_before_any_write() {
         let target = if change == "project" { &other } else { &root };
         let apply = ToolCall {
             id: "apply".into(),
-            name: "patch_files".into(),
-            input: json!({"edits":changed_edits, "review_id":review_id}),
+            name: "patch".into(),
+            input: json!({"dry_run":false, "edits":changed_edits, "review_id":review_id}),
         };
         let output = recode_tools::prepare(&apply, target).unwrap().run(target);
         assert!(output.is_error, "changed {change} was accepted");
@@ -407,14 +437,20 @@ fn malformed_review_ids_are_refused_for_edits_and_previews() {
     let root = dir.path().canonicalize().unwrap();
     fs::write(root.join("a"), "first").unwrap();
     let edits = json!([{"path":"a", "old_text":"first", "new_text":"one"}]);
-    for name in ["patch_files", "preview_patch"] {
+    for dry_run in [false, true] {
         let call = ToolCall {
             id: "call".into(),
-            name: name.into(),
-            input: json!({"edits":edits.clone(), "review_id":"bad"}),
+            name: "patch".into(),
+            input: json!({"dry_run":dry_run, "edits":edits.clone(), "review_id":"bad"}),
         };
         assert!(recode_tools::prepare(&call, &root).is_err());
     }
+    let missing_review = ToolCall {
+        id: "call".into(),
+        name: "patch".into(),
+        input: json!({"dry_run":false, "edits":edits}),
+    };
+    assert!(recode_tools::prepare(&missing_review, &root).is_err());
     assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
 }
 
@@ -431,7 +467,7 @@ fn a_large_preview_can_be_read_in_review_bound_pages_then_applied() {
     let mut all = String::new();
     let mut page_count = 0;
     loop {
-        let mut input = json!({"edits":edits.clone(), "diff_offset":offset});
+        let mut input = json!({"dry_run":true, "edits":edits.clone(), "diff_offset":offset});
         if let Some(expected) = &id {
             input["review_id"] = json!(expected);
         }
@@ -440,7 +476,7 @@ fn a_large_preview_can_be_read_in_review_bound_pages_then_applied() {
         }
         let call = ToolCall {
             id: "page".into(),
-            name: "preview_patch".into(),
+            name: "patch".into(),
             input,
         };
         let output = recode_tools::prepare(&call, &root).unwrap().run(&root);
@@ -454,7 +490,7 @@ fn a_large_preview_can_be_read_in_review_bound_pages_then_applied() {
         assert_eq!(output.data["diff_offset"], offset);
         let page = output.data["diff_page"].as_str().unwrap();
         assert!(!page.is_empty());
-        assert!(page.len() <= 2048);
+        assert!(page.len() <= 8192);
         assert!(output.text().contains(page));
         all.push_str(page);
         page_count += 1;
@@ -479,8 +515,8 @@ fn a_large_preview_can_be_read_in_review_bound_pages_then_applied() {
     );
     let apply = ToolCall {
         id: "apply".into(),
-        name: "patch_files".into(),
-        input: json!({"edits":edits, "review_id":id.unwrap()}),
+        name: "patch".into(),
+        input: json!({"dry_run":false, "edits":edits, "review_id":id.unwrap()}),
     };
     let result = recode_tools::prepare(&apply, &root).unwrap().run(&root);
     assert!(!result.is_error, "{}", result.text());
@@ -498,8 +534,8 @@ fn preview_continuation_refuses_a_changed_request_or_file() {
     let edits = json!([{"path":"a", "old_text":"before", "new_text":"after"}]);
     let first = ToolCall {
         id: "first".into(),
-        name: "preview_patch".into(),
-        input: json!({"edits":edits.clone(), "diff_limit":8}),
+        name: "patch".into(),
+        input: json!({"dry_run":true, "edits":edits.clone(), "diff_limit":8}),
     };
     let result = recode_tools::prepare(&first, &root).unwrap().run(&root);
     assert!(!result.is_error, "{}", result.text());
@@ -509,8 +545,8 @@ fn preview_continuation_refuses_a_changed_request_or_file() {
     changed[0]["new_text"] = json!("different");
     let next = ToolCall {
         id: "next".into(),
-        name: "preview_patch".into(),
-        input: json!({"edits":changed, "diff_limit":8, "diff_offset":offset, "review_id":review_id}),
+        name: "patch".into(),
+        input: json!({"dry_run":true, "edits":changed, "diff_limit":8, "diff_offset":offset, "review_id":review_id}),
     };
     let changed_result = recode_tools::prepare(&next, &root).unwrap().run(&root);
     assert!(changed_result.is_error);
@@ -523,8 +559,8 @@ fn preview_continuation_refuses_a_changed_request_or_file() {
     fs::write(root.join("a"), "before and changed externally").unwrap();
     let next = ToolCall {
         id: "next".into(),
-        name: "preview_patch".into(),
-        input: json!({"edits":edits, "diff_limit":8, "diff_offset":offset, "review_id":review_id}),
+        name: "patch".into(),
+        input: json!({"dry_run":true, "edits":edits, "diff_limit":8, "diff_offset":offset, "review_id":review_id}),
     };
     let result = recode_tools::prepare(&next, &root).unwrap().run(&root);
     assert!(result.is_error);
@@ -556,15 +592,15 @@ fn preview_pagination_rejects_unbound_or_invalid_offsets() {
             .extend(extra.as_object().unwrap().clone());
         let call = ToolCall {
             id: "invalid".into(),
-            name: "preview_patch".into(),
+            name: "patch".into(),
             input,
         };
         assert!(recode_tools::prepare(&call, &root).is_err());
     }
     let first = ToolCall {
         id: "first".into(),
-        name: "preview_patch".into(),
-        input: json!({"edits":edits.clone()}),
+        name: "patch".into(),
+        input: json!({"dry_run":true, "edits":edits.clone()}),
     };
     let result = recode_tools::prepare(&first, &root).unwrap().run(&root);
     let id = result.data["review_id"].as_str().unwrap();
@@ -573,8 +609,8 @@ fn preview_pagination_rejects_unbound_or_invalid_offsets() {
     for offset in [inside_emoji, page.len()] {
         let call = ToolCall {
             id: "invalid".into(),
-            name: "preview_patch".into(),
-            input: json!({"edits":edits.clone(), "diff_offset":offset, "review_id":id}),
+            name: "patch".into(),
+            input: json!({"dry_run":true, "edits":edits.clone(), "diff_offset":offset, "review_id":id}),
         };
         assert!(
             recode_tools::prepare(&call, &root)
@@ -585,8 +621,8 @@ fn preview_pagination_rejects_unbound_or_invalid_offsets() {
     }
     let apply = ToolCall {
         id: "apply".into(),
-        name: "patch_files".into(),
-        input: json!({"edits":edits, "diff_offset":0}),
+        name: "patch".into(),
+        input: json!({"dry_run":false, "review_id":id, "edits":edits, "diff_offset":0}),
     };
     assert!(recode_tools::prepare(&apply, &root).is_err());
     assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "a😀b");
@@ -604,16 +640,16 @@ fn a_review_id_refuses_changed_file_mode() {
     let edits = json!([{"path":"a", "old_text":"first", "new_text":"one"}]);
     let preview = ToolCall {
         id: "preview".into(),
-        name: "preview_patch".into(),
-        input: json!({"edits":edits.clone()}),
+        name: "patch".into(),
+        input: json!({"dry_run":true, "edits":edits.clone()}),
     };
     let output = recode_tools::prepare(&preview, &root).unwrap().run(&root);
     let review_id = output.data["review_id"].as_str().unwrap();
     fs::set_permissions(root.join("a"), fs::Permissions::from_mode(0o600)).unwrap();
     let apply = ToolCall {
         id: "apply".into(),
-        name: "patch_files".into(),
-        input: json!({"edits":edits, "review_id":review_id}),
+        name: "patch".into(),
+        input: json!({"dry_run":false, "edits":edits, "review_id":review_id}),
     };
     let output = recode_tools::prepare(&apply, &root).unwrap().run(&root);
     assert!(output.is_error);
@@ -635,8 +671,8 @@ fn truncated_preview_still_binds_the_complete_requested_edit() {
     let edits = json!([{"path":"a", "old_text":old, "new_text":new}]);
     let preview = ToolCall {
         id: "preview".into(),
-        name: "preview_patch".into(),
-        input: json!({"edits":edits.clone()}),
+        name: "patch".into(),
+        input: json!({"dry_run":true, "edits":edits.clone()}),
     };
     let output = recode_tools::prepare(&preview, &root).unwrap().run(&root);
     assert!(!output.is_error, "{}", output.text());
@@ -646,8 +682,8 @@ fn truncated_preview_still_binds_the_complete_requested_edit() {
     changed[0]["new_text"] = json!("b".repeat(29_999) + "c");
     let apply = ToolCall {
         id: "apply".into(),
-        name: "patch_files".into(),
-        input: json!({"edits":changed, "review_id":review_id}),
+        name: "patch".into(),
+        input: json!({"dry_run":false, "edits":changed, "review_id":review_id}),
     };
     let output = recode_tools::prepare(&apply, &root).unwrap().run(&root);
     assert!(output.is_error);
@@ -667,8 +703,8 @@ fn a_credential_like_project_path_cannot_be_hashed_into_a_review_id() {
     fs::write(root.join("a"), "first").unwrap();
     let preview = ToolCall {
         id: "preview".into(),
-        name: "preview_patch".into(),
-        input: json!({"edits":[{"path":"a", "old_text":"first", "new_text":"one"}]}),
+        name: "patch".into(),
+        input: json!({"dry_run":true, "edits":[{"path":"a", "old_text":"first", "new_text":"one"}]}),
     };
     let output = recode_tools::prepare(&preview, &root).unwrap().run(&root);
     assert!(output.is_error);
@@ -698,14 +734,25 @@ fn a_later_mismatch_or_overlapping_match_leaves_every_file_unchanged() {
 }
 
 #[test]
-fn duplicate_normalized_paths_and_invalid_text_are_rejected_before_writes() {
+fn duplicate_normalized_paths_coalesce_updates_and_reject_conflicts() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("a"), "first and second").unwrap();
+    let coalesced = run(
+        &root,
+        json!([
+            {"path":"a", "old_text":"first", "new_text":"one"},
+            {"path":"./a", "old_text":"second", "new_text":"two"}
+        ]),
+    );
+    assert!(!coalesced.is_error, "{}", coalesced.text());
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "one and two");
+
     fs::write(root.join("a"), "before").unwrap();
     let cases = [
         json!([
             {"path":"a", "old_text":"before", "new_text":"first"},
-            {"path":"./a", "old_text":"before", "new_text":"second"}
+            {"path":"./a", "op":"delete"}
         ]),
         json!([{"path":"../a", "old_text":"before", "new_text":"after"}]),
         json!([{"path":"a", "old_text":"before", "new_text":"after\0"}]),
@@ -1040,8 +1087,8 @@ fn create_with_credential_and_combo_rollback_leave_disk_unchanged() {
     let preview = recode_tools::prepare(
         &ToolCall {
             id: "prev".into(),
-            name: "preview_patch".into(),
-            input: json!({"edits": combo_edits}),
+            name: "patch".into(),
+            input: json!({"dry_run": true, "edits": combo_edits}),
         },
         &root,
     )
@@ -1053,8 +1100,8 @@ fn create_with_credential_and_combo_rollback_leave_disk_unchanged() {
     let applied = recode_tools::prepare(
         &ToolCall {
             id: "apply".into(),
-            name: "patch_files".into(),
-            input: json!({"edits": combo_edits, "review_id": review_id}),
+            name: "patch".into(),
+            input: json!({"dry_run": false, "edits": combo_edits, "review_id": review_id}),
         },
         &root,
     )
@@ -1074,4 +1121,27 @@ fn create_with_credential_and_combo_rollback_leave_disk_unchanged() {
         "after\n"
     );
     assert!(!root.join("gone.txt").exists());
+}
+
+#[test]
+fn patch_handles_files_above_256_kib_up_to_8_mib() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let prefix = "line of content for large bundle\n".repeat(16_000);
+    assert!(prefix.len() > 512 * 1024);
+    fs::write(
+        root.join("bundle.js"),
+        format!("{prefix}function target() {{ return 1; }}\n"),
+    )
+    .unwrap();
+    let result = run(
+        &root,
+        json!([{"path":"bundle.js", "old_text":"return 1;", "new_text":"return 2;"}]),
+    );
+    assert!(!result.is_error, "{}", result.text());
+    assert!(
+        fs::read_to_string(root.join("bundle.js"))
+            .unwrap()
+            .ends_with("function target() { return 2; }\n")
+    );
 }

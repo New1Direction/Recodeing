@@ -297,8 +297,8 @@ fn direct_preview_id_can_bind_a_later_tool_edit() {
     let id = report["preview"]["review_id"].as_str().unwrap();
     let call = recode_core::ToolCall {
         id: "apply".into(),
-        name: "patch_files".into(),
-        input: json!({"edits":edits, "review_id":id}),
+        name: "patch".into(),
+        input: json!({"dry_run":false, "edits":edits, "review_id":id}),
     };
     let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
     assert!(!result.is_error, "{}", result.text());

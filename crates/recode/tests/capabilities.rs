@@ -56,8 +56,9 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
         report["model_providers"]["reported_model_substitution_stops_before_reply"],
         true
     );
-    assert_eq!(report["file_edits"]["multi_file_tool"], "patch_files");
-    assert_eq!(report["file_edits"]["preview_tool"], "preview_patch");
+    assert_eq!(report["file_edits"]["tool"], "patch");
+    assert_eq!(report["file_edits"]["multi_file_tool"], "patch");
+    assert_eq!(report["file_edits"]["preview_tool"], "patch");
     assert_eq!(
         report["file_edits"]["direct_preview_command"],
         "recode patch preview"
@@ -85,13 +86,13 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
         true
     );
     assert_eq!(report["file_edits"]["review_id_binds_redacted_diff"], true);
-    assert_eq!(report["file_edits"]["preview_page_default_bytes"], 2048);
+    assert_eq!(report["file_edits"]["preview_page_default_bytes"], 8192);
     assert_eq!(report["file_edits"]["preview_page_max_bytes"], 24576);
     assert_eq!(
         report["file_edits"]["review_format"],
         "recode-patch-review@v3"
     );
-    assert_eq!(report["file_edits"]["review_id_optional"], true);
+    assert_eq!(report["file_edits"]["review_id_optional"], false);
     assert_eq!(report["file_edits"]["review_id_authenticates"], false);
     assert_eq!(report["file_edits"]["max_files"], 8);
     assert_eq!(report["file_edits"]["max_replacements"], 32);
@@ -103,8 +104,8 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
         report["file_edits"]["replacements_match_original_and_do_not_overlap"],
         true
     );
-    assert_eq!(report["file_edits"]["max_file_bytes"], 256 * 1024);
-    assert_eq!(report["file_edits"]["max_input_bytes"], 512 * 1024);
+    assert_eq!(report["file_edits"]["max_file_bytes"], 8 * 1024 * 1024);
+    assert_eq!(report["file_edits"]["max_input_bytes"], 1024 * 1024);
     assert_eq!(
         report["file_edits"]["checks_all_targets_before_writing"],
         true

@@ -3,10 +3,13 @@
   "steps": [
     {"text": "The demo uses hello.txt."},
     {"text": "No tests were provided."},
-    {"tool_calls": [{"name": "edit_file", "input": {"path": "hello.txt", "old_text": "before", "new_text": "middle"}}]},
+    {"tool_calls": [
+      {"name": "read_file", "input": {"path": "hello.txt"}},
+      {"name": "write_file", "input": {"path": "hello.txt", "content": "middle\n"}}
+    ]},
     {"text": "Made an initial change."},
     {"text": "The requested final text is after, not middle."},
-    {"tool_calls": [{"name": "edit_file", "input": {"path": "hello.txt", "old_text": "middle", "new_text": "after"}}]},
+    {"tool_calls": [{"name": "write_file", "input": {"path": "hello.txt", "content": "after\n"}}]},
     {"text": "Changed the text to after."},
     {"text": "The result now matches the demo task. No tests were run."}
   ]

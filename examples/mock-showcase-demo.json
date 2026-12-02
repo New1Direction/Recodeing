@@ -24,8 +24,9 @@
       "reasoning": "Replacing the unbounded dict cache with an OrderedDict TTL LRU cache, adding a sliding-window limiter in src/server.py, and updating tests/test_cache.py.",
       "tool_calls": [
         {
-          "name": "patch_files",
+          "name": "patch",
           "input": {
+            "dry_run": true,
             "edits": [
               {
                 "path": "src/cache.py",

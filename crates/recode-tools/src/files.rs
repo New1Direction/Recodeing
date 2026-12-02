@@ -5,7 +5,7 @@ use crate::redact_complete_output;
 use crate::search::{SearchOptions, search_code};
 use crate::symbols::{SymbolsOptions, list_symbols};
 use base64::Engine as _;
-use recode_core::{CallFacts, Display, Effect, ImageSource, Part, ToolCall, ToolOutput, ToolSpec};
+use recode_core::{CallFacts, Effect, ImageSource, Part, ToolCall, ToolOutput, ToolSpec};
 use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -21,8 +21,6 @@ pub use patch::{
 
 const MAX_BYTES: usize = 256 * 1024;
 const MAX_READ_FILE_BYTES: usize = 8 * 1024 * 1024;
-const MAX_LARGE_EDIT_LINES: usize = 100_000;
-const MAX_LARGE_EDIT_MATCHES: usize = 10_000;
 const MAX_ENTRIES: usize = 1000;
 const MAX_LIST_OUTPUT_BYTES: usize = 24 * 1024;
 const DEFAULT_READ_LINES: usize = 200;
@@ -30,7 +28,6 @@ const MAX_READ_LINES: usize = 2000;
 const MAX_READ_LINE_BYTES: usize = 2000;
 const MAX_READ_LINE_BYTE_OFFSET: usize = 32 * MAX_READ_FILE_BYTES;
 const MAX_READ_OUTPUT_BYTES: usize = 24 * 1024;
-const MAX_EDIT_DIFF_BYTES: usize = 16 * 1024;
 const MAX_READ_PATH_COMPONENTS: usize = 32;
 const MAX_READ_PATH_BYTES: usize = 4096;
 const MAX_READ_COMPONENT_BYTES: usize = 255;
@@ -41,18 +38,25 @@ pub fn specs() -> Vec<ToolSpec> {
         "type":"array", "minItems":1, "maxItems":PATCH_MAX_EDITS,
         "items":{
             "type":"object",
-            "description":"Specify path plus op ('update', 'create', 'delete'). For 'update' (default), supply old_text plus new_text or a replacements array. For 'create', supply content.",
+            "description":"Specify path plus op ('update', 'create', 'delete'). For 'update' (default), supply old_text+new_text (with optional replace_all) or a replacements array. For 'create', supply content.",
             "properties":{
                 "path":{"type":"string"},
                 "op":{"type":"string", "enum":["update", "create", "delete"]},
                 "content":{"type":"string"},
                 "old_text":{"type":"string"},
                 "new_text":{"type":"string"},
+                "replace_all":{"type":"boolean"},
                 "replacements":{
                     "type":"array", "minItems":1, "maxItems":PATCH_MAX_REPLACEMENTS,
                     "items":{
-                        "type":"object", "properties":{"old_text":{"type":"string"}, "new_text":{"type":"string"}},
-                        "required":["old_text","new_text"], "additionalProperties":false
+                        "type":"object",
+                        "properties":{
+                            "old_text":{"type":"string"},
+                            "new_text":{"type":"string"},
+                            "replace_all":{"type":"boolean"}
+                        },
+                        "required":["old_text","new_text"],
+                        "additionalProperties":false
                     }
                 }
             },
@@ -74,27 +78,26 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         ToolSpec::builtin(
             "write_file",
-            "Create a project file or replace its entire contents. Read an existing file before changing it.",
+            "Create a new project file or replace a file's entire contents. Read an existing file before changing it.",
             json!({"type":"object", "properties":{"path":{"type":"string"},"content":{"type":"string"}}, "required":["path","content"], "additionalProperties":false}),
             Effect::IdempotentEffect,
         ),
         ToolSpec::builtin(
-            "edit_file",
-            "Replace text in one UTF-8 project file up to 8 MiB. Read it first. Large files have line and match limits. Exact matches are preferred; a unique whole-line match may also tolerate line endings, trailing whitespace or a common added indent. replace_all requires exact matches. Symlinks and hard-linked files are refused; relative paths are limited to 32 components, 4096 bytes total and 255 bytes per component.",
-            json!({"type":"object", "properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"},"replace_all":{"type":"boolean"}}, "required":["path","old_text","new_text"], "additionalProperties":false}),
+            "patch",
+            "Edit, create, or delete one or more UTF-8 project files (up to 8 files, 32 replacements, 8 MiB per file). Read every existing file first. Call with dry_run=true to preview the unified diff and get a review_id, then call with dry_run=false and that review_id to apply.",
+            json!({
+                "type":"object",
+                "properties":{
+                    "dry_run":{"type":"boolean", "description":"true returns the diff and review_id without writing; false applies the patch and requires review_id."},
+                    "edits":patch_edits,
+                    "review_id":{"type":"string","minLength":64,"maxLength":64},
+                    "diff_offset":{"type":"integer","minimum":0},
+                    "diff_limit":{"type":"integer","minimum":PATCH_PREVIEW_MIN_BYTES,"maximum":PATCH_MAX_DIFF_BYTES}
+                },
+                "required":["dry_run","edits"],
+                "additionalProperties":false
+            }),
             Effect::NonIdempotentEffect,
-        ),
-        ToolSpec::builtin(
-            "patch_files",
-            "Make up to 32 exact replacements across up to 8 existing UTF-8 project files. For each path supply either old_text and new_text, or a replacements array. Read every file first. Every old_text must uniquely match the original file, and ranges must not overlap. Optionally supply the review_id from preview_patch to refuse changed inputs or targets. All targets are checked before writing, but interrupted or failed writes can leave a partial change that needs inspection. No file creation, deletion, links or unified patches. Recognized credential-like content, special mode bits, and visible extended attributes or ACLs are refused; ownership and mode must be preservable.",
-            json!({"type":"object", "properties":{"edits":patch_edits.clone(), "review_id":{"type":"string","minLength":64,"maxLength":64}}, "required":["edits"], "additionalProperties":false}),
-            Effect::NonIdempotentEffect,
-        ),
-        ToolSpec::builtin(
-            "preview_patch",
-            "Preview up to 32 exact replacements across up to 8 existing UTF-8 project files without writing their contents. For each path supply either old_text and new_text, or a replacements array. Every old_text must uniquely match the original file, and ranges must not overlap. The result includes a review_id and a bounded diff page. A page may omit changes; inspect every page when reviewing the full diff. For later pages supply next_diff_offset as diff_offset and the same review_id; a changed target or request is refused. Offsets count bytes of the redacted diff. The ID is not authentication or proof of review. It has the same file, link, credential and metadata limits as patch_files.",
-            json!({"type":"object", "properties":{"edits":patch_edits, "review_id":{"type":"string","minLength":64,"maxLength":64}, "diff_offset":{"type":"integer","minimum":0}, "diff_limit":{"type":"integer","minimum":PATCH_PREVIEW_MIN_BYTES,"maximum":PATCH_MAX_DIFF_BYTES}}, "required":["edits"], "additionalProperties":false}),
-            Effect::ReadOnly,
         ),
         ToolSpec::builtin(
             "execute_command",
@@ -153,8 +156,6 @@ pub struct PreparedCall {
     path: PathBuf,
     destination: Option<PathBuf>,
     content: Option<String>,
-    old_text: Option<String>,
-    replace_all: bool,
     read_offset: usize,
     read_limit: usize,
     read_line_byte_offset: Option<usize>,
@@ -169,17 +170,23 @@ pub struct PreparedCall {
 }
 
 impl PreparedCall {
+    /// Existing project paths that must have been read before this edit runs.
+    pub fn requires_prior_read_paths(&self) -> Vec<PathBuf> {
+        if let Some(patch) = &self.patch {
+            patch.update_or_delete_paths()
+        } else if self.name == "write_file" && self.path.exists() {
+            vec![self.path.clone()]
+        } else {
+            Vec::new()
+        }
+    }
+
     /// The filesystem paths this call intends to touch.
     pub fn facts(&self) -> CallFacts {
         if let Some(patch) = &self.patch {
-            let paths = patch.paths();
             CallFacts {
-                reads: paths.clone(),
-                writes: if self.name == "patch_files" {
-                    paths
-                } else {
-                    Vec::new()
-                },
+                reads: patch.paths(),
+                writes: patch.write_paths(),
                 ..CallFacts::default()
             }
         } else if self.name == "execute_command" || self.name == "vm_exec" {
@@ -198,10 +205,7 @@ impl PreparedCall {
                 writes,
                 ..CallFacts::default()
             }
-        } else if self.name == "write_file"
-            || self.name == "edit_file"
-            || self.name == "delete_file"
-        {
+        } else if self.name == "write_file" || self.name == "delete_file" {
             CallFacts {
                 writes: vec![self.path.clone()],
                 ..CallFacts::default()
@@ -222,7 +226,7 @@ impl PreparedCall {
     /// Run after the gate has allowed the call, with the selected command confinement.
     pub fn run_with(&self, root: &Path, options: &ExecutionOptions) -> ToolOutput {
         if let Some(patch) = &self.patch {
-            return if self.name == "preview_patch" {
+            return if patch.is_dry_run() {
                 patch.preview(root, options)
             } else {
                 patch.run(root, options)
@@ -288,18 +292,6 @@ impl PreparedCall {
                 Err(error) => ToolOutput::error(error),
             };
         }
-        if self.name == "edit_file" {
-            return match edit_file_output(
-                root,
-                &self.path,
-                self.old_text.as_deref().unwrap_or_default(),
-                self.content.as_deref().unwrap_or_default(),
-                self.replace_all,
-            ) {
-                Ok(output) => output,
-                Err(error) => ToolOutput::error(error),
-            };
-        }
         match self.run_inner(root, options) {
             Ok(text) => ToolOutput::ok(text),
             Err(error) => ToolOutput::error(error),
@@ -326,21 +318,12 @@ impl PreparedCall {
 
 /// Validate an input before producing its facts. `root` must be an absolute, canonical directory.
 pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
-    if matches!(call.name.as_str(), "patch_files" | "preview_patch") {
-        if call.name == "patch_files"
-            && call.input.as_object().is_some_and(|object| {
-                object.contains_key("diff_offset") || object.contains_key("diff_limit")
-            })
-        {
-            return Err("patch_files does not accept preview page fields".into());
-        }
+    if call.name == "patch" {
         return Ok(PreparedCall {
             name: call.name.clone(),
             path: root.to_path_buf(),
             destination: None,
             content: None,
-            old_text: None,
-            replace_all: false,
             read_offset: 1,
             read_limit: DEFAULT_READ_LINES,
             read_line_byte_offset: None,
@@ -362,7 +345,6 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
         "list_files" => (&["path"][..], false),
         "read_file" => (&["path", "offset", "limit", "line_byte_offset"][..], true),
         "write_file" => (&["path", "content"][..], true),
-        "edit_file" => (&["path", "old_text", "new_text", "replace_all"][..], true),
         "delete_file" => (&["path"][..], true),
         "move_file" => (&["from", "to"][..], false),
         "execute_command" => (&["command", "workdir", "timeout_ms"][..], false),
@@ -398,14 +380,13 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
         _ => return Err(format!("`{path_field}` must be a non-empty string")),
     };
     let content = if call.name == "write_file"
-        || call.name == "edit_file"
         || call.name == "execute_command"
         || call.name == "vm_exec"
     {
-        let field = match call.name.as_str() {
-            "write_file" => "content",
-            "edit_file" => "new_text",
-            _ => "command",
+        let field = if call.name == "write_file" {
+            "content"
+        } else {
+            "command"
         };
         let content = object
             .get(field)
@@ -420,26 +401,6 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
         Some(content.to_owned())
     } else {
         None
-    };
-    let old_text = if call.name == "edit_file" {
-        let old = object
-            .get("old_text")
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-            .ok_or("`old_text` must be a non-empty string")?;
-        if old.len() > MAX_BYTES {
-            return Err(format!("`old_text` exceeds the {MAX_BYTES}-byte limit"));
-        }
-        if Some(old) == content.as_deref() {
-            return Err("`old_text` and `new_text` must differ".into());
-        }
-        Some(old.to_owned())
-    } else {
-        None
-    };
-    let replace_all = match object.get("replace_all") {
-        None => false,
-        Some(value) => value.as_bool().ok_or("`replace_all` must be a boolean")?,
     };
     let read_number = |field: &str, default: usize, max: usize| -> Result<usize, String> {
         match object.get(field) {
@@ -577,8 +538,6 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
         path,
         destination,
         content,
-        old_text,
-        replace_all,
         read_offset,
         read_limit,
         read_line_byte_offset,
@@ -957,10 +916,6 @@ fn open_read_file(root: &Path, path: &Path) -> Result<File, String> {
     open_normalized_file(&directory, &normalized)
 }
 
-fn read_project_content(root: &Path, path: &Path, max_bytes: usize) -> Result<String, String> {
-    read_open_content(open_read_file(root, path)?, max_bytes)
-}
-
 fn read_open_bytes(file: File, max_bytes: usize) -> Result<Vec<u8>, String> {
     if !file
         .metadata()
@@ -985,300 +940,6 @@ fn read_open_content(file: File, max_bytes: usize) -> Result<String, String> {
         return Err("binary files are not supported".into());
     }
     String::from_utf8(bytes).map_err(|_| "file is not UTF-8".into())
-}
-
-fn edit_file_output(
-    root: &Path,
-    path: &Path,
-    old_text: &str,
-    new_text: &str,
-    replace_all: bool,
-) -> Result<ToolOutput, String> {
-    let original = read_project_content(root, path, MAX_READ_FILE_BYTES)?;
-    check_large_edit_lines(&original)?;
-    // Bound the native locator's match list before asking it to serialize every exact match.
-    // Smaller files retain their previous behavior; normalized matches are bounded by lines.
-    if original.len() > MAX_BYTES
-        && original
-            .match_indices(old_text)
-            .take(MAX_LARGE_EDIT_MATCHES + 1)
-            .count()
-            > MAX_LARGE_EDIT_MATCHES
-    {
-        return Err(format!(
-            "large edit exceeds the {MAX_LARGE_EDIT_MATCHES}-match limit; use more specific old_text"
-        ));
-    }
-    let max_rung = if replace_all {
-        recode_ffi::LocateRung::Exact
-    } else {
-        recode_ffi::LocateRung::Indentation
-    };
-    let located = recode_ffi::locate(original.as_bytes(), old_text.as_bytes(), max_rung)
-        .map_err(|error| format!("cannot locate the text: {error}"))?;
-    if located.matches.is_empty() {
-        if replace_all {
-            return Err("replace_all requires exact matches; read the file again".into());
-        }
-        let nearby = located
-            .nearest
-            .as_ref()
-            .map_or_else(String::new, |nearest| {
-                if nearest.line_start == nearest.line_end {
-                    format!("; nearest is line {}", nearest.line_start)
-                } else {
-                    format!(
-                        "; nearest is lines {}-{}",
-                        nearest.line_start, nearest.line_end
-                    )
-                }
-            });
-        return Err(format!(
-            "old_text did not match{nearby}; read the file again"
-        ));
-    }
-    if located.matches.len() > 1 && !replace_all {
-        let lines = located
-            .matches
-            .iter()
-            .take(20)
-            .map(|found| found.line_start.to_string())
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(format!(
-            "old_text matched more than one place ({} matches, lines {lines}); provide more context",
-            located.matches.len()
-        ));
-    }
-    if !replace_all {
-        let overlap = if located.rung == recode_ffi::LocateRung::Exact {
-            has_overlapping_exact_match(&original, old_text, &located.matches[0])?
-        } else {
-            has_overlapping_match(&original, old_text, &located.matches[0], located.rung)?
-        };
-        if overlap {
-            return Err(
-                "old_text matched more than one overlapping place; provide more context".into(),
-            );
-        }
-    }
-    let replacement = if located.rung == recode_ffi::LocateRung::Indentation {
-        add_indent(
-            new_text,
-            located.indent_delta.as_deref().unwrap_or_default(),
-        )?
-    } else {
-        new_text.to_string()
-    };
-    let replacement = preserve_line_endings(&original, &replacement)?;
-    let mut size = original.len();
-    for found in &located.matches {
-        if !original.is_char_boundary(found.start) || !original.is_char_boundary(found.end) {
-            return Err("the text locator returned an invalid UTF-8 boundary".into());
-        }
-        size = size
-            .checked_sub(found.end - found.start)
-            .and_then(|length| length.checked_add(replacement.len()))
-            .ok_or("edited file size overflowed")?;
-    }
-    if size > MAX_READ_FILE_BYTES {
-        return Err(format!(
-            "edited file exceeds the {MAX_READ_FILE_BYTES}-byte limit"
-        ));
-    }
-    // Build once in forward order. Repeated insertions near the start of a large file would
-    // otherwise move the same suffix once per match.
-    let mut updated = String::with_capacity(size);
-    let mut previous_end = 0;
-    for found in &located.matches {
-        updated.push_str(&original[previous_end..found.start]);
-        updated.push_str(&replacement);
-        previous_end = found.end;
-    }
-    updated.push_str(&original[previous_end..]);
-    if original.starts_with('\u{feff}') && !updated.starts_with('\u{feff}') {
-        updated.insert(0, '\u{feff}');
-    }
-    if original.ends_with('\n') && !updated.ends_with('\n') {
-        updated.push_str(if original.ends_with("\r\n") {
-            "\r\n"
-        } else {
-            "\n"
-        });
-    } else if !original.ends_with('\n') && updated.ends_with('\n') {
-        updated.pop();
-        if updated.ends_with('\r') {
-            updated.pop();
-        }
-    }
-    if updated.len() > MAX_READ_FILE_BYTES {
-        return Err(format!(
-            "edited file exceeds the {MAX_READ_FILE_BYTES}-byte limit"
-        ));
-    }
-    check_large_edit_lines(&updated)?;
-    if updated == original {
-        return Err("the replacement produces no change after preserving file style".into());
-    }
-    let diff = recode_ffi::diff_unified(original.as_bytes(), updated.as_bytes(), "before", "after")
-        .map_err(|error| format!("cannot prepare the edit diff: {error}"))?;
-    let diff = redact_complete_output(&diff.text)?;
-    if read_project_content(root, path, MAX_READ_FILE_BYTES)? != original {
-        return Err("file changed during the edit; read it again".into());
-    }
-    write_file(path, &updated)?;
-    let comparison = match located.rung {
-        recode_ffi::LocateRung::Exact => "exact",
-        recode_ffi::LocateRung::LineEndings => "line endings",
-        recode_ffi::LocateRung::TrailingWhitespace => "trailing whitespace",
-        recode_ffi::LocateRung::Indentation => "indentation",
-    };
-    let (added, removed) = count_diff_changes(&diff);
-    let mut end = diff.len().min(MAX_EDIT_DIFF_BYTES);
-    while !diff.is_char_boundary(end) {
-        end -= 1;
-    }
-    let truncated = if end < diff.len() {
-        "\n[diff truncated; inspect the file for all changes]"
-    } else {
-        ""
-    };
-    let unified = diff[..end].to_owned();
-    let display_path = path
-        .strip_prefix(root)
-        .unwrap_or(path)
-        .display()
-        .to_string();
-    Ok(ToolOutput::ok(format!(
-        "replaced {} occurrence(s) in {} (match: {comparison})\n{}{truncated}",
-        located.matches.len(),
-        path.display(),
-        &unified
-    ))
-    .with_display(Display::Diff {
-        path: display_path,
-        unified,
-        added,
-        removed,
-    }))
-}
-
-fn check_large_edit_lines(text: &str) -> Result<(), String> {
-    if text.len() > MAX_BYTES
-        && text.lines().take(MAX_LARGE_EDIT_LINES + 1).count() > MAX_LARGE_EDIT_LINES
-    {
-        return Err(format!(
-            "large edit exceeds the {MAX_LARGE_EDIT_LINES}-line limit"
-        ));
-    }
-    Ok(())
-}
-
-fn has_overlapping_exact_match(
-    original: &str,
-    old_text: &str,
-    found: &recode_ffi::Match,
-) -> Result<bool, String> {
-    let next_byte = found.start + 1;
-    if next_byte >= found.end {
-        return Ok(false);
-    }
-    // Only starts before the end of the first match can overlap it; include just enough bytes
-    // after that point for the longest such candidate to finish.
-    let window_end = found
-        .end
-        .saturating_add(old_text.len().saturating_sub(1))
-        .min(original.len());
-    let later = recode_ffi::locate_exact(
-        &original.as_bytes()[next_byte..window_end],
-        old_text.as_bytes(),
-    )
-    .map_err(|error| format!("cannot check overlapping matches: {error}"))?;
-    Ok(later
-        .first()
-        .is_some_and(|other| next_byte + other.start < found.end))
-}
-
-// The native locator intentionally returns non-overlapping matches. Before accepting one
-// normalized whole-line match, search from the next line to detect an overlapping alternative.
-fn has_overlapping_match(
-    original: &str,
-    old_text: &str,
-    found: &recode_ffi::Match,
-    rung: recode_ffi::LocateRung,
-) -> Result<bool, String> {
-    let bytes = original.as_bytes();
-    let Some(relative) = bytes[found.start..found.end]
-        .iter()
-        .position(|byte| *byte == b'\n')
-    else {
-        return Ok(false);
-    };
-    let next_line = found.start + relative + 1;
-    if next_line >= found.end {
-        return Ok(false);
-    }
-    let later = recode_ffi::locate(&bytes[next_line..], old_text.as_bytes(), rung)
-        .map_err(|error| format!("cannot check overlapping matches: {error}"))?;
-    Ok(later
-        .matches
-        .first()
-        .is_some_and(|other| next_line + other.start < found.end))
-}
-
-fn add_indent(text: &str, indent: &str) -> Result<String, String> {
-    let mut result = String::new();
-    for line in text.split_inclusive('\n') {
-        let has_content = line
-            .trim_end_matches(['\r', '\n'])
-            .bytes()
-            .any(|byte| !matches!(byte, b' ' | b'\t'));
-        let extra = if has_content { indent.len() } else { 0 };
-        if result
-            .len()
-            .checked_add(extra)
-            .and_then(|size| size.checked_add(line.len()))
-            .is_none_or(|size| size > MAX_BYTES)
-        {
-            return Err(format!(
-                "indented replacement exceeds the {MAX_BYTES}-byte limit"
-            ));
-        }
-        if has_content {
-            result.push_str(indent);
-        }
-        result.push_str(line);
-    }
-    Ok(result)
-}
-
-fn preserve_line_endings(original: &str, replacement: &str) -> Result<String, String> {
-    if !replacement.contains('\n') {
-        return Ok(replacement.into());
-    }
-    let mut lf = false;
-    let mut crlf = false;
-    for (index, byte) in original.bytes().enumerate() {
-        if byte == b'\n' {
-            if index > 0 && original.as_bytes()[index - 1] == b'\r' {
-                crlf = true;
-            } else {
-                lf = true;
-            }
-        }
-    }
-    if lf && crlf {
-        return Err("multiline edits are not supported in files with mixed line endings".into());
-    }
-    if !lf && !crlf {
-        return Ok(replacement.into());
-    }
-    let normalized = replacement.replace("\r\n", "\n");
-    if crlf {
-        Ok(normalized.replace('\n', "\r\n"))
-    } else {
-        Ok(normalized)
-    }
 }
 
 fn write_file(path: &Path, content: &str) -> Result<String, String> {
