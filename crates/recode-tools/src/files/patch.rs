@@ -532,7 +532,7 @@ impl PreparedPatch {
                     for (start, end, adjusted) in spans {
                         let (ctx_start, ctx_end) = region_bounds_3_lines(&original, start, end);
                         region_hashes.push(hex::encode(recode_ffi::sha256(
-                            original[ctx_start..ctx_end].as_bytes(),
+                            &original.as_bytes()[ctx_start..ctx_end],
                         )));
                         region_snippets
                             .push(format_region_lines(&original, ctx_start, ctx_end, &label)?);
@@ -1420,15 +1420,16 @@ fn run_auto_verify(
             checks.push(res);
         }
     }
-    if has_rs && root.join("Cargo.toml").is_file() {
-        if let Some(res) = run_single_auto_check(
+    if has_rs
+        && root.join("Cargo.toml").is_file()
+        && let Some(res) = run_single_auto_check(
             "rust",
             "cargo check --quiet --offline --message-format=short",
             root,
             options,
-        ) {
-            checks.push(res);
-        }
+        )
+    {
+        checks.push(res);
     }
     if checks.is_empty() {
         return AutoVerifyResult {

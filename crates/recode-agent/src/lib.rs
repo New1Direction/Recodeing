@@ -3338,9 +3338,7 @@ impl Agent {
         let raw = content.unwrap_or_default();
         let (redacted, findings) = recode_tape::redact::redact_string(raw);
         let was_redacted = !findings.is_empty();
-        let mut next = if action == "write" {
-            redacted
-        } else if guard.is_empty() {
+        let mut next = if action == "write" || guard.is_empty() {
             redacted
         } else {
             format!("{}\n{}", guard.as_str(), redacted)
