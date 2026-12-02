@@ -4340,6 +4340,67 @@ button.rail-guard-pill.is-full {
   color: var(--coral);
 }
 
+.memory-popover {
+  width: min(450px, calc(100vw - 24px));
+}
+
+.memory-search-form {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+
+.memory-search-form input {
+  flex: 1 1 auto;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.memory-search-opts {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+
+.memory-results-list {
+  max-height: 240px;
+}
+
+.memory-result-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  background: var(--card);
+}
+
+.memory-result-meta {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.memory-result-meta strong {
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  color: var(--mint);
+}
+
+.memory-result-meta small {
+  font-size: 11px;
+  color: var(--text);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
 .slash-palette {
   position: absolute;
   left: 10px;

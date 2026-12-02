@@ -195,6 +195,14 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
     argHint: "[now | all | on | off]",
   },
   {
+    name: "recall",
+    aliases: ["memory", "mem"],
+    usage: "/recall [query]",
+    description: "Search Bitter-Lesson local Markdown memory logs with take#seq pointers",
+    category: "session",
+    argHint: "[query]",
+  },
+  {
     name: "oracle",
     aliases: ["reason"],
     usage: "/oracle <question>",

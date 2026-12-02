@@ -1715,9 +1715,9 @@ fn write_existing_parts(
     Ok(())
 }
 
-struct AutoVerifyResult {
-    text: Option<String>,
-    data: Option<Value>,
+pub(super) struct AutoVerifyResult {
+    pub(super) text: Option<String>,
+    pub(super) data: Option<Value>,
 }
 
 fn shell_quote_path(path: &Path) -> String {
@@ -1800,6 +1800,19 @@ fn run_auto_verify(
     candidates: &[Candidate],
     options: &ExecutionOptions,
 ) -> AutoVerifyResult {
+    let relative_paths: Vec<PathBuf> = candidates
+        .iter()
+        .filter(|candidate| !matches!(candidate.kind, CandidateKind::Delete { .. }))
+        .map(|candidate| candidate.relative.clone())
+        .collect();
+    run_auto_verify_paths(root, &relative_paths, options)
+}
+
+pub(super) fn run_auto_verify_paths(
+    root: &Path,
+    relative_paths: &[PathBuf],
+    options: &ExecutionOptions,
+) -> AutoVerifyResult {
     if options.booth == crate::Booth::Vm
         || (options.booth == crate::Booth::Required && options.launcher.is_none())
     {
@@ -1811,17 +1824,14 @@ fn run_auto_verify(
     let mut py_files = Vec::new();
     let mut js_files = Vec::new();
     let mut has_rs = false;
-    for candidate in candidates {
-        if matches!(candidate.kind, CandidateKind::Delete { .. }) {
-            continue;
-        }
-        let Some(ext) = candidate.relative.extension().and_then(|s| s.to_str()) else {
+    for relative in relative_paths {
+        let Some(ext) = relative.extension().and_then(|s| s.to_str()) else {
             continue;
         };
         if ext == "py" && py_files.len() < 8 {
-            py_files.push(shell_quote_path(&candidate.relative));
+            py_files.push(shell_quote_path(relative));
         } else if matches!(ext, "js" | "mjs" | "cjs") && js_files.len() < 8 {
-            js_files.push(shell_quote_path(&candidate.relative));
+            js_files.push(shell_quote_path(relative));
         } else if ext == "rs" {
             has_rs = true;
         }
@@ -1847,7 +1857,7 @@ fn run_auto_verify(
         }
     }
     if has_rs && root.join("Cargo.toml").is_file() {
-        let packages = detect_touched_cargo_packages(root, candidates);
+        let packages = detect_touched_cargo_packages(root, relative_paths);
         let cmd = if (1..=4).contains(&packages.len()) {
             let pkg_flags = packages
                 .iter()
@@ -1890,7 +1900,7 @@ fn run_auto_verify(
     }
 }
 
-fn detect_touched_cargo_packages(root: &Path, candidates: &[Candidate]) -> Vec<String> {
+fn detect_touched_cargo_packages(root: &Path, relative_paths: &[PathBuf]) -> Vec<String> {
     let Ok(root_manifest) = std::fs::read_to_string(root.join("Cargo.toml")) else {
         return Vec::new();
     };
@@ -1901,14 +1911,12 @@ fn detect_touched_cargo_packages(root: &Path, candidates: &[Candidate]) -> Vec<S
         return Vec::new();
     }
     let mut packages = std::collections::BTreeSet::new();
-    for candidate in candidates {
-        if matches!(candidate.kind, CandidateKind::Delete { .. }) {
+    for relative in relative_paths {
+        if relative.extension().and_then(|s| s.to_str()) != Some("rs") {
             continue;
         }
-        if candidate.relative.extension().and_then(|s| s.to_str()) != Some("rs") {
-            continue;
-        }
-        let mut cursor = candidate.path.parent();
+        let abs = root.join(relative);
+        let mut cursor = abs.parent();
         while let Some(dir) = cursor {
             if !dir.starts_with(root) {
                 break;
@@ -2535,23 +2543,15 @@ mod tests {
         )
         .unwrap();
 
-        let make_candidate = |rel: &str| Candidate {
-            path: root.join(rel),
-            relative: PathBuf::from(rel),
-            kind: CandidateKind::Create {
-                content: "pub fn x() {}".into(),
-            },
-            diff: String::new(),
-        };
-        let one = detect_touched_cargo_packages(&root, &[make_candidate("crates/a/src/lib.rs")]);
+        let one = detect_touched_cargo_packages(&root, &[PathBuf::from("crates/a/src/lib.rs")]);
         assert_eq!(one, vec!["crate-a"]);
 
         let both = detect_touched_cargo_packages(
             &root,
             &[
-                make_candidate("crates/b/src/main.rs"),
-                make_candidate("crates/a/src/lib.rs"),
-                make_candidate("README.md"),
+                PathBuf::from("crates/b/src/main.rs"),
+                PathBuf::from("crates/a/src/lib.rs"),
+                PathBuf::from("README.md"),
             ],
         );
         assert_eq!(both, vec!["crate-a", "crate-b"]);
@@ -2563,7 +2563,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            detect_touched_cargo_packages(&root, &[make_candidate("crates/a/src/lib.rs")])
+            detect_touched_cargo_packages(&root, &[PathBuf::from("crates/a/src/lib.rs")])
                 .is_empty()
         );
     }

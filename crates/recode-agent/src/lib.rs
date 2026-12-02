@@ -15,6 +15,7 @@ mod ask_choice;
 pub use ask_choice::valid_choice_answer;
 mod batch_read;
 pub mod budget;
+mod checkpoint;
 pub mod cli_worker;
 mod compaction;
 mod delegate;
@@ -341,6 +342,8 @@ pub struct Agent {
     chart_omitted_reported: usize,
     read_files: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
     notes: std::sync::Mutex<String>,
+    checkpoints: std::sync::Mutex<checkpoint::CheckpointStore>,
+    verify_before_done: bool,
     last_dedicated_tool_failure: std::sync::Mutex<Option<(String, String)>>,
     memory_dir: Option<PathBuf>,
     memory_index_snippet: Option<String>,
@@ -526,6 +529,8 @@ impl Agent {
             chart_omitted_reported: 0,
             read_files: std::sync::Mutex::new(std::collections::HashSet::new()),
             notes: std::sync::Mutex::new(String::new()),
+            checkpoints: std::sync::Mutex::new(checkpoint::CheckpointStore::default()),
+            verify_before_done: false,
             last_dedicated_tool_failure: std::sync::Mutex::new(None),
             guidance_checked: false,
             pending_guidance: None,
@@ -687,6 +692,12 @@ impl Agent {
         if enabled {
             self.max_parallel_tools = self.max_parallel_tools.max(16);
         }
+    }
+
+    /// Require at least one passing verification command after any file edits before the agent
+    /// may conclude a turn (nudges at most once per turn with exact modified files).
+    pub fn set_verify_before_done(&mut self, enabled: bool) {
+        self.verify_before_done = enabled;
     }
 
     /// Route delegated helpers / sub-agents to a separate provider and model while keeping the
@@ -1620,6 +1631,7 @@ impl Agent {
         if matches!(self.profile, AgentProfile::Normal) {
             tools.push(ask_choice::spec());
             tools.push(notes_spec());
+            tools.push(checkpoint::spec());
             tools.push(search_subagent_spec());
             if !self.skills.is_empty() {
                 tools.extend(skills::specs());
@@ -1721,6 +1733,8 @@ impl Agent {
         let max_requests = self.profile.request_limit(self.normal_turn_request_limit);
         let mut warned_about_context = false;
         let mut last_context: Option<(u64, u64)> = None;
+        let turn_start_idx = self.messages.len();
+        let mut verify_nudged = false;
         for index in 0..max_requests {
             if cancel.is_cancelled() {
                 return Err(AgentError::Stop(
@@ -2018,6 +2032,35 @@ impl Agent {
                         .append_steering(&mut steering, on_update, on_observation, cancel)
                         .await?;
                     if delivered == 0 {
+                        if self.verify_before_done
+                            && !verify_nudged
+                            && matches!(self.profile, AgentProfile::Normal)
+                        {
+                            let receipt = recode_tape::receipt::extract_receipt(
+                                &self.messages[turn_start_idx..],
+                            );
+                            if !receipt.files_modified.is_empty() && !receipt.verified_pass {
+                                verify_nudged = true;
+                                let nudge = format!(
+                                    "[Recodeing verify-before-done] You modified {} file(s) ({}), {}. Run a targeted test/build/syntax check (or restore your checkpoint if broken) and verify it passes before finishing.",
+                                    receipt.files_modified.len(),
+                                    receipt.files_modified.join(", "),
+                                    if receipt.checks_failed > 0 {
+                                        "and the latest verification check FAILED"
+                                    } else {
+                                        "but no passing verification check has run yet"
+                                    }
+                                );
+                                let msg = Message::user(nudge)
+                                    .with_kind(recode_core::MessageKind::Harness);
+                                self.append_message(&msg).await?;
+                                self.messages.push(msg);
+                                on_update(Update::Notice(
+                                    "Verify-before-done: requesting targeted verification before finishing.",
+                                ));
+                                continue;
+                            }
+                        }
                         return Ok(last_context);
                     }
                 }
@@ -2564,6 +2607,11 @@ impl Agent {
         if call.name == "notes" {
             return self
                 .call_notes(call, spec, (can_ask, approvals), ask, cancel)
+                .await;
+        }
+        if call.name == "checkpoint" {
+            return self
+                .call_checkpoint(call, spec, (can_ask, approvals), ask, cancel)
                 .await;
         }
         if call.name == "search_subagent" {
@@ -4198,6 +4246,97 @@ mod tests {
         );
         assert!(joined.contains("Fix Seatbelt bug in auth.rs"), "{joined}");
         assert!(joined.contains("recall_read("), "{joined}");
+    }
+
+    #[tokio::test]
+    async fn checkpoint_save_and_restore_recovers_mutated_files() {
+        use recode_llm::{MockProvider, MockStep};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let root = root.canonicalize().unwrap();
+        std::fs::write(
+            root.join("src/jsonc.rs"),
+            "pub fn good() -> bool { true }\n",
+        )
+        .unwrap();
+
+        let provider = Arc::new(MockProvider::with_steps(
+            "mock",
+            vec![
+                MockStep::tool(
+                    "checkpoint",
+                    serde_json::json!({
+                        "action": "save",
+                        "name": "clean-base",
+                        "paths": ["src/jsonc.rs", "src/new_helper.rs"]
+                    }),
+                ),
+                MockStep::tool(
+                    "write_file",
+                    serde_json::json!({ "path": "src/jsonc.rs", "content": "BROKEN" }),
+                ),
+                MockStep::tool(
+                    "write_file",
+                    serde_json::json!({ "path": "src/new_helper.rs", "content": "TEMP" }),
+                ),
+                MockStep::tool(
+                    "checkpoint",
+                    serde_json::json!({ "action": "restore", "name": "clean-base" }),
+                ),
+                MockStep::text("Rolled back cleanly."),
+            ],
+        ));
+
+        let mut agent = Agent::new(provider, "model", &root, temp.path()).unwrap();
+        agent
+            .turn("Test checkpoint rollback", |_| {})
+            .await
+            .unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(root.join("src/jsonc.rs")).unwrap(),
+            "pub fn good() -> bool { true }\n"
+        );
+        assert!(!root.join("src/new_helper.rs").exists());
+    }
+
+    #[tokio::test]
+    async fn verify_before_done_nudges_once_when_edits_lack_passing_check() {
+        use recode_llm::{MockProvider, MockStep};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+
+        let provider = Arc::new(MockProvider::with_steps(
+            "mock",
+            vec![
+                MockStep::tool(
+                    "write_file",
+                    serde_json::json!({ "path": "lib.txt", "content": "updated" }),
+                ),
+                MockStep::text("All done without testing!"),
+                MockStep::tool(
+                    "execute_command",
+                    serde_json::json!({ "command": "cargo test" }),
+                ),
+                MockStep::text("Verified with tests!"),
+            ],
+        ));
+        let mut agent = Agent::new(provider.clone(), "model", &root, temp.path()).unwrap();
+        agent.set_verify_before_done(true);
+        agent.turn("Edit lib.txt", |_| {}).await.unwrap();
+
+        assert_eq!(provider.requests().len(), 4);
+        assert!(
+            agent
+                .messages
+                .iter()
+                .any(|m| m.text().contains("[Recodeing verify-before-done]"))
+        );
     }
 
     #[tokio::test]

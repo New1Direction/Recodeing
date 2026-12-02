@@ -1525,6 +1525,51 @@ fn search_code_files_only_and_hotspot_truncation() {
 }
 
 #[test]
+fn write_file_runs_auto_verify_on_broken_python_and_valid_python() {
+    use recode_core::ToolCall;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+
+    let broken = ToolCall {
+        id: "wf-bad".into(),
+        name: "write_file".into(),
+        input: json!({
+            "path": "broken.py",
+            "content": "def oops(:\n    pass\n"
+        }),
+    };
+    let bad_res = recode_tools::prepare(&broken, &root).unwrap().run(&root);
+    assert!(
+        !bad_res.is_error,
+        "write itself succeeded: {}",
+        bad_res.text()
+    );
+    assert!(
+        bad_res.text().contains("Auto-verify diagnostics (python)"),
+        "{}",
+        bad_res.text()
+    );
+
+    let good = ToolCall {
+        id: "wf-good".into(),
+        name: "write_file".into(),
+        input: json!({
+            "path": "broken.py",
+            "content": "def ok():\n    return 42\n"
+        }),
+    };
+    let good_res = recode_tools::prepare(&good, &root).unwrap().run(&root);
+    assert!(!good_res.is_error, "{}", good_res.text());
+    assert!(
+        good_res.text().contains("Auto-verify: ok (python)"),
+        "{}",
+        good_res.text()
+    );
+}
+
+#[test]
 fn redacted_reads_keep_original_line_numbers() {
     use recode_core::ToolCall;
     use serde_json::json;

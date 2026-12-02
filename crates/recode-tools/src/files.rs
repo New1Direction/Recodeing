@@ -292,6 +292,33 @@ impl PreparedCall {
                 Err(error) => ToolOutput::error(error),
             };
         }
+        if self.name == "write_file" {
+            if let Err(error) = check_path(root, &self.path) {
+                return ToolOutput::error(error);
+            }
+            let message = match write_file(&self.path, self.content.as_deref().unwrap_or_default())
+            {
+                Ok(msg) => msg,
+                Err(error) => return ToolOutput::error(error),
+            };
+            let rel = self
+                .path
+                .strip_prefix(root)
+                .unwrap_or(&self.path)
+                .to_path_buf();
+            let verify = patch::run_auto_verify_paths(root, &[rel], options);
+            let mut text = message;
+            if let Some(summary) = &verify.text {
+                text.push_str("\n\n");
+                text.push_str(summary);
+            }
+            let out = ToolOutput::ok(text);
+            return if let Some(v) = verify.data {
+                out.with_data(serde_json::json!({ "auto_verify": v }))
+            } else {
+                out
+            };
+        }
         match self.run_inner(root, options) {
             Ok(text) => ToolOutput::ok(text),
             Err(error) => ToolOutput::error(error),

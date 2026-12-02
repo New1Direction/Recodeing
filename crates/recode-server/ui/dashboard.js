@@ -249,9 +249,19 @@ const ui = Object.fromEntries(
     "vault-export-now",
     "vault-export-all",
     "vault-sync-memory",
+    "vault-open-memory",
     "vault-verified-summary",
     "vault-next-run",
     "vault-bundles",
+    "memory-popover",
+    "memory-close",
+    "memory-feedback",
+    "memory-search-form",
+    "memory-query-input",
+    "memory-regex-toggle",
+    "memory-all-scope-toggle",
+    "memory-search-btn",
+    "memory-results",
     "main-chat-card",
     "main-chat-meta",
     "main-chat-auto-toggle",
@@ -2554,8 +2564,19 @@ function renderReceipt(receipt) {
     cancelled: "Turn cancelled",
     unknown: "Outcome unknown",
   };
-  ui["receipt-status"].textContent =
-    labels[receipt.status] || "Outcome unknown";
+  const ver =
+    typeof receiptTracker.summarizeVerification === "function"
+      ? receiptTracker.summarizeVerification(receipt)
+      : { filesModified: [], checksPassed: 0, checksFailed: 0, rlGrade: "unverified" };
+  let baseLabel = labels[receipt.status] || "Outcome unknown";
+  if (ver.rlGrade === "verified_pass") {
+    baseLabel += ` · ✓ Verified (${ver.filesModified.length} files, ${ver.checksPassed} check${ver.checksPassed === 1 ? "" : "s"})`;
+  } else if (ver.rlGrade === "verified_fail") {
+    baseLabel += ` · ✗ Check failed (${ver.filesModified.length} files)`;
+  } else if (ver.filesModified.length > 0) {
+    baseLabel += ` · ${ver.filesModified.length} file${ver.filesModified.length === 1 ? "" : "s"} edited`;
+  }
+  ui["receipt-status"].textContent = baseLabel;
   const prior =
     receiptTracker.current !== receipt &&
     receiptTracker.current &&
@@ -3778,6 +3799,15 @@ document.addEventListener("click", (event) => {
   if (vPop && !vPop.hidden && !vPop.contains(event.target) && !vBtn?.contains(event.target)) {
     closeVaultPopover();
   }
+  const mPop = ui["memory-popover"];
+  if (
+    mPop &&
+    !mPop.hidden &&
+    !mPop.contains(event.target) &&
+    !ui["vault-open-memory"]?.contains(event.target)
+  ) {
+    closeMemoryPopover();
+  }
   const hMod = ui["handoff-modal"];
   const hBtn = ui["sidebar-handoff-session"];
   if (hMod && !hMod.hidden && !hMod.contains(event.target) && !hBtn?.contains(event.target)) {
@@ -3858,6 +3888,7 @@ document.addEventListener("keydown", (event) => {
     closeHandoffModal();
     closePermPopover();
     closeVaultPopover();
+    closeMemoryPopover();
     hideSlashPalette();
   }
 });
@@ -6380,6 +6411,113 @@ function closeVaultPopover() {
   ui["vault-trigger"]?.setAttribute("aria-expanded", "false");
 }
 
+function closeMemoryPopover() {
+  if (ui["memory-popover"]) ui["memory-popover"].hidden = true;
+}
+
+function openMemoryPopover(initialQuery = "") {
+  closeOrchestratorMenu();
+  closeThemePopover();
+  closeModelsModal();
+  closeWorkspacePopover();
+  closeChangesModal();
+  closePermPopover();
+  closeVaultPopover();
+  if (!ui["memory-popover"]) return;
+  ui["memory-popover"].hidden = false;
+  setBanner(ui["memory-feedback"], "");
+  if (ui["memory-query-input"]) {
+    if (initialQuery) ui["memory-query-input"].value = initialQuery;
+    ui["memory-query-input"].focus();
+  }
+  if (initialQuery) {
+    void runMemorySearch();
+  }
+}
+
+async function runMemorySearch() {
+  const query = safe(ui["memory-query-input"]?.value || "").trim();
+  const list = ui["memory-results"];
+  if (!query) {
+    setBanner(ui["memory-feedback"], "Enter a keyword or regex pattern to search.", "error");
+    return;
+  }
+  const btn = ui["memory-search-btn"];
+  if (btn) btn.disabled = true;
+  setBanner(ui["memory-feedback"], "Searching Bitter-Lesson local Markdown memory…", "");
+  try {
+    const res = await fetch("/api/memory/search", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify({
+        query,
+        regex: Boolean(ui["memory-regex-toggle"]?.checked),
+        scope: ui["memory-all-scope-toggle"]?.checked ? "all" : "project",
+        limit: 20,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["memory-feedback"], safe(data.error || "Memory search failed."), "error");
+      return;
+    }
+    const matches = Array.isArray(data.matches) ? data.matches : [];
+    setBanner(
+      ui["memory-feedback"],
+      matches.length > 0
+        ? `Found ${matches.length} exact pointer match${matches.length === 1 ? "" : "es"}.`
+        : "No matches in projected memory yet. Click Trace Vault -> Sync Memory Index to index older takes.",
+      "ok",
+    );
+    if (!list) return;
+    if (matches.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "vault-empty";
+      empty.textContent = "No matching turns found.";
+      list.replaceChildren(empty);
+      return;
+    }
+    const nodes = matches.map((hit) => {
+      const row = document.createElement("div");
+      row.className = "memory-result-row";
+
+      const meta = document.createElement("div");
+      meta.className = "memory-result-meta";
+
+      const ptr = document.createElement("strong");
+      const seqLabel = hit.seq ? `#${Number(hit.seq)}` : "";
+      ptr.textContent = hit.take_id
+        ? `take:${safe(hit.take_id)}${seqLabel} · ${safe(hit.file || "")}:${Number(hit.line || 1)}`
+        : `${safe(hit.file || "")}:${Number(hit.line || 1)}`;
+
+      const snip = document.createElement("small");
+      snip.textContent = safe(hit.snippet || "");
+
+      meta.append(ptr, snip);
+      row.append(meta);
+
+      if (hit.take_id && sessionMode === "live") {
+        const jump = document.createElement("button");
+        jump.type = "button";
+        jump.className = "button secondary btn-xs";
+        jump.textContent = "Open";
+        jump.addEventListener("click", () => {
+          closeMemoryPopover();
+          pendingAction = resumeTake(hit.take_id);
+        });
+        row.append(jump);
+      }
+      return row;
+    });
+    list.replaceChildren(...nodes);
+  } catch {
+    setBanner(ui["memory-feedback"], "Memory search request failed.", "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 function openVaultPopover() {
   closeOrchestratorMenu();
   closeThemePopover();
@@ -6867,6 +7005,10 @@ async function executeSlashCommand(parsed) {
         return;
       }
       openVaultPopover();
+      return;
+    }
+    case "recall": {
+      openMemoryPopover(args);
       return;
     }
     case "claude":
@@ -7404,6 +7546,15 @@ ui["vault-export-all"]?.addEventListener("click", () => {
 });
 ui["vault-sync-memory"]?.addEventListener("click", () => {
   void syncMemoryIndex();
+});
+ui["vault-open-memory"]?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  openMemoryPopover("");
+});
+ui["memory-close"]?.addEventListener("click", closeMemoryPopover);
+ui["memory-search-form"]?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void runMemorySearch();
 });
 ui["main-chat-resume-btn"]?.addEventListener("click", () => {
   if (latestMainTakeId) {

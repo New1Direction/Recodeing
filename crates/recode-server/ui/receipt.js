@@ -1,5 +1,35 @@
 "use strict";
 
+const VERIFY_CMD_MARKERS = [
+  "cargo test",
+  "cargo check",
+  "cargo clippy",
+  "cargo build",
+  "pytest",
+  "unittest",
+  "npm test",
+  "npm run test",
+  "npm run lint",
+  "npm run build",
+  "pnpm test",
+  "yarn test",
+  "bun test",
+  "vitest",
+  "jest",
+  "go test",
+  "make test",
+  "node --check",
+  "tsc",
+  "ruff",
+  "eslint",
+];
+
+function isVerifyCmd(cmd) {
+  if (typeof cmd !== "string") return false;
+  const low = cmd.toLowerCase();
+  return VERIFY_CMD_MARKERS.some((m) => low.includes(m));
+}
+
 // This is an in-memory view of reported events, not a complete change audit.
 class WorkReceipt {
   constructor() {
@@ -65,12 +95,33 @@ class WorkReceipt {
           event.input && typeof event.input === "object" ? event.input : {};
         let paths = [];
         if (
-          ["write_file", "edit_file"].includes(event.name) &&
+          ["write_file", "edit_file", "patch", "delete_file"].includes(
+            event.name,
+          ) &&
           typeof input.path === "string"
         )
           paths = [input.path];
+        if (event.name === "patch" && Array.isArray(input.files))
+          paths = paths.concat(
+            input.files
+              .map((entry) => entry && entry.path)
+              .filter((p) => typeof p === "string"),
+          );
         if (event.name === "patch_files" && Array.isArray(input.edits))
           paths = input.edits.map((entry) => entry && entry.path);
+        if (event.name === "move_file") {
+          paths = [input.from, input.to].filter((p) => typeof p === "string");
+        }
+        if (event.name === "checkpoint" && Array.isArray(input.paths)) {
+          paths = input.paths.filter((p) => typeof p === "string");
+        }
+        if (
+          ["execute_command", "vm_exec"].includes(event.name) &&
+          typeof input.command === "string"
+        ) {
+          item.command = input.command;
+          item.isVerification = isVerifyCmd(input.command);
+        }
         if (
           paths.length > 8 ||
           paths.some(
@@ -148,6 +199,50 @@ class WorkReceipt {
       this.last = current;
     }
     return this.last;
+  }
+
+  summarizeVerification(receipt) {
+    const r = receipt || this.last || this.current;
+    if (!r || !r.tools) {
+      return { filesModified: [], checksPassed: 0, checksFailed: 0, rlGrade: "unverified" };
+    }
+    const filesSet = new Set();
+    let checksPassed = 0;
+    let checksFailed = 0;
+    let lastCheckPassed = null;
+    for (const item of r.tools.values()) {
+      if (
+        ["write_file", "edit_file", "patch", "patch_files", "delete_file", "move_file"].includes(
+          item.name,
+        ) &&
+        item.status === "reported_success"
+      ) {
+        for (const p of item.paths || []) {
+          if (typeof p === "string" && p) filesSet.add(p);
+        }
+      }
+      if (item.isVerification) {
+        if (item.status === "reported_success") {
+          checksPassed += 1;
+          lastCheckPassed = true;
+        } else if (item.status === "reported_error") {
+          checksFailed += 1;
+          lastCheckPassed = false;
+        }
+      }
+    }
+    const rlGrade =
+      lastCheckPassed === true
+        ? "verified_pass"
+        : lastCheckPassed === false
+          ? "verified_fail"
+          : "unverified";
+    return {
+      filesModified: Array.from(filesSet),
+      checksPassed,
+      checksFailed,
+      rlGrade,
+    };
   }
 }
 

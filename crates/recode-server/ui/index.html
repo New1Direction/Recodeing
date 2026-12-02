@@ -3681,6 +3681,9 @@
         <button type="button" class="button quiet btn-xs" id="vault-sync-memory" title="Project raw recode.db conversations into greppable Bitter-Lesson Markdown logs">
           Sync Memory Index
         </button>
+        <button type="button" class="button quiet btn-xs" id="vault-open-memory" title="Search projected Bitter-Lesson Markdown memory logs (/recall)">
+          Search Memory
+        </button>
       </div>
 
       <div class="vault-bundle-head">
@@ -3694,6 +3697,58 @@
 
       <div class="theme-pop-hint">
         Each <code>.zip</code> includes <code>trajectories.jsonl</code>, <code>sft_messages.jsonl</code>, <code>manifest.json</code> (SHA-256), and <code>DATASET_CARD.md</code>. Tip: <code>/vault now</code>
+      </div>
+    </aside>
+
+    <aside
+      class="models-modal vault-popover memory-popover"
+      id="memory-popover"
+      role="dialog"
+      aria-label="Bitter-Lesson Memory Search"
+      hidden
+    >
+      <div class="theme-pop-head">
+        <div>
+          <strong>Memory Search</strong>
+          <small>Exact regex/text search over projected Markdown transcripts (zero-LLM).</small>
+        </div>
+        <button
+          type="button"
+          class="button quiet btn-xs"
+          id="memory-close"
+          aria-label="Close Memory Search"
+        >
+          ✕
+        </button>
+      </div>
+
+      <div class="models-banner" id="memory-feedback" hidden></div>
+
+      <form class="memory-search-form" id="memory-search-form">
+        <input
+          type="search"
+          id="memory-query-input"
+          placeholder="Search past turns, errors, flags, or files…"
+          autocomplete="off"
+        />
+        <button type="submit" class="button btn-xs" id="memory-search-btn">
+          Search
+        </button>
+      </form>
+
+      <div class="memory-search-opts">
+        <label class="main-chat-auto" for="memory-regex-toggle">
+          <input type="checkbox" id="memory-regex-toggle" />
+          <span>Regex</span>
+        </label>
+        <label class="main-chat-auto" for="memory-all-scope-toggle">
+          <input type="checkbox" id="memory-all-scope-toggle" />
+          <span>All workspaces</span>
+        </label>
+      </div>
+
+      <div class="vault-bundle-list memory-results-list" id="memory-results">
+        <div class="vault-empty">Enter a keyword or run <code>/recall &lt;query&gt;</code> to search saved history.</div>
       </div>
     </aside>
 

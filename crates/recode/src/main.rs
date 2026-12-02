@@ -117,6 +117,9 @@ struct Args {
     /// UltraSpeed mode: static cache-safe prompts, parallel/targeted tool hints, earlier compaction, and build-cache env propagation.
     #[arg(long)]
     ultraspeed: bool,
+    /// Require a passing targeted verification check after file edits before ending a turn.
+    #[arg(long)]
+    verify_before_done: bool,
     /// Low-latency fast model for sub-agents and automatic context compaction.
     #[arg(long, value_name = "MODEL", env = "RECODE_FAST_MODEL")]
     fast_model: Option<String>,
@@ -2370,6 +2373,9 @@ async fn run_cli() -> Result<()> {
     }
     if args.ultraspeed {
         agent.set_ultraspeed(true);
+    }
+    if args.verify_before_done {
+        agent.set_verify_before_done(true);
     }
     if loaded_settings.as_ref().is_some_and(|loaded| {
         loaded.origin_of(&["web", "search"]).is_some()
