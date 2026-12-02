@@ -225,6 +225,16 @@ the interactive agent. They run in a terminal split; the live commands use Neovi
 working directory. You may leave `model` empty to use `RECODE_MODEL`. The plugin does not send
 your active file or selection.
 
+## Trace Vault, Memory Search, and Permissions
+
+The left rail and chat workspace now expose several workflow controls:
+
+- **Trace Vault (`/vault`)**: Opens the Trace Vault popover to enable automatic background `.zip` bundling (`Daily`, `3 days`, or `Weekly`) into `~/Documents/Recodeing-Traces/`, export on demand, sync historical `recode.db` takes into searchable Markdown memory, or inspect RL verification counts (`verified_pass`). See [Memory, Receipts & Trace Vault](MEMORY_AND_VAULT.md).
+- **Continuous Project Main Chat**: On an empty workspace thread, **Continue Project Main Chat** lets you resume the latest conversation in one click or enable **Auto-resume** in browser `localStorage`. Saved sessions in the sidebar display `✓ Verified` or `✗ Check failed` receipt badges.
+- **Memory Search (`/recall <query>`)**: Searches local projected Markdown transcripts with literal or regex matching across the current project or all workspaces, showing exact `take#seq` pointers with one-click **Open**.
+- **Live Turn Verification Receipts**: At turn end, `WorkReceipt` summarizes files modified by `patch`/`write_file`/`delete_file`/`move_file` and test/check command outcomes (`✓ Verified` vs `✗ Check failed`).
+- **Permissions Popover (`/perm`)**: Supports `Guarded (Ask)`, `Dev Allowlist` (workspace edits + read-only/test allowlist + secret-read hard-deny), `Workspace Auto`, `Full Auto (Sandboxed)` (OS confinement + secret-read deny + blocked `git push`), and `Full Access`, alongside live **UltraSpeed** (`RECODE_FAST_MODEL` + cache-stable hints) and **Block `git push`** toggles.
+
 ## Local access and limits
 
 The listener binds only to `127.0.0.1`. It checks the exact host and browser origin and requires a

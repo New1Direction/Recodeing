@@ -10,6 +10,8 @@ team and leaves the decision to apply a proposal with you.
 
 | I want to… | Start here |
 | --- | --- |
+| Use Bitter-Lesson memory, RL receipts, or Trace Vault | [Memory, Receipts & Trace Vault](MEMORY_AND_VAULT.md) |
+| Read benchmark & ablation numbers | [V2 Benchmarks (`RESULTS_V2.md`)](../RESULTS_V2.md) · [V1 Results](../RESULTS.md) |
 | Understand Recodeing in plain English | [Recodeing, explained](EXPLAINED.md) |
 | Understand the intended everyday experience | [Product direction](PRODUCT_DIRECTION.md) |
 | Explore the original local swarm | [Overview](OVERVIEW.md) |
