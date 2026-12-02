@@ -673,16 +673,25 @@ impl PreparedPatch {
                 }
             }
         }
-        ToolOutput::ok(preview_text.clone())
+        let verify = run_auto_verify(root, &candidates, options);
+        let mut output_text = preview_text.clone();
+        if let Some(summary) = &verify.text {
+            output_text.push_str("\n\n");
+            output_text.push_str(summary);
+        }
+        let mut data =
+            json!({"files_updated":written, "diff_truncated":truncated, "outcome_unknown":false});
+        if let (Some(map), Some(v)) = (data.as_object_mut(), verify.data) {
+            map.insert("auto_verify".into(), v);
+        }
+        ToolOutput::ok(output_text)
             .with_display(Display::Diff {
                 path: display_path,
                 unified: preview_text,
                 added,
                 removed,
             })
-            .with_data(
-                json!({"files_updated":written, "diff_truncated":truncated, "outcome_unknown":false}),
-            )
+            .with_data(data)
     }
 
     pub(super) fn preview(&self, root: &Path, options: &ExecutionOptions) -> ToolOutput {
@@ -1280,6 +1289,173 @@ fn write_existing_parts(
         .persist(path)
         .map_err(|_| "cannot replace target")?;
     Ok(())
+}
+
+struct AutoVerifyResult {
+    text: Option<String>,
+    data: Option<Value>,
+}
+
+fn shell_quote_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let mut quoted = String::with_capacity(raw.len() + 2);
+    quoted.push('\'');
+    for ch in raw.chars() {
+        if ch == '\'' {
+            quoted.push_str("'\\''");
+        } else {
+            quoted.push(ch);
+        }
+    }
+    quoted.push('\'');
+    quoted
+}
+
+fn extract_command_diagnostics(raw: &str) -> String {
+    let body = raw
+        .split_once("--- stdout ---\n")
+        .map(|(_, rest)| rest)
+        .unwrap_or(raw);
+    let mut lines = Vec::new();
+    for part in body.split("\n--- stderr ---\n") {
+        let trimmed = part.trim();
+        if !trimmed.is_empty()
+            && trimmed != "[output omitted because capture was incomplete before secret redaction]"
+        {
+            lines.push(trimmed);
+        }
+    }
+    let joined = lines.join("\n");
+    const MAX_DIAG_BYTES: usize = 4096;
+    if joined.len() <= MAX_DIAG_BYTES {
+        return joined;
+    }
+    let mut cut = MAX_DIAG_BYTES;
+    while !joined.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!(
+        "{}\n[auto-verify diagnostics truncated at 4 KiB]",
+        &joined[..cut]
+    )
+}
+
+fn run_single_auto_check(
+    kind: &str,
+    command: &str,
+    root: &Path,
+    options: &ExecutionOptions,
+) -> Option<(String, bool, Option<String>)> {
+    let out = crate::command::run_command(command, root, root, 8_000, options);
+    let timed_out = out.data.get("timed_out").and_then(Value::as_bool) == Some(true);
+    let exit_code = out.data.get("exit_code").and_then(Value::as_i64);
+    let outcome_unknown = out.data.get("outcome_unknown").and_then(Value::as_bool) == Some(true);
+    if timed_out || outcome_unknown || exit_code == Some(127) {
+        return None;
+    }
+    if !out.is_error {
+        return Some((kind.to_owned(), true, None));
+    }
+    let text = out.text();
+    let diag = extract_command_diagnostics(&text);
+    if kind == "rust" && (diag.contains("--offline") || diag.contains("as a cache miss")) {
+        return None;
+    }
+    let msg = if diag.is_empty() {
+        format!("exit code {}", exit_code.unwrap_or(-1))
+    } else {
+        diag
+    };
+    Some((kind.to_owned(), false, Some(msg)))
+}
+
+fn run_auto_verify(
+    root: &Path,
+    candidates: &[Candidate],
+    options: &ExecutionOptions,
+) -> AutoVerifyResult {
+    if options.booth == crate::Booth::Vm
+        || (options.booth == crate::Booth::Required && options.launcher.is_none())
+    {
+        return AutoVerifyResult {
+            text: None,
+            data: None,
+        };
+    }
+    let mut py_files = Vec::new();
+    let mut js_files = Vec::new();
+    let mut has_rs = false;
+    for candidate in candidates {
+        if matches!(candidate.kind, CandidateKind::Delete { .. }) {
+            continue;
+        }
+        let Some(ext) = candidate.relative.extension().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if ext == "py" && py_files.len() < 8 {
+            py_files.push(shell_quote_path(&candidate.relative));
+        } else if matches!(ext, "js" | "mjs" | "cjs") && js_files.len() < 8 {
+            js_files.push(shell_quote_path(&candidate.relative));
+        } else if ext == "rs" {
+            has_rs = true;
+        }
+    }
+    let mut checks = Vec::new();
+    if !py_files.is_empty() {
+        let cmd = format!(
+            "python3 -B -c 'import ast, sys\nfor p in sys.argv[1:]:\n    with open(p, \"rb\") as f:\n        ast.parse(f.read(), p)' {}",
+            py_files.join(" ")
+        );
+        if let Some(res) = run_single_auto_check("python", &cmd, root, options) {
+            checks.push(res);
+        }
+    }
+    if !js_files.is_empty() {
+        let cmd = js_files
+            .iter()
+            .map(|p| format!("node --check {p}"))
+            .collect::<Vec<_>>()
+            .join(" && ");
+        if let Some(res) = run_single_auto_check("javascript", &cmd, root, options) {
+            checks.push(res);
+        }
+    }
+    if has_rs && root.join("Cargo.toml").is_file() {
+        if let Some(res) = run_single_auto_check(
+            "rust",
+            "cargo check --quiet --offline --message-format=short",
+            root,
+            options,
+        ) {
+            checks.push(res);
+        }
+    }
+    if checks.is_empty() {
+        return AutoVerifyResult {
+            text: None,
+            data: None,
+        };
+    }
+    let mut ok_kinds = Vec::new();
+    let mut sections = Vec::new();
+    let mut report = Vec::new();
+    for (kind, passed, diag) in checks {
+        if passed {
+            ok_kinds.push(kind.clone());
+            report.push(json!({"check": kind, "ok": true}));
+        } else {
+            let text = diag.unwrap_or_default();
+            sections.push(format!("Auto-verify diagnostics ({kind}):\n{text}"));
+            report.push(json!({"check": kind, "ok": false, "diagnostics": text}));
+        }
+    }
+    if !ok_kinds.is_empty() {
+        sections.insert(0, format!("Auto-verify: ok ({})", ok_kinds.join(", ")));
+    }
+    AutoVerifyResult {
+        text: Some(sections.join("\n\n")),
+        data: Some(Value::Array(report)),
+    }
 }
 
 fn known_error(message: impl Into<String>, cancelled: bool) -> ToolOutput {

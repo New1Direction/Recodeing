@@ -1232,3 +1232,64 @@ fn failed_match_and_ambiguous_match_return_current_text_and_lines() {
     assert!(miss.is_error);
     assert!(miss.text().contains("return 1"), "{}", miss.text());
 }
+
+#[test]
+fn auto_verify_reports_python_ok_and_syntax_diagnostics_after_patch() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let file = root.join("mod.py");
+    fs::write(&file, "def ok():\n    return 1\n").unwrap();
+
+    let good = json!([{"path":"mod.py", "old_text":"return 1", "new_text":"return 2"}]);
+    let prev = recode_tools::prepare(&preview_call(good.clone()), &root)
+        .unwrap()
+        .run(&root);
+    let rid = prev.data["review_id"].as_str().unwrap().to_owned();
+    let applied = recode_tools::prepare(
+        &ToolCall {
+            id: "a1".into(),
+            name: "patch".into(),
+            input: json!({"dry_run":false, "review_id":rid, "edits":good}),
+        },
+        &root,
+    )
+    .unwrap()
+    .run(&root);
+    assert!(!applied.is_error, "{}", applied.text());
+    assert!(
+        applied.text().contains("Auto-verify: ok (python)"),
+        "{}",
+        applied.text()
+    );
+
+    let broken = json!([{"path":"mod.py", "old_text":"return 2", "new_text":"return (2"}]);
+    let prev2 = recode_tools::prepare(&preview_call(broken.clone()), &root)
+        .unwrap()
+        .run(&root);
+    let rid2 = prev2.data["review_id"].as_str().unwrap().to_owned();
+    let applied2 = recode_tools::prepare(
+        &ToolCall {
+            id: "a2".into(),
+            name: "patch".into(),
+            input: json!({"dry_run":false, "review_id":rid2, "edits":broken}),
+        },
+        &root,
+    )
+    .unwrap()
+    .run(&root);
+    assert!(!applied2.is_error, "{}", applied2.text());
+    assert!(
+        applied2.text().contains("Auto-verify diagnostics (python)"),
+        "{}",
+        applied2.text()
+    );
+    assert!(
+        applied2.text().contains("SyntaxError") || applied2.text().contains("was never closed"),
+        "{}",
+        applied2.text()
+    );
+    assert!(
+        !root.join("__pycache__").exists(),
+        "auto-verify must not leave __pycache__ in the project"
+    );
+}
