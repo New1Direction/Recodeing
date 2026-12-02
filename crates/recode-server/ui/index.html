@@ -3462,6 +3462,19 @@
         <button
           type="button"
           class="perm-option"
+          data-gate="dev"
+          aria-pressed="false"
+        >
+          <div class="perm-option-head">
+            <strong>Dev Allowlist</strong>
+            <span class="perm-tier-tag">Safe Dev</span>
+          </div>
+          <span>Auto-approve workspace edits &amp; safe dev commands; hard-deny secret reads.</span>
+        </button>
+
+        <button
+          type="button"
+          class="perm-option"
           data-gate="workspace"
           aria-pressed="false"
         >
@@ -3470,6 +3483,19 @@
             <span class="perm-tier-tag">Project</span>
           </div>
           <span>Auto-approve edits inside the active workspace.</span>
+        </button>
+
+        <button
+          type="button"
+          class="perm-option"
+          data-gate="full_auto"
+          aria-pressed="false"
+        >
+          <div class="perm-option-head">
+            <strong>Full Auto (Sandboxed)</strong>
+            <span class="perm-tier-tag">Booth</span>
+          </div>
+          <span>Seatbelt-confined autonomous mode with secret-read deny &amp; blocked git push.</span>
         </button>
 
         <button
@@ -3484,6 +3510,23 @@
           </div>
           <span>Run tools and commands without confirmation prompts.</span>
         </button>
+      </div>
+
+      <div class="perm-flags">
+        <label class="perm-flag-row" for="perm-ultraspeed">
+          <input type="checkbox" id="perm-ultraspeed" />
+          <span>
+            <strong>UltraSpeed</strong>
+            <small>Cache-stable prompts, parallel tool hints &amp; <code>sccache</code> env</small>
+          </span>
+        </label>
+        <label class="perm-flag-row" for="perm-no-push">
+          <input type="checkbox" id="perm-no-push" />
+          <span>
+            <strong>Block <code>git push</code></strong>
+            <small>Hard-block remote pushes at the floor (<code>--no-push</code>)</small>
+          </span>
+        </label>
       </div>
 
       <div class="perm-confirm-bar" id="perm-full-confirm" hidden>
@@ -3501,7 +3544,7 @@
       </div>
 
       <div class="theme-pop-hint" id="perm-shortcut-hint">
-        Tip: Type <code>/perm ask</code>, <code>/perm workspace</code>, or <code>/perm full</code> anytime in chat.
+        Tip: Type <code>/perm ask</code>, <code>/perm dev</code>, <code>/perm workspace</code>, <code>/perm full-auto</code>, or <code>/perm full</code> anytime in chat.
       </div>
     </aside>
 

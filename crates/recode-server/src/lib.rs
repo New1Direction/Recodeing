@@ -2562,6 +2562,76 @@ mod tests {
         assert_eq!(full_json["gate_mode"], "free");
         assert_eq!(full_json["full_access_confirmed"], true);
 
+        // Dev Allowlist + UltraSpeed + --no-push toggles
+        let dev = client
+            .post(format!("{base}/api/permissions"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "gate_mode": "dev", "ultraspeed": true, "no_push": true }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(dev.status(), StatusCode::OK);
+        let dev_json: Value = dev.json().await.unwrap();
+        assert_eq!(dev_json["gate_mode"], "dev");
+        assert_eq!(dev_json["ultraspeed"], true);
+        assert_eq!(dev_json["no_push"], true);
+
+        let dev_args = session::build_live_args_with_flags(
+            &[
+                "--booth".into(),
+                "off".into(),
+                "--gate".into(),
+                "ask".into(),
+            ],
+            Some("anthropic"),
+            Some("claude-sonnet-5-5"),
+            "fast",
+            None,
+            Some("dev"),
+            true,
+            true,
+        );
+        assert!(dev_args.iter().any(|a| a == "--ultraspeed"));
+        assert!(dev_args.iter().any(|a| a == "--no-push"));
+        let gpos = dev_args.iter().position(|a| a == "--gate").unwrap();
+        assert_eq!(dev_args[gpos + 1], "dev");
+
+        // Full Auto strips conflicting --booth / --gate flags and implies no_push
+        let fa = client
+            .post(format!("{base}/api/permissions"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(&json!({ "gate_mode": "full-auto" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(fa.status(), StatusCode::OK);
+        let fa_json: Value = fa.json().await.unwrap();
+        assert_eq!(fa_json["gate_mode"], "full_auto");
+        assert_eq!(fa_json["no_push"], true);
+
+        let fa_args = session::build_live_args_with_flags(
+            &[
+                "--booth".into(),
+                "required".into(),
+                "--gate".into(),
+                "ask".into(),
+            ],
+            None,
+            None,
+            "fast",
+            None,
+            Some("full_auto"),
+            true,
+            true,
+        );
+        assert!(fa_args.iter().any(|a| a == "--full-auto"));
+        assert!(fa_args.iter().any(|a| a == "--ultraspeed"));
+        assert!(!fa_args.iter().any(|a| a == "--booth"));
+        assert!(!fa_args.iter().any(|a| a == "--gate"));
+        assert!(!fa_args.iter().any(|a| a == "--no-push"));
+
         server.abort();
     }
 

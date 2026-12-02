@@ -11,7 +11,7 @@ export type SlashCommandCategory =
   | "workspace"
   | "session";
 
-export type PermissionTier = "ask" | "workspace" | "free";
+export type PermissionTier = "ask" | "dev" | "workspace" | "full_auto" | "free";
 
 export interface SlashCommandDef {
   readonly name: string;
@@ -52,10 +52,11 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
   {
     name: "perm",
     aliases: ["permissions", "gate"],
-    usage: "/perm <ask|workspace|full>",
-    description: "Switch permission tier (Ask, Workspace Auto, or Full Access)",
+    usage: "/perm <ask|dev|workspace|full-auto|full>",
+    description:
+      "Switch permission tier (Ask, Dev Allowlist, Workspace Auto, Full Auto, or Full Access)",
     category: "permissions",
-    argHint: "ask | workspace | full",
+    argHint: "ask | dev | workspace | full-auto | full",
   },
   {
     name: "claude",
@@ -374,18 +375,28 @@ const ALIAS_MAP: ReadonlyMap<string, SlashCommandDef> = (() => {
   return map;
 })();
 
-const VALID_PERMISSION_TIERS = new Set<PermissionTier>(["ask", "workspace", "free"]);
+const VALID_PERMISSION_TIERS = new Set<PermissionTier>([
+  "ask",
+  "dev",
+  "workspace",
+  "full_auto",
+  "free",
+]);
 
 export function normalizePermissionTier(rawArg: string): PermissionTier | null {
   const cleaned = rawArg.trim().toLowerCase();
   const mapped =
     cleaned === "full" || cleaned === "unrestricted" || cleaned === "yolo"
       ? "free"
-      : cleaned === "auto" || cleaned === "project"
-        ? "workspace"
-        : cleaned === "guarded"
-          ? "ask"
-          : cleaned;
+      : cleaned === "full-auto" || cleaned === "full_auto" || cleaned === "sandbox-auto"
+        ? "full_auto"
+        : cleaned === "allowlist"
+          ? "dev"
+          : cleaned === "auto" || cleaned === "project"
+            ? "workspace"
+            : cleaned === "guarded"
+              ? "ask"
+              : cleaned;
   return VALID_PERMISSION_TIERS.has(mapped as PermissionTier)
     ? (mapped as PermissionTier)
     : null;

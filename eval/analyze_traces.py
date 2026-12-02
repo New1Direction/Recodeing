@@ -9,6 +9,102 @@ from collections import Counter
 from pathlib import Path
 
 
+DEDICATED_WORKSPACE_TOOLS = {
+    "read_file",
+    "write_file",
+    "patch",
+    "edit_file",
+    "patch_files",
+    "preview_patch",
+    "list_files",
+    "search_code",
+    "find_files",
+    "code_graph",
+    "list_symbols",
+    "delete_file",
+    "move_file",
+}
+
+
+def bucket_tool_error(text: str) -> str:
+    low = text.lower()
+    if "did not match" in low or "no match" in low:
+        return "text_mismatch"
+    if "read `" in low or "before editing" in low or "with read_file" in low:
+        return "read_before_edit"
+    if "review_id" in low or "changed" in low or "stale" in low:
+        return "stale_or_bad_review_id"
+    if "ambiguous" in low or "multiple" in low or "more than once" in low:
+        return "ambiguous_match"
+    if "too large" in low or "limit" in low or "exceeds" in low or "max" in low:
+        return "size_or_count_limit"
+    if "symlink" in low or "hard" in low or "link" in low:
+        return "symlink_or_hardlink"
+    if "protected" in low or "guarded" in low or "credential" in low:
+        return "protected_or_secret"
+    if "unexpected patch" in low or "each replacement" in low or "invalid" in low:
+        return "schema_or_arg_error"
+    if "not found" in low or "no such file" in low or "missing" in low:
+        return "path_not_found"
+    return (text.strip().splitlines()[0][:60]) if text.strip() else "unknown"
+
+
+def summarize_shell_and_search(events: list[dict]) -> dict:
+    shell_calls = 0
+    shell_writes = 0
+    fallbacks: list[tuple[str, str]] = []
+    search_calls = 0
+    search_truncated = 0
+    search_redactions = 0
+    pending_dedicated_err: tuple[str, str] | None = None
+
+    for ev in events:
+        if ev.get("kind") != "tool_call":
+            continue
+        name = ev.get("name", "")
+        is_err = bool(ev.get("is_error"))
+        data = ev.get("data") if isinstance(ev.get("data"), dict) else {}
+
+        if name == "search_code":
+            search_calls += 1
+            if ev.get("truncated"):
+                search_truncated += 1
+            if "[redacted" in str(ev.get("output_excerpt", "")).lower():
+                search_redactions += 1
+
+        if name in DEDICATED_WORKSPACE_TOOLS:
+            if is_err:
+                exc = ev.get("error_excerpt") or ev.get("output_excerpt") or ""
+                pending_dedicated_err = (name, bucket_tool_error(str(exc)))
+            else:
+                pending_dedicated_err = None
+        elif name == "execute_command":
+            shell_calls += 1
+            if data.get("shell_writes_detected") is True:
+                shell_writes += 1
+            native_fb = data.get("shell_fallback_after")
+            if isinstance(native_fb, dict) and native_fb.get("tool"):
+                fallbacks.append(
+                    (
+                        str(native_fb["tool"]),
+                        bucket_tool_error(str(native_fb.get("reason", ""))),
+                    )
+                )
+                pending_dedicated_err = None
+            elif pending_dedicated_err is not None:
+                fallbacks.append(pending_dedicated_err)
+                pending_dedicated_err = None
+
+    return {
+        "shell_calls": shell_calls,
+        "shell_writes": shell_writes,
+        "fallbacks": fallbacks,
+        "search_calls": search_calls,
+        "search_truncated": search_truncated,
+        "search_redactions": search_redactions,
+    }
+
+
 def classify_failure(task_result: dict, events: list[dict]) -> tuple[str, str]:
     """Return (category_label, detail) for a failed task."""
     detail = str(task_result.get("verify_detail", ""))
@@ -73,16 +169,34 @@ def analyze_run(run_dir: Path) -> dict:
     causes: Counter[str] = Counter()
     examples: dict[str, list[str]] = {}
     failed_tasks = []
+    shell_calls_total = 0
+    shell_writes_total = 0
+    fallback_causes: Counter[tuple[str, str]] = Counter()
+    tasks_with_fallback = 0
+    search_calls_total = 0
+    search_truncated_total = 0
+    search_redactions_total = 0
 
     for task in summary["tasks"]:
-        if task["passed"]:
-            continue
         trace_path = traces_dir / f"{task['id']}.jsonl"
         events = []
         if trace_path.exists():
             for line in trace_path.read_text(encoding="utf-8").splitlines():
                 if line.strip():
                     events.append(json.loads(line))
+        telemetry = summarize_shell_and_search(events)
+        shell_calls_total += telemetry["shell_calls"]
+        shell_writes_total += telemetry["shell_writes"]
+        search_calls_total += telemetry["search_calls"]
+        search_truncated_total += telemetry["search_truncated"]
+        search_redactions_total += telemetry["search_redactions"]
+        if telemetry["fallbacks"]:
+            tasks_with_fallback += 1
+            for item in telemetry["fallbacks"]:
+                fallback_causes[item] += 1
+
+        if task["passed"]:
+            continue
         label, detail = classify_failure(task, events)
         causes[label] += 1
         examples.setdefault(label, []).append(f"{task['id']} ({task['category']}): {detail}")
@@ -98,17 +212,33 @@ def analyze_run(run_dir: Path) -> dict:
             }
         )
 
+    fallback_total = sum(fallback_causes.values())
+    total_tasks = max(1, summary["total"])
     lines = [
         f"# Failure Analysis: {run_dir.name}",
         "",
         f"- **Pass rate**: {summary['passed']}/{summary['total']} ({summary['pass_rate_pct']:.1f}%)",
         f"- **Failed tasks**: {len(failed_tasks)}",
         "",
+        "## Shell Fallback & Search Visibility (Eval Item 8)",
+        "",
+        f"- **execute_command calls**: {shell_calls_total} (`{shell_writes_total}` with detected shell writes)",
+        f"- **Shell fallbacks after refused/failed dedicated tool**: {fallback_total} across {tasks_with_fallback}/{summary['total']} tasks ({100.0 * tasks_with_fallback / total_tasks:.1f}% task rate)",
+        f"- **search_code truncation / redactions**: {search_truncated_total}/{search_calls_total} truncated, {search_redactions_total} redaction markers",
+        "",
+        "| Dedicated Tool | Cause | Fallback Count |",
+        "| --- | --- | --- |",
+    ]
+    for (tool, bucket), count in fallback_causes.most_common():
+        lines.append(f"| `{tool}` | `{bucket}` | {count} |")
+
+    lines.extend([
+        "",
         "## Top Causes of Failure (by count)",
         "",
         "| Rank | Cause | Count | Examples |",
         "| --- | --- | --- | --- |",
-    ]
+    ])
     for rank, (cause, count) in enumerate(causes.most_common(), 1):
         ex = "; ".join(examples[cause][:3]).replace("|", "\\|")
         lines.append(f"| {rank} | `{cause}` | {count} | {ex} |")
@@ -127,6 +257,12 @@ def analyze_run(run_dir: Path) -> dict:
     return {
         "causes": dict(causes.most_common()),
         "failed_count": len(failed_tasks),
+        "shell_calls": shell_calls_total,
+        "shell_writes_detected": shell_writes_total,
+        "shell_fallbacks": fallback_total,
+        "fallback_causes": {f"{t}:{b}": c for (t, b), c in fallback_causes.most_common()},
+        "search_truncated": search_truncated_total,
+        "search_redactions": search_redactions_total,
         "report_path": str(out_path),
     }
 

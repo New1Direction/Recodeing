@@ -4055,6 +4055,37 @@ button.rail-guard-pill.is-full {
   color: var(--coral);
 }
 
+.perm-flags {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2, rgba(255, 255, 255, 0.02));
+}
+
+.perm-flag-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.perm-flag-row input {
+  margin-top: 2px;
+}
+
+.perm-flag-row span {
+  display: grid;
+  gap: 1px;
+}
+
+.perm-flag-row small {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
 .perm-confirm-bar {
   padding: 10px 11px;
   border-radius: 10px;

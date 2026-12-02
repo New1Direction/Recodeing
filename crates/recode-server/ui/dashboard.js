@@ -226,6 +226,8 @@ const ui = Object.fromEntries(
     "perm-close",
     "perm-feedback",
     "perm-options",
+    "perm-ultraspeed",
+    "perm-no-push",
     "perm-full-confirm",
     "perm-full-confirm-btn",
     "perm-full-cancel-btn",
@@ -6226,32 +6228,48 @@ setInterval(() => {
   }
 }, 5 * 60 * 1000);
 
+function permissionModeLabel(mode) {
+  if (mode === "free") return "Full Access";
+  if (mode === "full_auto") return "Full Auto · Sandboxed";
+  if (mode === "workspace") return "Workspace Auto";
+  if (mode === "dev") return "Dev Allowlist";
+  return "Guarded · Ask";
+}
+
 function renderPermissionUi(data) {
   const mode = typeof data?.gate_mode === "string" ? data.gate_mode : currentPermissionMode;
   currentPermissionMode = mode;
+  const ultraspeed = Boolean(data?.ultraspeed);
+  const noPush = Boolean(data?.no_push) || mode === "full_auto";
 
-  const badgeText =
-    mode === "free"
-      ? "Full Access"
-      : mode === "workspace"
-        ? "Workspace Auto"
-        : "Guarded · Ask";
+  const baseLabel = permissionModeLabel(mode);
+  const badgeText = ultraspeed ? `${baseLabel} · Ultra` : baseLabel;
 
   if (ui["perm-label"]) {
     ui["perm-label"].textContent = badgeText;
   }
   if (ui["perm-trigger"]) {
-    ui["perm-trigger"].classList.toggle("is-workspace", mode === "workspace");
-    ui["perm-trigger"].classList.toggle("is-full", mode === "free");
+    ui["perm-trigger"].classList.toggle(
+      "is-workspace",
+      mode === "workspace" || mode === "dev",
+    );
+    ui["perm-trigger"].classList.toggle("is-full", mode === "free" || mode === "full_auto");
   }
   if (ui["cli-perm-badge"]) {
-    ui["cli-perm-badge"].textContent = badgeText;
+    ui["cli-perm-badge"].textContent = baseLabel;
   }
   ui["perm-options"]?.querySelectorAll(".perm-option").forEach((btn) => {
     const activeOpt = btn.dataset.gate === mode;
     btn.classList.toggle("active", activeOpt);
     btn.setAttribute("aria-pressed", activeOpt ? "true" : "false");
   });
+  if (ui["perm-ultraspeed"]) {
+    ui["perm-ultraspeed"].checked = ultraspeed;
+  }
+  if (ui["perm-no-push"]) {
+    ui["perm-no-push"].checked = noPush;
+    ui["perm-no-push"].disabled = mode === "full_auto";
+  }
 }
 
 function closePermPopover() {
@@ -6318,6 +6336,33 @@ async function setPermissionMode(mode, confirmFullAccess = false) {
     return true;
   } catch {
     setBanner(ui["perm-feedback"], "Could not update permissions.", "error");
+    return false;
+  }
+}
+
+async function updatePermissionFlags(flags) {
+  try {
+    const res = await fetch("/api/permissions", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: apiHeaders(true),
+      body: JSON.stringify(flags),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setBanner(ui["perm-feedback"], safe(data.error || "Could not update session flags."), "error");
+      void loadPermissions();
+      return false;
+    }
+    renderPermissionUi(data);
+    setBanner(
+      ui["perm-feedback"],
+      `Session flags updated${data.restarted ? " (session restarted)" : ""}.`,
+      "ok",
+    );
+    return true;
+  } catch {
+    setBanner(ui["perm-feedback"], "Could not update session flags.", "error");
     return false;
   }
 }
@@ -6411,7 +6456,7 @@ async function executeSlashCommand(parsed) {
           "warning",
           "Unknown permission tier",
           args,
-          "Use `/perm ask`, `/perm workspace`, or `/perm full`.",
+          "Use `/perm ask`, `/perm dev`, `/perm workspace`, `/perm full-auto`, or `/perm full`.",
         );
         return;
       }
@@ -6425,7 +6470,7 @@ async function executeSlashCommand(parsed) {
         entry(
           "status",
           "Permissions updated",
-          norm === "workspace" ? "Workspace Auto" : "Guarded · Ask",
+          permissionModeLabel(norm),
           "Active agent and CLI permissions updated.",
         );
       }
@@ -6795,12 +6840,7 @@ function renderCliState(data) {
     ui["cli-cwd-label"].textContent = `Workspace: ${safe(data.project)}`;
   }
   if (ui["cli-perm-badge"] && data.gate_mode) {
-    ui["cli-perm-badge"].textContent =
-      data.gate_mode === "free"
-        ? "Full Access"
-        : data.gate_mode === "workspace"
-          ? "Workspace Auto"
-          : "Guarded · Ask";
+    ui["cli-perm-badge"].textContent = permissionModeLabel(data.gate_mode);
   }
   if (Array.isArray(data.tools) && ui["cli-detected-hint"]) {
     const summary = data.tools
@@ -6937,6 +6977,12 @@ ui["perm-full-confirm-btn"]?.addEventListener("click", () => {
 });
 ui["perm-full-cancel-btn"]?.addEventListener("click", () => {
   if (ui["perm-full-confirm"]) ui["perm-full-confirm"].hidden = true;
+});
+ui["perm-ultraspeed"]?.addEventListener("change", (ev) => {
+  void updatePermissionFlags({ ultraspeed: Boolean(ev.target.checked) });
+});
+ui["perm-no-push"]?.addEventListener("change", (ev) => {
+  void updatePermissionFlags({ no_push: Boolean(ev.target.checked) });
 });
 
 ui["cli-tool-pills"]?.querySelectorAll("[data-cli-tool]").forEach((btn) => {

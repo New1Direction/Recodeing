@@ -101,6 +101,7 @@ impl Drop for SessionEnded {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn build_live_args(
     base_args: &[OsString],
     provider: Option<&str>,
@@ -109,7 +110,31 @@ pub(crate) fn build_live_args(
     resume_take_id: Option<&str>,
     gate_mode: Option<&str>,
 ) -> Vec<OsString> {
-    let mut out = Vec::with_capacity(base_args.len() + 14);
+    build_live_args_with_flags(
+        base_args,
+        provider,
+        model,
+        orchestrator,
+        resume_take_id,
+        gate_mode,
+        false,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_live_args_with_flags(
+    base_args: &[OsString],
+    provider: Option<&str>,
+    model: Option<&str>,
+    orchestrator: &str,
+    resume_take_id: Option<&str>,
+    gate_mode: Option<&str>,
+    ultraspeed: bool,
+    no_push: bool,
+) -> Vec<OsString> {
+    let is_full_auto = gate_mode == Some("full_auto");
+    let mut out = Vec::with_capacity(base_args.len() + 18);
     let mut i = 0;
     while i < base_args.len() {
         let arg = &base_args[i];
@@ -117,7 +142,8 @@ pub(crate) fn build_live_args(
             || arg == "--model"
             || arg == "--resume"
             || arg == "--max-requests"
-            || arg == "--gate")
+            || arg == "--gate"
+            || (is_full_auto && arg == "--booth"))
             && i + 1 < base_args.len()
         {
             i += 2;
@@ -127,6 +153,9 @@ pub(crate) fn build_live_args(
             || arg == "--delegate-edit"
             || arg == "--delegate-edit-parallel"
             || arg == "--local-workers"
+            || arg == "--full-auto"
+            || arg == "--ultraspeed"
+            || arg == "--no-push"
         {
             i += 1;
             continue;
@@ -142,9 +171,17 @@ pub(crate) fn build_live_args(
         out.push("--model".into());
         out.push(m.into());
     }
-    if let Some(gate) = gate_mode {
+    if is_full_auto {
+        out.push("--full-auto".into());
+    } else if let Some(gate) = gate_mode {
         out.push("--gate".into());
         out.push(gate.into());
+    }
+    if ultraspeed {
+        out.push("--ultraspeed".into());
+    }
+    if no_push && !is_full_auto {
+        out.push("--no-push".into());
     }
     match orchestrator {
         "rush" => {
@@ -193,6 +230,8 @@ struct LiveChildState {
     orch_env: Option<RuntimeOrchEnv>,
     orchestrator: String,
     gate_mode: Option<String>,
+    ultraspeed: bool,
+    no_push: bool,
     active_take_id: Option<String>,
     history: Vec<String>,
     stream_thinking: String,
@@ -228,6 +267,8 @@ impl LiveSessionManager {
                 orch_env: None,
                 orchestrator: "fast".into(),
                 gate_mode: None,
+                ultraspeed: false,
+                no_push: false,
                 active_take_id: None,
                 history: Vec::new(),
                 stream_thinking: String::new(),
@@ -249,13 +290,15 @@ impl LiveSessionManager {
         shared: &Arc<Shared>,
         resume_take_id: Option<&str>,
     ) -> Result<(), &'static str> {
-        let args = build_live_args(
+        let args = build_live_args_with_flags(
             &shared.config.child_args,
             guard.provider.as_deref(),
             guard.model.as_deref(),
             &guard.orchestrator,
             resume_take_id,
             guard.gate_mode.as_deref(),
+            guard.ultraspeed,
+            guard.no_push,
         );
         let mut cmd = Command::new(&shared.config.executable);
         cmd.args(&args)
@@ -266,10 +309,12 @@ impl LiveSessionManager {
             .kill_on_drop(true);
         if let (Some(sub_p), Some(sub_m)) = (&guard.subagent_provider, &guard.subagent_model) {
             cmd.env("RECODE_SUBAGENT_PROVIDER", sub_p)
-                .env("RECODE_SUBAGENT_MODEL", sub_m);
+                .env("RECODE_SUBAGENT_MODEL", sub_m)
+                .env("RECODE_FAST_MODEL", sub_m);
         } else {
             cmd.env_remove("RECODE_SUBAGENT_PROVIDER")
-                .env_remove("RECODE_SUBAGENT_MODEL");
+                .env_remove("RECODE_SUBAGENT_MODEL")
+                .env_remove("RECODE_FAST_MODEL");
         }
         if let Some(orch_env) = &guard.orch_env {
             match &orch_env.verify_command {
@@ -412,14 +457,18 @@ impl LiveSessionManager {
         Ok(resume_id)
     }
 
-    pub(crate) async fn switch_gate_mode(
+    pub(crate) async fn update_session_flags(
         &self,
         shared: &Arc<Shared>,
         gate_mode: String,
+        ultraspeed: bool,
+        no_push: bool,
     ) -> Result<Option<String>, &'static str> {
         self.stop_current_child().await;
         let mut guard = self.inner.lock().await;
         guard.gate_mode = Some(gate_mode);
+        guard.ultraspeed = ultraspeed;
+        guard.no_push = no_push;
         guard.active_turn = false;
         let resume_id = guard.active_take_id.clone();
         Self::spawn_child_locked(&mut guard, shared, resume_id.as_deref())?;

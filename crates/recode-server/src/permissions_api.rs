@@ -9,11 +9,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Arc;
 
-/// Valid permission gate modes mirroring `recode --gate`.
+/// Valid permission gate modes mirroring `recode --gate` and `--full-auto`.
 pub(crate) fn valid_gate_mode(raw: &str) -> Option<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "ask" | "guarded" => Some("ask"),
+        "dev" | "allowlist" => Some("dev"),
         "workspace" | "auto" | "project" => Some("workspace"),
+        "full_auto" | "full-auto" | "sandbox_auto" | "sandbox-auto" => Some("full_auto"),
         "free" | "full" | "unrestricted" => Some("free"),
         _ => None,
     }
@@ -35,6 +37,8 @@ pub(crate) struct PermissionState {
     pub(crate) gate_mode: String,
     pub(crate) browser_policy: String,
     pub(crate) full_access_confirmed: bool,
+    pub(crate) ultraspeed: bool,
+    pub(crate) no_push: bool,
 }
 
 impl PermissionState {
@@ -42,6 +46,7 @@ impl PermissionState {
         let resolved = valid_gate_mode(gate).unwrap_or("ask").to_string();
         let full = resolved == "free";
         Self {
+            no_push: resolved == "full_auto",
             gate_mode: resolved,
             browser_policy: if full {
                 "allow_all".to_string()
@@ -49,15 +54,24 @@ impl PermissionState {
                 "ask".to_string()
             },
             full_access_confirmed: full,
+            ultraspeed: false,
         }
     }
 }
 
 fn gate_label_and_desc(mode: &str) -> (&'static str, &'static str) {
     match mode {
+        "dev" => (
+            "Dev Allowlist",
+            "Auto-approve workspace edits and safe dev commands (`rg`, `git status`, `cargo test`); hard-deny secret reads.",
+        ),
         "workspace" => (
             "Workspace Auto",
             "Edit files inside this workspace automatically; still confirms risky shell commands.",
+        ),
+        "full_auto" => (
+            "Full Auto · Sandboxed",
+            "Autonomous sandboxed execution (`--booth required`): hard-denied secret reads and blocked `git push`.",
         ),
         "free" => (
             "Full Access",
@@ -78,9 +92,19 @@ fn available_modes_json() -> serde_json::Value {
             "description": "Confirm before every file change, command, or web mutation."
         },
         {
+            "id": "dev",
+            "label": "Dev Allowlist",
+            "description": "Auto-allow workspace edits and safe dev commands; hard-deny secret reads."
+        },
+        {
             "id": "workspace",
             "label": "Workspace Auto",
             "description": "Allow edits within the active project directory automatically."
+        },
+        {
+            "id": "full_auto",
+            "label": "Full Auto (Sandboxed)",
+            "description": "Seatbelt-confined autonomous mode with secret-read hard-deny and blocked git push."
         },
         {
             "id": "free",
@@ -98,6 +122,8 @@ fn permission_payload(perm: &PermissionState, restarted: bool) -> serde_json::Va
         "description": description,
         "browser_policy": perm.browser_policy,
         "full_access_confirmed": perm.full_access_confirmed,
+        "ultraspeed": perm.ultraspeed,
+        "no_push": perm.no_push,
         "restarted": restarted,
         "available_modes": available_modes_json(),
     })
@@ -129,6 +155,8 @@ pub(crate) struct UpdatePermissionRequest {
     browser_policy: Option<String>,
     #[serde(default)]
     confirm_full_access: bool,
+    ultraspeed: Option<bool>,
+    no_push: Option<bool>,
 }
 
 pub(crate) async fn set_permissions(
@@ -146,7 +174,7 @@ pub(crate) async fn set_permissions(
             None => {
                 return (
                     StatusCode::BAD_REQUEST,
-                    Json(json!({ "error": "Unsupported gate_mode (use `ask`, `workspace`, or `free`)." })),
+                    Json(json!({ "error": "Unsupported gate_mode (use `ask`, `dev`, `workspace`, `full_auto`, or `free`)." })),
                 )
                     .into_response();
             }
@@ -178,7 +206,7 @@ pub(crate) async fn set_permissions(
         None => None,
     };
 
-    let (snapshot, gate_changed) = match state.permission_state.lock() {
+    let (snapshot, session_flags_changed) = match state.permission_state.lock() {
         Ok(mut guard) => {
             let mut changed = false;
             if let Some(gate) = requested_gate {
@@ -187,10 +215,26 @@ pub(crate) async fn set_permissions(
                     changed = true;
                 }
                 guard.full_access_confirmed = gate == "free";
-                if requested_browser.is_none() && gate == "free" {
+                if gate == "full_auto" {
+                    guard.no_push = true;
+                }
+                if requested_browser.is_none() && (gate == "free" || gate == "full_auto") {
                     guard.browser_policy = "allow_all".to_string();
                 } else if requested_browser.is_none() && gate == "ask" {
                     guard.browser_policy = "ask".to_string();
+                }
+            }
+            if let Some(ultraspeed) = body.ultraspeed
+                && guard.ultraspeed != ultraspeed
+            {
+                guard.ultraspeed = ultraspeed;
+                changed = true;
+            }
+            if let Some(no_push) = body.no_push {
+                let effective_no_push = no_push || guard.gate_mode == "full_auto";
+                if guard.no_push != effective_no_push {
+                    guard.no_push = effective_no_push;
+                    changed = true;
                 }
             }
             if let Some(policy) = requested_browser {
@@ -208,9 +252,14 @@ pub(crate) async fn set_permissions(
     };
 
     let mut restarted = false;
-    if gate_changed && let Some(manager) = state.live_manager.as_ref() {
+    if session_flags_changed && let Some(manager) = state.live_manager.as_ref() {
         if let Err(err) = manager
-            .switch_gate_mode(&state, snapshot.gate_mode.clone())
+            .update_session_flags(
+                &state,
+                snapshot.gate_mode.clone(),
+                snapshot.ultraspeed,
+                snapshot.no_push,
+            )
             .await
         {
             return (

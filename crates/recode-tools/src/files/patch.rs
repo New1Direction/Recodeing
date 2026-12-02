@@ -249,11 +249,26 @@ fn unsafe_path_text(text: &str) -> bool {
 }
 
 pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, String> {
+    const ALLOWED_TOP_LEVEL: &[&str] =
+        &["dry_run", "edits", "review_id", "diff_offset", "diff_limit"];
     let object = input.as_object().ok_or("input must be an object")?;
-    if object.keys().any(|key| {
-        !["dry_run", "edits", "review_id", "diff_offset", "diff_limit"].contains(&key.as_str())
-    }) {
-        return Err("unexpected patch input field".into());
+    let unexpected_top: Vec<&str> = object
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !ALLOWED_TOP_LEVEL.contains(key))
+        .collect();
+    if !unexpected_top.is_empty() {
+        let mut msg = format!(
+            "unexpected patch input field(s): {} (allowed top-level fields: dry_run, edits, review_id, diff_offset, diff_limit)",
+            unexpected_top.join(", ")
+        );
+        if unexpected_top
+            .iter()
+            .any(|k| matches!(*k, "path" | "old_text" | "new_text" | "content" | "op"))
+        {
+            msg.push_str("; put per-file fields inside `edits: [{path, old_text, new_text}]`");
+        }
+        return Err(msg);
     }
     let dry_run = match object.get("dry_run") {
         None => true,
@@ -410,11 +425,18 @@ fn parse_edits(entries: &[Value], root: &Path) -> Result<Vec<Edit>, String> {
             ][..],
             Some(_) => return Err("op must be update, create, or delete".into()),
         };
-        if object
+        let unexpected_edit: Vec<&str> = object
             .keys()
-            .any(|key| !allowed_keys.contains(&key.as_str()))
-        {
-            return Err("unexpected patch edit field".into());
+            .map(String::as_str)
+            .filter(|key| !allowed_keys.contains(key))
+            .collect();
+        if !unexpected_edit.is_empty() {
+            return Err(format!(
+                "unexpected patch edit field(s): {} (allowed fields for {}: {})",
+                unexpected_edit.join(", "),
+                op.unwrap_or("edit"),
+                allowed_keys.join(", ")
+            ));
         }
         let kind = if op == Some("create") || (op.is_none() && object.contains_key("content")) {
             let content = object
@@ -2544,5 +2566,29 @@ mod tests {
             detect_touched_cargo_packages(&root, &[make_candidate("crates/a/src/lib.rs")])
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn unexpected_patch_fields_report_offending_keys_and_allowed_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+
+        let top_err = prepare(
+            &json!({"dry_run": true, "path": "a.rs", "old_text": "x", "new_text": "y"}),
+            &root,
+        )
+        .err()
+        .unwrap();
+        assert!(top_err.contains("path"), "{top_err}");
+        assert!(top_err.contains("edits"), "{top_err}");
+
+        let item_err = prepare(
+            &json!({"dry_run": true, "edits": [{"path": "a.rs", "file_path": "a.rs", "old_text": "x", "new_text": "y"}]}),
+            &root,
+        )
+        .err()
+        .unwrap();
+        assert!(item_err.contains("file_path"), "{item_err}");
+        assert!(item_err.contains("old_text"), "{item_err}");
     }
 }
