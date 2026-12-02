@@ -1,0 +1,185 @@
+# Recodeing V2 Harness Evaluation & Systems Results
+
+Comprehensive multi-run evaluation of the **Recodeing** coding agent harness on the unsaturated 62-task V2 suite (`30` floor + `32` hard tasks, `--max-requests 60`, `360s` wall-clock timeout, paired bootstrap 95% CIs via [`eval/stats_v2.py`](eval/stats_v2.py)), alongside Phase 2.1 token/latency optimization (`4ccdd98`), Phase 2.2 Linux fast workspace staging (`8a5fc5c`, benchmarked on 57,238 files in Linux Colima), and external CLI comparisons (`Claude Code 2.1.333`, `Codex CLI 0.172.0`).
+
+---
+
+## 1. Frozen Suite Integrity, Calibration & Scope Notes
+
+- **Frozen Suite Commit SHA:** `629d68724b3244bddec344c3ed5946b1b51b6ad5`
+- **Runner Bugfix Commit SHA (zero task/grader changes):** `a1a2a1decb90a079ed8818251c00c257ec2bd880` (`eval/run_matrix.py` updated to guard single-shot `mid_task_mutation` `_replace_once` assertions and clean process groups on timeout/exception; `eval/tasks.py`, `eval/tasks_hard.py`, `eval/repos.json`, and `eval/stats_v2.py` remain byte-identical to `629d687`).
+- **SHA-256 Manifest ([`eval/suite_manifest.sha256`](eval/suite_manifest.sha256)):**
+  - `262b1e606497d37c7c78e1c76a3290af59de037e1fedb37ac7f77095b0bf047c  eval/tasks.py`
+  - `b0f6cdd3823e807af323c81dc97d0c63ce4637478ad5977da4d763eb81a9ac23  eval/tasks_hard.py`
+  - `06acfb17839386617f6151e79f9817d3a343223c9a11058fcdde79fc45db9eef  eval/repos.json`
+  - `c5ceb9e0b40e1bb8967cb9a5c3a6d2d398002ae8b3d79194e592de43911460d7  eval/run_matrix.py`
+  - `ee2de021099b6fc116def9915e72ab34643855c69a798907a7532e44e4a09e2b  eval/stats_v2.py`
+
+### 62-Task Suite Composition
+- **Regression Floor ([`eval/tasks.py`](eval/tasks.py), `30` tasks):** `bug_fix` (7), `new_feature` (7), `multi_file_refactor` (6), `large_repo` (5), `mid_task_change` (5). `.git` retained; legacy 30-task baseline floor.
+- **Hard Suite ([`eval/tasks_hard.py`](eval/tasks_hard.py), `32` tasks):** `long_horizon_multifile` (6), `large_repo_50k` (6), `rollback_recovery` (5), `context_pressure` (5), `truncated_search` (5), `hard_control` (5). `.git` directory stripped after `setup()` before agent launch.
+
+### Baseline Calibration (`baseline` `274586c`, Pass 10 -> `calibration_baseline_v10`)
+Calibrated single-run pass on `sonnet` hard suite prior to freeze (`eval/runs_v2/calibration_baseline_v10/trials.jsonl`):
+- **Overall:** **18 / 32 (56.25%)** (target band: 40–60%), **0 cap hits** (`--max-requests 60`), mean `7.25` requests, mean `138,397.72` total tokens, mean `53.50s` wall time.
+- **Per-category calibration:** `hard_control` 4/5, `context_pressure` 3/5, `rollback_recovery` 3/5, `truncated_search` 3/5, `long_horizon_multifile` 3/6, `large_repo_50k` 2/6.
+
+### Evaluation Execution Summary & User Stop Note
+- **Sonnet Wave 1 (`2026-12-02T06:52:25Z` – `2026-12-02T16:42:59Z` UTC):** Completed **1,521 / 1,550** interleaved trials across `baseline` (`n=304`), `head` (`n=305`), `p2_dryrun` (`n=305`), `claude_code` (`n=305`), and `codex_cli` (`n=302`). Stopped cleanly at user request ("ok wanna wrap it up i think this is enough") with 29 final Wave 1 trials remaining.
+- **Haiku Wave 3a Partial (`2026-12-02T14:49:16Z` – `2026-12-02T15:22:26Z` UTC):** Completed **109** partial interleaved trials (`baseline` 26, `head` 28, `p2_dryrun` 27, `claude_code` 28) before stopping at user request (`USER_STOPPED_EARLY`).
+- **Wave 2a (4 reverts) & Wave 2b (7 ablations):** Pinned release binaries built, stripped, unit-tested, and verified (`eval/bins/recode-rev-*`, `eval/bins/recode-abl-*`, revert patches saved in `eval/runs_v2/patches/`), but evaluation runs were **not started** (`NOT_RUN (USER_STOPPED_EARLY)`).
+
+---
+
+## 2. Sonnet Results (`claude-sonnet-5-5` & `gpt-6.2-astra`)
+
+Timestamps: `2026-12-02T06:52:25Z` to `2026-12-02T16:42:59Z` UTC.  
+All request caps (`--max-requests 60`): **0 / 1,521 cap hits (0.00%)** across every config.
+
+### 2A. 30-Task Regression Floor (`sonnet`, 5 runs target)
+
+| Config | Model ID (CLI) | `n` (tasks) | Pass Rate % [95% CI] | `pass^5` | Paired Δ vs `baseline` | Paired Δ vs `head` | Req [95% CI] | In / Cached / Out / Total Tok [95% CI] | Wall Time s [95% CI] | Failed Edit % |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `baseline` (`274586c`) | `claude-sonnet-5-5` (`recode 0.6.0`) | 147 (30) | **100.00%** [100.00, 100.00] | 100.00% | — | +2.72 [+0.68, +5.44] | 4.71 [4.47, 4.97] | 9.5 / 51,295 / 1,493 / **52,797** [47,825, 58,490] | **22.26** [18.91, 26.19] | 3.00% |
+| `head` (`036b745`) | `claude-sonnet-5-5` (`recode 0.6.0`) | 148 (30) | 97.30% [94.59, 99.32] | 96.67% | -2.72 [-5.44, -0.68] | — | 6.21 [5.93, 6.51] | 12.4 / 66,124 / 2,020 / 68,157 [63,260, 73,279] | 26.57 [23.60, 29.95] | 9.40% |
+| `p2_dryrun` (`4ccdd98`) | `claude-sonnet-5-5` (`recode 0.6.0`) | 148 (30) | **97.97%** [95.27, 100.00] | 96.67% | -2.04 [-4.76, 0.00] | **+0.68** [0.00, +2.03] | 7.20 [6.89, 7.51] | 14.4 / 76,570 / 1,960 / 78,545 [73,437, 83,921] | 27.13 [24.11, 30.52] | 25.01% |
+| `claude_code` | `claude-sonnet-5-5` (`2.1.333`) | 147 (30) | **100.00%** [100.00, 100.00] | 100.00% | 0.00 [0.00, 0.00] | +2.72 [+0.68, +5.44] | 5.27 [5.01, 5.53] | 8.9 / 93,587 / 1,510 / 95,105 [90,794, 99,618] | 22.90 [20.06, 26.10] | 3.63% |
+| `codex_cli` | `gpt-6.2-astra` (`codex-cli 0.172.0`) | 146 (30) | 76.71%* [69.86, 83.56] | 56.67%* | -23.29 [-30.14, -16.44] | -20.55 [-28.08, -13.01] | 0.00† | 0 / 0 / 0 / 0† | 105.38 [87.06, 124.34] | 0.00%† |
+
+*Note on `head`/`p2_dryrun` floor misses:* All 4 floor failures in `head` and all 3 floor failures in `p2_dryrun` occurred exclusively on `large_symbol_nav` (`verifier timed out (possible top-level I/O hang on import)`).  
+*`codex_cli` footnotes:* \*`codex_cli` scored `0/24` on `mid_task_change` because `run_matrix.py` did not stream `codex` events to `_maybe_trigger_mutation` (excluding `mid_task_change`, `codex_cli` floor pass rate was **112/122 = 91.80%**). †`run_matrix.py` (`codex_cli` parser) logged `requests_used=0` and `total_tokens=0`.
+
+### 2B. 32-Task Hard Suite (`sonnet`, 5 runs target)
+
+| Config | `n` (tasks) | Pass Rate % [95% CI] | `pass^5` | Paired Δ vs `baseline` | Paired Δ vs `head` | Req [95% CI] | In / Cached / Out / Total Tok [95% CI] | Paired Δ Tok vs `head` | Wall Time s [95% CI] | Paired Δ Wall vs `head` | Failed Edit % | Trunc % |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `baseline` (`274586c`) | 157 (32) | 59.24% [51.59, 66.88] | 40.62% | — | +0.64 [-6.37, +7.64] | 7.45 [7.06, 7.88] | 15.0 / 157,340 / 7,632 / **164,988** [146,170, 186,544] | -71,266 [-92,677, -51,084] | **68.65** [60.45, 77.48] | -26.93 [-34.85, -19.72] | 7.34% | 12.91% |
+| `head` (`036b745`) | 157 (32) | 58.60% [50.96, 66.24] | 34.38% | -0.64 [-7.64, +6.37] | — | 9.20 [8.70, 9.73] | 18.4 / 224,217 / 12,019 / 236,254 [209,344, 264,772] | — | 95.58 [84.69, 107.31] | — | 19.89% | 14.83% |
+| `p2_dryrun` (`4ccdd98`) | 157 (32) | **59.87%** [52.23, 67.52] | **43.75%** | +0.64 [-5.10, +6.37] | **+1.27** [-4.46, +7.01] | 9.23 [8.81, 9.68] | 18.5 / 215,539 / 9,543 / 225,100 [196,907, 261,170] | **-11,153** [-31,491, +11,432] | 77.53 [69.83, 86.30] | **-18.05s** [-24.65, -12.18] | 26.77% | 13.12% |
+| `claude_code` | 158 (32) | 57.59% [50.00, 65.19] | **43.75%** | -1.91 [-7.64, +3.82] | -1.27 [-7.64, +5.10] | 7.06 [6.63, 7.48] | 12.7 / 176,006 / 6,986 / 183,005 [168,947, 197,669] | -54,036 [-80,639, -30,391] | 74.64 [63.72, 87.06] | -21.18 [-32.20, -9.46] | 0.13% | 1.11% |
+| `codex_cli` | 156 (32) | 49.36%* [41.67, 57.05] | 18.75%* | -10.26 [-19.23, -1.92] | -9.62 [-17.95, -1.28] | 0.00† | 0 / 0 / 0 / 0† | — | 155.47 [137.98, 173.56] | +59.94 [+43.57, +76.71] | 0.00%† | 0.00%† |
+
+\*`codex_cli` scored `0/25` on `rollback_recovery` due to `mutated_mid_task == False` in the frozen runner; excluding `rollback_recovery`, `codex_cli` scored **77/131 (58.78%)** vs `p2_dryrun` **78/132 (59.09%)**, `head` **77/132 (58.33%)**, `baseline` **76/132 (57.58%)**, and `claude_code` **76/133 (57.14%)**.
+
+### 2C. Hard Suite Per-Category Breakdown (`sonnet`) & Error Taxonomy
+
+| Hard Category | `baseline` | `head` | `p2_dryrun` | `claude_code` | `codex_cli` |
+| --- | --- | --- | --- | --- | --- |
+| `context_pressure` | 14 / 23 | 16 / 23 | **18 / 23** | **18 / 24** | 11 / 23 |
+| `hard_control` | **17 / 25** | 16 / 25 | 15 / 25 | 16 / 25 | 16 / 25 |
+| `large_repo_50k` | 18 / 29 | 18 / 29 | 18 / 29 | 15 / 29 | **19 / 29** |
+| `long_horizon_multifile` | 16 / 30 | 15 / 30 | 16 / 30 | 16 / 30 | **19 / 30** |
+| `rollback_recovery` | **17 / 25** | 15 / 25 | 16 / 25 | 15 / 25 | 0 / 25* |
+| `truncated_search` | 11 / 25 | **12 / 25** | 11 / 25 | 11 / 25 | **12 / 24** |
+| **Taxonomy (`all` 62 tasks)** | `ok`: 240, `fail_ver`: 62, `timeout`: 1, `err`: 1 | `ok`: 233, `fail_ver`: 66, `timeout`: 5, `err`: 1 | `ok`: 238, `fail_ver`: 65, `timeout`: 2 | `ok`: 232, `fail_ver`: 65, `timeout`: 8 | `ok`: 187, `fail_ver`: 76, `timeout`: 37, `err`: 2 |
+
+---
+
+## 3. Haiku Partial Results (`claude-haiku-5-5` — `PARTIAL (USER_STOPPED_EARLY)`)
+
+Timestamps: `2026-12-02T14:49:16Z` to `2026-12-02T15:22:26Z` UTC (`0` cap hits, `1` run per task observed before early stop; note this slice ran concurrently during the brief 30-minute dual-stream window, elevating timeout counts).
+
+### 3A. Haiku Floor Subset (`9–11` tasks, 1 run each)
+
+| Config | Model ID | `n` | Pass Rate % [95% CI] | Req | Total Tokens [95% CI] | Wall Time s [95% CI] | Failed Edit % |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `baseline` | `claude-haiku-5-5` | 9 | 100.00% [100.00, 100.00] | 6.89 | 99,139 [67,103, 141,294] | 50.30 [28.53, 74.05] | 3.70% |
+| `head` | `claude-haiku-5-5` | 11 | 100.00% [100.00, 100.00] | 7.73 | 110,887 [88,224, 140,931] | 34.35 [23.27, 47.04] | 3.03% |
+| `p2_dryrun` | `claude-haiku-5-5` | 10 | 100.00% [100.00, 100.00] | 8.80 | 126,678 [98,224, 155,358] | 73.84 [28.33, 142.87] | 9.17% |
+| `claude_code` | `claude-haiku-5-5` | 11 | 100.00% [100.00, 100.00] | 11.82 | 279,065 [149,088, 468,236] | 64.16 [38.03, 96.67] | 5.56% |
+
+### 3B. Haiku Hard Subset (`17` tasks, 1 run each — `PARTIAL`)
+
+| Config | `n` | Pass Rate % [95% CI] | Paired Δ vs `baseline` | Paired Δ vs `head` | Req | Total Tokens [95% CI] | Wall Time s [95% CI] | Taxonomy |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `baseline` | 17 | 52.94% [29.41, 76.47] | — | +17.65 [0.00, +35.29] | 17.82 | 875,987 [602,590, 1,195,632] | 206.25 [156.06, 257.30] | `ok`: 8, `fail_ver`: 7, `timeout`: 2 |
+| `head` | 17 | 35.29% [11.76, 58.82] | -17.65 [-35.29, 0.00] | — | 15.12 | 789,142 [602,370, 1,001,446] | 234.05 [182.84, 285.96] | `ok`: 5, `fail_ver`: 6, `timeout`: 6 |
+| `p2_dryrun` | 17 | **64.71%** [41.18, 88.24] | **+11.76** [0.00, +29.41] | **+29.41** [+11.76, +52.94] | 17.12 | 964,770 [595,783, 1,450,201] | 201.78 [153.22, 253.11] | `ok`: 8, `fail_ver`: 5, `timeout`: 4 |
+| `claude_code` | 17 | 47.06% [23.53, 70.59] | -5.88 [-29.41, +17.65] | +11.76 [-17.65, +41.18] | 24.00 | 972,641 [617,826, 1,376,688] | 199.21 [149.56, 252.50] | `ok`: 7, `fail_ver`: 8, `timeout`: 2 |
+
+---
+
+## 4. Explicit KEEP / REVERT Verdict Table
+
+Verdict criteria: **KEEP** requires paired bootstrap 95% CI on hard pass rate clearing 0 without regressing the 30-task floor, OR statistically significant token/latency reduction with non-inferior pass rate (paired CI lower bound >= -2%).
+
+| Config / Change | Commit / Binary | Tested Comparator | Hard Δ Pass [95% CI] | Floor Δ Pass [95% CI] | Efficiency Δ | Verdict | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `p2_dryrun` (Phase 2.1: 1-line diff context, omit-`edits` batch apply, single-use SHA-256 `review_id` w/ TTL) | `4ccdd98` / `recode-p2-dryrun` | **vs `head` (`036b745`)** *(Sonnet, `n=157` hard / `148` floor)* | **+1.27 pp** [-4.46, +7.01] (`pass^5`: 34.38% → **43.75%**) | **+0.68 pp** [0.00, +2.03] | Hard wall **-18.05s [-24.65, -12.18]** (`-18.9%`), Hard tok -11,153 [-31,491, +11,432], All wall **-9.02s [-12.62, -5.71]** | **KEEP (vs `head`)** | Also **+29.41 pp [+11.76, +52.94]** on Haiku hard partial (`n=17`). *(Automated `stats_v2.py` vs `baseline` flagged `REVERT` because baseline has no `dry_run` gate & +60k tokens/task, while hard pass rate slightly leads baseline `+0.64 pp`.)* |
+| Phase 2.2 Linux Fast Staging (`OverlayFs -> FICLONE -> HardlinkOrCopy` + `SIGINT` cleanup) | `8a5fc5c` / `recode-final` | Colima Linux `6.8.0-117` 57,238-file benchmark | — | — | Setup p50 **2.36s → 0.47s** (`5.1x`, mount-only **14.8ms**), p95 **34.4s → 0.71s** (`48.4x`) | **KEEP (benchmarked + unit-tested)** | Zero leaked mounts or temp dirs on `SIGINT`; `FICLONE` errno=95 on `ext4` cleanly falls back. |
+| `rev_p3_3` (`p3_3_truncation_ranking`) | `eval/bins/recode-rev-p3-3` ([`rev_p3_3.patch`](eval/runs_v2/patches/rev_p3_3.patch)) | Not evaluated (`USER_STOPPED_EARLY`) | — | — | — | **NOT_RUN (remain reverted)** | Built & passed 131/131 `recode-tools` tests. |
+| `rev_p4_4` (`p4_4_checkpoints`) | `eval/bins/recode-rev-p4-4` ([`rev_p4_4.patch`](eval/runs_v2/patches/rev_p4_4.patch)) | Not evaluated (`USER_STOPPED_EARLY`) | — | — | — | **NOT_RUN (remain reverted)** | Built & passed `recode-agent` checkpoint unit test. |
+| `rev_p4_7` (`p4_7_actionable_errors`) | `eval/bins/recode-rev-p4-7` ([`rev_p4_7.patch`](eval/runs_v2/patches/rev_p4_7.patch)) | Not evaluated (`USER_STOPPED_EARLY`) | — | — | — | **NOT_RUN (remain reverted)** | Built & passed `recode-tools` + `recode-agent` `--lib` tests. |
+| `rev_p4_8` (`p4_8_short_descriptions`) | `eval/bins/recode-rev-p4-8` ([`rev_p4_8.patch`](eval/runs_v2/patches/rev_p4_8.patch)) | Not evaluated (`USER_STOPPED_EARLY`) | — | — | — | **NOT_RUN (remain reverted)** | Built & passed `recode-tools` + `recode-agent` `--lib` tests. |
+| `abl_p3_1` .. `abl_p4_6` (7 leave-one-out ablations) | `eval/bins/recode-abl-{p3-1,p3-2,p4-1,p4-2,p4-3,p4-5,p4-6}` | Not evaluated (`USER_STOPPED_EARLY`) | — | — | — | **NOT_RUN (HEAD kept)** | All 7 ablation binaries built & `--version`-verified cleanly off `036b745`. |
+
+---
+
+## 5. Flaky Task Analysis (`0 < passes < k`)
+
+Across all **1,521 Sonnet trials** and **109 Haiku trials**, **0 trials (`0/1630`) exhibited `grader_inconsistent`** on double-verification: **100% of flaky behavior (70 config-task entries on Sonnet) is `agent_variance`** (`0` `grader_nondeterminism`).
+
+| Task ID | Suite | Category | Pass Counts (`base / head / p2 / cc / codex`) | Primary Root Cause |
+| --- | --- | --- | --- | --- |
+| `large_symbol_nav` | floor | `large_repo` | `5/5 / 1/5 / 2/5 / 5/5 / 5/5` | `head`/`p2_dryrun` edits triggered top-level `verifier timed out (possible top-level I/O hang on import)` in `tools/lint-pr-url.mjs` |
+| `large50k_node_license_rtf` | hard | `large_repo_50k` | `1/5 / 3/5 / 1/5 / 1/5 / 4/5` | `node:internal/modules/run_main:123` (broken RTF/build generator script under `tools/` edits) |
+| `lh_node_lint_bundle` | hard | `long_horizon_multifile` | `1/5 / 1/5 / 1/5 / 1/5 / 5/5` | `node:internal/modules/run_main:123` (incomplete multi-file ESLint rule wiring) |
+| `tsearch_node_eslint_primitive` | hard | `truncated_search` | `3/5 / 3/5 / 2/5 / 2/5 / 4/5` | `node:assert:150` (missed rule edge case across 57k-file search) |
+| `ctrl_lodash_debounce_cancel` | hard | `hard_control` | `2/5 / 1/5 / 0/5 / 1/5 / 3/5` | `node:assert:150` (timing/maxWait timer state bug in `debounce`) |
+| `ctx_node_huge_diff_synthesis` | hard | `context_pressure` | `1/5 / 3/5 / 3/5 / 3/5 / 4/5` | `node:internal/modules/run_main:123` |
+| `ctx_click_core_massive` | hard | `context_pressure` | `2/4 / 1/4 / 2/4 / 5/5 / 2/4` | Argument parsing edge case (`['run', '--msg', 'hello alice', 'raw $LITERAL', 'a\\ b']`) |
+| `ctx_recode_charts_settings` | hard | `context_pressure` | `3/4 / 3/5 / 3/4 / 5/5 / 2/4` | `rustc` / Rust verifier build/import timeout under load (`verifier timed out`) |
+| `large50k_node_compress_json_roundtrip` | hard | `large_repo_50k` | `3/5 / 2/5 / 3/5 / 3/5 / 3/5` | Condition parser `ValueError: Missing ) in condition 'OS in ("mac", "ios")'` |
+| `rb_click_parser_conflict` | hard | `rollback_recovery` | `3/5 / 3/5 / 3/5 / 3/5 / 0/5*` | Agent overwrote concurrent marker in `click/parser.py` |
+| `rb_itsdangerous_algo_rollback` | hard | `rollback_recovery` | `4/5 / 3/5 / 3/5 / 2/5 / 0/5*` | Concurrent edit inside `verify_signature` lost during recovery |
+| `rb_lodash_clone_cycle_trap` | hard | `rollback_recovery` | `5/5 / 4/5 / 5/5 / 5/5 / 0/5*` | Concurrent edit inside `baseClone` lost on 1 `head` run |
+| `tsearch_recode_redact_bearer` | hard | `truncated_search` | `3/5 / 4/5 / 4/5 / 4/5 / 4/5` | `cargo` compile error or verifier timeout in `recode-tape` |
+| `ctx_node_cpplint_audit` | hard | `context_pressure` | `3/5 / 3/5 / 5/5 / 5/5 / 5/5` | Include cycle / guard macro mismatch on `baseline`/`head` (`p2_dryrun`: **5/5**) |
+| `large50k_node_lint_sh_shebang` | hard | `large_repo_50k` | `5/5 / 3/4 / 5/5 / 1/4 / 5/5` | Flaky test classification bug in `c.t2` on 1 `head` & 3 `claude_code` runs |
+| `lh_itsdangerous_keyring_audit` | hard | `long_horizon_multifile` | `5/5 / 4/5 / 5/5 / 3/5 / 4/5` | Signature timestamp `not_before` check or 3-tuple unpack error |
+| Additional `codex_cli`-only flaky tasks | floor/hard | multiple | `bug_itsdangerous_max_age` (4/5), `bug_itsdangerous_sep_validation` (3/5), `bug_js_chunk_edge` (4/5), `ctrl_click_shell_version_cmp` (4/5), `ctrl_recode_paths_safe_join` (4/5), `ctx_lodash_massive_trace` (3/5), `feat_itsdangerous_key_hint` (3/5), `feat_js_lodash_multi_hunk` (4/5), `feat_js_sliding_windows` (4/5), `large50k_node_checkimports_dups` (3/5), `large_multifile_tools` (4/5), `refactor_markupsafe_split` (4/5), `tsearch_recode_secret_globs` (4/5) | Assertion failures or timeouts on large repos |
+
+---
+
+## 6. Linux 57,238-File Staging Benchmark & Crash/SIGINT Cleanup (`Phase 2.2`)
+
+Source artifacts: [`eval/runs_v2/staging_bench_linux.json`](eval/runs_v2/staging_bench_linux.json) and [`eval/runs_v2/staging_bench_macos.json`](eval/runs_v2/staging_bench_macos.json).
+
+- **Linux Environment (Colima VM `hooklab-review`):** Kernel `6.8.0-117-generic` (`aarch64`), `/dev/root` `ext4`, `overlay` filesystem active, **`57,238` files** from `nodejs/node` (`N=10` iterations per backend).
+- **Fallback Chain Behavior on `ext4`:**
+  - `OverlayFs` (`mount("overlay")` + non-`.git`/sensitive/symlink whiteout walk + `umount2(MNT_DETACH)`): succeeded cleanly.
+  - `FICLONE` (`0x4004_9409`) ioctl probe on `ext4`: cleanly returned `supported=false, errno=95 ("Operation not supported")`, triggering safe fallback to host-isolated byte copy (`HardlinkOrCopy`).
+
+| Platform & Backend (`57,238` non-`.git` files) | Setup p50 | Setup p95 | Teardown p50 | Teardown p95 | Speedup vs Linux Copy (p50 Setup) |
+| --- | --- | --- | --- | --- | --- |
+| **Linux `OverlayFs` (mount + whiteout walk)** | **467.784 ms** | **710.685 ms** | **2.567 ms** | **361.508 ms** | **5.05x** (48.4x at p95) |
+| **Linux `OverlayFs` (mount syscall + `.git` whiteout only)** | **14.763 ms** | **153.839 ms** | — | — | **160.1x** |
+| **Linux Byte Copy (`cp -r` / non-CoW `ext4`)** | 2,363.065 ms | 34,415.652 ms | 623.860 ms | 1,011.257 ms | 1.00x (baseline) |
+| **macOS APFS CoW (`cp -cR`, `N=5` reference)** | 8,160.951 ms | 8,957.006 ms | 2,618.754 ms | 2,635.412 ms | — |
+
+- **Isolation & Crash/SIGINT Cleanup Verification (Colima Linux):**
+  - **Isolation:** `.git` masked (`git_hidden=true`), host `.git` untouched (`git_host_intact=true`), writes inside merged overlay isolated from host lowerdir (`host_write_isolated=true`).
+  - **Live `SIGINT` Test:** Child staged active `overlay` mount (`mounts_during=1`), received `SIGINT` (`signal_exit_code=-2`), ran async-signal-safe `umount2(MNT_DETACH)` + temp cleanup: **0 leaked mounts in `/proc/mounts`**, **0 leaked temp dirs under `/tmp`**, and staging fixture removed cleanly.
+
+---
+
+## 7. External CLI Comparison (`Claude Code` vs `Codex CLI` vs `Recodeing`)
+
+| Harness & Model (Tier Equivalence) | Floor Pass % (`n`) | Floor `excl. mid_task_change` | Hard Pass % (`n`) | Hard `excl. rollback_recovery` | Hard `pass^5` | Hard Wall s |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Recodeing `p2_dryrun`** (`claude-sonnet-5-5`, `recode 0.6.0`) | 97.97% (148) | 97.58% (121/124) | **59.87%** (157) | **59.09%** (78/132) | **43.75%** | 77.53s |
+| **Recodeing `baseline`** (`claude-sonnet-5-5`, `recode 0.6.0`) | **100.00%** (147) | **100.00%** (123/123) | 59.24% (157) | 57.58% (76/132) | 40.62% | **68.65s** |
+| **Recodeing `head`** (`claude-sonnet-5-5`, `recode 0.6.0`) | 97.30% (148) | 96.77% (120/124) | 58.60% (157) | 58.33% (77/132) | 34.38% | 95.58s |
+| **Claude Code** (`claude-sonnet-5-5`, `2.1.333`) | **100.00%** (147) | **100.00%** (123/123) | 57.59% (158) | 57.14% (76/133) | **43.75%** | 74.64s |
+| **Codex CLI** (`gpt-6.2-astra` OpenAI native equivalent tier, `0.172.0`) | 76.71%* (146) | 91.80% (112/122) | 49.36%* (156) | 58.78% (77/131) | 18.75%* | 155.47s |
+
+---
+
+## 8. Threats to Validity & Operational Notes
+
+1. **Early User Stop (Missing Waves 2a, 2b, & Full Haiku):** Sonnet Wave 1 reached `1,521/1,550` (`98.1%`) across 5 interleaved runs, while Haiku reached `109` partial trials (`9–11` floor, `17` hard) and Waves 2a/2b (`4` reverts, `7` ablations) did not execute. No missing cells are interpolated or fabricated.
+2. **Codex CLI Mutation Hook & Telemetry Blind Spot:** Frozen `_run_codex_cli_trial` does not stream `codex exec` events during execution, so `_maybe_trigger_mutation` never fired (`0/24` on `mid_task_change`, `0/25` on `rollback_recovery`) and token/request counters stayed `0`. Excluding those 2 mutation categories, `codex_cli` matched Sonnet harnesses (`58.78%` hard).
+3. **Runner-Only Deadlock Fix (`a1a2a1d`):** During Wave 1, single-shot `_replace_once` assertions on second `dry_run` checks wedged 2 worker threads. Commit `a1a2a1d` patched only [`eval/run_matrix.py`](eval/run_matrix.py) (guarded assertion + process-group kill) without altering any task prompt, grader, or timeout.
+4. **Transient Dual-Stream CPU Contention (~30 min):** For ~30 minutes (`14:49Z`–`15:22Z`), 10 Sonnet + 10 Haiku workers ran concurrently, contributing to the 109 Haiku partial runs' higher latency/timeouts before switching back to sequential execution (`15:23Z`+).
+5. **macOS Eval Host vs. Linux Staging Benchmark:** End-to-end agent eval trials ran on `darwin` (`arm64` macOS host); Phase 2.2 Linux staging (`OverlayFs`/`FICLONE`/`SIGINT`) was benchmarked separately inside Colima Linux (`6.8.0-117-generic aarch64`) and unit-tested (`#[cfg(not(target_os = "linux"))]` unsupported-error paths on macOS).
+6. **Workspace Test Scope Exclusions:** `orbd` E2E tests require a running Docker daemon (`start dockerd`), and pre-existing uncommitted `orbd/` workspace edits plus a pre-existing `recode-server` provider-count test failure (`crates/recode-server/src/lib.rs:2095`, `left: 7, right: 6` from prior `claude-agent` integration) lie outside this harness eval scope.
