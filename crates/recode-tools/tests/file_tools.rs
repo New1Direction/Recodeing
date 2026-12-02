@@ -1556,7 +1556,6 @@ fn exact_edits_refuse_ambiguity_and_can_replace_every_match() {
 }
 
 #[test]
-#[ignore = "restored in Change 3.2"]
 fn edit_can_match_line_endings_and_indentation_without_changing_file_style() {
     use serde_json::json;
 
@@ -1579,7 +1578,6 @@ fn edit_can_match_line_endings_and_indentation_without_changing_file_style() {
 }
 
 #[test]
-#[ignore = "restored in Change 3.2"]
 fn edit_distinguishes_line_ending_and_trailing_whitespace_matches() {
     use serde_json::json;
 
@@ -1605,7 +1603,6 @@ fn edit_distinguishes_line_ending_and_trailing_whitespace_matches() {
 }
 
 #[test]
-#[ignore = "restored in Change 3.2"]
 fn exact_edit_preserves_crlf_when_inserting_new_lines() {
     use serde_json::json;
 
@@ -1667,18 +1664,17 @@ fn truncated_edit_diff_redacts_secrets_before_cutting_the_output() {
 }
 
 #[test]
-#[ignore = "restored in Change 3.2"]
 fn indented_replacement_that_exceeds_the_file_limit_is_refused() {
     use serde_json::json;
 
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
-    let prefix = " ".repeat(16_384);
+    let prefix = " ".repeat(262_144);
     let original = format!("{prefix}old\n{prefix}next\n");
     std::fs::write(root.join("note.txt"), &original).unwrap();
     let result = run_patch(
         &root,
-        json!([{"path":"note.txt", "old_text":"old\nnext\n", "new_text":"x\n".repeat(32)}]),
+        json!([{"path":"note.txt", "old_text":"old\nnext\n", "new_text":"x\n".repeat(33)}]),
     );
     assert!(result.is_error);
     assert!(result.text().contains("exceeds"));
@@ -1689,7 +1685,6 @@ fn indented_replacement_that_exceeds_the_file_limit_is_refused() {
 }
 
 #[test]
-#[ignore = "restored in Change 3.2"]
 fn whitespace_edits_refuse_ambiguous_and_overlapping_matches() {
     use serde_json::json;
 
@@ -1718,7 +1713,6 @@ fn whitespace_edits_refuse_ambiguous_and_overlapping_matches() {
 }
 
 #[test]
-#[ignore = "restored in Change 3.2"]
 fn multiline_edit_refuses_mixed_line_endings_instead_of_guessing() {
     use serde_json::json;
 
@@ -1739,7 +1733,6 @@ fn multiline_edit_refuses_mixed_line_endings_instead_of_guessing() {
 }
 
 #[test]
-#[ignore = "restored in Change 3.2"]
 fn failed_edit_reports_nearby_lines_without_changing_the_file() {
     use serde_json::json;
 

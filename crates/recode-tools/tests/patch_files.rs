@@ -1145,3 +1145,90 @@ fn patch_handles_files_above_256_kib_up_to_8_mib() {
             .ends_with("function target() { return 2; }\n")
     );
 }
+
+#[test]
+fn unrelated_mid_file_change_allows_review_bound_patch_to_apply() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut lines: Vec<String> = (1..=40).map(|i| format!("line_{i} = {i}")).collect();
+    let file = root.join("module.py");
+    fs::write(&file, format!("{}\n", lines.join("\n"))).unwrap();
+
+    let edits =
+        json!([{"path":"module.py", "old_text":"line_35 = 35", "new_text":"line_35 = 350"}]);
+    let prev = recode_tools::prepare(&preview_call(edits.clone()), &root)
+        .unwrap()
+        .run(&root);
+    assert!(!prev.is_error, "{}", prev.text());
+    let review_id = prev.data["review_id"].as_str().unwrap().to_owned();
+
+    lines.insert(0, "# inserted unrelated header line".into());
+    fs::write(&file, format!("{}\n", lines.join("\n"))).unwrap();
+
+    let apply = ToolCall {
+        id: "apply".into(),
+        name: "patch".into(),
+        input: json!({"dry_run":false, "review_id":review_id, "edits":edits}),
+    };
+    let res = recode_tools::prepare(&apply, &root).unwrap().run(&root);
+    assert!(!res.is_error, "{}", res.text());
+    let content = fs::read_to_string(&file).unwrap();
+    assert!(content.contains("# inserted unrelated header line"));
+    assert!(content.contains("line_35 = 350"));
+}
+
+#[test]
+fn target_region_conflict_fails_and_returns_current_region_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let file = root.join("module.py");
+    fs::write(&file, "a = 1\nb = 2\nc = 3\n").unwrap();
+
+    let edits = json!([{"path":"module.py", "old_text":"b = 2", "new_text":"b = 20"}]);
+    let prev = recode_tools::prepare(&preview_call(edits.clone()), &root)
+        .unwrap()
+        .run(&root);
+    let review_id = prev.data["review_id"].as_str().unwrap().to_owned();
+
+    fs::write(&file, "a = 100\nb = 2\nc = 3\n").unwrap();
+    let apply = ToolCall {
+        id: "apply".into(),
+        name: "patch".into(),
+        input: json!({"dry_run":false, "review_id":review_id, "edits":edits}),
+    };
+    let err = recode_tools::prepare(&apply, &root).unwrap().run(&root);
+    assert!(err.is_error);
+    assert_eq!(err.data["error"], "patch_review_changed");
+    assert!(err.text().contains("a = 100"), "{}", err.text());
+}
+
+#[test]
+fn failed_match_and_ambiguous_match_return_current_text_and_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let file = root.join("code.py");
+    fs::write(
+        &file,
+        "def one():\n    return 1\n\ndef two():\n    return 1\n",
+    )
+    .unwrap();
+
+    let amb = recode_tools::prepare(
+        &preview_call(json!([{"path":"code.py", "old_text":"return 1", "new_text":"return 2"}])),
+        &root,
+    )
+    .unwrap()
+    .run(&root);
+    assert!(amb.is_error);
+    assert!(amb.text().contains("line 2"), "{}", amb.text());
+    assert!(amb.text().contains("line 5"), "{}", amb.text());
+
+    let miss = recode_tools::prepare(
+        &preview_call(json!([{"path":"code.py", "old_text":"def one():\n    return 99", "new_text":"def one():\n    return 2"}])),
+        &root,
+    )
+    .unwrap()
+    .run(&root);
+    assert!(miss.is_error);
+    assert!(miss.text().contains("return 1"), "{}", miss.text());
+}

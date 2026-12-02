@@ -64,6 +64,8 @@ enum CandidateKind {
         original: String,
         updated: String,
         metadata: fs::Metadata,
+        region_hashes: Vec<String>,
+        region_snippets: Vec<String>,
     },
     Create {
         content: String,
@@ -473,7 +475,8 @@ impl PreparedPatch {
                     )?;
                     // Locate every replacement in the same original snapshot. This forbids dependent
                     // edits and ensures the result does not change with the order of disjoint requests.
-                    let mut matches = Vec::with_capacity(replacements.len());
+                    let mut spans: Vec<(usize, usize, String)> =
+                        Vec::with_capacity(replacements.len());
                     for replacement in replacements {
                         if cancelled(options) {
                             return Err("patch cancelled before writing".into());
@@ -487,36 +490,32 @@ impl PreparedPatch {
                                         "replace_all exceeded 10000 matches in {label}; use more specific old_text"
                                     ));
                                 }
-                                matches.push((start, start + matched.len(), replacement));
+                                let adjusted = preserve_line_endings(&original, &replacement.new)?;
+                                spans.push((start, start + matched.len(), adjusted));
                             }
                             if count == 0 {
-                                return Err(format!("old_text did not match {label}"));
+                                return Err(no_match_error(
+                                    &original,
+                                    &replacement.old,
+                                    &label,
+                                    true,
+                                ));
                             }
                         } else {
-                            let start = original
-                                .find(&replacement.old)
-                                .ok_or_else(|| format!("old_text did not match {label}"))?;
-                            let first_char = replacement
-                                .old
-                                .chars()
-                                .next()
-                                .ok_or("old_text is empty")?
-                                .len_utf8();
-                            if original[start + first_char..].contains(&replacement.old) {
-                                return Err(format!("old_text matched more than once in {label}"));
-                            }
-                            matches.push((start, start + replacement.old.len(), replacement));
+                            let (start, end, adjusted) =
+                                locate_single_replacement(&original, replacement, &label)?;
+                            spans.push((start, end, adjusted));
                         }
                     }
-                    matches.sort_by_key(|item| item.0);
-                    if matches.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+                    spans.sort_by_key(|item| item.0);
+                    if spans.windows(2).any(|pair| pair[0].1 > pair[1].0) {
                         return Err(format!("replacement ranges overlap in {label}"));
                     }
                     let mut size = original.len();
-                    for (_, _, replacement) in &matches {
+                    for (start, end, adjusted) in &spans {
                         size = size
-                            .checked_sub(replacement.old.len())
-                            .and_then(|n| n.checked_add(replacement.new.len()))
+                            .checked_sub(end - start)
+                            .and_then(|n| n.checked_add(adjusted.len()))
                             .ok_or("patched file size overflowed")?;
                     }
                     if size > PATCH_MAX_FILE_BYTES {
@@ -524,14 +523,42 @@ impl PreparedPatch {
                             "patched {label} exceeds {PATCH_MAX_FILE_BYTES} bytes"
                         ));
                     }
+                    let mut region_hashes = Vec::with_capacity(spans.len());
+                    let mut region_snippets = Vec::with_capacity(spans.len());
+                    let single_edit_at_start = spans.len() == 1 && spans[0].0 == 0;
+                    let single_edit_at_end = spans.len() == 1 && spans[0].1 == original.len();
                     let mut updated = String::with_capacity(size);
                     let mut cursor = 0;
-                    for (start, end, replacement) in matches {
+                    for (start, end, adjusted) in spans {
+                        let (ctx_start, ctx_end) = region_bounds_3_lines(&original, start, end);
+                        region_hashes.push(hex::encode(recode_ffi::sha256(
+                            original[ctx_start..ctx_end].as_bytes(),
+                        )));
+                        region_snippets
+                            .push(format_region_lines(&original, ctx_start, ctx_end, &label)?);
                         updated.push_str(&original[cursor..start]);
-                        updated.push_str(&replacement.new);
+                        updated.push_str(&adjusted);
                         cursor = end;
                     }
                     updated.push_str(&original[cursor..]);
+                    if single_edit_at_start
+                        && original.starts_with('\u{feff}')
+                        && !updated.starts_with('\u{feff}')
+                    {
+                        updated.insert(0, '\u{feff}');
+                    }
+                    if single_edit_at_end && original.ends_with('\n') && !updated.ends_with('\n') {
+                        updated.push_str(if original.ends_with("\r\n") {
+                            "\r\n"
+                        } else {
+                            "\n"
+                        });
+                    }
+                    if updated.len() > PATCH_MAX_FILE_BYTES {
+                        return Err(format!(
+                            "patched {label} exceeds {PATCH_MAX_FILE_BYTES} bytes"
+                        ));
+                    }
                     if updated == original {
                         return Err(format!("replacements would not change {label}"));
                     }
@@ -555,6 +582,8 @@ impl PreparedPatch {
                             original,
                             updated,
                             metadata,
+                            region_hashes,
+                            region_snippets,
                         },
                         diff,
                     });
@@ -587,7 +616,7 @@ impl PreparedPatch {
                 Ok(actual) if &actual == expected => {}
                 Ok(_) => {
                     return known_error_code(
-                        "the reviewed patch or target changed; review it again",
+                        stale_review_error_message(&candidates),
                         "patch_review_changed",
                         false,
                     );
@@ -751,21 +780,19 @@ impl PreparedPatch {
                 (
                     EditKind::Update(replacements),
                     CandidateKind::Update {
-                        original,
-                        updated,
                         metadata,
+                        region_hashes,
+                        ..
                     },
                 ) => json!([
                     "update",
                     path,
                     replacements
                         .iter()
-                        .map(|r| json!([r.old, r.new]))
+                        .map(|r| json!([r.old, r.new, r.replace_all]))
                         .collect::<Vec<_>>(),
-                    original,
-                    updated,
+                    region_hashes,
                     metadata.dev(),
-                    metadata.ino(),
                     metadata.mode(),
                     metadata.uid(),
                     metadata.gid()
@@ -778,7 +805,6 @@ impl PreparedPatch {
                     path,
                     original,
                     metadata.dev(),
-                    metadata.ino(),
                     metadata.mode(),
                     metadata.uid(),
                     metadata.gid()
@@ -787,9 +813,12 @@ impl PreparedPatch {
             };
             rows.push(row);
         }
+        // Strip volatile `@@ -l,s +l,s @@` hunk line numbers so edits in unrelated regions
+        // earlier in the same file do not shift line headers and invalidate a target-region review.
+        let normalized_diff = strip_hunk_line_numbers(diff);
         // Arrays avoid assigning credential semantics to field names. Scan the complete identity
         // before serializing or hashing; neither redaction nor this digest authenticates the data.
-        let identity = json!([PATCH_REVIEW_FORMAT, root, rows, diff]);
+        let identity = json!([PATCH_REVIEW_FORMAT, root, rows, normalized_diff]);
         if !recode_tape::redact::scan(&identity).is_empty() {
             return Err("review input contains recognized credential-like text".into());
         }
@@ -838,7 +867,7 @@ impl PreparedPatch {
                 Ok(actual) if &actual == expected => {}
                 Ok(_) => {
                     return known_error_code(
-                        "the reviewed patch or target changed; review it again",
+                        stale_review_error_message(&candidates),
                         "patch_review_changed",
                         false,
                     );
@@ -1118,6 +1147,7 @@ fn apply_candidate(root: &Path, candidate: &Candidate) -> Result<RollbackEntry, 
             original,
             updated,
             metadata,
+            ..
         } => {
             write_existing_parts(root, &candidate.path, original, updated, metadata)?;
             Ok(RollbackEntry::RestoreFile {
@@ -1177,6 +1207,7 @@ fn write_existing(root: &Path, candidate: &Candidate) -> Result<(), String> {
             original,
             updated,
             metadata,
+            ..
         } => write_existing_parts(root, &candidate.path, original, updated, metadata),
         _ => Err("write_existing only supports update candidates".into()),
     }
@@ -1263,6 +1294,388 @@ fn known_error_code(message: impl Into<String>, code: &str, cancelled: bool) -> 
 fn unknown_error(written: usize) -> ToolOutput {
     ToolOutput::error("patch stopped after files may have changed; inspect the project before retrying")
         .with_data(json!({"error":"patch_outcome_unknown", "files_confirmed_written":written, "outcome_unknown":true}))
+}
+
+fn locate_single_replacement(
+    original: &str,
+    replacement: &Replacement,
+    label: &str,
+) -> Result<(usize, usize, String), String> {
+    let located = match recode_ffi::locate(
+        original.as_bytes(),
+        replacement.old.as_bytes(),
+        recode_ffi::LocateRung::Indentation,
+    ) {
+        Ok(located) => located,
+        Err(_) => {
+            let Some(start) = original.find(&replacement.old) else {
+                return Err(no_match_error(original, &replacement.old, label, false));
+            };
+            let first_char = replacement
+                .old
+                .chars()
+                .next()
+                .ok_or("old_text is empty")?
+                .len_utf8();
+            if original[start + first_char..].contains(&replacement.old) {
+                return Err(format!(
+                    "old_text matched more than once in {label}; provide more surrounding context"
+                ));
+            }
+            let adjusted = preserve_line_endings(original, &replacement.new)?;
+            return Ok((start, start + replacement.old.len(), adjusted));
+        }
+    };
+    if located.matches.is_empty() {
+        return Err(no_match_error(original, &replacement.old, label, false));
+    }
+    if located.matches.len() > 1 {
+        return Err(format_ambiguous_matches(original, &located.matches, label)?);
+    }
+    let found = &located.matches[0];
+    let overlap = if located.rung == recode_ffi::LocateRung::Exact {
+        has_overlapping_exact_match(original, &replacement.old, found)?
+    } else {
+        has_overlapping_match(original, &replacement.old, found, located.rung)?
+    };
+    if overlap {
+        return Err(format!(
+            "old_text matched more than one overlapping place in {label} (starting at line {}); provide more context",
+            found.line_start
+        ));
+    }
+    if !original.is_char_boundary(found.start) || !original.is_char_boundary(found.end) {
+        return Err("the text locator returned an invalid UTF-8 boundary".into());
+    }
+    let adjusted = if located.rung == recode_ffi::LocateRung::Indentation {
+        add_indent(
+            &replacement.new,
+            located.indent_delta.as_deref().unwrap_or_default(),
+        )?
+    } else {
+        replacement.new.clone()
+    };
+    let adjusted = preserve_line_endings(original, &adjusted)?;
+    Ok((found.start, found.end, adjusted))
+}
+
+fn has_overlapping_exact_match(
+    original: &str,
+    old_text: &str,
+    found: &recode_ffi::Match,
+) -> Result<bool, String> {
+    let next_byte = found.start + 1;
+    if next_byte >= found.end {
+        return Ok(false);
+    }
+    let window_end = found
+        .end
+        .saturating_add(old_text.len().saturating_sub(1))
+        .min(original.len());
+    let later = recode_ffi::locate_exact(
+        &original.as_bytes()[next_byte..window_end],
+        old_text.as_bytes(),
+    )
+    .map_err(|error| format!("cannot check overlapping matches: {error}"))?;
+    Ok(later
+        .first()
+        .is_some_and(|other| next_byte + other.start < found.end))
+}
+
+fn has_overlapping_match(
+    original: &str,
+    old_text: &str,
+    found: &recode_ffi::Match,
+    rung: recode_ffi::LocateRung,
+) -> Result<bool, String> {
+    let bytes = original.as_bytes();
+    let Some(relative) = bytes[found.start..found.end]
+        .iter()
+        .position(|byte| *byte == b'\n')
+    else {
+        return Ok(false);
+    };
+    let next_line = found.start + relative + 1;
+    if next_line >= found.end {
+        return Ok(false);
+    }
+    let later = recode_ffi::locate(&bytes[next_line..], old_text.as_bytes(), rung)
+        .map_err(|error| format!("cannot check overlapping matches: {error}"))?;
+    Ok(later
+        .matches
+        .first()
+        .is_some_and(|other| next_line + other.start < found.end))
+}
+
+fn add_indent(text: &str, indent: &str) -> Result<String, String> {
+    let mut result = String::new();
+    for line in text.split_inclusive('\n') {
+        let has_content = line
+            .trim_end_matches(['\r', '\n'])
+            .bytes()
+            .any(|byte| !matches!(byte, b' ' | b'\t'));
+        let extra = if has_content { indent.len() } else { 0 };
+        if result
+            .len()
+            .checked_add(extra)
+            .and_then(|size| size.checked_add(line.len()))
+            .is_none_or(|size| size > PATCH_MAX_FILE_BYTES)
+        {
+            return Err(format!(
+                "indented replacement exceeds the {PATCH_MAX_FILE_BYTES}-byte limit"
+            ));
+        }
+        if has_content {
+            result.push_str(indent);
+        }
+        result.push_str(line);
+    }
+    Ok(result)
+}
+
+fn preserve_line_endings(original: &str, replacement: &str) -> Result<String, String> {
+    if !replacement.contains('\n') {
+        return Ok(replacement.into());
+    }
+    let mut lf = false;
+    let mut crlf = false;
+    for (index, byte) in original.bytes().enumerate() {
+        if byte == b'\n' {
+            if index > 0 && original.as_bytes()[index - 1] == b'\r' {
+                crlf = true;
+            } else {
+                lf = true;
+            }
+        }
+    }
+    if lf && crlf {
+        return Err("multiline edits are not supported in files with mixed line endings".into());
+    }
+    if !lf && !crlf {
+        return Ok(replacement.into());
+    }
+    let normalized = replacement.replace("\r\n", "\n");
+    if crlf {
+        Ok(normalized.replace('\n', "\r\n"))
+    } else {
+        Ok(normalized)
+    }
+}
+
+fn region_bounds_3_lines(text: &str, start: usize, end: usize) -> (usize, usize) {
+    let bytes = text.as_bytes();
+    let line_start = bytes[..start]
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |pos| pos + 1);
+    let mut ctx_start = line_start;
+    for _ in 0..3 {
+        if ctx_start == 0 {
+            break;
+        }
+        let prev_end = ctx_start - 1;
+        ctx_start = bytes[..prev_end]
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |pos| pos + 1);
+    }
+    let mut ctx_end = bytes[end..]
+        .iter()
+        .position(|&b| b == b'\n')
+        .map_or(text.len(), |rel| end + rel + 1);
+    for _ in 0..3 {
+        if ctx_end >= text.len() {
+            break;
+        }
+        ctx_end = bytes[ctx_end..]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(text.len(), |rel| ctx_end + rel + 1);
+    }
+    (ctx_start, ctx_end)
+}
+
+fn format_numbered_line_range(
+    text: &str,
+    line_start: usize,
+    line_end: usize,
+    label: &str,
+) -> Result<String, String> {
+    let mut out = String::new();
+    let mut byte_budget = 0usize;
+    let total_lines = text.lines().count().max(1);
+    let first = line_start.max(1).min(total_lines);
+    let last = line_end.max(first).min(total_lines);
+    for (idx, line) in text.lines().enumerate() {
+        let num = idx + 1;
+        if num < first {
+            continue;
+        }
+        if num > last {
+            break;
+        }
+        let cleaned = crate::redact_complete_output(line)?;
+        let safe = crate::encode_display_text(&cleaned)
+            .map_err(|_| format!("cannot display lines from {label}"))?;
+        let mut clipped = safe;
+        if clipped.len() > 400 {
+            let mut end = 400;
+            while !clipped.is_char_boundary(end) {
+                end -= 1;
+            }
+            clipped.truncate(end);
+            clipped.push_str("...");
+        }
+        let formatted = format!("{num}: {clipped}\n");
+        if byte_budget + formatted.len() > 3800 {
+            out.push_str("...[region truncated at 4 KiB]\n");
+            break;
+        }
+        byte_budget += formatted.len();
+        out.push_str(&formatted);
+    }
+    if out.ends_with('\n') {
+        out.pop();
+    }
+    Ok(out)
+}
+
+fn format_region_lines(
+    text: &str,
+    ctx_start: usize,
+    ctx_end: usize,
+    label: &str,
+) -> Result<String, String> {
+    let line_start = text[..ctx_start].bytes().filter(|&b| b == b'\n').count() + 1;
+    let region_lines = text[ctx_start..ctx_end].lines().count().max(1);
+    format_numbered_line_range(text, line_start, line_start + region_lines - 1, label)
+}
+
+fn no_match_error(original: &str, old_text: &str, label: &str, replace_all: bool) -> String {
+    let located = recode_ffi::locate(
+        original.as_bytes(),
+        old_text.as_bytes(),
+        recode_ffi::LocateRung::Indentation,
+    )
+    .ok();
+    let (line_start, line_end) = located
+        .as_ref()
+        .and_then(|res| res.nearest.as_ref())
+        .map(|n| (n.line_start, n.line_end))
+        .unwrap_or_else(|| fallback_nearest_lines(original, old_text));
+    let ctx_start = line_start.saturating_sub(3).max(1);
+    let ctx_end = line_end.saturating_add(3);
+    let snippet = format_numbered_line_range(original, ctx_start, ctx_end, label)
+        .unwrap_or_else(|_| "[region unavailable]".to_owned());
+    let range_label = if line_start == line_end {
+        format!("line {line_start}")
+    } else {
+        format!("lines {line_start}-{line_end}")
+    };
+    let mode_hint = if replace_all {
+        "replace_all requires exact matches. "
+    } else {
+        ""
+    };
+    format!(
+        "{mode_hint}old_text did not match {label} (closest match is {range_label}); current text of lines {ctx_start}-{ctx_end}:\n{snippet}\nUpdate old_text to match the current region text above without re-reading the file."
+    )
+}
+
+fn fallback_nearest_lines(original: &str, old_text: &str) -> (usize, usize) {
+    let anchor = old_text
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.len() >= 4)
+        .max_by_key(|l| l.len());
+    if let Some(needle) = anchor {
+        for (idx, line) in original.lines().enumerate() {
+            if line.contains(needle) {
+                let line_no = idx + 1;
+                return (line_no, line_no);
+            }
+        }
+    }
+    let count = original.lines().count().clamp(1, 10);
+    (1, count)
+}
+
+fn format_ambiguous_matches(
+    original: &str,
+    matches: &[recode_ffi::Match],
+    label: &str,
+) -> Result<String, String> {
+    let mut previews = Vec::new();
+    let mut total_bytes = 0usize;
+    for found in matches.iter().take(10) {
+        let line = original
+            .lines()
+            .nth(found.line_start.saturating_sub(1))
+            .unwrap_or("");
+        let redacted = crate::redact_complete_output(line.trim())?;
+        let mut safe = crate::encode_display_text(&redacted)
+            .map_err(|_| format!("cannot display match preview in {label}"))?;
+        if safe.len() > 80 {
+            let mut end = 80;
+            while !safe.is_char_boundary(end) {
+                end -= 1;
+            }
+            safe.truncate(end);
+            safe.push_str("...");
+        }
+        let item = format!("line {} (`{safe}`)", found.line_start);
+        if total_bytes + item.len() > 1600 {
+            break;
+        }
+        total_bytes += item.len();
+        previews.push(item);
+    }
+    Ok(format!(
+        "old_text matched more than one place ({} matches in {label}: {}); include more surrounding context so only one region matches",
+        matches.len(),
+        previews.join(", ")
+    ))
+}
+
+fn strip_hunk_line_numbers(diff: &str) -> String {
+    let mut out = String::with_capacity(diff.len());
+    for line in diff.split_inclusive('\n') {
+        if line.starts_with("@@ ") {
+            if line.ends_with('\n') {
+                out.push_str("@@\n");
+            } else {
+                out.push_str("@@");
+            }
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
+fn stale_review_error_message(candidates: &[Candidate]) -> String {
+    let mut msg =
+        String::from("the reviewed target region changed before apply; current region text:\n");
+    let mut budget = 0usize;
+    for candidate in candidates {
+        if let CandidateKind::Update {
+            region_snippets, ..
+        } = &candidate.kind
+        {
+            let path_label = safe_label(&candidate.relative).unwrap_or_default();
+            for snippet in region_snippets {
+                let entry = format!("{path_label}:\n{snippet}\n");
+                if budget + entry.len() > 3800 {
+                    msg.push_str("...[truncated at 4 KiB]\n");
+                    break;
+                }
+                budget += entry.len();
+                msg.push_str(&entry);
+            }
+        }
+    }
+    msg.push_str("Run patch(dry_run=true) with the current region to obtain a fresh review_id.");
+    msg
 }
 
 #[cfg(test)]

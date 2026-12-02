@@ -395,16 +395,25 @@ async fn reads_a_file_writes_a_change_and_returns_a_final_answer() {
     ));
 }
 
-#[ignore = "restored in Change 3.2"]
 #[tokio::test]
 async fn agent_reads_a_page_and_receives_a_whitespace_aware_edit_diff() {
     let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
     let mut original = (1..=210)
         .map(|number| format!("line {number}\r\n"))
         .collect::<String>();
     original.push_str("    if ready {\r\n      old();\r\n    }\r\n");
-    fs::write(dir.path().join("code.txt"), original).unwrap();
+    fs::write(root.join("code.txt"), original).unwrap();
     let edits = json!([{"path":"code.txt","old_text":"if ready {\n  old();\n}\n","new_text":"if ready {\n  new();\n}\n"}]);
+    let prev = recode_core::ToolCall {
+        id: "p".into(),
+        name: "patch".into(),
+        input: json!({"dry_run":true, "edits":edits.clone()}),
+    };
+    let review_id = recode_tools::prepare(&prev, &root).unwrap().run(&root).data["review_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let provider = Arc::new(MockProvider::with_steps(
         "mock",
         vec![
@@ -412,16 +421,28 @@ async fn agent_reads_a_page_and_receives_a_whitespace_aware_edit_diff() {
                 "read_file",
                 json!({"path":"code.txt","offset":201,"limit":15}),
             ),
-            MockStep::tool("patch", json!({"dry_run":true,"edits":edits})),
+            MockStep::tool("patch", json!({"dry_run":true,"edits":edits.clone()})),
+            MockStep::tool(
+                "patch",
+                json!({"dry_run":false,"review_id":review_id,"edits":edits}),
+            ),
             MockStep::text("Updated the file."),
         ],
     ));
-    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    let mut agent = Agent::new(provider.clone(), "mock", &root, &root).unwrap();
     agent.turn("Update code.txt", |_| {}).await.unwrap();
     let requests = provider.requests();
     let read = format!("{:?}", requests[1].messages.last().unwrap().blocks);
     assert!(read.contains("201: line 201"));
     assert!(!read.contains("200: line 200"));
+    let applied = format!("{:?}", requests[3].messages.last().unwrap().blocks);
+    assert!(applied.contains("-      old();"));
+    assert!(applied.contains("+      new();"));
+    assert!(
+        fs::read_to_string(root.join("code.txt"))
+            .unwrap()
+            .ends_with("    if ready {\r\n      new();\r\n    }\r\n")
+    );
 }
 
 #[tokio::test]
