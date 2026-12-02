@@ -4201,3 +4201,94 @@ fn ultraspeed_fast_model_and_compact_at_flags_work_and_validate_bounds() {
     let err = String::from_utf8_lossy(&bad_compact.stderr);
     assert!(err.contains("compact-at") || err.contains("30"));
 }
+
+#[test]
+fn worktree_task_and_merge_runs_parallel_mock_agents_and_cleans_up() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&project)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init"]);
+    git(&["config", "user.name", "CLI Test"]);
+    git(&["config", "user.email", "cli@example.com"]);
+    fs::write(project.join("README.md"), "# repo\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-m", "init"]);
+
+    let script = temp.path().join("wt.json");
+    let mock = serde_json::json!({
+        "format": "recode-mock@v1",
+        "steps": [
+            {"tool_calls": [{"name": "execute_command", "input": {"command": "printf ok > \"wt_$(basename $(dirname \"$PWD\")).txt\""}}]},
+            {"text": "Worktree task complete."}
+        ]
+    });
+    fs::write(&script, serde_json::to_string(&mock).unwrap()).unwrap();
+
+    let output = run(
+        temp.path(),
+        &project,
+        &[
+            "--mock",
+            script.to_str().unwrap(),
+            "--worktree-task",
+            "Create first marker file",
+            "--worktree-task",
+            "Create second marker file",
+            "--worktree-merge",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "stderr:\n{}\nstdout:\n{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Worktree task-1"));
+    assert!(stdout.contains("Worktree task-2"));
+    assert!(stdout.contains("Merged: true"));
+    assert!(stdout.contains("Worktree task complete."));
+
+    let created: Vec<_> = fs::read_dir(&project)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("wt_recode-worktree-"))
+        .collect();
+    assert_eq!(
+        created.len(),
+        2,
+        "expected 2 merged marker files: {created:?}"
+    );
+
+    let wt_list = Command::new("git")
+        .args([
+            "-C",
+            project.to_str().unwrap(),
+            "worktree",
+            "list",
+            "--porcelain",
+        ])
+        .output()
+        .unwrap();
+    let wt_count = String::from_utf8_lossy(&wt_list.stdout)
+        .lines()
+        .filter(|line| line.starts_with("worktree "))
+        .count();
+    assert_eq!(wt_count, 1);
+}

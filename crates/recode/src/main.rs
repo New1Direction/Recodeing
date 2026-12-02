@@ -282,6 +282,12 @@ struct Args {
     /// Check local provider setup and sandbox capabilities without contacting a model.
     #[arg(long, conflicts_with_all = ["prompt", "resume", "list_takes", "swarm", "eval", "swarm_inspect"])]
     doctor: bool,
+    /// Run one or more independent tasks concurrently in isolated `git worktree` checkouts.
+    #[arg(long = "worktree-task", value_name = "PROMPT", action = clap::ArgAction::Append, conflicts_with_all = ["prompt", "resume", "list_takes", "swarm", "eval", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor"])]
+    worktree_task: Vec<String>,
+    /// Commit dirty worktree changes and sequentially merge worktree branches back into the current branch.
+    #[arg(long, requires = "worktree_task")]
+    worktree_merge: bool,
 }
 
 #[derive(Subcommand)]
@@ -382,6 +388,29 @@ enum BoothArg {
     Off,
     Auto,
     Required,
+}
+
+fn build_gate_settings(
+    base: &recode_core::config::GateSettings,
+    mode: GateMode,
+    gate: GateArg,
+    full_auto: bool,
+    no_push: bool,
+) -> recode_core::config::GateSettings {
+    let mut gate_settings = base.clone();
+    gate_settings.mode = mode;
+    if matches!(gate, GateArg::Dev) {
+        gate_settings.dev_allowlist = true;
+        gate_settings.deny_secret_reads = true;
+    }
+    if full_auto {
+        gate_settings.deny_secret_reads = true;
+        gate_settings.block_git_push = true;
+    }
+    if no_push {
+        gate_settings.block_git_push = true;
+    }
+    gate_settings
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -2021,6 +2050,152 @@ async fn run_cli() -> Result<()> {
         }
         return Ok(());
     }
+    if !args.worktree_task.is_empty() {
+        let tasks: Vec<recode_agent::worktree::WorktreeTask> = (1usize..)
+            .zip(args.worktree_task.iter())
+            .map(|(idx, prompt)| recode_agent::worktree::WorktreeTask {
+                id: format!("task-{idx}"),
+                prompt: prompt.clone(),
+            })
+            .collect();
+        let wt_gate_settings = build_gate_settings(
+            &settings.gate,
+            gate_mode,
+            effective_gate,
+            args.full_auto,
+            args.no_push,
+        );
+        let wt_booth = match effective_booth {
+            BoothArg::Off => Booth::Off,
+            BoothArg::Auto => Booth::Auto,
+            BoothArg::Required => Booth::Required,
+        };
+        let wt_provider_arg = args.provider;
+        let wt_mock = args.mock.clone();
+        let wt_settings = settings.clone();
+        let wt_model = model.clone();
+        let wt_home = home.clone();
+        let wt_ultraspeed = args.ultraspeed;
+        let wt_compact_at = args.compact_at;
+        let wt_fast_model = args.fast_model.clone();
+        let wt_fast_provider = args.fast_provider;
+        let wt_max_requests = args.max_requests;
+        let wt_launcher = std::env::current_exe().ok();
+
+        let results = recode_agent::worktree::run_parallel_worktrees(
+            &cwd,
+            tasks,
+            recode_agent::worktree::WorktreeConfig {
+                auto_merge: args.worktree_merge,
+                ..recode_agent::worktree::WorktreeConfig::default()
+            },
+            move |wt_path, task| {
+                let mock_path = wt_mock.clone();
+                let settings_clone = wt_settings.clone();
+                let model_clone = wt_model.clone();
+                let home_clone = wt_home.clone();
+                let gate_clone = wt_gate_settings.clone();
+                let fast_model_clone = wt_fast_model.clone();
+                let launcher_clone = wt_launcher.clone();
+                async move {
+                    let wt_provider = make_provider_with_settings(
+                        wt_provider_arg,
+                        mock_path.as_deref(),
+                        &settings_clone,
+                    )
+                    .map_err(|e| e.to_string())?;
+                    let mut agent = Agent::new(wt_provider, model_clone, &wt_path, &home_clone)
+                        .map_err(|e| e.to_string())?;
+                    agent
+                        .set_gate_settings(gate_clone)
+                        .map_err(|e| e.to_string())?;
+                    agent.set_execution_options(ExecutionOptions {
+                        booth: wt_booth,
+                        launcher: launcher_clone,
+                        protected_paths: Vec::new(),
+                        read_allowed: None,
+                        vm: None,
+                        cancel: None,
+                        fast_build_tools: wt_ultraspeed,
+                    });
+                    if wt_ultraspeed {
+                        agent.set_ultraspeed(true);
+                    }
+                    if let Some(pct) = wt_compact_at {
+                        agent.set_bounce(recode_core::config::BounceSettings {
+                            enabled: true,
+                            threshold_percent: pct,
+                        });
+                    }
+                    if let Some(fm) = fast_model_clone
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        let fm_prov = if mock_path.is_some() && wt_fast_provider.is_none() {
+                            make_provider_with_settings(
+                                wt_provider_arg,
+                                mock_path.as_deref(),
+                                &settings_clone,
+                            )
+                        } else {
+                            make_provider_with_settings(
+                                wt_fast_provider.unwrap_or(wt_provider_arg),
+                                None,
+                                &settings_clone,
+                            )
+                        };
+                        if let Ok(p) = fm_prov {
+                            agent.set_delegate_backend(p, fm);
+                        }
+                    }
+                    if let Some(max_req) = wt_max_requests {
+                        agent.raise_turn_request_limit(max_req);
+                    }
+                    let mut final_text = String::new();
+                    agent
+                        .turn(&task.prompt, |update| {
+                            if let recode_agent::Update::Text(text) = update {
+                                final_text.push_str(text);
+                            }
+                        })
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok(final_text)
+                }
+            },
+        )
+        .await?;
+
+        let mut had_problem = false;
+        for res in &results {
+            println!("=== Worktree {} ({}) ===", res.id, res.branch);
+            if !res.changed_files.is_empty() {
+                println!("Changed files: {}", res.changed_files.join(", "));
+            }
+            if args.worktree_merge {
+                println!("Merged: {}", res.merged);
+            }
+            if let Some(conflict) = &res.conflict_details {
+                had_problem = true;
+                println!(
+                    "Merge conflict (aborted cleanly): {}",
+                    terminal_safe(conflict)
+                );
+            }
+            if let Some(err) = &res.error {
+                had_problem = true;
+                println!("Error: {}", terminal_safe(err));
+            }
+            if !res.final_text.trim().is_empty() {
+                println!("{}", terminal_safe(&res.final_text));
+            }
+        }
+        if had_problem {
+            bail!("one or more worktree tasks failed or conflicted on merge");
+        }
+        return Ok(());
+    }
     let line_model = args
         .stream_json
         .then(|| format!("{}/{}", provider.connection(), model));
@@ -2253,19 +2428,13 @@ async fn run_cli() -> Result<()> {
             eprintln!("[parallel editable helpers enabled; proposals remain separate]");
         }
     }
-    let mut gate_settings = settings.gate.clone();
-    gate_settings.mode = gate_mode;
-    if matches!(effective_gate, GateArg::Dev) {
-        gate_settings.dev_allowlist = true;
-        gate_settings.deny_secret_reads = true;
-    }
-    if args.full_auto {
-        gate_settings.deny_secret_reads = true;
-        gate_settings.block_git_push = true;
-    }
-    if args.no_push {
-        gate_settings.block_git_push = true;
-    }
+    let gate_settings = build_gate_settings(
+        &settings.gate,
+        gate_mode,
+        effective_gate,
+        args.full_auto,
+        args.no_push,
+    );
     agent.set_gate_settings(gate_settings)?;
     let booth = match effective_booth {
         BoothArg::Off => Booth::Off,

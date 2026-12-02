@@ -27,6 +27,7 @@ mod session;
 mod skills;
 mod stream_filter;
 pub mod swarm;
+pub mod worktree;
 
 use futures_util::{FutureExt, StreamExt};
 use recode_core::config::{GateMode, GateSettings};
