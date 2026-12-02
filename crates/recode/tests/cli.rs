@@ -4060,3 +4060,92 @@ fn doctor_reports_sandbox_capabilities_without_a_model() {
     assert!(stdout.contains("Write confinement:"));
     assert!(stdout.contains("VM checks require an explicit --swarm-vm"));
 }
+
+#[test]
+fn dev_gate_allows_safe_commands_and_hard_denies_secret_reads() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join(".env"), "TOP_SECRET_TOKEN=never_leak_me\n").unwrap();
+    fs::write(project.join("note.txt"), "safe_public_note\n").unwrap();
+    let script = temp.path().join("dev.json");
+    let mock = serde_json::json!({
+        "format": "recode-mock@v1",
+        "steps": [
+            {"tool_calls": [{"name": "read_file", "input": {"path": ".env"}}]},
+            {"tool_calls": [{"name": "execute_command", "input": {"command": "cat .env"}}]},
+            {"tool_calls": [{"name": "execute_command", "input": {"command": "cat note.txt"}}]},
+            {"tool_calls": [{"name": "execute_command", "input": {"command": "python3 -c 'print(123)'"}}]},
+            {"text": "Finished."}
+        ]
+    });
+    fs::write(&script, serde_json::to_string(&mock).unwrap()).unwrap();
+    let output = run(
+        temp.path(),
+        &project,
+        &[
+            "--gate",
+            "dev",
+            "--mock",
+            script.to_str().unwrap(),
+            "--stream-json",
+            "-p",
+            "check files",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.contains("never_leak_me"));
+    assert!(stdout.contains("protected path:"));
+    assert!(stdout.contains("guarded secret file"));
+    assert!(stdout.contains("safe_public_note"));
+    assert!(stdout.contains("outside the safe dev allowlist"));
+}
+
+#[test]
+fn no_push_blocks_git_push_and_full_auto_rejects_conflicting_gate_flag() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let script = temp.path().join("nopush.json");
+    let mock = serde_json::json!({
+        "format": "recode-mock@v1",
+        "steps": [
+            {"tool_calls": [{"name": "execute_command", "input": {"command": "git push origin main"}}]},
+            {"text": "Done."}
+        ]
+    });
+    fs::write(&script, serde_json::to_string(&mock).unwrap()).unwrap();
+    let output = run(
+        temp.path(),
+        &project,
+        &[
+            "--no-push",
+            "--mock",
+            script.to_str().unwrap(),
+            "--stream-json",
+            "-p",
+            "push",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Blocked: `git push` is disabled"));
+
+    let conflict = run(
+        temp.path(),
+        &project,
+        &["--full-auto", "--gate", "ask", "-p", "hi"],
+    );
+    assert!(!conflict.status.success());
+    let conflict_err = String::from_utf8_lossy(&conflict.stderr);
+    assert!(conflict_err.contains("--gate") || conflict_err.contains("cannot be used with"));
+}

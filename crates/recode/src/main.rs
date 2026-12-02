@@ -98,9 +98,16 @@ struct Args {
     /// Command sandbox: off, auto (report fallback), or required (fail closed).
     #[arg(long, value_enum, default_value = "off")]
     booth: BoothArg,
-    /// Permissions: free, workspace, or ask before every change.
+    /// Permissions: free, workspace, dev (workspace + safe dev command allowlist + secret-read deny), or ask.
     #[arg(long, value_enum, default_value = "free")]
     gate: GateArg,
+    /// Autonomous sandboxed mode: enforces `--booth required`, free workspace execution,
+    /// hard-denied secret reads (`~/.ssh`, `~/.aws`, `.env*`), and blocked `git push`.
+    #[arg(long, conflicts_with_all = ["gate", "booth"])]
+    full_auto: bool,
+    /// Hard-block `git push` commands across the entire session.
+    #[arg(long)]
+    no_push: bool,
     /// Start a named personal MCP server for this conversation (repeat for several).
     #[arg(long = "mcp-server", value_name = "NAME", conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
     mcp_servers: Vec<String>,
@@ -369,6 +376,7 @@ enum BoothArg {
 enum GateArg {
     Free,
     Workspace,
+    Dev,
     Ask,
 }
 
@@ -728,8 +736,18 @@ async fn run_cli() -> Result<()> {
         }
         args.stream_json = true;
     }
+    let effective_booth = if args.full_auto {
+        BoothArg::Required
+    } else {
+        args.booth
+    };
+    let effective_gate = if args.full_auto {
+        GateArg::Free
+    } else {
+        args.gate
+    };
     if (!args.mcp_servers.is_empty() || !args.project_mcp_servers.is_empty())
-        && matches!(args.booth, BoothArg::Required)
+        && matches!(effective_booth, BoothArg::Required)
     {
         bail!("--booth required cannot confine MCP servers; no server was started");
     }
@@ -1600,9 +1618,9 @@ async fn run_cli() -> Result<()> {
             }
         },
     };
-    let gate_mode = match args.gate {
+    let gate_mode = match effective_gate {
         GateArg::Free => GateMode::Free,
-        GateArg::Workspace => GateMode::Workspace,
+        GateArg::Workspace | GateArg::Dev => GateMode::Workspace,
         GateArg::Ask => GateMode::Ask,
     };
     if args.eval {
@@ -1773,7 +1791,7 @@ async fn run_cli() -> Result<()> {
                 None
             }
         };
-        if matches!(args.gate, GateArg::Ask) {
+        if matches!(effective_gate, GateArg::Ask) {
             eprintln!("[one-shot ask mode cannot approve edits; builder writes will be refused]");
         }
         eprintln!(
@@ -2187,8 +2205,21 @@ async fn run_cli() -> Result<()> {
             eprintln!("[parallel editable helpers enabled; proposals remain separate]");
         }
     }
-    agent.set_gate_mode(gate_mode)?;
-    let booth = match args.booth {
+    let mut gate_settings = settings.gate.clone();
+    gate_settings.mode = gate_mode;
+    if matches!(effective_gate, GateArg::Dev) {
+        gate_settings.dev_allowlist = true;
+        gate_settings.deny_secret_reads = true;
+    }
+    if args.full_auto {
+        gate_settings.deny_secret_reads = true;
+        gate_settings.block_git_push = true;
+    }
+    if args.no_push {
+        gate_settings.block_git_push = true;
+    }
+    agent.set_gate_settings(gate_settings)?;
+    let booth = match effective_booth {
         BoothArg::Off => Booth::Off,
         BoothArg::Auto => Booth::Auto,
         BoothArg::Required => Booth::Required,
@@ -2244,8 +2275,11 @@ async fn run_cli() -> Result<()> {
     }
     if !use_tui {
         eprintln!(
-            "Recodeing: permission mode: {:?}; command booth: {:?}.",
-            args.gate, args.booth
+            "Recodeing: permission mode: {:?}; command booth: {:?}{}{}.",
+            effective_gate,
+            effective_booth,
+            if args.full_auto { "; full-auto" } else { "" },
+            if args.no_push { "; no-push" } else { "" },
         );
     }
     let interrupts = install_interrupts()?;
@@ -2349,9 +2383,10 @@ async fn run_cli() -> Result<()> {
             } else {
                 None
             };
-            let gate_label = match args.gate {
+            let gate_label = match effective_gate {
                 GateArg::Free => "free",
                 GateArg::Workspace => "workspace",
+                GateArg::Dev => "dev",
                 GateArg::Ask => "ask",
             };
             let (tui_theme, available_themes) = if let Ok(dirs) = Dirs::from_env() {

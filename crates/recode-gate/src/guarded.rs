@@ -253,6 +253,18 @@ pub struct GuardedSet {
     unguarded: Vec<Pattern>,
 }
 
+/// Built-in guarded categories that store credentials, private keys, or secrets and are
+/// blocked from reads as well as writes when `gate.deny_secret_reads` is enabled.
+const SECRET_READ_CATEGORIES: &[&str] = &[
+    "env_files",
+    "private_keys",
+    "ssh",
+    "gnupg",
+    "cloud_credentials",
+    "git_hosting",
+    "net_credentials",
+];
+
 impl GuardedSet {
     /// Compile the built-in list together with the person's additions and removals.
     pub fn new(
@@ -311,12 +323,27 @@ impl GuardedSet {
     /// checked, and an unguard entry only excuses the form it matches: a file under an unguarded
     /// name that is really a link into `~/.ssh` stays guarded.
     pub fn check(&self, path: &NormalPath) -> Option<GuardHit> {
+        self.check_with(path, None)
+    }
+
+    /// The first secret-category reason `path` may not be read when `deny_secret_reads` is set.
+    /// Covers credential, key, and `.env` categories plus user-added `gate.guarded_files`.
+    pub fn check_secret_read(&self, path: &NormalPath) -> Option<GuardHit> {
+        self.check_with(path, Some(SECRET_READ_CATEGORIES))
+    }
+
+    fn check_with(
+        &self,
+        path: &NormalPath,
+        allowed_categories: Option<&[&str]>,
+    ) -> Option<GuardHit> {
         let forms: [&Path; 2] = [&path.lexical, &path.resolved];
         for (index, form) in forms.iter().enumerate() {
             if index == 1 && path.resolved == path.lexical {
                 break;
             }
-            if let Some((category, what, pattern)) = self.check_form(form) {
+            if let Some((category, what, pattern)) = self.check_form_with(form, allowed_categories)
+            {
                 return Some(GuardHit {
                     path: path.lexical.clone(),
                     category,
@@ -330,10 +357,14 @@ impl GuardedSet {
 
     /// Whether a single path, taken exactly as given, is guarded. No symlinks are followed.
     pub fn is_guarded(&self, path: &Path) -> bool {
-        self.check_form(path).is_some()
+        self.check_form_with(path, None).is_some()
     }
 
-    fn check_form(&self, path: &Path) -> Option<(String, String, String)> {
+    fn check_form_with(
+        &self,
+        path: &Path,
+        allowed_categories: Option<&[&str]>,
+    ) -> Option<(String, String, String)> {
         for pattern in &self.extra {
             if pattern.matcher.is_match(path) {
                 return Some((
@@ -352,6 +383,11 @@ impl GuardedSet {
         }
         for category in &self.categories {
             if self.disabled.contains(&category.id) {
+                continue;
+            }
+            if let Some(allowed) = allowed_categories
+                && !allowed.contains(&category.id)
+            {
                 continue;
             }
             if category
@@ -751,5 +787,51 @@ mod tests {
             matches!(&error, GateError::BadGlob { pattern, .. } if pattern == "src/["),
             "{error}"
         );
+    }
+
+    #[test]
+    fn secret_reads_match_credentials_and_env_but_skip_normal_files() {
+        let guarded = set(&GateSettings::default());
+        assert_eq!(
+            guarded
+                .check_secret_read(&at("/w/app/.env"))
+                .unwrap()
+                .category,
+            "env_files"
+        );
+        assert_eq!(
+            guarded
+                .check_secret_read(&at("/home/ada/.ssh/id_ed25519"))
+                .unwrap()
+                .category,
+            "private_keys"
+        );
+        assert_eq!(
+            guarded
+                .check_secret_read(&at("/home/ada/.ssh/config"))
+                .unwrap()
+                .category,
+            "ssh"
+        );
+        assert_eq!(
+            guarded
+                .check_secret_read(&at("/home/ada/.aws/credentials"))
+                .unwrap()
+                .category,
+            "cloud_credentials"
+        );
+        // Safe template files and non-secret shell/repo files remain readable.
+        assert!(
+            guarded
+                .check_secret_read(&at("/w/app/.env.example"))
+                .is_none()
+        );
+        assert!(
+            guarded
+                .check_secret_read(&at("/w/app/src/lib.rs"))
+                .is_none()
+        );
+        assert!(guarded.check_secret_read(&at("/home/ada/.zshrc")).is_none());
+        assert!(guarded.check_secret_read(&at("/w/app/.git/HEAD")).is_none());
     }
 }

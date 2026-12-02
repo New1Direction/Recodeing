@@ -720,6 +720,12 @@ impl Agent {
             mode,
             ..GateSettings::default()
         };
+        self.set_gate_settings(settings)
+    }
+
+    /// Apply full permission gate settings (mode, secret-read deny, dev allowlist, git-push
+    /// block, rules, guarded files, hooks) before starting a turn.
+    pub fn set_gate_settings(&mut self, settings: GateSettings) -> Result<(), AgentError> {
         self.gate = Gate::new(&settings, GateEnv::new(vec![self.root.clone()], &self.home))?;
         Ok(())
     }

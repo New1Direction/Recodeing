@@ -218,6 +218,13 @@ pub struct GateSettings {
     /// Globs removed from the built-in guarded list.
     pub unguarded_files: Vec<String>,
     pub hooks: Vec<Hook>,
+    /// Hard-deny read-only file reads and searches targeting built-in or configured secret files.
+    pub deny_secret_reads: bool,
+    /// In `workspace` mode, auto-approve safe read-only/dev shell commands (`rg`, `fd`,
+    /// `git status`, `git diff`, `cargo test`, etc.) while gating unrecognized or mutating commands.
+    pub dev_allowlist: bool,
+    /// Hard-block `git push` commands at the floor (such as under `--no-push` or `--full-auto`).
+    pub block_git_push: bool,
 }
 
 impl Default for GateSettings {
@@ -228,6 +235,9 @@ impl Default for GateSettings {
             guarded_files: Vec::new(),
             unguarded_files: Vec::new(),
             hooks: Vec::new(),
+            deny_secret_reads: false,
+            dev_allowlist: false,
+            block_git_push: false,
         }
     }
 }
@@ -684,5 +694,27 @@ mod tests {
         let thinking = settings.anthropic.thinking.unwrap();
         assert_eq!(thinking.mode, Some(AnthropicThinkingMode::BudgetTokens));
         assert_eq!(thinking.budget_tokens, Some(2048));
+    }
+
+    #[test]
+    fn gate_safety_flags_default_false_and_parse() {
+        let defaults = Settings::default();
+        assert!(!defaults.gate.deny_secret_reads);
+        assert!(!defaults.gate.dev_allowlist);
+        assert!(!defaults.gate.block_git_push);
+
+        let parsed = Settings::from_value(json!({
+            "gate": {
+                "mode": "workspace",
+                "deny_secret_reads": true,
+                "dev_allowlist": true,
+                "block_git_push": true
+            }
+        }))
+        .unwrap();
+        assert_eq!(parsed.gate.mode, GateMode::Workspace);
+        assert!(parsed.gate.deny_secret_reads);
+        assert!(parsed.gate.dev_allowlist);
+        assert!(parsed.gate.block_git_push);
     }
 }

@@ -61,7 +61,9 @@ pub mod runner;
 pub mod shell;
 
 pub use approvals::{Approvals, CommandKey};
-pub use command::{CommandClass, CommandContext, CommandReport, Finding};
+pub use command::{
+    CommandClass, CommandContext, CommandReport, Finding, contains_git_push, is_safe_dev_command,
+};
 pub use error::{BlockCode, GateError, RunError};
 pub use gate::{
     AskKind, AskReason, AskTicket, DELEGATE_TIMEOUT, Decision, Gate, GateBuilder, GateEnv,

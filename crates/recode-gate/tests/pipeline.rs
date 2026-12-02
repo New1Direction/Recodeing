@@ -1829,3 +1829,116 @@ async fn the_default_runner_is_used_when_none_is_given() {
     assert_eq!(block_code(&outcome), Some(BlockCode::HookBlock));
     assert!(block_message(&outcome).contains("no thanks"));
 }
+
+#[tokio::test]
+async fn deny_secret_reads_blocks_tool_reads_and_cat_commands_but_allows_normal_and_example_files()
+{
+    let world = World::new();
+    let gate = world.gate(json!({
+        "mode": "free",
+        "deny_secret_reads": true
+    }));
+
+    let read_call = |path: &Path| {
+        let call = call("read_file", json!({"path": path}));
+        let spec = spec("read_file", Effect::ReadOnly);
+        let facts = CallFacts {
+            reads: vec![path.to_path_buf()],
+            ..CallFacts::default()
+        };
+        (call, spec, facts)
+    };
+
+    let (c, s, f) = read_call(&world.root.join(".env"));
+    let outcome = gate
+        .check(GateRequest::new(&c, &s, &f).cwd(&world.root))
+        .await;
+    assert_eq!(block_code(&outcome), Some(BlockCode::GuardedFile));
+
+    let (c, s, f) = read_call(&world.home.join(".ssh/id_ed25519"));
+    let outcome = gate
+        .check(GateRequest::new(&c, &s, &f).cwd(&world.root))
+        .await;
+    assert_eq!(block_code(&outcome), Some(BlockCode::GuardedFile));
+
+    let cmd_outcome = run_command(&gate, &world, "cat .env").await;
+    assert_eq!(block_code(&cmd_outcome), Some(BlockCode::GuardedFile));
+
+    let (c, s, f) = read_call(&world.root.join(".env.example"));
+    let ok = gate
+        .check(GateRequest::new(&c, &s, &f).cwd(&world.root))
+        .await;
+    assert!(matches!(ok.decision, Decision::Allow));
+
+    let (c, s, f) = read_call(&world.root.join("src/lib.rs"));
+    let ok = gate
+        .check(GateRequest::new(&c, &s, &f).cwd(&world.root))
+        .await;
+    assert!(matches!(ok.decision, Decision::Allow));
+}
+
+#[tokio::test]
+async fn block_git_push_refuses_push_at_floor_even_in_free_mode() {
+    let world = World::new();
+    let gate = world.gate(json!({
+        "mode": "free",
+        "block_git_push": true
+    }));
+
+    let pushed = run_command(&gate, &world, "git push origin main").await;
+    assert_eq!(block_code(&pushed), Some(BlockCode::OutwardCommandBlocked));
+
+    let wrapped = run_command(&gate, &world, "env FOO=1 git -C sub push").await;
+    assert_eq!(block_code(&wrapped), Some(BlockCode::OutwardCommandBlocked));
+
+    let dry_run = run_command(&gate, &world, "git push --dry-run").await;
+    assert!(matches!(dry_run.decision, Decision::Allow));
+
+    let status = run_command(&gate, &world, "git status").await;
+    assert!(matches!(status.decision, Decision::Allow));
+}
+
+#[tokio::test]
+async fn dev_allowlist_in_workspace_mode_allows_safe_dev_tools_and_asks_unrecognized_commands() {
+    let world = World::new();
+    let gate = world.gate(json!({
+        "mode": "workspace",
+        "dev_allowlist": true,
+        "deny_secret_reads": true
+    }));
+
+    let safe = run_command(&gate, &world, "rg -n needle src/ && cargo test").await;
+    assert!(matches!(safe.decision, Decision::Allow));
+
+    let edit = write_file(&gate, &world, &world.root.join("src/lib.rs")).await;
+    assert!(matches!(edit.decision, Decision::Allow));
+
+    let py_call = call("execute_command", json!({"command": "python3 script.py"}));
+    let spec = spec("execute_command", Effect::NonIdempotentEffect);
+    let facts = world.command("python3 script.py");
+    let ask = gate
+        .check(
+            GateRequest::new(&py_call, &spec, &facts)
+                .cwd(&world.root)
+                .can_ask(true),
+        )
+        .await;
+    assert!(is_ask(&ask));
+
+    let install_call = call(
+        "execute_command",
+        json!({"command": "npm install left-pad"}),
+    );
+    let install_facts = world.command("npm install left-pad");
+    let blocked_no_ask = gate
+        .check(
+            GateRequest::new(&install_call, &spec, &install_facts)
+                .cwd(&world.root)
+                .can_ask(false),
+        )
+        .await;
+    assert_eq!(
+        block_code(&blocked_no_ask),
+        Some(BlockCode::ApprovalUnavailable)
+    );
+}

@@ -97,10 +97,12 @@ impl Coded for RunError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BlockCode {
-    /// The call would write a guarded file (stage 2).
+    /// The call would write or read a guarded secret file (stage 2).
     GuardedFile,
     /// The command would do damage that cannot be undone (stage 3).
     CatastrophicCommand,
+    /// The command performs an outward action blocked by configuration, such as `git push` under `--no-push` (stage 3).
+    OutwardCommandBlocked,
     /// A rule in settings rejected the call (stage 5).
     RuleReject,
     /// A delegate program rejected the call by exiting with status 2 or more (stage 5).
@@ -123,6 +125,7 @@ impl BlockCode {
         match self {
             BlockCode::GuardedFile => "guarded_file",
             BlockCode::CatastrophicCommand => "catastrophic_command",
+            BlockCode::OutwardCommandBlocked => "outward_command_blocked",
             BlockCode::RuleReject => "rule_reject",
             BlockCode::DelegateReject => "delegate_reject",
             BlockCode::DelegateFailed => "delegate_failed",
@@ -155,6 +158,7 @@ mod tests {
         let all = [
             BlockCode::GuardedFile,
             BlockCode::CatastrophicCommand,
+            BlockCode::OutwardCommandBlocked,
             BlockCode::RuleReject,
             BlockCode::DelegateReject,
             BlockCode::DelegateFailed,

@@ -39,7 +39,10 @@
 //! applies pedals itself.
 
 use crate::approvals::{Approvals, CommandKey};
-use crate::command::{CommandClass, CommandContext, CommandReport, inspect};
+use crate::command::{
+    CommandClass, CommandContext, CommandReport, command_operand_paths, inspect,
+    is_safe_dev_command, report_contains_git_push,
+};
 use crate::error::{BlockCode, GateError};
 use crate::guarded::{GuardDirs, GuardedSet};
 use crate::hooks::{HookEvent, HookOutcome, HookRun, HookSet};
@@ -442,6 +445,9 @@ impl World {
 
 struct Inner {
     mode: GateMode,
+    deny_secret_reads: bool,
+    dev_allowlist: bool,
+    block_git_push: bool,
     world: World,
     guarded: GuardedSet,
     rules: RuleSet,
@@ -563,6 +569,9 @@ impl GateBuilder {
         Ok(Gate {
             inner: Arc::new(Inner {
                 mode: self.settings.mode,
+                deny_secret_reads: self.settings.deny_secret_reads,
+                dev_allowlist: self.settings.dev_allowlist,
+                block_git_push: self.settings.block_git_push,
                 guarded: GuardedSet::new(&self.settings, &guard_dirs, case_insensitive)?,
                 rules: RuleSet::new(&self.settings.rules)?,
                 hooks: HookSet::new(&self.settings.hooks)?,
@@ -943,6 +952,21 @@ impl Gate {
                 }
                 .to_string(),
             );
+            if inner.deny_secret_reads {
+                lines.push(
+                    "Secret reads: hard-blocked across credential, key, and `.env` categories."
+                        .to_string(),
+                );
+            }
+            if inner.block_git_push {
+                lines.push("Git push: hard-blocked at the floor (`--no-push`).".to_string());
+            }
+            if inner.dev_allowlist && mode == GateMode::Workspace {
+                lines.push(
+                    "Dev command allowlist: auto-approves recognized read-only/lint/test commands and asks for unrecognized commands."
+                        .to_string(),
+                );
+            }
             if inner.rules.is_empty() {
                 lines.push("Rules: none.".to_string());
             } else {
@@ -1556,6 +1580,46 @@ impl Inner {
             verdict.command = report;
             return verdict;
         }
+        if self.deny_secret_reads {
+            let mut read_paths: Vec<NormalPath> = Vec::new();
+            let mut seen_reads: HashSet<NormalPath> = HashSet::new();
+            for path in &input.facts.reads {
+                let normal = normalize(path, base);
+                if seen_reads.insert(normal.clone()) {
+                    read_paths.push(normal);
+                }
+            }
+            if let Some(command) = input.facts.command.as_deref() {
+                for operand in command_operand_paths(command, &world.home) {
+                    let normal = normalize(Path::new(&operand), base);
+                    if seen_reads.insert(normal.clone()) {
+                        read_paths.push(normal);
+                    }
+                }
+            }
+            if let Some(hit) = read_paths
+                .iter()
+                .find_map(|path| self.guarded.check_secret_read(path))
+            {
+                let path = hit.path.display().to_string();
+                verdict.records.push(GateRecord::block(
+                    "guardrail.block",
+                    BlockCode::GuardedFile,
+                    format!("`{tool}` would read the guarded secret file `{path}`"),
+                    json!({"path": path, "category": hit.category, "pattern": hit.pattern, "access": "read"}),
+                ));
+                verdict.refusal = Some(Refusal {
+                    code: BlockCode::GuardedFile,
+                    message: format!(
+                        "Blocked: `{tool}` would read `{path}`, which is a guarded secret file ({}). Nothing was read. Do not inspect this file or try to read it another way.",
+                        hit.what
+                    ),
+                    by: "guardrail.block".to_string(),
+                });
+                verdict.command = report;
+                return verdict;
+            }
+        }
 
         // Stage 3: command guard.
         if let Some(report) = &report {
@@ -1573,6 +1637,21 @@ impl Inner {
                 "findings": findings,
                 "uncertain": report.uncertain,
             });
+            if self.block_git_push && report_contains_git_push(report) {
+                verdict.records.push(GateRecord::block(
+                    "command_guard.block",
+                    BlockCode::OutwardCommandBlocked,
+                    "git push is blocked by policy (--no-push / --full-auto)",
+                    data,
+                ));
+                verdict.refusal = Some(Refusal {
+                    code: BlockCode::OutwardCommandBlocked,
+                    message: "Blocked: `git push` is disabled by `--no-push` / `--full-auto`. Commit locally and let the person push when ready.".to_string(),
+                    by: "command_guard.block".to_string(),
+                });
+                verdict.command = Some(report.clone());
+                return verdict;
+            }
             match (report.class, worst) {
                 (CommandClass::Catastrophic, Some(finding)) => {
                     verdict.records.push(GateRecord::block(
@@ -1648,6 +1727,19 @@ impl Inner {
                         "`{tool}` comes from {source}; its effects cannot be verified to stay inside the project"
                     )
                 })
+            }
+            GateMode::Workspace
+                if self.dev_allowlist
+                    && !verdict.asks.iter().any(|a| a.kind == AskKind::Command)
+                    && input
+                        .facts
+                        .command
+                        .as_deref()
+                        .is_some_and(|cmd| !is_safe_dev_command(cmd)) =>
+            {
+                Some(format!(
+                    "`{tool}` runs a shell command outside the safe dev allowlist"
+                ))
             }
             _ => None,
         };
