@@ -17,7 +17,7 @@ pub use engine::{
 pub use process::{
     DirectoryEntry, DirectoryEntryKind, JailCapabilities, NativeError, ProcessOptions,
     ProcessResult, clone_or_copy_file, file_has_acls, file_has_visible_xattrs, jail_main,
-    list_directory, list_directory_prefix, open_child_directory, open_directory,
-    open_regular_beneath, probe_jail, run, run_cancellable, sha256, wrap_jail,
-    wrap_jail_with_protected,
+    list_directory, list_directory_prefix, mount_overlayfs, open_child_directory, open_directory,
+    open_regular_beneath, probe_jail, reflink_file, register_staged_mount, run, run_cancellable,
+    sha256, unmount_overlayfs, unregister_staged_mount, wrap_jail, wrap_jail_with_protected,
 };

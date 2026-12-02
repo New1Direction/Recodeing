@@ -14,8 +14,96 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+/// Workspace staging mechanism used to isolate sandbox file modifications from the host repo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StagingBackend {
+    OverlayFs,
+    Reflink,
+    HardlinkOrCopy,
+}
+
+struct TrackedStage {
+    id: u64,
+    tempdir_path: PathBuf,
+    mount_point: Option<PathBuf>,
+    mount_slot: Option<usize>,
+}
+
+static NEXT_STAGE_ID: AtomicU64 = AtomicU64::new(1);
+static STAGE_REGISTRY: OnceLock<Mutex<Vec<TrackedStage>>> = OnceLock::new();
+
+fn stage_registry() -> &'static Mutex<Vec<TrackedStage>> {
+    STAGE_REGISTRY.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Tear down any currently registered staged workspaces (best-effort cleanup on shutdown).
+pub fn cleanup_all_staged_workspaces() {
+    let entries: Vec<TrackedStage> = {
+        let mut guard = stage_registry().lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *guard)
+    };
+    for entry in entries {
+        if let Some(mp) = &entry.mount_point {
+            let _ = recode_ffi::unmount_overlayfs(mp);
+        }
+        if let Some(slot) = entry.mount_slot {
+            recode_ffi::unregister_staged_mount(slot);
+        }
+        let _ = std::fs::remove_dir_all(&entry.tempdir_path);
+    }
+}
+
+/// RAII handle for a host-isolated staged workspace directory.
+pub struct StagedWorkspace {
+    backend: StagingBackend,
+    files_staged: usize,
+    work_path: PathBuf,
+    mount_point: Option<PathBuf>,
+    mount_slot: Option<usize>,
+    registry_id: u64,
+    tempdir: Option<tempfile::TempDir>,
+}
+
+impl StagedWorkspace {
+    pub fn path(&self) -> &Path {
+        &self.work_path
+    }
+
+    pub fn backend(&self) -> StagingBackend {
+        self.backend
+    }
+
+    pub fn files_staged(&self) -> usize {
+        self.files_staged
+    }
+
+    /// Unmount any overlayfs view and delete temporary staging storage immediately.
+    pub fn teardown(&mut self) {
+        {
+            let mut guard = stage_registry().lock().unwrap_or_else(|e| e.into_inner());
+            guard.retain(|entry| entry.id != self.registry_id);
+        }
+        if let Some(mp) = self.mount_point.take() {
+            let _ = recode_ffi::unmount_overlayfs(&mp);
+        }
+        if let Some(slot) = self.mount_slot.take() {
+            recode_ffi::unregister_staged_mount(slot);
+        }
+        if let Some(dir) = self.tempdir.take() {
+            let _ = dir.close();
+        }
+    }
+}
+
+impl Drop for StagedWorkspace {
+    fn drop(&mut self) {
+        self.teardown();
+    }
+}
 
 const MAX_STAGE_FILE_BYTES: u64 = 256 * 1024;
 const MAX_STAGE_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
@@ -214,7 +302,7 @@ pub struct SandboxHandle {
     preset: SandboxPreset,
     boot_ms: u64,
     staged_files: usize,
-    _staged_dir: Option<tempfile::TempDir>,
+    _staged: Option<StagedWorkspace>,
     worker: Mutex<WorkerProcess>,
 }
 
@@ -306,11 +394,167 @@ pub fn node_runtime_status() -> (bool, String) {
     }
 }
 
-fn stage_safe_workspace_copy(root: &Path) -> Result<(tempfile::TempDir, usize), String> {
+/// Stage a safe copy of `root` using the fastest safe backend for the current OS.
+pub fn stage_workspace(root: &Path) -> Result<StagedWorkspace, String> {
+    stage_workspace_with_limits(
+        root,
+        MAX_STAGE_FILES,
+        MAX_STAGE_FILE_BYTES,
+        MAX_STAGE_TOTAL_BYTES,
+    )
+}
+
+/// Stage a workspace with explicit file-count and byte limits (for testing and benchmarking).
+pub fn stage_workspace_with_limits(
+    root: &Path,
+    max_files: usize,
+    max_file_bytes: u64,
+    max_total_bytes: u64,
+) -> Result<StagedWorkspace, String> {
+    #[cfg(target_os = "linux")]
+    if let Ok(ws) = try_stage_overlayfs(root, max_files) {
+        return Ok(ws);
+    }
+    stage_walk_copy(root, max_files, max_file_bytes, max_total_bytes)
+}
+
+fn register_staged_workspace(
+    tempdir: tempfile::TempDir,
+    work_path: PathBuf,
+    mount_point: Option<PathBuf>,
+    mount_slot: Option<usize>,
+    backend: StagingBackend,
+    files_staged: usize,
+) -> StagedWorkspace {
+    let registry_id = NEXT_STAGE_ID.fetch_add(1, Ordering::Relaxed);
+    {
+        let mut guard = stage_registry().lock().unwrap_or_else(|e| e.into_inner());
+        guard.push(TrackedStage {
+            id: registry_id,
+            tempdir_path: tempdir.path().to_path_buf(),
+            mount_point: mount_point.clone(),
+            mount_slot,
+        });
+    }
+    StagedWorkspace {
+        backend,
+        files_staged,
+        work_path,
+        mount_point,
+        mount_slot,
+        registry_id,
+        tempdir: Some(tempdir),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn try_stage_overlayfs(root: &Path, max_files: usize) -> Result<StagedWorkspace, String> {
+    let root = root
+        .canonicalize()
+        .map_err(|err| format!("Cannot resolve workspace root: {err}"))?;
+    let tempdir = private_tempdir("recode-sandbox-work-", None)
+        .map_err(|err| format!("Could not create overlay staging dir: {err}"))?;
+    let upper = tempdir.path().join("upper");
+    let work = tempdir.path().join("work");
+    let merged = tempdir.path().join("merged");
+    std::fs::create_dir_all(&upper)
+        .and_then(|_| std::fs::create_dir_all(&work))
+        .and_then(|_| std::fs::create_dir_all(&merged))
+        .map_err(|err| format!("Could not initialize overlayfs dirs: {err}"))?;
+
+    let slot = recode_ffi::register_staged_mount(&merged);
+    if let Err(err) = recode_ffi::mount_overlayfs(&root, &upper, &work, &merged) {
+        if let Some(s) = slot {
+            recode_ffi::unregister_staged_mount(s);
+        }
+        return Err(format!("overlayfs mount failed: {err}"));
+    }
+
+    let cleanup_mount = || {
+        let _ = recode_ffi::unmount_overlayfs(&merged);
+        if let Some(s) = slot {
+            recode_ffi::unregister_staged_mount(s);
+        }
+    };
+
+    // Hide `.git` inside the overlay view (whiteout in `upper` without touching `root`).
+    if root.join(".git").symlink_metadata().is_ok()
+        && let Err(err) = remove_overlay_entry(&merged.join(".git"))
+    {
+        cleanup_mount();
+        return Err(format!("Could not whiteout .git in overlay: {err}"));
+    }
+
+    let mut files_staged = 0usize;
+    let mut builder = WalkBuilder::new(&root);
+    builder
+        .hidden(false)
+        .git_ignore(true)
+        .follow_links(false)
+        .filter_entry(|entry| entry.file_name() != ".git");
+
+    for item in builder.build() {
+        let entry = match item {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        let src_path = entry.path();
+        if src_path == root {
+            continue;
+        }
+        let Ok(rel) = src_path.strip_prefix(&root) else {
+            continue;
+        };
+        let Ok(meta) = std::fs::symlink_metadata(src_path) else {
+            continue;
+        };
+        if sensitive_project_path(rel) || meta.file_type().is_symlink() {
+            if let Err(err) = remove_overlay_entry(&merged.join(rel)) {
+                cleanup_mount();
+                return Err(format!("Could not mask protected entry in overlay: {err}"));
+            }
+            continue;
+        }
+        if meta.is_file() {
+            files_staged = files_staged.saturating_add(1);
+            if files_staged >= max_files {
+                break;
+            }
+        }
+    }
+
+    Ok(register_staged_workspace(
+        tempdir,
+        merged.clone(),
+        Some(merged),
+        slot,
+        StagingBackend::OverlayFs,
+        files_staged,
+    ))
+}
+
+#[cfg(target_os = "linux")]
+fn remove_overlay_entry(path: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
+        Ok(_) => std::fs::remove_file(path),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+
+fn stage_walk_copy(
+    root: &Path,
+    max_files: usize,
+    max_file_bytes: u64,
+    max_total_bytes: u64,
+) -> Result<StagedWorkspace, String> {
     let staged = private_tempdir("recode-sandbox-work-", None)
         .map_err(|err| format!("Could not create sandbox workspace copy: {err}"))?;
     let mut files_copied = 0usize;
     let mut total_bytes = 0u64;
+    let mut try_reflink = cfg!(target_os = "linux");
+    let mut used_cow = false;
 
     let mut builder = WalkBuilder::new(root);
     builder
@@ -349,10 +593,10 @@ fn stage_safe_workspace_copy(root: &Path) -> Result<(tempfile::TempDir, usize), 
             continue;
         }
         let len = meta.len();
-        if len > MAX_STAGE_FILE_BYTES || total_bytes.saturating_add(len) > MAX_STAGE_TOTAL_BYTES {
+        if len > max_file_bytes || total_bytes.saturating_add(len) > max_total_bytes {
             continue;
         }
-        if files_copied >= MAX_STAGE_FILES {
+        if files_copied >= max_files {
             break;
         }
         if let Some(parent) = dst_path.parent()
@@ -360,13 +604,53 @@ fn stage_safe_workspace_copy(root: &Path) -> Result<(tempfile::TempDir, usize), 
         {
             continue;
         }
-        if recode_ffi::clone_or_copy_file(src_path, &dst_path).is_ok() {
+        let staged_ok = if try_reflink {
+            match recode_ffi::reflink_file(src_path, &dst_path) {
+                Ok(()) => {
+                    used_cow = true;
+                    true
+                }
+                Err(_) => {
+                    try_reflink = false;
+                    std::fs::copy(src_path, &dst_path).is_ok()
+                }
+            }
+        } else if cfg!(target_os = "macos") {
+            let ok = recode_ffi::clone_or_copy_file(src_path, &dst_path).is_ok();
+            if ok {
+                used_cow = true;
+            }
+            ok
+        } else {
+            std::fs::copy(src_path, &dst_path).is_ok()
+        };
+        if staged_ok {
             files_copied += 1;
             total_bytes = total_bytes.saturating_add(len);
         }
     }
 
-    Ok((staged, files_copied))
+    let backend = if used_cow {
+        StagingBackend::Reflink
+    } else {
+        StagingBackend::HardlinkOrCopy
+    };
+    let work_path = staged.path().to_path_buf();
+    Ok(register_staged_workspace(
+        staged,
+        work_path,
+        None,
+        None,
+        backend,
+        files_copied,
+    ))
+}
+
+#[cfg(test)]
+fn stage_safe_workspace_copy(root: &Path) -> Result<(StagedWorkspace, usize), String> {
+    let ws = stage_workspace(root)?;
+    let count = ws.files_staged();
+    Ok((ws, count))
 }
 
 fn write_if_changed(path: &Path, contents: &str) -> Result<(), String> {
@@ -546,10 +830,11 @@ impl SandboxHandle {
             } => (node_bin, script_path, runtime_dir, cache_dir),
         };
 
-        let (staged_dir, staged_files) = match preset.mount {
+        let (staged_ws, staged_files) = match preset.mount {
             MountMode::Copy => {
-                let (dir, count) = stage_safe_workspace_copy(project_root)?;
-                (Some(dir), count)
+                let ws = stage_workspace(project_root)?;
+                let count = ws.files_staged();
+                (Some(ws), count)
             }
             MountMode::None => (None, 0),
         };
@@ -588,7 +873,7 @@ impl SandboxHandle {
             "distro": preset.distro.as_str(),
             "mem_mb": preset.mem_mb,
             "network": preset.network,
-            "mount_dir": staged_dir.as_ref().map(|d| d.path().display().to_string()),
+            "mount_dir": staged_ws.as_ref().map(|d| d.path().display().to_string()),
             "runtime_dir": runtime_dir.display().to_string(),
             "cache_dir": cache_dir.display().to_string(),
             "setup_commands": preset.setup_commands,
@@ -607,7 +892,7 @@ impl SandboxHandle {
             preset,
             boot_ms: resp.boot_ms.unwrap_or(0),
             staged_files,
-            _staged_dir: staged_dir,
+            _staged: staged_ws,
             worker: Mutex::new(worker),
         })
     }
@@ -904,5 +1189,62 @@ rl.on("line", (line) => {
         assert!(!out.stdout.contains(".env"));
         handle.stop();
         assert!(!handle.info().running);
+    }
+
+    #[test]
+    fn staged_workspace_teardown_and_registry_cleanup_leave_no_temp_dirs() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("keep.txt"), "hello").unwrap();
+        let link_path = root.join("symlink.txt");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("keep.txt"), &link_path).unwrap();
+
+        let staged = stage_workspace(root).unwrap();
+        let staged_path = staged.path().to_path_buf();
+        assert!(staged_path.exists());
+        assert!(staged_path.join("keep.txt").exists());
+        #[cfg(unix)]
+        assert!(!staged_path.join("symlink.txt").exists());
+
+        #[cfg(target_os = "macos")]
+        assert_eq!(staged.backend(), StagingBackend::Reflink);
+
+        // Verify host isolation and RAII Drop cleanup.
+        fs::write(staged_path.join("keep.txt"), "mutated-in-stage").unwrap();
+        assert_eq!(fs::read_to_string(root.join("keep.txt")).unwrap(), "hello");
+        drop(staged);
+        assert!(
+            !staged_path.exists(),
+            "staged tempdir must be removed on drop"
+        );
+
+        // Verify global registry cleanup also tears down any remaining registered workspaces.
+        let staged2 = stage_workspace(root).unwrap();
+        let path2 = staged2.path().to_path_buf();
+        cleanup_all_staged_workspaces();
+        assert!(
+            !path2.exists(),
+            "cleanup_all_staged_workspaces must remove tempdirs"
+        );
+        drop(staged2);
+    }
+
+    #[test]
+    fn non_linux_overlay_and_reflink_primitives_fail_cleanly_as_unsupported() {
+        let tmp = TempDir::new().unwrap();
+        let a = tmp.path().join("a");
+        let b = tmp.path().join("b");
+        fs::write(&a, "x").unwrap();
+        #[cfg(not(target_os = "linux"))]
+        {
+            let err = recode_ffi::reflink_file(&a, &b).unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+            let merr =
+                recode_ffi::mount_overlayfs(tmp.path(), tmp.path(), tmp.path(), &b).unwrap_err();
+            assert_eq!(merr.kind(), std::io::ErrorKind::Unsupported);
+            let uerr = recode_ffi::unmount_overlayfs(&b).unwrap_err();
+            assert_eq!(uerr.kind(), std::io::ErrorKind::Unsupported);
+        }
     }
 }

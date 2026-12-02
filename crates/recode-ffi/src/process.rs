@@ -690,7 +690,8 @@ pub fn jail_main(argv: &[OsString]) -> Result<i32, NativeError> {
     Ok(unsafe { rcn_jail_main(argc, ptrs.as_mut_ptr()) })
 }
 
-/// Clone a regular file using copy-on-write on macOS APFS when available, falling back to a byte copy.
+/// Clone a regular file using copy-on-write (`clonefile` on macOS APFS, `FICLONE` on Linux),
+/// falling back to a regular byte copy if copy-on-write is unsupported.
 pub fn clone_or_copy_file(src: &Path, dst: &Path) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     {
@@ -707,5 +708,247 @@ pub fn clone_or_copy_file(src: &Path, dst: &Path) -> std::io::Result<()> {
             }
         }
     }
+    #[cfg(target_os = "linux")]
+    {
+        if reflink_file(src, dst).is_ok() {
+            return Ok(());
+        }
+    }
     std::fs::copy(src, dst).map(|_| ())
+}
+
+/// Clone a regular file on Linux via `FICLONE` ioctl without following symlinks (`O_NOFOLLOW`).
+#[cfg(target_os = "linux")]
+pub fn reflink_file(src: &Path, dst: &Path) -> std::io::Result<()> {
+    use std::fs::OpenOptions;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    const FICLONE: libc::Ioctl = 0x4004_9409_u64 as libc::Ioctl;
+    let src_file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(src)?;
+    let dst_file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(dst)?;
+    // SAFETY: both file descriptors are valid open files owned by this frame; FICLONE mutates only dst's extents.
+    let rc = unsafe { libc::ioctl(dst_file.as_raw_fd(), FICLONE, src_file.as_raw_fd()) };
+    if rc != 0 {
+        let err = std::io::Error::last_os_error();
+        drop(dst_file);
+        let _ = std::fs::remove_file(dst);
+        return Err(err);
+    }
+    if let Ok(meta) = src_file.metadata() {
+        let _ = dst_file.set_permissions(meta.permissions());
+    }
+    Ok(())
+}
+
+/// Reflink is unsupported on non-Linux hosts (`ErrorKind::Unsupported`).
+#[cfg(not(target_os = "linux"))]
+pub fn reflink_file(_src: &Path, _dst: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "FICLONE reflink is only supported on Linux",
+    ))
+}
+
+#[cfg(target_os = "linux")]
+fn validate_overlay_component(path: &Path) -> std::io::Result<String> {
+    let s = path.to_str().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "overlayfs path must be valid UTF-8",
+        )
+    })?;
+    if s.is_empty() || s.contains(',') || s.contains(':') || s.contains('\0') {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "overlayfs path contains forbidden delimiter or NUL",
+        ));
+    }
+    Ok(s.to_owned())
+}
+
+/// Mount a Linux kernel `overlayfs` view at `merged`.
+#[cfg(target_os = "linux")]
+pub fn mount_overlayfs(
+    lower: &Path,
+    upper: &Path,
+    work: &Path,
+    merged: &Path,
+) -> std::io::Result<()> {
+    let lower_s = validate_overlay_component(lower)?;
+    let upper_s = validate_overlay_component(upper)?;
+    let work_s = validate_overlay_component(work)?;
+    let opts = format!("lowerdir={lower_s},upperdir={upper_s},workdir={work_s}");
+    let source = CString::new("overlay")
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad source"))?;
+    let target = CString::new(merged.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad merged path"))?;
+    let fstype = CString::new("overlay")
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad fstype"))?;
+    let data = CString::new(opts)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad mount opts"))?;
+    // SAFETY: all pointers are valid NUL-terminated C strings for the synchronous mount syscall.
+    let rc = unsafe {
+        libc::mount(
+            source.as_ptr(),
+            target.as_ptr(),
+            fstype.as_ptr(),
+            0,
+            data.as_ptr().cast(),
+        )
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// Overlayfs mounting is unsupported on non-Linux hosts (`ErrorKind::Unsupported`).
+#[cfg(not(target_os = "linux"))]
+pub fn mount_overlayfs(
+    _lower: &Path,
+    _upper: &Path,
+    _work: &Path,
+    _merged: &Path,
+) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "overlayfs is only supported on Linux",
+    ))
+}
+
+/// Detach an active Linux `overlayfs` mount via `umount2(..., MNT_DETACH)`.
+#[cfg(target_os = "linux")]
+pub fn unmount_overlayfs(merged: &Path) -> std::io::Result<()> {
+    let target = CString::new(merged.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad mount path"))?;
+    // SAFETY: `target` is a valid NUL-terminated C string.
+    let rc = unsafe { libc::umount2(target.as_ptr(), libc::MNT_DETACH) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// Overlayfs unmounting is unsupported on non-Linux hosts (`ErrorKind::Unsupported`).
+#[cfg(not(target_os = "linux"))]
+pub fn unmount_overlayfs(_merged: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "overlayfs is only supported on Linux",
+    ))
+}
+
+const MAX_MOUNT_SLOTS: usize = 16;
+const MAX_MOUNT_PATH_BYTES: usize = 512;
+
+struct MountSlot {
+    state: std::sync::atomic::AtomicU8,
+    bytes: [std::sync::atomic::AtomicU8; MAX_MOUNT_PATH_BYTES],
+}
+
+impl MountSlot {
+    const fn new() -> Self {
+        Self {
+            state: std::sync::atomic::AtomicU8::new(0),
+            bytes: [const { std::sync::atomic::AtomicU8::new(0) }; MAX_MOUNT_PATH_BYTES],
+        }
+    }
+}
+
+static MOUNT_SLOTS: [MountSlot; MAX_MOUNT_SLOTS] = [const { MountSlot::new() }; MAX_MOUNT_SLOTS];
+
+#[cfg(target_os = "linux")]
+static SIGNAL_HANDLERS_INSTALLED: std::sync::Once = std::sync::Once::new();
+
+#[cfg(target_os = "linux")]
+extern "C" fn staging_signal_handler(sig: c_int) {
+    use std::sync::atomic::Ordering;
+    for slot in &MOUNT_SLOTS {
+        if slot.state.load(Ordering::Acquire) == 2 {
+            let mut buf = [0u8; MAX_MOUNT_PATH_BYTES];
+            let mut non_empty = false;
+            for (i, dst) in buf.iter_mut().enumerate() {
+                let b = slot.bytes[i].load(Ordering::Relaxed);
+                *dst = b;
+                if b == 0 {
+                    break;
+                }
+                non_empty = true;
+            }
+            if non_empty {
+                buf[MAX_MOUNT_PATH_BYTES - 1] = 0;
+                // SAFETY: `buf` is stack-allocated and NUL-terminated; `umount2` is async-signal-safe (syscall wrapper).
+                unsafe {
+                    libc::umount2(buf.as_ptr().cast(), libc::MNT_DETACH);
+                }
+            }
+            slot.state.store(0, Ordering::Release);
+        }
+    }
+    // SAFETY: restoring default disposition and unblocking `sig` before re-raising preserves crash semantics.
+    unsafe {
+        libc::signal(sig, libc::SIG_DFL);
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        libc::sigaddset(&mut set, sig);
+        libc::sigprocmask(libc::SIG_UNBLOCK, &set, ptr::null_mut());
+        libc::raise(sig);
+    }
+}
+
+fn ensure_staging_signal_handlers() {
+    #[cfg(target_os = "linux")]
+    SIGNAL_HANDLERS_INSTALLED.call_once(|| unsafe {
+        for sig in [libc::SIGINT, libc::SIGTERM] {
+            let mut act: libc::sigaction = std::mem::zeroed();
+            act.sa_sigaction = staging_signal_handler as *const () as libc::sighandler_t;
+            libc::sigemptyset(&mut act.sa_mask);
+            act.sa_flags = libc::SA_RESETHAND;
+            let _ = libc::sigaction(sig, &act, ptr::null_mut());
+        }
+    });
+}
+
+/// Register an active staged mount path for async-signal-safe cleanup on `SIGINT`/`SIGTERM`.
+pub fn register_staged_mount(path: &Path) -> Option<usize> {
+    use std::sync::atomic::Ordering;
+
+    let raw = path.as_os_str().as_bytes();
+    if raw.is_empty() || raw.len() >= MAX_MOUNT_PATH_BYTES || raw.contains(&0) {
+        return None;
+    }
+    ensure_staging_signal_handlers();
+    for (idx, slot) in MOUNT_SLOTS.iter().enumerate() {
+        if slot
+            .state
+            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            for (i, b) in raw.iter().copied().enumerate() {
+                slot.bytes[i].store(b, Ordering::Relaxed);
+            }
+            slot.bytes[raw.len()].store(0, Ordering::Relaxed);
+            slot.state.store(2, Ordering::Release);
+            return Some(idx);
+        }
+    }
+    None
+}
+
+/// Unregister a previously registered mount cleanup slot.
+pub fn unregister_staged_mount(slot: usize) {
+    use std::sync::atomic::Ordering;
+
+    if let Some(entry) = MOUNT_SLOTS.get(slot) {
+        entry.state.store(0, Ordering::Release);
+    }
 }
