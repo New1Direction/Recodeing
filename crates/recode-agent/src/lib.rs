@@ -331,6 +331,7 @@ pub struct Agent {
     chart_book: Option<Arc<std::sync::Mutex<recode_ext::charts::ChartBook>>>,
     chart_omitted_reported: usize,
     read_files: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
+    notes: std::sync::Mutex<String>,
     memory_take: TakeId,
 }
 
@@ -497,6 +498,7 @@ impl Agent {
             chart_book: None,
             chart_omitted_reported: 0,
             read_files: std::sync::Mutex::new(std::collections::HashSet::new()),
+            notes: std::sync::Mutex::new(String::new()),
             guidance_checked: false,
             pending_guidance: None,
             profile: AgentProfile::Normal,
@@ -951,14 +953,34 @@ impl Agent {
                 .await?;
         let summary_msg =
             compaction::build_summary_message("[Recodeing compacted context]", None, &summary)?;
-        let preserved_harness: Vec<Message> = self
+        let current_notes = self
+            .notes
+            .lock()
+            .ok()
+            .map(|guard| guard.clone())
+            .unwrap_or_default();
+        let preserved_notes_msg = if current_notes.trim().is_empty() {
+            None
+        } else {
+            Some(
+                Message::user(format!("[Recodeing preserved notes]\n{current_notes}"))
+                    .with_kind(recode_core::MessageKind::Harness),
+            )
+        };
+        let mut preserved_harness: Vec<Message> = self
             .messages
             .iter()
-            .filter(|m| m.meta.kind == recode_core::MessageKind::Harness)
+            .filter(|m| {
+                m.meta.kind == recode_core::MessageKind::Harness
+                    && !m.text().starts_with("[Recodeing preserved notes]")
+            })
             .map(|m| {
                 Message::user_blocks(m.blocks.clone()).with_kind(recode_core::MessageKind::Harness)
             })
             .collect();
+        if let Some(notes_msg) = preserved_notes_msg.clone() {
+            preserved_harness.push(notes_msg);
+        }
         let total_bytes: usize = summary_msg.text().len().saturating_add(
             preserved_harness
                 .iter()
@@ -988,6 +1010,10 @@ impl Agent {
             })
             .await?;
             self.messages = context;
+            if let Some(notes_msg) = preserved_notes_msg {
+                self.append_message(&notes_msg).await?;
+                self.messages.push(notes_msg);
+            }
         } else {
             self.messages = std::iter::once(summary_msg)
                 .chain(preserved_harness)
@@ -1477,6 +1503,7 @@ impl Agent {
         }
         if matches!(self.profile, AgentProfile::Normal) {
             tools.push(ask_choice::spec());
+            tools.push(notes_spec());
             if !self.skills.is_empty() {
                 tools.extend(skills::specs());
             }
@@ -2396,6 +2423,11 @@ impl Agent {
         if call.name == "ask_choice" {
             return ask_choice::call(call, can_ask, ask, choices, cancel).await;
         }
+        if call.name == "notes" {
+            return self
+                .call_notes(call, spec, (can_ask, approvals), ask, cancel)
+                .await;
+        }
         if call.name == "list_riffs" {
             return Ok(
                 if call
@@ -3179,6 +3211,134 @@ fn hash_after_scan(value: &Value, scan_value: &Value) -> Result<String, AgentErr
     Ok(hex::encode(recode_ffi::sha256(&encoded)))
 }
 
+const MAX_NOTES_BYTES: usize = 16 * 1024;
+
+fn notes_spec() -> ToolSpec {
+    ToolSpec::builtin(
+        "notes",
+        "Read, write, or append working session notes that survive context compaction (`action`: read, write, append).",
+        serde_json::json!({
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["read", "write", "append"]},
+                "content": {"type": "string", "maxLength": MAX_NOTES_BYTES}
+            },
+            "required": ["action"],
+            "additionalProperties": false
+        }),
+        Effect::IdempotentEffect,
+    )
+}
+
+impl Agent {
+    async fn call_notes(
+        &self,
+        call: &ToolCall,
+        spec: &ToolSpec,
+        gate_channels: (bool, Option<&mpsc::Sender<ApprovalRequest>>),
+        ask: &mut impl FnMut(&Question) -> Answer,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<ToolOutput, AgentError> {
+        let Some(obj) = call.input.as_object() else {
+            return Ok(ToolOutput::error("notes input must be a JSON object"));
+        };
+        if obj.keys().any(|k| k != "action" && k != "content") {
+            return Ok(ToolOutput::error(
+                "unexpected input field for notes; allowed: action, content",
+            ));
+        }
+        let Some(action) = obj.get("action").and_then(Value::as_str) else {
+            return Ok(ToolOutput::error(
+                "`action` is required (one of: read, write, append)",
+            ));
+        };
+        if !matches!(action, "read" | "write" | "append") {
+            return Ok(ToolOutput::error(
+                "`action` must be one of: read, write, append",
+            ));
+        }
+        let content = match obj.get("content") {
+            None => None,
+            Some(Value::String(text)) => Some(text.as_str()),
+            Some(_) => return Ok(ToolOutput::error("`content` must be a string")),
+        };
+        if action == "read" && content.is_some() {
+            return Ok(ToolOutput::error(
+                "`content` is only accepted with action=\"write\" or action=\"append\"",
+            ));
+        }
+        if matches!(action, "write" | "append") && content.is_none() {
+            return Ok(ToolOutput::error(
+                "`content` string is required for action=\"write\" or action=\"append\"",
+            ));
+        }
+
+        let mut check_spec = spec.clone();
+        if action == "read" {
+            check_spec.effect = Effect::ReadOnly;
+        }
+        let facts = recode_core::CallFacts::default();
+        let (can_ask, approvals) = gate_channels;
+        let outcome = self
+            .gate
+            .check(
+                GateRequest::new(call, &check_spec, &facts)
+                    .cwd(&self.root)
+                    .can_ask(can_ask || approvals.is_some()),
+            )
+            .await;
+        let decision = self
+            .resolve_gate(outcome.decision, call, ask, approvals, cancel)
+            .await;
+        match decision {
+            Decision::Allow => {}
+            Decision::Block { code, message, by } => {
+                return Ok(gate_blocked(code.as_str(), &message, &by));
+            }
+            Decision::Ask { .. } => {
+                return Ok(ToolOutput::error("approval is not available for notes"));
+            }
+            Decision::AllowModified { .. } => {
+                return Ok(ToolOutput::error("modified notes calls are not supported"));
+            }
+        }
+
+        let Ok(mut guard) = self.notes.lock() else {
+            return Ok(ToolOutput::error("notes store is unavailable"));
+        };
+        if action == "read" {
+            return Ok(if guard.is_empty() {
+                ToolOutput::ok("[notes empty]")
+                    .with_data(serde_json::json!({"bytes": 0, "redacted": false}))
+            } else {
+                let bytes = guard.len();
+                ToolOutput::ok(guard.clone())
+                    .with_data(serde_json::json!({"bytes": bytes, "redacted": false}))
+            });
+        }
+        let raw = content.unwrap_or_default();
+        let (redacted, findings) = recode_tape::redact::redact_string(raw);
+        let was_redacted = !findings.is_empty();
+        let mut next = if action == "write" {
+            redacted
+        } else if guard.is_empty() {
+            redacted
+        } else {
+            format!("{}\n{}", guard.as_str(), redacted)
+        };
+        if next.len() > MAX_NOTES_BYTES {
+            return Ok(ToolOutput::error(format!(
+                "notes would exceed {MAX_NOTES_BYTES} bytes; use action=\"write\" to summarize concisely"
+            )));
+        }
+        std::mem::swap(&mut *guard, &mut next);
+        Ok(
+            ToolOutput::ok(format!("Saved session notes ({} bytes).", guard.len()))
+                .with_data(serde_json::json!({"bytes": guard.len(), "redacted": was_redacted})),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3354,5 +3514,68 @@ mod tests {
         agent.profile = AgentProfile::Builder;
         agent.turn("Write the note", |_| {}).await.unwrap();
         assert_eq!(std::fs::read_to_string(file).unwrap(), "ok");
+    }
+
+    #[tokio::test]
+    async fn notes_survive_compaction_and_redact_secrets() {
+        use recode_llm::{MockProvider, MockStep};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+
+        let provider = Arc::new(MockProvider::with_steps(
+            "mock",
+            vec![
+                MockStep::tool(
+                    "notes",
+                    serde_json::json!({"action": "write", "content": "Goal: fix parser"}),
+                ),
+                MockStep::tool(
+                    "notes",
+                    serde_json::json!({"action": "append", "content": "Next: run tests"}),
+                ),
+                MockStep::tool("notes", serde_json::json!({"action": "read"})),
+                MockStep::text("Working."),
+                MockStep::text("Goal: fix parser\nNext: run tests"),
+            ],
+        ));
+        let mut agent = Agent::new(provider.clone(), "model", &root, temp.path()).unwrap();
+        agent.turn("Start task", |_| {}).await.unwrap();
+        assert!(agent.notes.lock().unwrap().contains("Goal: fix parser"));
+
+        let cancel = CancellationToken::new();
+        agent.auto_compact(50_000, &cancel).await.unwrap();
+        let combined: String = agent
+            .messages
+            .iter()
+            .map(|m| m.text())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            combined.contains("[Recodeing preserved notes]"),
+            "{combined}"
+        );
+        assert!(combined.contains("Goal: fix parser"), "{combined}");
+        assert!(combined.contains("Next: run tests"), "{combined}");
+
+        // Direct redaction check without sending a credential through ModelRequest history.
+        let secret_call = ToolCall {
+            id: "n_sec".into(),
+            name: "notes".into(),
+            input: serde_json::json!({
+                "action": "write",
+                "content": "token=sk-ant-api03-123456789012345678901234567890"
+            }),
+        };
+        let mut noop = |_: &Question| unreachable!();
+        let out = agent
+            .call_notes(&secret_call, &notes_spec(), (false, None), &mut noop, None)
+            .await
+            .unwrap();
+        assert!(!out.is_error, "{}", out.text());
+        assert_eq!(out.data["redacted"], true);
+        assert!(!agent.notes.lock().unwrap().contains("sk-ant-api03"));
     }
 }
