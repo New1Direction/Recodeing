@@ -390,6 +390,18 @@ enum BoothArg {
     Required,
 }
 
+fn default_protected_paths(root: &Path, protect_git_dir: bool) -> Vec<PathBuf> {
+    if !protect_git_dir {
+        return Vec::new();
+    }
+    let git_path = root.join(".git");
+    if git_path.exists() {
+        vec![git_path]
+    } else {
+        Vec::new()
+    }
+}
+
 fn build_gate_settings(
     base: &recode_core::config::GateSettings,
     mode: GateMode,
@@ -2112,11 +2124,15 @@ async fn run_cli() -> Result<()> {
                     agent.set_execution_options(ExecutionOptions {
                         booth: wt_booth,
                         launcher: launcher_clone,
-                        protected_paths: Vec::new(),
+                        protected_paths: default_protected_paths(
+                            &wt_path,
+                            settings_clone.booth.protect_git_dir,
+                        ),
                         read_allowed: None,
                         vm: None,
                         cancel: None,
                         fast_build_tools: wt_ultraspeed,
+                        skip_shell_change_report: !settings_clone.booth.report_shell_changes,
                     });
                     if wt_ultraspeed {
                         agent.set_ultraspeed(true);
@@ -2444,11 +2460,12 @@ async fn run_cli() -> Result<()> {
     agent.set_execution_options(ExecutionOptions {
         booth,
         launcher: Some(std::env::current_exe()?),
-        protected_paths: Vec::new(),
+        protected_paths: default_protected_paths(&cwd, settings.booth.protect_git_dir),
         read_allowed: None,
         vm: None,
         cancel: None,
         fast_build_tools: args.ultraspeed,
+        skip_shell_change_report: !settings.booth.report_shell_changes,
     });
     let mut line_take = None;
     if !args.no_save {

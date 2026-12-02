@@ -4292,3 +4292,61 @@ fn worktree_task_and_merge_runs_parallel_mock_agents_and_cleans_up() {
         .count();
     assert_eq!(wt_count, 1);
 }
+
+#[test]
+fn execute_command_reports_changed_files_and_protects_git_dir_in_booth() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(project.join(".git")).unwrap();
+    fs::write(project.join("keep.txt"), "hello\n").unwrap();
+
+    let script = temp.path().join("shell_diff.json");
+    let mock = serde_json::json!({
+        "format": "recode-mock@v1",
+        "steps": [
+            {"tool_calls": [{"name": "execute_command", "input": {"command": "ls"}}]},
+            {"tool_calls": [{"name": "execute_command", "input": {"command": "printf added > added.txt"}}]},
+            {"tool_calls": [{"name": "execute_command", "input": {"command": "printf bad > .git/pwn"}}]},
+            {"text": "Finished."}
+        ]
+    });
+    fs::write(&script, serde_json::to_string(&mock).unwrap()).unwrap();
+
+    let booth_arg = if cfg!(target_os = "macos") {
+        "required"
+    } else {
+        "auto"
+    };
+    let output = run(
+        temp.path(),
+        &project,
+        &[
+            "--booth",
+            booth_arg,
+            "--mock",
+            script.to_str().unwrap(),
+            "--stream-json",
+            "-p",
+            "check shell diff and .git guard",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("--- changed files (shell) ---"));
+    assert!(stdout.contains("+ added.txt"));
+    assert_eq!(
+        fs::read_to_string(project.join("added.txt")).unwrap(),
+        "added"
+    );
+    if cfg!(target_os = "macos") {
+        assert!(
+            !project.join(".git/pwn").exists(),
+            "Seatbelt booth must block writes into .git/"
+        );
+    }
+}

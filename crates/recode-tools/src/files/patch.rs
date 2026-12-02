@@ -1748,7 +1748,9 @@ fn run_single_auto_check(
     root: &Path,
     options: &ExecutionOptions,
 ) -> Option<(String, bool, Option<String>)> {
-    let out = crate::command::run_command(command, root, root, 8_000, options);
+    let mut check_options = options.clone();
+    check_options.skip_shell_change_report = true;
+    let out = crate::command::run_command(command, root, root, 8_000, &check_options);
     let timed_out = out.data.get("timed_out").and_then(Value::as_bool) == Some(true);
     let exit_code = out.data.get("exit_code").and_then(Value::as_i64);
     let outcome_unknown = out.data.get("outcome_unknown").and_then(Value::as_bool) == Some(true);

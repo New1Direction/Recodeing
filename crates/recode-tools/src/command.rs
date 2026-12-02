@@ -3,8 +3,10 @@ use recode_ffi::{NativeError, ProcessOptions};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// A per-file policy used before the search tool reads a file.
 pub type ReadPolicy = dyn Fn(&Path) -> bool + Send + Sync;
@@ -38,6 +40,8 @@ pub struct ExecutionOptions {
     pub cancel: Option<recode_core::CancellationToken>,
     /// Propagate fast Rust/dev build cache variables (such as `sccache` and `CARGO_TARGET_DIR`).
     pub fast_build_tools: bool,
+    /// Disable post-command workspace change tracking (report-only tracking is on by default).
+    pub skip_shell_change_report: bool,
 }
 
 pub(crate) fn run_command(
@@ -93,6 +97,11 @@ pub(crate) fn run_command(
         }
         Booth::Vm => return ToolOutput::error("the VM command could not be prepared"),
     };
+    let before_snapshot = if options.skip_shell_change_report {
+        None
+    } else {
+        Some(snapshot_workspace(root, options.read_allowed.as_deref()))
+    };
     let process_options = ProcessOptions {
         argv,
         env: command_environment_with(std::env::vars_os(), options.fast_build_tools),
@@ -115,6 +124,10 @@ pub(crate) fn run_command(
         }
         Err(error) => return ToolOutput::error(format!("cannot run command: {error}")),
     };
+    let change_report = before_snapshot.map(|before| {
+        let after = snapshot_workspace(root, options.read_allowed.as_deref());
+        diff_snapshots(&before, &after)
+    });
     let status = if let Some(errno) = result.spawn_errno {
         format!("could not start command (OS error {errno})")
     } else if result.cancelled {
@@ -143,11 +156,36 @@ pub(crate) fn run_command(
         || result.signal.is_some()
         || result.spawn_errno.is_some()
         || result.exit_code.is_none();
-    let text = format!(
+    let mut text = format!(
         "{notice}{status}\n--- stdout ---\n{}\n--- stderr ---\n{}",
         safe_captured_output(&result.stdout, incomplete),
         safe_captured_output(&result.stderr, incomplete)
     );
+    let (shell_writes_detected, changed_files_json) = match &change_report {
+        Some(report) => {
+            if !report.is_empty() {
+                text.push_str(&format_change_report(report));
+            }
+            (
+                !report.is_empty(),
+                json!({
+                    "added": report.added,
+                    "modified": report.modified,
+                    "deleted": report.deleted,
+                    "truncated": report.truncated,
+                }),
+            )
+        }
+        None => (
+            false,
+            json!({
+                "added": Vec::<String>::new(),
+                "modified": Vec::<String>::new(),
+                "deleted": Vec::<String>::new(),
+                "truncated": false,
+            }),
+        ),
+    };
     let is_error = result.cancelled
         || result.timed_out
         || result.spawn_errno.is_some()
@@ -161,7 +199,8 @@ pub(crate) fn run_command(
         .with_data(json!({"booth":confinement,"exit_code":result.exit_code,"timed_out":result.timed_out,
             "cancelled":result.cancelled,
             "outcome_unknown":result.cancelled || result.timed_out || result.signal.is_some() || result.exit_code.is_none(),
-            "stdout_dropped":result.stdout_dropped,"stderr_dropped":result.stderr_dropped,"output_omitted":incomplete}))
+            "stdout_dropped":result.stdout_dropped,"stderr_dropped":result.stderr_dropped,"output_omitted":incomplete,
+            "shell_writes_detected":shell_writes_detected,"changed_files":changed_files_json}))
 }
 
 pub(crate) fn safe_captured_output(output: &str, incomplete: bool) -> &str {
@@ -256,6 +295,223 @@ fn find_executable_in_path(path_var: &std::ffi::OsStr, binary: &str) -> Option<P
     None
 }
 
+const MAX_SNAPSHOT_ENTRIES: usize = 15_000;
+const MAX_SNAPSHOT_MS: u64 = 80;
+const MAX_SMALL_HASH_BYTES: u64 = 16 * 1024;
+const MAX_SMALL_HASH_FILES: usize = 512;
+const MAX_SMALL_HASH_TOTAL_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_DISPLAYED_CHANGED_FILES: usize = 50;
+const SKIPPED_SNAPSHOT_DIRS: &[&str] = &[
+    ".git",
+    "target",
+    "node_modules",
+    ".venv",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".next",
+    "dist",
+    "build",
+];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileFingerprint {
+    len: u64,
+    mtime_nanos: Option<i128>,
+    ctime_nanos: Option<i128>,
+    ino: Option<u64>,
+    small_hash: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct WorkspaceSnapshot {
+    files: BTreeMap<String, FileFingerprint>,
+    truncated: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ShellChangeReport {
+    added: Vec<String>,
+    modified: Vec<String>,
+    deleted: Vec<String>,
+    truncated: bool,
+}
+
+impl ShellChangeReport {
+    fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.modified.is_empty() && self.deleted.is_empty()
+    }
+}
+
+fn snapshot_workspace(root: &Path, read_allowed: Option<&ReadPolicy>) -> WorkspaceSnapshot {
+    if !root.is_dir() {
+        return WorkspaceSnapshot::default();
+    }
+    let start = Instant::now();
+    let deadline = Duration::from_millis(MAX_SNAPSHOT_MS);
+    let mut builder = ignore::WalkBuilder::new(root);
+    builder
+        .hidden(false)
+        .git_ignore(true)
+        .git_exclude(true)
+        .ignore(true)
+        .follow_links(false)
+        .filter_entry(|entry| {
+            if entry.depth() > 0 && entry.file_type().is_some_and(|ft| ft.is_dir()) {
+                return entry
+                    .file_name()
+                    .to_str()
+                    .is_none_or(|name| !SKIPPED_SNAPSHOT_DIRS.contains(&name));
+            }
+            true
+        });
+
+    let mut files = BTreeMap::new();
+    let mut truncated = false;
+    let mut hashed_files = 0usize;
+    let mut hashed_bytes = 0u64;
+
+    for (idx, entry_res) in builder.build().enumerate() {
+        if idx >= MAX_SNAPSHOT_ENTRIES || (idx > 0 && idx % 64 == 0 && start.elapsed() >= deadline)
+        {
+            truncated = true;
+            break;
+        }
+        let Ok(entry) = entry_res else {
+            continue;
+        };
+        if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(rel) = path.strip_prefix(root) else {
+            continue;
+        };
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let len = meta.len();
+        let mtime_nanos = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos() as i128);
+        #[cfg(unix)]
+        let (ctime_nanos, ino) = {
+            use std::os::unix::fs::MetadataExt;
+            let ctime = (meta.ctime() as i128) * 1_000_000_000 + (meta.ctime_nsec() as i128);
+            (Some(ctime), Some(meta.ino()))
+        };
+        #[cfg(not(unix))]
+        let (ctime_nanos, ino) = (None, None);
+
+        let small_hash = if len <= MAX_SMALL_HASH_BYTES
+            && hashed_files < MAX_SMALL_HASH_FILES
+            && hashed_bytes.saturating_add(len) <= MAX_SMALL_HASH_TOTAL_BYTES
+            && read_allowed.is_none_or(|allowed| allowed(path))
+        {
+            let h = fnv1a_file(path, MAX_SMALL_HASH_BYTES as usize);
+            if h.is_some() {
+                hashed_files += 1;
+                hashed_bytes = hashed_bytes.saturating_add(len);
+            }
+            h
+        } else {
+            None
+        };
+
+        let key = rel.to_string_lossy().into_owned();
+        files.insert(
+            key,
+            FileFingerprint {
+                len,
+                mtime_nanos,
+                ctime_nanos,
+                ino,
+                small_hash,
+            },
+        );
+    }
+
+    WorkspaceSnapshot { files, truncated }
+}
+
+fn fnv1a_file(path: &Path, max_bytes: usize) -> Option<u64> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut reader = file.take(max_bytes as u64 + 1);
+    let mut buf = Vec::new();
+    reader.read_to_end(&mut buf).ok()?;
+    if buf.len() > max_bytes {
+        return None;
+    }
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in buf {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    Some(hash)
+}
+
+fn diff_snapshots(before: &WorkspaceSnapshot, after: &WorkspaceSnapshot) -> ShellChangeReport {
+    let mut report = ShellChangeReport {
+        truncated: before.truncated || after.truncated,
+        ..ShellChangeReport::default()
+    };
+    for path in before.files.keys() {
+        if !after.files.contains_key(path) {
+            report
+                .deleted
+                .push(recode_tape::redact::redact_string(path).0);
+        }
+    }
+    for (path, after_fp) in &after.files {
+        match before.files.get(path) {
+            None => {
+                report
+                    .added
+                    .push(recode_tape::redact::redact_string(path).0);
+            }
+            Some(before_fp) if before_fp != after_fp => {
+                report
+                    .modified
+                    .push(recode_tape::redact::redact_string(path).0);
+            }
+            Some(_) => {}
+        }
+    }
+    report
+}
+
+fn format_change_report(report: &ShellChangeReport) -> String {
+    let mut lines = Vec::new();
+    for path in &report.added {
+        lines.push(format!("+ {path}"));
+    }
+    for path in &report.modified {
+        lines.push(format!("M {path}"));
+    }
+    for path in &report.deleted {
+        lines.push(format!("- {path}"));
+    }
+    let total = lines.len();
+    let shown = lines
+        .into_iter()
+        .take(MAX_DISPLAYED_CHANGED_FILES)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut out = format!("\n--- changed files (shell) ---\n{shown}");
+    if total > MAX_DISPLAYED_CHANGED_FILES {
+        out.push_str(&format!(
+            "\n... (+{} more)",
+            total - MAX_DISPLAYED_CHANGED_FILES
+        ));
+    }
+    if report.truncated {
+        out.push_str("\n(workspace scan truncated by entry/time budget)");
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,5 +577,82 @@ mod tests {
             .find(|(k, _)| k == "RUSTC_WRAPPER")
             .map(|(_, v)| v.to_string_lossy().into_owned());
         assert_eq!(kept.as_deref(), Some("/custom/wrapper"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_command_reports_sed_cat_rm_changes_and_stays_silent_on_ls_grep() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::write(root.join("alpha.txt"), "hello world\n").unwrap();
+        std::fs::write(root.join("remove_me.txt"), "bye\n").unwrap();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("target")).unwrap();
+
+        let opts = ExecutionOptions::default();
+
+        // Read-only commands emit zero changed-file banner and false flag.
+        for cmd in ["ls", "grep -n world alpha.txt"] {
+            let out = run_command(cmd, &root, &root, 5_000, &opts);
+            assert!(!out.is_error, "{cmd}: {}", out.text());
+            assert_eq!(out.data["shell_writes_detected"], false);
+            assert_eq!(out.data["changed_files"]["added"], json!([]));
+            assert_eq!(out.data["changed_files"]["modified"], json!([]));
+            assert_eq!(out.data["changed_files"]["deleted"], json!([]));
+            assert!(!out.text().contains("--- changed files (shell) ---"));
+        }
+
+        // Same-length `sed -i` modification.
+        let sed_cmd = if cfg!(target_os = "macos") {
+            "sed -i '' 's/world/there/' alpha.txt"
+        } else {
+            "sed -i 's/world/there/' alpha.txt"
+        };
+        let sed_out = run_command(sed_cmd, &root, &root, 5_000, &opts);
+        assert!(!sed_out.is_error, "{}", sed_out.text());
+        assert_eq!(sed_out.data["shell_writes_detected"], true);
+        assert_eq!(
+            sed_out.data["changed_files"]["modified"],
+            json!(["alpha.txt"])
+        );
+        assert!(sed_out.text().contains("--- changed files (shell) ---"));
+        assert!(sed_out.text().contains("M alpha.txt"));
+
+        // File creation with `cat >`.
+        let cat_out = run_command(
+            "cat > created.txt <<'EOF'\nhi\nEOF",
+            &root,
+            &root,
+            5_000,
+            &opts,
+        );
+        assert!(!cat_out.is_error, "{}", cat_out.text());
+        assert_eq!(cat_out.data["shell_writes_detected"], true);
+        assert_eq!(
+            cat_out.data["changed_files"]["added"],
+            json!(["created.txt"])
+        );
+        assert!(cat_out.text().contains("+ created.txt"));
+
+        // File deletion with `rm`.
+        let rm_out = run_command("rm remove_me.txt", &root, &root, 5_000, &opts);
+        assert!(!rm_out.is_error, "{}", rm_out.text());
+        assert_eq!(rm_out.data["shell_writes_detected"], true);
+        assert_eq!(
+            rm_out.data["changed_files"]["deleted"],
+            json!(["remove_me.txt"])
+        );
+        assert!(rm_out.text().contains("- remove_me.txt"));
+
+        // Files under .git/ and target/ are ignored by the workspace snapshot diff.
+        let ignored_out = run_command(
+            "printf x > .git/ignored.txt && printf y > target/ignored.txt",
+            &root,
+            &root,
+            5_000,
+            &opts,
+        );
+        assert!(!ignored_out.is_error, "{}", ignored_out.text());
+        assert_eq!(ignored_out.data["shell_writes_detected"], false);
     }
 }

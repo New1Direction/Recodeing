@@ -951,6 +951,7 @@ async fn run_check(
         vm: check.vm.clone(),
         cancel: options.cancel.clone(),
         fast_build_tools: false,
+        skip_shell_change_report: false,
     });
     let call = ToolCall {
         id: if after_repair {

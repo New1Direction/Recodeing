@@ -340,6 +340,7 @@ pub struct Agent {
     chart_omitted_reported: usize,
     read_files: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
     notes: std::sync::Mutex<String>,
+    last_dedicated_tool_failure: std::sync::Mutex<Option<(String, String)>>,
     memory_take: TakeId,
 }
 
@@ -521,6 +522,7 @@ impl Agent {
             chart_omitted_reported: 0,
             read_files: std::sync::Mutex::new(std::collections::HashSet::new()),
             notes: std::sync::Mutex::new(String::new()),
+            last_dedicated_tool_failure: std::sync::Mutex::new(None),
             guidance_checked: false,
             pending_guidance: None,
             profile: AgentProfile::Normal,
@@ -2630,6 +2632,27 @@ impl Agent {
         if tools.external.contains_key(&call.name) {
             require_clean(&serde_json::to_value(&output)?)?;
         }
+        if is_dedicated_workspace_tool(&call.name) {
+            if let Ok(mut guard) = self.last_dedicated_tool_failure.lock() {
+                if output.is_error {
+                    *guard = Some((call.name.clone(), clipped_first_line(&output.text(), 160)));
+                } else {
+                    *guard = None;
+                }
+            }
+        } else if call.name == "execute_command"
+            && let Some((prev_tool, prev_reason)) = self
+                .last_dedicated_tool_failure
+                .lock()
+                .ok()
+                .and_then(|mut guard| guard.take())
+            && let Some(map) = output.data.as_object_mut()
+        {
+            map.insert(
+                "shell_fallback_after".to_string(),
+                serde_json::json!({"tool": prev_tool, "reason": prev_reason}),
+            );
+        }
         let output_hash = checked_hash(&output.parts)?;
         if let (Some(session), Some(run)) = (&self.session, run) {
             let result = ToolResult {
@@ -3628,6 +3651,32 @@ impl Agent {
     }
 }
 
+fn is_dedicated_workspace_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "read_file"
+            | "write_file"
+            | "patch"
+            | "list_files"
+            | "search_code"
+            | "find_files"
+            | "code_graph"
+            | "list_symbols"
+    )
+}
+
+fn clipped_first_line(text: &str, max_chars: usize) -> String {
+    let line = text.lines().next().unwrap_or("").trim();
+    let count = line.chars().count();
+    if count <= max_chars {
+        line.to_string()
+    } else {
+        let mut out: String = line.chars().take(max_chars).collect();
+        out.push('…');
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4019,5 +4068,58 @@ mod tests {
         let compact_reqs = fast_provider.requests();
         assert_eq!(compact_reqs.len(), 1);
         assert_eq!(compact_reqs[0].model, "fast-haiku");
+    }
+
+    #[tokio::test]
+    async fn shell_fallback_telemetry_records_preceding_dedicated_tool_failure() {
+        use recode_llm::{MockProvider, MockStep};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+
+        let provider = Arc::new(MockProvider::with_steps(
+            "mock",
+            vec![
+                MockStep::tool("read_file", serde_json::json!({"path": "missing.txt"})),
+                MockStep::tool(
+                    "execute_command",
+                    serde_json::json!({"command": "printf fallback > created.txt"}),
+                ),
+                MockStep::tool("execute_command", serde_json::json!({"command": "ls"})),
+                MockStep::text("Done."),
+            ],
+        ));
+        let mut agent = Agent::new(provider, "model", &root, temp.path()).unwrap();
+
+        let mut cmd_datas = Vec::new();
+        agent
+            .turn("inspect and fallback", |update| {
+                if let Update::ToolResult(out) = update
+                    && out.data.get("shell_writes_detected").is_some()
+                {
+                    cmd_datas.push(out.data.clone());
+                }
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(cmd_datas.len(), 2);
+        assert_eq!(cmd_datas[0]["shell_writes_detected"], true);
+        assert_eq!(
+            cmd_datas[0]["changed_files"]["added"],
+            serde_json::json!(["created.txt"])
+        );
+        assert_eq!(cmd_datas[0]["shell_fallback_after"]["tool"], "read_file");
+        assert!(
+            cmd_datas[0]["shell_fallback_after"]["reason"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty())
+        );
+
+        // Standalone execute_command without a preceding dedicated failure does not carry fallback info.
+        assert_eq!(cmd_datas[1]["shell_writes_detected"], false);
+        assert!(cmd_datas[1].get("shell_fallback_after").is_none());
     }
 }

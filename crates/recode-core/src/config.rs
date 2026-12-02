@@ -269,7 +269,7 @@ pub enum BoothNetwork {
     Allow,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BoothSettings {
     pub mode: BoothMode,
@@ -278,6 +278,29 @@ pub struct BoothSettings {
     pub writable: Vec<String>,
     /// Names of environment variables passed through to commands, on top of the built-in allowlist.
     pub env_allow: Vec<String>,
+    /// Report workspace file additions, modifications, and deletions after `execute_command`.
+    #[serde(default = "default_true")]
+    pub report_shell_changes: bool,
+    /// Protect `<project>/.git` from shell writes when sandbox confinement is enabled.
+    #[serde(default = "default_true")]
+    pub protect_git_dir: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for BoothSettings {
+    fn default() -> Self {
+        Self {
+            mode: BoothMode::Off,
+            network: BoothNetwork::Deny,
+            writable: Vec::new(),
+            env_allow: Vec::new(),
+            report_shell_changes: true,
+            protect_git_dir: true,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -716,5 +739,22 @@ mod tests {
         assert!(parsed.gate.deny_secret_reads);
         assert!(parsed.gate.dev_allowlist);
         assert!(parsed.gate.block_git_push);
+    }
+
+    #[test]
+    fn booth_settings_default_to_reporting_shell_changes_and_protecting_git_dir() {
+        let defaults = Settings::default();
+        assert!(defaults.booth.report_shell_changes);
+        assert!(defaults.booth.protect_git_dir);
+
+        let parsed = Settings::from_value(json!({
+            "booth": {
+                "report_shell_changes": false,
+                "protect_git_dir": false
+            }
+        }))
+        .unwrap();
+        assert!(!parsed.booth.report_shell_changes);
+        assert!(!parsed.booth.protect_git_dir);
     }
 }
