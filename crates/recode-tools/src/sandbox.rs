@@ -360,7 +360,7 @@ fn stage_safe_workspace_copy(root: &Path) -> Result<(tempfile::TempDir, usize), 
         {
             continue;
         }
-        if std::fs::copy(src_path, &dst_path).is_ok() {
+        if recode_ffi::clone_or_copy_file(src_path, &dst_path).is_ok() {
             files_copied += 1;
             total_bytes = total_bytes.saturating_add(len);
         }
@@ -846,6 +846,16 @@ mod tests {
         let (staged, count) = stage_safe_workspace_copy(root).unwrap();
         assert_eq!(count, 1);
         assert!(staged.path().join("app.py").exists());
+        assert_eq!(
+            fs::read_to_string(staged.path().join("app.py")).unwrap(),
+            "print('ok')\n"
+        );
+        // Modifying staged copy must not affect host original (APFS CoW isolation).
+        fs::write(staged.path().join("app.py"), "print('changed')\n").unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("app.py")).unwrap(),
+            "print('ok')\n"
+        );
         assert!(!staged.path().join(".env").exists());
         assert!(!staged.path().join(".ssh/id_rsa").exists());
         assert!(!staged.path().join(".git/config").exists());

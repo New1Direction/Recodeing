@@ -689,3 +689,23 @@ pub fn jail_main(argv: &[OsString]) -> Result<i32, NativeError> {
     // launcher replaces this process; on failure it returns an exit status without retaining them.
     Ok(unsafe { rcn_jail_main(argc, ptrs.as_mut_ptr()) })
 }
+
+/// Clone a regular file using copy-on-write on macOS APFS when available, falling back to a byte copy.
+pub fn clone_or_copy_file(src: &Path, dst: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        if let (Ok(src_c), Ok(dst_c)) = (
+            CString::new(src.as_os_str().as_bytes()),
+            CString::new(dst.as_os_str().as_bytes()),
+        ) {
+            // CLONE_NOFOLLOW (0x0001 == libc::FSOPT_NOFOLLOW) avoids following a symlink swapped onto `src`.
+            // SAFETY: both pointers are valid NUL-terminated C strings for the call duration.
+            let rc =
+                unsafe { libc::clonefile(src_c.as_ptr(), dst_c.as_ptr(), libc::FSOPT_NOFOLLOW) };
+            if rc == 0 {
+                return Ok(());
+            }
+        }
+    }
+    std::fs::copy(src, dst).map(|_| ())
+}
