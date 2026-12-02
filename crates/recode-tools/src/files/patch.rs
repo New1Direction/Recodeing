@@ -1822,16 +1822,21 @@ fn run_auto_verify(
             checks.push(res);
         }
     }
-    if has_rs
-        && root.join("Cargo.toml").is_file()
-        && let Some(res) = run_single_auto_check(
-            "rust",
-            "cargo check --quiet --offline --message-format=short",
-            root,
-            options,
-        )
-    {
-        checks.push(res);
+    if has_rs && root.join("Cargo.toml").is_file() {
+        let packages = detect_touched_cargo_packages(root, candidates);
+        let cmd = if (1..=4).contains(&packages.len()) {
+            let pkg_flags = packages
+                .iter()
+                .map(|pkg| format!("-p {pkg}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            format!("cargo check {pkg_flags} --quiet --offline --message-format=short")
+        } else {
+            "cargo check --quiet --offline --message-format=short".to_string()
+        };
+        if let Some(res) = run_single_auto_check("rust", &cmd, root, options) {
+            checks.push(res);
+        }
     }
     if checks.is_empty() {
         return AutoVerifyResult {
@@ -1859,6 +1864,74 @@ fn run_auto_verify(
         text: Some(sections.join("\n\n")),
         data: Some(Value::Array(report)),
     }
+}
+
+fn detect_touched_cargo_packages(root: &Path, candidates: &[Candidate]) -> Vec<String> {
+    let Ok(root_manifest) = std::fs::read_to_string(root.join("Cargo.toml")) else {
+        return Vec::new();
+    };
+    if !root_manifest
+        .lines()
+        .any(|line| line.trim() == "[workspace]")
+    {
+        return Vec::new();
+    }
+    let mut packages = std::collections::BTreeSet::new();
+    for candidate in candidates {
+        if matches!(candidate.kind, CandidateKind::Delete { .. }) {
+            continue;
+        }
+        if candidate.relative.extension().and_then(|s| s.to_str()) != Some("rs") {
+            continue;
+        }
+        let mut cursor = candidate.path.parent();
+        while let Some(dir) = cursor {
+            if !dir.starts_with(root) {
+                break;
+            }
+            let manifest = dir.join("Cargo.toml");
+            if manifest.is_file()
+                && let Ok(text) = std::fs::read_to_string(&manifest)
+                && let Some(pkg) = parse_cargo_package_name(&text)
+            {
+                packages.insert(pkg);
+                break;
+            }
+            if dir == root {
+                break;
+            }
+            cursor = dir.parent();
+        }
+    }
+    packages.into_iter().collect()
+}
+
+fn parse_cargo_package_name(manifest: &str) -> Option<String> {
+    let mut in_package = false;
+    for raw in manifest.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            in_package = line == "[package]";
+            continue;
+        }
+        if in_package
+            && let Some((key, val)) = line.split_once('=')
+            && key.trim() == "name"
+        {
+            let cleaned = val.trim().trim_matches('"').trim_matches('\'').trim();
+            if !cleaned.is_empty()
+                && cleaned
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            {
+                return Some(cleaned.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn known_error(message: impl Into<String>, cancelled: bool) -> ToolOutput {
@@ -2413,6 +2486,61 @@ mod tests {
         assert_eq!(
             fs::metadata(root.join("b")).unwrap().permissions().mode() & 0o777,
             0o600
+        );
+    }
+
+    #[test]
+    fn detect_touched_cargo_packages_scopes_workspace_crates_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/a\", \"crates/b\"]\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("crates/a/src")).unwrap();
+        fs::create_dir_all(root.join("crates/b/src")).unwrap();
+        fs::write(
+            root.join("crates/a/Cargo.toml"),
+            "[package]\nname = \"crate-a\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("crates/b/Cargo.toml"),
+            "[package]\nname = \"crate-b\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+
+        let make_candidate = |rel: &str| Candidate {
+            path: root.join(rel),
+            relative: PathBuf::from(rel),
+            kind: CandidateKind::Create {
+                content: "pub fn x() {}".into(),
+            },
+            diff: String::new(),
+        };
+        let one = detect_touched_cargo_packages(&root, &[make_candidate("crates/a/src/lib.rs")]);
+        assert_eq!(one, vec!["crate-a"]);
+
+        let both = detect_touched_cargo_packages(
+            &root,
+            &[
+                make_candidate("crates/b/src/main.rs"),
+                make_candidate("crates/a/src/lib.rs"),
+                make_candidate("README.md"),
+            ],
+        );
+        assert_eq!(both, vec!["crate-a", "crate-b"]);
+
+        // Single non-workspace crate falls back to unscoped `cargo check`.
+        fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"solo\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        assert!(
+            detect_touched_cargo_packages(&root, &[make_candidate("crates/a/src/lib.rs")])
+                .is_empty()
         );
     }
 }

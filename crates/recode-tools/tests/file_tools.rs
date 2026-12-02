@@ -1817,6 +1817,7 @@ fn a_required_booth_without_a_launcher_refuses_to_run_the_command() {
         read_allowed: None,
         vm: None,
         cancel: None,
+        fast_build_tools: false,
     };
     let result = recode_tools::prepare(&call, &root)
         .unwrap()

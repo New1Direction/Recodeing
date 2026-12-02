@@ -4149,3 +4149,55 @@ fn no_push_blocks_git_push_and_full_auto_rejects_conflicting_gate_flag() {
     let conflict_err = String::from_utf8_lossy(&conflict.stderr);
     assert!(conflict_err.contains("--gate") || conflict_err.contains("cannot be used with"));
 }
+
+#[test]
+fn ultraspeed_fast_model_and_compact_at_flags_work_and_validate_bounds() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let script = temp.path().join("ultraspeed.json");
+    fs::write(
+        &script,
+        r#"{"format":"recode-mock@v1","steps":[{"text":"Ultra done."}]}"#,
+    )
+    .unwrap();
+
+    let output = run(
+        temp.path(),
+        &project,
+        &[
+            "--ultraspeed",
+            "--fast-model",
+            "fast-tier",
+            "--compact-at",
+            "60",
+            "--mock",
+            script.to_str().unwrap(),
+            "-p",
+            "go",
+        ],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Ultra done."));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("ultraspeed"));
+
+    let bad_compact = run(
+        temp.path(),
+        &project,
+        &[
+            "--compact-at",
+            "10",
+            "--mock",
+            script.to_str().unwrap(),
+            "-p",
+            "go",
+        ],
+    );
+    assert!(!bad_compact.status.success());
+    let err = String::from_utf8_lossy(&bad_compact.stderr);
+    assert!(err.contains("compact-at") || err.contains("30"));
+}

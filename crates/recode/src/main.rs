@@ -108,6 +108,18 @@ struct Args {
     /// Hard-block `git push` commands across the entire session.
     #[arg(long)]
     no_push: bool,
+    /// UltraSpeed mode: static cache-safe prompts, parallel/targeted tool hints, earlier compaction, and build-cache env propagation.
+    #[arg(long)]
+    ultraspeed: bool,
+    /// Low-latency fast model for sub-agents and automatic context compaction.
+    #[arg(long, value_name = "MODEL", env = "RECODE_FAST_MODEL")]
+    fast_model: Option<String>,
+    /// AI provider for `--fast-model` (defaults to `--provider`).
+    #[arg(long, value_enum, value_name = "PROVIDER", requires = "fast_model")]
+    fast_provider: Option<ProviderArg>,
+    /// Trigger automatic context compaction once usage reaches this percentage (30..=95).
+    #[arg(long, value_name = "PCT", value_parser = clap::value_parser!(u8).range(30..=95))]
+    compact_at: Option<u8>,
     /// Start a named personal MCP server for this conversation (repeat for several).
     #[arg(long = "mcp-server", value_name = "NAME", conflicts_with_all = ["swarm", "eval", "list_takes", "search_takes", "rename_take", "export_take", "swarm_inspect", "swarm_plan", "swarm_apply", "worker_batch", "doctor", "fixture_list", "fixture_create", "fixture_grade", "fixture_dir"])]
     mcp_servers: Vec<String>,
@@ -2038,7 +2050,29 @@ async fn run_cli() -> Result<()> {
             loaded.origin_of(&["ui", "show_thinking"]).is_some() && loaded.settings.ui.show_thinking
         });
     let mut agent = Agent::new(provider, model, &cwd, &home)?;
-    if args.mock.is_none()
+    if let Some(fast_model) = args
+        .fast_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if args.mock.is_some() && args.fast_provider.is_none() {
+            match make_provider_with_settings(args.provider, args.mock.as_deref(), settings) {
+                Ok(fast_provider) => agent.set_delegate_backend(fast_provider, fast_model),
+                Err(err) => startup_notices.push(format!(
+                    "[fast model skipped; using main model instead: {err}]"
+                )),
+            }
+        } else {
+            let fast_prov = args.fast_provider.unwrap_or(args.provider);
+            match make_provider_with_settings(fast_prov, None, settings) {
+                Ok(fast_provider) => agent.set_delegate_backend(fast_provider, fast_model),
+                Err(err) => startup_notices.push(format!(
+                    "[fast model skipped; using main model instead: {err}]"
+                )),
+            }
+        }
+    } else if args.mock.is_none()
         && let Some(sub_prov_raw) = non_empty_env("RECODE_SUBAGENT_PROVIDER")
             .or_else(|| settings.ui.subagent_provider.clone())
         && let Some(sub_model) =
@@ -2106,6 +2140,20 @@ async fn run_cli() -> Result<()> {
         agent.set_bounce(settings.bounce.clone());
     }
     agent.set_max_parallel_tools(usize::try_from(settings.limits.max_parallel_tools).unwrap_or(8));
+    if let Some(pct) = args.compact_at {
+        agent.set_bounce(recode_core::config::BounceSettings {
+            enabled: true,
+            threshold_percent: pct,
+        });
+    } else if args.ultraspeed && !bounce_explicit && args.mock.is_none() {
+        agent.set_bounce(recode_core::config::BounceSettings {
+            enabled: true,
+            threshold_percent: 65,
+        });
+    }
+    if args.ultraspeed {
+        agent.set_ultraspeed(true);
+    }
     if loaded_settings.as_ref().is_some_and(|loaded| {
         loaded.origin_of(&["web", "search"]).is_some()
             && loaded.settings.web.search == WebSearchBackend::Provider
@@ -2231,6 +2279,7 @@ async fn run_cli() -> Result<()> {
         read_allowed: None,
         vm: None,
         cancel: None,
+        fast_build_tools: args.ultraspeed,
     });
     let mut line_take = None;
     if !args.no_save {
@@ -2275,11 +2324,12 @@ async fn run_cli() -> Result<()> {
     }
     if !use_tui {
         eprintln!(
-            "Recodeing: permission mode: {:?}; command booth: {:?}{}{}.",
+            "Recodeing: permission mode: {:?}; command booth: {:?}{}{}{}.",
             effective_gate,
             effective_booth,
             if args.full_auto { "; full-auto" } else { "" },
             if args.no_push { "; no-push" } else { "" },
+            if args.ultraspeed { "; ultraspeed" } else { "" },
         );
     }
     let interrupts = install_interrupts()?;

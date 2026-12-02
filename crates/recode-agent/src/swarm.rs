@@ -950,6 +950,7 @@ async fn run_check(
         read_allowed: None,
         vm: check.vm.clone(),
         cancel: options.cancel.clone(),
+        fast_build_tools: false,
     });
     let call = ToolCall {
         id: if after_repair {
