@@ -1,0 +1,790 @@
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import json
+import os
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from eval.run_eval import EDIT_TOOLS, TRUNCATION_MARKERS, copy_repo
+from eval.tasks import TASKS, TaskSpec
+from eval.tasks_hard import TASKS_HARD
+
+REPOS_FILE = ROOT_DIR / "eval" / "repos.json"
+
+MODEL_MAP = {
+    "sonnet": {
+        "recode": "sonnet",
+        "claude_code": "sonnet",
+        "codex_cli": "gpt-6.2-astra",
+    },
+    "haiku": {
+        "recode": "haiku",
+        "claude_code": "haiku",
+        "codex_cli": "gpt-6.2-astra",
+    },
+}
+
+RATE_LIMIT_PATTERNS = (
+    "http 429",
+    "status 429",
+    "error 429",
+    "429 too many",
+    "rate_limit",
+    "rate limit",
+    "overloaded_error",
+    "too many requests",
+)
+USAGE_LIMIT_PATTERNS = (
+    "hit your usage limit",
+    "credit balance is too low",
+    "purchase more credits",
+    "quota exceeded",
+)
+
+
+@dataclass(frozen=True)
+class ConfigSpec:
+    name: str
+    kind: str  # "recode" | "claude_code" | "codex_cli"
+    target: str  # binary path or CLI executable
+
+
+def parse_config_spec(spec: str) -> ConfigSpec:
+    # format: name=kind:target
+    if "=" not in spec or ":" not in spec.split("=", 1)[1]:
+        raise ValueError(f"Invalid --config '{spec}'. Expected name=kind:target")
+    name, rhs = spec.split("=", 1)
+    kind, target = rhs.split(":", 1)
+    if kind not in ("recode", "claude_code", "codex_cli"):
+        raise ValueError(f"Unsupported backend kind '{kind}'")
+    target = target.strip()
+    if "/" in target and not Path(target).is_absolute():
+        target = str((Path.cwd() / target).resolve())
+    return ConfigSpec(name=name.strip(), kind=kind, target=target)
+
+
+def cli_version_of(exe: str) -> str:
+    try:
+        out = subprocess.check_output([exe, "--version"], stderr=subprocess.STDOUT, text=True, timeout=5)
+        return out.strip().splitlines()[0]
+    except Exception:
+        return "unknown"
+
+
+def _maybe_trigger_mutation(
+    task: TaskSpec,
+    workdir: Path,
+    tool_name: str,
+    args_obj: dict,
+    content: str,
+    is_error: bool,
+    mutated_count: int,
+) -> int:
+    if task.mid_task_mutation is None or is_error:
+        return mutated_count
+    should_check = (mutated_count == 0 and tool_name in ("read_file", "Read", "search_code", "Grep", "execute_command", "Bash")) or (
+        mutated_count < 2
+        and (
+            tool_name == "preview_patch"
+            or (tool_name == "patch" and (args_obj or {}).get("dry_run", True) is True)
+        )
+    )
+    if not should_check:
+        return mutated_count
+    target_rel = task.mid_task_mutation_path.lstrip("./")
+    target_name = Path(target_rel).name
+    matched = False
+    if tool_name in ("read_file", "Read"):
+        rel_arg = str((args_obj or {}).get("path") or (args_obj or {}).get("file_path") or "").lstrip("./")
+        matched = rel_arg == target_rel or rel_arg.endswith("/" + target_rel)
+        if matched and task.mid_task_trigger_substring:
+            matched = task.mid_task_trigger_substring in content
+    elif tool_name in ("search_code", "Grep", "execute_command", "Bash"):
+        args_text = json.dumps(args_obj or {}, sort_keys=True)
+        matched = (target_rel in args_text or target_name in args_text or target_rel in content or target_name in content)
+        if matched and task.mid_task_trigger_substring:
+            matched = task.mid_task_trigger_substring in content or target_rel in args_text
+    else:
+        for ed in (args_obj or {}).get("edits") or []:
+            rel_arg = str((ed or {}).get("path", "")).lstrip("./")
+            if rel_arg == target_rel or rel_arg.endswith("/" + target_rel):
+                matched = True
+                break
+    if matched:
+        task.mid_task_mutation(workdir)
+        return mutated_count + 1
+    return mutated_count
+
+
+def _detect_limit(text: str) -> str | None:
+    low = text.lower()
+    if any(p in low for p in USAGE_LIMIT_PATTERNS):
+        return "blocked_usage_limit"
+    if any(p in low for p in RATE_LIMIT_PATTERNS):
+        return "rate_limited"
+    return None
+
+
+def _run_recode_trial(
+    cfg: ConfigSpec,
+    model_alias: str,
+    task: TaskSpec,
+    workdir: Path,
+    max_requests: int,
+    timeout_s: int,
+) -> dict:
+    model_id = MODEL_MAP[model_alias]["recode"]
+    cmd = [
+        cfg.target,
+        "--provider",
+        "claude-agent",
+        "--model",
+        model_id,
+        "--no-save",
+        "--stream-json",
+        "--max-requests",
+        str(max_requests),
+        "-x",
+        task.prompt,
+    ]
+    env = os.environ.copy()
+    for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
+        env.pop(k, None)
+    local_target = workdir.parent / "cargo-target"
+    env["CARGO_TARGET_DIR"] = str(local_target if local_target.exists() else Path.home() / ".cache" / "recode-eval-cargo-target")
+
+    t0 = time.monotonic()
+    timed_out = False
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(workdir),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        stdin=subprocess.DEVNULL,
+        text=True,
+        bufsize=1,
+        env=env,
+    )
+
+    def watchdog() -> None:
+        nonlocal timed_out
+        timed_out = True
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    timer = threading.Timer(timeout_s, watchdog)
+    timer.daemon = True
+    timer.start()
+
+    metrics = {
+        "requests_used": 0,
+        "tool_calls": 0,
+        "edit_calls": 0,
+        "failed_edits": 0,
+        "truncated_outputs": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_creation_tokens": 0,
+        "runner_error": "",
+        "model_reported": model_id,
+        "mutated_mid_task": False,
+    }
+    pending_calls: dict[str, dict] = {}
+    mutated = 0
+
+    try:
+        assert proc.stdout is not None
+        for raw_line in proc.stdout:
+            line = raw_line.strip()
+            if not line or not line.startswith("{"):
+                continue
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            ev_type = ev.get("type")
+            subtype = ev.get("subtype")
+
+            if ev_type == "system" and subtype == "meter":
+                tu = ev.get("total_usage") or {}
+                if tu:
+                    metrics["input_tokens"] = int(tu.get("input_tokens") or 0)
+                    metrics["output_tokens"] = int(tu.get("output_tokens") or 0)
+                    metrics["cache_read_tokens"] = int(tu.get("cache_read_input_tokens") or 0)
+                    metrics["cache_creation_tokens"] = int(tu.get("cache_creation_input_tokens") or 0)
+            elif ev_type == "assistant":
+                metrics["requests_used"] += 1
+                msg = ev.get("message") or {}
+                if msg.get("model"):
+                    metrics["model_reported"] = str(msg["model"])
+                for blk in msg.get("content") or []:
+                    if blk.get("type") == "tool_use":
+                        cid = blk.get("id", "")
+                        pending_calls[cid] = {
+                            "name": blk.get("name", ""),
+                            "args": blk.get("input", {}),
+                        }
+            elif ev_type == "system" and subtype == "tool_started":
+                cid = ev.get("tool_use_id", "")
+                if cid not in pending_calls:
+                    pending_calls[cid] = {
+                        "name": ev.get("name", ""),
+                        "args": ev.get("input", {}),
+                    }
+            elif ev_type == "user":
+                msg = ev.get("message") or {}
+                tool_meta = ev.get("tool") or {}
+                for blk in msg.get("content") or []:
+                    if blk.get("type") == "tool_result":
+                        cid = blk.get("tool_use_id", "")
+                        meta = pending_calls.pop(cid, {"name": tool_meta.get("name", ""), "args": {}})
+                        content = blk.get("content", "")
+                        if isinstance(content, list):
+                            content = "\n".join(p.get("text", "") for p in content if isinstance(p, dict))
+                        elif not isinstance(content, str):
+                            content = json.dumps(content)
+                        is_error = bool(blk.get("is_error"))
+                        metrics["tool_calls"] += 1
+                        if any(m in content for m in TRUNCATION_MARKERS):
+                            metrics["truncated_outputs"] += 1
+                        if meta["name"] in EDIT_TOOLS:
+                            metrics["edit_calls"] += 1
+                            if is_error:
+                                metrics["failed_edits"] += 1
+                        mutated = _maybe_trigger_mutation(
+                            task, workdir, meta["name"], meta.get("args") or {}, content, is_error, mutated
+                        )
+                        if mutated > 0:
+                            metrics["mutated_mid_task"] = True
+            elif ev_type == "result":
+                metrics["requests_used"] = int(ev.get("num_turns") or metrics["requests_used"])
+                tu = ev.get("usage") or {}
+                if tu:
+                    metrics["input_tokens"] = int(tu.get("input_tokens") or metrics["input_tokens"])
+                    metrics["output_tokens"] = int(tu.get("output_tokens") or metrics["output_tokens"])
+                    metrics["cache_read_tokens"] = int(tu.get("cache_read_input_tokens") or metrics["cache_read_tokens"])
+                    metrics["cache_creation_tokens"] = int(tu.get("cache_creation_input_tokens") or metrics["cache_creation_tokens"])
+                if ev.get("is_error"):
+                    metrics["runner_error"] = str(ev.get("error") or "execution_error")
+    finally:
+        timer.cancel()
+        stderr_text = proc.stderr.read() if proc.stderr else ""
+        proc.wait()
+
+    if timed_out:
+        metrics["runner_error"] = "timeout"
+    elif not metrics["runner_error"]:
+        lim = _detect_limit(stderr_text)
+        if lim:
+            metrics["runner_error"] = f"{lim}: {stderr_text[-300:]}"
+        elif proc.returncode != 0 and stderr_text:
+            metrics["runner_error"] = f"exit_{proc.returncode}: {stderr_text[-300:]}"
+        elif proc.returncode != 0:
+            metrics["runner_error"] = f"exit_{proc.returncode}"
+
+    metrics["wall_time_s"] = round(time.monotonic() - t0, 3)
+    metrics["cap_hit"] = metrics["requests_used"] >= max_requests
+    return metrics
+
+
+def _run_claude_code_trial(
+    cfg: ConfigSpec,
+    model_alias: str,
+    task: TaskSpec,
+    workdir: Path,
+    max_requests: int,
+    timeout_s: int,
+) -> dict:
+    model_arg = MODEL_MAP[model_alias]["claude_code"]
+    cmd = [
+        cfg.target,
+        "-p",
+        "--model",
+        model_arg,
+        "--setting-sources",
+        "local",
+        "--strict-mcp-config",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--no-session-persistence",
+        "--dangerously-skip-permissions",
+        task.prompt,
+    ]
+    env = os.environ.copy()
+    for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
+        env.pop(k, None)
+    local_target = workdir.parent / "cargo-target"
+    env["CARGO_TARGET_DIR"] = str(local_target if local_target.exists() else Path.home() / ".cache" / "recode-eval-cargo-target")
+
+    t0 = time.monotonic()
+    timed_out = False
+    cap_killed = False
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(workdir),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        stdin=subprocess.DEVNULL,
+        text=True,
+        bufsize=1,
+        env=env,
+    )
+
+    def watchdog() -> None:
+        nonlocal timed_out
+        timed_out = True
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    timer = threading.Timer(timeout_s, watchdog)
+    timer.daemon = True
+    timer.start()
+
+    metrics = {
+        "requests_used": 0,
+        "tool_calls": 0,
+        "edit_calls": 0,
+        "failed_edits": 0,
+        "truncated_outputs": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_creation_tokens": 0,
+        "runner_error": "",
+        "model_reported": model_arg,
+        "mutated_mid_task": False,
+    }
+    seen_assistant_msg_ids: set[str] = set()
+    pending_calls: dict[str, dict] = {}
+    mutated = 0
+
+    try:
+        assert proc.stdout is not None
+        for raw_line in proc.stdout:
+            line = raw_line.strip()
+            if not line or not line.startswith("{"):
+                continue
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            ev_type = ev.get("type")
+            if ev_type == "system" and ev.get("subtype") == "init":
+                if ev.get("model"):
+                    metrics["model_reported"] = str(ev["model"])
+            elif ev_type == "assistant":
+                msg = ev.get("message") or {}
+                if msg.get("model"):
+                    metrics["model_reported"] = str(msg["model"])
+                mid = msg.get("id") or f"idx_{len(seen_assistant_msg_ids)}"
+                if mid not in seen_assistant_msg_ids:
+                    seen_assistant_msg_ids.add(mid)
+                    metrics["requests_used"] = len(seen_assistant_msg_ids)
+                for blk in msg.get("content") or []:
+                    if blk.get("type") == "tool_use":
+                        cid = blk.get("id", "")
+                        pending_calls[cid] = {
+                            "name": blk.get("name", ""),
+                            "args": blk.get("input", {}),
+                        }
+                if metrics["requests_used"] >= max_requests:
+                    # Allow current tool round to run only up to strict turn cap
+                    if metrics["requests_used"] > max_requests:
+                        cap_killed = True
+                        proc.kill()
+                        break
+            elif ev_type == "user":
+                msg = ev.get("message") or {}
+                for blk in msg.get("content") or []:
+                    if blk.get("type") == "tool_result":
+                        cid = blk.get("tool_use_id", "")
+                        meta = pending_calls.pop(cid, {"name": "", "args": {}})
+                        content = blk.get("content", "")
+                        if isinstance(content, list):
+                            content = "\n".join(p.get("text", "") for p in content if isinstance(p, dict))
+                        elif not isinstance(content, str):
+                            content = json.dumps(content)
+                        is_error = bool(blk.get("is_error"))
+                        metrics["tool_calls"] += 1
+                        if meta["name"] in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+                            metrics["edit_calls"] += 1
+                            if is_error:
+                                metrics["failed_edits"] += 1
+                        if "truncated" in content.lower():
+                            metrics["truncated_outputs"] += 1
+                        mutated = _maybe_trigger_mutation(
+                            task, workdir, meta["name"], meta.get("args") or {}, content, is_error, mutated
+                        )
+                        if mutated > 0:
+                            metrics["mutated_mid_task"] = True
+            elif ev_type == "result":
+                metrics["requests_used"] = int(ev.get("num_turns") or metrics["requests_used"])
+                tu = ev.get("usage") or {}
+                if tu:
+                    metrics["input_tokens"] = int(tu.get("input_tokens") or 0)
+                    metrics["output_tokens"] = int(tu.get("output_tokens") or 0)
+                    metrics["cache_read_tokens"] = int(tu.get("cache_read_input_tokens") or 0)
+                    metrics["cache_creation_tokens"] = int(tu.get("cache_creation_input_tokens") or 0)
+                if ev.get("is_error"):
+                    err_txt = str(ev.get("result") or ev.get("error") or "claude_error")
+                    metrics["runner_error"] = err_txt[:400]
+    finally:
+        timer.cancel()
+        stderr_text = proc.stderr.read() if proc.stderr else ""
+        proc.wait()
+
+    if timed_out:
+        metrics["runner_error"] = "timeout"
+    elif cap_killed:
+        metrics["runner_error"] = f"cap_hit ({max_requests} requests)"
+    elif stderr_text and not metrics["runner_error"]:
+        lim = _detect_limit(stderr_text)
+        if lim:
+            metrics["runner_error"] = f"{lim}: {stderr_text[-300:]}"
+
+    metrics["wall_time_s"] = round(time.monotonic() - t0, 3)
+    metrics["cap_hit"] = cap_killed or metrics["requests_used"] >= max_requests
+    return metrics
+
+
+def _run_codex_cli_trial(
+    cfg: ConfigSpec,
+    model_alias: str,
+    task: TaskSpec,
+    workdir: Path,
+    max_requests: int,
+    timeout_s: int,
+) -> dict:
+    model_id = MODEL_MAP[model_alias]["codex_cli"]
+    cmd = [
+        cfg.target,
+        "exec",
+        "--json",
+        "--ephemeral",
+        "--skip-git-repo-check",
+        "--sandbox",
+        "workspace-write",
+        task.prompt,
+    ]
+    env = os.environ.copy()
+    env["CARGO_TARGET_DIR"] = str(Path.home() / ".cache" / "recode-eval-cargo-target")
+
+    t0 = time.monotonic()
+    proc = subprocess.run(
+        cmd,
+        cwd=str(workdir),
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        timeout=timeout_s,
+        env=env,
+    )
+    msg_err = ""
+    for line in (proc.stdout or "").splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if ev.get("type") in ("error", "turn.failed"):
+            err = ev.get("error", {})
+            msg_err = err.get("message") if isinstance(err, dict) else str(ev.get("message") or err)
+    if not msg_err and proc.returncode != 0:
+        msg_err = (proc.stderr or proc.stdout or f"exit {proc.returncode}")[-400:]
+    return {
+        "requests_used": 0,
+        "tool_calls": 0,
+        "edit_calls": 0,
+        "failed_edits": 0,
+        "truncated_outputs": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_creation_tokens": 0,
+        "runner_error": msg_err,
+        "model_reported": model_id,
+        "mutated_mid_task": False,
+        "wall_time_s": round(time.monotonic() - t0, 3),
+        "cap_hit": False,
+    }
+
+
+def execute_one_trial(
+    cfg: ConfigSpec,
+    cli_ver: str,
+    model_alias: str,
+    task: TaskSpec,
+    suite_name: str,
+    run_idx: int,
+    repos: dict,
+    max_requests: int,
+    timeout_s: int,
+) -> dict:
+    temp_root = Path(tempfile.mkdtemp(prefix=f"v2-{cfg.name}-{task.id}-r{run_idx}-"))
+    workdir = temp_root / task.repo
+    try:
+        copy_repo(Path(repos[task.repo]["path"]), workdir)
+        if task.repo == "recodeing":
+            cache_target = Path.home() / ".cache" / "recode-eval-cargo-target"
+            if cache_target.exists():
+                copy_repo(cache_target, temp_root / "cargo-target")
+        task.setup(workdir)
+        if suite_name == "hard":
+            git_dir = workdir / ".git"
+            if git_dir.exists():
+                shutil.rmtree(git_dir, ignore_errors=True)
+
+        if cfg.kind == "recode":
+            metrics = _run_recode_trial(cfg, model_alias, task, workdir, max_requests, timeout_s)
+        elif cfg.kind == "claude_code":
+            metrics = _run_claude_code_trial(cfg, model_alias, task, workdir, max_requests, timeout_s)
+        else:
+            metrics = _run_codex_cli_trial(cfg, model_alias, task, workdir, max_requests, timeout_s)
+
+        lim = _detect_limit(metrics.get("runner_error", ""))
+        try:
+            passed_1, detail_1 = task.verify(workdir)
+            passed_2, detail_2 = task.verify(workdir)
+            grader_consistent = bool(passed_1) == bool(passed_2)
+        except subprocess.TimeoutExpired:
+            passed_1, detail_1 = False, "verifier timed out (possible top-level I/O hang on import)"
+            passed_2, detail_2 = False, detail_1
+            grader_consistent = True
+
+        in_tok = int(metrics["input_tokens"])
+        out_tok = int(metrics["output_tokens"])
+        cr_tok = int(metrics["cache_read_tokens"])
+        cc_tok = int(metrics["cache_creation_tokens"])
+        cached_tok = cr_tok + cc_tok
+        total_tok = in_tok + out_tok + cached_tok
+
+        if lim == "blocked_usage_limit":
+            status = "blocked_usage_limit"
+            taxonomy = "BLOCKED_USAGE_LIMIT"
+        elif lim == "rate_limited":
+            status = "rate_limited"
+            taxonomy = "rate_limited"
+        elif metrics["runner_error"] == "timeout":
+            status = "completed"
+            taxonomy = "timeout"
+        elif metrics["cap_hit"] and not passed_1:
+            status = "completed"
+            taxonomy = "cap_hit"
+        elif metrics["runner_error"] and not passed_1:
+            status = "completed"
+            taxonomy = "runner_error"
+        elif not passed_1:
+            status = "completed"
+            taxonomy = "failed_verification"
+        else:
+            status = "completed"
+            taxonomy = "ok"
+
+        ec = int(metrics["edit_calls"])
+        tc = int(metrics["tool_calls"])
+        return {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "status": status,
+            "error_taxonomy": taxonomy,
+            "config": cfg.name,
+            "backend": cfg.kind,
+            "cli_version": cli_ver,
+            "model_alias": model_alias,
+            "model_reported": metrics["model_reported"],
+            "suite": suite_name,
+            "task_id": task.id,
+            "category": task.category,
+            "repo": task.repo,
+            "run_idx": run_idx,
+            "passed": bool(passed_1),
+            "passed_recheck": bool(passed_2),
+            "grader_consistent": grader_consistent,
+            "verify_detail": detail_1[:400],
+            "verify_recheck_detail": "" if grader_consistent else detail_2[:400],
+            "requests_used": int(metrics["requests_used"]),
+            "max_requests": max_requests,
+            "cap_hit": bool(metrics["cap_hit"]),
+            "tool_calls": tc,
+            "edit_calls": ec,
+            "failed_edits": int(metrics["failed_edits"]),
+            "failed_edit_rate_pct": round(int(metrics["failed_edits"]) / ec * 100.0, 2) if ec else 0.0,
+            "truncated_outputs": int(metrics["truncated_outputs"]),
+            "truncated_output_rate_pct": round(int(metrics["truncated_outputs"]) / tc * 100.0, 2) if tc else 0.0,
+            "input_tokens": in_tok,
+            "output_tokens": out_tok,
+            "cache_read_tokens": cr_tok,
+            "cache_creation_tokens": cc_tok,
+            "cached_tokens": cached_tok,
+            "total_tokens": total_tok,
+            "wall_time_s": metrics["wall_time_s"],
+            "mutated_mid_task": bool(metrics["mutated_mid_task"]),
+            "runner_error": metrics.get("runner_error", ""),
+        }
+    finally:
+        shutil.rmtree(temp_root, ignore_errors=True)
+
+
+def load_completed(jsonl_path: Path) -> dict[tuple[str, str, str, int], dict]:
+    records: dict[tuple[str, str, str, int], dict] = {}
+    if not jsonl_path.exists():
+        return records
+    for line in jsonl_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        key = (row["config"], row["model_alias"], row["task_id"], int(row["run_idx"]))
+        records[key] = row
+    return records
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Resumable interleaved V2 evaluation matrix runner")
+    parser.add_argument("--out-dir", required=True, help="Output directory (stores trials.jsonl)")
+    parser.add_argument("--configs", nargs="+", required=True, help="name=kind:target entries")
+    parser.add_argument("--models", nargs="+", default=["sonnet"], choices=["sonnet", "haiku"])
+    parser.add_argument("--suite", default="all", choices=["floor", "hard", "all"])
+    parser.add_argument("--tasks", default="", help="Optional comma-separated task ID filter")
+    parser.add_argument("--runs", type=int, default=5)
+    parser.add_argument("--max-requests", type=int, default=60)
+    parser.add_argument("--timeout", type=int, default=360)
+    parser.add_argument("--concurrency", type=int, default=2)
+    parser.add_argument("--seed", type=int, default=20261201)
+    parser.add_argument("--no-interleave", action="store_true")
+    args = parser.parse_args()
+
+    repos = json.loads(REPOS_FILE.read_text(encoding="utf-8"))
+    configs = [parse_config_spec(c) for c in args.configs]
+    cli_versions = {c.name: cli_version_of(c.target) for c in configs}
+
+    task_entries: list[tuple[str, TaskSpec]] = []
+    if args.suite in ("floor", "all"):
+        task_entries.extend(("floor", t) for t in TASKS)
+    if args.suite in ("hard", "all"):
+        task_entries.extend(("hard", t) for t in TASKS_HARD)
+    if args.tasks:
+        wanted = {x.strip() for x in args.tasks.split(",") if x.strip()}
+        task_entries = [(s, t) for s, t in task_entries if t.id in wanted]
+
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    jsonl_path = out_dir / "trials.jsonl"
+
+    existing = load_completed(jsonl_path)
+
+    # Build randomized block schedule: for each model -> run_idx -> task -> shuffled configs
+    rng = random.Random(args.seed)
+    schedule: list[tuple[ConfigSpec, str, str, TaskSpec, int]] = []
+    for model_alias in args.models:
+        for run_idx in range(args.runs):
+            block_tasks = list(task_entries)
+            if not args.no_interleave:
+                rng.shuffle(block_tasks)
+            for suite_name, task in block_tasks:
+                cfgs = list(configs)
+                if not args.no_interleave:
+                    rng.shuffle(cfgs)
+                for cfg in cfgs:
+                    key = (cfg.name, model_alias, task.id, run_idx)
+                    prev = existing.get(key)
+                    if prev and prev.get("status") in ("completed", "blocked_usage_limit"):
+                        continue
+                    schedule.append((cfg, model_alias, suite_name, task, run_idx))
+
+    print(
+        f"[matrix] pending={len(schedule)} (already done={len(existing)}) "
+        f"configs={[c.name for c in configs]} models={args.models} runs={args.runs} max_requests={args.max_requests}",
+        flush=True,
+    )
+    if not schedule:
+        return 0
+
+    write_lock = threading.Lock()
+    blocked_flag = threading.Event()
+    consec_rate_limits = 0
+
+    def run_with_backoff(item: tuple[ConfigSpec, str, str, TaskSpec, int]) -> dict:
+        cfg, model_alias, suite_name, task, run_idx = item
+        if blocked_flag.is_set():
+            return {"status": "skipped_after_block"}
+        delays = [15, 30, 60]
+        rec: dict = {}
+        for attempt in range(len(delays) + 1):
+            rec = execute_one_trial(
+                cfg,
+                cli_versions[cfg.name],
+                model_alias,
+                task,
+                suite_name,
+                run_idx,
+                repos,
+                args.max_requests,
+                args.timeout,
+            )
+            if rec["status"] != "rate_limited":
+                break
+            if attempt < len(delays):
+                wait_s = delays[attempt]
+                print(
+                    f"[429 backoff] {cfg.name}/{model_alias}/{task.id}#r{run_idx} sleeping {wait_s}s",
+                    flush=True,
+                )
+                time.sleep(wait_s)
+        with write_lock:
+            nonlocal consec_rate_limits
+            if rec["status"] == "rate_limited":
+                consec_rate_limits += 1
+                if consec_rate_limits >= 4:
+                    blocked_flag.set()
+            else:
+                consec_rate_limits = 0
+            with jsonl_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+        mark = "PASS" if rec.get("passed") else rec.get("error_taxonomy", "FAIL")
+        print(
+            f"[{mark}] {cfg.name} {model_alias} {task.id}#r{run_idx} "
+            f"req={rec.get('requests_used')}/{args.max_requests} tok={rec.get('total_tokens')} "
+            f"t={rec.get('wall_time_s')}s",
+            flush=True,
+        )
+        return rec
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.concurrency)) as pool:
+        futs = [pool.submit(run_with_backoff, item) for item in schedule]
+        for fut in concurrent.futures.as_completed(futs):
+            fut.result()
+
+    if blocked_flag.is_set():
+        print("[matrix] STOPPED EARLY due to persistent rate limiting (BLOCKED_RATE_LIMIT); trials saved.", flush=True)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

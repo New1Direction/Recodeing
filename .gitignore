@@ -36,3 +36,7 @@ secrets.json
 crates/recode-server/ui/node_modules/
 /dist-web/
 /.cache/
+/eval/bins/
+/eval/runs_v2/*/
+!/eval/runs_v2/*/results.json
+!/eval/runs_v2/*/summary.json
