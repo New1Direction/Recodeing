@@ -1,0 +1,38 @@
+{
+  "click": {
+    "url": "https://github.com/pallets/click.git",
+    "path": "/Users/clubpenguin/.cache/recode-eval-repos/click",
+    "sha": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+    "files": 179
+  },
+  "itsdangerous": {
+    "url": "https://github.com/pallets/itsdangerous.git",
+    "path": "/Users/clubpenguin/.cache/recode-eval-repos/itsdangerous",
+    "sha": "672971d66a2ef9f85151e53283113f33d642dabd",
+    "files": 50
+  },
+  "markupsafe": {
+    "url": "https://github.com/pallets/markupsafe.git",
+    "path": "/Users/clubpenguin/.cache/recode-eval-repos/markupsafe",
+    "sha": "4e111271b1494995708a9e878a10829b5e10c7ba",
+    "files": 47
+  },
+  "lodash": {
+    "url": "https://github.com/lodash/lodash.git",
+    "path": "/Users/clubpenguin/.cache/recode-eval-repos/lodash",
+    "sha": "2b5e6f7399a7b48005140b5d5c6bc6c0e62919a8",
+    "files": 160
+  },
+  "node": {
+    "url": "https://github.com/nodejs/node.git",
+    "path": "/Users/clubpenguin/.cache/recode-eval-repos/node",
+    "sha": "020cb3ce4e10989b6a98c756993b1bb26ddf9e77",
+    "files": 57247
+  },
+  "recodeing": {
+    "url": "/Users/clubpenguin/Documents/Projects/Recodeing",
+    "path": "/Users/clubpenguin/.cache/recode-eval-repos/recodeing",
+    "sha": "5793e881adc604c2358e862498d4baac33e86b81",
+    "files": 846
+  }
+}
