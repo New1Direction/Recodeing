@@ -1097,8 +1097,12 @@ fn patch_can_update_a_larger_file_with_a_bounded_diff() {
         json!([{"path":"large.rs", "old_text":"fn old_name()", "new_text":"fn new_name()"}]),
     );
     assert!(!result.is_error, "{}", result.text());
-    assert!(result.text().contains("-fn old_name()"));
-    assert!(result.text().contains("+fn new_name()"));
+    assert!(result.text().starts_with("Applied "));
+    assert!(matches!(
+        result.display,
+        Some(recode_core::Display::Diff { ref unified, .. })
+            if unified.contains("-fn old_name()") && unified.contains("+fn new_name()")
+    ));
     assert_eq!(
         std::fs::read_to_string(root.join("large.rs")).unwrap(),
         format!("{prefix}fn new_name() {{}}\n")
@@ -1573,8 +1577,12 @@ fn edit_can_match_line_endings_and_indentation_without_changing_file_style() {
         std::fs::read_to_string(&path).unwrap(),
         "fn main() {\r\n    if ready {\r\n        new();\r\n    }\r\n}\r\n"
     );
-    assert!(result.text().contains("-        old();"));
-    assert!(result.text().contains("+        new();"));
+    assert!(result.text().starts_with("Applied "));
+    assert!(matches!(
+        result.display,
+        Some(recode_core::Display::Diff { ref unified, .. })
+            if unified.contains("-        old();") && unified.contains("+        new();")
+    ));
 }
 
 #[test]
@@ -1619,7 +1627,11 @@ fn exact_edit_preserves_crlf_when_inserting_new_lines() {
         std::fs::read_to_string(path).unwrap(),
         "first\r\nnew\r\nsecond\r\nlast\r\n"
     );
-    assert!(result.text().contains("+second"));
+    assert!(result.text().starts_with("Applied "));
+    assert!(matches!(
+        result.display,
+        Some(recode_core::Display::Diff { ref unified, .. }) if unified.contains("+second")
+    ));
 }
 
 #[test]

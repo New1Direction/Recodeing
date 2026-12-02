@@ -84,17 +84,17 @@ pub fn specs() -> Vec<ToolSpec> {
         ),
         ToolSpec::builtin(
             "patch",
-            "Edit, create, or delete one or more UTF-8 project files (up to 8 files, 32 replacements, 8 MiB per file). Read every existing file first. Call with dry_run=true to preview the unified diff and get a review_id, then call with dry_run=false and that review_id to apply.",
+            "Edit, create, or delete one or more UTF-8 project files (up to 8 files, 32 replacements, 8 MiB per file). Read every existing file first. Call with dry_run=true to preview the unified diff and get a single-use review_id, then call with dry_run=false and that review_id to apply (edits may be omitted when reusing review_id).",
             json!({
                 "type":"object",
                 "properties":{
-                    "dry_run":{"type":"boolean", "description":"true returns the diff and review_id without writing; false applies the patch and requires review_id."},
+                    "dry_run":{"type":"boolean", "description":"true returns the diff and review_id without writing; false applies the patch using review_id (edits optional if review_id is cached)."},
                     "edits":patch_edits,
                     "review_id":{"type":"string","minLength":64,"maxLength":64},
                     "diff_offset":{"type":"integer","minimum":0},
                     "diff_limit":{"type":"integer","minimum":PATCH_PREVIEW_MIN_BYTES,"maximum":PATCH_MAX_DIFF_BYTES}
                 },
-                "required":["dry_run","edits"],
+                "required":["dry_run"],
                 "additionalProperties":false
             }),
             Effect::NonIdempotentEffect,

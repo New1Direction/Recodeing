@@ -10,9 +10,13 @@ use super::{
 use crate::command::ExecutionOptions;
 use recode_core::{Display, ToolOutput};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Maximum number of distinct files in one patch.
 // Gate approvals list at most eight write paths, so every requested path remains visible.
@@ -29,8 +33,155 @@ pub const PATCH_MAX_DIFF_BYTES: usize = 24 * 1024;
 pub const PATCH_PREVIEW_DEFAULT_BYTES: usize = 8 * 1024;
 /// Smallest page size: enough to include any single UTF-8 character.
 pub const PATCH_PREVIEW_MIN_BYTES: usize = 4;
-/// Format of the content-bound, unauthenticated preview identity.
-pub const PATCH_REVIEW_FORMAT: &str = "recode-patch-review@v3";
+/// Format of the cryptographically bound, single-use preview review identity.
+pub const PATCH_REVIEW_FORMAT: &str = "recode-patch-review@v4";
+const PATCH_REVIEW_CACHE_MAX_ENTRIES: usize = 64;
+const PATCH_REVIEW_TTL_SECS: u64 = 300;
+const UNIFIED_DIFF_CONTEXT_LINES: u32 = 1;
+
+static NEXT_REVIEW_NONCE: AtomicU64 = AtomicU64::new(1);
+
+type PreImageHashes = BTreeMap<String, Option<[u8; 32]>>;
+
+struct ReviewEntry {
+    review_id: String,
+    root: PathBuf,
+    nonce: u64,
+    created_at: Instant,
+    consumed: bool,
+    pre_image_hashes: PreImageHashes,
+    patches_sha256: [u8; 32],
+    edits_json: Value,
+}
+
+#[derive(Default)]
+struct ReviewCache {
+    entries: Vec<ReviewEntry>,
+}
+
+fn review_cache() -> &'static Mutex<ReviewCache> {
+    static CACHE: OnceLock<Mutex<ReviewCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(ReviewCache::default()))
+}
+
+fn next_review_nonce() -> u64 {
+    let seq = NEXT_REVIEW_NONCE.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    seq.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ nanos
+}
+
+impl ReviewCache {
+    fn prune_expired(&mut self, now: Instant, ttl: Duration) {
+        self.entries
+            .retain(|entry| now.saturating_duration_since(entry.created_at) <= ttl);
+    }
+
+    fn store(&mut self, entry: ReviewEntry, now: Instant, ttl: Duration) {
+        self.prune_expired(now, ttl);
+        self.entries.retain(|e| e.review_id != entry.review_id);
+        while self.entries.len() >= PATCH_REVIEW_CACHE_MAX_ENTRIES {
+            if let Some(idx) = self.entries.iter().position(|e| e.consumed) {
+                self.entries.remove(idx);
+            } else {
+                self.entries.remove(0);
+            }
+        }
+        self.entries.push(entry);
+    }
+
+    fn lookup_edits(
+        &mut self,
+        id: &str,
+        root: &Path,
+        now: Instant,
+        ttl: Duration,
+    ) -> Result<Value, &'static str> {
+        self.prune_expired(now, ttl);
+        let Some(entry) = self.entries.iter().find(|e| e.review_id == id) else {
+            return Err(
+                "the review_id is unknown or expired; run patch(dry_run=true) for a fresh preview",
+            );
+        };
+        if entry.root != root {
+            return Err(
+                "the review_id belongs to a different project directory; run patch(dry_run=true)",
+            );
+        }
+        if entry.consumed {
+            return Err(
+                "this review_id was already used; run patch(dry_run=true) for a fresh preview",
+            );
+        }
+        Ok(entry.edits_json.clone())
+    }
+
+    fn precheck(
+        &mut self,
+        id: &str,
+        root: &Path,
+        patches_sha256: [u8; 32],
+        now: Instant,
+        ttl: Duration,
+    ) -> Result<(u64, PreImageHashes), &'static str> {
+        self.prune_expired(now, ttl);
+        let Some(entry) = self.entries.iter().find(|e| e.review_id == id) else {
+            return Err(
+                "the review_id is unknown or expired; run patch(dry_run=true) for a fresh preview",
+            );
+        };
+        if entry.root != root {
+            return Err(
+                "the review_id belongs to a different project directory; run patch(dry_run=true)",
+            );
+        }
+        if entry.consumed {
+            return Err(
+                "this review_id was already used; run patch(dry_run=true) for a fresh preview",
+            );
+        }
+        if entry.patches_sha256 != patches_sha256 {
+            return Err(
+                "the patch edits do not match this review_id; run patch(dry_run=true) for a fresh preview",
+            );
+        }
+        Ok((entry.nonce, entry.pre_image_hashes.clone()))
+    }
+
+    fn invalidate(&mut self, id: &str) {
+        self.entries.retain(|e| e.review_id != id);
+    }
+
+    fn consume(
+        &mut self,
+        id: &str,
+        root: &Path,
+        patches_sha256: [u8; 32],
+        now: Instant,
+        ttl: Duration,
+    ) -> Result<(), &'static str> {
+        self.prune_expired(now, ttl);
+        let Some(entry) = self.entries.iter_mut().find(|e| e.review_id == id) else {
+            return Err(
+                "the review_id is unknown or expired; run patch(dry_run=true) for a fresh preview",
+            );
+        };
+        if entry.root != root || entry.patches_sha256 != patches_sha256 {
+            return Err(
+                "the review_id does not match the project or patch inputs; run patch(dry_run=true)",
+            );
+        }
+        if entry.consumed {
+            return Err(
+                "this review_id was already used; run patch(dry_run=true) for a fresh preview",
+            );
+        }
+        entry.consumed = true;
+        Ok(())
+    }
+}
 
 #[derive(Clone)]
 struct Replacement {
@@ -54,9 +205,12 @@ struct Edit {
 pub(super) struct PreparedPatch {
     dry_run: bool,
     edits: Vec<Edit>,
+    edits_json: Option<Value>,
+    patches_sha256: [u8; 32],
     review_id: Option<String>,
     diff_offset: usize,
     diff_limit: usize,
+    cache_error: Option<&'static str>,
 }
 
 enum CandidateKind {
@@ -96,11 +250,9 @@ fn unsafe_path_text(text: &str) -> bool {
 
 pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, String> {
     let object = input.as_object().ok_or("input must be an object")?;
-    if !object.contains_key("edits")
-        || object.keys().any(|key| {
-            !["dry_run", "edits", "review_id", "diff_offset", "diff_limit"].contains(&key.as_str())
-        })
-    {
+    if object.keys().any(|key| {
+        !["dry_run", "edits", "review_id", "diff_offset", "diff_limit"].contains(&key.as_str())
+    }) {
         return Err("unexpected patch input field".into());
     }
     let dry_run = match object.get("dry_run") {
@@ -125,6 +277,9 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
                 .into(),
         );
     }
+    if dry_run && !object.contains_key("edits") {
+        return Err("dry_run=true requires an edits array".into());
+    }
     if !dry_run && (object.contains_key("diff_offset") || object.contains_key("diff_limit")) {
         return Err("apply (dry_run=false) does not accept preview page fields".into());
     }
@@ -146,7 +301,55 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
             .filter(|limit| (PATCH_PREVIEW_MIN_BYTES..=PATCH_MAX_DIFF_BYTES).contains(limit))
             .ok_or("diff_limit is outside the supported page size")?,
     };
-    let entries = object["edits"].as_array().ok_or("edits must be an array")?;
+
+    let edits_val = match object.get("edits") {
+        Some(val) => val.clone(),
+        None => {
+            let Some(id) = &review_id else {
+                return Err("edits array is required".into());
+            };
+            let lookup = {
+                let mut guard = review_cache().lock().unwrap_or_else(|e| e.into_inner());
+                guard.lookup_edits(
+                    id,
+                    root,
+                    Instant::now(),
+                    Duration::from_secs(PATCH_REVIEW_TTL_SECS),
+                )
+            };
+            match lookup {
+                Ok(cached) => cached,
+                Err(msg) => {
+                    return Ok(PreparedPatch {
+                        dry_run,
+                        edits: Vec::new(),
+                        edits_json: None,
+                        patches_sha256: [0; 32],
+                        review_id,
+                        diff_offset,
+                        diff_limit,
+                        cache_error: Some(msg),
+                    });
+                }
+            }
+        }
+    };
+    let entries = edits_val.as_array().ok_or("edits must be an array")?;
+    let edits = parse_edits(entries, root)?;
+    let patches_sha256 = compute_patches_sha256(&edits)?;
+    Ok(PreparedPatch {
+        dry_run,
+        edits,
+        edits_json: Some(edits_val),
+        patches_sha256,
+        review_id,
+        diff_offset,
+        diff_limit,
+        cache_error: None,
+    })
+}
+
+fn parse_edits(entries: &[Value], root: &Path) -> Result<Vec<Edit>, String> {
     if entries.is_empty() || entries.len() > PATCH_MAX_REPLACEMENTS {
         return Err(format!(
             "provide between 1 and {PATCH_MAX_EDITS} file edits"
@@ -332,13 +535,38 @@ pub(super) fn prepare(input: &Value, root: &Path) -> Result<PreparedPatch, Strin
             });
         }
     }
-    Ok(PreparedPatch {
-        dry_run,
-        edits,
-        review_id,
-        diff_offset,
-        diff_limit,
-    })
+    Ok(edits)
+}
+
+fn compute_patches_sha256(edits: &[Edit]) -> Result<[u8; 32], String> {
+    let mut rows = Vec::with_capacity(edits.len());
+    for edit in edits {
+        let path = safe_label(&edit.relative)?;
+        let row = match &edit.kind {
+            EditKind::Update(reps) => json!([
+                "update",
+                path,
+                reps.iter()
+                    .map(|r| json!([&r.old, &r.new, r.replace_all]))
+                    .collect::<Vec<_>>()
+            ]),
+            EditKind::Create(content) => json!(["create", path, content]),
+            EditKind::Delete => json!(["delete", path]),
+        };
+        rows.push(row);
+    }
+    let encoded = serde_json::to_vec(&rows).map_err(|_| "cannot hash patch edits")?;
+    Ok(recode_ffi::sha256(&encoded))
+}
+
+fn count_edit_operations(edits: &[Edit]) -> usize {
+    edits
+        .iter()
+        .map(|edit| match &edit.kind {
+            EditKind::Update(reps) => reps.len(),
+            EditKind::Create(_) | EditKind::Delete => 1,
+        })
+        .sum()
 }
 
 fn parse_replacement(
@@ -385,6 +613,15 @@ fn cancelled(options: &ExecutionOptions) -> bool {
 fn safe_label(path: &Path) -> Result<String, String> {
     let text = path.to_str().ok_or("patch path is not UTF-8")?;
     crate::encode_display_text(text)
+}
+
+struct PreparedApply {
+    candidates: Vec<Candidate>,
+    preview_text: String,
+    truncated: bool,
+    added: u32,
+    removed: u32,
+    edit_count: usize,
 }
 
 impl PreparedPatch {
@@ -567,11 +804,12 @@ impl PreparedPatch {
                             "patched {label} contains recognized credential-like text"
                         ));
                     }
-                    let diff = recode_ffi::diff_unified(
+                    let diff = recode_ffi::diff_unified_with_context(
                         original.as_bytes(),
                         updated.as_bytes(),
                         "before",
                         "after",
+                        UNIFIED_DIFF_CONTEXT_LINES,
                     )
                     .map_err(|_| format!("cannot prepare a diff for {label}"))?;
                     let diff = crate::redact_complete_output(&diff.text)?;
@@ -593,54 +831,144 @@ impl PreparedPatch {
         Ok(candidates)
     }
 
-    pub(super) fn run(&self, root: &Path, options: &ExecutionOptions) -> ToolOutput {
-        let candidates = match self.candidates(root, options) {
-            Ok(candidates) => candidates,
-            Err(message) => return known_error(message, cancelled(options)),
-        };
+    fn precheck_and_prepare_apply(
+        &self,
+        root: &Path,
+        options: &ExecutionOptions,
+        preview_verb: &str,
+    ) -> Result<PreparedApply, Box<ToolOutput>> {
+        if cancelled(options) {
+            return Err(Box::new(known_error(
+                "patch cancelled before writing",
+                true,
+            )));
+        }
+        if let Some(reason) = self.cache_error {
+            return Err(Box::new(known_error_code(
+                reason,
+                "patch_review_changed",
+                false,
+            )));
+        }
+        let now = Instant::now();
+        let ttl = Duration::from_secs(PATCH_REVIEW_TTL_SECS);
+        let expected_id = self.review_id.as_deref().ok_or_else(|| {
+            Box::new(known_error_code(
+                "applying a patch requires a review_id from patch(dry_run=true)",
+                "patch_review_unverified",
+                false,
+            ))
+        })?;
+        let (nonce, expected_pre_hashes) = {
+            let mut guard = review_cache().lock().unwrap_or_else(|e| e.into_inner());
+            guard.precheck(expected_id, root, self.patches_sha256, now, ttl)
+        }
+        .map_err(|reason| Box::new(known_error_code(reason, "patch_review_changed", false)))?;
+
+        if cancelled(options) {
+            return Err(Box::new(known_error(
+                "patch cancelled before writing",
+                true,
+            )));
+        }
+        let actual_pre_hashes = disk_pre_image_hashes(root, &self.edits)
+            .map_err(|msg| Box::new(known_error(msg, false)))?;
+        if actual_pre_hashes != expected_pre_hashes {
+            let mut guard = review_cache().lock().unwrap_or_else(|e| e.into_inner());
+            guard.invalidate(expected_id);
+            let msg = match self.candidates(root, options) {
+                Ok(cands) => stale_review_error_message(&cands),
+                Err(_) => {
+                    "a patch target changed externally; review_id invalidated — run patch(dry_run=true) again".into()
+                }
+            };
+            return Err(Box::new(known_error_code(
+                msg,
+                "patch_review_changed",
+                false,
+            )));
+        }
+
+        let candidates = self
+            .candidates(root, options)
+            .map_err(|message| Box::new(known_error(message, cancelled(options))))?;
         for candidate in &candidates {
             if cancelled(options) {
-                return known_error("patch cancelled before writing", true);
+                return Err(Box::new(known_error(
+                    "patch cancelled before writing",
+                    true,
+                )));
             }
             if !unchanged(root, candidate) {
-                return known_error(
+                return Err(Box::new(known_error(
                     "a patch target changed or became unavailable; no files were written",
                     false,
-                );
+                )));
             }
         }
-        if let Some(expected) = &self.review_id {
-            let actual = full_preview(&candidates, "Previewed")
-                .and_then(|diff| self.review_identity(root, &candidates, &diff));
-            match actual {
-                Ok(actual) if &actual == expected => {}
-                Ok(_) => {
-                    return known_error_code(
-                        stale_review_error_message(&candidates),
-                        "patch_review_changed",
-                        false,
-                    );
-                }
-                Err(_) => {
-                    return known_error_code(
-                        "cannot verify the reviewed patch; no files were written",
-                        "patch_review_unverified",
-                        false,
-                    );
-                }
-            }
-        }
-        let full = match full_preview(&candidates, "Updated") {
-            Ok(full) => full,
-            Err(_) => {
-                return known_error(
-                    "cannot safely prepare the patch preview; no files were written",
+
+        let actual = full_preview(&candidates, "Previewed")
+            .and_then(|diff| self.review_identity_with_nonce(root, &candidates, &diff, nonce));
+        match actual {
+            Ok(actual) if actual == expected_id => {}
+            Ok(_) => {
+                let mut guard = review_cache().lock().unwrap_or_else(|e| e.into_inner());
+                guard.invalidate(expected_id);
+                return Err(Box::new(known_error_code(
+                    stale_review_error_message(&candidates),
+                    "patch_review_changed",
                     false,
-                );
+                )));
             }
-        };
+            Err(_) => {
+                return Err(Box::new(known_error_code(
+                    "cannot verify the reviewed patch; no files were written",
+                    "patch_review_unverified",
+                    false,
+                )));
+            }
+        }
+
+        let full = full_preview(&candidates, preview_verb).map_err(|_| {
+            Box::new(known_error(
+                "cannot safely prepare the patch preview; no files were written",
+                false,
+            ))
+        })?;
         let (preview_text, truncated) = bound_preview(&full);
         let (added, removed) = count_diff_changes(&full);
+        let edit_count = count_edit_operations(&self.edits);
+
+        {
+            let mut guard = review_cache().lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .consume(expected_id, root, self.patches_sha256, Instant::now(), ttl)
+                .map_err(|reason| {
+                    Box::new(known_error_code(reason, "patch_review_changed", false))
+                })?;
+        }
+        Ok(PreparedApply {
+            candidates,
+            preview_text,
+            truncated,
+            added,
+            removed,
+            edit_count,
+        })
+    }
+
+    pub(super) fn run(&self, root: &Path, options: &ExecutionOptions) -> ToolOutput {
+        let PreparedApply {
+            candidates,
+            preview_text,
+            truncated,
+            added,
+            removed,
+            edit_count,
+        } = match self.precheck_and_prepare_apply(root, options, "Updated") {
+            Ok(ready) => ready,
+            Err(err_output) => return *err_output,
+        };
         let display_path = if candidates.len() == 1 {
             candidates[0].relative.display().to_string()
         } else {
@@ -674,7 +1002,12 @@ impl PreparedPatch {
             }
         }
         let verify = run_auto_verify(root, &candidates, options);
-        let mut output_text = preview_text.clone();
+        let mut output_text = format!(
+            "Applied {edit_count} edit(s) across {written} file(s) (+{added}/-{removed} lines)."
+        );
+        if truncated {
+            output_text.push_str(" [diff truncated]");
+        }
         if let Some(summary) = &verify.text {
             output_text.push_str("\n\n");
             output_text.push_str(summary);
@@ -711,21 +1044,74 @@ impl PreparedPatch {
             Ok(preview) => preview,
             Err(_) => return known_error("cannot safely prepare the patch preview", false),
         };
-        let review_id = match self.review_identity(root, &candidates, &diff) {
-            Ok(id) => id,
-            Err(_) => return known_error("cannot safely bind the preview to its inputs", false),
+        let pre_image_hashes = match pre_image_hashes_from_candidates(&candidates) {
+            Ok(hashes) => hashes,
+            Err(err) => return known_error(err, false),
         };
-        if self
-            .review_id
-            .as_ref()
-            .is_some_and(|expected| expected != &review_id)
-        {
-            return known_error_code(
-                "the reviewed patch or target changed; review it again",
-                "patch_review_changed",
-                false,
-            );
-        }
+        let now = Instant::now();
+        let ttl = Duration::from_secs(PATCH_REVIEW_TTL_SECS);
+        let review_id = if let Some(expected) = &self.review_id {
+            let check = {
+                let mut guard = review_cache().lock().unwrap_or_else(|e| e.into_inner());
+                guard.precheck(expected, root, self.patches_sha256, now, ttl)
+            };
+            let Ok((nonce, cached_pre_hashes)) = check else {
+                return known_error_code(
+                    "the reviewed patch or target changed; review it again",
+                    "patch_review_changed",
+                    false,
+                );
+            };
+            if cached_pre_hashes != pre_image_hashes {
+                let mut guard = review_cache().lock().unwrap_or_else(|e| e.into_inner());
+                guard.invalidate(expected);
+                return known_error_code(
+                    "the reviewed patch or target changed; review it again",
+                    "patch_review_changed",
+                    false,
+                );
+            }
+            let Ok(recomputed) = self.review_identity_with_nonce(root, &candidates, &diff, nonce)
+            else {
+                return known_error("cannot safely bind the preview to its inputs", false);
+            };
+            if &recomputed != expected {
+                let mut guard = review_cache().lock().unwrap_or_else(|e| e.into_inner());
+                guard.invalidate(expected);
+                return known_error_code(
+                    "the reviewed patch or target changed; review it again",
+                    "patch_review_changed",
+                    false,
+                );
+            }
+            expected.clone()
+        } else {
+            let nonce = next_review_nonce();
+            let id = match self.review_identity_with_nonce(root, &candidates, &diff, nonce) {
+                Ok(id) => id,
+                Err(_) => {
+                    return known_error("cannot safely bind the preview to its inputs", false);
+                }
+            };
+            if let Some(edits_json) = &self.edits_json {
+                let mut guard = review_cache().lock().unwrap_or_else(|e| e.into_inner());
+                guard.store(
+                    ReviewEntry {
+                        review_id: id.clone(),
+                        root: root.to_path_buf(),
+                        nonce,
+                        created_at: now,
+                        consumed: false,
+                        pre_image_hashes,
+                        patches_sha256: self.patches_sha256,
+                        edits_json: edits_json.clone(),
+                    },
+                    now,
+                    ttl,
+                );
+            }
+            id
+        };
         if self.diff_offset >= diff.len() || !diff.is_char_boundary(self.diff_offset) {
             return known_error_code(
                 "diff_offset is outside the preview or not on a UTF-8 boundary",
@@ -764,11 +1150,12 @@ impl PreparedPatch {
     }
 
     #[cfg(unix)]
-    fn review_identity(
+    fn review_identity_with_nonce(
         &self,
         root: &Path,
         candidates: &[Candidate],
         diff: &str,
+        nonce: u64,
     ) -> Result<String, String> {
         use std::os::unix::fs::MetadataExt;
 
@@ -789,6 +1176,7 @@ impl PreparedPatch {
                 (
                     EditKind::Update(replacements),
                     CandidateKind::Update {
+                        original,
                         metadata,
                         region_hashes,
                         ..
@@ -800,6 +1188,7 @@ impl PreparedPatch {
                         .iter()
                         .map(|r| json!([r.old, r.new, r.replace_all]))
                         .collect::<Vec<_>>(),
+                    hex::encode(recode_ffi::sha256(original.as_bytes())),
                     region_hashes,
                     metadata.dev(),
                     metadata.mode(),
@@ -812,7 +1201,7 @@ impl PreparedPatch {
                 (EditKind::Delete, CandidateKind::Delete { original, metadata }) => json!([
                     "delete",
                     path,
-                    original,
+                    hex::encode(recode_ffi::sha256(original.as_bytes())),
                     metadata.dev(),
                     metadata.mode(),
                     metadata.uid(),
@@ -822,12 +1211,20 @@ impl PreparedPatch {
             };
             rows.push(row);
         }
-        // Strip volatile `@@ -l,s +l,s @@` hunk line numbers so edits in unrelated regions
-        // earlier in the same file do not shift line headers and invalidate a target-region review.
-        let normalized_diff = strip_hunk_line_numbers(diff);
-        // Arrays avoid assigning credential semantics to field names. Scan the complete identity
-        // before serializing or hashing; neither redaction nor this digest authenticates the data.
-        let identity = json!([PATCH_REVIEW_FORMAT, root, rows, normalized_diff]);
+        let pre_hashes = pre_image_hashes_from_candidates(candidates)?;
+        let pre_hashes_hex: BTreeMap<String, Option<String>> = pre_hashes
+            .into_iter()
+            .map(|(k, v)| (k, v.map(hex::encode)))
+            .collect();
+        let identity = json!([
+            PATCH_REVIEW_FORMAT,
+            root,
+            nonce,
+            hex::encode(self.patches_sha256),
+            pre_hashes_hex,
+            rows,
+            diff
+        ]);
         if !recode_tape::redact::scan(&identity).is_empty() {
             return Err("review input contains recognized credential-like text".into());
         }
@@ -836,11 +1233,12 @@ impl PreparedPatch {
     }
 
     #[cfg(not(unix))]
-    fn review_identity(
+    fn review_identity_with_nonce(
         &self,
         _root: &Path,
         _candidates: &[Candidate],
         _diff: &str,
+        _nonce: u64,
     ) -> Result<String, String> {
         Err("bound patch reviews are supported only on Unix".into())
     }
@@ -852,52 +1250,16 @@ impl PreparedPatch {
         options: &ExecutionOptions,
         mut write: impl FnMut(&Candidate) -> Result<(), String>,
     ) -> ToolOutput {
-        let candidates = match self.candidates(root, options) {
-            Ok(candidates) => candidates,
-            Err(message) => return known_error(message, cancelled(options)),
-        };
-        // Recheck every file before the first write, then each file immediately before replacing
-        // it. These comparisons cannot prevent a concurrent change after the last check.
-        for candidate in &candidates {
-            if cancelled(options) {
-                return known_error("patch cancelled before writing", true);
-            }
-            if !unchanged(root, candidate) {
-                return known_error(
-                    "a patch target changed or became unavailable; no files were written",
-                    false,
-                );
-            }
-        }
-        if let Some(expected) = &self.review_id {
-            let actual = full_preview(&candidates, "Previewed")
-                .and_then(|diff| self.review_identity(root, &candidates, &diff));
-            match actual {
-                Ok(actual) if &actual == expected => {}
-                Ok(_) => {
-                    return known_error_code(
-                        stale_review_error_message(&candidates),
-                        "patch_review_changed",
-                        false,
-                    );
-                }
-                Err(_) => {
-                    return known_error_code(
-                        "cannot verify the reviewed patch; no files were written",
-                        "patch_review_unverified",
-                        false,
-                    );
-                }
-            }
-        }
-        let (preview, truncated) = match preview(&candidates, "Updated") {
-            Ok(preview) => preview,
-            Err(_) => {
-                return known_error(
-                    "cannot safely prepare the patch preview; no files were written",
-                    false,
-                );
-            }
+        let PreparedApply {
+            candidates,
+            truncated,
+            added,
+            removed,
+            edit_count,
+            ..
+        } = match self.precheck_and_prepare_apply(root, options, "Updated") {
+            Ok(ready) => ready,
+            Err(err_output) => return *err_output,
         };
         let mut written = 0usize;
         for candidate in &candidates {
@@ -917,10 +1279,56 @@ impl PreparedPatch {
             }
             written += 1;
         }
-        ToolOutput::ok(preview).with_data(
+        let mut summary = format!(
+            "Applied {edit_count} edit(s) across {written} file(s) (+{added}/-{removed} lines)."
+        );
+        if truncated {
+            summary.push_str(" [diff truncated]");
+        }
+        ToolOutput::ok(summary).with_data(
             json!({"files_updated":written, "diff_truncated":truncated, "outcome_unknown":false}),
         )
     }
+}
+
+fn pre_image_hashes_from_candidates(candidates: &[Candidate]) -> Result<PreImageHashes, String> {
+    let mut map = BTreeMap::new();
+    for candidate in candidates {
+        let label = safe_label(&candidate.relative)?;
+        let hash = match &candidate.kind {
+            CandidateKind::Update { original, .. } | CandidateKind::Delete { original, .. } => {
+                Some(recode_ffi::sha256(original.as_bytes()))
+            }
+            CandidateKind::Create { .. } => None,
+        };
+        map.insert(label, hash);
+    }
+    Ok(map)
+}
+
+fn disk_pre_image_hashes(root: &Path, edits: &[Edit]) -> Result<PreImageHashes, String> {
+    let mut map = BTreeMap::new();
+    for edit in edits {
+        let label = safe_label(&edit.relative)?;
+        let entry = match &edit.kind {
+            EditKind::Create(_) => match fs::symlink_metadata(&edit.path) {
+                Ok(_) => Some([0u8; 32]),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+                Err(_) => return Err(format!("cannot inspect {}", edit.relative.display())),
+            },
+            EditKind::Update(_) | EditKind::Delete => match fs::symlink_metadata(&edit.path) {
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+                Err(_) => return Err(format!("cannot inspect {}", edit.relative.display())),
+                Ok(_) => {
+                    let file = open_read_file(root, &edit.path)?;
+                    let content = read_open_content(file, PATCH_MAX_FILE_BYTES)?;
+                    Some(recode_ffi::sha256(content.as_bytes()))
+                }
+            },
+        };
+        map.insert(label, entry);
+    }
+    Ok(map)
 }
 
 fn open_checked_snapshot(
@@ -1044,12 +1452,6 @@ fn bound_preview(text: &str) -> (String, bool) {
         preview.push_str("\n[diff truncated; inspect the files for all changes]");
     }
     (preview, truncated)
-}
-
-#[cfg(test)]
-fn preview(candidates: &[Candidate], verb: &str) -> Result<(String, bool), String> {
-    let text = full_preview(candidates, verb)?;
-    Ok(bound_preview(&text))
 }
 
 enum RollbackEntry {
@@ -1814,22 +2216,6 @@ fn format_ambiguous_matches(
     ))
 }
 
-fn strip_hunk_line_numbers(diff: &str) -> String {
-    let mut out = String::with_capacity(diff.len());
-    for line in diff.split_inclusive('\n') {
-        if line.starts_with("@@ ") {
-            if line.ends_with('\n') {
-                out.push_str("@@\n");
-            } else {
-                out.push_str("@@");
-            }
-        } else {
-            out.push_str(line);
-        }
-    }
-    out
-}
-
 fn stale_review_error_message(candidates: &[Candidate]) -> String {
     let mut msg =
         String::from("the reviewed target region changed before apply; current region text:\n");
@@ -1874,11 +2260,49 @@ mod tests {
             .candidates(&root, &ExecutionOptions::default())
             .unwrap();
         let diff = full_preview(&candidates, "Previewed").unwrap();
-        let first = patch.review_identity(&root, &candidates, &diff).unwrap();
+        let first = patch
+            .review_identity_with_nonce(&root, &candidates, &diff, 0)
+            .unwrap();
         let changed = patch
-            .review_identity(&root, &candidates, &(diff + "\n"))
+            .review_identity_with_nonce(&root, &candidates, &(diff + "\n"), 0)
             .unwrap();
         assert_ne!(first, changed);
+    }
+
+    #[test]
+    fn expired_review_id_is_rejected_without_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::write(root.join("a"), "before").unwrap();
+        let prev = prepare(
+            &json!({"dry_run":true, "edits":[{"path":"a", "old_text":"before", "new_text":"after"}]}),
+            &root,
+        )
+        .unwrap()
+        .preview(&root, &ExecutionOptions::default());
+        assert!(!prev.is_error, "{}", prev.text());
+        let review_id = prev.data["review_id"].as_str().unwrap().to_owned();
+
+        {
+            let mut guard = review_cache().lock().unwrap_or_else(|e| e.into_inner());
+            let entry = guard
+                .entries
+                .iter_mut()
+                .find(|e| e.review_id == review_id)
+                .unwrap();
+            entry.created_at -= Duration::from_secs(PATCH_REVIEW_TTL_SECS + 5);
+        }
+
+        // Omitting edits on expired review_id must fail cleanly without writing.
+        let apply_omitted = prepare(
+            &json!({"dry_run":false, "review_id":review_id.clone()}),
+            &root,
+        )
+        .unwrap()
+        .run(&root, &ExecutionOptions::default());
+        assert!(apply_omitted.is_error);
+        assert_eq!(apply_omitted.data["error"], "patch_review_changed");
+        assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "before");
     }
 
     #[test]

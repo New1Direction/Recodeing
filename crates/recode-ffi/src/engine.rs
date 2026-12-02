@@ -275,6 +275,17 @@ pub fn diff_unified(
     old: &str,
     new: &str,
 ) -> Result<UnifiedDiff, EngineError> {
+    diff_unified_with_context(before, after, old, new, 3)
+}
+
+/// Format a unified diff between two buffers with an explicit number of unchanged context lines.
+pub fn diff_unified_with_context(
+    before: &[u8],
+    after: &[u8],
+    old: &str,
+    new: &str,
+    context_lines: u32,
+) -> Result<UnifiedDiff, EngineError> {
     let old = CString::new(old).map_err(|_| EngineError::InvalidOutput)?;
     let new = CString::new(new).map_err(|_| EngineError::InvalidOutput)?;
     let mut out = Buffer(EngineBuf {
@@ -293,7 +304,7 @@ pub fn diff_unified(
             after.len(),
             old.as_ptr(),
             new.as_ptr(),
-            3,
+            context_lines,
             &mut out.0,
             &mut added,
             &mut removed,

@@ -1380,24 +1380,11 @@ fn command_line_shows_safe_edit_diffs_and_the_reason_a_tool_failed() {
     let project = temp.path().join("project");
     fs::create_dir(&project).unwrap();
     fs::write(project.join("note.txt"), "safe header\nold\n\u{1b}[2J\n").unwrap();
-    let edits = serde_json::json!([{"path":"note.txt","old_text":"old","new_text":"new"}]);
-    let preview = recode_core::ToolCall {
-        id: "prev".into(),
-        name: "patch".into(),
-        input: serde_json::json!({"dry_run":true, "edits":edits}),
-    };
-    let review_id = recode_tools::prepare(&preview, &project.canonicalize().unwrap())
-        .unwrap()
-        .run(&project.canonicalize().unwrap())
-        .data["review_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
     let script = temp.path().join("script.json");
     let mock = serde_json::json!({"format":"recode-mock@v1","steps":[
         {"tool_calls":[{"name":"read_file","input":{"path":"note.txt"}}]},
         {"tool_calls":[{"name":"patch","input":{"dry_run":true,"edits":[{"path":"note.txt","old_text":"not present","new_text":"new"}]}}]},
-        {"tool_calls":[{"name":"patch","input":{"dry_run":false,"review_id":review_id,"edits":[{"path":"note.txt","old_text":"old","new_text":"new"}]}}]},
+        {"tool_calls":[{"name":"patch","input":{"dry_run":true,"edits":[{"path":"note.txt","old_text":"old","new_text":"new"}]}}]},
         {"text":"Updated."}
     ]});
     fs::write(&script, mock.to_string()).unwrap();
@@ -1437,23 +1424,10 @@ fn command_line_shortens_large_unicode_edit_feedback_safely() {
     )
     .unwrap();
     let edits = serde_json::json!([{"path":"note.txt","old_text":"old","new_text":"new"}]);
-    let preview = recode_core::ToolCall {
-        id: "prev".into(),
-        name: "patch".into(),
-        input: serde_json::json!({"dry_run":true, "edits":edits.clone()}),
-    };
-    let canon = project.canonicalize().unwrap();
-    let review_id = recode_tools::prepare(&preview, &canon)
-        .unwrap()
-        .run(&canon)
-        .data["review_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
     let script = temp.path().join("script.json");
     let mock = serde_json::json!({"format":"recode-mock@v1","steps":[
         {"tool_calls":[{"name":"read_file","input":{"path":"note.txt"}}]},
-        {"tool_calls":[{"name":"patch","input":{"dry_run":false,"review_id":review_id,"edits":edits}}]},
+        {"tool_calls":[{"name":"patch","input":{"dry_run":true,"diff_limit":16384,"edits":edits}}]},
         {"text":"Updated."}
     ]});
     fs::write(&script, mock.to_string()).unwrap();
@@ -1472,11 +1446,6 @@ fn command_line_shortens_large_unicode_edit_feedback_safely() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("tool output shortened"));
     assert!(stderr.len() < 9 * 1024);
-    assert!(
-        fs::read_to_string(project.join("note.txt"))
-            .unwrap()
-            .starts_with("new ")
-    );
 }
 
 #[test]

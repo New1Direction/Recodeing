@@ -90,7 +90,7 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert_eq!(report["file_edits"]["preview_page_max_bytes"], 24576);
     assert_eq!(
         report["file_edits"]["review_format"],
-        "recode-patch-review@v3"
+        "recode-patch-review@v4"
     );
     assert_eq!(report["file_edits"]["review_id_optional"], false);
     assert_eq!(report["file_edits"]["review_id_authenticates"], false);

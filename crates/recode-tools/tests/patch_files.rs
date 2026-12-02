@@ -359,7 +359,7 @@ fn preview_can_bind_a_later_multi_file_edit_without_writing() {
     assert_eq!(prepared.facts().reads, [root.join("a"), root.join("b")]);
     let output = prepared.run(&root);
     assert!(!output.is_error, "{}", output.text());
-    assert_eq!(output.data["format"], "recode-patch-review@v3");
+    assert_eq!(output.data["format"], "recode-patch-review@v4");
     let review_id = output.data["review_id"].as_str().unwrap();
     assert!(output.text().contains(review_id));
     assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "first");
@@ -1147,7 +1147,7 @@ fn patch_handles_files_above_256_kib_up_to_8_mib() {
 }
 
 #[test]
-fn unrelated_mid_file_change_allows_review_bound_patch_to_apply() {
+fn external_file_change_invalidates_review_id_and_returns_current_region() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let mut lines: Vec<String> = (1..=40).map(|i| format!("line_{i} = {i}")).collect();
@@ -1162,16 +1162,33 @@ fn unrelated_mid_file_change_allows_review_bound_patch_to_apply() {
     assert!(!prev.is_error, "{}", prev.text());
     let review_id = prev.data["review_id"].as_str().unwrap().to_owned();
 
+    // Any external file modification between dry_run and apply invalidates the batch review_id.
     lines.insert(0, "# inserted unrelated header line".into());
     fs::write(&file, format!("{}\n", lines.join("\n"))).unwrap();
 
     let apply = ToolCall {
         id: "apply".into(),
         name: "patch".into(),
-        input: json!({"dry_run":false, "review_id":review_id, "edits":edits}),
+        input: json!({"dry_run":false, "review_id":review_id, "edits":edits.clone()}),
     };
-    let res = recode_tools::prepare(&apply, &root).unwrap().run(&root);
-    assert!(!res.is_error, "{}", res.text());
+    let err = recode_tools::prepare(&apply, &root).unwrap().run(&root);
+    assert!(err.is_error);
+    assert_eq!(err.data["error"], "patch_review_changed");
+    assert!(err.text().contains("line_35 = 35"), "{}", err.text());
+
+    // Fresh preview -> apply without resending edits succeeds and preserves the external change.
+    let prev2 = recode_tools::prepare(&preview_call(edits), &root)
+        .unwrap()
+        .run(&root);
+    assert!(!prev2.is_error, "{}", prev2.text());
+    let review_id2 = prev2.data["review_id"].as_str().unwrap().to_owned();
+    let apply2 = ToolCall {
+        id: "apply2".into(),
+        name: "patch".into(),
+        input: json!({"dry_run":false, "review_id":review_id2}),
+    };
+    let ok = recode_tools::prepare(&apply2, &root).unwrap().run(&root);
+    assert!(!ok.is_error, "{}", ok.text());
     let content = fs::read_to_string(&file).unwrap();
     assert!(content.contains("# inserted unrelated header line"));
     assert!(content.contains("line_35 = 350"));
@@ -1292,4 +1309,196 @@ fn auto_verify_reports_python_ok_and_syntax_diagnostics_after_patch() {
         !root.join("__pycache__").exists(),
         "auto-verify must not leave __pycache__ in the project"
     );
+}
+
+#[test]
+fn batch_review_applies_without_resending_edits_and_uses_compact_diff() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let lines: Vec<String> = (1..=20).map(|i| format!("row_{i} = {i}")).collect();
+    fs::write(root.join("a.txt"), format!("{}\n", lines.join("\n"))).unwrap();
+    fs::write(root.join("b.txt"), "hello world\n").unwrap();
+
+    let edits = json!([
+        {"path":"a.txt", "old_text":"row_10 = 10", "new_text":"row_10 = 99"},
+        {"path":"b.txt", "old_text":"world", "new_text":"recode"},
+        {"path":"c.txt", "op":"create", "content":"created\n"}
+    ]);
+    let prev = recode_tools::prepare(&preview_call(edits), &root)
+        .unwrap()
+        .run(&root);
+    assert!(!prev.is_error, "{}", prev.text());
+    // Minimal 1-line context keeps distant lines out of the preview diff.
+    assert!(prev.text().contains("row_9 = 9"));
+    assert!(prev.text().contains("row_11 = 11"));
+    assert!(!prev.text().contains("row_8 = 8"));
+    let review_id = prev.data["review_id"].as_str().unwrap().to_owned();
+
+    let apply_call = ToolCall {
+        id: "apply-omitted".into(),
+        name: "patch".into(),
+        input: json!({"dry_run":false, "review_id":review_id}),
+    };
+    let prepared = recode_tools::prepare(&apply_call, &root).unwrap();
+    assert_eq!(
+        prepared.facts().writes,
+        vec![root.join("a.txt"), root.join("b.txt"), root.join("c.txt")]
+    );
+    assert_eq!(
+        prepared.requires_prior_read_paths(),
+        vec![root.join("a.txt"), root.join("b.txt")]
+    );
+    let applied = prepared.run(&root);
+    assert!(!applied.is_error, "{}", applied.text());
+    assert!(
+        applied
+            .text()
+            .starts_with("Applied 3 edit(s) across 3 file(s)")
+    );
+    assert!(!applied.text().contains("row_9 = 9"));
+    assert!(matches!(
+        applied.display,
+        Some(Display::Diff { ref unified, added, removed, .. })
+            if unified.contains("row_10 = 99") && added > 0 && removed > 0
+    ));
+    assert!(
+        fs::read_to_string(root.join("a.txt"))
+            .unwrap()
+            .contains("row_10 = 99")
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("b.txt")).unwrap(),
+        "hello recode\n"
+    );
+    assert_eq!(fs::read_to_string(root.join("c.txt")).unwrap(), "created\n");
+}
+
+#[test]
+fn security_replay_tampered_edits_and_invalid_review_ids_are_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("x.txt"), "alpha\nbeta\n").unwrap();
+    fs::write(root.join("y.txt"), "one\ntwo\n").unwrap();
+
+    let edits = json!([
+        {"path":"x.txt", "old_text":"alpha", "new_text":"ALPHA"},
+        {"path":"y.txt", "old_text":"one", "new_text":"ONE"}
+    ]);
+    let prev = recode_tools::prepare(&preview_call(edits.clone()), &root)
+        .unwrap()
+        .run(&root);
+    let review_id = prev.data["review_id"].as_str().unwrap().to_owned();
+
+    // 1. Tampered edits with valid review_id must fail without writing.
+    let tampered = ToolCall {
+        id: "tamper".into(),
+        name: "patch".into(),
+        input: json!({
+            "dry_run": false,
+            "review_id": review_id,
+            "edits": [{"path":"x.txt", "old_text":"alpha", "new_text":"EVIL"}]
+        }),
+    };
+    let tamper_res = recode_tools::prepare(&tampered, &root).unwrap().run(&root);
+    assert!(tamper_res.is_error);
+    assert_eq!(tamper_res.data["error"], "patch_review_changed");
+    assert_eq!(
+        fs::read_to_string(root.join("x.txt")).unwrap(),
+        "alpha\nbeta\n"
+    );
+
+    // 2. Single-use apply succeeds, then replay (both with and without edits) is rejected.
+    let ok = recode_tools::prepare(
+        &ToolCall {
+            id: "apply".into(),
+            name: "patch".into(),
+            input: json!({"dry_run":false, "review_id":review_id.clone()}),
+        },
+        &root,
+    )
+    .unwrap()
+    .run(&root);
+    assert!(!ok.is_error, "{}", ok.text());
+
+    for replay_input in [
+        json!({"dry_run":false, "review_id":review_id.clone()}),
+        json!({"dry_run":false, "review_id":review_id, "edits":edits}),
+    ] {
+        let replay = recode_tools::prepare(
+            &ToolCall {
+                id: "replay".into(),
+                name: "patch".into(),
+                input: replay_input,
+            },
+            &root,
+        )
+        .unwrap()
+        .run(&root);
+        assert!(replay.is_error, "replayed review_id must be rejected");
+        assert_eq!(replay.data["error"], "patch_review_changed");
+    }
+
+    // 3. Unknown / flipped-bit 64-hex review_id rejected even when omitting edits.
+    let fake_id = "f".repeat(64);
+    let unknown = recode_tools::prepare(
+        &ToolCall {
+            id: "unknown".into(),
+            name: "patch".into(),
+            input: json!({"dry_run":false, "review_id":fake_id}),
+        },
+        &root,
+    )
+    .unwrap()
+    .run(&root);
+    assert!(unknown.is_error);
+    assert_eq!(unknown.data["error"], "patch_review_changed");
+}
+
+#[test]
+fn external_batch_mutation_invalidates_other_files_in_same_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    fs::write(root.join("f1.txt"), "keep1\n").unwrap();
+    fs::write(root.join("f2.txt"), "keep2\n").unwrap();
+
+    let edits = json!([
+        {"path":"f1.txt", "old_text":"keep1", "new_text":"new1"},
+        {"path":"f2.txt", "old_text":"keep2", "new_text":"new2"}
+    ]);
+    let prev = recode_tools::prepare(&preview_call(edits), &root)
+        .unwrap()
+        .run(&root);
+    let review_id = prev.data["review_id"].as_str().unwrap().to_owned();
+
+    // External change to f2.txt invalidates the entire batch.
+    fs::write(root.join("f2.txt"), "keep2\nexternal_line\n").unwrap();
+    let apply = recode_tools::prepare(
+        &ToolCall {
+            id: "apply".into(),
+            name: "patch".into(),
+            input: json!({"dry_run":false, "review_id":review_id.clone()}),
+        },
+        &root,
+    )
+    .unwrap()
+    .run(&root);
+    assert!(apply.is_error);
+    assert_eq!(apply.data["error"], "patch_review_changed");
+    assert_eq!(fs::read_to_string(root.join("f1.txt")).unwrap(), "keep1\n");
+
+    // Once invalidated, even restoring original contents cannot revive old review_id.
+    fs::write(root.join("f2.txt"), "keep2\n").unwrap();
+    let retry = recode_tools::prepare(
+        &ToolCall {
+            id: "retry".into(),
+            name: "patch".into(),
+            input: json!({"dry_run":false, "review_id":review_id}),
+        },
+        &root,
+    )
+    .unwrap()
+    .run(&root);
+    assert!(retry.is_error);
+    assert_eq!(retry.data["error"], "patch_review_changed");
+    assert_eq!(fs::read_to_string(root.join("f1.txt")).unwrap(), "keep1\n");
 }

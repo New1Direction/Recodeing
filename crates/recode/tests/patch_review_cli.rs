@@ -282,7 +282,7 @@ fn direct_preview_filters_terminal_controls_but_json_retains_page_bytes() {
 }
 
 #[test]
-fn direct_preview_id_can_bind_a_later_tool_edit() {
+fn direct_preview_id_is_process_bound_and_cannot_replay_across_processes() {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("project");
     fs::create_dir(&project).unwrap();
@@ -294,14 +294,47 @@ fn direct_preview_id_can_bind_a_later_tool_edit() {
     assert!(output.status.success());
     assert_eq!(fs::read_to_string(root.join("note.txt")).unwrap(), "before");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let id = report["preview"]["review_id"].as_str().unwrap();
-    let call = recode_core::ToolCall {
-        id: "apply".into(),
+    assert_eq!(report["preview"]["format"], "recode-patch-review@v4");
+    let subproc_id = report["preview"]["review_id"].as_str().unwrap();
+    assert_eq!(subproc_id.len(), 64);
+
+    // Subprocess-minted single-use review_id cannot be replayed in a separate OS process.
+    let cross_proc_call = recode_core::ToolCall {
+        id: "cross".into(),
         name: "patch".into(),
-        input: json!({"dry_run":false, "edits":edits, "review_id":id}),
+        input: json!({"dry_run":false, "edits":edits.clone(), "review_id":subproc_id}),
     };
-    let result = recode_tools::prepare(&call, &root).unwrap().run(&root);
-    assert!(!result.is_error, "{}", result.text());
+    let rejected = recode_tools::prepare(&cross_proc_call, &root)
+        .unwrap()
+        .run(&root);
+    assert!(rejected.is_error);
+    assert_eq!(rejected.data["error"], "patch_review_changed");
+    assert_eq!(fs::read_to_string(root.join("note.txt")).unwrap(), "before");
+
+    // In-process dry_run -> apply without resending edits succeeds cleanly.
+    let inproc_prev = recode_tools::prepare(
+        &recode_core::ToolCall {
+            id: "prev".into(),
+            name: "patch".into(),
+            input: json!({"dry_run":true, "edits":edits}),
+        },
+        &root,
+    )
+    .unwrap()
+    .run(&root);
+    assert!(!inproc_prev.is_error, "{}", inproc_prev.text());
+    let inproc_id = inproc_prev.data["review_id"].as_str().unwrap();
+    let applied = recode_tools::prepare(
+        &recode_core::ToolCall {
+            id: "apply".into(),
+            name: "patch".into(),
+            input: json!({"dry_run":false, "review_id":inproc_id}),
+        },
+        &root,
+    )
+    .unwrap()
+    .run(&root);
+    assert!(!applied.is_error, "{}", applied.text());
     assert_eq!(fs::read_to_string(root.join("note.txt")).unwrap(), "after");
 }
 

@@ -435,9 +435,11 @@ async fn agent_reads_a_page_and_receives_a_whitespace_aware_edit_diff() {
     let read = format!("{:?}", requests[1].messages.last().unwrap().blocks);
     assert!(read.contains("201: line 201"));
     assert!(!read.contains("200: line 200"));
+    let previewed = format!("{:?}", requests[2].messages.last().unwrap().blocks);
+    assert!(previewed.contains("-      old();"));
+    assert!(previewed.contains("+      new();"));
     let applied = format!("{:?}", requests[3].messages.last().unwrap().blocks);
-    assert!(applied.contains("-      old();"));
-    assert!(applied.contains("+      new();"));
+    assert!(applied.contains("Applied 1 edit(s) across 1 file(s)"));
     assert!(
         fs::read_to_string(root.join("code.txt"))
             .unwrap()
@@ -478,12 +480,17 @@ async fn agent_can_edit_a_large_project_file() {
     ));
     let mut agent = Agent::new(provider.clone(), "mock", &root, &root).unwrap();
     agent.turn("Rename the function", |_| {}).await.unwrap();
+    let previewed = format!(
+        "{:?}",
+        provider.requests()[2].messages.last().unwrap().blocks
+    );
+    assert!(previewed.contains("-fn old()"));
+    assert!(previewed.contains("+fn new()"));
     let output = format!(
         "{:?}",
         provider.requests()[3].messages.last().unwrap().blocks
     );
-    assert!(output.contains("-fn old()"));
-    assert!(output.contains("+fn new()"));
+    assert!(output.contains("Applied 1 edit(s) across 1 file(s)"));
     assert_eq!(
         fs::read_to_string(root.join("large.rs")).unwrap(),
         format!("{prefix}fn new() {{}}\n")
@@ -617,7 +624,7 @@ async fn a_previewed_multi_file_patch_can_be_approved_and_applied() {
             "Review and update both files",
             |event| {
                 if let Update::ToolResult(output) = event
-                    && output.data["format"] == "recode-patch-review@v3"
+                    && output.data["format"] == "recode-patch-review@v4"
                 {
                     previews.push(output.text());
                     assert_eq!(
@@ -682,7 +689,7 @@ async fn a_paged_preview_can_be_read_before_a_review_bound_edit() {
     agent
         .turn("Review and update the note", |update| {
             if let Update::ToolResult(output) = update
-                && output.data["format"] == "recode-patch-review@v3"
+                && output.data["format"] == "recode-patch-review@v4"
             {
                 pages.push(output.data.clone());
             }
@@ -692,7 +699,8 @@ async fn a_paged_preview_can_be_read_before_a_review_bound_edit() {
     assert_eq!(pages.len(), 2);
     assert_eq!(pages[0]["next_diff_offset"], next);
     assert!(pages[1]["next_diff_offset"].is_null());
-    assert_eq!(pages[0]["review_id"], pages[1]["review_id"]);
+    assert_ne!(pages[0]["review_id"], pages[1]["review_id"]);
+    assert_eq!(pages[1]["review_id"], id);
     assert_eq!(
         fs::read_to_string(root.join("note.txt")).unwrap(),
         "b".repeat(6000)
