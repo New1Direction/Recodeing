@@ -502,6 +502,11 @@
     });
     const dispute = ctx.button(entry.disputed ? "Not disputed" : "Dispute", "quiet");
     dispute.addEventListener("click", () => change({ op: "dispute", disputed: !entry.disputed }, dispute));
+    if (entry.sources.length) {
+      const open = ctx.button(`Sources (${entry.sources.length})`, "quiet");
+      open.addEventListener("click", () => ctx.act(open, () => showSources(ctx, entry), error));
+      actions.append(open);
+    }
     actions.append(
       correct,
       dispute,
@@ -509,6 +514,42 @@
     );
     wrap.append(actions, error);
     return wrap;
+  }
+
+  const SOURCE_ACTORS = { user: "You", bot: "The bot", controller: "Recodeing", trigger: "A trigger" };
+
+  // Reopen what a memory rests on: the message, task or file it was saved from.
+  async function showSources(ctx, entry) {
+    const data = await ctx.api("GET", `/api/bots/${ctx.enc(ctx.botId)}/memory/${ctx.enc(entry.id)}/sources`);
+    const list = ctx.make("div", "bots-evidence");
+    for (const source of data.sources) list.append(sourceCard(ctx, source));
+    const body = ctx.make("div");
+    body.append(ctx.make("div", "bots-item-text", entry.text), list);
+    ctx.openSheet("Why it remembers this", body, false);
+  }
+
+  function sourceCard(ctx, source) {
+    const card = ctx.make("div", "bots-item");
+    if (source.kind === "event") {
+      const who = SOURCE_ACTORS[source.event.actor] || source.event.actor;
+      card.append(
+        ctx.make("div", "bots-item-meta", `${who} · message #${source.seq} · ${ctx.when(source.event.created_at_ms)}`),
+        ctx.make("div", "bots-item-text", source.event.text),
+      );
+    } else if (source.kind === "task") {
+      card.append(
+        ctx.make("div", "bots-item-meta", `Task · ${source.task.state}`),
+        ctx.make("div", "bots-item-text", source.task.title),
+      );
+    } else if (source.kind === "artifact") {
+      const open = ctx.button(`Open ${source.artifact.label || source.artifact.kind}`, "quiet", () =>
+        ctx.showArtifact(source.artifact),
+      );
+      card.append(ctx.make("div", "bots-item-meta", `${source.artifact.kind} · ${source.artifact.bytes} bytes`), open);
+    } else {
+      card.append(ctx.make("div", "bots-item-meta", "No longer available"), ctx.make("code", null, JSON.stringify(source.source)));
+    }
+    return card;
   }
 
   function addMemoryForm(ctx) {

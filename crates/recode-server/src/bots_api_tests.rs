@@ -155,6 +155,16 @@ async fn create_talk_remember_and_schedule() {
     assert_eq!(status, StatusCode::OK, "{entry}");
     assert_eq!(entry["status"], "user_instruction");
     let mem = entry["id"].as_str().unwrap();
+    // The note's source reopens as the message it was saved from.
+    let (status, evidence) = api
+        .get(&format!("/api/bots/{id}/memory/{mem}/sources"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{evidence}");
+    assert_eq!(evidence["sources"][0]["kind"], "event");
+    assert_eq!(
+        evidence["sources"][0]["event"]["text"],
+        "Remember: Small patches"
+    );
     let (_, after) = api
         .post(
             &format!("/api/bots/{id}/memory/{mem}"),

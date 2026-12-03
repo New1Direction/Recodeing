@@ -27,8 +27,9 @@ Without the flag no bot table is opened, no route answers and nothing in the sid
    recommendation, or *Snooze 1 h*. An approval is bound to the exact patch and base commit: if
    either changes, approving is refused and the item is marked stale.
 6. **Memory** lists what the bot remembers, with its kind, its status (your instruction, a verified
-   observation, or a hunch) and where it came from. You can add a note, correct an entry (the old one
-   is kept as replaced), dispute it, delete it, or export everything as JSON.
+   observation, or a hunch) and where it came from; *Sources* reopens the messages, tasks or files
+   it rests on. You can add a note, correct an entry (the old one is kept as replaced), dispute it,
+   delete it, or export everything as JSON.
 7. **Settings** holds the profile, permissions, limits, schedules and triggers, and pause, resume
    and archive. Pausing lets running workers finish but starts nothing new. Archiving cancels open
    tasks for good.
@@ -152,6 +153,7 @@ Every route lives under the dashboard and needs its private link token
 | `/api/bots/inbox/{item}/answer` | POST | `approve`, `reject`, `request_changes`, `reply` or `snooze` |
 | `/api/bots/{id}/memory` | GET, POST | List memory; add a note |
 | `/api/bots/{id}/memory/{mem}` | POST | `correct`, `dispute` or `delete` |
+| `/api/bots/{id}/memory/{mem}/sources` | GET | Each source resolved to the message, task or artifact it names (missing ones say so) |
 | `/api/bots/{id}/memory/export` | GET | Everything not deleted, as `recode-bot-memory@v1` |
 | `/api/bots/{id}/automation` | GET | Schedules and triggers |
 | `/api/bots/{id}/schedules`, `/api/bots/{id}/triggers` | POST | Add one |

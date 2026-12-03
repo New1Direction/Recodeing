@@ -97,6 +97,19 @@ pub(crate) async fn change_memory(
     .await
 }
 
+/// A memory entry's sources, each resolved to the message, task or artifact it names.
+pub(crate) async fn memory_sources(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+    AxumPath((id, mem)): AxumPath<(String, String)>,
+) -> Response {
+    guard!(read_allowed(&state, &headers));
+    blocking(&state, move |conn| {
+        commands::memory_evidence(conn, &id, &mem)
+    })
+    .await
+}
+
 pub(crate) async fn export_memory(
     State(state): State<Arc<Shared>>,
     headers: HeaderMap,
