@@ -4,12 +4,24 @@ use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use thiserror::Error;
 use tokio::sync::Semaphore;
 
 static WORKTREE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Serializes `git worktree add`, `remove` and `prune` in this process. Git does not lock its
+/// `.git/worktrees/` bookkeeping, so a prune running while another add is half done can delete the
+/// new entry ("failed to read .git/worktrees/<name>/commondir").
+static WORKTREE_ADMIN: Mutex<()> = Mutex::new(());
+
+fn worktree_admin_lock() -> MutexGuard<'static, ()> {
+    // The guarded data is `()`; a panic while it was held leaves nothing inconsistent.
+    WORKTREE_ADMIN
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Configuration for [`run_parallel_worktrees`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,13 +146,20 @@ impl WorktreeLease {
         let temp_dir = tempfile::Builder::new()
             .prefix("recode-worktree-")
             .tempdir()?;
-        let checkout_path = temp_dir.path().join("wt");
+        // Git names its bookkeeping entry after the checkout's folder name, so every checkout
+        // gets a unique one instead of a shared `wt`.
+        let checkout_path = temp_dir
+            .path()
+            .join(format!("{safe_id}-{}-{seq}", std::process::id()));
         let checkout_str = checkout_path.to_string_lossy().into_owned();
 
-        git_output(
-            &repo_root,
-            &["worktree", "add", "-b", &branch, &checkout_str, "HEAD"],
-        )?;
+        {
+            let _admin = worktree_admin_lock();
+            git_output(
+                &repo_root,
+                &["worktree", "add", "-b", &branch, &checkout_str, "HEAD"],
+            )?;
+        }
 
         Ok(Self {
             root: repo_root,
@@ -258,6 +277,7 @@ impl WorktreeLease {
         }
         self.cleaned = true;
         let path_str = self.path.to_string_lossy().into_owned();
+        let admin = worktree_admin_lock();
         let _ = Command::new("git")
             .args([
                 "-C",
@@ -271,6 +291,7 @@ impl WorktreeLease {
         let _ = Command::new("git")
             .args(["-C", &self.root.to_string_lossy(), "worktree", "prune"])
             .output();
+        drop(admin);
         if self.merged {
             let _ = Command::new("git")
                 .args([
