@@ -110,7 +110,11 @@ async fn run_verify_command(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     let Ok(child) = cmd.spawn() else {
-        return (false, None, format!("Failed to execute verify command `{cmd_text}`"));
+        return (
+            false,
+            None,
+            format!("Failed to execute verify command `{cmd_text}`"),
+        );
     };
     let dur = Duration::from_secs(timeout_secs.clamp(5, 300));
     match tokio::time::timeout(dur, child.wait_with_output()).await {
@@ -299,11 +303,8 @@ where
             if fast_clean {
                 (vec![fast_arm], false, "cascade_escalation")
             } else {
-                let esc_prompt = build_escalation_prompt(
-                    prompt,
-                    &fast_arm.trace,
-                    &fast_arm.verify_cmd_used,
-                );
+                let esc_prompt =
+                    build_escalation_prompt(prompt, &fast_arm.trace, &fast_arm.verify_cmd_used);
                 let strong_arm = execute_and_verify_arm(
                     root,
                     strong,
@@ -404,9 +405,10 @@ where
     let mut winner_worktree = None;
     if config.keep_winner_worktree {
         let winner_arm = &mut arms[winner_idx];
-        let _ = winner_arm
-            .lease
-            .commit_if_dirty(&format!("solver({}): verified candidate", winner_trace.label));
+        let _ = winner_arm.lease.commit_if_dirty(&format!(
+            "solver({}): verified candidate",
+            winner_trace.label
+        ));
         winner_arm.lease.set_cleanup_on_drop(false);
         winner_branch = Some(winner_arm.lease.branch().to_string());
         winner_worktree = Some(winner_arm.lease.path().to_path_buf());
@@ -436,11 +438,7 @@ mod tests {
     fn init_py_git_repo() -> tempfile::TempDir {
         let dir = tempdir().unwrap();
         let root = dir.path();
-        fs::write(
-            root.join("calc.py"),
-            "def add(a, b):\n    return a - b\n",
-        )
-        .unwrap();
+        fs::write(root.join("calc.py"), "def add(a, b):\n    return a - b\n").unwrap();
         fs::write(
             root.join("test_calc.py"),
             "from calc import add\n\ndef test_add():\n    assert add(2, 3) == 5\n",
@@ -452,7 +450,12 @@ mod tests {
                 .current_dir(root)
                 .output()
                 .unwrap();
-            assert!(out.status.success(), "{:?} failed: {}", args, String::from_utf8_lossy(&out.stderr));
+            assert!(
+                out.status.success(),
+                "{:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
         };
         git(&["init", "-q"]);
         git(&["config", "user.email", "test@local"]);
@@ -487,7 +490,9 @@ mod tests {
                         prompt_suffix: None,
                     },
                 },
-                verify_command: Some("python3 -B -c \"import test_calc; test_calc.test_add()\"".to_string()),
+                verify_command: Some(
+                    "python3 -B -c \"import test_calc; test_calc.test_add()\"".to_string(),
+                ),
                 verify_timeout_secs: 30,
                 preferences_dir: Some(prefs.path().to_path_buf()),
                 keep_winner_worktree: false,
@@ -539,7 +544,9 @@ mod tests {
                         prompt_suffix: None,
                     },
                 },
-                verify_command: Some("python3 -B -c \"import test_calc; test_calc.test_add()\"".to_string()),
+                verify_command: Some(
+                    "python3 -B -c \"import test_calc; test_calc.test_add()\"".to_string(),
+                ),
                 verify_timeout_secs: 30,
                 preferences_dir: Some(prefs.path().to_path_buf()),
                 keep_winner_worktree: false,
@@ -571,7 +578,10 @@ mod tests {
 
         let esc = seen_escalation_prompt.lock().unwrap().clone();
         assert!(esc.contains("fast-arm"), "missing failed label: {esc}");
-        assert!(esc.contains("AssertionError") || esc.contains("test_add"), "missing failure trace: {esc}");
+        assert!(
+            esc.contains("AssertionError") || esc.contains("test_add"),
+            "missing failure trace: {esc}"
+        );
 
         let pairs = read_preference_pairs(prefs.path(), 10).unwrap();
         assert_eq!(pairs.len(), 1);
@@ -612,7 +622,9 @@ mod tests {
                     ],
                     max_parallel: 3,
                 },
-                verify_command: Some("python3 -B -c \"import test_calc; test_calc.test_add()\"".to_string()),
+                verify_command: Some(
+                    "python3 -B -c \"import test_calc; test_calc.test_add()\"".to_string(),
+                ),
                 verify_timeout_secs: 30,
                 preferences_dir: Some(prefs.path().to_path_buf()),
                 keep_winner_worktree: false,

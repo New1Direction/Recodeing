@@ -255,7 +255,14 @@ fn is_web_path(path: &str) -> bool {
         || lower.ends_with(".htm")
 }
 
-fn push_finding(out: &mut Vec<ReviewFinding>, severity: &str, path: &str, line: Option<usize>, title: &str, detail: &str) {
+fn push_finding(
+    out: &mut Vec<ReviewFinding>,
+    severity: &str,
+    path: &str,
+    line: Option<usize>,
+    title: &str,
+    detail: &str,
+) {
     if out.len() >= MAX_FINDINGS {
         return;
     }
@@ -366,7 +373,9 @@ pub fn audit_diff_hygiene(diff: &str, _changed_files: &[String]) -> Vec<ReviewFi
                 );
             }
             let trimmed = added.trim();
-            if (trimmed.contains("unsafe {") || trimmed.starts_with("unsafe fn ") || trimmed.contains(" unsafe fn "))
+            if (trimmed.contains("unsafe {")
+                || trimmed.starts_with("unsafe fn ")
+                || trimmed.contains(" unsafe fn "))
                 && !trimmed.starts_with("//")
             {
                 push_finding(
@@ -515,8 +524,8 @@ pub fn read_preference_pairs(pref_dir: &Path, limit: usize) -> Result<Vec<Prefer
     if !path.is_file() {
         return Ok(Vec::new());
     }
-    let raw =
-        fs::read_to_string(&path).map_err(|err| format!("Failed reading preference store: {err}"))?;
+    let raw = fs::read_to_string(&path)
+        .map_err(|err| format!("Failed reading preference store: {err}"))?;
     let mut pairs = Vec::new();
     for line in raw.lines() {
         let trimmed = line.trim();
@@ -613,11 +622,31 @@ diff --git a/ui/app.js b/ui/app.js
 +console.log('debug');
 ";
         let findings = audit_diff_hygiene(diff, &[]);
-        assert!(findings.iter().any(|f| f.title == "Panic-prone unwrap/expect in non-test Rust" && f.severity == "bug"));
-        assert!(!findings.iter().any(|f| f.path == "crates/app/tests/basic.rs"));
-        assert!(findings.iter().any(|f| f.title == "Potential secret in added diff" && f.severity == "security" && !f.detail.contains("sk-ant-api03-1234567890")));
-        assert!(findings.iter().any(|f| f.title == "Unsafe Rust block added" && f.severity == "security"));
-        assert!(findings.iter().any(|f| f.title == "Unsafe DOM / eval sink" && f.severity == "security"));
+        assert!(findings.iter().any(
+            |f| f.title == "Panic-prone unwrap/expect in non-test Rust" && f.severity == "bug"
+        ));
+        assert!(
+            !findings
+                .iter()
+                .any(|f| f.path == "crates/app/tests/basic.rs")
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.title == "Potential secret in added diff"
+                    && f.severity == "security"
+                    && !f.detail.contains("sk-ant-api03-1234567890"))
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.title == "Unsafe Rust block added" && f.severity == "security")
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.title == "Unsafe DOM / eval sink" && f.severity == "security")
+        );
         assert!(findings.iter().any(|f| f.severity == "warning"));
     }
 
@@ -626,7 +655,11 @@ diff --git a/ui/app.js b/ui/app.js
         let dir = tempdir().unwrap();
         let ws = dir.path().join("rust_ws");
         fs::create_dir_all(ws.join("crates/core/src")).unwrap();
-        fs::write(ws.join("Cargo.toml"), "[workspace]\nmembers = [\"crates/core\"]\n").unwrap();
+        fs::write(
+            ws.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/core\"]\n",
+        )
+        .unwrap();
         fs::write(
             ws.join("crates/core/Cargo.toml"),
             "[package]\nname = \"demo-core\"\nversion = \"0.1.0\"\n",
@@ -640,12 +673,18 @@ diff --git a/ui/app.js b/ui/app.js
         let py = dir.path().join("py_repo");
         fs::create_dir_all(&py).unwrap();
         fs::write(py.join("pyproject.toml"), "[project]\nname = \"demo\"\n").unwrap();
-        assert_eq!(detect_repo_verify_command(&py, &[]), Some("pytest -q".to_string()));
+        assert_eq!(
+            detect_repo_verify_command(&py, &[]),
+            Some("pytest -q".to_string())
+        );
 
         let go = dir.path().join("go_repo");
         fs::create_dir_all(&go).unwrap();
         fs::write(go.join("go.mod"), "module example.com/demo\n").unwrap();
-        assert_eq!(detect_repo_verify_command(&go, &[]), Some("go test ./...".to_string()));
+        assert_eq!(
+            detect_repo_verify_command(&go, &[]),
+            Some("go test ./...".to_string())
+        );
 
         let js = dir.path().join("js_repo");
         fs::create_dir_all(&js).unwrap();
@@ -654,7 +693,10 @@ diff --git a/ui/app.js b/ui/app.js
             r#"{"scripts":{"test":"node --test"}}"#,
         )
         .unwrap();
-        assert_eq!(detect_repo_verify_command(&js, &[]), Some("npm test".to_string()));
+        assert_eq!(
+            detect_repo_verify_command(&js, &[]),
+            Some("npm test".to_string())
+        );
     }
 
     #[test]

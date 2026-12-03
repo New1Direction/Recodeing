@@ -1042,7 +1042,8 @@ fn build_bundle_sync(
                 .filter(|take| take.message_count > 0)
                 .filter(|take| {
                     !only_new
-                        || vault_state.exported_takes.get(take.id.as_str()) != Some(&take.updated_ms)
+                        || vault_state.exported_takes.get(take.id.as_str())
+                            != Some(&take.updated_ms)
                 })
                 .collect()
         })
@@ -1668,7 +1669,13 @@ pub(crate) async fn export_now(
     let pref_dir = resolve_pref_dir(&state);
     let only_new_override = req.only_new;
     let build_res = tokio::task::spawn_blocking(move || {
-        build_bundle_sync(&mgr, &db_path, pref_dir.as_deref(), &vault_dir, only_new_override)
+        build_bundle_sync(
+            &mgr,
+            &db_path,
+            pref_dir.as_deref(),
+            &vault_dir,
+            only_new_override,
+        )
     })
     .await;
     state.trace_vault.exporting.store(false, Ordering::Release);
@@ -2028,8 +2035,7 @@ mod tests {
     #[tokio::test]
     async fn vault_bundle_includes_scrubbed_preference_pairs_jsonl_and_manifest_sha256() {
         use recode_tape::preference::{
-            CandidateTrace, PREFERENCE_SCHEMA, PreferencePair, append_preference_pair,
-            make_pair_id,
+            CandidateTrace, PREFERENCE_SCHEMA, PreferencePair, append_preference_pair, make_pair_id,
         };
 
         let temp = tempfile::tempdir().unwrap();

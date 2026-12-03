@@ -2659,6 +2659,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -2684,10 +2685,14 @@ dependencies = [
 name = "recode-tape"
 version = "0.6.0"
 dependencies = [
+ "hex",
  "recode-core",
  "recode-ffi",
  "regex",
+ "serde",
  "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
 ]
 
 [[package]]

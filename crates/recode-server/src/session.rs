@@ -101,6 +101,11 @@ impl Drop for SessionEnded {
     }
 }
 
+/// `--max-requests` caps every model call the chat process makes, helpers included, for the
+/// life of the chat, not one turn. Helper modes need a shared cap; size it for a whole chat.
+const PLAN_CHAT_REQUEST_CAP: u32 = 60;
+const DEEP_CHAT_REQUEST_CAP: u32 = 120;
+
 #[cfg(test)]
 pub(crate) fn build_live_args(
     base_args: &[OsString],
@@ -184,15 +189,13 @@ pub(crate) fn build_live_args_with_flags(
         out.push("--no-push".into());
     }
     match orchestrator {
-        "rush" => {
-            out.push("--max-requests".into());
-            out.push("6".into());
-        }
+        // Rush, like Smart, keeps the agent's per-turn limit and no whole-chat cap.
+        "rush" => {}
         "plan" => {
             out.push("--delegate-readonly".into());
             out.push("--local-workers".into());
             out.push("--max-requests".into());
-            out.push("12".into());
+            out.push(PLAN_CHAT_REQUEST_CAP.to_string().into());
         }
         "deep" | "team" | "auto" => {
             out.push("--delegate-readonly".into());
@@ -200,7 +203,7 @@ pub(crate) fn build_live_args_with_flags(
             out.push("--delegate-edit-parallel".into());
             out.push("--local-workers".into());
             out.push("--max-requests".into());
-            out.push("20".into());
+            out.push(DEEP_CHAT_REQUEST_CAP.to_string().into());
         }
         _ => {}
     }
@@ -1053,4 +1056,37 @@ pub(crate) fn stream_check_test_helper() -> bool {
     assert!(stream.accept(r#"{"type":"result","session_id":null}"#));
     assert!(!stream.accept(r#"{"type":"assistant","session_id":null}"#));
     true
+}
+
+#[cfg(test)]
+mod mode_limit_tests {
+    use super::build_live_args;
+    use std::ffi::OsString;
+
+    fn max_requests(args: &[OsString]) -> Option<u32> {
+        let pos = args.iter().position(|a| a == "--max-requests")?;
+        args.get(pos + 1)?.to_str()?.parse().ok()
+    }
+
+    fn args_for(mode: &str) -> Vec<OsString> {
+        build_live_args(&[], Some("anthropic"), Some("m"), mode, None, None)
+    }
+
+    #[test]
+    fn rush_and_smart_chats_have_no_whole_chat_request_cap() {
+        // The cap spans the whole chat process, so a small one ends a chat after a few turns.
+        assert_eq!(max_requests(&args_for("rush")), None);
+        assert_eq!(max_requests(&args_for("smart")), None);
+    }
+
+    #[test]
+    fn helper_modes_keep_a_cap_sized_for_a_whole_chat() {
+        for mode in ["plan", "deep", "team", "auto"] {
+            let cap = max_requests(&args_for(mode)).expect("helper modes need a shared cap");
+            assert!(
+                cap >= 60,
+                "{mode} cap {cap} would end a chat after a few turns"
+            );
+        }
+    }
 }

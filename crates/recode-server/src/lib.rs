@@ -497,10 +497,7 @@ fn router(state: Arc<Shared>) -> Router {
             "/api/threads/{id}/verify",
             post(worktree_api::verify_thread),
         )
-        .route(
-            "/api/threads/{id}/merge",
-            post(worktree_api::merge_thread),
-        )
+        .route("/api/threads/{id}/merge", post(worktree_api::merge_thread))
         .route(
             "/api/threads/{id}/reject",
             post(worktree_api::reject_thread),
@@ -2133,7 +2130,7 @@ mod tests {
             .unwrap();
         assert_eq!(prov.status(), StatusCode::OK);
         let pjson: Value = prov.json().await.unwrap();
-        assert_eq!(pjson["providers"].as_array().unwrap().len(), 6);
+        assert_eq!(pjson["providers"].as_array().unwrap().len(), 7);
         assert!(pjson["models"].as_array().unwrap().len() >= 10);
 
         let new_resp = client
