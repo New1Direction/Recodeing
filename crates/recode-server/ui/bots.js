@@ -8,7 +8,6 @@
   const MAX_FEED_ITEMS = 600;
   const NEAR_BOTTOM_PX = 140;
   const NARROW_PX = 720;
-  const MAX_CODE_LINES = 6000;
   const COMPOSER_MAX_PX = 180;
   const SELECTED_KEY = "recode.bots.selected";
   const TABS = [
@@ -178,7 +177,7 @@
       ),
     );
     const actions = make("div", "bots-head-actions");
-    s.els.pills = make("div", "bots-head-actions");
+    s.els.pills = make("div", "bots-head-actions bots-pills");
     actions.append(s.els.pills, button("+ New bot", "primary", openCreate));
     head.append(titles, actions);
 
@@ -699,29 +698,6 @@
     s.lastFocus?.focus?.();
   }
 
-  function diffClass(line) {
-    if (line.startsWith("diff --git") || line.startsWith("+++ ") || line.startsWith("--- ")) return "d-file";
-    if (line.startsWith("+")) return "d-add";
-    if (line.startsWith("-")) return "d-del";
-    if (line.startsWith("@@")) return "d-hunk";
-    return null;
-  }
-
-  function codeBlock(text, isDiff) {
-    const pre = make("pre", "bots-code");
-    const lines = String(text).split("\n");
-    const shown = lines.slice(0, MAX_CODE_LINES);
-    if (isDiff) {
-      pre.append(...shown.map((line) => make("span", diffClass(line), `${line}\n`)));
-    } else {
-      pre.textContent = shown.join("\n");
-    }
-    if (lines.length > shown.length) {
-      pre.append(make("span", "d-hunk", `\n${lines.length - shown.length} more lines not shown`));
-    }
-    return pre;
-  }
-
   async function showArtifact(artifact) {
     const id = s.selectedId;
     try {
@@ -729,7 +705,7 @@
       const body = make("div");
       body.append(
         make("div", "bots-item-meta", `${data.artifact.kind} · ${data.artifact.bytes} bytes · ${when(data.artifact.created_at_ms)}`),
-        codeBlock(data.text, data.artifact.kind === "patch"),
+        globalThis.RecodeBotsPanels.codeBlock(make, data.text, data.artifact.kind === "patch"),
       );
       openSheet(artifact.label || artifact.kind, body, true);
     } catch (error) {
@@ -747,6 +723,14 @@
   }
 
   // ---- Lifecycle ---------------------------------------------------------------------------
+
+  // Size the view to the screen below it. Above it the dashboard may wrap or scroll, so the
+  // offset is measured rather than assumed.
+  function fitHeight() {
+    if (!s.panel || s.panel.hidden) return;
+    const top = s.panel.getBoundingClientRect().top + window.scrollY;
+    s.panel.style.setProperty("--bots-top", `${Math.max(0, Math.round(top))}px`);
+  }
 
   function loop() {
     s.tick += 1;
@@ -772,6 +756,7 @@
       return;
     }
     if (!s.built) build();
+    fitHeight();
     renderPills();
     await refreshList(true);
     if (!s.selectedId) {
@@ -791,6 +776,7 @@
     s.badge = options.badge;
     s.panel = options.panel;
     void refreshStatus();
+    window.addEventListener("resize", fitHeight);
     setTimeout(loop, TICK_MS);
   }
 
