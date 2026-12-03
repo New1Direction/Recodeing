@@ -490,6 +490,22 @@ fn router(state: Arc<Shared>) -> Router {
             get(worktree_api::list_threads).post(worktree_api::create_thread),
         )
         .route(
+            "/api/threads/batch",
+            post(worktree_api::create_batch_threads),
+        )
+        .route(
+            "/api/threads/{id}/verify",
+            post(worktree_api::verify_thread),
+        )
+        .route(
+            "/api/threads/{id}/merge",
+            post(worktree_api::merge_thread),
+        )
+        .route(
+            "/api/threads/{id}/reject",
+            post(worktree_api::reject_thread),
+        )
+        .route(
             "/api/threads/{id}/cancel",
             post(worktree_api::cancel_thread),
         )

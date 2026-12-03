@@ -8276,6 +8276,98 @@ body.is-resizing * {
   transform: scale(0.98);
 }
 
+.threads-batch-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-soft);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  resize: vertical;
+  outline: none;
+}
+
+.threads-batch-input:focus {
+  border-color: var(--border);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.threads-strategy-select,
+.threads-verify-input {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text);
+  font-size: 11.5px;
+  font-family: inherit;
+  outline: none;
+}
+
+.threads-verify-input {
+  min-width: 140px;
+  flex: 1 1 170px;
+  font-family: var(--font-mono);
+}
+
+.threads-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 10px 0 8px;
+}
+
+.threads-filter-btn {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-soft);
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.threads-filter-btn.active {
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(96, 165, 250, 0.45);
+  color: var(--text);
+}
+
+.thread-badge-verified,
+.thread-badge-review-ok {
+  border-color: rgba(34, 197, 94, 0.45);
+  color: #4ade80;
+}
+
+.thread-badge-failed {
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #f87171;
+}
+
+.thread-badge-review-warn {
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fbbf24;
+}
+
+.thread-badge-dpo {
+  border-color: rgba(168, 85, 247, 0.45);
+  color: #c084fc;
+}
+
+.thread-findings-box {
+  margin-top: 8px;
+  border-top: 1px dashed var(--border-soft);
+  padding-top: 6px;
+}
+
 .saved-sessions-section {
   margin-top: 28px;
   padding-top: 22px;

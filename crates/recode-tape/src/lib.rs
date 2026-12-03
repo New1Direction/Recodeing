@@ -5,5 +5,6 @@
 //! possible secret. The append-only tape writer is not yet implemented.
 
 pub mod memory;
+pub mod preference;
 pub mod receipt;
 pub mod redact;

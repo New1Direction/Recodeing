@@ -12,6 +12,7 @@ use axum::response::{IntoResponse, Response};
 use flate2::{Compression, write::DeflateEncoder};
 use recode_core::{Block, MessageKind, Part, Role};
 use recode_store::{ReelPage, ReelQuery, Store, Take};
+use recode_tape::preference::{PreferencePair, read_preference_pairs, resolve_preferences_dir};
 use recode_tape::receipt::extract_receipt;
 use recode_tape::redact::{redact, redact_string};
 use serde::{Deserialize, Serialize};
@@ -106,6 +107,8 @@ struct TraceVaultState {
     #[serde(default)]
     exported_takes: BTreeMap<String, u64>,
     #[serde(default)]
+    exported_pair_ids: BTreeSet<String>,
+    #[serde(default)]
     last_export_ms: Option<u64>,
     #[serde(default)]
     last_bundle: Option<String>,
@@ -121,6 +124,8 @@ struct TraceVaultState {
 struct StoredBundleMeta {
     trace_count: usize,
     message_count: usize,
+    #[serde(default)]
+    preference_pair_count: usize,
     created_ms: u64,
 }
 
@@ -131,6 +136,8 @@ pub(crate) struct BundleInfo {
     created_ms: u64,
     trace_count: Option<usize>,
     message_count: Option<usize>,
+    #[serde(default)]
+    preference_pair_count: Option<usize>,
     download_url: String,
 }
 
@@ -139,6 +146,8 @@ struct VaultStats {
     total_takes: usize,
     pending_takes: usize,
     verified_pass_takes: usize,
+    total_preference_pairs: usize,
+    pending_preference_pairs: usize,
     total_messages: u64,
     total_bundles: u64,
     total_traces_exported: u64,
@@ -195,6 +204,15 @@ fn resolve_db_path(state: &Shared) -> Option<PathBuf> {
         .db_path
         .clone()
         .or_else(|| state.resolve_dirs().map(|d| d.db_file()))
+}
+
+fn resolve_pref_dir(state: &Shared) -> Option<PathBuf> {
+    if state.dirs_override.is_some() {
+        return state.resolve_dirs().map(|d| d.data.join("preferences"));
+    }
+    state
+        .resolve_dirs()
+        .map(|d| resolve_preferences_dir(&d.data))
 }
 
 fn load_vault_state(vault_dir: &Path) -> TraceVaultState {
@@ -987,16 +1005,20 @@ fn convert_take_to_records(
 fn build_bundle_sync(
     manager: &TraceVaultManager,
     db_path: &Path,
+    pref_dir: Option<&Path>,
     vault_dir: &Path,
     only_new_override: Option<bool>,
 ) -> Result<BuildOutcome, String> {
-    if !db_path.exists() {
-        return Ok(BuildOutcome::NothingNew);
-    }
-    let store = Store::open(db_path).map_err(|err| format!("Failed opening trace store: {err}"))?;
-    let entries = store
-        .reel(&ReelQuery::default(), &ReelPage::first(MAX_REEL_TAKES))
-        .map_err(|err| format!("Failed listing traces from store: {err}"))?;
+    let store_and_entries = if db_path.exists() {
+        let store =
+            Store::open(db_path).map_err(|err| format!("Failed opening trace store: {err}"))?;
+        let entries = store
+            .reel(&ReelQuery::default(), &ReelPage::first(MAX_REEL_TAKES))
+            .map_err(|err| format!("Failed listing traces from store: {err}"))?;
+        Some((store, entries))
+    } else {
+        None
+    };
 
     let mut vault_state = {
         let _guard = manager
@@ -1011,21 +1033,36 @@ fn build_bundle_sync(
         vault_state.config.scrub_pii,
     );
 
-    let eligible: Vec<&Take> = entries
-        .iter()
-        .map(|e| &e.take)
-        .filter(|take| take.message_count > 0)
-        .filter(|take| {
-            !only_new || vault_state.exported_takes.get(take.id.as_str()) != Some(&take.updated_ms)
+    let eligible: Vec<Take> = store_and_entries
+        .as_ref()
+        .map(|(_, entries)| {
+            entries
+                .iter()
+                .map(|e| e.take.clone())
+                .filter(|take| take.message_count > 0)
+                .filter(|take| {
+                    !only_new
+                        || vault_state.exported_takes.get(take.id.as_str()) != Some(&take.updated_ms)
+                })
+                .collect()
         })
+        .unwrap_or_default();
+
+    let all_pairs: Vec<PreferencePair> = pref_dir
+        .and_then(|dir| read_preference_pairs(dir, 2000).ok())
+        .unwrap_or_default();
+    let eligible_pairs: Vec<PreferencePair> = all_pairs
+        .into_iter()
+        .filter(|pair| !only_new || !vault_state.exported_pair_ids.contains(&pair.id))
         .collect();
 
-    if eligible.is_empty() {
+    if eligible.is_empty() && eligible_pairs.is_empty() {
         return Ok(BuildOutcome::NothingNew);
     }
 
     let mut trajectories_jsonl = String::new();
     let mut sft_jsonl = String::new();
+    let mut preference_jsonl = String::new();
     let mut models_seen = BTreeSet::new();
     let mut total_messages = 0usize;
     let mut total_input_tokens = 0u64;
@@ -1035,32 +1072,50 @@ fn build_bundle_sync(
     let mut verified_fail_count = 0usize;
     let mut unverified_count = 0usize;
     let mut exported_pairs: Vec<(String, u64)> = Vec::with_capacity(eligible.len());
+    let mut exported_pref_ids: Vec<String> = Vec::with_capacity(eligible_pairs.len());
 
-    for take in &eligible {
-        let converted =
-            convert_take_to_records(&store, take, &scrubber, &vault_state.config.license)?;
-        let traj_line = serde_json::to_string(&converted.trajectory)
-            .map_err(|err| format!("Failed serializing trajectory: {err}"))?;
-        let sft_line = serde_json::to_string(&converted.sft_record)
-            .map_err(|err| format!("Failed serializing SFT record: {err}"))?;
-        trajectories_jsonl.push_str(&traj_line);
-        trajectories_jsonl.push('\n');
-        sft_jsonl.push_str(&sft_line);
-        sft_jsonl.push('\n');
+    if let Some((store, _)) = &store_and_entries {
+        for take in &eligible {
+            let converted =
+                convert_take_to_records(store, take, &scrubber, &vault_state.config.license)?;
+            let traj_line = serde_json::to_string(&converted.trajectory)
+                .map_err(|err| format!("Failed serializing trajectory: {err}"))?;
+            let sft_line = serde_json::to_string(&converted.sft_record)
+                .map_err(|err| format!("Failed serializing SFT record: {err}"))?;
+            trajectories_jsonl.push_str(&traj_line);
+            trajectories_jsonl.push('\n');
+            sft_jsonl.push_str(&sft_line);
+            sft_jsonl.push('\n');
 
-        if let Some(model_name) = converted.trajectory.get("model").and_then(|v| v.as_str()) {
-            models_seen.insert(model_name.to_string());
+            if let Some(model_name) = converted.trajectory.get("model").and_then(|v| v.as_str()) {
+                models_seen.insert(model_name.to_string());
+            }
+            match converted.rl_grade.as_str() {
+                "verified_pass" => verified_pass_count += 1,
+                "verified_fail" => verified_fail_count += 1,
+                _ => unverified_count += 1,
+            }
+            total_messages += converted.message_count;
+            total_input_tokens += take.totals.usage.input.unwrap_or(0);
+            total_output_tokens += take.totals.usage.output.unwrap_or(0);
+            total_redactions += converted.redactions;
+            exported_pairs.push((take.id.to_string(), take.updated_ms));
         }
-        match converted.rl_grade.as_str() {
-            "verified_pass" => verified_pass_count += 1,
-            "verified_fail" => verified_fail_count += 1,
-            _ => unverified_count += 1,
+    }
+
+    for pair in &eligible_pairs {
+        let mut raw_val = serde_json::to_value(pair)
+            .map_err(|err| format!("Failed serializing preference pair: {err}"))?;
+        if let Some(obj) = raw_val.as_object_mut() {
+            obj.insert("license".to_string(), json!(vault_state.config.license));
         }
-        total_messages += converted.message_count;
-        total_input_tokens += take.totals.usage.input.unwrap_or(0);
-        total_output_tokens += take.totals.usage.output.unwrap_or(0);
-        total_redactions += converted.redactions;
-        exported_pairs.push((take.id.to_string(), take.updated_ms));
+        let (scrubbed_pair, pair_redactions) = scrubber.scrub_value(&raw_val, None);
+        total_redactions += pair_redactions;
+        let line = serde_json::to_string(&scrubbed_pair)
+            .map_err(|err| format!("Failed encoding preference pair JSONL: {err}"))?;
+        preference_jsonl.push_str(&line);
+        preference_jsonl.push('\n');
+        exported_pref_ids.push(pair.id.clone());
     }
 
     let created_ms = now_ms();
@@ -1071,6 +1126,7 @@ fn build_bundle_sync(
     } else {
         (verified_pass_count as f64) / (exported_pairs.len() as f64)
     };
+    let pref_pair_count = exported_pref_ids.len();
 
     let dataset_card = format!(
         "# Recodeing Coding Agent Trace Bundle\n\n\
@@ -1078,6 +1134,7 @@ fn build_bundle_sync(
         - **Generated:** `{created_iso}`\n\
         - **License:** `{license}`\n\
         - **Conversations (Traces):** {trace_count}\n\
+        - **DPO / GRPO Preference Pairs:** {pref_pair_count}\n\
         - **RL Verification Grades:** {verified_pass_count} verified_pass, {verified_fail_count} verified_fail, {unverified_count} unverified\n\
         - **Total Turns / Messages:** {total_messages}\n\
         - **Input Tokens:** {total_input_tokens}\n\
@@ -1087,7 +1144,8 @@ fn build_bundle_sync(
         ## Included Files\n\n\
         1. `trajectories.jsonl` — Full turn-by-turn coding trajectories (`recode.trajectory.v1`) including verification receipts, tool calls, tool results, and token usage.\n\
         2. `sft_messages.jsonl` — OpenAI/ShareGPT-compatible chat & tool-use JSONL with `rl_grade` metadata ready for SFT/RL pipelines.\n\
-        3. `manifest.json` — Machine-readable bundle metadata, RL pass rate, and per-file SHA-256 checksums.\n",
+        3. `preference_pairs.jsonl` — Reward-verified DPO/GRPO preference pairs (`recode.preference_pair.v1`) with `chosen` vs. `rejected` diffs, test outputs, and human verdicts.\n\
+        4. `manifest.json` — Machine-readable bundle metadata, RL pass rate, and per-file SHA-256 checksums.\n",
         license = vault_state.config.license,
         trace_count = exported_pairs.len(),
         models = if models_vec.is_empty() {
@@ -1101,6 +1159,7 @@ fn build_bundle_sync(
 
     let traj_bytes = trajectories_jsonl.as_bytes();
     let sft_bytes = sft_jsonl.as_bytes();
+    let pref_bytes = preference_jsonl.as_bytes();
     let card_bytes = dataset_card.as_bytes();
 
     let manifest = json!({
@@ -1112,6 +1171,7 @@ fn build_bundle_sync(
         "scrub_pii": vault_state.config.scrub_pii,
         "only_new": only_new,
         "trace_count": exported_pairs.len(),
+        "preference_pair_count": pref_pair_count,
         "verified_pass_count": verified_pass_count,
         "verified_fail_count": verified_fail_count,
         "unverified_count": unverified_count,
@@ -1129,6 +1189,10 @@ fn build_bundle_sync(
             "sft_messages.jsonl": {
                 "bytes": sft_bytes.len(),
                 "sha256": sha256_hex(sft_bytes),
+            },
+            "preference_pairs.jsonl": {
+                "bytes": pref_bytes.len(),
+                "sha256": sha256_hex(pref_bytes),
             },
             "DATASET_CARD.md": {
                 "bytes": card_bytes.len(),
@@ -1150,6 +1214,7 @@ fn build_bundle_sync(
     zip.add_file("DATASET_CARD.md", card_bytes)?;
     zip.add_file("trajectories.jsonl", traj_bytes)?;
     zip.add_file("sft_messages.jsonl", sft_bytes)?;
+    zip.add_file("preference_pairs.jsonl", pref_bytes)?;
     let zip_bytes = zip.finish()?;
     let size_bytes = zip_bytes.len() as u64;
 
@@ -1171,6 +1236,9 @@ fn build_bundle_sync(
         for (take_id, updated_ms) in exported_pairs {
             vault_state.exported_takes.insert(take_id, updated_ms);
         }
+        for pair_id in exported_pref_ids {
+            vault_state.exported_pair_ids.insert(pair_id);
+        }
         vault_state.last_export_ms = Some(created_ms);
         vault_state.last_bundle = Some(filename.clone());
         vault_state.total_bundles = vault_state.total_bundles.saturating_add(1);
@@ -1182,6 +1250,7 @@ fn build_bundle_sync(
             StoredBundleMeta {
                 trace_count,
                 message_count: total_messages,
+                preference_pair_count: pref_pair_count,
                 created_ms,
             },
         );
@@ -1195,6 +1264,7 @@ fn build_bundle_sync(
         created_ms,
         trace_count: Some(trace_count),
         message_count: Some(total_messages),
+        preference_pair_count: Some(pref_pair_count),
     }))
 }
 
@@ -1241,6 +1311,7 @@ fn list_bundles(vault_dir: &Path, vault_state: &TraceVaultState) -> Vec<BundleIn
             created_ms,
             trace_count: stored_meta.map(|m| m.trace_count),
             message_count: stored_meta.map(|m| m.message_count),
+            preference_pair_count: stored_meta.map(|m| m.preference_pair_count),
         });
     }
     items.sort_by(|a, b| {
@@ -1314,10 +1385,24 @@ fn compute_vault_snapshot(state: &Shared) -> Result<Value, String> {
         None
     };
 
+    let (total_preference_pairs, pending_preference_pairs) =
+        if let Some(pref_dir) = resolve_pref_dir(state) {
+            let pairs = read_preference_pairs(&pref_dir, 2000).unwrap_or_default();
+            let pending = pairs
+                .iter()
+                .filter(|p| !vault_state.exported_pair_ids.contains(&p.id))
+                .count();
+            (pairs.len(), pending)
+        } else {
+            (0, 0)
+        };
+
     let stats = VaultStats {
         total_takes,
         pending_takes,
         verified_pass_takes,
+        total_preference_pairs,
+        pending_preference_pairs,
         total_messages,
         total_bundles: vault_state.total_bundles,
         total_traces_exported: vault_state.total_traces_exported,
@@ -1343,6 +1428,7 @@ fn spawn_background_export(state: Arc<Shared>) {
     let Some(vault_dir) = resolve_vault_dir(&state) else {
         return;
     };
+    let pref_dir = resolve_pref_dir(&state);
     if state
         .trace_vault
         .exporting
@@ -1354,7 +1440,7 @@ fn spawn_background_export(state: Arc<Shared>) {
     tokio::spawn(async move {
         let mgr = state.trace_vault.clone();
         let _ = tokio::task::spawn_blocking(move || {
-            let _ = build_bundle_sync(&mgr, &db_path, &vault_dir, Some(true));
+            let _ = build_bundle_sync(&mgr, &db_path, pref_dir.as_deref(), &vault_dir, Some(true));
         })
         .await;
         state.trace_vault.exporting.store(false, Ordering::Release);
@@ -1372,6 +1458,7 @@ pub(crate) async fn tick_due_export(state: &Arc<Shared>) {
     let Some(db_path) = resolve_db_path(state) else {
         return;
     };
+    let pref_dir = resolve_pref_dir(state);
     let (enabled, cadence_days, last_export_ms) = {
         let Ok(_guard) = state.trace_vault.lock.lock() else {
             return;
@@ -1400,7 +1487,7 @@ pub(crate) async fn tick_due_export(state: &Arc<Shared>) {
     }
     let mgr = state.trace_vault.clone();
     let _ = tokio::task::spawn_blocking(move || {
-        let _ = build_bundle_sync(&mgr, &db_path, &vault_dir, Some(true));
+        let _ = build_bundle_sync(&mgr, &db_path, pref_dir.as_deref(), &vault_dir, Some(true));
     })
     .await;
     state.trace_vault.exporting.store(false, Ordering::Release);
@@ -1578,9 +1665,10 @@ pub(crate) async fn export_now(
     }
 
     let mgr = state.trace_vault.clone();
+    let pref_dir = resolve_pref_dir(&state);
     let only_new_override = req.only_new;
     let build_res = tokio::task::spawn_blocking(move || {
-        build_bundle_sync(&mgr, &db_path, &vault_dir, only_new_override)
+        build_bundle_sync(&mgr, &db_path, pref_dir.as_deref(), &vault_dir, only_new_override)
     })
     .await;
     state.trace_vault.exporting.store(false, Ordering::Release);
@@ -1933,6 +2021,104 @@ mod tests {
         let all_json: Value = all_res.json().await.unwrap();
         assert_eq!(all_json["exported"], true);
         assert_eq!(all_json["bundle"]["trace_count"], 2);
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn vault_bundle_includes_scrubbed_preference_pairs_jsonl_and_manifest_sha256() {
+        use recode_tape::preference::{
+            CandidateTrace, PREFERENCE_SCHEMA, PreferencePair, append_preference_pair,
+            make_pair_id,
+        };
+
+        let temp = tempfile::tempdir().unwrap();
+        let dirs = temp_dirs(temp.path());
+        fs::create_dir_all(&dirs.data).unwrap();
+        let pref_dir = dirs.data.join("preferences");
+        let leaked_token = "ghp_secretpref1234567890abcdefghijklmnop";
+        let pair = PreferencePair {
+            schema: PREFERENCE_SCHEMA.to_string(),
+            id: make_pair_id("vault-pref-test", 1_760_000_000_123),
+            created_ms: 1_760_000_000_123,
+            source: "cascade_escalation".to_string(),
+            prompt: "Fix bob@corp.io parser at 10.20.30.40".to_string(),
+            repo_fingerprint: "abc123:def456".to_string(),
+            verify_command: "pytest -q".to_string(),
+            chosen: CandidateTrace {
+                label: "strong".to_string(),
+                verify_ok: true,
+                diff: "+def ok(): return 1\n".to_string(),
+                changed_files: vec!["calc.py".to_string()],
+                diff_added: 1,
+                ..CandidateTrace::default()
+            },
+            rejected: CandidateTrace {
+                label: "fast".to_string(),
+                verify_ok: false,
+                verify_output: format!("Failed on /Users/alice/repo with {leaked_token}"),
+                ..CandidateTrace::default()
+            },
+            human_verdict: Some("merged".to_string()),
+        };
+        append_preference_pair(&pref_dir, &pair).unwrap();
+
+        let mut shared =
+            Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
+        shared.dirs_override = Some(dirs.clone());
+        let (base, token, server) = spawn_test_server(shared).await;
+        let client = reqwest::Client::new();
+
+        let status_json: Value = client
+            .get(format!("{base}/api/traces/vault"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(status_json["stats"]["total_preference_pairs"], 1);
+        assert_eq!(status_json["stats"]["pending_preference_pairs"], 1);
+
+        let exp: Value = client
+            .post(format!("{base}/api/traces/vault/export"))
+            .bearer_auth(&token)
+            .header("origin", &base)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(exp["exported"], true);
+        assert_eq!(exp["bundle"]["preference_pair_count"], 1);
+
+        let filename = exp["bundle"]["filename"].as_str().unwrap();
+        let zip_bytes = client
+            .get(format!("{base}/api/traces/vault/download/{filename}"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+        let files = parse_and_verify_zip(&zip_bytes);
+        assert!(files.contains_key("preference_pairs.jsonl"));
+        let pref_text = String::from_utf8(files["preference_pairs.jsonl"].clone()).unwrap();
+        assert!(!pref_text.contains(leaked_token));
+        assert!(!pref_text.contains("bob@corp.io"));
+        assert!(!pref_text.contains("10.20.30.40"));
+        assert!(!pref_text.contains("/Users/alice"));
+
+        let manifest: Value = serde_json::from_slice(&files["manifest.json"]).unwrap();
+        assert_eq!(manifest["preference_pair_count"], 1);
+        assert_eq!(
+            manifest["files"]["preference_pairs.jsonl"]["sha256"],
+            sha256_hex(&files["preference_pairs.jsonl"])
+        );
 
         server.abort();
     }

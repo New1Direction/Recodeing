@@ -1052,9 +1052,9 @@
               <div class="threads-section" id="threads-panel">
                 <div class="threads-section-head">
                   <div>
-                    <h3>Isolated Agent Threads</h3>
+                    <h3>Verified PR Inbox</h3>
                     <p class="threads-section-sub">
-                      Run parallel tasks in isolated Git worktrees without blocking Chat.
+                      Speculative Cascade &amp; Best-of-N threads in isolated Git worktrees with deterministic test + diff hygiene gates.
                     </p>
                   </div>
                   <span class="threads-count-pill" id="threads-count-badge">0 running · 0 total</span>
@@ -1065,11 +1065,37 @@
                     id="thread-prompt-input"
                     class="threads-prompt-input"
                     maxlength="2000"
-                    placeholder="Spawn a background thread task (e.g. Add unit tests for store_api)"
-                    aria-label="Spawn a background thread task"
+                    placeholder="Spawn a verified task (e.g. Fix parser edge case and run cargo test)"
+                    aria-label="Spawn a verified task"
                   />
+                  <textarea
+                    id="thread-batch-input"
+                    class="threads-batch-input"
+                    rows="4"
+                    maxlength="8000"
+                    placeholder="Batch Queue: paste one task spec per line (up to 8 parallel isolated worktrees)…"
+                    aria-label="Batch task queue"
+                    hidden
+                  ></textarea>
                   <div class="threads-composer-bar">
                     <div class="threads-composer-meta">
+                      <select
+                        id="thread-strategy-select"
+                        class="threads-strategy-select"
+                        aria-label="Execution strategy"
+                      >
+                        <option value="cascade" selected>Cascade (Fast → Strong)</option>
+                        <option value="single">Single Pass</option>
+                        <option value="best_of_n">Best-of-N (Parallel)</option>
+                      </select>
+                      <input
+                        type="text"
+                        id="thread-verify-input"
+                        class="threads-verify-input"
+                        maxlength="200"
+                        placeholder="Verify cmd (auto-detect)"
+                        aria-label="Verification command"
+                      />
                       <label class="threads-branch-field">
                         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                           <circle cx="4" cy="3.5" r="1.5" />
@@ -1082,7 +1108,7 @@
                           id="thread-branch-input"
                           class="threads-branch-input"
                           maxlength="48"
-                          placeholder="Optional branch slug"
+                          placeholder="Branch slug"
                           aria-label="Optional branch slug"
                         />
                       </label>
@@ -1091,11 +1117,23 @@
                         <span class="threads-wt-dot" aria-hidden="true"></span>
                         <span>Worktree</span>
                       </label>
+                      <label class="threads-wt-pill">
+                        <input type="checkbox" id="thread-batch-toggle" class="threads-wt-input" />
+                        <span class="threads-wt-dot" aria-hidden="true"></span>
+                        <span>Batch</span>
+                      </label>
                     </div>
                     <button type="button" class="threads-spawn-btn" id="thread-spawn-btn">
-                      Spawn Thread
+                      Spawn Verified
                     </button>
                   </div>
+                </div>
+                <div class="threads-filter-bar" id="threads-filter-bar" role="tablist" aria-label="Filter verified threads">
+                  <button type="button" class="threads-filter-btn active" data-filter="all">All</button>
+                  <button type="button" class="threads-filter-btn" data-filter="verified">Verified Ready</button>
+                  <button type="button" class="threads-filter-btn" data-filter="running">Running</button>
+                  <button type="button" class="threads-filter-btn" data-filter="flagged">Flagged / Review</button>
+                  <button type="button" class="threads-filter-btn" data-filter="merged">Merged</button>
                 </div>
                 <div class="models-banner" id="thread-feedback" hidden></div>
                 <div class="threads-list" id="threads-list"></div>
@@ -3696,7 +3734,7 @@
       </div>
 
       <div class="theme-pop-hint">
-        Each <code>.zip</code> includes <code>trajectories.jsonl</code>, <code>sft_messages.jsonl</code>, <code>manifest.json</code> (SHA-256), and <code>DATASET_CARD.md</code>. Tip: <code>/vault now</code>
+        Each <code>.zip</code> includes <code>trajectories.jsonl</code>, <code>sft_messages.jsonl</code>, <code>preference_pairs.jsonl</code> (DPO/GRPO pairs), <code>manifest.json</code> (SHA-256), and <code>DATASET_CARD.md</code>. Tip: <code>/vault now</code>
       </div>
     </aside>
 

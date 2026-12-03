@@ -163,6 +163,11 @@ impl WorktreeLease {
         &self.branch
     }
 
+    /// Control whether dropping this lease tears down the worktree directory and branch.
+    pub fn set_cleanup_on_drop(&mut self, cleanup: bool) {
+        self.cleanup_on_drop = cleanup;
+    }
+
     /// Canonical repository root that owns this worktree.
     pub fn root(&self) -> &Path {
         &self.root

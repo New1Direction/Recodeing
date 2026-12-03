@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const DEFAULT_MAX_FILES: usize = 200;
+pub(crate) const MAX_IMPACT_GRAPH_FILES: usize = 1000;
 const DEADLINE: Duration = Duration::from_secs(10);
 const MAX_OUTPUT_BYTES: usize = 24 * 1024;
 
@@ -506,12 +507,26 @@ pub fn build_code_graph(
     }
     let project = recode_ffi::open_directory(root)
         .map_err(|_| "cannot open the project directory without following links")?;
-    let cap = max_files.clamp(1, DEFAULT_MAX_FILES);
+    let cap = max_files.clamp(1, MAX_IMPACT_GRAPH_FILES);
 
     let mut walk = WalkBuilder::new(target);
     walk.follow_links(false)
         .require_git(false)
         .max_depth(Some(32))
+        .filter_entry(|entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            if entry.file_type().is_some_and(|ft| ft.is_dir())
+                && let Some(name) = entry.file_name().to_str()
+            {
+                return !matches!(
+                    name,
+                    ".recode" | "node_modules" | "target" | "dist" | "build" | ".venv" | "__pycache__"
+                );
+            }
+            true
+        })
         .sort_by_file_path(|left, right| left.cmp(right));
 
     let start = Instant::now();

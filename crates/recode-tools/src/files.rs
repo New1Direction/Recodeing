@@ -1,6 +1,7 @@
 use crate::command::{ExecutionOptions, run_command};
 use crate::find::{FindOptions, find_files};
 use crate::graph::{GraphOptions, code_graph};
+use crate::impact::{ImpactOptions, code_impact};
 use crate::redact_complete_output;
 use crate::search::{SearchOptions, search_code};
 use crate::symbols::{SymbolsOptions, list_symbols};
@@ -136,6 +137,12 @@ pub fn specs() -> Vec<ToolSpec> {
             Effect::ReadOnly,
         ),
         ToolSpec::builtin(
+            "code_impact",
+            "Analyze the blast radius of a symbol or file before refactoring: finds definitions, callers/references, transitive dependent files, and exact targeted test commands across Rust, TypeScript/JavaScript, Python, and Go. Supply `symbol` and/or `path`, plus optional `depth` (1..=3) and `limit` (1..=100).",
+            json!({"type":"object", "properties":{"symbol":{"type":"string","maxLength":128},"path":{"type":"string"},"depth":{"type":"integer","minimum":1,"maximum":3},"limit":{"type":"integer","minimum":1,"maximum":100}}, "additionalProperties":false}),
+            Effect::ReadOnly,
+        ),
+        ToolSpec::builtin(
             "delete_file",
             "Delete an existing regular file inside the project without following symlinks or removing hard-linked, directory, or protected targets.",
             json!({"type":"object", "properties":{"path":{"type":"string"}}, "required":["path"], "additionalProperties":false}),
@@ -166,6 +173,7 @@ pub struct PreparedCall {
     find: Option<FindOptions>,
     symbols: Option<SymbolsOptions>,
     graph: Option<GraphOptions>,
+    impact: Option<ImpactOptions>,
     patch: Option<patch::PreparedPatch>,
 }
 
@@ -280,6 +288,12 @@ impl PreparedCall {
             }
             return code_graph(graph, &self.path, root, options);
         }
+        if let Some(impact) = &self.impact {
+            if let Err(error) = check_path(root, &self.path) {
+                return ToolOutput::error(error);
+            }
+            return code_impact(impact, &self.path, root, options);
+        }
         if self.name == "read_file" {
             return match read_file_output(
                 root,
@@ -361,6 +375,7 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
             find: None,
             symbols: None,
             graph: None,
+            impact: None,
             patch: Some(patch::prepare(&call.input, root)?),
         });
     }
@@ -379,6 +394,7 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
         "find_files" => (&["glob", "path", "query", "limit"][..], false),
         "list_symbols" => (&["path", "query", "kind", "limit"][..], false),
         "code_graph" => (&["path", "query", "limit"][..], false),
+        "code_impact" => (&["symbol", "path", "depth", "limit"][..], false),
         "search_code" => (
             &[
                 "pattern",
@@ -561,6 +577,11 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
     } else {
         None
     };
+    let impact = if call.name == "code_impact" {
+        Some(ImpactOptions::parse(object)?)
+    } else {
+        None
+    };
     Ok(PreparedCall {
         name: call.name.clone(),
         path,
@@ -576,6 +597,7 @@ pub fn prepare(call: &ToolCall, root: &Path) -> Result<PreparedCall, String> {
         find,
         symbols,
         graph,
+        impact,
         patch: None,
     })
 }

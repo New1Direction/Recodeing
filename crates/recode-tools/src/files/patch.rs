@@ -1823,6 +1823,8 @@ pub(super) fn run_auto_verify_paths(
     }
     let mut py_files = Vec::new();
     let mut js_files = Vec::new();
+    let mut ts_files = Vec::new();
+    let mut go_dirs = std::collections::BTreeSet::new();
     let mut has_rs = false;
     for relative in relative_paths {
         let Some(ext) = relative.extension().and_then(|s| s.to_str()) else {
@@ -1832,18 +1834,38 @@ pub(super) fn run_auto_verify_paths(
             py_files.push(shell_quote_path(relative));
         } else if matches!(ext, "js" | "mjs" | "cjs") && js_files.len() < 8 {
             js_files.push(shell_quote_path(relative));
+        } else if matches!(ext, "ts" | "tsx") && ts_files.len() < 8 {
+            ts_files.push(shell_quote_path(relative));
+        } else if ext == "go" && go_dirs.len() < 4 {
+            let dir = relative
+                .parent()
+                .and_then(|p| p.to_str())
+                .filter(|s| !s.is_empty() && *s != ".")
+                .map(|s| format!("./{}", s.replace('\\', "/")))
+                .unwrap_or_else(|| ".".to_string());
+            go_dirs.insert(shell_quote_path(Path::new(&dir)));
         } else if ext == "rs" {
             has_rs = true;
         }
     }
     let mut checks = Vec::new();
     if !py_files.is_empty() {
+        let joined_py = py_files.join(" ");
         let cmd = format!(
-            "python3 -B -c 'import ast, sys\nfor p in sys.argv[1:]:\n    with open(p, \"rb\") as f:\n        ast.parse(f.read(), p)' {}",
-            py_files.join(" ")
+            "python3 -B -c 'import ast, sys\nfor p in sys.argv[1:]:\n    with open(p, \"rb\") as f:\n        ast.parse(f.read(), p)' {joined_py}"
         );
         if let Some(res) = run_single_auto_check("python", &cmd, root, options) {
+            let py_ok = res.1;
             checks.push(res);
+            if py_ok {
+                let ruff_cmd = format!(
+                    "ruff check --select F821,F401 --output-format concise {joined_py}"
+                );
+                if let Some(ruff_res) = run_single_auto_check("python-ruff", &ruff_cmd, root, options)
+                {
+                    checks.push(ruff_res);
+                }
+            }
         }
     }
     if !js_files.is_empty() {
@@ -1853,6 +1875,19 @@ pub(super) fn run_auto_verify_paths(
             .collect::<Vec<_>>()
             .join(" && ");
         if let Some(res) = run_single_auto_check("javascript", &cmd, root, options) {
+            checks.push(res);
+        }
+    }
+    if !ts_files.is_empty() && root.join("tsconfig.json").is_file() {
+        let cmd = "if [ -x ./node_modules/.bin/tsc ]; then ./node_modules/.bin/tsc --noEmit --pretty false; else tsc --noEmit --pretty false; fi";
+        if let Some(res) = run_single_auto_check("typescript", cmd, root, options) {
+            checks.push(res);
+        }
+    }
+    if !go_dirs.is_empty() && root.join("go.mod").is_file() {
+        let pkgs: Vec<String> = go_dirs.into_iter().collect();
+        let cmd = format!("go vet {}", pkgs.join(" "));
+        if let Some(res) = run_single_auto_check("go", &cmd, root, options) {
             checks.push(res);
         }
     }
@@ -1872,7 +1907,27 @@ pub(super) fn run_auto_verify_paths(
             checks.push(res);
         }
     }
-    if checks.is_empty() {
+
+    let mut direct_dependents = std::collections::BTreeSet::new();
+    if !relative_paths.is_empty()
+        && relative_paths.len() <= 4
+        && let Ok(graph) = crate::graph::build_code_graph(root, root, None, 250, options)
+    {
+        let touched_norm: std::collections::HashSet<String> = relative_paths
+            .iter()
+            .filter_map(|p| p.to_str().map(|s| s.replace('\\', "/")))
+            .collect();
+        for edge in &graph.edges {
+            if touched_norm.contains(&edge.to) && !touched_norm.contains(&edge.from) {
+                direct_dependents.insert(edge.from.clone());
+                if direct_dependents.len() >= 6 {
+                    break;
+                }
+            }
+        }
+    }
+
+    if checks.is_empty() && direct_dependents.is_empty() {
         return AutoVerifyResult {
             text: None,
             data: None,
@@ -1894,9 +1949,20 @@ pub(super) fn run_auto_verify_paths(
     if !ok_kinds.is_empty() {
         sections.insert(0, format!("Auto-verify: ok ({})", ok_kinds.join(", ")));
     }
+    if !direct_dependents.is_empty() {
+        let deps_list: Vec<String> = direct_dependents.into_iter().collect();
+        sections.push(format!(
+            "Impact hint: direct dependents: {} (run code_impact or targeted tests)",
+            deps_list.join(", ")
+        ));
+    }
     AutoVerifyResult {
         text: Some(sections.join("\n\n")),
-        data: Some(Value::Array(report)),
+        data: if report.is_empty() {
+            None
+        } else {
+            Some(Value::Array(report))
+        },
     }
 }
 
@@ -2590,5 +2656,22 @@ mod tests {
         .unwrap();
         assert!(item_err.contains("file_path"), "{item_err}");
         assert!(item_err.contains("old_text"), "{item_err}");
+    }
+
+    #[test]
+    fn auto_verify_emits_impact_hint_for_direct_dependents_and_handles_missing_tools() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::create_dir_all(root.join("pkg")).unwrap();
+        fs::write(root.join("pkg/base.py"), "def ok():\n    return 1\n").unwrap();
+        fs::write(root.join("pkg/consumer.py"), "from .base import ok\n").unwrap();
+
+        let res = run_auto_verify_paths(
+            &root,
+            &[PathBuf::from("pkg/base.py")],
+            &ExecutionOptions::default(),
+        );
+        let text = res.text.unwrap_or_default();
+        assert!(text.contains("Impact hint: direct dependents: pkg/consumer.py"), "{text}");
     }
 }
