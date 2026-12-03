@@ -259,3 +259,41 @@ fn conflicting_tasks_block_the_integration_and_ask_you() {
         "{items:?}"
     );
 }
+
+#[test]
+fn an_integration_without_a_verify_command_goes_straight_to_review() {
+    let mut h = Harness::new();
+    let bot = h.bot(no_publish(), BotLimits::default(), "");
+    h.worker_does(None, PER_TASK);
+    h.lead_says(
+        1,
+        "",
+        two_tasks("src/lib.rs", "src/other.rs", "Edit lib", "Edit other"),
+    );
+    commands::send_message(h.ctl.conn(), &bot.id, "Edit both.").unwrap();
+    h.until(30, "both reviewing", |h| {
+        h.task_state(&bot, "a") == Some(TaskState::Reviewing)
+            && h.task_state(&bot, "b") == Some(TaskState::Reviewing)
+    });
+    let next = h.lead_count() + 1;
+    h.lead_says(
+        next,
+        "",
+        json!({
+            "format": "recode-bot-actions@v1",
+            "integrate": [{"key": "both", "title": "Both edits", "inputs": ["a", "b"]}],
+            "accept": [{"task": "a"}, {"task": "b"}]
+        }),
+    );
+    commands::send_message(h.ctl.conn(), &bot.id, "Combine them.").unwrap();
+    h.until(30, "integration reviewing", |h| {
+        h.task_state(&bot, "both") == Some(TaskState::Reviewing)
+    });
+    let both = h.task_by_key(&bot, "both").unwrap();
+    assert!(both.outcomes.patch_prepared);
+    assert_eq!(
+        both.outcomes.checks_passed, None,
+        "no checks ran: unknown, not passed"
+    );
+    assert!(h.has_event("worker_result"));
+}

@@ -153,13 +153,7 @@ fn lead_failures_back_off_then_ask_you() {
 #[test]
 fn workspace_failures_retry_with_backoff_then_fail() {
     let mut h = Harness::new();
-    let mut bot = h.default_bot();
-    bot = recode_bots::store::bots::update(
-        h.ctl.conn(),
-        &bot.id,
-        &recode_bots::store::bots::BotUpdate::default(),
-    )
-    .unwrap();
+    let bot = h.default_bot();
     h.ctl
         .conn()
         .execute(

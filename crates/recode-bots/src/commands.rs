@@ -403,7 +403,12 @@ fn request_changes(
 
 /// Add something for the bot to remember, as your instruction. The note itself becomes the
 /// evidence: an event in the conversation.
-pub fn add_user_memory(conn: &mut Connection, bot_id: &str, kind: &str, text: &str) -> Result<crate::model::MemoryEntry> {
+pub fn add_user_memory(
+    conn: &mut Connection,
+    bot_id: &str,
+    kind: &str,
+    text: &str,
+) -> Result<crate::model::MemoryEntry> {
     immediate(conn, |tx| {
         bots::get(tx, bot_id)?;
         let body = format!("Remember: {}", text.trim());
@@ -424,7 +429,12 @@ pub fn add_user_memory(conn: &mut Connection, bot_id: &str, kind: &str, text: &s
 }
 
 /// Correct an entry: the old one is kept, marked as replaced by your corrected text.
-pub fn correct_memory(conn: &mut Connection, bot_id: &str, id: &str, text: &str) -> Result<crate::model::MemoryEntry> {
+pub fn correct_memory(
+    conn: &mut Connection,
+    bot_id: &str,
+    id: &str,
+    text: &str,
+) -> Result<crate::model::MemoryEntry> {
     immediate(conn, |tx| {
         let old = crate::store::memory::get(tx, id)?;
         let body = format!("Correction: {}", text.trim());

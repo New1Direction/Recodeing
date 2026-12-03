@@ -198,13 +198,27 @@ pub fn merge_into(worktree: &Path, branch: &str, message: &str) -> Result<Vec<St
     ) {
         Ok(_) => Ok(Vec::new()),
         Err(error) => {
-            let conflicts = git(worktree, &["diff", "--name-only", "--diff-filter=U"])
-                .unwrap_or_default()
+            // `rev-parse --verify` fails exactly when no merge is in progress, e.g. the merge
+            // refused to start. Then there is nothing to list or abort.
+            if git(worktree, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_err() {
+                return Err(error);
+            }
+            let listing = git(worktree, &["diff", "--name-only", "--diff-filter=U"]);
+            // Leave the worktree clean either way: a half-merged worktree must never be reused.
+            git(worktree, &["merge", "--abort"]).map_err(|abort| {
+                BotsError::Git(format!(
+                    "merging {branch} failed ({error}) and the merge could not be aborted: {abort}"
+                ))
+            })?;
+            let conflicts = listing
+                .map_err(|list| {
+                    BotsError::Git(format!(
+                        "merging {branch} failed ({error}) and its conflicts could not be listed: {list}"
+                    ))
+                })?
                 .lines()
                 .map(str::to_owned)
                 .collect::<Vec<_>>();
-            // Leave the worktree clean either way.
-            let _abort = git(worktree, &["merge", "--abort"]);
             if conflicts.is_empty() {
                 Err(error)
             } else {
