@@ -6,6 +6,7 @@ mod arena_api;
 mod aside_api;
 mod automations_api;
 mod bots_api;
+mod bots_assets;
 mod bots_config_api;
 mod changes_api;
 mod chatgpt_api;
@@ -448,6 +449,10 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/material-studio.js", get(material_studio_js))
         .route("/models-panel.css", get(models_panel_css))
         .route("/models-panel.js", get(models_panel_js))
+        .route("/bots.js", get(bots_assets::bots_js))
+        .route("/bots-panels.js", get(bots_assets::bots_panels_js))
+        .route("/bots-settings.js", get(bots_assets::bots_settings_js))
+        .route("/bots.css", get(bots_assets::bots_css))
         .route(
             "/api/appearance/materials",
             get(materials_api::get_materials)

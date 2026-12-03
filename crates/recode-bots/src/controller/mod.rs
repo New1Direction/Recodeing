@@ -267,6 +267,15 @@ pub fn day_start(now: i64) -> i64 {
     now - now.rem_euclid(86_400_000)
 }
 
+/// "1 file changed", "3 files changed".
+pub(crate) fn files_changed(n: usize) -> String {
+    if n == 1 {
+        "1 file changed".to_owned()
+    } else {
+        format!("{n} files changed")
+    }
+}
+
 /// Exponential backoff for attempt `n` (1-based), capped at ten minutes.
 pub fn backoff(n: u32) -> i64 {
     let shift = n.saturating_sub(1).min(7);
@@ -275,6 +284,13 @@ pub fn backoff(n: u32) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn file_counts_read_naturally() {
+        assert_eq!(super::files_changed(1), "1 file changed");
+        assert_eq!(super::files_changed(0), "0 files changed");
+        assert_eq!(super::files_changed(4), "4 files changed");
+    }
+
     use super::*;
 
     #[test]

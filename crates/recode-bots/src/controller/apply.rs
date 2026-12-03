@@ -145,6 +145,13 @@ fn create_task(
     if let Some(key) = &spec.key
         && let Some(existing) = tasks::find_by_key(tx, &bot.id, key)?
     {
+        if existing.state.is_terminal() {
+            // Saying nothing here would let the lead believe it started new work.
+            return Err(BotsError::Conflict(format!(
+                "the key \"{key}\" belongs to a task that already {}; use a new key for new work",
+                existing.state.as_str()
+            )));
+        }
         // The same plan arrived again (a repeated wake): nothing new to create.
         keys.insert(key.clone(), existing.id);
         return Ok(());
@@ -330,7 +337,10 @@ pub(crate) fn settle_review(tx: &Connection, bot: &Bot, task: &Task, why: &str) 
             task_id: id,
             kind: "review_patch",
             title: &format!("Review \"{}\"", task.title),
-            why: &format!("{} files changed. {checks} {why}", task.changed_files.len()),
+            why: &format!(
+                "{}. {checks} {why}",
+                super::files_changed(task.changed_files.len())
+            ),
             recommendation: if checks_failed {
                 "Request changes: the checks failed."
             } else {
@@ -511,7 +521,16 @@ fn record_memory(tx: &Connection, bot: &Bot, remember: &Remember) -> Result<()> 
             }
             memory::supersede(tx, &bot.id, old_id, &new)?
         }
-        None => memory::add(tx, &bot.id, &new)?,
+        None => {
+            let known = memory::active(tx, &bot.id)?.into_iter().any(|e| {
+                e.scope == new.scope && e.kind == new.kind && e.text.trim() == new.text.trim()
+            });
+            if known {
+                // Already remembered, exactly: a repeated reply must not duplicate it.
+                return Ok(());
+            }
+            memory::add(tx, &bot.id, &new)?
+        }
     };
     note(
         tx,
