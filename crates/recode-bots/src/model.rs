@@ -294,11 +294,12 @@ impl TaskState {
         }
         match self {
             Queued => matches!(next, Provisioning | Cancelled | Blocked | Failed),
-            // Integration tasks go from provisioning straight to verification.
+            // Integration tasks go from provisioning straight to verification, or to review when
+            // the bot has no verification command.
             Provisioning => {
                 matches!(
                     next,
-                    Running | Verifying | Queued | Failed | Cancelled | Blocked
+                    Running | Verifying | Reviewing | Queued | Failed | Cancelled | Blocked
                 )
             }
             // A worker that changed nothing goes straight to review.
