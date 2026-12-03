@@ -18,6 +18,7 @@ team and leaves the decision to apply a proposal with you.
 | Build it and run an offline demo | [Getting started](GETTING_STARTED.md) |
 | Follow a task through the swarm | [Swarm guide](SWARM_GUIDE.md) |
 | Follow a normal agent live or start it from an editor | [Live dashboard and editor launchers](DASHBOARD.md) |
+| Keep a persistent coding bot on one project (behind `RECODE_BOTS=1`) | [Bots](BOTS.md) |
 | Use a Claude plan instead of an API key | [Use a Claude plan](CLAUDE_AGENT.md) |
 | Use a ChatGPT plan instead of an API key | [Use a ChatGPT plan](CHATGPT_PLAN.md) |
 | Put a live wallpaper behind the dashboard, or write one | [Live wallpapers](WALLPAPERS.md) |

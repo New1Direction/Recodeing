@@ -8,6 +8,77 @@ and asks you when a decision or approval is needed.
 Bots are behind a flag. Start the dashboard with `RECODE_BOTS=1 recode dashboard` to see them.
 Without the flag no bot table is opened, no route answers and nothing in the sidebar changes.
 
+## Using a bot
+
+1. Start the dashboard with `RECODE_BOTS=1 recode dashboard --project PATH` (or
+   `RECODE_BOTS=1 recode desktop`). A **Bots** button appears in the sidebar. Its badge counts
+   what waits for you across every bot.
+2. **New bot.** Give it a name, what it looks after, the project folder, the GitHub repository its
+   pull requests go to, and a check command (for example `cargo test`) that runs after each change.
+   Provider and model default to the dashboard's current ones.
+3. **Talk to it.** Your messages and its replies stay in one conversation. Planned tasks, worker
+   results, checks and refusals appear in the same feed as short notes, so you can see why it did
+   something.
+4. **Work** shows each task with its state, its outcomes (patch ready, checks passed, reviewed,
+   pull request opened, merged), its runs, logs and patch, and today's usage against the limits.
+   An open task can be cancelled.
+5. **Needs you** holds what the bot cannot do alone. A patch review offers *Approve and open PR*,
+   *Request changes* (with what should change) and *Reject*; other items offer a reply, the
+   recommendation, or *Snooze 1 h*. An approval is bound to the exact patch and base commit: if
+   either changes, approving is refused and the item is marked stale.
+6. **Memory** lists what the bot remembers, with its kind, its status (your instruction, a verified
+   observation, or a hunch) and where it came from. You can add a note, correct an entry (the old one
+   is kept as replaced), dispute it, delete it, or export everything as JSON.
+7. **Settings** holds the profile, permissions, limits, schedules and triggers, and pause, resume
+   and archive. Pausing lets running workers finish but starts nothing new. Archiving cancels open
+   tasks for good.
+
+On a narrow screen the three columns become tabs: Chat, Work, Needs you, Memory, Settings.
+
+### Permissions
+
+| Action | Default | Choices |
+| --- | --- | --- |
+| Prepare: read the project, edit inside worker sandboxes, run checks | Allow | Allow, Ask, Deny |
+| Push the branch and open a pull request | Ask | Allow, Ask, Deny |
+| Start work from a repository event without a message from you | Allow | Allow, Ask, Deny |
+| Merge | Deny | Fixed. You merge. |
+
+The controller enforces these. The lead agent can only ask for actions; it cannot grant itself
+one, and nothing in repository text, issues or tool output changes the policy.
+
+### Default limits
+
+| Limit | Default |
+| --- | --- |
+| Workers at once (per bot) | 2 |
+| Open tasks | 8 |
+| Model requests per worker attempt | 30 |
+| Model requests per lead wake | 12 |
+| Model requests per UTC day (lead and workers) | 300 |
+| Worker attempt time | 20 minutes |
+| Check command time | 10 minutes |
+| Attempts per task | 2 |
+
+All of them can be changed per bot in Settings. An optional price per request turns request
+counts into an estimated cost; without it, cost is shown as unknown.
+
+### Schedules and triggers
+
+A schedule sends the bot a prompt on a timetable: `every 30m`, `every 2h`, `daily 09:00`,
+`weekdays 09:00` or `weekly mon 09:00`, in a time zone you choose. Its catch-up setting decides
+what happens to runs missed while the dashboard was closed: `skip` or `run_once`.
+
+Triggers:
+
+- **GitHub issues** polls a repository through `gh` for open issues with a label (every five
+  minutes by default) and wakes the bot once per new issue.
+- **GitHub webhook** receives deliveries at `/api/bots/webhook/{trigger}`. The secret is read from
+  an environment variable whose name you give (the value is never stored); a delivery without a
+  valid `X-Hub-Signature-256` is refused with 403, and a repeated `X-GitHub-Delivery` is ignored.
+
+Issue and webhook text reaches the lead agent as untrusted event data.
+
 ## How it works
 
 | Part | What it does | Where |
@@ -60,6 +131,50 @@ Text is redacted with `korg-redact@v1` before it is stored.
   before it tries again.
 - **Triggers are deduplicated** by delivery ID.
 
+## HTTP API
+
+Every route lives under the dashboard and needs its private link token
+(`Authorization: Bearer …`). Writes also need a same-origin `Origin` header and a body of at most
+64 KiB. With the flag off every route answers 404 with code `bots_off`. Errors are
+`{"error": "...", "code": "..."}` with 400 (invalid), 403 (denied), 404 (not found), 409
+(conflict or stale), 429 (limit) or 500.
+
+| Route | Method | What it does |
+| --- | --- | --- |
+| `/api/bots/status` | GET | Whether bots are on, the jail probe, `gh` availability, the Needs-you count |
+| `/api/bots` | GET, POST | List bots with counts; create a bot |
+| `/api/bots/{id}` | GET, POST | Read a bot; update its profile, policy, limits or state |
+| `/api/bots/{id}/events` | GET, POST | The conversation after a cursor (`?after=&limit=`); send a message |
+| `/api/bots/{id}/work` | GET | Tasks with runs, artifacts and operations; lead runs; usage today |
+| `/api/bots/{id}/artifacts/{artifact}` | GET | One log, patch or result (up to 512 KiB) |
+| `/api/bots/{id}/tasks/{task}/cancel` | POST | Cancel a task |
+| `/api/bots/inbox` | GET | Needs-you items (`?bot=&all=`) |
+| `/api/bots/inbox/{item}/answer` | POST | `approve`, `reject`, `request_changes`, `reply` or `snooze` |
+| `/api/bots/{id}/memory` | GET, POST | List memory; add a note |
+| `/api/bots/{id}/memory/{mem}` | POST | `correct`, `dispute` or `delete` |
+| `/api/bots/{id}/memory/export` | GET | Everything not deleted, as `recode-bot-memory@v1` |
+| `/api/bots/{id}/automation` | GET | Schedules and triggers |
+| `/api/bots/{id}/schedules`, `/api/bots/{id}/triggers` | POST | Add one |
+| `/api/bots/{id}/schedules/{sched}`, `/api/bots/{id}/triggers/{trig}` | POST | `pause`, `resume` or `delete` |
+| `/api/bots/webhook/{trigger}` | POST | GitHub deliveries. Checked by signature, not by the dashboard token |
+
+## Development fixtures
+
+A bot's model settings can name `lead_mock` and `worker_mock` files in the `recode-mock@v1`
+format instead of a provider. The bot then runs the real `recode` binary with `--mock`, which
+makes the whole loop reproducible without a model or network. The UI labels such a bot as a
+fixture. `crates/recode/tests/bots_e2e.rs` uses this to drive a message to an approved pull
+request, once with a plain worktree and once inside the sandbox jail.
+
+## Turning bots off and rolling back
+
+- **Off:** start the dashboard without `RECODE_BOTS=1`. The controller does not start, no bots
+  route answers and the sidebar button stays hidden. Bots and their data are kept for next time.
+- **Rollback:** nothing outside `<data>/bots/` changes, so going back to a build without bots needs
+  no migration. To remove bots completely, delete `<data>/bots/` (the database, worktrees and logs)
+  and the local `recode-bot/*` branches in each project (`git branch --list 'recode-bot/*'`).
+  Pull requests that were opened stay on GitHub until you close them.
+
 ## Limits
 
 - **Isolation on macOS is a worktree plus Recodeing's sandbox jail.** Each worker has its own
@@ -77,3 +192,13 @@ Text is redacted with `korg-redact@v1` before it is stored.
 - **Cost is not metered in dollars.** Limits count model requests. Token counts come from the
   provider when it reports them; an unreported count is shown as unknown.
 - **Merging is never automatic.** `merged` is recorded only when GitHub reports it.
+- **Workers run with the `dev` gate.** It allows reads, edits inside the worktree and a fixed list
+  of common development commands. Anything else is denied, including shell redirects, so a task
+  that needs another tool fails and says so. A worker must read an existing file with `read_file`
+  before it can overwrite it.
+- **Publishing needs `gh` signed in** on this machine. The status pill only checks that `gh` is
+  installed; a missing sign-in shows up as a failed publish with `gh`'s own message.
+- **The lead agent works from a summary.** Each wake gets the recent conversation, open tasks,
+  pending decisions and active memory, not the full history.
+- **A task key is used once.** When the lead reuses the key of a finished task, the controller
+  refuses it out loud and the lead has to plan new work under a new key.

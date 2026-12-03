@@ -416,6 +416,8 @@
     const name = make("h2", null, bot.name);
     const tone = bot.state === "active" ? "ok" : bot.state === "paused" ? "wait" : null;
     name.append(pill(bot.state === "active" ? "Active" : bot.state === "paused" ? "Paused" : "Archived", tone));
+    // Scripted mocks stand in for the model: say so, so a fixture is never mistaken for real work.
+    if (bot.model?.lead_mock || bot.model?.worker_mock) name.append(pill("Fixture", "wait"));
     title.append(name, make("p", null, bot.responsibility));
     const actions = make("div", "bots-actions");
     if (bot.state !== "archived") {
