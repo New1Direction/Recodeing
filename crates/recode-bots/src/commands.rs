@@ -400,3 +400,62 @@ fn request_changes(
     )?;
     Ok(())
 }
+
+/// Add something for the bot to remember, as your instruction. The note itself becomes the
+/// evidence: an event in the conversation.
+pub fn add_user_memory(conn: &mut Connection, bot_id: &str, kind: &str, text: &str) -> Result<crate::model::MemoryEntry> {
+    immediate(conn, |tx| {
+        bots::get(tx, bot_id)?;
+        let body = format!("Remember: {}", text.trim());
+        let seq = note(tx, bot_id, None, "memory_note", events::actor::USER, &body)?;
+        let entry = crate::store::memory::add(
+            tx,
+            bot_id,
+            &crate::store::memory::NewMemory {
+                scope: "project".into(),
+                kind: kind.into(),
+                status: "user_instruction".into(),
+                text: text.into(),
+                sources: vec![serde_json::json!({"event": seq})],
+            },
+        )?;
+        Ok(entry)
+    })
+}
+
+/// Correct an entry: the old one is kept, marked as replaced by your corrected text.
+pub fn correct_memory(conn: &mut Connection, bot_id: &str, id: &str, text: &str) -> Result<crate::model::MemoryEntry> {
+    immediate(conn, |tx| {
+        let old = crate::store::memory::get(tx, id)?;
+        let body = format!("Correction: {}", text.trim());
+        let seq = note(tx, bot_id, None, "memory_note", events::actor::USER, &body)?;
+        crate::store::memory::supersede(
+            tx,
+            bot_id,
+            id,
+            &crate::store::memory::NewMemory {
+                scope: old.scope.clone(),
+                kind: old.kind.clone(),
+                status: "user_instruction".into(),
+                text: text.into(),
+                sources: vec![serde_json::json!({"event": seq})],
+            },
+        )
+    })
+}
+
+/// Everything the bot remembers, with evidence, as `recode-bot-memory@v1` JSON. Deleted entries
+/// are left out.
+pub fn export_memory(conn: &Connection, bot_id: &str) -> Result<serde_json::Value> {
+    let bot = bots::get(conn, bot_id)?;
+    let entries: Vec<crate::model::MemoryEntry> = crate::store::memory::list(conn, bot_id)?
+        .into_iter()
+        .filter(|e| e.deleted_at_ms.is_none())
+        .collect();
+    Ok(serde_json::json!({
+        "format": "recode-bot-memory@v1",
+        "bot": {"id": bot.id, "name": bot.name},
+        "exported_at_ms": now_ms(),
+        "entries": entries,
+    }))
+}

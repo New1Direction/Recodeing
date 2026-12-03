@@ -5,6 +5,8 @@
 mod arena_api;
 mod aside_api;
 mod automations_api;
+mod bots_api;
+mod bots_config_api;
 mod changes_api;
 mod chatgpt_api;
 mod claude_agent_api;
@@ -206,6 +208,9 @@ pub enum DashboardError {
     /// The local listener could not be started or served.
     #[error("dashboard listener failed: {0}")]
     Listener(#[source] std::io::Error),
+    /// `RECODE_BOTS=1` was set but bots could not start.
+    #[error("bots could not start: {0}")]
+    Bots(String),
 }
 
 impl Coded for DashboardError {
@@ -213,6 +218,7 @@ impl Coded for DashboardError {
         match self {
             Self::Random => "dashboard_random_unavailable",
             Self::Listener(_) => "dashboard_listener_failed",
+            Self::Bots(_) => "dashboard_bots_failed",
         }
     }
 }
@@ -257,6 +263,8 @@ pub(crate) struct Shared {
     pub(crate) chatgpt: Arc<chatgpt_api::ChatGptManager>,
     pub(crate) claude_agent: Arc<claude_agent_api::ClaudeAgentManager>,
     pub(crate) trace_vault: Arc<trace_vault_api::TraceVaultManager>,
+    /// Present only when the dashboard started with `RECODE_BOTS=1`.
+    pub(crate) bots: Option<Arc<bots_api::BotsRuntime>>,
 }
 
 impl Shared {
@@ -320,6 +328,11 @@ impl Dashboard {
         };
         let initial_project = config.project.clone();
         let initial_perm = permissions_api::PermissionState::from_intro_gate(&config.intro.gate);
+        let bots = bots_api::BotsRuntime::from_env(
+            recode_core::paths::Dirs::from_env().ok().map(|d| d.data),
+            config.executable.clone(),
+        )
+        .map_err(DashboardError::Bots)?;
         let state = Arc::new(Shared {
             origin: format!("http://{host}"),
             host,
@@ -351,6 +364,7 @@ impl Dashboard {
             chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
             claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
             trace_vault: Arc::new(trace_vault_api::TraceVaultManager::default()),
+            bots,
         });
         Ok(Self {
             listener,
@@ -378,6 +392,10 @@ impl Dashboard {
                 trace_vault_api::tick_due_export(&sched_state).await;
             }
         });
+        let bots_thread = match state.bots.as_ref() {
+            Some(bots) => Some(bots.spawn_controller().map_err(DashboardError::Listener)?),
+            None => None,
+        };
         let app = router(state.clone());
         let serve_res = axum::serve(self.listener, app)
             .with_graceful_shutdown(async move {
@@ -403,6 +421,10 @@ impl Dashboard {
             .await
             .map_err(DashboardError::Listener);
         scheduler_task.abort();
+        if let (Some(bots), Some(thread)) = (state.bots.as_ref(), bots_thread) {
+            bots.stop();
+            let _joined = tokio::task::spawn_blocking(move || thread.join()).await;
+        }
         serve_res
     }
 
@@ -664,6 +686,63 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/rl/step", post(rl_api::manual_step))
         .route("/api/rl/export-c", post(rl_api::export_c))
         .route("/api/rl/autotune", post(rl_api::autotune))
+        .route("/api/bots/status", get(bots_api::status))
+        .route("/api/bots", get(bots_api::list).post(bots_api::create))
+        .route("/api/bots/inbox", get(bots_api::list_inbox))
+        .route("/api/bots/inbox/{item}/answer", post(bots_api::answer))
+        .route(
+            "/api/bots/webhook/{trigger}",
+            post(bots_config_api::webhook),
+        )
+        .route(
+            "/api/bots/{id}",
+            get(bots_api::get_bot).post(bots_api::update),
+        )
+        .route(
+            "/api/bots/{id}/events",
+            get(bots_api::list_events).post(bots_api::send_message),
+        )
+        .route("/api/bots/{id}/work", get(bots_api::work))
+        .route(
+            "/api/bots/{id}/artifacts/{artifact}",
+            get(bots_api::artifact),
+        )
+        .route(
+            "/api/bots/{id}/tasks/{task}/cancel",
+            post(bots_api::cancel_task),
+        )
+        .route(
+            "/api/bots/{id}/memory",
+            get(bots_config_api::list_memory).post(bots_config_api::add_memory),
+        )
+        .route(
+            "/api/bots/{id}/memory/export",
+            get(bots_config_api::export_memory),
+        )
+        .route(
+            "/api/bots/{id}/memory/{mem}",
+            post(bots_config_api::change_memory),
+        )
+        .route(
+            "/api/bots/{id}/automation",
+            get(bots_config_api::list_automation),
+        )
+        .route(
+            "/api/bots/{id}/schedules",
+            post(bots_config_api::add_schedule),
+        )
+        .route(
+            "/api/bots/{id}/schedules/{sched}",
+            post(bots_config_api::change_schedule),
+        )
+        .route(
+            "/api/bots/{id}/triggers",
+            post(bots_config_api::add_trigger),
+        )
+        .route(
+            "/api/bots/{id}/triggers/{trig}",
+            post(bots_config_api::change_trigger),
+        )
         .with_state(state)
 }
 
@@ -1283,6 +1362,7 @@ mod tests {
             chatgpt: Arc::new(chatgpt_api::ChatGptManager::default()),
             claude_agent: Arc::new(claude_agent_api::ClaudeAgentManager::default()),
             trace_vault: Arc::new(trace_vault_api::TraceVaultManager::default()),
+            bots: None,
         })
     }
 
