@@ -93,6 +93,32 @@
     return value.length > max ? `${value.slice(0, max - 1)}…` : value;
   }
 
+  const MAX_CODE_LINES = 6000;
+
+  function diffClass(line) {
+    if (line.startsWith("diff --git") || line.startsWith("+++ ") || line.startsWith("--- ")) return "d-file";
+    if (line.startsWith("+")) return "d-add";
+    if (line.startsWith("-")) return "d-del";
+    if (line.startsWith("@@")) return "d-hunk";
+    return null;
+  }
+
+  // Text or a coloured diff, capped so a huge artifact cannot freeze the page.
+  panels.codeBlock = (make, text, isDiff) => {
+    const pre = make("pre", "bots-code");
+    const lines = String(text).split("\n");
+    const shown = lines.slice(0, MAX_CODE_LINES);
+    if (isDiff) {
+      pre.append(...shown.map((line) => make("span", diffClass(line), `${line}\n`)));
+    } else {
+      pre.textContent = shown.join("\n");
+    }
+    if (lines.length > shown.length) {
+      pre.append(make("span", "d-hunk", `\n${lines.length - shown.length} more lines not shown`));
+    }
+    return pre;
+  };
+
   // ---- Work ----------------------------------------------------------------------------------
 
   function usageCard(ctx, data) {

@@ -12,7 +12,8 @@
   container: bots / inline-size;
   display: flex;
   flex-direction: column;
-  height: calc(100dvh - 46px);
+  /* --bots-top is where the view starts on the page, measured by bots.js. */
+  height: calc(100dvh - var(--bots-top, 46px));
   min-height: 0;
   min-width: 0;
   padding: 18px 20px 16px;
@@ -566,13 +567,14 @@
   .bots-grid[data-pane="side"] .bots-side { flex: 1; min-height: 0; }
   .bots-tab { flex: 0 0 auto; padding: 0 8px; gap: 4px; }
   .bots-row { grid-template-columns: minmax(0, 1fr); }
+  .bots-head { flex-wrap: nowrap; align-items: center; }
   .bots-head h1 { font-size: 22px; }
-  .bots-head p { display: none; }
+  .bots-head p,
+  .bots-pills { display: none; }
 }
 
 @media (max-width: 780px) {
-  /* The topbar wraps here; fill what the workspace leaves instead of guessing its height. */
-  #bots-view { padding: 10px; height: 100%; }
+  #bots-view { padding: 10px; }
   .bots-sheet { padding: 0; place-items: stretch; }
   .bots-sheet-card { width: 100%; max-height: 100dvh; border-radius: 0; }
 }
