@@ -2524,6 +2524,7 @@ dependencies = [
  "futures-util",
  "hex",
  "recode-agent",
+ "recode-bots",
  "recode-core",
  "recode-ext",
  "recode-ffi",
