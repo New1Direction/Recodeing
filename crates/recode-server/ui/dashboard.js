@@ -981,6 +981,86 @@ function stepPromptHistory(direction) {
 let asideState = null;
 let asidePendingWebMcpCall = null;
 let timelineFollowing = true;
+
+/* Typing indicator: one row kept at the end of the thread while the agent works. Its label
+   says what the agent is doing (thinking, then writing) so a busy turn never looks idle. */
+const TYPING_LABELS = { thinking: "Thinking", writing: "Writing" };
+let typingIndicator = null;
+
+/** @returns {HTMLElement | null} the indicator row when it is in the thread */
+function typingIndicatorEl() {
+  return typingIndicator && typingIndicator.parentNode === ui.timeline ? typingIndicator : null;
+}
+
+function buildTypingIndicator() {
+  const row = document.createElement("div");
+  row.className = "typing-indicator";
+  row.setAttribute("role", "status");
+  row.setAttribute("aria-live", "polite");
+  const dots = document.createElement("span");
+  dots.className = "typing-dots";
+  dots.setAttribute("aria-hidden", "true");
+  dots.append(...[0, 1, 2].map(() => document.createElement("i")));
+  const label = document.createElement("span");
+  label.className = "typing-label";
+  row.append(dots, label);
+  return row;
+}
+
+/** Show the indicator while a turn runs, labelled by what is streaming right now. */
+function syncTypingIndicator() {
+  const busy = active && connected && !ended;
+  if (!busy) {
+    typingIndicatorEl()?.remove();
+    return;
+  }
+  if (!typingIndicator) typingIndicator = buildTypingIndicator();
+  const writing = Boolean(streaming.textEl);
+  const label = writing ? TYPING_LABELS.writing : TYPING_LABELS.thinking;
+  const labelEl = typingIndicator.querySelector(".typing-label");
+  if (labelEl.textContent !== label) labelEl.textContent = label;
+  typingIndicator.classList.toggle("is-writing", writing);
+  if (!typingIndicatorEl()) {
+    const follow = timelineFollowing;
+    ui["empty-state"].hidden = true;
+    ui.timeline.append(typingIndicator);
+    scrollIfFollowing(follow);
+  }
+}
+
+/* Keep the newest message in view as it grows, unless the reader scrolled up to read. */
+/* Rows can also change size without any DOM change (a reply re-rendered as Markdown, the frame
+   shrinking when a status bar appears above it), so sizes are watched as well as nodes. */
+let followFrame = 0;
+const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+function followToBottom() {
+  if (!timelineFollowing || followFrame) return;
+  followFrame = window.requestAnimationFrame(() => {
+    followFrame = 0;
+    if (!timelineFollowing) return;
+    ui.timeline.scrollTo({
+      top: ui.timeline.scrollHeight,
+      behavior: prefersReducedMotion.matches ? "auto" : "smooth",
+    });
+  });
+}
+
+const timelineResizeObserver = new ResizeObserver(followToBottom);
+timelineResizeObserver.observe(ui.timeline);
+new MutationObserver((records) => {
+  for (const record of records) {
+    for (const node of record.addedNodes) {
+      if (node instanceof Element && node.parentNode === ui.timeline) {
+        timelineResizeObserver.observe(node);
+      }
+    }
+    for (const node of record.removedNodes) {
+      if (node instanceof Element) timelineResizeObserver.unobserve(node);
+    }
+  }
+  followToBottom();
+}).observe(ui.timeline, { childList: true, subtree: true, characterData: true });
 let streaming = {
   thinkingEl: null,
   thinkingBody: null,
@@ -1115,6 +1195,7 @@ function flushStreamingNow() {
       );
       streaming.textEl.classList.add("streaming");
       streaming.textBody = streaming.textEl.querySelector(".entry-body");
+      syncTypingIndicator();
     } else if (streaming.textBody) {
       streaming.textBody.replaceChildren(renderMarkdown(streaming.textContent));
       mutated = true;
@@ -1176,6 +1257,7 @@ function controls() {
   }
   ui.composer?.classList.toggle("is-disabled", locked);
   ui.composer?.classList.toggle("is-streaming", active && connected && !ended);
+  syncTypingIndicator();
   if (ui["composer-mic-btn"]) ui["composer-mic-btn"].disabled = locked;
   if (ui.prompt) {
     if (!locked) {
@@ -1976,9 +2058,10 @@ function finalizeActiveToolRows(finalPhase = "done") {
 }
 
 function entry(kind, title, tag, text, detail, options = {}) {
+  if (kind === "user") timelineFollowing = true;
   const follow = timelineFollowing;
   const row = createEntryElement(kind, title, tag, text, detail, options);
-  ui.timeline.append(row);
+  ui.timeline.insertBefore(row, typingIndicatorEl());
   entries++;
   if (entries > 400) {
     const oldest = ui.timeline.querySelector(".entry");
@@ -2028,14 +2111,26 @@ function updateLiveStreamingEntry(type, chunk) {
   }
 }
 
+/* Only the reader can stop following: a smooth programmatic scroll also fires scroll events
+   while new text is still growing the thread, and those must not count as scrolling away. */
+const FOLLOW_NEAR_BOTTOM_PX = 80;
+const READER_SCROLL_WINDOW_MS = 600;
+let lastReaderScrollAt = 0;
+for (const type of ["wheel", "touchmove", "pointerdown", "keydown"]) {
+  ui.timeline.addEventListener(type, () => (lastReaderScrollAt = performance.now()), {
+    passive: true,
+  });
+}
+
 ui.timeline.addEventListener(
   "scroll",
   () => {
-    timelineFollowing =
-      ui.timeline.scrollHeight -
-        ui.timeline.scrollTop -
-        ui.timeline.clientHeight <
-      80;
+    const nearBottom =
+      ui.timeline.scrollHeight - ui.timeline.scrollTop - ui.timeline.clientHeight <
+      FOLLOW_NEAR_BOTTOM_PX;
+    const readerScrolled = performance.now() - lastReaderScrollAt < READER_SCROLL_WINDOW_MS;
+    if (nearBottom) timelineFollowing = true;
+    else if (readerScrolled) timelineFollowing = false;
     if (!trimmed && timelineFollowing) {
       ui["thread-caption"].textContent = "In order";
     }
