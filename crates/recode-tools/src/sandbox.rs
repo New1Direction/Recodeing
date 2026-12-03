@@ -1231,20 +1231,17 @@ rl.on("line", (line) => {
     }
 
     #[test]
+    #[cfg(not(target_os = "linux"))]
     fn non_linux_overlay_and_reflink_primitives_fail_cleanly_as_unsupported() {
         let tmp = TempDir::new().unwrap();
         let a = tmp.path().join("a");
         let b = tmp.path().join("b");
         fs::write(&a, "x").unwrap();
-        #[cfg(not(target_os = "linux"))]
-        {
-            let err = recode_ffi::reflink_file(&a, &b).unwrap_err();
-            assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
-            let merr =
-                recode_ffi::mount_overlayfs(tmp.path(), tmp.path(), tmp.path(), &b).unwrap_err();
-            assert_eq!(merr.kind(), std::io::ErrorKind::Unsupported);
-            let uerr = recode_ffi::unmount_overlayfs(&b).unwrap_err();
-            assert_eq!(uerr.kind(), std::io::ErrorKind::Unsupported);
-        }
+        let err = recode_ffi::reflink_file(&a, &b).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+        let merr = recode_ffi::mount_overlayfs(tmp.path(), tmp.path(), tmp.path(), &b).unwrap_err();
+        assert_eq!(merr.kind(), std::io::ErrorKind::Unsupported);
+        let uerr = recode_ffi::unmount_overlayfs(&b).unwrap_err();
+        assert_eq!(uerr.kind(), std::io::ErrorKind::Unsupported);
     }
 }
