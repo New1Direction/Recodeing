@@ -1,0 +1,351 @@
+//! The bots database: `<data>/bots/bots.db`.
+//!
+//! Same conventions as `recode.db`: WAL, `synchronous=FULL`, foreign keys, an `application_id`,
+//! numbered migrations in `user_version`, and refusal of a file a newer build wrote. It is a
+//! separate file so that `recode.db` keeps its schema version and older builds can still open it.
+
+use crate::error::{BotsError, Result};
+use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// `PRAGMA application_id` of a bots database: the ASCII bytes `RBOT`.
+pub const APPLICATION_ID: i32 = 0x5242_4F54;
+/// The schema version this build writes.
+pub const SCHEMA_VERSION: i64 = 1;
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+const MIGRATION_1: &str = r#"
+CREATE TABLE controller_lease (
+    id            INTEGER PRIMARY KEY CHECK (id = 1),
+    owner         TEXT NOT NULL,
+    epoch         INTEGER NOT NULL,
+    expires_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE bots (
+    id               TEXT PRIMARY KEY NOT NULL,
+    name             TEXT NOT NULL,
+    description      TEXT NOT NULL DEFAULT '',
+    owner            TEXT NOT NULL,
+    responsibility   TEXT NOT NULL,
+    project_path     TEXT NOT NULL,
+    repos_json       TEXT NOT NULL DEFAULT '[]',
+    instructions     TEXT NOT NULL DEFAULT '',
+    success_criteria TEXT NOT NULL DEFAULT '',
+    verify_command   TEXT NOT NULL DEFAULT '',
+    base_branch      TEXT NOT NULL DEFAULT 'main',
+    model_json       TEXT NOT NULL,
+    policy_json      TEXT NOT NULL,
+    limits_json      TEXT NOT NULL,
+    state            TEXT NOT NULL CHECK (state IN ('active', 'paused', 'archived')),
+    lead_cursor      INTEGER NOT NULL DEFAULT 0,
+    created_at_ms    INTEGER NOT NULL,
+    updated_at_ms    INTEGER NOT NULL
+);
+
+CREATE TABLE bot_events (
+    seq           INTEGER PRIMARY KEY AUTOINCREMENT,
+    bot_id        TEXT NOT NULL REFERENCES bots(id),
+    task_id       TEXT,
+    kind          TEXT NOT NULL,
+    actor         TEXT NOT NULL,
+    text          TEXT NOT NULL DEFAULT '',
+    data_json     TEXT NOT NULL DEFAULT '{}',
+    created_at_ms INTEGER NOT NULL
+);
+CREATE INDEX bot_events_by_bot ON bot_events(bot_id, seq);
+
+CREATE TABLE bot_tasks (
+    id                 TEXT PRIMARY KEY NOT NULL,
+    bot_id             TEXT NOT NULL REFERENCES bots(id),
+    key                TEXT,
+    kind               TEXT NOT NULL CHECK (kind IN ('change', 'integration')),
+    origin             TEXT NOT NULL,
+    title              TEXT NOT NULL,
+    objective          TEXT NOT NULL,
+    acceptance_json    TEXT NOT NULL DEFAULT '[]',
+    context            TEXT NOT NULL DEFAULT '',
+    evidence_json      TEXT NOT NULL DEFAULT '[]',
+    write_scope_json   TEXT NOT NULL DEFAULT '[]',
+    depends_json       TEXT NOT NULL DEFAULT '[]',
+    inputs_json        TEXT NOT NULL DEFAULT '[]',
+    state              TEXT NOT NULL,
+    outcomes_json      TEXT NOT NULL DEFAULT '{}',
+    base_commit        TEXT,
+    branch             TEXT,
+    head_commit        TEXT,
+    patch_sha256       TEXT,
+    changed_files_json TEXT NOT NULL DEFAULT '[]',
+    attempt            INTEGER NOT NULL DEFAULT 0,
+    max_attempts       INTEGER NOT NULL,
+    max_requests       INTEGER NOT NULL,
+    max_runtime_ms     INTEGER NOT NULL,
+    next_attempt_at_ms INTEGER,
+    failure            TEXT,
+    correlation        TEXT,
+    created_at_ms      INTEGER NOT NULL,
+    updated_at_ms      INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX bot_tasks_by_key ON bot_tasks(bot_id, key) WHERE key IS NOT NULL;
+CREATE INDEX bot_tasks_by_state ON bot_tasks(bot_id, state);
+
+CREATE TABLE bot_runs (
+    id                TEXT PRIMARY KEY NOT NULL,
+    bot_id            TEXT NOT NULL REFERENCES bots(id),
+    task_id           TEXT,
+    kind              TEXT NOT NULL CHECK (kind IN ('lead', 'worker', 'verify')),
+    attempt           INTEGER NOT NULL DEFAULT 1,
+    dir               TEXT NOT NULL,
+    pid               INTEGER,
+    state             TEXT NOT NULL
+                      CHECK (state IN ('starting', 'running', 'exited', 'lost', 'cancelled')),
+    exit_code         INTEGER,
+    epoch             INTEGER NOT NULL,
+    cursor            INTEGER NOT NULL DEFAULT 0,
+    reserved_requests INTEGER NOT NULL DEFAULT 0,
+    used_requests     INTEGER,
+    usage_json        TEXT NOT NULL DEFAULT '{}',
+    deadline_at_ms    INTEGER NOT NULL,
+    started_at_ms     INTEGER NOT NULL,
+    heartbeat_at_ms   INTEGER NOT NULL,
+    ended_at_ms       INTEGER,
+    note              TEXT
+);
+CREATE INDEX bot_runs_by_state ON bot_runs(state);
+CREATE INDEX bot_runs_by_bot ON bot_runs(bot_id, started_at_ms);
+
+CREATE TABLE bot_artifacts (
+    id            TEXT PRIMARY KEY NOT NULL,
+    bot_id        TEXT NOT NULL REFERENCES bots(id),
+    task_id       TEXT,
+    run_id        TEXT,
+    kind          TEXT NOT NULL,
+    label         TEXT NOT NULL,
+    path          TEXT NOT NULL,
+    sha256        TEXT NOT NULL,
+    bytes         INTEGER NOT NULL,
+    created_at_ms INTEGER NOT NULL
+);
+CREATE INDEX bot_artifacts_by_task ON bot_artifacts(task_id);
+
+CREATE TABLE bot_inbox (
+    id                TEXT PRIMARY KEY NOT NULL,
+    bot_id            TEXT NOT NULL REFERENCES bots(id),
+    task_id           TEXT,
+    kind              TEXT NOT NULL,
+    state             TEXT NOT NULL,
+    title             TEXT NOT NULL,
+    why               TEXT NOT NULL DEFAULT '',
+    recommendation    TEXT NOT NULL DEFAULT '',
+    alternatives_json TEXT NOT NULL DEFAULT '[]',
+    target_json       TEXT NOT NULL DEFAULT '{}',
+    action_json       TEXT NOT NULL DEFAULT '{}',
+    action_hash       TEXT,
+    evidence_json     TEXT NOT NULL DEFAULT '{}',
+    after_text        TEXT NOT NULL DEFAULT '',
+    response_text     TEXT,
+    snooze_until_ms   INTEGER,
+    created_at_ms     INTEGER NOT NULL,
+    resolved_at_ms    INTEGER
+);
+CREATE INDEX bot_inbox_by_state ON bot_inbox(state);
+
+CREATE TABLE bot_memory (
+    id            TEXT PRIMARY KEY NOT NULL,
+    bot_id        TEXT NOT NULL REFERENCES bots(id),
+    scope         TEXT NOT NULL CHECK (scope IN ('bot', 'project')),
+    kind          TEXT NOT NULL,
+    status        TEXT NOT NULL
+                  CHECK (status IN ('user_instruction', 'verified_observation', 'hypothesis')),
+    text          TEXT NOT NULL,
+    sources_json  TEXT NOT NULL DEFAULT '[]',
+    superseded_by TEXT,
+    disputed      INTEGER NOT NULL DEFAULT 0,
+    deleted_at_ms INTEGER,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+CREATE INDEX bot_memory_by_bot ON bot_memory(bot_id);
+
+CREATE TABLE bot_operations (
+    id            TEXT PRIMARY KEY NOT NULL,
+    bot_id        TEXT NOT NULL REFERENCES bots(id),
+    task_id       TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    state         TEXT NOT NULL CHECK (state IN ('requested', 'succeeded', 'failed', 'uncertain')),
+    request_json  TEXT NOT NULL DEFAULT '{}',
+    result_json   TEXT NOT NULL DEFAULT '{}',
+    attempts      INTEGER NOT NULL DEFAULT 0,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX bot_operations_once ON bot_operations(task_id, kind);
+
+CREATE TABLE bot_schedules (
+    id             TEXT PRIMARY KEY NOT NULL,
+    bot_id         TEXT NOT NULL REFERENCES bots(id),
+    label          TEXT NOT NULL,
+    spec           TEXT NOT NULL,
+    timezone       TEXT NOT NULL,
+    catch_up       TEXT NOT NULL CHECK (catch_up IN ('skip', 'run_once')),
+    prompt         TEXT NOT NULL,
+    paused         INTEGER NOT NULL DEFAULT 0,
+    next_at_ms     INTEGER NOT NULL,
+    last_run_at_ms INTEGER,
+    last_status    TEXT,
+    created_at_ms  INTEGER NOT NULL,
+    updated_at_ms  INTEGER NOT NULL
+);
+
+CREATE TABLE bot_triggers (
+    id                TEXT PRIMARY KEY NOT NULL,
+    bot_id            TEXT NOT NULL REFERENCES bots(id),
+    kind              TEXT NOT NULL CHECK (kind IN ('github_issues', 'github_webhook')),
+    config_json       TEXT NOT NULL,
+    paused            INTEGER NOT NULL DEFAULT 0,
+    poll_every_ms     INTEGER NOT NULL,
+    cooldown_ms       INTEGER NOT NULL,
+    last_polled_at_ms INTEGER,
+    last_fired_at_ms  INTEGER,
+    last_status       TEXT,
+    created_at_ms     INTEGER NOT NULL,
+    updated_at_ms     INTEGER NOT NULL
+);
+
+CREATE TABLE bot_deliveries (
+    source         TEXT NOT NULL,
+    delivery_id    TEXT NOT NULL,
+    bot_id         TEXT NOT NULL REFERENCES bots(id),
+    trigger_id     TEXT,
+    event_seq      INTEGER,
+    received_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (source, delivery_id)
+);
+"#;
+
+const MIGRATIONS: &[(i64, &str)] = &[(1, MIGRATION_1)];
+
+/// Milliseconds since the Unix epoch.
+pub fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+/// Open (creating if needed) and migrate the bots database at `path`.
+pub fn open(path: &Path) -> Result<Connection> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+    )?;
+    configure(&conn)?;
+    migrate(&conn, &path.display().to_string())?;
+    Ok(conn)
+}
+
+/// An in-memory database for tests.
+pub fn open_in_memory() -> Result<Connection> {
+    let conn = Connection::open_in_memory()?;
+    configure(&conn)?;
+    migrate(&conn, ":memory:")?;
+    Ok(conn)
+}
+
+fn configure(conn: &Connection) -> Result<()> {
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "synchronous", "FULL")?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    Ok(())
+}
+
+fn migrate(conn: &Connection, label: &str) -> Result<()> {
+    let app_id: i32 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let has_tables: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'",
+        [],
+        |r| r.get(0),
+    )?;
+    if app_id != APPLICATION_ID && (app_id != 0 || has_tables > 0) {
+        return Err(BotsError::NotOurs(label.to_owned()));
+    }
+    if version > SCHEMA_VERSION {
+        return Err(BotsError::NewerSchema {
+            found: version,
+            supported: SCHEMA_VERSION,
+        });
+    }
+    for (target, sql) in MIGRATIONS.iter().filter(|(v, _)| *v > version) {
+        let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "application_id", APPLICATION_ID)?;
+        tx.pragma_update(None, "user_version", target)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+/// Run `f` inside a `BEGIN IMMEDIATE` transaction, so check-then-write sequences (budget
+/// reservations, state transitions) cannot interleave with another connection.
+pub fn immediate<T>(
+    conn: &mut Connection,
+    f: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<T>,
+) -> Result<T> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let value = f(&tx)?;
+    tx.commit()?;
+    Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn creates_schema_and_marks_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bots.db");
+        let conn = open(&path).unwrap();
+        let app: i32 = conn
+            .query_row("PRAGMA application_id", [], |r| r.get(0))
+            .unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(app, APPLICATION_ID);
+        assert_eq!(version, SCHEMA_VERSION);
+        drop(conn);
+        // Reopening is a no-op migration.
+        open(&path).unwrap();
+    }
+
+    #[test]
+    fn refuses_a_newer_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bots.db");
+        let conn = open(&path).unwrap();
+        conn.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
+            .unwrap();
+        drop(conn);
+        let err = open(&path).unwrap_err();
+        assert!(matches!(err, BotsError::NewerSchema { .. }), "{err}");
+    }
+
+    #[test]
+    fn refuses_a_foreign_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("other.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("CREATE TABLE something (x INTEGER);")
+            .unwrap();
+        drop(conn);
+        let err = open(&path).unwrap_err();
+        assert!(matches!(err, BotsError::NotOurs(_)), "{err}");
+    }
+}
