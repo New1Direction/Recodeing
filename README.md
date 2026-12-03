@@ -58,7 +58,7 @@ Evaluated on the frozen **62-task V2 suite** (`30` regression floor + `32` hard 
 curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
 ```
 
-The installer verifies SHA-256 checksums and installs `recode` into `~/.local/bin` (override with `RECODE_INSTALL_DIR` or pin with `RECODE_VERSION=v0.6.1`).
+The installer verifies SHA-256 checksums and installs `recode` into `~/.local/bin` (override with `RECODE_INSTALL_DIR` or pin with `RECODE_VERSION=v0.7.0`).
 
 ### Build from Source
 
