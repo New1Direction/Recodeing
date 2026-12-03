@@ -167,3 +167,43 @@ async fn conflicting_worktree_merge_aborts_cleanly_leaving_root_clean() {
     assert_eq!(wt_count, 1);
     let _ = std::any::type_name::<MergeOutcome>();
 }
+
+/// Creating many worktrees of one repository at the same moment must not race inside git's own
+/// bookkeeping (`.git/worktrees/<name>`). It used to fail now and then with "failed to read
+/// .git/worktrees/wt1/commondir", because every checkout was named `wt`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn many_worktrees_created_at_once_all_succeed() {
+    const ROUNDS: usize = 6;
+    const AT_ONCE: usize = 8;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let repo = repo.canonicalize().unwrap();
+    init_git_repo(&repo);
+
+    for round in 0..ROUNDS {
+        let tasks = (0..AT_ONCE)
+            .map(|i| WorktreeTask {
+                id: format!("r{round}-t{i}"),
+                prompt: format!("f{i}.txt"),
+            })
+            .collect();
+        let results = run_parallel_worktrees(
+            &repo,
+            tasks,
+            WorktreeConfig {
+                max_parallel: AT_ONCE,
+                auto_merge: false,
+                ..WorktreeConfig::default()
+            },
+            |wt_path, task| async move {
+                fs::write(wt_path.join(&task.prompt), "x\n").map_err(|e| e.to_string())?;
+                Ok(task.id)
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("round {round}: {e}"));
+        assert_eq!(results.len(), AT_ONCE);
+        assert!(results.iter().all(|r| r.error.is_none()), "round {round}");
+    }
+}
