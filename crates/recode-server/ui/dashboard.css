@@ -9991,3 +9991,189 @@ body.is-resizing * {
 :root[data-shell="mac-app"][data-shell-fullscreen] .shell-window-controls {
   display: inline-flex;
 }
+
+/* ---- Chat rhythm: a centred reading column with room to breathe ------------------------------
+   Id selectors outrank the theme and material layers on purpose. Compact mode keeps its own
+   tighter spacing, and every material toggle still controls fills and borders. */
+#timeline {
+  --chat-column: 46rem;
+  --chat-pad-x: clamp(18px, 4vw, 44px);
+  --chat-turn-gap: 30px;
+  --chat-enter: 260ms cubic-bezier(0.16, 1, 0.3, 1);
+  scroll-padding-bottom: 32px;
+  overscroll-behavior: contain;
+}
+
+:root:not([data-mat-compact="on"]) #timeline {
+  padding: 28px var(--chat-pad-x) 40px;
+}
+
+/* Every row sits in the same centred column, however wide the window gets. */
+#timeline > .entry,
+#timeline > .typing-indicator {
+  width: 100%;
+  max-width: var(--chat-column);
+  margin-inline: auto;
+}
+
+/* New rows rise in gently as they arrive. */
+#timeline > .entry,
+#timeline > .typing-indicator {
+  animation: chat-enter var(--chat-enter) both;
+}
+
+@keyframes chat-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Your message: a soft bubble on the right of the column, with space above to start a turn. */
+:root:not([data-mat-compact="on"]) #timeline > .entry.user {
+  width: fit-content;
+  max-width: min(85%, var(--chat-column));
+  margin: var(--chat-turn-gap) 0 18px auto;
+  padding: 13px 18px;
+  border-radius: 20px 20px 6px 20px;
+}
+
+#timeline > .entry.user:first-child {
+  margin-top: 4px;
+}
+
+/* The reply: roomier padding, longer lines of text, more space between paragraphs. */
+:root:not([data-mat-compact="on"]) #timeline > .entry.assistant {
+  margin-block: 14px 8px;
+  padding: 18px 22px 16px;
+  border-radius: 16px;
+}
+
+#timeline > .entry.assistant .entry-body {
+  font-size: 15px;
+  line-height: 1.75;
+  max-width: 68ch;
+}
+
+#timeline .entry.assistant .entry-body p {
+  margin: 0 0 0.85em;
+}
+
+#timeline .entry.assistant .entry-body li {
+  margin: 0.35em 0;
+}
+
+#timeline .entry.assistant .entry-body :is(h1, h2, h3) {
+  margin: 1.4em 0 0.55em;
+}
+
+#timeline .entry.assistant .entry-body > :first-child {
+  margin-top: 0;
+}
+
+/* Thinking and tool steps: slim, quiet lines that group together instead of heavy cards. */
+:root:not([data-mat-compact="on"]) #timeline > .entry.activity-entry {
+  margin-block: 3px;
+  padding: 3px 10px;
+  border-radius: 10px;
+}
+
+:root[data-mat-protect="on"] #timeline > .entry.activity-entry {
+  background: color-mix(in srgb, var(--bg) 26%, transparent) !important;
+}
+
+#timeline > .entry.activity-entry + .entry:not(.activity-entry) {
+  margin-top: 16px;
+}
+
+/* A caret at the end of text that is still arriving. */
+#timeline .entry.assistant.streaming .entry-body > :last-child::after {
+  content: "";
+  display: inline-block;
+  width: 0.5em;
+  height: 1.05em;
+  margin-left: 3px;
+  vertical-align: -0.17em;
+  border-radius: 2px;
+  background: var(--mint, currentColor);
+  animation: chat-caret 1s steps(2, start) infinite;
+}
+
+@keyframes chat-caret {
+  to {
+    visibility: hidden;
+  }
+}
+
+/* Typing indicator: three dots and a word for what the agent is doing. */
+#timeline > .typing-indicator {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-block: 14px 4px;
+  padding: 8px 4px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 11px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 46%, transparent);
+  border: 1px solid var(--border-soft);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+.typing-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--mint, var(--text));
+  animation: typing-dot 1.2s ease-in-out infinite;
+}
+
+.typing-dots i:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.typing-dots i:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+@keyframes typing-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.3;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+.typing-indicator.is-writing .typing-dots i {
+  background: var(--violet, var(--mint));
+}
+
+:root[data-mat-protect="on"] .typing-label {
+  text-shadow: 0 1px 3px color-mix(in srgb, var(--bg) 85%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #timeline > .entry,
+  #timeline > .typing-indicator,
+  .typing-dots i,
+  #timeline .entry.assistant.streaming .entry-body > :last-child::after {
+    animation: none;
+  }
+}
