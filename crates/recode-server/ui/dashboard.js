@@ -844,6 +844,7 @@ function renderRailConversations(takes) {
     const t = document.createElement("span");
     t.className = "rail-conv-title";
     t.textContent = safe(take.title || take.preview || "Saved conversation");
+    btn.title = t.textContent;
     const age = document.createElement("span");
     age.className = "rail-conv-age";
     age.textContent = formatRelativeAge(take.updated_at_ms || take.created_at_ms) || "";
