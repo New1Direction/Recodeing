@@ -437,6 +437,9 @@ const ui = Object.fromEntries(
     "sandbox-wisp-url",
     "nav-files",
     "files-view",
+    "nav-bots",
+    "bots-view",
+    "rail-bots-badge",
     "files-ide-grid",
     "files-tree-pane",
     "files-root-label",
@@ -1352,10 +1355,14 @@ function getViewMap() {
     aside: { nav: ui["nav-aside"], panel: ui["aside-view"], label: "Browser", shortLabel: "Browser" },
     rl: { nav: ui["nav-rl"], panel: ui["rl-view"], label: "RL Studio", shortLabel: "RL Studio" },
     files: { nav: ui["nav-files"], panel: ui["files-view"], label: "Files", shortLabel: "Files" },
+    bots: { nav: ui["nav-bots"], panel: ui["bots-view"], label: "Bots", shortLabel: "Bots" },
   };
 }
 
 function ensureViewLoaded(view) {
+  if (view === "bots") {
+    void globalThis.RecodeBots?.open();
+  }
   if (view === "sessions") {
     loadSavedTakes();
     void loadThreads();
@@ -3747,6 +3754,7 @@ ui["nav-cli"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("cli"
 ui["nav-aside"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("aside") : switchView("aside")));
 ui["nav-rl"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("rl") : switchView("rl")));
 ui["nav-files"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("files") : switchView("files")));
+ui["nav-bots"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("bots") : switchView("bots")));
 ui["saved-sessions-refresh"]?.addEventListener("click", () => loadSavedTakes());
 ui["saved-sessions-new"]?.addEventListener("click", () => {
   pendingAction = startNewSession();
@@ -3822,6 +3830,12 @@ globalThis.RecodeModelsPanel?.init({
   onConnected: (providerId) => activateConnectedProviderIfInterrupted(providerId),
 });
 globalThis.RecodeDropdown?.enhanceEverywhere();
+globalThis.RecodeBots?.init({
+  apiHeaders,
+  nav: ui["nav-bots"],
+  badge: ui["rail-bots-badge"],
+  panel: ui["bots-view"],
+});
 ui["custom-model-form"]?.addEventListener("submit", (event) => {
   event.preventDefault();
   const provider = ui["custom-model-provider"]?.value || "openrouter";

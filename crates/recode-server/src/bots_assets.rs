@@ -1,0 +1,36 @@
+//! The Bots view's scripts and stylesheet. Served whether or not bots are on: the page asks
+//! `/api/bots/status` before it shows anything.
+
+use crate::{CachedAsset, Shared, asset_cached};
+use axum::extract::State;
+use axum::http::HeaderMap;
+use axum::response::Response;
+use std::sync::Arc;
+
+const JS: &str = "text/javascript; charset=utf-8";
+static BOTS_JS: CachedAsset = CachedAsset::new(include_bytes!("../ui/bots.js"));
+static BOTS_PANELS_JS: CachedAsset = CachedAsset::new(include_bytes!("../ui/bots-panels.js"));
+static BOTS_SETTINGS_JS: CachedAsset = CachedAsset::new(include_bytes!("../ui/bots-settings.js"));
+static BOTS_CSS: CachedAsset = CachedAsset::new(include_bytes!("../ui/bots.css"));
+
+pub(crate) async fn bots_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, JS, &BOTS_JS)
+}
+
+pub(crate) async fn bots_panels_js(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Response {
+    asset_cached(&headers, &state, JS, &BOTS_PANELS_JS)
+}
+
+pub(crate) async fn bots_settings_js(
+    State(state): State<Arc<Shared>>,
+    headers: HeaderMap,
+) -> Response {
+    asset_cached(&headers, &state, JS, &BOTS_SETTINGS_JS)
+}
+
+pub(crate) async fn bots_css(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(&headers, &state, "text/css; charset=utf-8", &BOTS_CSS)
+}

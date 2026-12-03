@@ -306,9 +306,9 @@ impl Controller {
                 tasks::transition(tx, &task.id, TaskState::Running, TaskState::Reviewing)?;
                 let text = if has_patch {
                     format!(
-                        "Task \"{}\" is ready for review: {} files changed. No verification command is set, so checks were not run.",
+                        "Task \"{}\" is ready for review: {}. No verification command is set, so checks were not run.",
                         task.title,
-                        capture.files.len()
+                        super::files_changed(capture.files.len())
                     )
                 } else {
                     format!(
@@ -427,9 +427,9 @@ impl Controller {
             tasks::set_outcomes(tx, &task.id, &outcomes)?;
             tasks::transition(tx, &task.id, TaskState::Verifying, TaskState::Reviewing)?;
             let text = format!(
-                "Task \"{}\" is ready for review: {} files changed, checks {}.",
+                "Task \"{}\" is ready for review: {}, checks {}.",
                 task.title,
-                task.changed_files.len(),
+                super::files_changed(task.changed_files.len()),
                 if passed { "passed" } else { "FAILED" }
             );
             events::append(

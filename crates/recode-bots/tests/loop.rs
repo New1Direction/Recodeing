@@ -245,3 +245,57 @@ fn memory_needs_provenance() {
     let ctx = std::fs::read_to_string(h.fake.join("lead_ctx_2.md")).unwrap();
     assert!(ctx.contains("user_instruction preference: Keep patches small"));
 }
+
+#[test]
+fn a_memory_the_lead_repeats_is_kept_once() {
+    let mut h = Harness::new();
+    let bot = h.bot(BotPolicy::default(), BotLimits::default(), "");
+    let remember = serde_json::json!({
+        "format": "recode-bot-actions@v1",
+        "remember": [{"kind": "preference", "status": "hypothesis", "text": "Short READMEs", "sources": []}]
+    });
+    h.lead_says(1, "Noted.", remember.clone());
+    h.lead_says(2, "Still noted.", remember);
+    commands::send_message(h.ctl.conn(), &bot.id, "Hello.").unwrap();
+    h.until(20, "first memory", |h| h.has_event("memory_recorded"));
+    commands::send_message(h.ctl.conn(), &bot.id, "Hello again.").unwrap();
+    h.until(20, "second reply", |h| {
+        h.all_events()
+            .iter()
+            .filter(|e| e.kind == "bot_message")
+            .count()
+            >= 2
+    });
+    assert_eq!(memory::active(h.ctl.conn(), &bot.id).unwrap().len(), 1);
+    let recorded = h
+        .all_events()
+        .iter()
+        .filter(|e| e.kind == "memory_recorded")
+        .count();
+    assert_eq!(recorded, 1, "the repeat is not recorded again");
+}
+
+#[test]
+fn reusing_a_finished_tasks_key_is_refused_out_loud() {
+    let mut h = Harness::new();
+    let policy = BotPolicy {
+        prepare: recode_bots::model::Rule::Ask,
+        ..BotPolicy::default()
+    };
+    let bot = h.bot(policy, BotLimits::default(), "");
+    h.lead_says(1, "Planned.", plan_readme());
+    h.lead_says(2, "Planned again.", plan_readme());
+    commands::send_message(h.ctl.conn(), &bot.id, "Fix the README.").unwrap();
+    h.until(20, "task waits for approval", |h| {
+        h.task_state(&bot, "readme") == Some(TaskState::Blocked)
+    });
+    let task = h.task_by_key(&bot, "readme").unwrap();
+    commands::cancel_task(h.ctl.conn_mut(), &bot.id, &task.id).unwrap();
+    commands::send_message(h.ctl.conn(), &bot.id, "Try again.").unwrap();
+    h.until(20, "refusal", |h| {
+        h.all_events()
+            .iter()
+            .any(|e| e.kind == "refused" && e.text.contains("new key"))
+    });
+    assert_eq!(h.task_state(&bot, "readme"), Some(TaskState::Cancelled));
+}

@@ -2,7 +2,7 @@
  * Zero eval, registered only in standalone Browser OS mode.
  */
 
-const CACHE_NAME = "recodeing-browser-os-v6";
+const CACHE_NAME = "recodeing-browser-os-v7";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -18,6 +18,10 @@ const CORE_ASSETS = [
   "./material-studio.js",
   "./models-panel.css",
   "./models-panel.js",
+  "./bots.css",
+  "./bots.js",
+  "./bots-panels.js",
+  "./bots-settings.js",
   "./commands.js",
   "./webmcp.js",
   "./aside.js",
