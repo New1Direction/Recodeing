@@ -456,6 +456,65 @@ pub fn correct_memory(
 
 /// Everything the bot remembers, with evidence, as `recode-bot-memory@v1` JSON. Deleted entries
 /// are left out.
+/// What a memory entry rests on: each source resolved to the message, task or artifact it names.
+/// A source that no longer resolves is reported as missing, never dropped.
+pub fn memory_evidence(
+    conn: &Connection,
+    bot_id: &str,
+    memory_id: &str,
+) -> Result<serde_json::Value> {
+    let entry = crate::store::memory::get(conn, memory_id)?;
+    if entry.bot_id != bot_id {
+        return Err(BotsError::not_found("memory", memory_id));
+    }
+    if entry.deleted_at_ms.is_some() {
+        return Err(BotsError::Conflict(
+            "this memory was deleted, with its sources".into(),
+        ));
+    }
+    let sources = entry
+        .sources
+        .iter()
+        .map(|source| resolve_source(conn, bot_id, source))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(serde_json::json!({"memory": entry, "sources": sources}))
+}
+
+fn resolve_source(
+    conn: &Connection,
+    bot_id: &str,
+    source: &serde_json::Value,
+) -> Result<serde_json::Value> {
+    let missing = || serde_json::json!({"kind": "missing", "source": source});
+    if let Some(seq) = source.get("event").and_then(serde_json::Value::as_i64) {
+        return Ok(events::get(conn, bot_id, seq)?.map_or_else(missing, |e| {
+            serde_json::json!({"kind": "event", "seq": seq, "event": {
+                "kind": e.kind, "actor": e.actor, "text": e.text, "created_at_ms": e.created_at_ms,
+            }})
+        }));
+    }
+    if let Some(id) = source.get("task").and_then(serde_json::Value::as_str) {
+        return match tasks::get(conn, id) {
+            Ok(t) if t.bot_id == bot_id => Ok(serde_json::json!({"kind": "task", "task": {
+                "id": t.id, "title": t.title, "state": t.state.as_str(),
+            }})),
+            Ok(_) | Err(BotsError::NotFound { .. }) => Ok(missing()),
+            Err(e) => Err(e),
+        };
+    }
+    if let Some(id) = source.get("artifact").and_then(serde_json::Value::as_str) {
+        return match crate::store::artifacts::get(conn, id) {
+            Ok(a) if a.bot_id == bot_id => Ok(serde_json::json!({"kind": "artifact", "artifact": {
+                "id": a.id, "kind": a.kind, "label": a.label, "bytes": a.bytes,
+                "created_at_ms": a.created_at_ms,
+            }})),
+            Ok(_) | Err(BotsError::NotFound { .. }) => Ok(missing()),
+            Err(e) => Err(e),
+        };
+    }
+    Ok(missing())
+}
+
 pub fn export_memory(conn: &Connection, bot_id: &str) -> Result<serde_json::Value> {
     let bot = bots::get(conn, bot_id)?;
     let entries: Vec<crate::model::MemoryEntry> = crate::store::memory::list(conn, bot_id)?

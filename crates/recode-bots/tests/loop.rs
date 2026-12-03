@@ -244,6 +244,23 @@ fn memory_needs_provenance() {
     h.until(20, "second wake", |h| h.lead_count() >= 2);
     let ctx = std::fs::read_to_string(h.fake.join("lead_ctx_2.md")).unwrap();
     assert!(ctx.contains("user_instruction preference: Keep patches small"));
+    // Its evidence reopens: the source resolves to the message it came from.
+    let evidence = commands::memory_evidence(h.ctl.conn(), &bot.id, &entries[0].id).unwrap();
+    let source = &evidence["sources"][0];
+    assert_eq!(source["kind"], "event");
+    assert_eq!(source["event"]["actor"], "user");
+    assert_eq!(source["event"]["text"], "Always keep patches small.");
+    // Another bot cannot read it, and a deleted entry has no evidence left.
+    let other = h.bot(BotPolicy::default(), BotLimits::default(), "");
+    assert!(matches!(
+        commands::memory_evidence(h.ctl.conn(), &other.id, &entries[0].id),
+        Err(recode_bots::BotsError::NotFound { .. })
+    ));
+    memory::delete(h.ctl.conn(), &bot.id, &entries[0].id).unwrap();
+    assert!(matches!(
+        commands::memory_evidence(h.ctl.conn(), &bot.id, &entries[0].id),
+        Err(recode_bots::BotsError::Conflict(_))
+    ));
 }
 
 #[test]
@@ -298,4 +315,47 @@ fn reusing_a_finished_tasks_key_is_refused_out_loud() {
             .any(|e| e.kind == "refused" && e.text.contains("new key"))
     });
     assert_eq!(h.task_state(&bot, "readme"), Some(TaskState::Cancelled));
+}
+
+#[test]
+fn a_rejected_patch_is_never_published() {
+    let mut h = Harness::new();
+    let bot = to_review(&mut h);
+    let item = h.pending(&bot).remove(0);
+    // The lead tries to accept the same task again after you reject it.
+    h.lead_says(3, "Trying again.", accept("readme"));
+    let mut conn = recode_bots::db::open(&h.data.join("bots.db")).unwrap();
+    commands::answer(
+        &mut conn,
+        &item.id,
+        &Answer {
+            decision: Decision::Reject,
+            text: "Not this change.".into(),
+            snooze_until_ms: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(h.task_state(&bot, "readme"), Some(TaskState::Failed));
+    h.until(20, "the lead's next wake", |h| h.lead_count() >= 3);
+    for _ in 0..20 {
+        h.ctl.tick().unwrap();
+    }
+    assert_eq!(h.task_state(&bot, "readme"), Some(TaskState::Failed));
+    assert!(h.pending(&bot).is_empty(), "nothing new to approve");
+    assert_eq!(h.github.pr_count().unwrap(), 0);
+    assert!(h.github.state.lock().unwrap().pushes.is_empty());
+    // The rejected item cannot be approved afterwards.
+    let late = commands::answer(
+        &mut conn,
+        &item.id,
+        &Answer {
+            decision: Decision::Approve,
+            text: String::new(),
+            snooze_until_ms: None,
+        },
+    );
+    assert!(
+        matches!(late, Err(recode_bots::BotsError::Conflict(_))),
+        "{late:?}"
+    );
 }

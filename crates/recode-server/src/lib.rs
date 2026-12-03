@@ -729,6 +729,10 @@ fn router(state: Arc<Shared>) -> Router {
             post(bots_config_api::change_memory),
         )
         .route(
+            "/api/bots/{id}/memory/{mem}/sources",
+            get(bots_config_api::memory_sources),
+        )
+        .route(
             "/api/bots/{id}/automation",
             get(bots_config_api::list_automation),
         )
