@@ -76,20 +76,20 @@ impl ImpactOptions {
 
         let depth = match input.get("depth") {
             None => 2usize,
-            Some(v) => v
-                .as_u64()
-                .filter(|n| (1..=3).contains(n))
-                .ok_or("`depth` must be an integer between 1 and 3")?
-                as usize,
+            Some(v) => {
+                v.as_u64()
+                    .filter(|n| (1..=3).contains(n))
+                    .ok_or("`depth` must be an integer between 1 and 3")? as usize
+            }
         };
 
         let limit = match input.get("limit") {
             None => 40usize,
-            Some(v) => v
-                .as_u64()
-                .filter(|n| (1..=100).contains(n))
-                .ok_or("`limit` must be an integer between 1 and 100")?
-                as usize,
+            Some(v) => {
+                v.as_u64()
+                    .filter(|n| (1..=100).contains(n))
+                    .ok_or("`limit` must be an integer between 1 and 100")? as usize
+            }
         };
 
         Ok(Self {
@@ -159,10 +159,7 @@ fn is_definition_line(trimmed: &str, symbol: &str, lang: Lang) -> bool {
     let starts_with_sym = |rest: &str| {
         let rest = rest.trim_start();
         if let Some(after) = rest.strip_prefix(symbol) {
-            after
-                .as_bytes()
-                .first()
-                .is_none_or(|b| !is_ident_byte(*b))
+            after.as_bytes().first().is_none_or(|b| !is_ident_byte(*b))
         } else {
             false
         }
@@ -373,11 +370,7 @@ pub fn analyze_impact(
             .to_str()
             .ok_or_else(|| "impact path must be valid UTF-8".to_string())?
             .replace('\\', "/");
-        if text == "." {
-            None
-        } else {
-            Some(text)
-        }
+        if text == "." { None } else { Some(text) }
     } else {
         None
     };
@@ -399,7 +392,13 @@ pub fn analyze_impact(
             {
                 return !matches!(
                     name,
-                    ".recode" | "node_modules" | "target" | "dist" | "build" | ".venv" | "__pycache__"
+                    ".recode"
+                        | "node_modules"
+                        | "target"
+                        | "dist"
+                        | "build"
+                        | ".venv"
+                        | "__pycache__"
                 );
             }
             true
@@ -475,9 +474,9 @@ pub fn analyze_impact(
         let rel_norm = relative_text.replace('\\', "/");
         all_source_files.insert(rel_norm.clone());
 
-        let scope_match = rel_target_norm.as_ref().is_none_or(|tp| {
-            rel_norm == *tp || rel_norm.starts_with(&format!("{tp}/"))
-        });
+        let scope_match = rel_target_norm
+            .as_ref()
+            .is_none_or(|tp| rel_norm == *tp || rel_norm.starts_with(&format!("{tp}/")));
 
         for (idx, line) in redacted.lines().enumerate() {
             let trimmed = line.trim();
@@ -761,18 +760,8 @@ mod tests {
 
         assert_eq!(report.definitions.len(), 1);
         assert_eq!(report.definitions[0].path, "src/helper.rs");
-        assert!(
-            report
-                .callers
-                .iter()
-                .any(|c| c.path == "src/service.rs")
-        );
-        assert!(
-            report
-                .dependent_files
-                .iter()
-                .any(|d| d == "src/service.rs")
-        );
+        assert!(report.callers.iter().any(|c| c.path == "src/service.rs"));
+        assert!(report.dependent_files.iter().any(|d| d == "src/service.rs"));
         assert!(
             report
                 .suggested_tests
@@ -803,7 +792,12 @@ mod tests {
         .unwrap();
         assert_eq!(ts_report.definitions.len(), 1);
         assert_eq!(ts_report.definitions[0].path, "web/math.ts");
-        assert!(ts_report.callers.iter().any(|c| c.path == "web/page.test.ts"));
+        assert!(
+            ts_report
+                .callers
+                .iter()
+                .any(|c| c.path == "web/page.test.ts")
+        );
         assert!(
             ts_report
                 .suggested_tests

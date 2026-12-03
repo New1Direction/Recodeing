@@ -1858,10 +1858,10 @@ pub(super) fn run_auto_verify_paths(
             let py_ok = res.1;
             checks.push(res);
             if py_ok {
-                let ruff_cmd = format!(
-                    "ruff check --select F821,F401 --output-format concise {joined_py}"
-                );
-                if let Some(ruff_res) = run_single_auto_check("python-ruff", &ruff_cmd, root, options)
+                let ruff_cmd =
+                    format!("ruff check --select F821,F401 --output-format concise {joined_py}");
+                if let Some(ruff_res) =
+                    run_single_auto_check("python-ruff", &ruff_cmd, root, options)
                 {
                     checks.push(ruff_res);
                 }
@@ -2672,6 +2672,9 @@ mod tests {
             &ExecutionOptions::default(),
         );
         let text = res.text.unwrap_or_default();
-        assert!(text.contains("Impact hint: direct dependents: pkg/consumer.py"), "{text}");
+        assert!(
+            text.contains("Impact hint: direct dependents: pkg/consumer.py"),
+            "{text}"
+        );
     }
 }

@@ -522,7 +522,13 @@ pub fn build_code_graph(
             {
                 return !matches!(
                     name,
-                    ".recode" | "node_modules" | "target" | "dist" | "build" | ".venv" | "__pycache__"
+                    ".recode"
+                        | "node_modules"
+                        | "target"
+                        | "dist"
+                        | "build"
+                        | ".venv"
+                        | "__pycache__"
                 );
             }
             true

@@ -473,7 +473,12 @@ async fn run_verify_step(
     };
 
     match res {
-        None => ("failed".to_string(), None, "Verification cancelled.".to_string(), cmd_text),
+        None => (
+            "failed".to_string(),
+            None,
+            "Verification cancelled.".to_string(),
+            cmd_text,
+        ),
         Some(Ok(Ok(out))) => {
             let stdout = String::from_utf8_lossy(&out.stdout);
             let stderr = String::from_utf8_lossy(&out.stderr);
@@ -794,7 +799,9 @@ async fn run_isolated_candidate_arm(cfg: CandidateArmConfig) -> Result<ArmTempWo
         .await
         .is_ok_and(|s| s.success());
     if !add_ok {
-        return Err(format!("Could not create candidate worktree `{arm_branch}`."));
+        return Err(format!(
+            "Could not create candidate worktree `{arm_branch}`."
+        ));
     }
 
     let started = Instant::now();
@@ -820,7 +827,13 @@ async fn run_isolated_candidate_arm(cfg: CandidateArmConfig) -> Result<ArmTempWo
         read_worktree_diff_detail(&arm_dir, Some(&base_commit)).await;
     let findings = audit_diff_hygiene(&diff, &changed_files);
     let (v_status, v_code, v_out, v_cmd_used) = if worker_ok {
-        run_verify_step(&arm_dir, verify_cmd.as_deref(), &changed_files, Some(&cancel_notify)).await
+        run_verify_step(
+            &arm_dir,
+            verify_cmd.as_deref(),
+            &changed_files,
+            Some(&cancel_notify),
+        )
+        .await
     } else {
         (
             "failed".to_string(),
@@ -1109,7 +1122,9 @@ async fn run_thread_task(ctx: ThreadRunContext) {
                 "failed".to_string(),
                 None,
                 output_text.clone(),
-                verify_command.clone().unwrap_or_else(|| "worker".to_string()),
+                verify_command
+                    .clone()
+                    .unwrap_or_else(|| "worker".to_string()),
             )
         };
         let mut traces = vec![CandidateTrace {
@@ -1119,7 +1134,9 @@ async fn run_thread_task(ctx: ThreadRunContext) {
                 "worker".to_string()
             },
             provider: provider.clone(),
-            model: primary_model.clone().or_else(|| Some("default".to_string())),
+            model: primary_model
+                .clone()
+                .or_else(|| Some("default".to_string())),
             diff: diff.clone(),
             changed_files: changed_files.clone(),
             diff_added,
@@ -1147,7 +1164,8 @@ async fn run_thread_task(ctx: ThreadRunContext) {
             && (!worker_ok || verify_status == "failed" || count_critical_findings(&findings) > 0)
         {
             update_thread_record(&manager, &id, |t| {
-                t.output_tail = "Fast arm failed verification; escalating to strong model…".to_string();
+                t.output_tail =
+                    "Fast arm failed verification; escalating to strong model…".to_string();
             });
             let esc_prompt = format!(
                 "{prompt}\n\n[Cascade Escalation — fast attempt failed verification ({verify_cmd_used})]\nFailure:\n```\n{}\n```",
@@ -1214,10 +1232,7 @@ async fn run_thread_task(ctx: ThreadRunContext) {
             }
         }
 
-        if adversarial_review
-            && verify_status == "passed"
-            && !final_diff.trim().is_empty()
-        {
+        if adversarial_review && verify_status == "passed" && !final_diff.trim().is_empty() {
             let adv = run_adversarial_llm_review(
                 &exe,
                 &work_dir,
@@ -1604,11 +1619,7 @@ pub(crate) async fn create_thread(
                 "thread": thread,
             }),
         ),
-        Err(msg) => json_response(
-            &state,
-            StatusCode::BAD_REQUEST,
-            json!({ "error": msg }),
-        ),
+        Err(msg) => json_response(&state, StatusCode::BAD_REQUEST, json!({ "error": msg })),
     }
 }
 
@@ -2004,7 +2015,13 @@ pub(crate) async fn reject_thread(
     let (changed_files, diff, files, added, removed) = if wt_dir.is_dir() {
         read_worktree_diff_detail(&wt_dir, thr.base_commit.as_deref()).await
     } else {
-        (Vec::new(), String::new(), thr.diff_files, thr.diff_added, thr.diff_removed)
+        (
+            Vec::new(),
+            String::new(),
+            thr.diff_files,
+            thr.diff_added,
+            thr.diff_removed,
+        )
     };
 
     let mut pairs_added = 0usize;
@@ -2511,7 +2528,11 @@ mod tests {
         assert_eq!(merge_res["merged"], true);
         assert_eq!(merge_res["thread"]["status"], "merged");
         assert_eq!(merge_res["thread"]["human_verdict"], "merged");
-        assert!(fs::read_to_string(repo.join("calc.py")).unwrap().contains("def mul"));
+        assert!(
+            fs::read_to_string(repo.join("calc.py"))
+                .unwrap()
+                .contains("def mul")
+        );
 
         let pairs = read_preference_pairs(&dirs.data.join("preferences"), 10).unwrap();
         assert_eq!(pairs.len(), 1);
