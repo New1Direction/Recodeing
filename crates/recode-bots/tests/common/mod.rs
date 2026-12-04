@@ -15,6 +15,24 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const FAKE_RECODE: &str = r#"#!/bin/sh
+# bump COUNTER [CONTEXT]: count one run. Done under a mkdir lock (parallel workers), the new value
+# replaced with mv so a reader never sees a half-written file, and a lead's context saved before
+# the count is published, so "count >= n" means lead_ctx_n.md exists. A lock left by a killed
+# process is broken after about three seconds.
+bump() {
+  i=0
+  while ! mkdir "$FAKE_DIR/.lock" 2>/dev/null; do
+    i=$((i + 1))
+    if [ "$i" -gt 300 ]; then rmdir "$FAKE_DIR/.lock" 2>/dev/null; i=0; fi
+    sleep 0.01
+  done
+  c=$(cat "$FAKE_DIR/$1" 2>/dev/null || echo 0)
+  c=$((c + 1))
+  if [ -n "$2" ]; then cp "$2" "$FAKE_DIR/lead_ctx_$c.md"; fi
+  echo "$c" > "$FAKE_DIR/$1.tmp" && mv "$FAKE_DIR/$1.tmp" "$FAKE_DIR/$1"
+  rmdir "$FAKE_DIR/.lock"
+  echo "$c"
+}
 role=worker
 ctx=""
 prev=""
@@ -24,10 +42,7 @@ for arg in "$@"; do
   prev="$arg"
 done
 if [ "$role" = "lead" ]; then
-  n=$(cat "$FAKE_DIR/lead_count" 2>/dev/null || echo 0)
-  n=$((n + 1))
-  echo "$n" > "$FAKE_DIR/lead_count"
-  [ -n "$ctx" ] && cp "$ctx" "$FAKE_DIR/lead_ctx_$n.md"
+  n=$(bump lead_count "$ctx")
   if [ -f "$FAKE_DIR/lead/$n.json" ]; then
     cat "$FAKE_DIR/lead/$n.json"
   else
@@ -35,9 +50,7 @@ if [ "$role" = "lead" ]; then
   fi
   exit 0
 fi
-w=$(cat "$FAKE_DIR/worker_count" 2>/dev/null || echo 0)
-w=$((w + 1))
-echo "$w" > "$FAKE_DIR/worker_count"
+w=$(bump worker_count)
 if [ -f "$FAKE_DIR/worker_$w.sh" ]; then sh "$FAKE_DIR/worker_$w.sh" "$@"; else sh "$FAKE_DIR/worker.sh" "$@"; fi
 code=$?
 if [ "$code" != 0 ]; then
