@@ -28,12 +28,14 @@ private let confTemplate = """
     # project   the folder to work in
     # provider  anthropic, claude-agent, chatgpt, openai, gemini, openrouter or local
     # model     a model id your account can use
+    # bots      on or off. On shows Bots: agents that keep working on the project. Off by default.
     #
     # No key is stored here. Connect an account from the Models button in the app.
     #
     # project=/Users/you/code/my-app
     # provider=anthropic
     # model=
+    # bots=off
 
     """
 private let backgroundColor = NSColor(red: 0.043, green: 0.047, blue: 0.063, alpha: 1)
@@ -44,6 +46,10 @@ private let linkPattern = try! NSRegularExpression(  // A fixed pattern; it cann
 struct Launch {
     var arguments: [String]
     var directory: URL
+    /// Environment changes for the server: a value sets the variable, nil removes it.
+    var environment: [String: String?] = [:]
+    /// Problems in launch.conf, written to the log so a typo is not silently ignored.
+    var notes: [String] = []
 
     static func read() -> Launch {
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -71,13 +77,25 @@ struct Launch {
             && isFolder.boolValue
         // A model that starts with a dash would be read as an option.
         guard hasProject, !model.isEmpty, !model.hasPrefix("-") else {
-            return Launch(arguments: ["dashboard", "--demo"], directory: home)
+            var demo = Launch(arguments: ["dashboard", "--demo"], directory: home)
+            if values["bots"] == "on" {
+                demo.notes.append("launch.conf: bots=on needs a project and a model; the demo opens without bots")
+            }
+            return demo
         }
         var arguments = ["dashboard", "--project", project, "--model", model]
         if let provider = values["provider"], allowedProviders.contains(provider) {
             arguments += ["--provider", provider]
         }
-        return Launch(arguments: arguments, directory: URL(fileURLWithPath: project))
+        var launch = Launch(arguments: arguments, directory: URL(fileURLWithPath: project))
+        switch values["bots"] {
+        case nil: break
+        case "on": launch.environment["RECODE_BOTS"] = "1"
+        case "off": launch.environment["RECODE_BOTS"] = .some(nil)
+        case let other?:
+            launch.notes.append("launch.conf: bots must be on or off, not \"\(other)\"; bots were left as they were")
+        }
+        return launch
     }
 }
 
@@ -297,6 +315,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         } else {
             env["PATH"] = "\(extraPaths):/usr/bin:/bin:/usr/sbin:/sbin"
         }
+        for (name, value) in launch.environment {
+            env[name] = value
+        }
         process.environment = env
         process.standardInput = FileHandle.nullDevice
         let output = Pipe()
@@ -312,6 +333,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         }
         let stamp = ISO8601DateFormatter().string(from: Date())
         writeLog("\(stamp) starting: recode \(launch.arguments.joined(separator: " "))\n")
+        for note in launch.notes {
+            writeLog("\(stamp) \(note)\n")
+        }
+        if env["RECODE_BOTS"] == "1" {
+            writeLog("\(stamp) bots: on\n")
+        }
         do {
             try process.run()
             server = process

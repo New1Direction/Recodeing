@@ -11,8 +11,9 @@ Without the flag no bot table is opened, no route answers and nothing in the sid
 ## Using a bot
 
 1. Start the dashboard with `RECODE_BOTS=1 recode dashboard --project PATH` (or
-   `RECODE_BOTS=1 recode desktop`). A **Bots** button appears in the sidebar. Its badge counts
-   what waits for you across every bot.
+   `RECODE_BOTS=1 recode desktop`). In the Mac app, add `bots=on` to
+   `~/Library/Application Support/Recodeing/launch.conf` and reopen the app. A **Bots** button
+   appears in the sidebar. Its badge counts what waits for you across every bot.
 2. **New bot.** Give it a name, what it looks after, the project folder, the GitHub repository its
    pull requests go to, and a check command (for example `cargo test`) that runs after each change.
    Provider and model default to the dashboard's current ones.
