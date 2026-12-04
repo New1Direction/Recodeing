@@ -1,5 +1,7 @@
 # Recodeing: rules for anyone changing this repo
 
+Follow the [Uphill rules](.agents/uphill/rules.md), which `uphill rules --write` rewrites from each metric's description: @.agents/uphill/rules.md
+
 Recodeing is a coding agent for the terminal. `recode` is the command. Read `docs/ARCHITECTURE.md`
 before touching code and `docs/NAMES.md` before naming anything.
 

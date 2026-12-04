@@ -1,0 +1,70 @@
+# Recodeing's own climb. Each category's script measures a surface a person feels, with the
+# project's own tools. The scripts start `recode dashboard` on the mock provider in a temporary
+# home, so no run touches the real home, a real model or the network. They build the release
+# binary first; Cargo does nothing when it is current.
+
+footprint:
+  run: node .agents/uphill/metrics/footprint.mjs
+  # The first run builds the release binary.
+  timeout: 20m
+  # Bytes on the wire for index.html and every script and stylesheet it loads, compressed as the
+  # server sends them to WebKit. The page is not usable until all of them arrive. Target 150 kB:
+  # 969 kB on 2026-12-04, 558 kB of it the wallpaper stills, and the page's own code (dashboard.js,
+  # its stylesheet and index.html) about 166 kB, so it means loading wallpapers when chosen and
+  # splitting dashboard.js by view; half a common 300 kB budget for an app page. Each `poor` here
+  # sits near the value on 2026-12-04, so each step toward the target raises the score.
+  first-load:
+    poor: 1MB
+    description: Keep the page's first load small. Load a script or stylesheet when its view opens, not at start.
+  # The same bytes for each file, so the list names the heaviest first. Target 20 kB, about a
+  # screenful of code; 26.8 kB at p90 on 2026-12-04 (index.html).
+  page-file:
+    description: Keep each file the page loads at start small. Split out what only one view uses.
+  # Bytes of the release binary, which carries the page and every crate. Target 20 MB: 53.6 MB on
+  # 2026-12-04, 45 MB without symbols; a guess at what fat LTO, stripped symbols and trimmed crate
+  # features reach, to revise after the first try.
+  binary-size:
+    poor: 55MB
+    description: Keep the release binary small. Add a crate only when no crate already in the build does the job.
+  # Third-party crates in the binary. A tripwire with no target: the baseline records the count,
+  # so a new dependency shows in review.
+  dependencies: {}
+
+speed:
+  run: node .agents/uphill/metrics/speed.mjs
+  timeout: 20m
+  # Median wall time of `recode --version` and `recode --help`, from spawn to exit. Target 1.5 ms:
+  # 4.3 ms on 2026-12-04, and spawning /usr/bin/true takes 0.9 ms on this Mac, the floor for any
+  # command.
+  cli-start:
+    poor: 4.5ms
+    description: Start the command line fast. Do no work before parsing the arguments that need it.
+  # From spawning `recode dashboard` to the line with its private link. Target 10 ms: 67 ms on
+  # 2026-12-04, and binding a loopback socket takes microseconds; the rest is work that can wait.
+  dashboard-ready:
+    poor: 70ms
+    description: Have the dashboard ready fast. Load settings and history after the listener is up.
+  # Mean time to answer each request on one kept-alive local connection, timed by ApacheBench:
+  # the page, its largest script and stylesheet, and an API call with the token. Target 15 µs:
+  # 20 to 38 µs on 2026-12-04, and ab with the loopback socket takes about 10 µs a request.
+  request-time:
+    poor: 40µs
+    description: Answer each local request in microseconds. Serve page files from memory, compressed once.
+
+correctness:
+  run: node .agents/uphill/metrics/correctness.mjs
+  timeout: 30m
+  # Each test of the dashboard's server, `cargo test -p recode-server`.
+  server-tests:
+    description: Keep every test of the dashboard's server passing.
+  # Each test of the page's scripts, `node --test` on crates/recode-server/tests.
+  page-tests:
+    description: Keep every test of the page's scripts passing.
+  # Each Rust source file of the Recodeing crates, which passes when clippy's `unwrap_used` and
+  # `expect_used` find nothing. Stricter than AGENTS.md, which allows a site with a comment that
+  # proves it cannot fail: here such a proof is better made a type or a `match`.
+  no-unwrap:
+    description: Write no `unwrap` or `expect` outside tests and build.rs. Return a coded error, or make the invariant a type.
+  # Each of those files, which passes when clippy's default lints find nothing.
+  clippy-clean:
+    description: Fix every clippy finding.

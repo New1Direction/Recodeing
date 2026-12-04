@@ -1,0 +1,68 @@
+# Each measurement's `baseline`, the size, count, or check `uphill --update` accepted, and its
+# `target`. Edit a target here, and each run reports what changed since the baseline.
+
+footprint:
+  first-load: { baseline: 968741B, target: 150kB }
+  page-file:
+    "*": { target: 20kB }
+    appearance-gallery.js: { baseline: 3057B }
+    appearance-hover-panel.js: { baseline: 2405B }
+    appearance-panel.css: { baseline: 2418B }
+    appearance-presets.css: { baseline: 1863B }
+    appearance-presets.js: { baseline: 5237B }
+    appearance-render.js: { baseline: 3328B }
+    appearance-schema.js: { baseline: 5726B }
+    appearance-sections.js: { baseline: 6669B }
+    appearance.css: { baseline: 3094B }
+    aside.js: { baseline: 1041B }
+    backdrop.js: { baseline: 4066B }
+    bots-panels.js: { baseline: 7286B }
+    bots-settings.js: { baseline: 5340B }
+    bots.css: { baseline: 4263B }
+    bots.js: { baseline: 8810B }
+    browser_linux.js: { baseline: 5517B }
+    browser_os.js: { baseline: 10575B }
+    chat-activity.js: { baseline: 4732B }
+    chat-images.js: { baseline: 3178B }
+    commands.js: { baseline: 3376B }
+    dashboard.css: { baseline: 32516B }
+    dashboard.js: { baseline: 106983B }
+    hover.css: { baseline: 3407B }
+    index.html: { baseline: 26832B }
+    material-render.js: { baseline: 7401B }
+    material-schema.js: { baseline: 7398B }
+    material-studio.js: { baseline: 5773B }
+    material.css: { baseline: 4371B }
+    models-panel.css: { baseline: 2661B }
+    models-panel.js: { baseline: 6803B }
+    pick-css.js: { baseline: 5856B }
+    pick.css: { baseline: 1410B }
+    pick.js: { baseline: 8660B }
+    receipt.js: { baseline: 1971B }
+    rl.js: { baseline: 3258B }
+    snow.css: { baseline: 581B }
+    snow.js: { baseline: 3412B }
+    wallpaper-scenes.js: { baseline: 71230B }
+    wallpaper-stills.js: { baseline: 558505B }
+    wallpaper.js: { baseline: 8697B }
+    webgpu.js: { baseline: 7396B }
+    webmcp.js: { baseline: 1639B }
+  binary-size: { baseline: 53578192B, target: 20MB }
+  dependencies: { baseline: 261 }
+
+speed:
+  cli-start: { target: 1.5ms }
+  dashboard-ready: { target: 10ms }
+  request-time: { target: 15µs }
+
+correctness:
+  server-tests:
+    "*": { baseline: pass }
+  page-tests:
+    "*": { baseline: pass }
+  no-unwrap:
+    "*": { baseline: pass }
+    crates/recode-llm/src/openai_chat_impl.rs: { baseline: fail }
+    crates/recode-tape/src/redact.rs: { baseline: fail }
+  clippy-clean:
+    "*": { baseline: pass }
