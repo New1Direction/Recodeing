@@ -885,6 +885,12 @@ pre,
   scrollbar-width: thin;
 }
 
+/* The thread takes focus only so Jump to thread and the keyboard can scroll it. A ring around the
+   whole conversation says nothing, so it draws none. */
+#timeline:focus-visible {
+  outline: none;
+}
+
 /* Empty State & Custom ASCII Art Banner */
 .empty-state {
   text-align: center;
@@ -7086,6 +7092,7 @@ body.is-resizing * {
 .entry-att.is-missing {
   padding: 8px 10px;
   border: 1px dashed var(--border);
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
   font-size: 12px;
   line-height: 1.4;
   color: var(--muted);
@@ -7614,6 +7621,12 @@ body.is-resizing * {
   min-height: 0;
   max-height: none;
   padding: 4px 6px 8px 2px;
+}
+
+/* On a rounded surface the thread's scroll bar ends where the straight edge does, instead of
+   running out through the corners. */
+.timeline-frame.mat-host > .timeline {
+  margin-block: calc(var(--m-radius, 0px) * 0.75);
 }
 
 .session-config:not([open]),
@@ -10234,6 +10247,15 @@ body.is-resizing * {
 :root[data-mat-protect="on"] #timeline > .entry.activity-group {
   background: color-mix(in srgb, var(--bg) 26%, transparent) !important;
   padding: 2px 4px;
+}
+
+/* A closed activity row's backing hugs its line instead of laying a band across the thread. It
+   still starts where the column does, like the reply below it. */
+#timeline > .entry.activity-group:not(:has(> .activity-group-fold[open])),
+#timeline > .entry.activity-entry:not(:has(> .activity-row[open])) {
+  width: fit-content;
+  max-width: min(100%, var(--chat-column));
+  margin-inline: max(0px, (100% - var(--chat-column)) / 2) auto;
 }
 
 .activity-group > .activity-group-fold {

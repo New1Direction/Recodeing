@@ -229,6 +229,9 @@
 :root[data-mat-protect="on"] .timeline .entry-body,
 :root[data-mat-protect="on"] .timeline .entry-head,
 :root[data-mat-protect="on"] .timeline .activity-summary,
+:root[data-mat-protect="on"] .timeline .activity-group-summary,
+:root[data-mat-protect="on"] .timeline .entry-att.is-missing,
+:root[data-mat-protect="on"] .receipt-card:not([open]) > .receipt-heading,
 :root[data-mat-protect="on"] .empty-state {
   text-shadow:
     0 0 2px color-mix(in srgb, var(--bg) 92%, transparent),

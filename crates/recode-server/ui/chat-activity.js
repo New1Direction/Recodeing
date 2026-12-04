@@ -169,7 +169,14 @@
     const heading = first.match(/^\*\*(.+?)\*\*$/);
     if (heading) return shorten(oneLine(heading[1]));
     const sentence = first.match(/^.+?[.!?](?=\s|$)/);
-    return shorten(sentence ? sentence[0] : first);
+    return shorten(withoutMarks(sentence ? sentence[0] : first));
+  }
+
+  /** A line without the Markdown marks that would show as raw characters in a label: a heading's
+      #s, bold's ** (also a ** whose closing half has not arrived yet) and code's backticks.
+      Underscores stay: they are part of names such as __init__.py. */
+  function withoutMarks(line) {
+    return line.replace(/^#{1,6}\s+/, "").replace(/\*\*|`/g, "").trim();
   }
 
   /**
