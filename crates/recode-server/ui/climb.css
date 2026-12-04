@@ -1,0 +1,297 @@
+/* Climb (climb.js): Uphill's scores for the open project. The panel takes the Models panel's
+   container (.models-modal), so it gets the same glass and materials. */
+
+.climb-panel {
+  width: min(520px, calc(100vw - 24px));
+  gap: 12px;
+  font-size: 12px;
+}
+
+.climb-body {
+  display: grid;
+  gap: 12px;
+}
+
+.climb-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.climb-notice {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.climb-notice p {
+  margin: 0;
+}
+
+.climb-notice code {
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  color: var(--text);
+}
+
+.climb-notice.is-warning {
+  color: var(--amber, #fbbf24);
+}
+
+.climb-run {
+  display: grid;
+  gap: 6px;
+}
+
+.climb-run-state {
+  flex: 1;
+  color: var(--muted);
+}
+
+.climb-run-note {
+  margin: 0;
+  color: var(--dim);
+  font-size: 10.5px;
+}
+
+.climb-output pre,
+.climb-error {
+  max-height: 220px;
+  margin: 6px 0 0;
+  padding: 8px;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg, #0b0c10) 70%, transparent);
+  font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.climb-error {
+  color: var(--coral, #f87171);
+}
+
+/* Uphill's bands: the shape carries the band, the colour repeats it. */
+.climb-score {
+  flex: none;
+  min-width: 3.4em;
+  font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.climb-score.is-good {
+  color: var(--mint, #4ade80);
+}
+
+.climb-score.is-work {
+  color: var(--amber, #fbbf24);
+}
+
+.climb-score.is-poor {
+  color: var(--coral, #f87171);
+}
+
+.climb-score.is-none {
+  color: var(--dim);
+}
+
+.climb-total {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+
+.climb-total .climb-score {
+  font-size: 20px;
+  min-width: 2.6em;
+}
+
+.climb-total strong {
+  font-size: 13px;
+}
+
+.climb-total small {
+  margin-left: auto;
+  color: var(--dim);
+  font-size: 10.5px;
+}
+
+.climb-category {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.climb-category > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.climb-category > summary::-webkit-details-marker {
+  display: none;
+}
+
+.climb-category > summary strong {
+  flex: 1;
+  font-size: 12.5px;
+}
+
+.climb-earlier {
+  color: var(--dim);
+  font-size: 10.5px;
+}
+
+.climb-metrics,
+.climb-items,
+.climb-opportunities,
+.climb-changes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+}
+
+.climb-metrics {
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.climb-metric {
+  display: grid;
+  gap: 4px;
+}
+
+.climb-metric-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.climb-value {
+  color: var(--muted);
+  font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.climb-target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-left: calc(3.4em + 8px);
+}
+
+.climb-target:empty {
+  display: none;
+}
+
+.climb-label {
+  color: var(--dim);
+  font-size: 10.5px;
+}
+
+.climb-target-input {
+  width: 8.5em;
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg, #0b0c10) 70%, transparent);
+  color: var(--text);
+  font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.climb-target-input[aria-invalid="true"] {
+  border-color: var(--coral, #f87171);
+}
+
+.climb-target-input:disabled {
+  opacity: 0.6;
+}
+
+.climb-target-note {
+  flex-basis: 100%;
+  color: var(--dim);
+  font-size: 10.5px;
+}
+
+.climb-items {
+  gap: 2px;
+  padding-left: calc(3.4em + 8px);
+  color: var(--muted);
+  font: 10.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.climb-item-note {
+  display: block;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.climb-section {
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.climb-heading {
+  margin: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.climb-opportunities {
+  gap: 6px;
+}
+
+.climb-gain {
+  flex: none;
+  min-width: 2.6em;
+  color: var(--mint, #4ade80);
+  font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.climb-what {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.climb-changes {
+  gap: 2px;
+  color: var(--muted);
+  font: 10.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.climb-changes .is-worse {
+  color: var(--coral, #f87171);
+}
+
+.climb-changes .is-better {
+  color: var(--mint, #4ade80);
+}
+
+.climb-status {
+  min-height: 1.4em;
+  margin: 0;
+  color: var(--muted);
+}
+
+.climb-status[data-tone="error"] {
+  color: var(--coral, #f87171);
+}
+
+.climb-panel :focus-visible {
+  outline: 2px solid var(--mint, #4ade80);
+  outline-offset: 1px;
+}

@@ -16,6 +16,7 @@ node --test crates/recode-server/tests/chat-activity.test.cjs
 node --test crates/recode-server/tests/chat-images.test.cjs
 node --test crates/recode-server/tests/chat-look.test.cjs
 node --test crates/recode-server/tests/pick-and-snow.test.cjs
+node --test crates/recode-server/tests/climb.test.cjs
 if command -v nvim >/dev/null 2>&1; then
   nvim_home=$(mktemp -d)
   trap 'rm -rf "$nvim_home"' EXIT

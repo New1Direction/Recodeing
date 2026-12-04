@@ -4121,6 +4121,7 @@ document.addEventListener("keydown", (event) => {
     }
   }
   if (event.key === "Escape") {
+    globalThis.RecodeClimb?.close?.();
     closeShortcutsModal();
     closeCmdk();
     closeSplitMenu();
@@ -4168,7 +4169,37 @@ function closeModelsModal() {
   }
 }
 
+// Climb loads its script and stylesheet the first time it opens, so the page does not carry them.
+let climbLoading = null;
+
+function loadClimb() {
+  climbLoading ||= new Promise((resolve, reject) => {
+    const style = document.createElement("link");
+    style.rel = "stylesheet";
+    style.href = "/climb.css";
+    document.head.append(style);
+    const script = document.createElement("script");
+    script.src = "/climb.js";
+    script.onload = () => resolve();
+    script.onerror = () => {
+      climbLoading = null;
+      script.remove();
+      reject(new Error("climb.js did not load"));
+    };
+    document.head.append(script);
+  });
+  return climbLoading;
+}
+
+function openClimb() {
+  closeModelsModal();
+  loadClimb()
+    .then(() => globalThis.RecodeClimb?.open())
+    .catch((error) => showMagicToast("Climb did not open", error.message, "error"));
+}
+
 function openModelsModal() {
+  globalThis.RecodeClimb?.close?.();
   closeOrchestratorMenu();
   closeThemePopover();
   closeWorkspacePopover();
@@ -9082,6 +9113,13 @@ function buildCmdkCatalog() {
       cat: "Help",
       keywords: "shortcuts help keys guide quickstart",
       run: () => openShortcutsModal(),
+    },
+    {
+      title: "Climb: Project Scores",
+      desc: "Uphill's scores for this project: set exact targets, run it, and hand the agent one fix",
+      cat: "Project",
+      keywords: "uphill climb score metrics targets benchmark size speed tests opportunities",
+      run: () => openClimb(),
     },
     {
       title: "Pick an Element to Style",

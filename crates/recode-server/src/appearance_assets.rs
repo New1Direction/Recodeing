@@ -1,6 +1,7 @@
 //! The Appearance panel's scripts and stylesheets: looks, areas, button styles and hover, and
 //! the wallpaper picker's stills, drawn ahead of time by `scripts/build-wallpaper-stills.sh`.
-//! Also snow above the message box, and Pick and Set (pick an element, set its rules' values).
+//! Also snow above the message box, Pick and Set (pick an element, set its rules' values), and
+//! Climb (Uphill's scores for the project), which the page loads when it first opens.
 //! The material files they build on (`material-*.js`, `material.css`) are served from `lib.rs`.
 
 use crate::{CachedAsset, Shared, asset_cached};
@@ -41,3 +42,5 @@ asset!(snow_css, CSS, "snow.css");
 asset!(pick_css_js, JS, "pick-css.js");
 asset!(pick_js, JS, "pick.js");
 asset!(pick_css, CSS, "pick.css");
+asset!(climb_js, JS, "climb.js");
+asset!(climb_css, CSS, "climb.css");

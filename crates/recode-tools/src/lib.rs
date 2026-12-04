@@ -21,7 +21,7 @@ mod search;
 mod symbols;
 mod vm;
 
-pub use command::{Booth, ExecutionOptions, ReadPolicy};
+pub use command::{Booth, ExecutionOptions, ReadPolicy, command_environment};
 pub use files::{
     PATCH_MAX_DIFF_BYTES, PATCH_MAX_EDITS, PATCH_MAX_FILE_BYTES, PATCH_MAX_INPUT_BYTES,
     PATCH_MAX_REPLACEMENTS, PATCH_PREVIEW_DEFAULT_BYTES, PATCH_PREVIEW_MIN_BYTES,

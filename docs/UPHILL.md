@@ -45,6 +45,33 @@ move. `uphill --update` records the current values as the new baseline, and keep
 After a change to a target or a metric's description, run `uphill rules --write`: AGENTS.md loads
 the rules from `.agents/uphill/rules.md`.
 
+## Climb: the scores inside Recodeing
+
+Climb shows any project's Uphill scores inside the dashboard. Open the command palette and run
+**Climb: Project Scores**. It reads the project's last report, `.uphill/report.json`, and shows:
+
+- the project score, and each category and metric with its value, its target and its score;
+- the worst items of each list, with the note the tool wrote, such as the failing test's message;
+- the changes worth the most points, each with **Climb this**;
+- what changed since the baseline.
+
+Each size, time and count has its target in a box. Type an exact target, such as `120kB`, and the
+line under it says where the value stands against it ("968.7 kB now: 8.1× over 120 kB"). **Save**
+writes it to `uphill.baseline.yaml`. If the file's target changed since the report, nothing is
+saved and Climb says so. **Run all**, or **Run** beside a category, runs `uphill` in the project and
+shows its output as it goes; **Stop** ends it and every script it started.
+
+**Climb this** puts one opportunity in the message box: where it is, its value and target, and
+the command that checks the result. What the project's files say about it (the metric's rule, the
+tool's note, the worst items) goes in a block marked as data from the project, one line each, cut
+at 200 characters, so a report cannot write instructions into the message. Nothing is sent until
+you send it, so you can change the ask first. A project without an Uphill setup gets **Ask the agent to
+set it up**, which asks for proposed metrics and targets to approve before anything is committed.
+
+Climb runs `uphill` with the environment the agent's commands get: `PATH`, `HOME`, the locale and
+proxies, never a key, token or secret. Its output is redacted line by line before the page sees
+it; a private-key block is dropped whole, and a line is cut at 2,000 characters.
+
 ## Limits
 
 The scripts run on macOS: request times come from ApacheBench (`ab`), which macOS includes, and
@@ -53,3 +80,16 @@ so the speed targets were set on one Apple Silicon Mac and compare well only on 
 sizes, counts and checks are exact anywhere. The correctness category runs the server's tests and
 clippy on every Recodeing crate, about two minutes once Cargo has built them. The binary-size
 target is an estimate made before anyone tried to shrink the binary.
+
+Climb shows a value against a typed target, not the score it would get: Uphill scores it on the
+next run. It saves targets only to a YAML baseline file in the shapes Uphill writes and its
+documentation shows; for anything else, such as a TOML setup or a quoted value, it says to edit
+the file by hand. It does not change `poor` (in `uphill.yaml`), and Uphill refuses a target worse
+than `poor`, which shows in the next run's output. A run is not confined: Uphill and the scripts
+in the configuration run as you, with your files, outside the agent's sandbox and permission
+mode, as they would from a terminal, and the panel says so beside **Run all**. Run only a project
+whose scripts you trust. A run stops after an hour; a process a script leaves running after a
+normal finish is not stopped. The Mac app starts
+with a short `PATH` (`~/.local/bin`, Homebrew and the system folders), so a script that needs
+`cargo` from `~/.cargo/bin`, as this repository's do, fails in the app with "cargo: not found" in
+its output; it runs from `recode dashboard` started in a terminal.
