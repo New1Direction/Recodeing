@@ -448,3 +448,49 @@ test("the appearance menu's outside-click check uses the click's path, not where
   assert.match(check, /composedPath\(\)/);
   assert.doesNotMatch(check, /tPop\.contains\(event\.target\)/);
 });
+
+// ---- controls on glass -----------------------------------------------------------------------
+
+/** The declarations of every rule in a stylesheet whose selector contains all of `parts`. */
+function rulesWith(file, ...parts) {
+  const css = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "ui", file), "utf8");
+  const found = [];
+  for (const match of css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selector = match[1].replace(/\s+/g, " ").trim();
+    if (parts.every((part) => selector.includes(part))) found.push({ selector, body: match[2] });
+  }
+  return found;
+}
+
+const alphaOf = (body, property) => {
+  const value = body.match(new RegExp(`${property}:\\s*rgb\\([^/]+/\\s*([0-9.]+)\\)`));
+  return value ? Number(value[1]) : null;
+};
+
+test("controls on a material get a see-through veil instead of the theme's solid fills", () => {
+  // The Bots view showed the Trace Vault and permission pills, the search box, the status pill,
+  // the active tab and inspector cards as dark solid blocks on clear glass.
+  const [dark] = rulesWith("material.css", '.mat-host:not([data-mat-tone="light"])', ":is(");
+  assert.ok(dark, "rule for controls on a material");
+  for (const control of ["button", '[role="tab"]', "input", "textarea", "kbd", ".session-state", ".pipeline-models", ".pipeline-role-item"]) {
+    assert.ok(dark.selector.includes(control), control);
+  }
+  for (const property of ["--panel", "--card", "--bg"]) {
+    const alpha = alphaOf(dark.body, property);
+    assert.ok(alpha !== null && alpha <= 0.3, `${property} is see-through (${alpha})`);
+  }
+  const [light] = rulesWith("material.css", ':root[data-theme-mode="light"]', '[data-mat-tone="dark"]', ":is(");
+  assert.ok(light, "a lighter veil for pale surfaces on light themes");
+  for (const property of ["--panel", "--card", "--bg"]) assert.ok(alphaOf(light.body, property) < 0.7, property);
+  // The material's own layers are not matched, so they still mix from the theme's panel colour.
+  assert.ok(!dark.selector.includes("mat-layer") && !dark.selector.includes("mat-back"));
+});
+
+test("deep inputs in the side panes are a dark well the glass shows through", () => {
+  const [side] = rulesWith("appearance.css", ':root[data-ap-input="deep"]', ".bots-col", "textarea");
+  assert.ok(side, "deep side-input rule");
+  const alpha = Number(side.body.match(/background-color:\s*rgb\([^/]+\/\s*([0-9.]+)\)/)[1]);
+  assert.ok(alpha <= 0.5, `side input well is see-through (${alpha})`);
+  // The focus ring comes from each input's own :focus rule; this rule must not replace it.
+  assert.ok(!/box-shadow/.test(side.body));
+});
