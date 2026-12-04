@@ -32,6 +32,7 @@ team and leaves the decision to apply a proposal with you.
 | Understand the code and contracts | [Architecture](ARCHITECTURE.md), [tools](TOOLS.md), and [names and status](NAMES.md) |
 | Compare the remaining product gaps | [Competitive roadmap](COMPETITIVE_GAPS.md) |
 | Change or verify the project | [Contributing](CONTRIBUTING.md) |
+| See Recodeing's own scores for size, speed and correctness | [Uphill](UPHILL.md) |
 | Review public launch preparation | [Launch checklist](LAUNCH_CHECKLIST.md) |
 | Investigate the remote-worker idea | [Remote execution note](REMOTE_EXECUTION.md) |
 
