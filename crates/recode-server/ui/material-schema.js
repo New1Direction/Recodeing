@@ -302,6 +302,13 @@
     return AREAS.filter((area) => state.surfaces[area].override);
   }
 
+  /** A copy of `state` with every area following All areas again: what a change to All areas does. */
+  function followAll(state) {
+    const next = JSON.parse(JSON.stringify(state));
+    for (const area of AREAS) next.surfaces[area].override = false;
+    return next;
+  }
+
   // ---- looks ----------------------------------------------------------------------------------
 
   const validateLook = (input) => appearance.validateLook(input, validateMaterial);
@@ -455,6 +462,7 @@
     buildWorkspaceTheme,
     parseWorkspaceTheme,
     findPreset,
+    followAll,
     resolveSurface,
     overriddenAreas,
     LOOKS,

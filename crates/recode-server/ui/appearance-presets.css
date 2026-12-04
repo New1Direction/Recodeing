@@ -114,6 +114,7 @@
   flex-direction: column;
   gap: 4px;
   padding: 5px;
+  border: 1px solid var(--pw-content-edge);
   border-radius: max(2px, calc(var(--pw-radius) - 3px));
   background: var(--pw-content);
 }

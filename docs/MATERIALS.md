@@ -19,9 +19,14 @@ hover exactly as the active theme draws it.
 
 A preset sets everything at once, chosen to suit each other: a colour theme, a font, a glass
 look (material, buttons, hover, spacing) and a live wallpaper with its dim and blur. Twelve come
-built in, from Midnight Rain (rain on a city window, smoked chrome) to 1-Bit Dusk. A card shows
-the preset's wallpaper drawn in the preset's own colours under a small window in its glass; the
-one that matches what is on screen is marked **In use**. **Undo** goes back one preset at a
+built in, from Midnight Rain (rain on a city window, smoked chrome) to 1-Bit Dusk. They differ
+in how much of the wallpaper comes through, for the frame and the conversation separately:
+Night Surf and Event Horizon have no panels at all, Midnight Rain, Koi Pond and Outrun show the
+wallpaper through the conversation, Northern Lights is frosted throughout, and Gold Seam and
+Forge put a solid conversation on a frame with no glass. Text on a see-through conversation
+gets a backing of its own (**Protect text**). A card shows the preset's wallpaper drawn in the
+preset's own colours under a small window in its glass, drawn as an outline where there is next
+to none; the one that matches what is on screen is marked **In use**. **Undo** goes back one preset at a
 time. Everything a preset sets can still be changed under **Customize**, and is saved the same
 way as changing it there.
 
@@ -73,7 +78,10 @@ The areas are the **Sidebar**, **Toolbar**, **Bot list**, **Conversation**, **In
 
 Pick one area and change anything: that area now has its own material (an override). A dot
 marks it, and the line under the area buttons lists every override with a ✕ to return it to
-All areas. **Reset all** clears every override.
+All areas. **Reset all** clears every override. A look or preset can give the conversation its
+own material too. Changing anything with **All areas** picked reaches every area, including one
+with its own look: that area follows All areas again. To keep one area different, change it
+after All areas.
 
 **Your messages**, **Code blocks** and **Menus and dialogs** are listed after the areas. They
 never follow All areas, so a see-through window never makes the text in them hard to read.

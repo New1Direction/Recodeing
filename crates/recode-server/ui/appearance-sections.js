@@ -2,8 +2,9 @@
 
 // The Appearance panel's areas and its Material, Shape, Color and Depth sections.
 //
-// "All areas" sets the material every area shows. Picking an area and changing anything gives
-// that area its own look (an override); a dot marks it and Reset returns it to All areas.
+// "All areas" sets the material every area shows, and a change there reaches every area,
+// including one that had its own look. Picking an area and changing anything gives that area its
+// own look (an override); a dot marks it and Reset returns it to All areas.
 // Messages, code blocks and menus are not areas: they always keep their own material so a
 // see-through frame never makes them hard to read.
 //
@@ -53,8 +54,11 @@
       return next.surfaces[editing];
     }
 
+    /** The state to change: editing All areas first brings every area back to following it. */
+    const startEdit = () => (editing === ALL ? schema.followAll(ctx.state) : clone(ctx.state));
+
     function withMaterial(change) {
-      const next = clone(ctx.state);
+      const next = startEdit();
       const target = editable(next);
       // Shaping the theme's own look starts from frosted glass, the closest material to it.
       if (target.preset === schema.THEME_PRESET) target.material = frosted();
@@ -67,7 +71,7 @@
     const materialPart = () => (editing === ALL ? "material" : undefined);
 
     function setPreset(id, material) {
-      const next = clone(ctx.state);
+      const next = startEdit();
       const target = editable(next);
       target.preset = id;
       if (material) target.material = clone(material);
@@ -76,7 +80,7 @@
     }
 
     function resetArea(key) {
-      const next = clone(ctx.state);
+      const next = key === ALL ? schema.followAll(ctx.state) : clone(ctx.state);
       const theme = { preset: schema.THEME_PRESET, material: schema.defaultMaterial() };
       if (key === ALL) next.global = theme;
       else next.surfaces[key] = isArea(key) ? { ...theme, override: false } : theme;
@@ -300,7 +304,9 @@
       }
       const parts = [];
       if (editing === ALL) {
-        parts.push(element("span", "", overridden.length ? "Own look:" : "Every area follows All areas."));
+        parts.push(
+          element("span", "", overridden.length ? "Own look until you change All areas:" : "Every area follows All areas."),
+        );
         for (const area of overridden) {
           const chip = button(`${labelOf(area)} ✕`, () => resetArea(area), "ap-chip");
           chip.dataset.area = area;
