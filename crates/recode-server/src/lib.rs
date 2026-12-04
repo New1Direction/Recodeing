@@ -24,6 +24,7 @@ mod rl_api;
 mod router_api;
 mod sandbox_api;
 mod session;
+mod stop_reason;
 mod store_api;
 mod toolbox_api;
 mod trace_vault_api;

@@ -2,7 +2,7 @@
 
 use crate::{
     CUT_LINE, INPUT_TIMEOUT, MAX_INPUT_LINE, MAX_OUTPUT_LINE, SOCKET_TIMEOUT, Shared,
-    fits_input_budget, notice, ready_event, valid_input, write_input,
+    fits_input_budget, notice, ready_event, stop_reason, valid_input, write_input,
 };
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::StreamExt;
@@ -308,7 +308,7 @@ impl LiveSessionManager {
             .current_dir(shared.current_project())
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::inherit())
+            .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
         if let (Some(sub_p), Some(sub_m)) = (&guard.subagent_provider, &guard.subagent_model) {
             cmd.env("RECODE_SUBAGENT_PROVIDER", sub_p)
@@ -369,6 +369,7 @@ impl LiveSessionManager {
         let Some(stdout) = child.stdout.take() else {
             return Err("Could not open the agent session.");
         };
+        let stderr = child.stderr.take().map(stop_reason::relay);
         guard.generation = guard.generation.saturating_add(1);
         let epoch = guard.generation;
         guard.stdin = Some(stdin);
@@ -381,7 +382,7 @@ impl LiveSessionManager {
 
         let mgr = shared.clone();
         guard.reader_task = Some(tokio::spawn(async move {
-            live_reader_loop(mgr, stdout, epoch).await;
+            live_reader_loop(mgr, stdout, stderr, epoch).await;
         }));
         Ok(())
     }
@@ -668,6 +669,7 @@ struct LiveSnapshot {
 async fn live_reader_loop(
     shared: Arc<Shared>,
     stdout: tokio::process::ChildStdout,
+    mut stderr: Option<JoinHandle<Option<String>>>,
     generation: u64,
 ) {
     let mut output = FramedRead::new(stdout, LinesCodec::new_with_max_length(MAX_OUTPUT_LINE));
@@ -787,7 +789,7 @@ async fn live_reader_loop(
                             "type": "dashboard",
                             "format": "recode-dashboard@v2",
                             "subtype": "error",
-                            "message": "The agent ended without a result. Check the launching terminal and inspect the project before retrying."
+                            "message": stop_reason::ended_without_result(stderr.take()).await
                         })
                     };
                     let _ = tx.send(notice_json.to_string()).await;
@@ -943,7 +945,7 @@ async fn run_single_session(mut socket: WebSocket, state: Arc<Shared>) {
         .current_dir(state.current_project())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::piped())
         .kill_on_drop(true)
         .spawn()
     {
@@ -962,6 +964,7 @@ async fn run_single_session(mut socket: WebSocket, state: Arc<Shared>) {
         notice(&mut socket, "error", "Could not open the agent session.").await;
         return;
     };
+    let mut stderr = child.stderr.take().map(stop_reason::relay);
     let ready = ready_event(
         &state.config,
         state.config.intro.provider.as_deref(),
@@ -1018,7 +1021,7 @@ async fn run_single_session(mut socket: WebSocket, state: Arc<Shared>) {
                 }
                 None => {
                     if !check.result {
-                        notice(&mut socket, "error", "The agent ended without a result. Check the launching terminal and inspect the project before retrying.").await;
+                        notice(&mut socket, "error", &stop_reason::ended_without_result(stderr.take()).await).await;
                     } else {
                         notice(&mut socket, "closed", "Session ended. Start a new dashboard for another session.").await;
                     }
