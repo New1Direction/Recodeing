@@ -27,12 +27,16 @@
   const UNDO_LIMIT = 12;
   const MINI_RADIUS_SCALE = 0.4;
   const MINI_MAX_RADIUS = 9;
-  const MINI_MIN_FILL = 0.42; // a nearly clear glass still reads as a window in a small card
+  const MINI_MIN_FILL = 0.04;
+  const MINI_GLASSLESS = 15; // below this opacity a card draws the window's outline instead
+  const MINI_OUTLINE = 0.3;
   const FALLBACK_ACCENT = "#a7f3d0";
 
   // Each preset: a colour theme (by id, from the app's built-in themes), a font, a look (by id,
-  // from appearance-schema.js), the wallpaper scene with its dim and blur, and optional changes
-  // to the look's materials so the glass suits the colours. `accent` stays the theme's unless set.
+  // from appearance-schema.js), the wallpaper scene with its dim and blur, and optionally its own
+  // material for the frame (`all`) or the conversation: a built-in material by id (for the ones
+  // without glass: "invisible", "ghost", "clear") or changes to the look's. The presets run from
+  // no panels at all to solid ones, so the wallpaper shows through each by a different amount.
   const PRESETS = [
     {
       id: "midnight-rain",
@@ -42,6 +46,7 @@
       font: "clean-sans",
       look: "smoked-chrome",
       wallpaper: { scene: "rain-glass", dim: 15, blur: 0 },
+      materials: { conversation: "ghost" },
       glow: "#c9d8ff",
     },
     {
@@ -52,6 +57,7 @@
       font: "editorial",
       look: "soft-obsidian",
       wallpaper: { scene: "kintsugi", dim: 10, blur: 0 },
+      materials: { all: "ghost", conversation: {} },
       glow: "#ffe7a3",
     },
     {
@@ -62,6 +68,7 @@
       font: "geometric",
       look: "opal-os",
       wallpaper: { scene: "event-horizon", dim: 5, blur: 0 },
+      materials: { all: "invisible", conversation: "clear" },
     },
     {
       id: "outrun",
@@ -72,7 +79,7 @@
       look: "memory-card",
       wallpaper: { scene: "lattice", dim: 10, blur: 0 },
       glow: "#ff9be6",
-      patch: { all: { tint: "#1c0f38", borderColor: "#b18cff" }, conversation: { tint: "#150b2b", borderColor: "#b18cff" } },
+      materials: { all: { tint: "#1c0f38", borderColor: "#b18cff" }, conversation: "clear" },
     },
     {
       id: "northern-lights",
@@ -82,6 +89,7 @@
       font: "clean-sans",
       look: "frosted-aquarium",
       wallpaper: { scene: "aurora", dim: 10, blur: 0 },
+      materials: { conversation: { opacity: 46, blur: 30, tintStrength: 40 } },
     },
     {
       id: "koi-pond",
@@ -91,6 +99,7 @@
       font: "editorial",
       look: "frosted-aquarium",
       wallpaper: { scene: "koi", dim: 20, blur: 0 },
+      materials: { conversation: "ghost" },
     },
     {
       id: "amber-terminal",
@@ -102,7 +111,7 @@
       option: true,
       wallpaper: { scene: "phosphor", dim: 0, blur: 0 },
       glow: "#ffcf66",
-      patch: { all: { tint: "#100c06", borderColor: "#b8842c" }, conversation: { tint: "#100c06", borderColor: "#b8842c" } },
+      materials: { all: { tint: "#100c06", borderColor: "#b8842c" }, conversation: { tint: "#100c06", borderColor: "#b8842c" } },
     },
     {
       id: "sumi-ink",
@@ -112,6 +121,7 @@
       font: "editorial",
       look: "opal-os",
       wallpaper: { scene: "suminagashi", dim: 15, blur: 0 },
+      materials: { conversation: { opacity: 62 } },
     },
     {
       id: "night-surf",
@@ -121,6 +131,7 @@
       font: "geometric",
       look: "memory-card",
       wallpaper: { scene: "sea-sparkle", dim: 10, blur: 0 },
+      materials: { all: "ghost", conversation: "invisible" },
     },
     {
       id: "forge",
@@ -130,6 +141,7 @@
       font: "studio-mono",
       look: "soft-obsidian",
       wallpaper: { scene: "embers", dim: 10, blur: 0 },
+      materials: { all: "invisible", conversation: {} },
       glow: "#ffb38a",
     },
     {
@@ -156,13 +168,28 @@
 
   const clone = (value) => JSON.parse(JSON.stringify(value));
 
-  /** The preset's look with its material changes applied, or null when the look is unknown. */
+  /**
+   * The material a preset gives one area: a built-in material by id (keeping the look's corners),
+   * or changes to the look's own material for that area.
+   */
+  function areaMaterial(look, area, spec) {
+    const base = look.materials[area] || look.materials.all || schema.defaultMaterial();
+    if (typeof spec !== "string") return { ...base, ...spec };
+    const builtIn = schema.findPreset(spec);
+    return builtIn ? { ...clone(builtIn.material), radius: base.radius } : null;
+  }
+
+  /** The preset's look with its own materials in place, or null when something is unknown. */
   function lookFor(preset) {
     const base = schema.findLook(preset.look);
     if (!base) return null;
     const look = clone(base);
-    for (const [area, changes] of Object.entries(preset.patch || {})) {
-      if (look.materials[area]) look.materials[area] = { ...look.materials[area], ...changes };
+    // Every area is worked out from the look as it was, so the frame changing first does not
+    // change what the conversation starts from.
+    for (const [area, spec] of Object.entries(preset.materials || {})) {
+      const material = areaMaterial(base, area, spec);
+      if (!material) return null;
+      look.materials[area] = material;
     }
     return look;
   }
@@ -221,10 +248,14 @@
     const content = look.materials.conversation || frame;
     const pane = element("span", "ap-preset-window");
     pane.setAttribute("aria-hidden", "true");
+    // Fill as see-through as the glass; a window with next to no glass shows as an outline.
     const fill = (material) => rgba(material.tint, Math.max(MINI_MIN_FILL, material.opacity / 100));
+    const edge = (material) =>
+      rgba(material.borderColor, Math.max(material.borderOpacity / 100 + 0.06, material.opacity < MINI_GLASSLESS ? MINI_OUTLINE : 0));
     pane.style.setProperty("--pw-frame", fill(frame));
     pane.style.setProperty("--pw-content", fill(content));
-    pane.style.setProperty("--pw-edge", rgba(frame.borderColor, frame.borderOpacity / 100 + 0.06));
+    pane.style.setProperty("--pw-edge", edge(frame));
+    pane.style.setProperty("--pw-content-edge", edge(content));
     pane.style.setProperty("--pw-radius", `${Math.min(MINI_MAX_RADIUS, Math.round(frame.radius * MINI_RADIUS_SCALE))}px`);
     pane.style.setProperty("--pw-accent", accent);
     const side = element("span", "ap-preset-side");

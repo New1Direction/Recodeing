@@ -173,3 +173,14 @@ test("a workspace theme round-trips and carries only built-in scenes", () => {
   // parseImport also accepts a workspace theme and takes its materials.
   assert.equal(schema.parseImport(JSON.stringify(theme)).state.surfaces.conversation.preset, "liquid");
 });
+
+test("a change to All areas reaches an area with its own look, without changing the state given", () => {
+  // A look gives the conversation its own material; changing All areas must still reach it.
+  const start = schema.defaultState();
+  start.surfaces.conversation = { ...start.surfaces.conversation, override: true };
+  const before = JSON.stringify(start);
+  const next = schema.followAll(start);
+  assert.deepEqual(schema.overriddenAreas(next), []);
+  assert.equal(JSON.stringify(start), before);
+  assert.ok(schema.validateState(next).ok);
+});

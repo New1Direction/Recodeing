@@ -65,10 +65,35 @@ test("each preset makes a valid appearance with its look and the theme's own acc
   }
 });
 
-test("a preset's material changes reach its glass", () => {
-  const outrun = presets.PRESETS.find((preset) => preset.id === "outrun");
-  const state = schema.validateState(presets.materialsFor(schema.defaultState(), outrun)).state;
-  assert.equal(state.global.material.tint, outrun.patch.all.tint);
+const applied = (id) => {
+  const preset = presets.PRESETS.find((entry) => entry.id === id);
+  return { preset, state: schema.validateState(presets.materialsFor(schema.defaultState(), preset)).state };
+};
+const conversationOpacity = (state) =>
+  state.surfaces.conversation.override ? state.surfaces.conversation.material.opacity : state.global.material.opacity;
+
+test("a preset's own materials reach its glass", () => {
+  const outrun = applied("outrun");
+  assert.equal(outrun.state.global.material.tint, outrun.preset.materials.all.tint);
+  const horizon = applied("event-horizon").state;
+  assert.equal(horizon.global.material.opacity, schema.findPreset("invisible").material.opacity);
+  assert.equal(horizon.surfaces.conversation.material.opacity, schema.findPreset("clear").material.opacity);
+});
+
+test("a preset works out each area from its look as it was, not from the changed frame", () => {
+  // Forge has no frame at all but keeps the look's solid ceramic for the conversation.
+  const { state } = applied("forge");
+  assert.equal(state.global.material.opacity, 0);
+  assert.equal(state.surfaces.conversation.material.opacity, schema.findLook("soft-obsidian").materials.all.opacity);
+});
+
+test("presets range from no glass at all to solid, for the frame and the conversation", () => {
+  const states = presets.PRESETS.map((preset) => applied(preset.id).state);
+  const count = (test) => states.filter(test).length;
+  assert.ok(count((state) => state.global.material.opacity <= 6) >= 3, "frames with no glass");
+  assert.ok(count((state) => conversationOpacity(state) <= 10) >= 4, "see-through conversations");
+  assert.ok(count((state) => conversationOpacity(state) >= 40 && conversationOpacity(state) <= 80) >= 3, "glass conversations");
+  assert.ok(count((state) => conversationOpacity(state) >= 90) >= 3, "solid conversations");
 });
 
 test("a preset's wallpaper keeps whether it reacts to the agent", () => {
