@@ -207,6 +207,8 @@
     grid.append(list, chat, side);
     s.panel.replaceChildren(head, s.els.strip, grid);
     syncTabs();
+    // The list, chat and details columns are appearance areas; paint them now they exist.
+    globalThis.RecodeMaterial?.refresh?.();
   }
 
   function buildTabs() {

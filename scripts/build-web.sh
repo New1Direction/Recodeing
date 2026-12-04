@@ -8,9 +8,7 @@ cd "$(dirname "$0")/.."
 rm -rf dist-web
 mkdir -p dist-web/wasm
 cp crates/recode-server/ui/index.html dist-web/
-cp crates/recode-server/ui/dashboard.css dist-web/
-cp crates/recode-server/ui/material.css dist-web/
-cp crates/recode-server/ui/models-panel.css dist-web/
+cp crates/recode-server/ui/*.css dist-web/
 cp crates/recode-server/ui/manifest.webmanifest dist-web/
 cp crates/recode-server/ui/orb.png dist-web/
 cp crates/recode-server/ui/space-grotesk.woff2 dist-web/
@@ -35,9 +33,8 @@ python3 - <<'PY'
 from pathlib import Path
 p = Path("dist-web/index.html")
 html = p.read_text(encoding="utf-8")
-html = html.replace('href="/dashboard.css"', 'href="./dashboard.css"')
-html = html.replace('href="/material.css"', 'href="./material.css"')
-html = html.replace('href="/models-panel.css"', 'href="./models-panel.css"')
+import re
+html = re.sub(r'href="/([\w.-]+\.css)"', r'href="./\1"', html)
 html = html.replace('href="/manifest.webmanifest"', 'href="./manifest.webmanifest"')
 html = html.replace('href="/orb.png"', 'href="./orb.png"')
 html = html.replace('src="/', 'src="./')

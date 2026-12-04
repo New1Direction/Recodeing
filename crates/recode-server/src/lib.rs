@@ -2,6 +2,7 @@
 //!
 //! This is not a remote control service or a sandbox. See `docs/DASHBOARD.md` for its limits.
 
+mod appearance_assets;
 mod arena_api;
 mod aside_api;
 mod automations_api;
@@ -447,6 +448,20 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/material-schema.js", get(material_schema_js))
         .route("/material-render.js", get(material_render_js))
         .route("/material-studio.js", get(material_studio_js))
+        .route("/appearance-schema.js", get(appearance_assets::schema_js))
+        .route("/appearance-render.js", get(appearance_assets::render_js))
+        .route(
+            "/appearance-sections.js",
+            get(appearance_assets::sections_js),
+        )
+        .route("/appearance-gallery.js", get(appearance_assets::gallery_js))
+        .route(
+            "/appearance-hover-panel.js",
+            get(appearance_assets::hover_panel_js),
+        )
+        .route("/appearance.css", get(appearance_assets::appearance_css))
+        .route("/appearance-panel.css", get(appearance_assets::panel_css))
+        .route("/hover.css", get(appearance_assets::hover_css))
         .route("/models-panel.css", get(models_panel_css))
         .route("/models-panel.js", get(models_panel_js))
         .route("/bots.js", get(bots_assets::bots_js))
@@ -1423,6 +1438,41 @@ mod tests {
         assert!(text.contains("Static text"));
         assert!(!text.contains("from-run"));
 
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn every_file_the_page_loads_is_served() {
+        let state = Arc::try_unwrap(test_state("demo", None)).unwrap_or_else(|_| panic!("unique"));
+        let (base, _token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+        let html = include_str!("../ui/index.html");
+        let mut paths = std::collections::BTreeSet::new();
+        for marker in ["href=\"/", "src=\"/"] {
+            for (start, _) in html.match_indices(marker) {
+                let rest = &html[start + marker.len() - 1..];
+                if let Some(end) = rest.find('"') {
+                    paths.insert(&rest[..end]);
+                }
+            }
+        }
+        assert!(paths.contains("/appearance-panel.css") && paths.contains("/hover.css"));
+        let mut missing = Vec::new();
+        for path in paths {
+            let status = client
+                .get(format!("{base}{path}"))
+                .send()
+                .await
+                .unwrap()
+                .status();
+            if status != StatusCode::OK {
+                missing.push(format!("{path} -> {status}"));
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "the page loads files the server does not serve: {missing:?}"
+        );
         server.abort();
     }
 

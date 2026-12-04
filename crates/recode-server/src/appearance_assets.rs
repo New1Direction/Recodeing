@@ -1,0 +1,32 @@
+//! The Appearance panel's scripts and stylesheets: looks, areas, button styles and hover.
+//! The material files they build on (`material-*.js`, `material.css`) are served from `lib.rs`.
+
+use crate::{CachedAsset, Shared, asset_cached};
+use axum::extract::State;
+use axum::http::HeaderMap;
+use axum::response::Response;
+use std::sync::Arc;
+
+const JS: &str = "text/javascript; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
+
+macro_rules! asset {
+    ($handler:ident, $type:expr, $file:literal) => {
+        pub(crate) async fn $handler(
+            State(state): State<Arc<Shared>>,
+            headers: HeaderMap,
+        ) -> Response {
+            static ASSET: CachedAsset = CachedAsset::new(include_bytes!(concat!("../ui/", $file)));
+            asset_cached(&headers, &state, $type, &ASSET)
+        }
+    };
+}
+
+asset!(schema_js, JS, "appearance-schema.js");
+asset!(render_js, JS, "appearance-render.js");
+asset!(sections_js, JS, "appearance-sections.js");
+asset!(gallery_js, JS, "appearance-gallery.js");
+asset!(hover_panel_js, JS, "appearance-hover-panel.js");
+asset!(appearance_css, CSS, "appearance.css");
+asset!(panel_css, CSS, "appearance-panel.css");
+asset!(hover_css, CSS, "hover.css");
