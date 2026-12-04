@@ -2,7 +2,7 @@
  * Zero eval, registered only in standalone Browser OS mode.
  */
 
-const CACHE_NAME = "recodeing-browser-os-v11";
+const CACHE_NAME = "recodeing-browser-os-v12";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -22,7 +22,10 @@ const CORE_ASSETS = [
   "./appearance-presets.css",
   "./hover.css",
   "./appearance-schema.js",
+  "./pick-css.js",
   "./appearance-render.js",
+  "./snow.js",
+  "./pick.js",
   "./appearance-sections.js",
   "./appearance-gallery.js",
   "./appearance-hover-panel.js",
@@ -30,6 +33,8 @@ const CORE_ASSETS = [
   "./models-panel.css",
   "./models-panel.js",
   "./bots.css",
+  "./snow.css",
+  "./pick.css",
   "./bots.js",
   "./bots-panels.js",
   "./bots-settings.js",

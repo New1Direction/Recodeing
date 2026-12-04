@@ -179,6 +179,60 @@ toolbar material has no visible effect until the sidebar is hidden. The join is 
 781 px of width and when the sidebar is collapsed. A window-frame hover effect lights neither of the two while
 they are joined, since their own edges are inside the pane.
 
+## Snow
+
+**Appearance › Material › Snow** lets flakes fall above the message box and settle in a pile on
+its top edge. The pile's height is how full the conversation's context is, from the same reading
+as the context meter: empty at 0 %, about 18 pixels at 100 %. When the context goes down by two
+points or more, after a handoff to a fresh thread say, the pile bursts and settles at the new
+level. Point at the message box to see the reading (`context 42%`) and a **hide snow** link,
+which turns the switch off. Snow is off until you turn it on.
+
+**Limits:** the pile is only as current as the last reading, which arrives after each reply. When
+the context size is not known, no pile is drawn, rather than an empty one. With reduced motion
+the flakes and the burst stop; the pile still shows the level. Verified with the snow tests and
+in WebKit at 65 % and after a drop to 8 %.
+
+## Pick and Set
+
+Pick and Set shows exactly what styles a part of the page and lets you set those values yourself.
+
+1. **⌥-click** anything on the page, or run **Pick an Element to Style** from the command
+   palette and click it.
+2. The panel names the element (`span#live-ui-pill.session-state.live-ui-pill`) and lists every
+   rule that styles it, each with its file and line (`dashboard.css:10556 .live-ui-pill`) and
+   how many elements it styles. **↑ Parent** picks the element around it.
+3. Each property gets a field: a colour picker for colours, a slider for opacity, and a text
+   field for any CSS value. ↑ and ↓ change the number at the cursor by 1 (⇧ by 10, ⌥ by 0.1),
+   keeping its unit. A field the rule does not set shows the current value in grey, with the
+   rule it comes from. A value another rule overrides, or one set on the element by script, is
+   marked, so a change that will not show is never a surprise.
+4. Changes show at once, on the rule itself, so what you see is what saving does.
+   - **With live UI on**, **Save to dashboard.css:10556** writes the change into that rule in
+     the source file. **Undo save** puts it back.
+   - **Otherwise**, **Save as my style** keeps it with your appearance settings, and it is
+     applied to that rule every time the page loads. **Your saved styles** lists them, each
+     with **Remove**.
+5. **Ask about this…** puts the rule's file and line, its declarations and your unsaved edits in
+   the message box, ending in "What I want:", for a change that is more than values.
+
+**Limits:** fifteen properties have fields: colour, background and border colour, font size,
+weight, line height and letter spacing, padding, margin, gap, border width and radius, width,
+height and opacity. Only rules in the page's own stylesheets can be picked. A value is one plain
+CSS value of at most 120 characters, with no URL, quote, brace, semicolon or comment, and every
+bracket it opens it closes, so a value cannot add a declaration, break the rest of the file or
+load anything. Saving to a source file needs the file to still say what the page read: if the
+rule moved or the value changed since, nothing is written and the panel asks you to reload. The
+server checks all of this again before it writes, refuses a read-only file, and replaces the
+file in one step; a write by another program in the instant between its check and the replace
+is not detected. A saved style
+names its rule by file, selector and position; if an update changes that rule, the style is
+listed as "rule not in this version" and not applied. Rules inside container queries are listed
+and marked, because the panel cannot tell whether they apply. Cascade layers are not ranked, and
+nested CSS rules are not read. Verified with the Pick and Set tests (the reader is checked
+against every rule in `dashboard.css`) and in WebKit: ⌥-click, set, save to the file, undo,
+nudge, save as my style, a reload, and remove.
+
 ## Saving and sharing
 
 - **Export** writes your whole appearance as JSON. **Import** reads that file, a shared look, a
@@ -207,7 +261,9 @@ adds fixed words for button styles, hover effects and input surfaces, and colour
 An import is rebuilt from those known fields only: anything else is dropped, numbers are
 clamped, names are reduced to plain text, ids are checked, and a file from a newer version is
 refused. An imported look cannot take a built-in look's id or carry the built-in looks'
-optional extras. No part of an import becomes CSS text, a URL or code.
+optional extras. No part of an import becomes CSS text, a URL or code. An import never brings
+saved styles from Pick and Set with it: you keep your own and the file's are ignored, because a
+style from someone else could hide part of the page, such as a permission prompt.
 
 ## How it is built
 

@@ -353,6 +353,9 @@
     syncAmbient(state);
     // Buttons, colours and hover are drawn by appearance-render.js from the same state.
     globalThis.RecodeAppearance?.render(state);
+    globalThis.RecodeSnow?.render(state);
+    // Your saved styles from Pick and Set go on the rules they name.
+    globalThis.RecodePick?.render(state);
   }
 
   /** Paint hosts that were added to the page after the last render (the Bots view, say). */

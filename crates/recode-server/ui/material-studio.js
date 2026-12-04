@@ -272,9 +272,9 @@
     }
 
     function restoreDefaults() {
-      if (!window.confirm("Restore every area, button style, colour and hover to the defaults? Your saved materials and looks are kept.")) return;
+      if (!window.confirm("Restore every area, button style, colour and hover to the defaults? Your saved materials, looks and styles are kept.")) return;
       replaced();
-      commit({ ...schema.defaultState(), customPresets: clone(state.customPresets), customLooks: clone(state.customLooks) });
+      commit({ ...schema.defaultState(), customPresets: clone(state.customPresets), customLooks: clone(state.customLooks), styleOverrides: clone(state.styleOverrides) });
       say("Defaults restored.");
     }
 
@@ -296,7 +296,7 @@
 
     function applyWorkspaceTheme(theme) {
       replaced();
-      commit(theme.materials);
+      commit(schema.withOwnStyles(theme.materials, state));
       try {
         localStorage.setItem(WALLPAPER_KEY, JSON.stringify(theme.wallpaper));
       } catch {
@@ -357,7 +357,7 @@
         return;
       }
       replaced();
-      if (commit(result.state)) say("Appearance imported.");
+      if (commit(schema.withOwnStyles(result.state, state))) say("Appearance imported.");
     }
 
     importer.addEventListener("change", async () => {

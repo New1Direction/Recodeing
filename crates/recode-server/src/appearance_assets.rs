@@ -1,5 +1,6 @@
 //! The Appearance panel's scripts and stylesheets: looks, areas, button styles and hover, and
 //! the wallpaper picker's stills, drawn ahead of time by `scripts/build-wallpaper-stills.sh`.
+//! Also snow above the message box, and Pick and Set (pick an element, set its rules' values).
 //! The material files they build on (`material-*.js`, `material.css`) are served from `lib.rs`.
 
 use crate::{CachedAsset, Shared, asset_cached};
@@ -35,3 +36,8 @@ asset!(panel_css, CSS, "appearance-panel.css");
 asset!(presets_css, CSS, "appearance-presets.css");
 asset!(hover_css, CSS, "hover.css");
 asset!(wallpaper_stills_js, JS, "wallpaper-stills.js");
+asset!(snow_js, JS, "snow.js");
+asset!(snow_css, CSS, "snow.css");
+asset!(pick_css_js, JS, "pick-css.js");
+asset!(pick_js, JS, "pick.js");
+asset!(pick_css, CSS, "pick.css");
