@@ -7666,9 +7666,11 @@ body.is-resizing * {
 .activity-summary {
   list-style: none;
   cursor: pointer;
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   padding: 3px 6px;
   border-radius: 7px;
   font-size: 12.5px;
@@ -7682,6 +7684,7 @@ body.is-resizing * {
 
 .activity-summary::before {
   content: "▸";
+  flex: none;
   font-size: 10px;
   color: var(--dim);
   transition: transform 0.14s ease;
@@ -7696,9 +7699,25 @@ body.is-resizing * {
   color: var(--text);
 }
 
+.activity-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .activity-state {
+  flex: none;
   font-size: 10.5px;
   color: var(--dim);
+}
+
+.activity-state:empty {
+  display: none;
+}
+
+.activity-state.state-unknown {
+  color: var(--violet, var(--muted));
 }
 
 .activity-state.state-running,
@@ -10083,7 +10102,205 @@ body.is-resizing * {
   margin-top: 0;
 }
 
-/* Thinking and tool steps: slim, quiet lines that group together instead of heavy cards. */
+/* ---- A turn's activity ---------------------------------------------------------------------
+   One quiet line says what the agent is doing while it works. When the reply starts it settles
+   into a closed "View activity" row; its steps (thinking, commands, retries, failures) open on
+   click. Blocking errors are separate warnings, never folded in here. */
+:root:not([data-mat-compact="on"]) #timeline > .entry.activity-group {
+  margin-block: 8px 4px;
+  padding: 2px 4px;
+  border-radius: 12px;
+}
+
+:root[data-mat-protect="on"] #timeline > .entry.activity-group {
+  background: color-mix(in srgb, var(--bg) 26%, transparent) !important;
+  padding: 2px 4px;
+}
+
+.activity-group > .activity-group-fold {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+/* Hugs its words, so the hover highlight is a line and not a bar across the column. */
+.activity-group .activity-group-summary {
+  list-style: none;
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 9px;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.activity-group-summary::-webkit-details-marker {
+  display: none;
+}
+
+.activity-group .activity-group-summary:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+}
+
+.activity-group-summary:focus-visible {
+  outline: 2px solid var(--mint, currentColor);
+  outline-offset: 1px;
+}
+
+.activity-group-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 10px;
+  color: var(--dim);
+}
+
+.activity-group-mark::before,
+.activity-summary::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 140ms ease;
+}
+
+.activity-group:not(.is-live) .activity-group-fold[open] > summary .activity-group-mark::before,
+.activity-row[open] > .activity-summary::before {
+  transform: rotate(45deg);
+}
+
+/* While the turn works the mark is a soft pulse, like the typing dots it replaces. */
+.activity-group.is-live .activity-group-mark::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--mint, var(--text));
+  animation: activity-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes activity-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.activity-group-line,
+.activity-label {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-target {
+  color: var(--dim);
+}
+
+code.activity-target {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+
+.activity-group-meta,
+.activity-group-failed {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--dim);
+}
+
+.activity-group-meta:empty,
+.activity-group-failed:empty,
+.activity-group.is-live .activity-group-meta {
+  display: none;
+}
+
+.activity-group-meta::before,
+.activity-group-failed::before {
+  content: "·";
+  margin-right: 9px;
+  color: var(--dim);
+}
+
+.activity-group-failed {
+  color: var(--coral);
+}
+
+.activity-group-steps {
+  display: grid;
+  gap: 1px;
+  margin: 2px 0 6px 13px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border-soft, var(--border));
+}
+
+/* Steps inside a group are plain lines: no card or scrim of their own. */
+#timeline .activity-group-steps > .entry.activity-entry {
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+}
+
+:root[data-mat-protect="on"] #timeline .activity-group-steps > .entry {
+  background: transparent !important;
+  margin: 0;
+  padding: 0;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.activity-entry[data-step-phase="running"] .activity-label {
+  color: var(--text);
+}
+
+.activity-entry[data-step-phase="error"] .activity-verb {
+  color: var(--coral);
+}
+
+.activity-pre.activity-input {
+  color: var(--text);
+}
+
+.activity-pre.activity-command::before {
+  content: "$ ";
+  color: var(--dim);
+}
+
+.activity-pre + .activity-pre {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft, var(--border));
+}
+
+/* The live line already says the agent is working, and arriving text shows it is writing. */
+#timeline > .activity-group.is-live + .typing-indicator,
+#timeline > .entry.assistant.streaming + .typing-indicator {
+  display: none;
+}
+
+/* Standalone steps (your own `!command`): slim, quiet lines instead of heavy cards. */
 :root:not([data-mat-compact="on"]) #timeline > .entry.activity-entry {
   margin-block: 3px;
   padding: 3px 10px;
@@ -10181,7 +10398,15 @@ body.is-resizing * {
   #timeline > .entry,
   #timeline > .typing-indicator,
   .typing-dots i,
+  .activity-group.is-live .activity-group-mark::before,
   #timeline .entry.assistant.streaming .entry-body > :last-child::after {
     animation: none;
+  }
+
+  .activity-group-summary,
+  .activity-group-mark::before,
+  .activity-summary,
+  .activity-summary::before {
+    transition: none;
   }
 }

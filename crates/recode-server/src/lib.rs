@@ -101,6 +101,8 @@ static ORB_PNG_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/orb.p
 static SPACE_GROTESK_FONT_ASSET: CachedAsset =
     CachedAsset::new(include_bytes!("../ui/space-grotesk.woff2"));
 static RECEIPT_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/receipt.js"));
+static CHAT_ACTIVITY_JS_ASSET: CachedAsset =
+    CachedAsset::new(include_bytes!("../ui/chat-activity.js"));
 
 struct CachedAsset {
     raw: &'static [u8],
@@ -517,6 +519,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/orb.png", get(orb_png))
         .route("/space-grotesk.woff2", get(space_grotesk_font))
         .route("/receipt.js", get(receipt_js))
+        .route("/chat-activity.js", get(chat_activity_js))
         .route("/favicon.ico", get(favicon))
         .route("/session", get(upgrade))
         .route("/api/auth", get(get_auth).post(post_auth))
@@ -1128,6 +1131,14 @@ async fn receipt_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Res
         &state,
         "text/javascript; charset=utf-8",
         &RECEIPT_JS_ASSET,
+    )
+}
+async fn chat_activity_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        &CHAT_ACTIVITY_JS_ASSET,
     )
 }
 async fn favicon(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {

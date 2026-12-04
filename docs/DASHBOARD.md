@@ -154,6 +154,33 @@ Closing or refreshing the browser interrupts the session. The page asks the brow
 while connected, but the browser or operating system may suppress the warning. There is no
 reconnection, automatic retry or rollback; inspect the project and any ongoing work before retrying.
 
+### How a turn reads in the chat
+
+Your message comes first. While the agent works, one quiet line under it says what is happening
+now, in plain words: "Thinking", "Reading README.md", "Running cargo test…". A thought shows its
+heading or first sentence. When the reply starts, that line settles into a closed **View
+activity** row with the number of steps. A failed step stays marked on the row ("1 failed"). Click
+the row to see each step. Click a step to see what it was asked to do (the whole command, or its
+input) and what came back.
+
+Steps are matched to their results by call id, so two runs of the same tool are always two rows.
+A step still running when its turn ends says **no result**, not done: whether it worked is not
+known. Warnings, failed turns, and the session's own warning and error notices are not folded in.
+They stay in plain sight. Your own `!command` runs stay in plain sight too. Info notices, such as
+a retry, are steps.
+
+A new message fades in once. Text that is still arriving does not animate word by word. The chat
+follows the newest text only while you are at the bottom. Opening an earlier turn's activity stops
+following, so the steps open where you clicked. With reduced motion turned on in the system, the
+fades, the pulse on the live line and the arrow turns are off.
+
+Limits: a step's line is shortened to 90 characters; the whole command is in its details and in
+the tooltip. The wording comes from the tool's name and input. It covers Recodeing's own tools
+and Claude Code's names. Any other tool shows its name in words. A thought's line is the model's
+own words, not a summary checked against what it then did. Verified with the node tests in
+`crates/recode-server/tests/chat-activity.test.cjs` and a scripted mock turn rendered in WebKit
+at 1100 and 375 pixels wide; not checked against every provider's reasoning format.
+
 ## Understand the work receipt
 
 The receipt reports the turn's observed status and up to 64 tool calls as proposed, started,

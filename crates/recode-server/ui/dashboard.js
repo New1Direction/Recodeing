@@ -774,36 +774,77 @@ let cliPollTimer = null;
 let activeThreadTitle = "";
 const toolRowMap = new Map();
 
-function formatToolActionSummary(name, input, phase) {
-  const n = safe(name || "Tool");
-  let detailLabel = "";
-  if (input && typeof input === "object") {
-    if (typeof input.path === "string" && input.path) {
-      detailLabel = input.path;
-    } else if (Array.isArray(input.edits) && input.edits.length > 0) {
-      const firstPath = safe(input.edits[0]?.path || "");
-      detailLabel = input.edits.length === 1
-        ? firstPath
-        : `${firstPath} (+${input.edits.length - 1} more)`;
-    } else if (typeof input.question === "string" && input.question) {
-      detailLabel = input.question;
-    } else if (typeof input.command === "string" && input.command) {
-      detailLabel = input.command;
-    }
+/* A turn's steps (thinking, tool calls and info notices) gather into one activity group: a
+   live line while the turn works, a closed "View activity" row once the reply starts. The
+   wording and the group live in chat-activity.js; this file decides when each happens. */
+const chatActivity = window.RecodeChatActivity;
+let openActivity = null;
+/** Most messages and steps kept in the thread; older ones are dropped from the page. */
+const MAX_TIMELINE_ENTRIES = 400;
+
+/** The turn's open activity group, started if there is none. */
+function openActivityGroup() {
+  if (openActivity?.isConnected && chatActivity.isOpenGroup(openActivity)) return openActivity;
+  openActivity = chatActivity.createGroup(document);
+  ui.timeline.insertBefore(openActivity, typingIndicatorEl());
+  return openActivity;
+}
+
+/** Ends the open group's live line. Its steps stay one click away. */
+function settleActivity() {
+  if (openActivity?.isConnected) chatActivity.settle(openActivity);
+  openActivity = null;
+}
+
+function writeToolStep(row, name, input, phase) {
+  chatActivity.writeStep(row, { kind: "tool", ...chatActivity.describeStep(name, input, phase) });
+}
+
+function writeThinkingStep(row, thought, running) {
+  chatActivity.writeStep(row, {
+    kind: "thinking",
+    phase: running ? "running" : "done",
+    verb: running ? "Thinking" : "Thought",
+    target: chatActivity.thoughtHeadline(thought),
+    detail: "",
+    mono: false,
+  });
+}
+
+/** A tool step's details: what it was asked to do, then what came back. */
+function fillToolDetail(detailWrap, input, result, diffObj) {
+  detailWrap.replaceChildren();
+  const command = typeof input?.command === "string" ? input.command : "";
+  const asked =
+    command || (input && Object.keys(input).length ? JSON.stringify(input, null, 2) : "");
+  if (asked) {
+    const pre = document.createElement("pre");
+    pre.className = command ? "activity-pre activity-input activity-command" : "activity-pre activity-input";
+    pre.textContent = displayText(asked);
+    detailWrap.append(pre);
   }
-  const verbMap = {
-    read_file: "Read",
-    write_file: "Wrote",
-    edit_file: "Edited",
-    patch_files: "Edited",
-    list_files: "Listed",
-    find_files: "Found",
-    ask_choice: "Asked",
-  };
-  const verb = verbMap[n] || n;
-  const base = detailLabel ? `${verb} ${detailLabel}` : verb;
-  if (phase === "running") return `${base}…`;
-  return base;
+  if (diffObj && diffObj.kind === "diff" && typeof diffObj.unified === "string") {
+    const diffEl = document.createElement("div");
+    diffEl.className = "entry-body";
+    diffEl.append(renderDiff(diffObj));
+    detailWrap.append(diffEl);
+  }
+  if (result) {
+    const pre = document.createElement("pre");
+    pre.className = "activity-pre";
+    pre.textContent = displayText(result);
+    detailWrap.append(pre);
+  }
+}
+
+/** Info notices, such as a retry, are steps. A warning or an error stays in plain sight. */
+function showNotice(level, text) {
+  if (level === "warn" || level === "error") {
+    entry("warning", "Session", level === "error" ? "error" : "warning", text);
+    return;
+  }
+  const row = entry("tool", "Session", level || "info", text);
+  chatActivity.writeStep(row, { kind: "note", ...chatActivity.describeNote(text, level) });
 }
 
 function setActiveThreadTitle(rawText) {
@@ -1016,6 +1057,7 @@ function syncTypingIndicator() {
   const busy = active && connected && !ended;
   if (!busy) {
     typingIndicatorEl()?.remove();
+    settleActivity();
     return;
   }
   if (!typingIndicator) typingIndicator = buildTypingIndicator();
@@ -1181,8 +1223,13 @@ function flushStreamingNow() {
       );
       streaming.thinkingEl.classList.add("streaming");
       streaming.thinkingBody = streaming.thinkingEl.querySelector(".entry-body");
+      writeThinkingStep(streaming.thinkingEl, streaming.thinkingText, true);
     } else if (streaming.thinkingBody) {
       streaming.thinkingBody.textContent = displayText(streaming.thinkingText);
+      const headline = chatActivity.thoughtHeadline(streaming.thinkingText);
+      if (streaming.thinkingEl.dataset.stepTarget !== headline) {
+        writeThinkingStep(streaming.thinkingEl, streaming.thinkingText, true);
+      }
       mutated = true;
     }
   }
@@ -1212,7 +1259,10 @@ function flushStreamingNow() {
 
 function resetStreaming() {
   flushStreamingNow();
-  if (streaming.thinkingEl) streaming.thinkingEl.classList.remove("streaming");
+  if (streaming.thinkingEl) {
+    streaming.thinkingEl.classList.remove("streaming");
+    writeThinkingStep(streaming.thinkingEl, streaming.thinkingText, false);
+  }
   if (streaming.textEl) streaming.textEl.classList.remove("streaming");
   streaming = {
     thinkingEl: null,
@@ -1621,7 +1671,9 @@ function switchView(view) {
   saveLayoutState();
 }
 
-function appendInlineMarkdown(parent, rawText) {
+/** `allowPills`: whether a path in backticks becomes a button that opens the file. Never
+    inside a link, where a button would be a control inside a control. */
+function appendInlineMarkdown(parent, rawText, allowPills = true) {
   const tokenRe = /`([^`\n]+)`|\[([^\]\n]+)\]\(([^)\s]+)\)|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g;
   let last = 0;
   let match;
@@ -1634,7 +1686,7 @@ function appendInlineMarkdown(parent, rawText) {
       const looksLikePath =
         /^(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,8}$/.test(token) ||
         /^(?:README\.md|Cargo\.toml|package\.json|install\.sh)$/.test(token);
-      if (looksLikePath && typeof openEditorFile === "function") {
+      if (looksLikePath && allowPills && typeof openEditorFile === "function") {
         const pill = document.createElement("button");
         pill.type = "button";
         pill.className = "md-file-pill";
@@ -1668,18 +1720,18 @@ function appendInlineMarkdown(parent, rawText) {
         a.href = safeHref;
         a.target = "_blank";
         a.rel = "noopener noreferrer";
-        a.textContent = match[2];
+        appendInlineMarkdown(a, match[2], false);
         parent.append(a);
       } else {
         parent.append(document.createTextNode(match[0]));
       }
     } else if (match[4] !== undefined) {
       const strong = document.createElement("strong");
-      appendInlineMarkdown(strong, match[4]);
+      appendInlineMarkdown(strong, match[4], allowPills);
       parent.append(strong);
     } else if (match[5] !== undefined) {
       const em = document.createElement("em");
-      appendInlineMarkdown(em, match[5]);
+      appendInlineMarkdown(em, match[5], allowPills);
       parent.append(em);
     }
     last = tokenRe.lastIndex;
@@ -1986,81 +2038,35 @@ function upsertToolEntry(key, name, phase, inputOrDetail, diffObj) {
       }
     }
   }
-  const parsedInput =
+  const isResult = typeof inputOrDetail === "string";
+  const input =
     inputOrDetail && typeof inputOrDetail === "object" ? inputOrDetail : existing?.input || null;
-  const labelText = formatToolActionSummary(name || existing?.name || "Tool", parsedInput, phase);
-  const tagText = phase;
-  const detailText =
-    typeof inputOrDetail === "string"
-      ? inputOrDetail
-      : parsedInput
-        ? JSON.stringify(parsedInput, null, 2)
-        : existing?.detail || "";
+  const result = isResult ? inputOrDetail : existing?.result || "";
+  const diff = diffObj || existing?.diff || null;
+  const toolName = name || existing?.name || (isResult ? "Tool result" : "Tool");
   if (existing && existing.row?.isConnected) {
-    existing.name = name || existing.name;
-    existing.phase = phase;
-    existing.input = parsedInput;
-    if (detailText) existing.detail = detailText;
-    const labelEl = existing.row.querySelector(".activity-label");
-    if (labelEl) labelEl.textContent = safe(labelText);
-    const stateEl = existing.row.querySelector(".activity-state");
-    if (stateEl) {
-      stateEl.className = `activity-state state-${safe(tagText).replace(/[^a-z0-9_-]/gi, "")}`;
-      stateEl.textContent = safe(tagText);
-    } else {
-      const sum = existing.row.querySelector(".activity-summary");
-      if (sum) {
-        const s = document.createElement("span");
-        s.className = `activity-state state-${safe(tagText).replace(/[^a-z0-9_-]/gi, "")}`;
-        s.textContent = safe(tagText);
-        sum.append(s);
-      }
-    }
+    Object.assign(existing, { name: toolName, phase, input, result, diff });
+    writeToolStep(existing.row, toolName, input, phase);
     const detailWrap = existing.row.querySelector(".activity-detail");
-    if (detailWrap) {
-      detailWrap.replaceChildren();
-      if (diffObj && diffObj.kind === "diff" && typeof diffObj.unified === "string") {
-        const diffEl = document.createElement("div");
-        diffEl.className = "entry-body";
-        diffEl.append(renderDiff(diffObj));
-        detailWrap.append(diffEl);
-      }
-      if (detailText) {
-        const pre = document.createElement("pre");
-        pre.className = "activity-pre";
-        pre.textContent = displayText(detailText);
-        detailWrap.append(pre);
-      }
-    }
+    if (detailWrap) fillToolDetail(detailWrap, input, result, diff);
     return existing.row;
   }
-  const row = entry("tool", labelText, tagText, "", detailText, { diff: diffObj });
-  if (key) {
-    toolRowMap.set(key, {
-      row,
-      name: name || "Tool",
-      phase,
-      input: parsedInput,
-      detail: detailText,
-    });
-  }
+  const row = entry("tool", toolName, phase, "", "");
+  const detailWrap = row.querySelector(".activity-detail");
+  if (detailWrap) fillToolDetail(detailWrap, input, result, diff);
+  writeToolStep(row, toolName, input, phase);
+  if (key) toolRowMap.set(key, { row, name: toolName, phase, input, result, diff });
   return row;
 }
 
-function finalizeActiveToolRows(finalPhase = "done") {
+/** Steps still running when their turn ended. Their outcome is not known, so they never say
+    "done": `finalPhase` is "unknown" unless the caller knows better. */
+function finalizeActiveToolRows(finalPhase = "unknown") {
   for (const item of toolRowMap.values()) {
     if (!item.row?.isConnected) continue;
     if (item.phase === "queued" || item.phase === "running") {
       item.phase = finalPhase;
-      const labelEl = item.row.querySelector(".activity-label");
-      if (labelEl) {
-        labelEl.textContent = safe(formatToolActionSummary(item.name, item.input, finalPhase));
-      }
-      const stateEl = item.row.querySelector(".activity-state");
-      if (stateEl) {
-        stateEl.className = `activity-state state-${finalPhase}`;
-        stateEl.textContent = finalPhase;
-      }
+      writeToolStep(item.row, item.name, item.input, finalPhase);
     }
   }
 }
@@ -2069,16 +2075,31 @@ function entry(kind, title, tag, text, detail, options = {}) {
   if (kind === "user") timelineFollowing = true;
   const follow = timelineFollowing;
   const row = createEntryElement(kind, title, tag, text, detail, options);
-  ui.timeline.insertBefore(row, typingIndicatorEl());
-  entries++;
-  if (entries > 400) {
-    const oldest = ui.timeline.querySelector(".entry");
-    if (oldest) oldest.remove();
-    entries--;
-    trimmed = true;
+  if ((kind === "tool" || kind === "thinking") && !options.standalone) {
+    chatActivity.addStep(openActivityGroup(), row);
+  } else {
+    settleActivity();
+    ui.timeline.insertBefore(row, typingIndicatorEl());
   }
+  entries++;
+  if (entries > MAX_TIMELINE_ENTRIES) trimOldestEntry();
   scrollIfFollowing(follow);
   return row;
+}
+
+/** Drops the oldest message, or the oldest step of the oldest activity group. */
+function trimOldestEntry() {
+  const oldest = ui.timeline.querySelector(":scope > .entry");
+  if (!oldest) return;
+  if (chatActivity.isGroup(oldest)) {
+    oldest.querySelector(".activity-group-steps > .entry")?.remove();
+    if (oldest.querySelector(".activity-group-steps > .entry")) chatActivity.render(oldest);
+    else oldest.remove();
+  } else {
+    oldest.remove();
+  }
+  entries--;
+  trimmed = true;
 }
 
 function clearTimelineEntries() {
@@ -2094,6 +2115,7 @@ function clearTimelineEntries() {
   timelineFollowing = true;
   activeThreadTitle = "";
   toolRowMap.clear();
+  openActivity = null;
   if (currentView === "session" && ui["breadcrumb-view"]) {
     ui["breadcrumb-view"].textContent = "Chat";
   }
@@ -2129,6 +2151,24 @@ for (const type of ["wheel", "touchmove", "pointerdown", "keydown"]) {
     passive: true,
   });
 }
+
+/* Opening a closed step pushes what is below it down. While following, the thread would
+   then scroll to the bottom and carry the opened steps out of view, so opening one (except in
+   the live group, where the newest step is at the bottom) stops following. The click runs
+   before the fold opens. */
+ui.timeline.addEventListener(
+  "click",
+  (event) => {
+    const summary =
+      event.target instanceof Element
+        ? event.target.closest(".activity-group-summary, .activity-summary")
+        : null;
+    const fold = summary?.parentElement;
+    if (!fold || fold.open || summary.closest(".activity-group.is-live")) return;
+    timelineFollowing = false;
+  },
+  true,
+);
 
 ui.timeline.addEventListener(
   "scroll",
@@ -2937,7 +2977,7 @@ function renderStoredOrLiveMessage(event) {
         const callKey = block.tool_use_id || event.tool?.id || event.tool?.name || null;
         upsertToolEntry(
           callKey,
-          event.tool?.name || "Tool result",
+          event.tool?.name || "",
           block.is_error ? "error" : "done",
           content || "No text result reported.",
           diff,
@@ -2962,11 +3002,13 @@ function renderStoredOrLiveMessage(event) {
           const content = streaming.thinkingEl.querySelector(".entry-body");
           if (content) content.textContent = displayText(block.thinking);
           streaming.thinkingEl.classList.remove("streaming");
+          writeThinkingStep(streaming.thinkingEl, block.thinking, false);
           streaming.thinkingEl = null;
           streaming.thinkingText = "";
           usedThinkingEl = true;
         } else {
-          entry("thinking", "Thought", "reasoning", block.thinking);
+          const row = entry("thinking", "Thought", "reasoning", block.thinking);
+          writeThinkingStep(row, block.thinking, false);
         }
       } else if (block.type === "text" && typeof block.text === "string") {
         ralphState.lastAssistantText = block.text;
@@ -2998,7 +3040,7 @@ function renderStoredOrLiveMessage(event) {
     event.subtype === "notice" &&
     typeof event.text === "string"
   ) {
-    entry("tool", "Session", event.level || "notice", event.text);
+    showNotice(event.level, event.text);
   }
 }
 
@@ -3037,6 +3079,8 @@ function onEvent(event) {
       controls();
     } else if (event.subtype === "closed") {
       resetStreaming();
+      finalizeActiveToolRows();
+      settleActivity();
       ended = true;
       active = false;
       setStatus("Session ended", "Start a new dashboard for another session");
@@ -3082,7 +3126,8 @@ function onEvent(event) {
         break;
       case "idle":
         resetStreaming();
-        finalizeActiveToolRows("done");
+        finalizeActiveToolRows();
+        settleActivity();
         active = false;
         setStatus("Ready", "Waiting for your next instruction");
         controls();
@@ -3101,9 +3146,10 @@ function onEvent(event) {
         showMeter(event);
         break;
       case "tool_started": {
-        const fallbackKey = event.call_id || event.id || event.name || null;
+        // The call's id ties this row to its call and result. Keying by name let a second
+        // run of the same tool take over the first one's row, hiding that the first failed.
         upsertToolEntry(
-          fallbackKey,
+          chatActivity.stepKey(event) || event.name || null,
           event.name || "Tool",
           "running",
           event.input || null,
@@ -3126,12 +3172,13 @@ function onEvent(event) {
           if (/^Model response for step \d+ is arriving\.?$/.test(event.text.trim())) {
             setStatus("Working", event.text.trim());
           } else {
-            entry("tool", "Session", event.level || "notice", event.text);
+            showNotice(event.level, event.text);
           }
         }
         break;
       case "turn_failed":
         resetStreaming();
+        finalizeActiveToolRows();
         entry(
           "warning",
           "Turn failed",
@@ -3142,7 +3189,8 @@ function onEvent(event) {
         break;
       case "turn_finished":
         resetStreaming();
-        finalizeActiveToolRows("done");
+        finalizeActiveToolRows();
+        settleActivity();
         void loadChanges(false);
         if (event.stop_reason === "cancelled") {
           active = false;
@@ -3178,6 +3226,8 @@ function onEvent(event) {
     renderStoredOrLiveMessage(event);
   } else if (event.type === "result") {
     resetStreaming();
+    finalizeActiveToolRows();
+    settleActivity();
     if (event.subtype === "error_cancelled")
       entry(
         "warning",
@@ -11976,7 +12026,9 @@ function syncBangShellState() {
 async function runInlineBangShell(command) {
   switchView("session");
   entry("user", "You", "!shell", `!${command}`);
-  const row = entry("tool", `!${command}`, "running", "Executing in workspace…");
+  const row = entry("tool", `!${command}`, "running", "Executing in workspace…", "", {
+    standalone: true,
+  });
   // Tool rows render as collapsible activity rows, which have no `.entry-main` or `.entry-tag`.
   const bodyWrap = row.querySelector(".entry-main") || row.querySelector(".activity-detail");
   try {
