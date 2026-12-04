@@ -549,18 +549,31 @@
   --hv-frame-anim: hv-frame-sheen;
 }
 
-.hv-demo.is-frame:hover > :is(.hv-frame-glow, .hv-frame-rim) {
+.hv-demo.is-frame:is(:hover, :focus-visible) > :is(.hv-frame-glow, .hv-frame-rim) {
   opacity: 1;
 }
 
-.hv-demo.is-frame:hover > .hv-frame-rim {
+.hv-demo.is-frame:is(:hover, :focus-visible) > .hv-frame-rim {
   animation: var(--hv-frames-anim, none) calc(var(--hv-dur, 180ms) * 6) ease-out 1;
+}
+
+/* A sample shows its effect to keyboard users too, when it has focus. */
+.hv-demo:focus-visible::after {
+  opacity: 1;
+  transform: translateY(calc(var(--hv-l) * -1px));
+  animation: var(--hv-anim, none) calc(var(--hv-dur, 180ms) * 4) ease-out 1;
 }
 
 /* ---- motion preferences ---------------------------------------------------------------------- */
 
+/* Under reduced motion the page already maps moving effects to Quiet (appearance-render.js);
+   this makes the remaining fades instant. Only the hover layers are touched, not the rest of the
+   page's ::after elements. */
 @media (prefers-reduced-motion: reduce) {
-  :root[data-hv="on"] *::after,
+  :root {
+    --hv-dur: 0.01ms !important;
+  }
+
   .hv-demo::after,
   .hv-frame-glow,
   .hv-frame-rim {

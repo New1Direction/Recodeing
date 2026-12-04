@@ -152,7 +152,13 @@ in the browser at once and sent to the app a moment later; if the page closes or
 the browser's copy is used and sent next time.
 
 Appearances saved before looks existed are read as they were: the conversation's material
-becomes the material for All areas, and areas that were not linked to it keep their own.
+becomes the material for All areas, and areas that were not linked to it keep their own. Two
+things look different afterwards: the bot list and inspector, which had no material before,
+follow All areas, and a composer that followed a see-through conversation keeps a little more
+fill and blur.
+
+Turning off **Only for this project** shows your global appearance again. Looks and materials
+you saved while the project had its own are added to your global ones.
 
 ### What an imported file can do
 
@@ -225,7 +231,9 @@ position, and only while the pointer moves over an element.
 - **The looks' miniatures** show material, button styles, accent and input surface; hover is
   not animated in them. The hover samples show each effect on the menu's own background.
 - **Undo** lasts for the visit. **Cancel changes** returns to how things were when the menu was
-  last opened. Per-project appearances need the local app.
+  last opened, and **Restore previous** to before the first look you tried; both keep looks and
+  materials you saved since. Undo, Cancel or an import ends a try. Per-project appearances need
+  the local app.
 - **A workspace theme** carries built-in scenes only, and names the colour theme rather than
   copying it. The wallpaper part applies when the page next loads.
 - Looks, areas and hover were checked in a Chromium-based browser at 320, 375, 768, 1280 and

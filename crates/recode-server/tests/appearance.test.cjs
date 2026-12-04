@@ -369,3 +369,82 @@ test("each panel section script loads on its own and registers with the panel co
     assert.equal(typeof context.RecodeMaterialStudio.panels[name], "function", file);
   }
 });
+
+// ---- moving between whole states ---------------------------------------------------------------
+
+function withOwnLook(state, id) {
+  const look = appearance.captureLook(state, id, id);
+  return { ...state, customLooks: [...state.customLooks, look] };
+}
+
+test("cancel and restore go back in appearance but keep looks and materials saved since", () => {
+  const earlier = schema.defaultState();
+  const tried = appearance.applyLook(earlier, schema.findLook("opal-os"), appearance.ALL_PARTS);
+  const saved = withOwnLook(tried, "night");
+  saved.customPresets = [{ id: "mine", name: "Mine", material: frosted() }];
+
+  const back = schema.validateState(schema.withSavedFrom(earlier, saved));
+
+  assert.ok(back.ok);
+  assert.deepEqual(back.state.customLooks.map((look) => look.id), ["night"]);
+  assert.deepEqual(back.state.customPresets.map((preset) => preset.id), ["mine"]);
+  assert.equal(back.state.chrome.nav, "theme");
+  assert.equal(back.state.look.id, null);
+});
+
+test("a hand edit stops a look from counting as in use, without touching the original", () => {
+  const applied = appearance.applyLook(schema.defaultState(), schema.findLook("soft-obsidian"), appearance.ALL_PARTS);
+  assert.equal(applied.look.id, "soft-obsidian");
+
+  const edited = schema.asEdited(applied);
+  const material = schema.asEdited(applied, "material");
+  const buttons = schema.asEdited(applied, "buttons");
+
+  assert.deepEqual(edited.look, { id: null, material: "soft-obsidian", buttons: "soft-obsidian" });
+  assert.deepEqual(material.look, { id: null, material: null, buttons: "soft-obsidian" });
+  assert.deepEqual(buttons.look, { id: null, material: "soft-obsidian", buttons: null });
+  assert.equal(applied.look.id, "soft-obsidian");
+});
+
+test("leaving a project shows the global appearance, not the project's, and keeps its saved looks", () => {
+  const global = { ...schema.defaultState(), global: { preset: "smoked", material: smoked() } };
+  const project = withOwnLook(appearance.applyLook(schema.defaultState(), schema.findLook("phosphor"), appearance.ALL_PARTS), "late");
+
+  const left = schema.leaveProject(global, project);
+
+  assert.equal(left.state.global.preset, "smoked");
+  assert.equal(left.state.chrome.nav, "theme");
+  assert.deepEqual(left.state.customLooks.map((look) => look.id), ["late"]);
+  assert.equal(left.send, true);
+  assert.ok(schema.validateState(left.state).ok);
+});
+
+test("leaving a project with nothing stored globally falls back to the defaults", () => {
+  const project = appearance.applyLook(schema.defaultState(), schema.findLook("phosphor"), appearance.ALL_PARTS);
+
+  const left = schema.leaveProject(null, project);
+
+  assert.deepEqual(left.state, schema.defaultState());
+  assert.equal(left.send, false);
+});
+
+test("the browser's copy wins on load only when it holds a change the app has not stored", () => {
+  const current = appearance.applyLook(schema.defaultState(), schema.findLook("memory-card"), appearance.ALL_PARTS);
+  const stored = schema.defaultState();
+
+  assert.deepEqual(schema.chooseLoaded({ current, keepCurrent: true, stored }), { state: current, send: true });
+  assert.deepEqual(schema.chooseLoaded({ current, keepCurrent: false, stored }).state, stored);
+  assert.equal(schema.chooseLoaded({ current, keepCurrent: false, stored: { version: 99 } }).state, current);
+  assert.equal(schema.chooseLoaded({ current, keepCurrent: false, stored: null }).send, false);
+});
+
+test("the appearance menu's outside-click check uses the click's path, not where the target is now", () => {
+  // Controls in the panel rebuild themselves when clicked. By the time the click reaches the
+  // document, such a target has left the menu, so `contains(event.target)` closed the menu.
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const dashboard = fs.readFileSync(path.join(__dirname, "../ui/dashboard.js"), "utf8");
+  const check = dashboard.slice(dashboard.indexOf('const tPop = ui["theme-popover"]'), dashboard.indexOf("closeThemePopover();", dashboard.indexOf('const tPop = ui["theme-popover"]')));
+  assert.match(check, /composedPath\(\)/);
+  assert.doesNotMatch(check, /tPop\.contains\(event\.target\)/);
+});

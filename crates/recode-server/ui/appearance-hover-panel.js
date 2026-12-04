@@ -24,8 +24,7 @@
     function changeHover(write) {
       const next = clone(ctx.state);
       write(next.hover);
-      next.look = { ...next.look, id: null };
-      ctx.commit(next);
+      ctx.commit(ctx.schema.asEdited(next));
     }
 
     // ---- which kind of element ------------------------------------------------------------------
@@ -57,7 +56,8 @@
     const sampleButtons = appearance.HOVER_EFFECTS.map((effect) => {
       const sample = element("button", "hv-demo ap-hover-sample");
       sample.type = "button";
-      sample.dataset.effect = effect.id;
+      sample.dataset.choice = effect.id;
+      sample.dataset.effect = effect.id; // what the sample shows; Quiet in place of movement when calm
       sample.title = effect.hint;
       // Frame layers for the window-frame version of the sample; hidden on button samples.
       const glow = element("span", "hv-frame-glow");
@@ -94,7 +94,7 @@
         value.textContent = `${input.value}${unit}`;
         const next = clone(ctx.state);
         next.hover[key] = Number(input.value);
-        ctx.preview(next);
+        ctx.preview(ctx.schema.asEdited(next));
       });
       input.addEventListener("change", () => {
         if (before) ctx.pushUndo(before);
@@ -142,8 +142,13 @@
         pill.querySelector(".ap-hover-current").textContent = hover.enabled ? effectName(hover[id]) : "Theme";
       }
       const frames = target === "frames";
+      const calm = { reducedMotion: reducedMotion.matches };
       for (const sample of sampleButtons) {
-        const chosen = hover.enabled && hover[target] === sample.dataset.effect;
+        const choice = sample.dataset.choice;
+        const chosen = hover.enabled && hover[target] === choice;
+        // A sample previews what the choice would really do now, so under reduced motion or low
+        // effects the moving ones show as Quiet, as they would on the page.
+        sample.dataset.effect = appearance.effectiveHover({ ...hover, [target]: choice }, calm)[target];
         sample.classList.toggle("is-frame", frames);
         sample.classList.toggle("is-chosen", chosen);
         sample.setAttribute("aria-pressed", String(chosen));

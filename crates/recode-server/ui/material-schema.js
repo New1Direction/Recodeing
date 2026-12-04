@@ -21,7 +21,6 @@
   // Version 2: areas follow "All areas" unless overridden; hover, buttons and looks were added.
   const VERSION = 2;
   const MAX_CUSTOM_PRESETS = 32;
-  const MAX_NAME_LENGTH = 40;
   const MAX_IMPORT_BYTES = 256 * 1024;
   const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
@@ -378,6 +377,57 @@
     return { ok: true, theme: buildWorkspaceTheme(parsed) };
   }
 
+  // ---- moving between whole states ---------------------------------------------------------------
+
+  /** Entries of `extra` whose ids are not in `list` yet, added after it, up to `max`. */
+  function mergeById(list, extra, max) {
+    const ids = new Set(list.map((entry) => entry.id));
+    return [...list, ...extra.filter((entry) => !ids.has(entry.id))].slice(0, max);
+  }
+
+  /**
+   * `earlier` with the materials and looks saved in `current`. Cancel and Restore previous go
+   * back in appearance only: they never delete what was saved since.
+   */
+  function withSavedFrom(earlier, current) {
+    return { ...earlier, customPresets: current.customPresets, customLooks: current.customLooks };
+  }
+
+  /**
+   * A copy of `state` after a hand edit, which no longer matches a look as a whole. `part`
+   * ("material" or "buttons") also forgets which look that part came from.
+   */
+  function asEdited(state, part) {
+    const look = { ...state.look, id: null };
+    if (part === "material") look.material = null;
+    if (part === "buttons") look.buttons = null;
+    return { ...state, look };
+  }
+
+  /**
+   * The appearance to show when this project stops having its own. It is the stored global
+   * one, with the materials and looks saved while in the project added to it so none are lost.
+   * `send` says whether the global copy changed and has to be stored again.
+   */
+  function leaveProject(storedGlobal, projectState) {
+    const checked = isObject(storedGlobal) ? validateState(storedGlobal) : null;
+    const global = checked?.ok ? checked.state : defaultState();
+    const customPresets = mergeById(global.customPresets, projectState.customPresets, MAX_CUSTOM_PRESETS);
+    const customLooks = mergeById(global.customLooks, projectState.customLooks, appearance.MAX_CUSTOM_LOOKS);
+    const send = customPresets.length !== global.customPresets.length || customLooks.length !== global.customLooks.length;
+    return { state: { ...global, customPresets, customLooks }, send };
+  }
+
+  /**
+   * Which copy to show when the app's stored appearance arrives. This browser's copy wins when
+   * it holds a change the app never stored, or when something was changed while waiting.
+   */
+  function chooseLoaded({ current, keepCurrent, stored }) {
+    if (keepCurrent) return { state: current, send: true };
+    const checked = stored ? validateState(stored) : null;
+    return checked?.ok ? { state: checked.state, send: false } : { state: current, send: false };
+  }
+
   function findPreset(id, customPresets) {
     return PRESETS.find((entry) => entry.id === id) || (customPresets || []).find((entry) => entry.id === id) || null;
   }
@@ -412,5 +462,9 @@
     validateLook,
     cleanName,
     cleanId,
+    withSavedFrom,
+    asEdited,
+    leaveProject,
+    chooseLoaded,
   };
 });
