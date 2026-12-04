@@ -1,8 +1,9 @@
 //! Persisted takes, using the store's append-only messages and intent journal.
 
 use crate::AgentError;
+use crate::budget::BudgetError;
 use recode_core::{Gain, Message, ModelRef, TakeId};
-use recode_store::{NewTake, RunState, Store};
+use recode_store::{NewTake, RunRecord, RunState, Store};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -44,7 +45,7 @@ pub(crate) async fn attach(
             if !db.open_tool_calls(Some(&take.id))?.is_empty() {
                 return Err(AgentError::Session("this conversation has an interrupted tool call with an unknown outcome; start a new conversation".into()));
             }
-            if db.runs(&take.id)?.last().is_some_and(|run| run.state != RunState::Finished && run.error_code.as_deref() != Some("history_changed")) {
+            if db.runs(&take.id)?.last().is_some_and(|run| !may_continue_after(run)) {
                 return Err(AgentError::Session("the last turn did not finish safely; start a new conversation".into()));
             }
             take
@@ -56,4 +57,17 @@ pub(crate) async fn attach(
         Ok((take.id, messages))
     }).await?;
     Ok((Session { store, take, model }, messages))
+}
+
+/// Whether a conversation can take another message after its last run: the run finished, was
+/// refused because the conversation changed first, or was stopped by a run limit before its next
+/// request. Tool calls with an unknown outcome are refused separately, before this is asked.
+fn may_continue_after(run: &RunRecord) -> bool {
+    match run.state {
+        RunState::Finished => true,
+        RunState::Failed => run.error_code.as_deref().is_some_and(|code| {
+            code == "history_changed" || BudgetError::stopped_before_sending(code)
+        }),
+        RunState::Running | RunState::Interrupted => false,
+    }
 }

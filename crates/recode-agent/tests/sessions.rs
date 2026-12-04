@@ -1,3 +1,4 @@
+use recode_agent::budget::{RunBudget, RunLimits};
 use recode_agent::{Agent, AgentError};
 use recode_core::{Block, Part};
 use recode_llm::{MockError, MockProvider, MockStep};
@@ -85,6 +86,53 @@ async fn refuses_to_resume_a_failed_turn() {
         resumed.attach_store(store, Some(take.to_string())).await,
         Err(AgentError::Session(_))
     ));
+}
+
+/// A run limit is checked before a request is recorded or sent, so a turn it stops has nothing
+/// unknown in it: every tool call ended and its results are saved. The conversation goes on.
+#[tokio::test]
+async fn resumes_a_turn_stopped_at_the_request_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("note.txt"), "hello\n").unwrap();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool("read_file", json!({"path":"note.txt"})),
+            MockStep::text("Must not be sent."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "model", dir.path(), dir.path()).unwrap();
+    agent.set_budget(Arc::new(
+        RunBudget::new(RunLimits {
+            max_requests: 1,
+            output_per_request: 1024,
+            max_requested_output: None,
+        })
+        .unwrap(),
+    ));
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+    assert!(agent.turn("Read the note", |_| {}).await.is_err());
+    assert_eq!(provider.request_count(), 1);
+    let run = &store.runs(&take).unwrap()[0];
+    assert_eq!(run.state, RunState::Failed);
+    assert_eq!(run.error_code.as_deref(), Some("request_limit"));
+
+    let next = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::text("Continuing.")],
+    ));
+    let mut resumed = Agent::new(next.clone(), "model", dir.path(), dir.path()).unwrap();
+    resumed
+        .attach_store(store.clone(), Some(take.to_string()))
+        .await
+        .unwrap();
+    resumed.turn("Go on", |_| {}).await.unwrap();
+    let sent = &next.requests()[0].messages;
+    assert!(
+        matches!(&sent[sent.len() - 2].blocks[0], Block::ToolResult { parts, .. } if matches!(&parts[0], Part::Text { text } if text.contains("hello")))
+    );
+    assert_eq!(sent[sent.len() - 1].text(), "Go on");
 }
 
 #[tokio::test]

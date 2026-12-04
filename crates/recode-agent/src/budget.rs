@@ -51,6 +51,17 @@ impl Coded for BudgetError {
     }
 }
 
+impl BudgetError {
+    /// Whether `code` names a limit that refused a request before it was recorded or sent
+    /// (see [`RunBudget::reserve`]). A turn that ended this way left nothing unknown.
+    pub(crate) fn stopped_before_sending(code: &str) -> bool {
+        matches!(
+            code,
+            "request_limit" | "output_limit" | "cost_reservation_limit"
+        )
+    }
+}
+
 /// Counts admitted calls, including calls whose effects are unknown.
 pub struct RunBudget {
     limits: RunLimits,
@@ -211,6 +222,20 @@ impl RunBudget {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn only_limits_checked_before_sending_count_as_stopped_before_sending() {
+        for limit in [
+            BudgetError::RequestsExhausted(1),
+            BudgetError::OutputExhausted,
+            BudgetError::CostExhausted,
+        ] {
+            assert!(BudgetError::stopped_before_sending(limit.code()));
+        }
+        for other in [BudgetError::Invalid, BudgetError::Unavailable] {
+            assert!(!BudgetError::stopped_before_sending(other.code()));
+        }
+    }
 
     #[test]
     fn estimated_cost_reservations_are_atomic_and_not_refunded() {
