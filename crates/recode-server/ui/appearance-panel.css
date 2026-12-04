@@ -440,14 +440,16 @@
   color: var(--muted);
 }
 
+/* Kinds wrap at their natural widths so "Cards and rows" and "Window frames" are never cut. */
 .ap-hover-targets {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 4px;
 }
 
 .ap-hover-target {
   display: grid;
+  flex: 1 1 auto;
   width: auto;
   height: auto;
   min-width: 0;
@@ -554,10 +556,6 @@
 
   .ap-window-materials {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .ap-hover-targets {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .ap-segmented-row {
