@@ -128,6 +128,12 @@ shadow, and code and tool output keep a solid ground. On a pale, solid surface s
 the text and controls on that surface turn dark. Set **Protect text** to Never to turn the
 first of these off.
 
+Controls on a material (buttons, tabs, pills, inputs, the search box and the inspector's small
+cards) drop the theme's solid fill for a light veil of the surface, so they do not show as dark
+blocks on clear glass. Accent buttons keep their colour. With the **deep** input style, inputs
+in the sidebar, top bar, inspector and Bots columns are a dark well the glass still shows
+through; the main composer keeps its near-solid well.
+
 ## The sidebar and top bar as one pane
 
 When both the sidebar and the top bar have a material, they are drawn as one L-shaped pane with

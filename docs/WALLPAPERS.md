@@ -95,6 +95,22 @@ its canvas (about 2 to 3 MB at these sizes) plus, for simulations, two state tex
 most a few megabytes. Frame pacing in the dashboard could not be measured reliably in the
 automated browser used, so there is no frames-per-second figure here.
 
+### Picker stills
+
+The picker shows a still of each scene, drawn the first time the picker is on screen. A
+simulated scene runs up to 240 warm-up frames for its still, and all 24 together take about
+0.75 s of main-thread time in Safari's engine (Koi pond, Fireflies and Chladni over 120 ms
+each). Stills are therefore drawn in slices of about 6 ms, each run just after a frame (or in
+idle time where the browser offers it), and every draw is read back so its GPU work finishes in
+the slice that queued it. Measured in the app's engine with the Rain on glass wallpaper
+running, the first opening of the Appearance menu went from 8 frames over 34 ms (the longest
+162 ms) to 1 (about 70 ms, laying out the menu itself).
+
+**Limits:** measured in an off-screen WebKit view on one Mac, which draws the page but not the
+system compositor's final pass. Stills are kept only while the page is open, so each launch of
+the app draws them again, in slices. A scene whose single frame takes longer than a slice still
+holds that one frame.
+
 ### How scenes are built
 
 Scene sources are in `crates/recode-server/ui/src/wallpapers/`, one file each, on a small

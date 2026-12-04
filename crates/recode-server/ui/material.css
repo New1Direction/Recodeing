@@ -162,6 +162,27 @@
   color: var(--text);
 }
 
+/* Controls on a material. The theme fills pills, tabs, inputs and small cards with its solid
+   panel colours, which on a see-through surface read as dark holes in the glass. On a material
+   those colours become a light veil of the surface instead. Only fills taken from the theme's
+   own colours change: accent buttons keep their colour, and the material's layers are not
+   matched, so they still mix from the theme's panel colour. */
+.mat-host:not([data-mat-tone="light"])
+  :is(button, [role="tab"], input, select, textarea, kbd, .session-state, .pipeline-models, .pipeline-role-item) {
+  --panel: rgb(255 255 255 / 0.05);
+  --card: rgb(255 255 255 / 0.085);
+  --bg: rgb(0 0 0 / 0.26);
+}
+
+/* A pale surface on a light theme: the veil is white, and wells are only lightly shaded. */
+:root[data-theme-mode="light"]
+  .mat-host:not([data-mat-tone="light"], [data-mat-tone="dark"])
+  :is(button, [role="tab"], input, select, textarea, kbd, .session-state, .pipeline-models, .pipeline-role-item) {
+  --panel: rgb(255 255 255 / 0.42);
+  --card: rgb(255 255 255 / 0.58);
+  --bg: rgb(0 0 0 / 0.05);
+}
+
 /* Surfaces made of many small pieces (messages, code) take a simpler material straight from
    variables on the root: fill, blur, edge and corners, without the texture layers. */
 :root[data-mat-usermessage="on"] .entry.user {

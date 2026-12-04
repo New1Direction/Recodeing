@@ -301,25 +301,53 @@
     return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   }
 
-  /** Renders scene stills one at a time while the browser is idle, and remembers them. */
+  // Work per turn when making stills: well inside one 16 ms frame, so the page keeps drawing.
+  const THUMB_SLICE_MS = 6;
+
+  /**
+   * Renders scene stills a slice at a time and remembers them. Each slice runs just after a frame
+   * is drawn (or when the browser says it is idle), so opening the picker never stalls the page;
+   * Safari has no requestIdleCallback, and a still can need 130 ms of drawing.
+   */
   function createThumbnailer() {
     const cache = new Map();
     let queue = [];
+    let current = null;
     let running = false;
-    const idle = window.requestIdleCallback
+    const nextTurn = window.requestIdleCallback
       ? (work) => window.requestIdleCallback(work, { timeout: 400 })
-      : (work) => window.setTimeout(work, 30);
+      : (work) => window.requestAnimationFrame(() => window.setTimeout(work, 0));
 
-    function pump() {
-      const job = queue.shift();
-      if (!job) {
+    function budget(deadline) {
+      if (!deadline || typeof deadline.timeRemaining !== "function") return THUMB_SLICE_MS;
+      return Math.max(2, Math.min(THUMB_SLICE_MS, deadline.timeRemaining()));
+    }
+
+    function startNext() {
+      while (queue.length) {
+        const job = queue.shift();
+        const key = `${job.id}|${job.key}`;
+        if (cache.has(key)) {
+          job.done(cache.get(key));
+          continue;
+        }
+        return { job, key, work: scenes.thumbnailJob(job.id, job.colors, THUMB_WIDTH, THUMB_HEIGHT) };
+      }
+      return null;
+    }
+
+    function pump(deadline) {
+      current = current || startNext();
+      if (!current) {
         running = false;
         return;
       }
-      const key = `${job.id}|${job.key}`;
-      if (!cache.has(key)) cache.set(key, scenes.thumbnail(job.id, job.colors, THUMB_WIDTH, THUMB_HEIGHT));
-      job.done(cache.get(key));
-      idle(pump);
+      if (current.work.step(budget(deadline))) {
+        cache.set(current.key, current.work.url);
+        current.job.done(current.work.url);
+        current = null;
+      }
+      nextTurn(pump);
     }
 
     return {
@@ -329,7 +357,7 @@
         queue = jobs.map((job) => ({ ...job, colors, key }));
         if (!running) {
           running = true;
-          idle(pump);
+          nextTurn(pump);
         }
       },
     };
@@ -789,5 +817,5 @@
     };
   }
 
-  globalThis.RecodeWallpaper = { init };
+  globalThis.RecodeWallpaper = { init, createThumbnailer };
 })();

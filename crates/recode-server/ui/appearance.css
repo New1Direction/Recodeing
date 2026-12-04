@@ -230,8 +230,10 @@
   background: rgb(6 6 8 / 0.94);
 }
 
+/* Side inputs sit inside a pane, so their well is darker than the pane but still lets the glass
+   through; a near-black box there stood out against everything around it. */
 :root[data-ap-input="deep"] :is(.rail, .topbar, .inspector, .bots-col) :is(input[type="text"], input[type="search"], input:not([type]), select, textarea) {
-  background-color: rgb(6 6 8 / 0.9);
+  background-color: rgb(0 0 0 / 0.4);
   border-color: rgb(255 255 255 / 0.09);
 }
 
