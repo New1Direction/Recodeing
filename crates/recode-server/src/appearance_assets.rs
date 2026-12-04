@@ -17,7 +17,8 @@ macro_rules! asset {
             State(state): State<Arc<Shared>>,
             headers: HeaderMap,
         ) -> Response {
-            static ASSET: CachedAsset = CachedAsset::new(include_bytes!(concat!("../ui/", $file)));
+            static ASSET: CachedAsset =
+                CachedAsset::new($file, include_bytes!(concat!("../ui/", $file)));
             asset_cached(&headers, &state, $type, &ASSET)
         }
     };

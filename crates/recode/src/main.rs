@@ -1077,6 +1077,16 @@ async fn run_cli() -> Result<()> {
                             .into_os_string(),
                     ]);
                 }
+                // Live UI: page files read from a folder on every load, checked once here.
+                let ui_dir = recode_server::live_ui::ui_dir_from_env()
+                    .map_err(|error| anyhow::anyhow!("{error} ({})", error.code()))?;
+                let live_ui_note = ui_dir.as_ref().map(|folder| {
+                    format!(
+                        "Live UI: page files are read from {} on every load ({} is set).",
+                        folder.display(),
+                        recode_server::live_ui::UI_DIR_ENV
+                    )
+                });
                 let dashboard = recode_server::Dashboard::bind(recode_server::DashboardConfig {
                     executable: std::env::current_exe()
                         .context("cannot locate recode executable")?,
@@ -1091,12 +1101,16 @@ async fn run_cli() -> Result<()> {
                     initial_font,
                     initial_subagent_provider,
                     initial_subagent_model,
+                    ui_dir,
                 })
                 .await?;
                 println!(
                     "Open this private link in your browser. It works until this command exits:\n{}",
                     dashboard.url()
                 );
+                if let Some(note) = live_ui_note {
+                    println!("{note}");
+                }
                 // Held until the dashboard stops so the launch page outlives the browser start.
                 let launch_dir = if desktop_window {
                     Some(open_desktop_window(&dashboard.url())?)

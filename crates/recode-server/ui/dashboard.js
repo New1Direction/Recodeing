@@ -13500,3 +13500,19 @@ ui["composer-mic-btn"]?.addEventListener("click", () => {
     setDictationUi(false);
   }
 });
+
+/* Live UI: the server reads this page's files from a folder on disk (RECODE_UI_DIR), so an edit
+   shows on reload. The pill says so, so a page that differs from the release is no surprise. */
+async function showLiveUiPill() {
+  const pill = $("live-ui-pill");
+  if (!pill) return;
+  try {
+    const res = await fetch("/api/auth", { credentials: "same-origin" });
+    const data = res.ok ? await res.json() : null;
+    pill.hidden = data?.live_ui !== true;
+  } catch (error) {
+    // Unknown is not "off": the pill stays as it was, and the reason goes to the console.
+    console.warn("Could not ask whether live UI is on:", error);
+  }
+}
+showLiveUiPill();

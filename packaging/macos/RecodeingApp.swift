@@ -29,6 +29,9 @@ private let confTemplate = """
     # provider  anthropic, claude-agent, chatgpt, openai, gemini, openrouter or local
     # model     a model id your account can use
     # bots      on or off. On shows Bots: agents that keep working on the project. Off by default.
+    # ui_dir    live UI: a checkout's crates/recode-server/ui folder. The page is read from it on
+    #           every load, so an edit to the page shows on View > Reload Page (Cmd-R) with no
+    #           rebuild. Leave it out for the page built into the app.
     #
     # No key is stored here. Connect an account from the Models button in the app.
     #
@@ -36,6 +39,7 @@ private let confTemplate = """
     # provider=anthropic
     # model=
     # bots=off
+    # ui_dir=
 
     """
 private let backgroundColor = NSColor(red: 0.043, green: 0.047, blue: 0.063, alpha: 1)
@@ -70,6 +74,13 @@ struct Launch {
         }
         let project = values["project"] ?? ""
         let model = values["model"] ?? ""
+        // Live UI. The server checks the folder and refuses to start, saying why, if it is wrong.
+        var liveUi: [String: String?] = [:]
+        if let uiDir = values["ui_dir"], !uiDir.isEmpty {
+            liveUi["RECODE_UI_DIR"] = uiDir
+        } else {
+            liveUi["RECODE_UI_DIR"] = .some(nil)
+        }
         var isFolder: ObjCBool = false
         let hasProject =
             !project.isEmpty
@@ -77,7 +88,8 @@ struct Launch {
             && isFolder.boolValue
         // A model that starts with a dash would be read as an option.
         guard hasProject, !model.isEmpty, !model.hasPrefix("-") else {
-            var demo = Launch(arguments: ["dashboard", "--demo"], directory: home)
+            var demo = Launch(
+                arguments: ["dashboard", "--demo"], directory: home, environment: liveUi)
             if values["bots"] == "on" {
                 demo.notes.append("launch.conf: bots=on needs a project and a model; the demo opens without bots")
             }
@@ -87,7 +99,8 @@ struct Launch {
         if let provider = values["provider"], allowedProviders.contains(provider) {
             arguments += ["--provider", provider]
         }
-        var launch = Launch(arguments: arguments, directory: URL(fileURLWithPath: project))
+        var launch = Launch(
+            arguments: arguments, directory: URL(fileURLWithPath: project), environment: liveUi)
         switch values["bots"] {
         case nil: break
         case "on": launch.environment["RECODE_BOTS"] = "1"
@@ -244,6 +257,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         let viewItem = NSMenuItem()
         let viewMenu = NSMenu(title: "View")
         viewMenu.addItem(
+            withTitle: "Reload Page", action: #selector(reloadPage(_:)), keyEquivalent: "r")
+        viewMenu.addItem(.separator())
+        viewMenu.addItem(
             withTitle: "Actual Size", action: #selector(zoomReset(_:)), keyEquivalent: "0")
         viewMenu.addItem(withTitle: "Zoom In", action: #selector(zoomIn(_:)), keyEquivalent: "+")
         viewMenu.addItem(withTitle: "Zoom Out", action: #selector(zoomOut(_:)), keyEquivalent: "-")
@@ -269,6 +285,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         NSApp.mainMenu = main
     }
 
+    /// Reloads the page. It rejoins the running chat; with live UI on it also picks up edits.
+    @objc private func reloadPage(_ sender: Any?) { webView.reload() }
     @objc private func zoomReset(_ sender: Any?) { webView.pageZoom = 1 }
     @objc private func zoomIn(_ sender: Any?) { webView.pageZoom = min(webView.pageZoom + 0.1, 2) }
     @objc private func zoomOut(_ sender: Any?) {
@@ -338,6 +356,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         }
         if env["RECODE_BOTS"] == "1" {
             writeLog("\(stamp) bots: on\n")
+        }
+        if let uiDir = env["RECODE_UI_DIR"] {
+            writeLog("\(stamp) live UI: page files from \(uiDir)\n")
         }
         do {
             try process.run()

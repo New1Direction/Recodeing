@@ -8,10 +8,12 @@ use axum::response::Response;
 use std::sync::Arc;
 
 const JS: &str = "text/javascript; charset=utf-8";
-static BOTS_JS: CachedAsset = CachedAsset::new(include_bytes!("../ui/bots.js"));
-static BOTS_PANELS_JS: CachedAsset = CachedAsset::new(include_bytes!("../ui/bots-panels.js"));
-static BOTS_SETTINGS_JS: CachedAsset = CachedAsset::new(include_bytes!("../ui/bots-settings.js"));
-static BOTS_CSS: CachedAsset = CachedAsset::new(include_bytes!("../ui/bots.css"));
+static BOTS_JS: CachedAsset = CachedAsset::new("bots.js", include_bytes!("../ui/bots.js"));
+static BOTS_PANELS_JS: CachedAsset =
+    CachedAsset::new("bots-panels.js", include_bytes!("../ui/bots-panels.js"));
+static BOTS_SETTINGS_JS: CachedAsset =
+    CachedAsset::new("bots-settings.js", include_bytes!("../ui/bots-settings.js"));
+static BOTS_CSS: CachedAsset = CachedAsset::new("bots.css", include_bytes!("../ui/bots.css"));
 
 pub(crate) async fn bots_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(&headers, &state, JS, &BOTS_JS)

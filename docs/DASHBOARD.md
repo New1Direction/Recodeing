@@ -87,7 +87,8 @@ brings its window forward.
 The app has no working directory, so the project and model come from
 `~/Library/Application Support/Recodeing/launch.conf` (`project=`, `provider=`, `model=`). With
 none set, the offline demo opens. `bots=on` turns on [Bots](BOTS.md) for that project and
-`bots=off` keeps them off; any other value is noted in the log and changes nothing. Output goes to `~/Library/Logs/Recodeing.log`, which only you
+`bots=off` keeps them off; any other value is noted in the log and changes nothing. `ui_dir=` turns on [live UI](#change-the-page-while-you-use-it-live-ui), and
+**View › Reload Page** (⌘R) reloads the page. Output goes to `~/Library/Logs/Recodeing.log`, which only you
 can read; the private session link is never written there. Links to other sites, including the
 ChatGPT sign-in, open in your default browser.
 
@@ -99,6 +100,32 @@ launcher that opens the dashboard in Chrome, Edge or Arc instead. The app is sig
 is not notarised, so a copy downloaded from elsewhere is blocked by macOS until you allow it.
 Opening the Models panel, quitting and reopening were checked by hand on one Mac; file upload,
 downloads and the microphone button in the app window were not.
+
+### Change the page while you use it (live UI)
+
+Recodeing's page is plain HTML, CSS and JavaScript in `crates/recode-server/ui`, built into the
+binary. To change it without rebuilding, set `RECODE_UI_DIR` to that folder in a checkout:
+
+```bash
+RECODE_UI_DIR=~/code/Recodeing/crates/recode-server/ui recode dashboard --project ~/code/Recodeing
+```
+
+In the Mac app, add `ui_dir=` with the same folder to `launch.conf` and reopen the app. The server
+then reads every page file from the folder each time the page asks for it, so an edit shows on
+the next reload: **View › Reload Page** (⌘R) in the app, or the browser's reload. A reload
+rejoins the running chat. Open the same checkout as the project and the agent can change the
+page you are using, and you see each change on ⌘R. A **Live UI** pill in the top bar says the
+mode is on, and the terminal or the app's log names the folder.
+
+**Limits:** Live UI covers the page only. A change to the server, the agent or the Mac app still
+needs a rebuild, and the page's files must match the running build: a page that calls an API
+this build lacks fails the same way a mismatched release would. The folder is checked once at
+startup: if it is not a folder, or it lacks `index.html` or `dashboard.js`, the server refuses to
+start and says why. After that, only the page's own files are read, each by its fixed name,
+never through a symbolic link, and at most 16 MB each. A file that cannot be read is an error the
+page shows, never the built-in copy. Files are read in full on every request, which suits one
+person's machine but is slower than the built-in copies. Verified with the server's live UI
+tests and a page rendered in WebKit before and after an edit in the folder.
 
 ## Run Claude Code, Codex or Pi on the CLI page
 
