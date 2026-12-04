@@ -1,0 +1,487 @@
+/*
+ * Button styles, input surfaces and spacing for the Appearance panel, and the miniature
+ * windows its preset gallery draws.
+ *
+ * Every rule hangs off a root attribute that appearance-render.js sets from validated state:
+ *   data-ap-nav       sidebar navigation style
+ *   data-ap-toolbar   toolbar button style
+ *   data-ap-input     input surfaces
+ *   data-mat-compact  compact spacing
+ * Without an attribute nothing here applies and the theme draws the control as before.
+ *
+ * Styles change the surface and edge of a control, never its size or its place, so the layout
+ * stays as it is. The selected item always keeps an accent mark of its own (a ring, a bar or a
+ * filled tile), so it stays recognisable while another item is hovered.
+ */
+
+/* ---- sidebar navigation -------------------------------------------------------------------- */
+
+:where(:root[data-ap-nav]) :where(.rail-item) {
+  position: relative;
+}
+
+/* Recessed: set into the panel, like controls milled into a metal frame. */
+:root[data-ap-nav="recessed"] .rail-item {
+  background: rgb(0 0 0 / 0.18);
+  border-color: rgb(0 0 0 / 0.3);
+  box-shadow:
+    inset 0 1px 2px rgb(0 0 0 / 0.45),
+    0 1px 0 rgb(255 255 255 / 0.05);
+}
+
+:root[data-ap-nav="recessed"] .rail-item.active {
+  background: rgb(0 0 0 / 0.34);
+  border-color: rgb(0 0 0 / 0.4);
+  box-shadow:
+    inset 0 1px 3px rgb(0 0 0 / 0.55),
+    inset 0 0 0 1px color-mix(in srgb, var(--mint) 42%, transparent),
+    0 1px 0 rgb(255 255 255 / 0.06);
+}
+
+/* Capsule: translucent pills; the selected one takes the accent. */
+:root[data-ap-nav="capsule"] .rail-item {
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.06);
+  border-color: rgb(255 255 255 / 0.1);
+  -webkit-backdrop-filter: blur(10px) saturate(130%);
+  backdrop-filter: blur(10px) saturate(130%);
+}
+
+:root[data-ap-nav="capsule"] .rail-item:not(.active):hover {
+  /* Clearer, not brighter: the capsule thins out under the pointer. */
+  background: rgb(255 255 255 / 0.03);
+}
+
+:root[data-ap-nav="capsule"] .rail-item.active {
+  background: color-mix(in srgb, var(--mint) 16%, transparent);
+  border-color: color-mix(in srgb, var(--mint) 44%, transparent);
+}
+
+/* Soft key: a raised hardware key that presses in. */
+:root[data-ap-nav="key"] .rail-item {
+  border-radius: 10px;
+  background: linear-gradient(to bottom, rgb(255 255 255 / 0.06), rgb(255 255 255 / 0.015));
+  border-color: rgb(255 255 255 / 0.07);
+  box-shadow:
+    0 1px 0 rgb(0 0 0 / 0.6),
+    inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+
+:root[data-ap-nav="key"] .rail-item:active {
+  background: rgb(0 0 0 / 0.22);
+  box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.55);
+}
+
+:root[data-ap-nav="key"] .rail-item.active {
+  background: linear-gradient(to bottom, rgb(255 255 255 / 0.08), rgb(255 255 255 / 0.03));
+  box-shadow:
+    0 1px 0 rgb(0 0 0 / 0.6),
+    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    inset 0 -2px 0 color-mix(in srgb, var(--mint) 70%, transparent);
+}
+
+/* Pearl: rounded rectangles with a faint pearl-grey edge. */
+:root[data-ap-nav="pearl"] .rail-item {
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgb(255 255 255 / 0.05), rgb(214 200 255 / 0.03));
+  border-color: rgb(239 230 255 / 0.1);
+}
+
+:root[data-ap-nav="pearl"] .rail-item.active {
+  background: linear-gradient(135deg, rgb(255 255 255 / 0.1), color-mix(in srgb, var(--mint) 14%, transparent));
+  border-color: color-mix(in srgb, var(--mint) 46%, rgb(239 230 255 / 0.3));
+}
+
+/* Icon tile: each icon sits on a small tile; a bar marks the choice and stays there. */
+:root[data-ap-nav="tile"] .rail-item {
+  border-radius: 10px;
+}
+
+:root[data-ap-nav="tile"] .rail-item .rail-icon.rail-glyph {
+  box-sizing: content-box;
+  padding: 4px;
+  margin: -4px 0;
+  border-radius: 7px;
+  background: rgb(255 255 255 / 0.06);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06);
+}
+
+:root[data-ap-nav="tile"] .rail-item.active {
+  background: color-mix(in srgb, var(--mint) 7%, transparent);
+  border-color: transparent;
+}
+
+:root[data-ap-nav="tile"] .rail-item.active .rail-icon.rail-glyph {
+  background: color-mix(in srgb, var(--mint) 24%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mint) 55%, transparent);
+}
+
+:root[data-ap-nav="tile"] .rail-item.active::before,
+:root[data-ap-nav="line"] .rail-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--mint);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--mint) 60%, transparent);
+}
+
+/* Accent line: plain rows; a precise line and the accent text mark the choice. */
+:root[data-ap-nav="line"] .rail-item {
+  border-radius: 4px;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+:root[data-ap-nav="line"] .rail-item.active {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--mint);
+}
+
+:root[data-ap-nav="line"] .rail-item.active::before {
+  top: 9px;
+  bottom: 9px;
+  width: 2px;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* With a style chosen but hover left to the theme, an unselected item still answers the pointer. */
+:root[data-ap-nav]:not([data-hv="on"]) .rail-item:not(.active):hover {
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  color: var(--text);
+}
+
+/* ---- toolbar buttons ------------------------------------------------------------------------- */
+
+:root[data-ap-toolbar="recessed"] :is(.topbar, .bots-head) .button:not(.primary) {
+  background: rgb(0 0 0 / 0.22);
+  border-color: rgb(0 0 0 / 0.32);
+  box-shadow:
+    inset 0 1px 2px rgb(0 0 0 / 0.45),
+    0 1px 0 rgb(255 255 255 / 0.05);
+}
+
+:root[data-ap-toolbar="capsule"] :is(.topbar, .bots-head) .button:not(.primary) {
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.07);
+  border-color: rgb(255 255 255 / 0.11);
+  box-shadow: none;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+:root[data-ap-toolbar="key"] :is(.topbar, .bots-head) .button:not(.primary) {
+  border-radius: 9px;
+  background: linear-gradient(to bottom, rgb(255 255 255 / 0.07), rgb(255 255 255 / 0.02));
+  border-color: rgb(255 255 255 / 0.08);
+  box-shadow:
+    0 1px 0 rgb(0 0 0 / 0.55),
+    inset 0 1px 0 rgb(255 255 255 / 0.07);
+}
+
+:root[data-ap-toolbar="key"] :is(.topbar, .bots-head) .button:not(.primary):active {
+  background: rgb(0 0 0 / 0.24);
+  box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.5);
+}
+
+:root[data-ap-toolbar="pearl"] :is(.topbar, .bots-head) .button:not(.primary) {
+  border-radius: 11px;
+  background: linear-gradient(135deg, rgb(255 255 255 / 0.08), rgb(214 200 255 / 0.05));
+  border-color: rgb(239 230 255 / 0.18);
+  box-shadow: none;
+}
+
+:root[data-ap-toolbar="tile"] :is(.topbar, .bots-head) .button:not(.primary) {
+  border-radius: 8px;
+  background: rgb(120 150 200 / 0.08);
+  border-color: rgb(142 166 201 / 0.24);
+  box-shadow: none;
+}
+
+:root[data-ap-toolbar="line"] :is(.topbar, .bots-head) .button:not(.primary) {
+  border-radius: 4px;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+/* An open menu or pressed toggle in the toolbar keeps an accent mark in every style. */
+:root[data-ap-toolbar] :is(.topbar, .bots-head) .button:not(.primary):is([aria-expanded="true"], [aria-pressed="true"], .active) {
+  border-color: color-mix(in srgb, var(--mint) 48%, transparent);
+  color: var(--text);
+}
+
+:root[data-ap-toolbar="line"] :is(.topbar, .bots-head) .button:not(.primary):is([aria-expanded="true"], [aria-pressed="true"], .active) {
+  border-color: transparent;
+  box-shadow: inset 0 -2px 0 var(--mint);
+}
+
+/* ---- input surfaces -------------------------------------------------------------------------- */
+
+/* Deep: nearly black, so typed text and code read on any material. */
+:root[data-ap-input="deep"] #composer.mat-host > .mat-back {
+  background: rgb(6 6 8 / 0.94);
+}
+
+:root[data-ap-input="deep"] :is(.rail, .topbar, .inspector, .bots-col) :is(input[type="text"], input[type="search"], input:not([type]), select, textarea) {
+  background-color: rgb(6 6 8 / 0.9);
+  border-color: rgb(255 255 255 / 0.09);
+}
+
+/* Clear: a lighter pane that lets the frame show through, kept above the readable minimum. */
+:root[data-ap-input="clear"] #composer.mat-host > .mat-back {
+  background: color-mix(in srgb, var(--panel, #12141b) 62%, transparent);
+}
+
+:root[data-ap-input="clear"] :is(.rail, .topbar, .inspector, .bots-col) :is(input[type="text"], input[type="search"], input:not([type]), select, textarea) {
+  background-color: rgb(255 255 255 / 0.05);
+  border-color: rgb(255 255 255 / 0.14);
+}
+
+/* ---- compact spacing, everywhere ------------------------------------------------------------- */
+
+:root[data-mat-compact="on"] .rail-nav {
+  gap: 1px;
+}
+
+:root[data-mat-compact="on"] .rail-item {
+  min-height: 30px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+}
+
+:root[data-mat-compact="on"] .inspector {
+  gap: 10px;
+  padding: 10px 12px 12px;
+}
+
+:root[data-mat-compact="on"] .bots-list-body {
+  gap: 2px;
+  padding: 6px;
+}
+
+:root[data-mat-compact="on"] .bots-item {
+  padding: 8px 10px;
+  gap: 5px;
+}
+
+/* ---- miniature windows for the preset gallery --------------------------------------------- */
+
+.ap-mini {
+  --ap-mini-accent: var(--mint);
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 10;
+  border-radius: 8px;
+  overflow: hidden;
+  background:
+    radial-gradient(70% 80% at 18% 24%, rgb(86 120 160 / 0.9) 0%, transparent 64%),
+    radial-gradient(60% 70% at 82% 76%, rgb(120 90 160 / 0.8) 0%, transparent 66%),
+    radial-gradient(50% 50% at 64% 18%, rgb(60 150 130 / 0.7) 0%, transparent 60%),
+    #0a0c12;
+}
+
+.ap-mini-window {
+  position: absolute;
+  inset: 9% 7%;
+  display: grid;
+  grid-template-columns: 30% 1fr;
+  gap: 4px;
+  padding: 4px;
+}
+
+.ap-mini-side,
+.ap-mini-main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 4px 3px;
+}
+
+.ap-mini-main {
+  padding: 3px;
+}
+
+.ap-mini-bar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 3px;
+  height: 8px;
+}
+
+.ap-mini-content {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 5px;
+}
+
+.ap-mini-line {
+  display: block;
+  height: 2px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.32);
+}
+
+.ap-mini-line:nth-child(2) {
+  width: 70%;
+}
+
+.ap-mini-input {
+  display: block;
+  height: 9px;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 0.32);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
+}
+
+.ap-mini[data-input="deep"] .ap-mini-input {
+  background: rgb(6 6 8 / 0.94);
+}
+
+.ap-mini[data-input="clear"] .ap-mini-input {
+  background: rgb(255 255 255 / 0.07);
+}
+
+.ap-mini-item,
+.ap-mini-btn {
+  position: relative;
+  display: block;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.08);
+}
+
+.ap-mini-item {
+  height: 8px;
+}
+
+.ap-mini-btn {
+  width: 11px;
+}
+
+.ap-mini-item.is-active {
+  background: color-mix(in srgb, var(--ap-mini-accent) 30%, transparent);
+}
+
+/* Each sidebar style, in miniature. */
+.ap-mini[data-nav="recessed"] .ap-mini-item {
+  background: rgb(0 0 0 / 0.32);
+  box-shadow: inset 0 1px 1px rgb(0 0 0 / 0.5);
+}
+
+.ap-mini[data-nav="recessed"] .ap-mini-item.is-active {
+  box-shadow:
+    inset 0 1px 1px rgb(0 0 0 / 0.5),
+    inset 0 0 0 1px var(--ap-mini-accent);
+}
+
+.ap-mini[data-nav="capsule"] .ap-mini-item {
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.12);
+}
+
+.ap-mini[data-nav="capsule"] .ap-mini-item.is-active {
+  background: color-mix(in srgb, var(--ap-mini-accent) 36%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ap-mini-accent) 60%, transparent);
+}
+
+.ap-mini[data-nav="key"] .ap-mini-item {
+  background: linear-gradient(rgb(255 255 255 / 0.12), rgb(255 255 255 / 0.04));
+  box-shadow: 0 1px 0 rgb(0 0 0 / 0.6);
+}
+
+.ap-mini[data-nav="key"] .ap-mini-item.is-active {
+  box-shadow:
+    0 1px 0 rgb(0 0 0 / 0.6),
+    inset 0 -1.5px 0 var(--ap-mini-accent);
+}
+
+.ap-mini[data-nav="pearl"] .ap-mini-item {
+  border-radius: 4px;
+  background: linear-gradient(135deg, rgb(255 255 255 / 0.14), rgb(214 200 255 / 0.08));
+}
+
+.ap-mini[data-nav="pearl"] .ap-mini-item.is-active {
+  box-shadow: inset 0 0 0 1px var(--ap-mini-accent);
+}
+
+.ap-mini[data-nav="tile"] .ap-mini-item {
+  width: 9px;
+  height: 9px;
+  margin-left: 4px;
+  border-radius: 3px;
+  background: rgb(255 255 255 / 0.12);
+}
+
+.ap-mini[data-nav="tile"] .ap-mini-item.is-active {
+  background: color-mix(in srgb, var(--ap-mini-accent) 50%, transparent);
+  box-shadow: -4px 0 0 -1px var(--ap-mini-accent);
+}
+
+.ap-mini[data-nav="line"] .ap-mini-item {
+  height: 3px;
+  margin: 2px 0 2px 4px;
+  border-radius: 0;
+  background: rgb(255 255 255 / 0.22);
+}
+
+.ap-mini[data-nav="line"] .ap-mini-item.is-active {
+  background: var(--ap-mini-accent);
+  box-shadow: -4px 0 0 0 var(--ap-mini-accent);
+}
+
+/* Each toolbar style, in miniature. */
+.ap-mini[data-toolbar="recessed"] .ap-mini-btn {
+  background: rgb(0 0 0 / 0.34);
+  box-shadow: inset 0 1px 1px rgb(0 0 0 / 0.5);
+}
+
+.ap-mini[data-toolbar="capsule"] .ap-mini-btn {
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.14);
+}
+
+.ap-mini[data-toolbar="key"] .ap-mini-btn {
+  background: linear-gradient(rgb(255 255 255 / 0.14), rgb(255 255 255 / 0.05));
+  box-shadow: 0 1px 0 rgb(0 0 0 / 0.6);
+}
+
+.ap-mini[data-toolbar="pearl"] .ap-mini-btn {
+  border-radius: 4px;
+  background: linear-gradient(135deg, rgb(255 255 255 / 0.16), rgb(214 200 255 / 0.1));
+}
+
+.ap-mini[data-toolbar="tile"] .ap-mini-btn {
+  width: 8px;
+  border-radius: 2px;
+  background: rgb(120 150 200 / 0.2);
+  box-shadow: inset 0 0 0 1px rgb(142 166 201 / 0.4);
+}
+
+.ap-mini[data-toolbar="line"] .ap-mini-btn {
+  height: 2px;
+  margin-top: 3px;
+  border-radius: 0;
+  background: rgb(255 255 255 / 0.3);
+}
+
+/* ---- motion preferences ---------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-ap-nav] .rail-item,
+  :root[data-ap-toolbar] .button {
+    transition: none;
+  }
+}

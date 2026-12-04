@@ -1,0 +1,566 @@
+/*
+ * The Appearance panel: looks, areas, the Material, Shape, Color and Depth sections, and hover.
+ * Lives in the appearance menu (.theme-popover), so it is laid out for about 400px of width.
+ */
+
+/* ---- looks ----------------------------------------------------------------------------------- */
+
+.ap-gallery {
+  display: grid;
+  gap: 8px;
+}
+
+.ap-looks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ap-look {
+  display: grid;
+  gap: 5px;
+  align-content: start;
+  min-width: 0;
+  padding: 5px 5px 7px;
+  border: 1px solid var(--border-soft);
+  border-radius: 11px;
+  background: var(--card);
+}
+
+.ap-look.is-current {
+  border-color: var(--mint-border);
+  background: var(--mint-soft);
+}
+
+.ap-look.is-partial {
+  border-color: color-mix(in srgb, var(--mint) 24%, var(--border-soft));
+}
+
+.ap-look-try {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  cursor: pointer;
+}
+
+.ap-look-try:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+
+.ap-look-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+.ap-look-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.ap-look-badge {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--mint);
+}
+
+.ap-look-hint {
+  padding: 0 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ap-look-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ap-look-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 1px;
+}
+
+.ap-chip {
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--border-soft);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ap-chip:hover {
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.ap-chip:focus-visible,
+.ap-segment:focus-visible,
+.ap-style:focus-visible,
+.ap-swatch:focus-visible,
+.ap-area:focus-visible,
+.ap-hover-target:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+
+.ap-trial {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--mint-border);
+  border-radius: 10px;
+  background: var(--mint-soft);
+  font-size: 12px;
+  color: var(--text);
+}
+
+.ap-trial[hidden] {
+  display: none;
+}
+
+.ap-trial > span {
+  flex: 1 1 auto;
+}
+
+/* Text lines in a miniature take the look's text tint, if it has one. */
+.ap-mini-line {
+  background: color-mix(in srgb, var(--ap-mini-ink, #ffffff) 34%, transparent);
+}
+
+/* ---- areas ----------------------------------------------------------------------------------- */
+
+.ap-sections {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.ap-areas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ap-area {
+  position: relative;
+  flex: 0 0 auto;
+  width: auto;
+  gap: 5px;
+  padding: 4px 9px;
+}
+
+.ap-area.is-content-start {
+  margin-left: 8px;
+}
+
+.ap-dot {
+  display: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--mint);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--mint) 70%, transparent);
+}
+
+.ap-area.has-override .ap-dot {
+  display: inline-block;
+}
+
+.ap-area-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* ---- sections -------------------------------------------------------------------------------- */
+
+.ap-section {
+  border-top: 1px solid var(--border-soft);
+  padding-top: 8px;
+}
+
+.ap-section > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.ap-section > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ap-section > summary::before {
+  content: "▸";
+  width: 10px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.ap-section[open] > summary::before {
+  content: "▾";
+}
+
+.ap-section-title {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.ap-section-hint {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ap-section-body {
+  display: grid;
+  gap: 8px;
+  padding: 8px 0 4px;
+}
+
+.ap-section-body > .ms-controls {
+  margin-top: 0;
+}
+
+.ap-scope {
+  margin: 4px 0 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ap-scope.is-global {
+  color: color-mix(in srgb, var(--mint) 70%, var(--muted));
+}
+
+/* The six window materials: larger tiles with a line saying what each is. */
+.ap-window-materials {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.ms-preset.is-large .ms-name {
+  font-size: 11.5px;
+}
+
+.ms-hint {
+  padding: 0 2px;
+  overflow: hidden;
+  font-size: 10.5px;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- segmented choices, button styles, colour swatches -------------------------------------- */
+
+.ap-segmented-row {
+  grid-template-columns: 112px 1fr;
+}
+
+.ap-segmented {
+  display: inline-flex;
+  justify-self: start;
+  padding: 2px;
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+  background: var(--card);
+}
+
+.ap-segment {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.ap-segment[aria-pressed="true"] {
+  background: var(--mint-soft);
+  color: var(--mint);
+  box-shadow: inset 0 0 0 1px var(--mint-border);
+}
+
+.ap-style-row {
+  display: grid;
+  gap: 6px;
+}
+
+.ap-row-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ap-styles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.ap-style {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 4px;
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+  background: var(--card);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.ap-style[aria-pressed="true"] {
+  border-color: var(--mint-border);
+  background: var(--mint-soft);
+}
+
+.ap-style-name {
+  overflow: hidden;
+  font-size: 10.5px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A strip of three buttons drawn in one style. */
+.ap-mini.is-strip {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  aspect-ratio: auto;
+  height: 34px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: #14161c;
+}
+
+.ap-mini.is-strip .ap-mini-btn {
+  height: 6px;
+  width: 70%;
+}
+
+.ap-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ap-swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 50%;
+  background: var(--swatch, var(--card));
+  cursor: pointer;
+}
+
+.ap-swatch.is-theme {
+  width: auto;
+  padding: 0 8px;
+  border-radius: 11px;
+  background: var(--card);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+}
+
+.ap-swatch[aria-pressed="true"] {
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 4px var(--text);
+}
+
+.ap-swatch.is-theme[aria-pressed="true"] {
+  color: var(--text);
+}
+
+.ap-swatch-picker {
+  width: 26px;
+  height: 22px;
+  padding: 0;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+
+.ap-swatch-picker.is-chosen {
+  border-style: solid;
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 4px var(--text);
+}
+
+/* ---- hover ----------------------------------------------------------------------------------- */
+
+.ap-hover-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.ap-hover-targets {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.ap-hover-target {
+  display: grid;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  padding: 5px 4px;
+  text-align: center;
+  line-height: 1.2;
+}
+
+.ap-hover-target > span,
+.ap-hover-current {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ap-hover-current {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.ap-hover-samples {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ap-hover-sample {
+  min-height: 34px;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ap-hover-sample.is-frame {
+  min-height: 46px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
+}
+
+.ap-hover-sample:not(.is-frame) > :is(.hv-frame-glow, .hv-frame-rim) {
+  display: none;
+}
+
+.ap-hover-sample.is-chosen {
+  border-color: var(--mint-border);
+  box-shadow: inset 0 0 0 1px var(--mint-border);
+}
+
+/* Names may wrap to two lines; the sample's size never changes with its state. */
+.ap-hover-sample-name {
+  position: relative;
+  line-height: 1.15;
+  text-align: center;
+}
+
+.ap-hover-hint,
+.ap-hover-note {
+  margin: 0;
+  min-height: 15px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ap-hover-note:empty {
+  display: none;
+}
+
+/* ---- footer ---------------------------------------------------------------------------------- */
+
+.ap-footer {
+  border-top: 1px solid var(--border-soft);
+  padding-top: 10px;
+}
+
+.ap-footer button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (max-width: 420px) {
+  /* One look per row, its miniature beside its name and actions. */
+  .ap-looks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ap-look {
+    grid-template-columns: 112px minmax(0, 1fr);
+    column-gap: 9px;
+  }
+
+  .ap-look > :not(.ap-look-try) {
+    grid-column: 2;
+  }
+
+  .ap-look-try {
+    grid-row: 1 / span 4;
+    align-self: start;
+  }
+
+  .ap-window-materials {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ap-hover-targets {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .ap-segmented-row {
+    grid-template-columns: 88px 1fr;
+  }
+}

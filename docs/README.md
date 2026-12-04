@@ -22,7 +22,7 @@ team and leaves the decision to apply a proposal with you.
 | Use a Claude plan instead of an API key | [Use a Claude plan](CLAUDE_AGENT.md) |
 | Use a ChatGPT plan instead of an API key | [Use a ChatGPT plan](CHATGPT_PLAN.md) |
 | Put a live wallpaper behind the dashboard, or write one | [Live wallpapers](WALLPAPERS.md) |
-| Change what the dashboard's surfaces are made of | [Surface materials](MATERIALS.md) |
+| Change the dashboard's look: complete looks, materials per area, button styles, hover | [Appearance](MATERIALS.md) |
 | Use durable workspaces and goals | [Workspace guide](IMORB.md) |
 | Connect tools from another program or service | [MCP guide](MCP_GUIDE.md) |
 | Understand permissions and where data goes | [Safety and boundaries](SAFETY.md) |

@@ -8,65 +8,74 @@
 // a surface looks and nothing else. Unknown fields are dropped; out-of-range numbers are clamped;
 // a file from a newer version is refused rather than half-understood.
 //
-// Runs in the page (as `RecodeMaterialSchema`) and under Node for the tests.
+// Runs in the page (as `RecodeMaterialSchema`) and under Node for the tests. Hover, button
+// styles and looks are defined in appearance-schema.js, which this file uses to check them.
 //
 // Limits: validation checks shape and ranges, not taste. A valid material can still be
 // unreadable; readability protection lives in the renderer.
 
 (function (root, factory) {
-  const api = factory();
-  if (typeof module === "object" && module.exports) module.exports = api;
-  else root.RecodeMaterialSchema = api;
-})(typeof globalThis !== "undefined" ? globalThis : this, () => {
-  const VERSION = 1;
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./appearance-schema.js"));
+  else root.RecodeMaterialSchema = factory(root.RecodeAppearanceSchema);
+})(typeof globalThis !== "undefined" ? globalThis : this, (appearance) => {
+  // Version 2: areas follow "All areas" unless overridden; hover, buttons and looks were added.
+  const VERSION = 2;
   const MAX_CUSTOM_PRESETS = 32;
   const MAX_NAME_LENGTH = 40;
   const MAX_IMPORT_BYTES = 256 * 1024;
   const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
-  // Every numeric property: [min, max, step, default, label, unit, group].
-  // Groups drive the Material Studio: "basic" is always shown, the rest sit under Advanced.
+  // Every numeric property: [min, max, step, default, label, unit, section].
+  // Sections are the Appearance panel's groups: Material, Shape, Color, Depth, and Light,
+  // which sits inside Material.
   const NUMBER_FIELDS = {
-    opacity: [0, 100, 1, 72, "Opacity", "%", "basic"],
-    blur: [0, 60, 1, 14, "Blur", "px", "basic"],
-    tintStrength: [0, 100, 1, 0, "Tint amount", "%", "basic"],
-    radius: [0, 36, 1, 12, "Corners", "px", "basic"],
-    saturation: [0, 200, 1, 116, "Colour behind", "%", "backdrop"],
-    brightness: [40, 160, 1, 100, "Brightness behind", "%", "backdrop"],
-    contrast: [50, 150, 1, 100, "Contrast behind", "%", "backdrop"],
-    borderWidth: [0, 3, 0.5, 1, "Border width", "px", "edge"],
-    borderOpacity: [0, 100, 1, 9, "Border strength", "%", "edge"],
-    innerGlow: [0, 100, 1, 0, "Inner glow", "%", "edge"],
-    outerGlow: [0, 100, 1, 0, "Outer glow", "%", "edge"],
-    shadow: [0, 100, 1, 0, "Shadow", "%", "depth"],
+    opacity: [0, 100, 1, 72, "Surface opacity", "%", "material"],
+    blur: [0, 60, 1, 14, "Background blur", "px", "material"],
+    grain: [0, 100, 1, 0, "Fine grain", "%", "material"],
+    dither: [0, 100, 1, 0, "Pixel texture", "%", "material"],
+    radius: [0, 36, 1, 12, "Corner radius", "px", "shape"],
+    borderWidth: [0, 3, 0.5, 1, "Border width", "px", "shape"],
+    tintStrength: [0, 100, 1, 0, "Tint amount", "%", "color"],
+    borderOpacity: [0, 100, 1, 9, "Border brightness", "%", "color"],
+    saturation: [0, 200, 1, 116, "Colour behind", "%", "color"],
+    brightness: [40, 160, 1, 100, "Brightness behind", "%", "color"],
+    contrast: [50, 150, 1, 100, "Contrast behind", "%", "color"],
+    shadow: [0, 100, 1, 0, "Shadow depth", "%", "depth"],
     shadowSoftness: [0, 80, 1, 32, "Shadow softness", "px", "depth"],
-    grain: [0, 100, 1, 0, "Grain", "%", "texture"],
-    dither: [0, 100, 1, 0, "Pixel texture", "%", "texture"],
-    specular: [0, 100, 1, 0, "Highlight", "%", "optics"],
-    refraction: [0, 100, 1, 0, "Bend the background", "%", "optics"],
-    aberration: [0, 100, 1, 0, "Colour fringe", "%", "optics"],
-    iridescence: [0, 100, 1, 0, "Shimmer", "%", "optics"],
-    speed: [0, 100, 1, 30, "Motion", "%", "optics"],
+    rim: [0, 100, 1, 0, "Inner edge", "%", "depth"],
+    specular: [0, 100, 1, 0, "Top highlight", "%", "depth"],
+    innerGlow: [0, 100, 1, 0, "Inner glow", "%", "depth"],
+    outerGlow: [0, 100, 1, 0, "Outer glow", "%", "depth"],
+    refraction: [0, 100, 1, 0, "Bend the background", "%", "light"],
+    aberration: [0, 100, 1, 0, "Colour fringe", "%", "light"],
+    iridescence: [0, 100, 1, 0, "Shimmer", "%", "light"],
+    speed: [0, 100, 1, 30, "Motion", "%", "light"],
   };
   const COLOR_FIELDS = {
-    tint: ["#12141b", "Tint", "basic"],
-    borderColor: ["#ffffff", "Border colour", "edge"],
+    tint: ["#12141b", "Surface tint", "color"],
+    borderColor: ["#ffffff", "Border colour", "color"],
   };
   // "theme" leaves a surface exactly as the active theme draws it. It is the default everywhere,
   // which is how the current look is preserved until someone picks a material.
   const THEME_PRESET = "theme";
-  const SURFACES = ["conversation", "composer", "sidebar", "topbar", "userMessage", "code", "popover"];
+  const SURFACES = ["sidebar", "topbar", "botList", "conversation", "inspector", "composer", "userMessage", "code", "popover"];
   const SURFACE_LABELS = {
-    conversation: "Conversation",
-    composer: "Composer",
     sidebar: "Sidebar",
-    topbar: "Top bar",
+    topbar: "Toolbar",
+    botList: "Bot list",
+    conversation: "Conversation",
+    inspector: "Inspector",
+    composer: "Composer",
     userMessage: "Your messages",
     code: "Code blocks",
     popover: "Menus and dialogs",
   };
-  // Surfaces that follow the conversation while "Link all surfaces" is on.
-  const LINKED_SURFACES = ["composer", "sidebar", "topbar"];
+  // Areas show the "All areas" material unless they are overridden. The other surfaces are many
+  // small pieces of content (messages, code, menus) and always keep their own material, so a
+  // see-through frame never makes code or a menu hard to read.
+  const AREAS = ["sidebar", "topbar", "botList", "conversation", "inspector", "composer"];
+  // The six window materials, shown first in the picker.
+  const WINDOW_MATERIALS = ["smoked", "frosted", "obsidian", "chrome", "pearl", "solid"];
   const READABILITY = ["auto", "always", "off"];
   const LAYOUT_MODES = ["default", "island", "full"];
   const LAYOUT_WIDTH = [520, 1400, 792];
@@ -94,26 +103,34 @@
       opacity: 10, blur: 1, saturation: 110, borderWidth: 1, borderOpacity: 26, radius: 16,
       specular: 45, innerGlow: 12, shadow: 18, shadowSoftness: 36,
     }),
-    preset("frosted", "Frosted glass", "Soft and diffused", {
-      opacity: 46, blur: 22, saturation: 135, brightness: 104, borderWidth: 1, borderOpacity: 14,
-      radius: 14, specular: 14, grain: 8, shadow: 14,
+    preset("smoked", "Smoked glass", "Graphite, silver rim", {
+      opacity: 62, blur: 16, saturation: 85, brightness: 70, contrast: 108, tint: "#16181d",
+      tintStrength: 72, borderWidth: 1, borderColor: "#d4dae3", borderOpacity: 20, radius: 14,
+      specular: 12, rim: 10, shadow: 18,
     }),
-    preset("smoked", "Smoked glass", "Dark tinted", {
-      opacity: 58, blur: 10, saturation: 80, brightness: 62, contrast: 110, tint: "#07080b",
-      tintStrength: 70, borderWidth: 1, borderOpacity: 10, radius: 12, specular: 8,
+    preset("frosted", "Frosted glass", "Cloudy blue-gray", {
+      opacity: 44, blur: 28, saturation: 130, brightness: 104, tint: "#8394aa", tintStrength: 24,
+      borderWidth: 1, borderOpacity: 14, radius: 16, specular: 12, grain: 6, shadow: 16, shadowSoftness: 48,
+    }),
+    preset("obsidian", "Soft obsidian", "Matte charcoal", {
+      opacity: 96, blur: 0, tint: "#16171a", tintStrength: 100, borderWidth: 1, borderOpacity: 7,
+      radius: 10, rim: 14, specular: 4, shadow: 38, shadowSoftness: 40,
+    }),
+    preset("chrome", "Dark chrome", "Metal-lit frame", {
+      opacity: 92, blur: 6, contrast: 105, tint: "#0b0c0e", tintStrength: 100, borderWidth: 1,
+      borderColor: "#c8d0db", borderOpacity: 34, radius: 12, specular: 42, rim: 24, shadow: 30, shadowSoftness: 30,
+    }),
+    preset("pearl", "Pearl", "Smoky lavender", {
+      opacity: 50, blur: 20, saturation: 118, tint: "#9b91b6", tintStrength: 28, borderWidth: 1,
+      borderColor: "#efe6ff", borderOpacity: 26, radius: 18, iridescence: 22, specular: 20, rim: 8, speed: 16,
+    }),
+    preset("solid", "Solid", "Quiet and opaque", {
+      opacity: 100, blur: 0, saturation: 100, borderWidth: 1, borderOpacity: 10, radius: 12, shadow: 10, shadowSoftness: 24,
     }),
     preset("liquid", "Liquid glass", "Bends what is behind it", {
       opacity: 12, blur: 3, saturation: 150, brightness: 108, borderWidth: 1, borderOpacity: 30,
       radius: 26, specular: 70, refraction: 55, aberration: 30, innerGlow: 22, shadow: 26,
       shadowSoftness: 44, speed: 25,
-    }),
-    preset("obsidian", "Obsidian", "Matte black stone", {
-      opacity: 96, blur: 0, tint: "#050506", tintStrength: 100, borderWidth: 1, borderOpacity: 7,
-      radius: 8, specular: 5, shadow: 40, shadowSoftness: 28,
-    }),
-    preset("pearl", "Pearlescent", "A quiet shimmer", {
-      opacity: 52, blur: 18, saturation: 120, tint: "#d9d4e6", tintStrength: 10, borderWidth: 1,
-      borderOpacity: 22, radius: 18, iridescence: 34, specular: 26, speed: 18,
     }),
     preset("dithered", "Dithered glass", "Old pixels, new glass", {
       opacity: 34, blur: 6, saturation: 90, contrast: 112, borderWidth: 1, borderOpacity: 34,
@@ -165,15 +182,8 @@
   }
 
   /** Letters, digits, spaces and a little punctuation; nothing that could act as markup. */
-  function cleanName(value, fallback) {
-    const text = typeof value === "string" ? value : "";
-    const cleaned = text.replace(/[^\p{L}\p{N} ._'()-]/gu, "").replace(/\s+/g, " ").trim().slice(0, MAX_NAME_LENGTH);
-    return cleaned || fallback;
-  }
-
-  function cleanId(value) {
-    return typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(value) ? value : null;
-  }
+  const cleanName = appearance.cleanName;
+  const cleanId = appearance.cleanId;
 
   function validateCustomPresets(input) {
     if (!Array.isArray(input)) return [];
@@ -189,28 +199,55 @@
     return presets;
   }
 
+  const themeEntry = () => ({ preset: THEME_PRESET, material: defaultMaterial() });
+
   function defaultState() {
     const surfaces = {};
-    for (const surface of SURFACES) surfaces[surface] = { preset: THEME_PRESET, material: defaultMaterial() };
+    for (const surface of SURFACES) {
+      surfaces[surface] = AREAS.includes(surface) ? { ...themeEntry(), override: false } : themeEntry();
+    }
     return {
       version: VERSION,
-      linked: true,
       readability: "auto",
       effects: true,
       layout: { width: LAYOUT_WIDTH[2], mode: "default", compact: false, joined: true },
+      global: themeEntry(),
       surfaces,
       customPresets: [],
+      chrome: appearance.defaultChrome(),
+      hover: appearance.defaultHover(),
+      customLooks: [],
+      look: { id: null, material: null, buttons: null },
     };
   }
 
   /**
-   * Older saved shapes are brought up to the current one here, one version at a time.
-   * Version 1 is the first, so there is nothing to do yet; the hook exists so a later change
-   * never has to guess what an old file meant.
+   * Version 1 had one switch, `linked`: on, the composer, sidebar and top bar showed the
+   * conversation's material; off, each showed its own. Version 2 has "All areas" plus an
+   * override per area. The conversation's material becomes "All areas", and when the switch was
+   * off every one of those three becomes an override, so nothing on screen changes.
    */
+  function migrateFromV1(input) {
+    const surfaces = isObject(input.surfaces) ? input.surfaces : {};
+    const linked = input.linked !== false;
+    const next = { ...input, version: 2, global: surfaces.conversation, surfaces: { ...surfaces } };
+    delete next.linked;
+    next.surfaces.conversation = { ...(isObject(surfaces.conversation) ? surfaces.conversation : {}), override: false };
+    for (const area of ["composer", "sidebar", "topbar"]) {
+      next.surfaces[area] = { ...(isObject(surfaces[area]) ? surfaces[area] : {}), override: !linked };
+    }
+    return next;
+  }
+
+  /** Older saved shapes are brought up to the current one here, one version at a time. */
   function migrate(input) {
     const version = typeof input.version === "number" ? input.version : 1;
-    return { ...input, version: Math.min(version, VERSION) };
+    return version < 2 ? migrateFromV1(input) : input;
+  }
+
+  function validateEntry(input, known) {
+    const entry = isObject(input) ? input : {};
+    return { preset: known.has(entry.preset) ? entry.preset : THEME_PRESET, material: validateMaterial(entry.material) };
   }
 
   /**
@@ -218,7 +255,7 @@
    * in-range values.
    */
   function validateState(input) {
-    if (!isObject(input)) return { ok: false, error: "This is not a material settings file." };
+    if (!isObject(input)) return { ok: false, error: "This is not an appearance settings file." };
     if (typeof input.version === "number" && input.version > VERSION) {
       return { ok: false, error: "This file was made by a newer version of Recodeing." };
     }
@@ -227,7 +264,6 @@
     const customPresets = validateCustomPresets(source.customPresets);
     const known = new Set([...PRESET_IDS, ...customPresets.map((entry) => entry.id)]);
     state.customPresets = customPresets;
-    state.linked = source.linked !== false;
     state.effects = source.effects !== false;
     state.readability = READABILITY.includes(source.readability) ? source.readability : "auto";
     const layout = isObject(source.layout) ? source.layout : {};
@@ -238,21 +274,50 @@
       // On unless it was switched off: states saved before this option existed stay joined.
       joined: layout.joined !== false,
     };
+    state.global = validateEntry(source.global, known);
     const surfaces = isObject(source.surfaces) ? source.surfaces : {};
     for (const surface of SURFACES) {
-      const entry = isObject(surfaces[surface]) ? surfaces[surface] : {};
-      state.surfaces[surface] = {
-        preset: known.has(entry.preset) ? entry.preset : THEME_PRESET,
-        material: validateMaterial(entry.material),
-      };
+      const entry = validateEntry(surfaces[surface], known);
+      if (AREAS.includes(surface)) entry.override = isObject(surfaces[surface]) && surfaces[surface].override === true;
+      state.surfaces[surface] = entry;
     }
+    state.chrome = appearance.validateChrome(source.chrome);
+    state.hover = appearance.validateHover(source.hover);
+    state.customLooks = appearance.validateCustomLooks(source.customLooks, validateMaterial);
+    const lookIds = new Set([...appearance.BUILT_IN_LOOK_IDS, ...state.customLooks.map((look) => look.id)]);
+    const lookRef = (value) => (lookIds.has(value) ? value : null);
+    const look = isObject(source.look) ? source.look : {};
+    state.look = { id: lookRef(look.id), material: lookRef(look.material), buttons: lookRef(look.buttons) };
     return { ok: true, state };
   }
 
-  /** Parse and validate text from a file or the clipboard. */
+  /** The entry an area or surface shows, or null when it is drawn by the theme. */
+  function resolveSurface(state, surface) {
+    const own = state.surfaces[surface];
+    const entry = AREAS.includes(surface) && !own.override ? state.global : own;
+    return entry.preset === THEME_PRESET ? null : entry;
+  }
+
+  /** Areas that do not follow "All areas", in panel order. */
+  function overriddenAreas(state) {
+    return AREAS.filter((area) => state.surfaces[area].override);
+  }
+
+  // ---- looks ----------------------------------------------------------------------------------
+
+  const validateLook = (input) => appearance.validateLook(input, validateMaterial);
+  const LOOKS = appearance.RAW_LOOKS.map((look) => appearance.validateLook(look, validateMaterial, { builtIn: true }));
+
+  function findLook(id, customLooks) {
+    return LOOKS.find((look) => look.id === id) || (customLooks || []).find((look) => look.id === id) || null;
+  }
+
+  // ---- import and export ----------------------------------------------------------------------
+
+  /** Parse and validate text from a file: a whole appearance, one material, one look or a workspace theme. */
   function parseImport(text) {
     if (typeof text !== "string" || text.length > MAX_IMPORT_BYTES) {
-      return { ok: false, error: "That file is too large to be material settings." };
+      return { ok: false, error: "That file is too large to be appearance settings." };
     }
     let parsed;
     try {
@@ -260,6 +325,8 @@
     } catch {
       return { ok: false, error: "That file is not valid JSON." };
     }
+    const look = appearance.parseLookFile(parsed, validateMaterial);
+    if (look) return look;
     // A complete workspace theme carries its materials under `materials`.
     const candidate = isObject(parsed) && parsed.format === THEME_FORMAT && isObject(parsed.materials) ? parsed.materials : parsed;
     if (isObject(candidate) && isObject(candidate.material) && !candidate.surfaces) {
@@ -323,7 +390,8 @@
     COLOR_FIELDS,
     SURFACES,
     SURFACE_LABELS,
-    LINKED_SURFACES,
+    AREAS,
+    WINDOW_MATERIALS,
     READABILITY,
     LAYOUT_MODES,
     LAYOUT_WIDTH,
@@ -337,6 +405,11 @@
     buildWorkspaceTheme,
     parseWorkspaceTheme,
     findPreset,
+    resolveSurface,
+    overriddenAreas,
+    LOOKS,
+    findLook,
+    validateLook,
     cleanName,
     cleanId,
   };

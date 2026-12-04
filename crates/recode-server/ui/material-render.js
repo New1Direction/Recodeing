@@ -20,10 +20,12 @@
   if (!schema) return;
 
   const HOSTS = {
-    conversation: ".timeline-frame",
+    conversation: ".timeline-frame, .bots-chat",
     composer: "#composer",
     sidebar: ".rail",
     topbar: ".topbar",
+    botList: ".bots-list",
+    inspector: ".inspector, .bots-side",
   };
   // Surfaces made of many small pieces take a simpler material through root variables.
   const SIMPLE = { userMessage: "mu", code: "mc", popover: "mp" };
@@ -34,6 +36,10 @@
   const LIGHT_SURFACE = 0.55;
   const DARK_SURFACE = 0.25;
   const BAYER_4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  // The composer is where text is typed. When it follows a see-through "All areas" material it
+  // keeps at least this much fill and blur, so what is typed stays readable on any wallpaper.
+  const INPUT_MIN_OPACITY = 70;
+  const INPUT_MIN_BLUR = 12;
 
   const supports = {
     backdrop: CSS.supports("backdrop-filter", "blur(2px)") || CSS.supports("-webkit-backdrop-filter", "blur(2px)"),
@@ -145,6 +151,7 @@
       "--m-outer-glow": material.outerGlow / 100,
       "--m-inner-glow": material.innerGlow / 100,
       "--m-specular": material.specular / 100,
+      "--m-rim": material.rim / 100,
       "--m-iridescence": material.iridescence / 100,
       "--m-aberration": material.aberration / 100,
       "--m-grain-image": effects ? grainImage(material.grain / 100) : "none",
@@ -232,11 +239,13 @@
 
   // ---- state ----------------------------------------------------------------------------------
 
-  /** The material a surface shows: its own, or the conversation's while surfaces are linked. */
+  /** The material a surface shows: its own override, or "All areas". Null means the theme. */
   function resolve(state, surface) {
-    const follows = state.linked && schema.LINKED_SURFACES.includes(surface);
-    const entry = state.surfaces[follows ? "conversation" : surface];
-    return entry.preset === schema.THEME_PRESET ? null : entry;
+    const entry = schema.resolveSurface(state, surface);
+    if (!entry || surface !== "composer" || state.surfaces.composer.override) return entry;
+    const { material } = entry;
+    if (material.opacity >= INPUT_MIN_OPACITY) return entry;
+    return { ...entry, material: { ...material, opacity: INPUT_MIN_OPACITY, blur: Math.max(material.blur, INPUT_MIN_BLUR) } };
   }
 
   /** Text needs help when the panel behind it is nearly absent and does not blur much. */
@@ -342,12 +351,19 @@
     root.dataset.matCompact = layout.compact ? "on" : "off";
     root.dataset.matJoined = layout.joined ? "on" : "off";
     syncAmbient(state);
+    // Buttons, colours and hover are drawn by appearance-render.js from the same state.
+    globalThis.RecodeAppearance?.render(state);
+  }
+
+  /** Paint hosts that were added to the page after the last render (the Bots view, say). */
+  function refresh() {
+    applyHosts(current);
   }
 
   document.addEventListener("visibilitychange", () => syncAmbient(current));
   window.matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", () => render(current));
 
-  globalThis.RecodeMaterial = { render, paint, supports, needsProtection, resolve, sampleScene };
+  globalThis.RecodeMaterial = { render, refresh, paint, supports, needsProtection, resolve, sampleScene, HOSTS };
 })();
 
 // ---- One surface for the sidebar and the top bar -------------------------------------------
@@ -368,6 +384,7 @@
     "--m-border-pct",
     "--m-radius",
     "--m-specular",
+    "--m-rim",
     "--m-iridescence",
     "--m-aberration",
     "--m-dither-image",

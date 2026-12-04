@@ -1,0 +1,570 @@
+/*
+ * Hover effects.
+ *
+ * Nothing here applies until hover is chosen in the Appearance panel (`data-hv="on"` on the
+ * root); until then every control keeps the theme's own hover.
+ *
+ * Each covered element gets one decorative layer, its ::after, placed under its text and icons
+ * and over its own background. The effects are weights on that one layer: appearance-render.js
+ * sets, per kind of element, a 1 for the chosen effect and 0 for the others (--hv-nav-q and so
+ * on), and the rules below map those onto the element. So one element shows one effect, its
+ * text never moves, and its size never changes: Soft lift raises the layer, not the button.
+ *
+ * Window frames get two layers of their own (.hv-frame-glow under the content, .hv-frame-rim
+ * along the border), added by the renderer the first time the pointer enters a frame.
+ *
+ * The element lists below must match HOVER_SELECTORS in appearance-schema.js; a test checks.
+ */
+
+/* ---- which effect each kind of element shows ------------------------------------------------ */
+
+/* hover-target: nav */
+:root[data-hv="on"] :is(.rail-item, .rail-new-chat-btn, .rail-cmdk-btn, .rail-conv-item) {
+  --hv-q: var(--hv-nav-q);
+  --hv-e: var(--hv-nav-e);
+  --hv-s: var(--hv-nav-s);
+  --hv-l: var(--hv-nav-l);
+  --hv-i: var(--hv-nav-i);
+  --hv-w: var(--hv-nav-w);
+  --hv-anim: var(--hv-nav-anim);
+}
+
+/* hover-target: toolbar */
+:root[data-hv="on"] :is(.topbar .button, .bots-head .button) {
+  --hv-q: var(--hv-toolbar-q);
+  --hv-e: var(--hv-toolbar-e);
+  --hv-s: var(--hv-toolbar-s);
+  --hv-l: var(--hv-toolbar-l);
+  --hv-i: var(--hv-toolbar-i);
+  --hv-w: var(--hv-toolbar-w);
+  --hv-anim: var(--hv-toolbar-anim);
+}
+
+/* hover-target: tabs */
+:root[data-hv="on"] :is(.font-pill, .orch-subtab, .bots-tab, .bots-chip, .aside-tab-pill, .editor-tab) {
+  --hv-q: var(--hv-tabs-q);
+  --hv-e: var(--hv-tabs-e);
+  --hv-s: var(--hv-tabs-s);
+  --hv-l: var(--hv-tabs-l);
+  --hv-i: var(--hv-tabs-i);
+  --hv-w: var(--hv-tabs-w);
+  --hv-anim: var(--hv-tabs-anim);
+}
+
+/* hover-target: rows */
+:root[data-hv="on"]
+  :is(
+    .bots-item,
+    .bots-card,
+    .thread-card,
+    .cmdk-item,
+    .slash-item,
+    .files-tree-item,
+    .workspace-item,
+    .provider-row,
+    .swarm-card,
+    .receipt-card,
+    .inspector-card,
+    .wallpaper-item,
+    .ms-preset,
+    .ap-look
+  ) {
+  --hv-q: var(--hv-rows-q);
+  --hv-e: var(--hv-rows-e);
+  --hv-s: var(--hv-rows-s);
+  --hv-l: var(--hv-rows-l);
+  --hv-i: var(--hv-rows-i);
+  --hv-w: var(--hv-rows-w);
+  --hv-anim: var(--hv-rows-anim);
+}
+
+/* Sample buttons in the panel show one effect each, whatever is chosen. */
+.hv-demo {
+  --hv-q: 0;
+  --hv-e: 0;
+  --hv-s: 0;
+  --hv-l: 0;
+  --hv-i: 0;
+  --hv-w: 0;
+  --hv-anim: none;
+  --hv-k: 1;
+}
+
+.hv-demo[data-effect="quiet"] {
+  --hv-q: 1;
+}
+
+.hv-demo[data-effect="edge"] {
+  --hv-e: 1;
+}
+
+.hv-demo[data-effect="spotlight"] {
+  --hv-s: 1;
+}
+
+.hv-demo[data-effect="lift"] {
+  --hv-l: 1;
+}
+
+.hv-demo[data-effect="inset"] {
+  --hv-i: 1;
+}
+
+.hv-demo[data-effect="sheen"] {
+  --hv-w: 1;
+  --hv-anim: hv-sheen;
+}
+
+/* ---- the shared layer -------------------------------------------------------------------- */
+
+/* Zero specificity: an element that already sets its own position keeps it. */
+:where(:root[data-hv="on"])
+  :where(
+    .rail-item,
+    .rail-new-chat-btn,
+    .rail-cmdk-btn,
+    .rail-conv-item,
+    .topbar .button,
+    .bots-head .button,
+    .font-pill,
+    .orch-subtab,
+    .bots-tab,
+    .bots-chip,
+    .aside-tab-pill,
+    .editor-tab,
+    .bots-item,
+    .bots-card,
+    .thread-card,
+    .cmdk-item,
+    .slash-item,
+    .files-tree-item,
+    .workspace-item,
+    .provider-row,
+    .swarm-card,
+    .receipt-card,
+    .inspector-card,
+    .wallpaper-item,
+    .ms-preset,
+    .ap-look
+  ),
+:where(.hv-demo) {
+  position: relative;
+  isolation: isolate;
+}
+
+:root[data-hv="on"]
+  :is(
+    .rail-item,
+    .rail-new-chat-btn,
+    .rail-cmdk-btn,
+    .rail-conv-item,
+    .topbar .button,
+    .bots-head .button,
+    .font-pill,
+    .orch-subtab,
+    .bots-tab,
+    .bots-chip,
+    .aside-tab-pill,
+    .editor-tab,
+    .bots-item,
+    .bots-card,
+    .thread-card,
+    .cmdk-item,
+    .slash-item,
+    .files-tree-item,
+    .workspace-item,
+    .provider-row,
+    .swarm-card,
+    .receipt-card,
+    .inspector-card,
+    .wallpaper-item,
+    .ms-preset,
+    .ap-look
+  ) {
+  /* The theme's own hover fill steps aside, so each element shows one effect. */
+  --surface-hover: transparent;
+}
+
+:root[data-hv="on"]
+  :is(
+    .rail-item,
+    .rail-new-chat-btn,
+    .rail-cmdk-btn,
+    .rail-conv-item,
+    .topbar .button,
+    .bots-head .button,
+    .font-pill,
+    .orch-subtab,
+    .bots-tab,
+    .bots-chip,
+    .aside-tab-pill,
+    .editor-tab,
+    .bots-item,
+    .bots-card,
+    .thread-card,
+    .cmdk-item,
+    .slash-item,
+    .files-tree-item,
+    .workspace-item,
+    .provider-row,
+    .swarm-card,
+    .receipt-card,
+    .inspector-card,
+    .wallpaper-item,
+    .ms-preset,
+    .ap-look
+  )::after,
+.hv-demo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background-image:
+    /* Glass spotlight: a soft reflection where the pointer is, inside the rounded shape. */
+    radial-gradient(
+      circle 58px at var(--hv-x, 50%) var(--hv-y, 50%),
+      rgb(var(--hv-glow-rgb, 255 255 255) / calc(0.2 * var(--hv-s) * var(--hv-k, 1))),
+      transparent 72%
+    ),
+    /* Silver sheen: a band of light parked outside the element until it sweeps across. */
+    linear-gradient(
+      100deg,
+      transparent 32%,
+      rgb(var(--hv-glow-rgb, 255 255 255) / calc(0.3 * var(--hv-w) * var(--hv-k, 1))) 50%,
+      transparent 68%
+    ),
+    /* Quiet and Soft lift: a brighter surface. */
+    linear-gradient(
+      rgb(var(--hv-glow-rgb, 255 255 255) / calc((0.07 * var(--hv-q) + 0.05 * var(--hv-l)) * var(--hv-k, 1))),
+      rgb(var(--hv-glow-rgb, 255 255 255) / calc((0.07 * var(--hv-q) + 0.05 * var(--hv-l)) * var(--hv-k, 1)))
+    ),
+    /* Inset: a darker, recessed surface. */
+    linear-gradient(rgb(0 0 0 / calc(0.16 * var(--hv-i) * var(--hv-k, 1))), rgb(0 0 0 / calc(0.16 * var(--hv-i) * var(--hv-k, 1))));
+  background-size:
+    100% 100%,
+    260% 100%,
+    100% 100%,
+    100% 100%;
+  background-position:
+    0 0,
+    130% 0,
+    0 0,
+    0 0;
+  background-repeat: no-repeat;
+  box-shadow:
+    /* Quiet: a brighter edge. Edge light: a lit rim. Inset: a brighter inner rim. */
+    inset 0 0 0 1px
+      rgb(
+        var(--hv-glow-rgb, 255 255 255) /
+          calc((0.12 * var(--hv-q) + 0.22 * var(--hv-e) + 0.2 * var(--hv-i)) * var(--hv-k, 1))
+      ),
+    /* Edge light catches the top edge most. */
+    inset 0 1px 0 rgb(var(--hv-glow-rgb, 255 255 255) / calc(0.32 * var(--hv-e) * var(--hv-k, 1))),
+    /* Inset: the surface sinks. */
+    inset 0 2px 5px rgb(0 0 0 / calc(0.42 * var(--hv-i) * var(--hv-k, 1))),
+    /* Soft lift: a small shadow below the raised layer. */
+    0 calc(3px * var(--hv-l)) calc(8px * var(--hv-l)) rgb(0 0 0 / calc(0.34 * var(--hv-l) * var(--hv-k, 1)));
+  transition:
+    opacity var(--hv-dur, 180ms) ease,
+    transform var(--hv-dur, 180ms) ease;
+}
+
+:root[data-hv="on"]
+  :is(
+    .rail-item,
+    .rail-new-chat-btn,
+    .rail-cmdk-btn,
+    .rail-conv-item,
+    .topbar .button,
+    .bots-head .button,
+    .font-pill,
+    .orch-subtab,
+    .bots-tab,
+    .bots-chip,
+    .aside-tab-pill,
+    .editor-tab,
+    .bots-item,
+    .bots-card,
+    .thread-card,
+    .cmdk-item,
+    .slash-item,
+    .files-tree-item,
+    .workspace-item,
+    .provider-row,
+    .swarm-card,
+    .receipt-card,
+    .inspector-card,
+    .wallpaper-item,
+    .ms-preset,
+    .ap-look
+  ):hover::after,
+.hv-demo:hover::after {
+  opacity: 1;
+  transform: translateY(calc(var(--hv-l) * -1px));
+  animation: var(--hv-anim, none) calc(var(--hv-dur, 180ms) * 4) ease-out 1;
+}
+
+@keyframes hv-sheen {
+  from {
+    background-position:
+      0 0,
+      130% 0,
+      0 0,
+      0 0;
+  }
+  to {
+    background-position:
+      0 0,
+      -30% 0,
+      0 0,
+      0 0;
+  }
+}
+
+/* ---- pressed, focus and disabled: fixed, and distinct from hover -------------------------- */
+
+/* Pressed: compressed, whatever the hover effect. */
+:root[data-hv="on"]
+  :is(
+    .rail-item,
+    .rail-new-chat-btn,
+    .rail-cmdk-btn,
+    .rail-conv-item,
+    .topbar .button,
+    .bots-head .button,
+    .font-pill,
+    .orch-subtab,
+    .bots-tab,
+    .bots-chip,
+    .aside-tab-pill,
+    .editor-tab,
+    .bots-item,
+    .bots-card,
+    .thread-card,
+    .cmdk-item,
+    .slash-item,
+    .files-tree-item,
+    .workspace-item,
+    .provider-row,
+    .swarm-card,
+    .receipt-card,
+    .wallpaper-item,
+    .ms-preset,
+    .ap-look
+  ):active::after,
+.hv-demo:active::after {
+  opacity: 1;
+  transform: none;
+  animation: none;
+  background-image: linear-gradient(rgb(0 0 0 / 0.16), rgb(0 0 0 / 0.16));
+  box-shadow:
+    inset 0 1px 3px rgb(0 0 0 / 0.48),
+    inset 0 0 0 1px rgb(255 255 255 / 0.05);
+  transition-duration: 40ms;
+}
+
+/* Keyboard focus: a steady outline in the accent, never animated, never hidden by hover. */
+:root[data-hv="on"]
+  :is(
+    .rail-item,
+    .rail-new-chat-btn,
+    .rail-cmdk-btn,
+    .rail-conv-item,
+    .topbar .button,
+    .bots-head .button,
+    .font-pill,
+    .orch-subtab,
+    .bots-tab,
+    .bots-chip,
+    .aside-tab-pill,
+    .editor-tab,
+    .bots-item,
+    .thread-card,
+    .cmdk-item,
+    .files-tree-item,
+    .workspace-item,
+    .provider-row,
+    .wallpaper-item,
+    .ms-preset,
+    .ap-look
+  ):focus-visible,
+.hv-demo:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+  transition: none;
+}
+
+/* Disabled: no hover at all, so it never looks ready to use. */
+:root[data-hv="on"] :is(.rail-item, .rail-new-chat-btn, .topbar .button, .bots-head .button, .font-pill, .bots-tab, .orch-subtab):is(
+    :disabled,
+    [aria-disabled="true"]
+  )::after,
+.hv-demo:disabled::after {
+  display: none;
+}
+
+:root[data-hv="on"] :is(.rail-item, .rail-new-chat-btn, .topbar .button, .bots-head .button, .font-pill, .bots-tab, .orch-subtab):is(
+    :disabled,
+    [aria-disabled="true"]
+  ),
+.hv-demo:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  filter: saturate(0.4);
+}
+
+/* Off: the theme's hover with no animation at all. */
+:root[data-hv-off~="nav"] :is(.rail-item, .rail-new-chat-btn, .rail-cmdk-btn, .rail-conv-item),
+:root[data-hv-off~="toolbar"] :is(.topbar .button, .bots-head .button),
+:root[data-hv-off~="tabs"] :is(.font-pill, .orch-subtab, .bots-tab, .bots-chip, .aside-tab-pill, .editor-tab) {
+  transition: none !important;
+}
+
+/* ---- window frames --------------------------------------------------------------------------- */
+
+.hv-frame-host {
+  isolation: isolate;
+}
+
+.hv-frame-host.hv-frame-relative {
+  position: relative;
+}
+
+.hv-frame-glow,
+.hv-frame-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity calc(var(--hv-dur, 180ms) * 2) ease;
+}
+
+:root:not([data-hv="on"]) :is(.hv-frame-glow, .hv-frame-rim),
+:root[data-hv-off~="frames"] :is(.hv-frame-glow, .hv-frame-rim) {
+  display: none;
+}
+
+/* Under the content: a faint reflection near the pointer, a recess, or a deeper shadow. */
+.hv-frame-glow {
+  z-index: -1;
+  background-image:
+    radial-gradient(
+      circle 240px at var(--hv-x, 50%) var(--hv-y, 50%),
+      rgb(var(--hv-glow-rgb, 255 255 255) / calc(0.06 * var(--hv-frames-s) * var(--hv-k, 1))),
+      transparent 70%
+    ),
+    linear-gradient(
+      rgb(0 0 0 / calc(0.08 * var(--hv-frames-i) * var(--hv-k, 1))),
+      rgb(0 0 0 / calc(0.08 * var(--hv-frames-i) * var(--hv-k, 1)))
+    );
+  box-shadow:
+    inset 0 0 28px rgb(0 0 0 / calc(0.32 * var(--hv-frames-i) * var(--hv-k, 1))),
+    0 calc(14px * var(--hv-frames-l)) calc(38px * var(--hv-frames-l)) rgb(0 0 0 / calc(0.24 * var(--hv-frames-l) * var(--hv-k, 1)));
+}
+
+/* Along the border only: the layer is masked to a one-pixel ring. Edge light lights the part of
+   the ring nearest the pointer; Silver sheen runs once along it; Quiet and Inset brighten it. */
+.hv-frame-rim {
+  z-index: 3;
+  padding: 1px;
+  background-image:
+    radial-gradient(
+      circle 150px at var(--hv-x, 50%) var(--hv-y, 50%),
+      rgb(var(--hv-glow-rgb, 255 255 255) / calc(0.75 * var(--hv-frames-e) * var(--hv-k, 1))),
+      transparent 70%
+    ),
+    linear-gradient(
+      100deg,
+      transparent 42%,
+      rgb(var(--hv-glow-rgb, 255 255 255) / calc(0.6 * var(--hv-frames-w) * var(--hv-k, 1))) 50%,
+      transparent 58%
+    ),
+    linear-gradient(
+      rgb(var(--hv-glow-rgb, 255 255 255) / calc((0.16 * var(--hv-frames-q) + 0.22 * var(--hv-frames-i)) * var(--hv-k, 1))),
+      rgb(var(--hv-glow-rgb, 255 255 255) / calc((0.16 * var(--hv-frames-q) + 0.22 * var(--hv-frames-i)) * var(--hv-k, 1)))
+    );
+  background-size:
+    100% 100%,
+    300% 100%,
+    100% 100%;
+  background-position:
+    0 0,
+    150% 0,
+    0 0;
+  background-repeat: no-repeat;
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+}
+
+.hv-frame-host:hover > :is(.hv-frame-glow, .hv-frame-rim) {
+  opacity: 1;
+}
+
+.hv-frame-host:hover > .hv-frame-rim {
+  animation: var(--hv-frames-anim, none) calc(var(--hv-dur, 180ms) * 6) ease-out 1;
+}
+
+@keyframes hv-frame-sheen {
+  from {
+    background-position:
+      0 0,
+      150% 0,
+      0 0;
+  }
+  to {
+    background-position:
+      0 0,
+      -50% 0,
+      0 0;
+  }
+}
+
+/* A sample frame in the panel shows the frame version of its effect. */
+.hv-demo.is-frame::after {
+  display: none;
+}
+
+.hv-demo.is-frame > .hv-frame-rim,
+.hv-demo.is-frame > .hv-frame-glow {
+  --hv-frames-q: var(--hv-q);
+  --hv-frames-e: var(--hv-e);
+  --hv-frames-s: var(--hv-s);
+  --hv-frames-l: var(--hv-l);
+  --hv-frames-i: var(--hv-i);
+  --hv-frames-w: var(--hv-w);
+  --hv-frames-anim: var(--hv-frame-anim, none);
+  display: block;
+}
+
+.hv-demo.is-frame[data-effect="sheen"] {
+  --hv-frame-anim: hv-frame-sheen;
+}
+
+.hv-demo.is-frame:hover > :is(.hv-frame-glow, .hv-frame-rim) {
+  opacity: 1;
+}
+
+.hv-demo.is-frame:hover > .hv-frame-rim {
+  animation: var(--hv-frames-anim, none) calc(var(--hv-dur, 180ms) * 6) ease-out 1;
+}
+
+/* ---- motion preferences ---------------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-hv="on"] *::after,
+  .hv-demo::after,
+  .hv-frame-glow,
+  .hv-frame-rim {
+    transition-duration: 0.01ms !important;
+    animation: none !important;
+  }
+}
