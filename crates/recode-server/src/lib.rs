@@ -459,8 +459,13 @@ fn router(state: Arc<Shared>) -> Router {
             "/appearance-hover-panel.js",
             get(appearance_assets::hover_panel_js),
         )
+        .route("/appearance-presets.js", get(appearance_assets::presets_js))
         .route("/appearance.css", get(appearance_assets::appearance_css))
         .route("/appearance-panel.css", get(appearance_assets::panel_css))
+        .route(
+            "/appearance-presets.css",
+            get(appearance_assets::presets_css),
+        )
         .route("/hover.css", get(appearance_assets::hover_css))
         .route(
             "/wallpaper-stills.js",

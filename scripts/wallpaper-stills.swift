@@ -1,23 +1,40 @@
-// Draws a still of every built-in wallpaper scene in WebKit (the engine of the macOS app) and
-// writes them as wallpaper-stills.js. Run through scripts/build-wallpaper-stills.sh.
-// Usage: wallpaper-stills <wallpaper-scenes.js> <output.js>
+// Draws a still of every built-in wallpaper scene in WebKit (the engine of the macOS app), and one
+// of each appearance preset's wallpaper in the preset's own colours, and writes them as
+// wallpaper-stills.js. Run through scripts/build-wallpaper-stills.sh.
+// Usage: wallpaper-stills <wallpaper-scenes.js> <appearance-presets.js> <theme-colors.json> <output.js>
 import Cocoa
 import WebKit
 
 let args = CommandLine.arguments
-guard args.count == 3 else {
-    FileHandle.standardError.write("usage: wallpaper-stills <wallpaper-scenes.js> <output.js>\n".data(using: .utf8)!)
+guard args.count == 5 else {
+    FileHandle.standardError.write(
+        "usage: wallpaper-stills <wallpaper-scenes.js> <appearance-presets.js> <theme-colors.json> <output.js>\n".data(using: .utf8)!)
     exit(64)
 }
 let scenesPath = URL(fileURLWithPath: args[1])
-let outputPath = URL(fileURLWithPath: args[2])
+let presetsPath = URL(fileURLWithPath: args[2])
+let themeColorsText = (try? String(contentsOfFile: args[3], encoding: .utf8)) ?? ""
+let outputPath = URL(fileURLWithPath: args[4])
 
-// The stills' size and colours: the picker's tile size at 2x, and the dashboard's default colours.
+// Scene stills: the picker's tile size at 2x, in the dashboard's default colours. Preset stills:
+// the preset card's size, in the colours of the preset's theme, keyed by what they were drawn from.
 let draw = """
 const colors = { bg: [0.04, 0.05, 0.07], a: [0.29, 0.87, 0.5], b: [0.65, 0.55, 0.98] };
-const stills = {};
-for (const scene of RecodeScenes.list()) stills[scene.id] = RecodeScenes.thumbnail(scene.id, colors, 240, 135);
-return JSON.stringify(stills);
+const scenes = {};
+for (const scene of RecodeScenes.list()) scenes[scene.id] = RecodeScenes.thumbnail(scene.id, colors, 240, 135);
+const themes = JSON.parse(themeColors);
+const kit = RecodeAppearancePresets;
+const presets = {};
+for (const preset of kit.PRESETS) {
+  const theme = themes[preset.theme];
+  if (!theme) throw new Error(`preset ${preset.id}: no theme ${preset.theme}`);
+  const tones = { bg: kit.channels(theme.bg), a: kit.channels(theme.accent), b: kit.channels(theme.secondary) };
+  presets[preset.id] = {
+    key: kit.stillKey(preset, theme),
+    url: RecodeScenes.thumbnail(preset.wallpaper.scene, tones, kit.STILL_WIDTH, kit.STILL_HEIGHT),
+  };
+}
+return JSON.stringify({ scenes, presets });
 """
 
 func fail(_ message: String) -> Never {
@@ -52,7 +69,8 @@ final class Drawer: NSObject, WKNavigationDelegate {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try FileManager.default.copyItem(at: scenesPath, to: folder.appendingPathComponent("scenes.js"))
-            let page = "<!doctype html><meta charset=\"utf-8\"><script src=\"scenes.js\"></script>"
+            try FileManager.default.copyItem(at: presetsPath, to: folder.appendingPathComponent("presets.js"))
+            let page = "<!doctype html><meta charset=\"utf-8\"><script src=\"scenes.js\"></script><script src=\"presets.js\"></script>"
             let pageURL = folder.appendingPathComponent("index.html")
             try page.write(to: pageURL, atomically: true, encoding: .utf8)
             web.loadFileURL(pageURL, allowingReadAccessTo: folder)
@@ -62,11 +80,13 @@ final class Drawer: NSObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        web.callAsyncJavaScript(draw, arguments: [:], in: nil, in: .page) { result in
+        web.callAsyncJavaScript(draw, arguments: ["themeColors": themeColorsText], in: nil, in: .page) { result in
             defer { try? FileManager.default.removeItem(at: self.folder) }
             guard case .success(let value) = result, let text = value as? String,
                   let data = text.data(using: .utf8),
-                  let stills = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                  let drawn = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let stills = drawn["scenes"] as? [String: Any],
+                  let presets = drawn["presets"] as? [String: [String: Any]] else {
                 fail("drawing failed: \(result)")
             }
             var lines = [
@@ -83,12 +103,22 @@ final class Drawer: NSObject, WKNavigationDelegate {
                 lines.append("  \"\(id)\": \"\(url)\",")
             }
             lines.append("};")
+            lines.append("// Each preset's wallpaper in the preset's colours; `key` is what it was drawn from.")
+            lines.append("globalThis.RecodePresetStills = {")
+            for id in presets.keys.sorted() {
+                guard let entry = presets[id], let key = entry["key"] as? String, let url = entry["url"] as? String,
+                      url.hasPrefix("data:image/jpeg;base64,") else {
+                    fail("preset \(id) drew no still")
+                }
+                lines.append("  \"\(id)\": { key: \"\(key)\", url: \"\(url)\" },")
+            }
+            lines.append("};")
             do {
                 try (lines.joined(separator: "\n") + "\n").write(to: outputPath, atomically: true, encoding: .utf8)
             } catch {
                 fail("cannot write \(outputPath.path): \(error)")
             }
-            print("Wrote \(stills.count) stills to \(outputPath.path)")
+            print("Wrote \(stills.count) scene stills and \(presets.count) preset stills to \(outputPath.path)")
             exit(0)
         }
     }

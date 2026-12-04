@@ -101,8 +101,11 @@ The picker's stills are drawn ahead of time by `scripts/build-wallpaper-stills.s
 each scene in WebKit, the app's engine, in a window that is never shown) into
 `wallpaper-stills.js`, about 430 KB of small JPEGs. Drawing all 24 in the page took about 0.75 s of
 main-thread time in Safari's engine, which made the Appearance menu stutter when it opened, and
-drawn in slices left the tiles filling in for seconds. Run the script after adding or changing a
-scene; a test fails while a scene has no still.
+drawn in slices left the tiles filling in for seconds. The same script draws each appearance
+preset's wallpaper, larger and in the colours of the preset's theme (read from
+`crates/recode-core/src/theme.rs` by `scripts/theme-colors.cjs`), about 350 KB more. Run it after
+adding or changing a scene or a preset; a test fails while a scene or preset has no still, or a
+preset's still was drawn from colours that have since changed.
 
 **Limits:** the stills use the dashboard's default colours, so a scene that takes its colours from
 the theme shows them in the picker, not the current theme's. The picker no longer finds out

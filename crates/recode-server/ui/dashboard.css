@@ -1920,7 +1920,8 @@ del.diff-del {
   position: fixed;
   top: 56px;
   right: 16px;
-  width: min(432px, calc(100vw - 24px));
+  /* 100% of the visible area: 100vw would count a page scrollbar and push the menu off the left. */
+  width: min(432px, calc(100% - 32px));
   max-height: calc(100vh - 76px);
   overflow-y: auto;
   scrollbar-gutter: stable;
@@ -1931,6 +1932,7 @@ del.diff-del {
   box-shadow: var(--shadow);
   padding: 16px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* shrink to the menu, not to the widest row */
   gap: 14px;
 }
 

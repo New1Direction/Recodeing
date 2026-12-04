@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="/appearance.css" />
     <link rel="stylesheet" href="/hover.css" />
     <link rel="stylesheet" href="/appearance-panel.css" />
+    <link rel="stylesheet" href="/appearance-presets.css" />
     <link rel="stylesheet" href="/models-panel.css" />
     <link rel="stylesheet" href="/bots.css" />
     <script src="/receipt.js" defer></script>
@@ -27,6 +28,7 @@
     <script src="/appearance-gallery.js" defer></script>
     <script src="/appearance-sections.js" defer></script>
     <script src="/appearance-hover-panel.js" defer></script>
+    <script src="/appearance-presets.js" defer></script>
     <script src="/models-panel.js" defer></script>
     <script src="/commands.js" defer></script>
     <script src="/webmcp.js" defer></script>
@@ -3041,95 +3043,109 @@
         </div>
       </div>
 
-      <div class="theme-pop-section wp-section" id="wallpaper-controls"></div>
+      <div class="theme-pop-section" id="appearance-presets"></div>
 
-      <div class="theme-pop-section" id="material-studio"></div>
+      <details class="theme-pop-more" id="appearance-customize">
+        <summary><span>Customize</span><small>Wallpaper, glass, colours, fonts and mods</small></summary>
+        <details class="theme-pop-group" name="appearance-customize">
+          <summary><span>Wallpaper</span><small>24 live scenes or your own file</small></summary>
+          <div class="theme-pop-section wp-section" id="wallpaper-controls"></div>
+        </details>
+        <details class="theme-pop-group" name="appearance-customize">
+          <summary><span>Glass &amp; buttons</span><small>Looks, areas, buttons, hover</small></summary>
+          <div class="theme-pop-section" id="material-studio"></div>
+        </details>
+        <details class="theme-pop-group" name="appearance-customize">
+          <summary><span>Colours &amp; fonts</span><small>Themes, backdrop, typography</small></summary>
+          <div class="theme-pop-section">
+            <div class="theme-pop-label">
+              <span>Themes</span>
+              <span class="theme-pop-hint" id="theme-count">14 built-in</span>
+            </div>
+            <div class="font-pills" id="theme-filter-pills">
+              <button type="button" class="font-pill active" data-theme-filter="all">
+                All
+              </button>
+              <button type="button" class="font-pill" data-theme-filter="animated">
+                ✦ Scenes
+              </button>
+              <button type="button" class="font-pill" data-theme-filter="classic">
+                Classic
+              </button>
+            </div>
+            <div class="theme-grid" id="theme-grid"></div>
+          </div>
 
-      <div class="theme-pop-section">
-        <div class="theme-pop-label">
-          <span>Themes</span>
-          <span class="theme-pop-hint" id="theme-count">14 built-in</span>
-        </div>
-        <div class="font-pills" id="theme-filter-pills">
-          <button type="button" class="font-pill active" data-theme-filter="all">
-            All
-          </button>
-          <button type="button" class="font-pill" data-theme-filter="animated">
-            ✦ Scenes
-          </button>
-          <button type="button" class="font-pill" data-theme-filter="classic">
-            Classic
-          </button>
-        </div>
-        <div class="theme-grid" id="theme-grid"></div>
-      </div>
+          <div class="theme-pop-section" id="backdrop-controls">
+            <div class="theme-pop-label">
+              <span>Backdrop &amp; Lighting</span>
+            </div>
+            <label class="ascii-toggle-row">
+              <input type="checkbox" id="backdrop-toggle" checked />
+              <span>Animated backdrop</span>
+            </label>
+            <div class="font-pills" id="scene-time-pills">
+              <button type="button" class="font-pill active" data-scene-time="auto">
+                Auto
+              </button>
+              <button type="button" class="font-pill" data-scene-time="dawn">
+                Dawn
+              </button>
+              <button type="button" class="font-pill" data-scene-time="day">
+                Day
+              </button>
+              <button type="button" class="font-pill" data-scene-time="sunset">
+                Sunset
+              </button>
+              <button type="button" class="font-pill" data-scene-time="night">
+                Night
+              </button>
+            </div>
+          </div>
 
-      <div class="theme-pop-section" id="backdrop-controls">
-        <div class="theme-pop-label">
-          <span>Backdrop &amp; Lighting</span>
-        </div>
-        <label class="ascii-toggle-row">
-          <input type="checkbox" id="backdrop-toggle" checked />
-          <span>Animated backdrop</span>
-        </label>
-        <div class="font-pills" id="scene-time-pills">
-          <button type="button" class="font-pill active" data-scene-time="auto">
-            Auto
-          </button>
-          <button type="button" class="font-pill" data-scene-time="dawn">
-            Dawn
-          </button>
-          <button type="button" class="font-pill" data-scene-time="day">
-            Day
-          </button>
-          <button type="button" class="font-pill" data-scene-time="sunset">
-            Sunset
-          </button>
-          <button type="button" class="font-pill" data-scene-time="night">
-            Night
-          </button>
-        </div>
-      </div>
+          <div class="theme-pop-section">
+            <div class="theme-pop-label">
+              <span>Typography</span>
+            </div>
+            <div class="font-pills" id="font-pills">
+              <button type="button" class="font-pill active" data-font="clean-sans">
+                Clean Sans
+              </button>
+              <button type="button" class="font-pill" data-font="geometric">
+                Geometric
+              </button>
+              <button type="button" class="font-pill" data-font="editorial">
+                Editorial
+              </button>
+              <button type="button" class="font-pill" data-font="studio-mono">
+                Studio Mono
+              </button>
+            </div>
+          </div>
 
-      <div class="theme-pop-section">
-        <div class="theme-pop-label">
-          <span>Typography</span>
-        </div>
-        <div class="font-pills" id="font-pills">
-          <button type="button" class="font-pill active" data-font="clean-sans">
-            Clean Sans
-          </button>
-          <button type="button" class="font-pill" data-font="geometric">
-            Geometric
-          </button>
-          <button type="button" class="font-pill" data-font="editorial">
-            Editorial
-          </button>
-          <button type="button" class="font-pill" data-font="studio-mono">
-            Studio Mono
-          </button>
-        </div>
-      </div>
+          <label class="ascii-toggle-row">
+            <input type="checkbox" id="ascii-toggle" checked />
+            <span>Show custom ASCII banner when idle</span>
+          </label>
+        </details>
+        <details class="theme-pop-group" name="appearance-customize">
+          <summary><span>Mods</span><small>Prompt presets and theme files</small></summary>
+          <div class="theme-pop-section">
+            <div class="theme-pop-label">
+              <span>Loaded mods</span>
+              <span class="theme-pop-hint" id="mods-count">0 active</span>
+            </div>
+            <div class="mods-list" id="mods-list">
+              <p class="mods-empty">Drop themes or prompt presets below.</p>
+            </div>
+          </div>
 
-      <label class="ascii-toggle-row">
-        <input type="checkbox" id="ascii-toggle" checked />
-        <span>Show custom ASCII banner when idle</span>
-      </label>
-
-      <div class="theme-pop-section">
-        <div class="theme-pop-label">
-          <span>Loaded mods</span>
-          <span class="theme-pop-hint" id="mods-count">0 active</span>
-        </div>
-        <div class="mods-list" id="mods-list">
-          <p class="mods-empty">Drop themes or prompt presets below.</p>
-        </div>
-      </div>
-
-      <div class="theme-pop-footer">
-        <span class="theme-pop-label">Add Recode or Claude Code themes</span>
-        <code class="themes-path" id="themes-path-hint">~/.config/recode/themes/*.json · ~/.claude/themes/*.json</code>
-      </div>
+          <div class="theme-pop-footer">
+            <span class="theme-pop-label">Add Recode or Claude Code themes</span>
+            <code class="themes-path" id="themes-path-hint">~/.config/recode/themes/*.json · ~/.claude/themes/*.json</code>
+          </div>
+        </details>
+      </details>
     </aside>
 
     <aside
