@@ -539,6 +539,11 @@
         (value) => value.effects,
         (next, on) => (next.effects = on),
       ),
+      toggleRow(
+        "Snow above the message box (the pile shows how full the context is)",
+        (value) => value.snow,
+        (next, on) => (next.snow = on),
+      ),
       selectRow(
         "Protect text",
         [

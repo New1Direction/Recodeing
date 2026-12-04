@@ -117,6 +117,10 @@ rejoins the running chat. Open the same checkout as the project and the agent ca
 page you are using, and you see each change on ⌘R. A **Live UI** pill in the top bar says the
 mode is on, and the terminal or the app's log names the folder.
 
+To change a value yourself, ⌥-click the part of the page: **Pick and Set** lists the rules that
+style it with file and line, and **Save** writes your values into that rule in the folder's
+file. See [Pick and Set](MATERIALS.md#pick-and-set).
+
 **Limits:** Live UI covers the page only. A change to the server, the agent or the Mac app still
 needs a rebuild, and the page's files must match the running build: a page that calls an API
 this build lacks fails the same way a mismatched release would. The folder is checked once at

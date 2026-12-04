@@ -2986,6 +2986,7 @@ function showMeter(event) {
     ui["context-label"].hidden = !hasContext;
   }
   ui["context-bar"].style.width = pct !== null ? `${pct}%` : "0%";
+  globalThis.RecodeSnow?.setContext(pct);
   const tokTotal =
     Number(total.input_tokens || 0) +
     Number(total.output_tokens || 0);
@@ -9083,6 +9084,13 @@ function buildCmdkCatalog() {
       run: () => openShortcutsModal(),
     },
     {
+      title: "Pick an Element to Style",
+      desc: "Click any part of the page to see its rules and set exact values (or ⌥-click it)",
+      cat: "Appearance",
+      keywords: "pick inspect style css element colour color padding size set",
+      run: () => globalThis.RecodePick?.start(),
+    },
+    {
       title: "Handoff Current Thread to Fresh Thread",
       desc: "Distill context & recent files into a new clean thread (/handoff)",
       cat: "Amp",
@@ -13510,6 +13518,8 @@ async function showLiveUiPill() {
     const res = await fetch("/api/auth", { credentials: "same-origin" });
     const data = res.ok ? await res.json() : null;
     pill.hidden = data?.live_ui !== true;
+    // Pick and Set saves to the source file only when this says live UI is on.
+    if (data) document.documentElement.dataset.liveUi = data.live_ui === true ? "on" : "off";
   } catch (error) {
     // Unknown is not "off": the pill stays as it was, and the reason goes to the console.
     console.warn("Could not ask whether live UI is on:", error);

@@ -1,0 +1,232 @@
+/* Pick and Set (pick.js): the outline around the picked element and the panel. */
+
+html.is-picking,
+html.is-picking * {
+  cursor: crosshair !important;
+}
+
+html.is-picking::after {
+  content: "Click the part of the page you want to style · Esc cancels";
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg, #0b0c10) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--violet, #a5b4fc) 50%, transparent);
+  color: var(--text, #e6e7eb);
+  font-size: 12px;
+  pointer-events: none;
+  z-index: 2147483646;
+}
+
+.pick-box {
+  position: fixed;
+  pointer-events: none;
+  border: 1.5px solid var(--violet, #a5b4fc);
+  background: color-mix(in srgb, var(--violet, #a5b4fc) 10%, transparent);
+  border-radius: 3px;
+  z-index: 2147483645;
+}
+
+.pick-box.is-hovering {
+  border-style: dashed;
+}
+
+.pick-box-label {
+  position: absolute;
+  bottom: 100%;
+  left: -1px;
+  margin-bottom: 3px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--violet, #a5b4fc);
+  color: #12131a;
+  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre;
+  max-width: 70vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pick-box.is-label-below .pick-box-label {
+  top: 100%;
+  bottom: auto;
+  margin: 3px 0 0;
+}
+
+.pick-panel {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  width: min(380px, calc(100vw - 32px));
+  max-height: min(78vh, 720px);
+  overflow: auto;
+  padding: 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel, #12141b) 96%, transparent);
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
+  color: var(--text, #e6e7eb);
+  font-size: 12px;
+  z-index: 2147483647;
+}
+
+.pick-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.pick-head strong {
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.pick-target {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--violet, #a5b4fc);
+  font: 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.pick-rule-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.pick-rule {
+  min-width: 0;
+  width: 100%;
+  font: 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.pick-rule-note {
+  margin: 6px 0 8px;
+  color: var(--muted, #9aa0ad);
+  line-height: 1.4;
+}
+
+.pick-rows {
+  display: grid;
+  gap: 6px;
+}
+
+.pick-row {
+  display: grid;
+  grid-template-columns: 108px 1fr;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.pick-name {
+  font: 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--muted, #9aa0ad);
+}
+
+.pick-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pick-value {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  background: color-mix(in srgb, var(--bg, #0b0c10) 70%, transparent);
+  color: var(--text, #e6e7eb);
+  font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* The computed value, shown when this rule does not set the property: clearly not a value. */
+.pick-value::placeholder {
+  color: var(--dim, #666c7a);
+  font-style: italic;
+}
+
+.pick-value[aria-invalid="true"] {
+  border-color: var(--coral, #f87171);
+}
+
+.pick-swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  border-radius: 5px;
+  background: none;
+}
+
+.pick-slider {
+  width: 90px;
+}
+
+.pick-note {
+  grid-column: 2;
+  margin-top: 1px;
+  color: var(--dim, #666c7a);
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+
+.pick-note.is-warning {
+  color: var(--amber, #fbbf24);
+}
+
+.pick-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.pick-status {
+  min-height: 1.4em;
+  margin: 8px 0 0;
+  color: var(--muted, #9aa0ad);
+}
+
+.pick-status[data-tone="error"] {
+  color: var(--coral, #f87171);
+}
+
+.pick-saved {
+  margin-top: 8px;
+}
+
+.pick-saved ul {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pick-saved li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pick-saved code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 10.5px;
+}
+
+.pick-panel :focus-visible {
+  outline: 2px solid var(--mint, #4ade80);
+  outline-offset: 1px;
+}

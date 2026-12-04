@@ -8,6 +8,11 @@
 // a surface looks and nothing else. Unknown fields are dropped; out-of-range numbers are clamped;
 // a file from a newer version is refused rather than half-understood.
 //
+// The one exception is your saved styles from Pick and Set (`styleOverrides`): each is one CSS
+// value for one known property on one rule of the page's own stylesheets. pick-css.js checks
+// them: only listed files and properties, short values, and nothing that loads a URL. They are
+// set through the CSS object model, never written into a stylesheet as text.
+//
 // Runs in the page (as `RecodeMaterialSchema`) and under Node for the tests. Hover, button
 // styles and looks are defined in appearance-schema.js, which this file uses to check them.
 //
@@ -15,9 +20,9 @@
 // unreadable; readability protection lives in the renderer.
 
 (function (root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory(require("./appearance-schema.js"));
-  else root.RecodeMaterialSchema = factory(root.RecodeAppearanceSchema);
-})(typeof globalThis !== "undefined" ? globalThis : this, (appearance) => {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./appearance-schema.js"), require("./pick-css.js"));
+  else root.RecodeMaterialSchema = factory(root.RecodeAppearanceSchema, root.RecodePickCss);
+})(typeof globalThis !== "undefined" ? globalThis : this, (appearance, pickCss) => {
   // Version 2: areas follow "All areas" unless overridden; hover, buttons and looks were added.
   const VERSION = 2;
   const MAX_CUSTOM_PRESETS = 32;
@@ -209,6 +214,8 @@
       version: VERSION,
       readability: "auto",
       effects: true,
+      snow: false,
+      styleOverrides: [],
       layout: { width: LAYOUT_WIDTH[2], mode: "default", compact: false, joined: true },
       global: themeEntry(),
       surfaces,
@@ -264,6 +271,11 @@
     const known = new Set([...PRESET_IDS, ...customPresets.map((entry) => entry.id)]);
     state.customPresets = customPresets;
     state.effects = source.effects !== false;
+    // Off unless it was switched on: snow is a choice, never a default.
+    state.snow = source.snow === true;
+    // Styles saved from Pick and Set: each names a rule in one of the page's stylesheets and sets
+    // one property on it. pick-css.js keeps only known files and properties and safe values.
+    state.styleOverrides = pickCss.validateOverrides(source.styleOverrides);
     state.readability = READABILITY.includes(source.readability) ? source.readability : "auto";
     const layout = isObject(source.layout) ? source.layout : {};
     state.layout = {
@@ -288,6 +300,15 @@
     const look = isObject(source.look) ? source.look : {};
     state.look = { id: lookRef(look.id), material: lookRef(look.material), buttons: lookRef(look.buttons) };
     return { ok: true, state };
+  }
+
+  /**
+   * An imported appearance with your own saved styles kept and the file's ignored. Saved styles
+   * come only from Pick and Set on this machine: one from a shared file could hide part of the
+   * page, such as a permission prompt, behind a value that looks harmless.
+   */
+  function withOwnStyles(imported, current) {
+    return { ...imported, styleOverrides: current.styleOverrides };
   }
 
   /** The entry an area or surface shows, or null when it is drawn by the theme. */
@@ -393,11 +414,11 @@
   }
 
   /**
-   * `earlier` with the materials and looks saved in `current`. Cancel and Restore previous go
-   * back in appearance only: they never delete what was saved since.
+   * `earlier` with the materials, looks and Pick and Set styles saved in `current`. Cancel and
+   * Restore previous go back in appearance only: they never delete what was saved since.
    */
   function withSavedFrom(earlier, current) {
-    return { ...earlier, customPresets: current.customPresets, customLooks: current.customLooks };
+    return { ...earlier, customPresets: current.customPresets, customLooks: current.customLooks, styleOverrides: current.styleOverrides };
   }
 
   /**
@@ -440,6 +461,7 @@
   }
 
   return {
+    withOwnStyles,
     VERSION,
     THEME_PRESET,
     THEME_FORMAT,

@@ -16,6 +16,7 @@ mod claude_agent_api;
 mod cli_api;
 mod files_api;
 pub mod live_ui;
+mod live_ui_css;
 mod materials_api;
 mod memory_api;
 mod permissions_api;
@@ -478,6 +479,12 @@ fn router(state: Arc<Shared>) -> Router {
             get(appearance_assets::presets_css),
         )
         .route("/hover.css", get(appearance_assets::hover_css))
+        .route("/snow.js", get(appearance_assets::snow_js))
+        .route("/snow.css", get(appearance_assets::snow_css))
+        .route("/pick-css.js", get(appearance_assets::pick_css_js))
+        .route("/pick.js", get(appearance_assets::pick_js))
+        .route("/pick.css", get(appearance_assets::pick_css))
+        .route("/api/live-ui/css", post(live_ui_css::post_css_edit))
         .route(
             "/wallpaper-stills.js",
             get(appearance_assets::wallpaper_stills_js),
@@ -1949,6 +1956,79 @@ mod tests {
 
         let auth: Value = get("/api/auth").await.unwrap().json().await.unwrap();
         assert_eq!(auth["live_ui"], true);
+    }
+
+    #[tokio::test]
+    async fn pick_and_set_saves_a_rule_only_with_live_ui_and_only_unchanged() {
+        let temp = tempfile::tempdir().unwrap();
+        let ui = temp.path().join("ui");
+        std::fs::create_dir_all(&ui).unwrap();
+        std::fs::write(ui.join("index.html"), "<!doctype html>").unwrap();
+        std::fs::write(ui.join("dashboard.js"), "\"use strict\";").unwrap();
+        std::fs::write(ui.join("dashboard.css"), ".pill {\n  color: red;\n}\n").unwrap();
+        let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        state.config.ui_dir = live_ui::ui_dir_from(Some(ui.as_os_str())).unwrap();
+        let (base, token, _server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+        let save = |body: Value| {
+            client
+                .post(format!("{base}/api/live-ui/css"))
+                .header("Origin", &base)
+                .bearer_auth(&token)
+                .json(&body)
+                .send()
+        };
+        let edit = json!({ "file": "dashboard.css", "line": 1, "selector": ".pill",
+            "changes": [{ "property": "color", "expected": "red", "value": "#3ddc97" }] });
+
+        let saved = save(edit.clone()).await.unwrap();
+        assert_eq!(saved.status(), StatusCode::OK);
+        let css = client
+            .get(format!("{base}/dashboard.css"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(css.text().await.unwrap(), ".pill {\n  color: #3ddc97;\n}\n");
+
+        // The same save again finds a different value than it expects: refused, file untouched.
+        let stale = save(edit).await.unwrap();
+        assert_eq!(stale.status(), StatusCode::CONFLICT);
+        let body: Value = stale.json().await.unwrap();
+        assert_eq!(body["error"], "live_ui_css_changed");
+
+        // Without the page's token, nothing is changed.
+        let anonymous = client
+            .post(format!("{base}/api/live-ui/css"))
+            .header("Origin", &base)
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(anonymous.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            std::fs::read_to_string(ui.join("dashboard.css")).unwrap(),
+            ".pill {\n  color: #3ddc97;\n}\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn pick_and_set_cannot_save_to_the_built_in_page() {
+        let state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        let (base, token, _server) = spawn_test_server(state).await;
+        let refused = reqwest::Client::new()
+            .post(format!("{base}/api/live-ui/css"))
+            .header("Origin", &base)
+            .bearer_auth(&token)
+            .json(
+                &json!({ "file": "dashboard.css", "line": 1, "selector": "body",
+                "changes": [{ "property": "color", "expected": null, "value": "red" }] }),
+            )
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), StatusCode::CONFLICT);
+        let body: Value = refused.json().await.unwrap();
+        assert_eq!(body["error"], "live_ui_off");
     }
 
     #[tokio::test]
