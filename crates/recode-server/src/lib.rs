@@ -5,6 +5,7 @@
 mod appearance_assets;
 mod arena_api;
 mod aside_api;
+mod attachment_read;
 mod automations_api;
 mod bots_api;
 mod bots_assets;
@@ -103,6 +104,7 @@ static SPACE_GROTESK_FONT_ASSET: CachedAsset =
 static RECEIPT_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/receipt.js"));
 static CHAT_ACTIVITY_JS_ASSET: CachedAsset =
     CachedAsset::new(include_bytes!("../ui/chat-activity.js"));
+static CHAT_IMAGES_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/chat-images.js"));
 
 struct CachedAsset {
     raw: &'static [u8],
@@ -520,6 +522,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/space-grotesk.woff2", get(space_grotesk_font))
         .route("/receipt.js", get(receipt_js))
         .route("/chat-activity.js", get(chat_activity_js))
+        .route("/chat-images.js", get(chat_images_js))
         .route("/favicon.ico", get(favicon))
         .route("/session", get(upgrade))
         .route("/api/auth", get(get_auth).post(post_auth))
@@ -540,6 +543,10 @@ fn router(state: Arc<Shared>) -> Router {
         )
         .route("/api/shell/exec", post(toolbox_api::exec_inline_shell))
         .route("/api/attachments", post(toolbox_api::save_attachment))
+        .route(
+            "/api/attachments/{name}",
+            get(attachment_read::get_attachment),
+        )
         .route(
             "/api/threads",
             get(worktree_api::list_threads).post(worktree_api::create_thread),
@@ -1139,6 +1146,14 @@ async fn chat_activity_js(State(state): State<Arc<Shared>>, headers: HeaderMap) 
         &state,
         "text/javascript; charset=utf-8",
         &CHAT_ACTIVITY_JS_ASSET,
+    )
+}
+async fn chat_images_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    asset_cached(
+        &headers,
+        &state,
+        "text/javascript; charset=utf-8",
+        &CHAT_IMAGES_JS_ASSET,
     )
 }
 async fn favicon(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
@@ -4238,6 +4253,34 @@ mod tests {
         assert_eq!(att_json["ok"], true);
         let rel_att = att_json["relative_path"].as_str().unwrap();
         assert!(project.join(rel_att).is_file());
+
+        // The page reads the image back to show it in the message; only with the token.
+        let att_name = rel_att.rsplit('/').next().unwrap();
+        let shown = client
+            .get(format!("{base}/api/attachments/{att_name}"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(shown.status(), StatusCode::OK);
+        assert_eq!(shown.headers()["content-type"], "image/png");
+        assert_eq!(
+            shown.bytes().await.unwrap().as_ref(),
+            std::fs::read(project.join(rel_att)).unwrap()
+        );
+        let anonymous = client
+            .get(format!("{base}/api/attachments/{att_name}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(anonymous.status(), StatusCode::FORBIDDEN);
+        let escape = client
+            .get(format!("{base}/api/attachments/..%2FREADME.md"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert!(escape.status().is_client_error());
 
         // Gate hooks & rules round-trip
         let gate_post = client

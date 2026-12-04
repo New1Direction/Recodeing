@@ -837,6 +837,64 @@ function fillToolDetail(detailWrap, input, result, diffObj) {
   }
 }
 
+/* Images in messages: see chat-images.js. A sent message carries each image's path; the page
+   shows the picture, from its own upload when it has one, else read back from the server. */
+const chatImages = window.RecodeChatImages;
+/** Images kept in memory for showing again, newest last. */
+const MAX_SHOWN_IMAGES = 40;
+/** Most images attached to one message: the agent passes at most 4 to the model. */
+const MAX_PENDING_IMAGES = 4;
+const shownImages = new Map();
+
+function rememberImage(name, dataUrl) {
+  shownImages.delete(name);
+  shownImages.set(name, dataUrl);
+  if (shownImages.size > MAX_SHOWN_IMAGES) shownImages.delete(shownImages.keys().next().value);
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error || new Error("The image could not be read."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/** Sets `img` to the attachment `name`. When it cannot be shown, says so in its place. */
+async function showAttachmentImage(img, name) {
+  const known = shownImages.get(name);
+  if (known) {
+    img.src = known;
+    return;
+  }
+  try {
+    const res = await fetch(`/api/attachments/${encodeURIComponent(name)}`, {
+      credentials: "same-origin",
+      headers: apiHeaders(),
+    });
+    if (!res.ok) throw new Error(res.status === 404 ? "it is no longer in the project" : `HTTP ${res.status}`);
+    const dataUrl = await blobToDataUrl(await res.blob());
+    rememberImage(name, dataUrl);
+    img.src = dataUrl;
+  } catch (error) {
+    const button = img.closest(".entry-att");
+    if (!button) return;
+    button.classList.add("is-missing");
+    button.disabled = true;
+    button.replaceChildren(document.createTextNode(`Image not shown: ${error.message || "unreadable"}`));
+  }
+}
+
+function openImageViewer(src, name) {
+  chatImages.openViewer(document, src, name, (imageSrc, imageName) => {
+    chatImages.copyImage(imageSrc).then(
+      () => showMagicToast("Copied image", safe(imageName), "ok"),
+      (error) => showMagicToast("Could not copy the image", safe(error.message), ""),
+    );
+  });
+}
+
 /** Info notices, such as a retry, are steps. A warning or an error stays in plain sight. */
 function showNotice(level, text) {
   if (level === "warn" || level === "error") {
@@ -1980,13 +2038,12 @@ function createEntryElement(kind, title, tag, text, detail, options = {}) {
     const strip = document.createElement("div");
     strip.className = "entry-attachments";
     for (const att of options.attachments) {
-      if (typeof att?.dataUrl === "string" && att.dataUrl.startsWith("data:image/")) {
-        const img = document.createElement("img");
-        img.className = "entry-att-thumb";
-        img.src = att.dataUrl;
-        img.alt = safe(att.name || "screenshot");
-        strip.append(img);
-      }
+      const hasData = typeof att?.dataUrl === "string" && att.dataUrl.startsWith("data:image/");
+      if (!hasData && !att?.name) continue;
+      const { button, img } = chatImages.thumbnail(document, safe(att.name || "image"), openImageViewer);
+      if (hasData) img.src = att.dataUrl;
+      else void showAttachmentImage(img, att.name);
+      strip.append(button);
     }
     if (strip.childElementCount > 0) body.append(strip);
   }
@@ -2957,12 +3014,15 @@ function renderStoredOrLiveMessage(event) {
     for (const block of event.message.content) {
       if (block.type === "text" && typeof block.text === "string") {
         if (ui["session-config"]) ui["session-config"].open = false;
-        setActiveThreadTitle(block.text);
+        const shown = chatImages.splitImageRefs(block.text);
+        setActiveThreadTitle(shown.text || block.text);
         entry(
           "user",
           "You",
           event.delivery === "punch_in" ? "steering" : "task",
-          block.text,
+          shown.text,
+          "",
+          { attachments: shown.images },
         );
         firstSent = true;
         active = true;
@@ -3248,6 +3308,40 @@ function onEvent(event) {
   }
 }
 
+/** Uploads each image into the project. Stops at the first failure and says why, so a message
+    never goes out without an image it showed in the composer. */
+async function uploadAttachments(attachments) {
+  const notes = [];
+  for (const att of attachments) {
+    let res;
+    let data = {};
+    try {
+      res = await fetch("/api/attachments", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: apiHeaders(true),
+        body: JSON.stringify({
+          name: att.name,
+          mime: att.mime,
+          data_base64: att.dataUrl,
+          width: att.width,
+          height: att.height,
+        }),
+      });
+      data = await res.json().catch(() => ({}));
+    } catch (error) {
+      return { ok: false, message: `${att.name} could not be uploaded: ${error.message || "no connection"}.` };
+    }
+    if (!res.ok || typeof data.relative_path !== "string") {
+      const why = data.message || `the server answered HTTP ${res.status}`;
+      return { ok: false, message: `${att.name} could not be uploaded: ${why}` };
+    }
+    rememberImage(data.relative_path.split("/").pop(), att.dataUrl);
+    notes.push(`@${data.relative_path} (screenshot ${att.width || "?"}x${att.height || "?"})`);
+  }
+  return { ok: true, notes };
+}
+
 async function submitPromptText(text) {
   const cleanText = String(text || "");
   if (!cleanText.trim() && pendingAttachments.length === 0) return false;
@@ -3332,34 +3426,15 @@ async function submitPromptText(text) {
 
   let outgoingText = cleanText.trim();
   if (snapAttachments.length > 0) {
-    const uploadedNotes = [];
-    for (const att of snapAttachments) {
-      try {
-        const res = await fetch("/api/attachments", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: apiHeaders(true),
-          body: JSON.stringify({
-            name: att.name,
-            mime: att.mime,
-            data_base64: att.dataUrl,
-            width: att.width,
-            height: att.height,
-          }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (res.ok && data.relative_path) {
-          uploadedNotes.push(`@${data.relative_path} (screenshot ${att.width || "?"}x${att.height || "?"})`);
-        }
-      } catch {
-        // Ignore failed single upload.
-      }
+    const uploaded = await uploadAttachments(snapAttachments);
+    if (!uploaded.ok) {
+      // Nothing is sent: the text and the images stay in the composer to try again.
+      showMagicToast("Message not sent", safe(uploaded.message), "");
+      return false;
     }
-    if (uploadedNotes.length > 0) {
-      outgoingText = outgoingText
-        ? `${outgoingText}\n\n${uploadedNotes.join("\n")}`
-        : `Inspect ${uploadedNotes.join(" and ")}`;
-    }
+    outgoingText = outgoingText
+      ? `${outgoingText}\n\n${uploaded.notes.join("\n")}`
+      : `Inspect ${uploaded.notes.join(" and ")}`;
     pendingAttachments = [];
     renderComposerAttachments();
   }
@@ -12115,6 +12190,8 @@ function renderComposerAttachments() {
     img.className = "composer-att-thumb";
     img.src = att.dataUrl;
     img.alt = safe(att.name);
+    img.title = "Open";
+    img.addEventListener("click", () => openImageViewer(att.dataUrl, safe(att.name)));
     const label = document.createElement("span");
     label.textContent = safe(att.name);
     const rm = document.createElement("button");
@@ -12133,48 +12210,28 @@ function renderComposerAttachments() {
 
 function attachImageFile(file) {
   if (!file || !String(file.type || "").startsWith("image/")) return;
-  if (pendingAttachments.length >= 4) {
-    showMagicToast("Attachment limit", "Maximum 4 images per message.", "");
+  const label = safe(file.name || "pasted image");
+  if (pendingAttachments.length >= MAX_PENDING_IMAGES) {
+    showMagicToast("Attachment limit", `At most ${MAX_PENDING_IMAGES} images per message.`, "");
     return;
   }
-  const reader = new FileReader();
-  reader.onload = () => {
-    const rawUrl = String(reader.result || "");
-    if (!rawUrl.startsWith("data:image/")) return;
-    const img = new Image();
-    img.onload = () => {
-      const maxDim = 1280;
-      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-      const w = Math.max(1, Math.round((img.width || 1) * scale));
-      const h = Math.max(1, Math.round((img.height || 1) * scale));
-      let finalUrl = rawUrl;
-      let mime = file.type || "image/png";
-      try {
-        const canvas = document.createElement("canvas");
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-          ctx.drawImage(img, 0, 0, w, h);
-          finalUrl = canvas.toDataURL("image/png");
-          mime = "image/png";
-        }
-      } catch {
-        // Keep original data URL.
+  blobToDataUrl(file)
+    .then((rawUrl) => {
+      if (!rawUrl.startsWith("data:image/")) throw new Error("That file is not an image.");
+      return chatImages.encodeForUpload(rawUrl);
+    })
+    .then(({ dataUrl, mime, width, height }) => {
+      if (pendingAttachments.length >= MAX_PENDING_IMAGES) {
+        showMagicToast("Attachment limit", `At most ${MAX_PENDING_IMAGES} images per message.`, "");
+        return;
       }
-      pendingAttachments.push({
-        name: file.name || `screenshot-${pendingAttachments.length + 1}.png`,
-        mime,
-        dataUrl: finalUrl,
-        width: w,
-        height: h,
-      });
+      const ext = mime === "image/png" ? "png" : "jpg";
+      const name = file.name || `screenshot-${pendingAttachments.length + 1}.${ext}`;
+      pendingAttachments = [...pendingAttachments, { name, mime, dataUrl, width, height }];
       renderComposerAttachments();
-      showMagicToast("Image attached", `${safe(file.name || "screenshot")} (${w}×${h})`, "ok");
-    };
-    img.src = rawUrl;
-  };
-  reader.readAsDataURL(file);
+      showMagicToast("Image attached", `${label} (${width}×${height})`, "ok");
+    })
+    .catch((error) => showMagicToast("Image not attached", `${label}: ${safe(error.message)}`, ""));
 }
 
 ui["composer-attach-btn"]?.addEventListener("click", () => {
@@ -12187,37 +12244,50 @@ ui["composer-file-input"]?.addEventListener("change", (event) => {
   if (event.target) event.target.value = "";
 });
 
-ui.prompt?.addEventListener("paste", (event) => {
-  const items = Array.from(event.clipboardData?.items || []);
-  for (const item of items) {
-    if (item.type?.startsWith("image/")) {
-      const f = item.getAsFile();
-      if (f) {
-        event.preventDefault();
-        attachImageFile(f);
-      }
-    }
-  }
+/* An image pasted with ⌘V anywhere in the chat goes to the composer, not only one pasted into
+   the message box. A paste into any other field (the Files editor, a search box) is left to it. */
+function pasteTargetsChat(target) {
+  const field =
+    target instanceof Element
+      ? target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")
+      : null;
+  if (field) return field === ui.prompt;
+  return currentView === "session";
+}
+
+// WebKit enables Paste outside a text field only when a beforepaste handler asks for it.
+document.addEventListener("beforepaste", (event) => {
+  if (currentView === "session" && pasteTargetsChat(event.target)) event.preventDefault();
 });
 
-ui.composer?.addEventListener("dragover", (event) => {
-  if (event.dataTransfer?.types?.includes("Files")) {
-    event.preventDefault();
-    ui.composer.classList.add("is-dragover");
-  }
+document.addEventListener("paste", (event) => {
+  const files = chatImages.imageFiles(event.clipboardData);
+  if (files.length === 0 || !pasteTargetsChat(event.target)) return;
+  event.preventDefault();
+  for (const file of files) attachImageFile(file);
+  ui.prompt?.focus();
 });
-ui.composer?.addEventListener("dragleave", () => {
-  ui.composer.classList.remove("is-dragover");
-});
-ui.composer?.addEventListener("drop", (event) => {
-  ui.composer.classList.remove("is-dragover");
-  const files = Array.from(event.dataTransfer?.files || []);
-  const imgs = files.filter((f) => String(f.type || "").startsWith("image/"));
-  if (imgs.length > 0) {
-    event.preventDefault();
-    for (const f of imgs) attachImageFile(f);
-  }
-});
+
+for (const zone of [ui.composer, ui.timeline]) {
+  zone?.addEventListener("dragover", (event) => {
+    if (event.dataTransfer?.types?.includes("Files")) {
+      event.preventDefault();
+      ui.composer?.classList.add("is-dragover");
+    }
+  });
+  zone?.addEventListener("dragleave", () => {
+    ui.composer?.classList.remove("is-dragover");
+  });
+  zone?.addEventListener("drop", (event) => {
+    ui.composer?.classList.remove("is-dragover");
+    const files = chatImages.imageFiles(event.dataTransfer);
+    if (files.length > 0) {
+      event.preventDefault();
+      for (const file of files) attachImageFile(file);
+      ui.prompt?.focus();
+    }
+  });
+}
 
 function maybeAppendPlanApproveBar() {
   if (activeOrchestrator !== "plan") return;

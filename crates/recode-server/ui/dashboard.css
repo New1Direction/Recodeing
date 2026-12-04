@@ -7045,12 +7045,131 @@ body.is-resizing * {
   margin-top: 8px;
 }
 
+/* An image in a message: a real preview that opens full size when clicked. */
+.entry-att {
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  line-height: 0;
+  cursor: zoom-in;
+  transition: transform 140ms ease, filter 140ms ease;
+}
+
+.entry-att:hover {
+  filter: brightness(1.08);
+}
+
+.entry-att:active {
+  transform: scale(0.98);
+}
+
+.entry-att:focus-visible {
+  outline: 2px solid var(--mint, currentColor);
+  outline-offset: 2px;
+}
+
 .entry-att-thumb {
-  width: 72px;
-  height: 54px;
-  border-radius: 8px;
+  display: block;
+  width: auto;
+  height: auto;
+  min-width: 48px;
+  min-height: 36px;
+  max-width: min(260px, 100%);
+  max-height: 200px;
+  border-radius: 10px;
   object-fit: cover;
   border: 1px solid var(--border);
+  background: var(--code-bg);
+}
+
+.entry-att.is-missing {
+  padding: 8px 10px;
+  border: 1px dashed var(--border);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+  cursor: default;
+}
+
+.entry.user .entry-attachments {
+  justify-content: flex-end;
+}
+
+.composer-att-thumb {
+  cursor: zoom-in;
+}
+
+/* The full-size viewer. */
+.image-viewer {
+  max-width: 94vw;
+  max-height: 94vh;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.image-viewer::backdrop {
+  background: rgb(0 0 0 / 0.72);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+.image-viewer[open] {
+  animation: image-viewer-in 160ms ease-out;
+}
+
+@keyframes image-viewer-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+.image-viewer figure {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  margin: 0;
+}
+
+.image-viewer img {
+  max-width: 94vw;
+  max-height: calc(94vh - 56px);
+  border-radius: 10px;
+  object-fit: contain;
+  background: var(--code-bg);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 0.5);
+}
+
+.image-viewer figcaption {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.image-viewer-name {
+  max-width: 50vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .image-viewer[open] {
+    animation: none;
+  }
+
+  .entry-att {
+    transition: none;
+  }
 }
 
 .attach-pill {

@@ -181,6 +181,30 @@ own words, not a summary checked against what it then did. Verified with the nod
 `crates/recode-server/tests/chat-activity.test.cjs` and a scripted mock turn rendered in WebKit
 at 1100 and 375 pixels wide; not checked against every provider's reasoning format.
 
+### Images
+
+Paste an image with ⌘V anywhere in the chat, drop one on the message box or the thread, or use
+the **+** button. Up to 4 images go with one message. Each shows as a small preview in the
+composer. A large image is shrunk to 1280 pixels on its longer side and, if it is still over
+1.75 MB, saved as JPEG at a lower quality until it fits; if nothing fits, it is not attached and
+the page says so.
+
+When you send, each image is saved in the project under `.recode/attachments/`, and the message
+names it there. The agent passes those images to the model with the message. Your message in the
+chat shows the pictures, not the paths, and so does a saved chat you open again: the page reads
+each image back from the project. Click a picture to see it full size; **Copy image** puts it on
+the clipboard as PNG, and Esc or a click outside closes it. If an upload fails, nothing is sent:
+your text and images stay in the composer, and the page says why.
+
+Limits: a picture removed from `.recode/attachments/` shows as "Image not shown". The server reads
+back only plain image names in that folder, never through a symbolic link, and at most 10 MB. The
+agent passes at most 4 images of at most 2 MB each to the model. Whether a model can read images
+depends on the model. Copying needs a browser that lets a page write images to the clipboard; the
+Mac app does. Verified with `crates/recode-server/tests/chat-images.test.cjs`, the server's
+attachment tests, and a scripted paste, failed upload, send and reopen rendered in WebKit. ⌘V
+pressed in the Mac app itself, and Copy image, were not run by the test: both use your real
+clipboard.
+
 ## Understand the work receipt
 
 The receipt reports the turn's observed status and up to 64 tool calls as proposed, started,
