@@ -21,7 +21,7 @@
 
   const HOSTS = {
     conversation: ".timeline-frame, .bots-chat",
-    composer: "#composer",
+    composer: "#composer, .bots-composer",
     sidebar: ".rail",
     topbar: ".topbar",
     botList: ".bots-list",

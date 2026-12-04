@@ -509,36 +509,15 @@
     };
   }
 
-  /**
-   * Returns a function that waits for a canvas's queued drawing by reading one pixel back. GPU
-   * drawing is queued, not done, when draw() returns; without this the whole warm-up lands on
-   * the final toDataURL in one long stall instead of in the slices that queued it.
-   */
-  function readBack(canvas) {
-    const gl = canvas.getContext("webgl2") || canvas.getContext("webgl");
-    if (gl) {
-      const pixel = new Uint8Array(4);
-      return () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-    }
-    const context = canvas.getContext("2d");
-    return context ? () => context.getImageData(0, 0, 1, 1) : () => {};
-  }
-
-  /**
-   * A still image of a scene, made a little at a time so no single piece of work holds the page
-   * for longer than part of a frame. Simulated scenes need up to a few hundred warm-up draws,
-   * which together cost over 100 ms. `step(budgetMs)` draws until the budget is spent and returns
-   * true once `url` holds the data URL (or null when the scene cannot draw here).
-   */
-  function thumbnailJob(id, colors, width, height) {
+  /** One still image of a scene as a data URL, or null. Used for picker thumbnails. */
+  function thumbnail(id, colors, width, height) {
     const scene = registry.get(id);
-    const job = { url: null, step: () => true, cancel() {} };
-    if (!scene) return job;
+    if (!scene) return null;
     const canvas = document.createElement("canvas");
     canvas.width = scene.fixedHeight ? Math.round((scene.fixedHeight * width) / height) : width;
     canvas.height = scene.fixedHeight || height;
     const surface = scene.create(canvas, scene);
-    if (!surface) return job;
+    if (!surface) return null;
     const frame = (time) => ({
       time,
       dt: 1 / 30,
@@ -552,46 +531,16 @@
       height: canvas.height,
     });
     const warm = scene.warmup || 0;
-    let drawn = 0;
-    let done = false;
-    let settle = null; // made after the first draw, once the scene has its context
-    const draw = (time) => {
-      surface.draw(frame(time));
-      settle = settle || readBack(canvas);
-      settle();
-    };
-    const finish = () => {
-      done = true;
-      surface.dispose(true);
-    };
-    job.step = (budgetMs) => {
-      if (done) return true;
-      const start = performance.now();
-      while (drawn <= warm) {
-        // The warm-up draws, then the frame the still shows.
-        draw(12 + drawn / 30);
-        drawn += 1;
-        if (performance.now() - start >= budgetMs) return false;
-      }
-      try {
-        job.url = canvas.toDataURL("image/jpeg", 0.82);
-      } catch {
-        job.url = null;
-      }
-      finish();
-      return true;
-    };
-    job.cancel = () => {
-      if (!done) finish();
-    };
-    return job;
-  }
-
-  /** One still image of a scene as a data URL, or null, made in one go. */
-  function thumbnail(id, colors, width, height) {
-    const job = thumbnailJob(id, colors, width, height);
-    job.step(Infinity);
-    return job.url;
+    for (let index = 0; index < warm; index++) surface.draw(frame(12 + index / 30));
+    surface.draw(frame(12 + warm / 30));
+    let url = null;
+    try {
+      url = canvas.toDataURL("image/jpeg", 0.82);
+    } catch {
+      url = null;
+    }
+    surface.dispose(true);
+    return url;
   }
 
   globalThis.RecodeScenes = {
@@ -604,7 +553,6 @@
     problem: (id) => problems.get(id) || null,
     play,
     thumbnail,
-    thumbnailJob,
     kit: { shader, feedback, canvas2d },
   };
 })();

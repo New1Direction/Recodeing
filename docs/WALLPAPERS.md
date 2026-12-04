@@ -97,19 +97,17 @@ automated browser used, so there is no frames-per-second figure here.
 
 ### Picker stills
 
-The picker shows a still of each scene, drawn the first time the picker is on screen. A
-simulated scene runs up to 240 warm-up frames for its still, and all 24 together take about
-0.75 s of main-thread time in Safari's engine (Koi pond, Fireflies and Chladni over 120 ms
-each). Stills are therefore drawn in slices of about 6 ms, each run just after a frame (or in
-idle time where the browser offers it), and every draw is read back so its GPU work finishes in
-the slice that queued it. Measured in the app's engine with the Rain on glass wallpaper
-running, the first opening of the Appearance menu went from 8 frames over 34 ms (the longest
-162 ms) to 1 (about 70 ms, laying out the menu itself).
+The picker's stills are drawn ahead of time by `scripts/build-wallpaper-stills.sh` (macOS: it draws
+each scene in WebKit, the app's engine, in a window that is never shown) into
+`wallpaper-stills.js`, about 430 KB of small JPEGs. Drawing all 24 in the page took about 0.75 s of
+main-thread time in Safari's engine, which made the Appearance menu stutter when it opened, and
+drawn in slices left the tiles filling in for seconds. Run the script after adding or changing a
+scene; a test fails while a scene has no still.
 
-**Limits:** measured in an off-screen WebKit view on one Mac, which draws the page but not the
-system compositor's final pass. Stills are kept only while the page is open, so each launch of
-the app draws them again, in slices. A scene whose single frame takes longer than a slice still
-holds that one frame.
+**Limits:** the stills use the dashboard's default colours, so a scene that takes its colours from
+the theme shows them in the picker, not the current theme's. The picker no longer finds out
+whether this browser can run a scene before it is picked; a scene that cannot run says so when
+chosen.
 
 ### How scenes are built
 

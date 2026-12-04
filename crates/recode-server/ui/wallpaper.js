@@ -26,8 +26,6 @@
   const SAVE_DEBOUNCE_MS = 350;
   const CROSSFADE_MS = 700;
   const REST_ACTIVITY = 0.12;
-  const THUMB_WIDTH = 240;
-  const THUMB_HEIGHT = 135;
   const SAMPLE_SIZE = 8; // pixels per side when averaging the wallpaper's colour
 
   // How busy each dashboard status reads, 0 (resting) to 1 (flat out).
@@ -80,8 +78,6 @@
       b: parseColor(style.getPropertyValue("--violet"), [0.65, 0.55, 0.98]),
     };
   }
-
-  const colorKey = (colors) => [...colors.bg, ...colors.a, ...colors.b].map((value) => value.toFixed(3)).join(",");
 
   // ---- engine: owns the layer and whatever is currently shown on it -------------------------
 
@@ -301,75 +297,12 @@
     return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   }
 
-  // Work per turn when making stills: well inside one 16 ms frame, so the page keeps drawing.
-  const THUMB_SLICE_MS = 6;
-
-  /**
-   * Renders scene stills a slice at a time and remembers them. Each slice runs just after a frame
-   * is drawn (or when the browser says it is idle), so opening the picker never stalls the page;
-   * Safari has no requestIdleCallback, and a still can need 130 ms of drawing.
-   */
-  function createThumbnailer() {
-    const cache = new Map();
-    let queue = [];
-    let current = null;
-    let running = false;
-    const nextTurn = window.requestIdleCallback
-      ? (work) => window.requestIdleCallback(work, { timeout: 400 })
-      : (work) => window.requestAnimationFrame(() => window.setTimeout(work, 0));
-
-    function budget(deadline) {
-      if (!deadline || typeof deadline.timeRemaining !== "function") return THUMB_SLICE_MS;
-      return Math.max(2, Math.min(THUMB_SLICE_MS, deadline.timeRemaining()));
-    }
-
-    function startNext() {
-      while (queue.length) {
-        const job = queue.shift();
-        const key = `${job.id}|${job.key}`;
-        if (cache.has(key)) {
-          job.done(cache.get(key));
-          continue;
-        }
-        return { job, key, work: scenes.thumbnailJob(job.id, job.colors, THUMB_WIDTH, THUMB_HEIGHT) };
-      }
-      return null;
-    }
-
-    function pump(deadline) {
-      current = current || startNext();
-      if (!current) {
-        running = false;
-        return;
-      }
-      if (current.work.step(budget(deadline))) {
-        cache.set(current.key, current.work.url);
-        current.job.done(current.work.url);
-        current = null;
-      }
-      nextTurn(pump);
-    }
-
-    return {
-      /** Replace the pending work with `jobs`: [{ id, done(url|null) }]. */
-      request(jobs, colors) {
-        const key = colorKey(colors);
-        queue = jobs.map((job) => ({ ...job, colors, key }));
-        if (!running) {
-          running = true;
-          nextTurn(pump);
-        }
-      },
-    };
-  }
-
   function init(options) {
     const layer = document.getElementById("wallpaper-layer");
     const mount = document.getElementById("wallpaper-controls");
     if (!layer || !mount || !scenes) return null;
     const apiHeaders = options.apiHeaders;
     const engine = createEngine(layer);
-    const thumbnailer = createThumbnailer();
     // New scenes lead and the four originals close, in the same order as the group tabs.
     const familyRank = (family) => {
       const index = FAMILIES.findIndex(([id]) => id === family);
@@ -390,7 +323,6 @@
     };
     let saveTimer = 0;
     let sceneTiles = [];
-    let pickerSeen = false;
 
     // --- DOM
     const head = element("div", "theme-pop-label");
@@ -574,23 +506,16 @@
       }
     }
 
-    /** Ask for stills of the scene tiles that are showing, once the picker has been opened. */
-    function requestThumbs() {
-      if (!pickerSeen) return;
-      const jobs = sceneTiles
-        .filter((entry) => !entry.button.hidden)
-        .map((entry) => ({
-          id: entry.id,
-          done(url) {
-            if (!url) {
-              entry.button.classList.add("is-unsupported");
-              return;
-            }
-            entry.image.src = url;
-            entry.image.hidden = false;
-          },
-        }));
-      thumbnailer.request(jobs, themeColors());
+    // Picker stills are drawn ahead of time (scripts/build-wallpaper-stills.sh): drawing 24 of them
+    // in the page took about 0.75 s and made the Appearance menu stutter or fill in slowly.
+    function showStills() {
+      const stills = globalThis.RecodeWallpaperStills || {};
+      for (const entry of sceneTiles) {
+        const url = stills[entry.id];
+        if (!url || entry.image.getAttribute("src")) continue;
+        entry.image.src = url;
+        entry.image.hidden = false;
+      }
     }
 
     function applyFamily() {
@@ -599,7 +524,6 @@
         const family = node.dataset.family;
         node.hidden = !(model.family === "all" || family === model.family || family === "always");
       }
-      requestThumbs();
     }
 
     function renderPills() {
@@ -627,6 +551,7 @@
         const made = tile(`builtin:${scene.id}`, scene.name, scene.note, scene.family);
         const image = element("img");
         image.alt = "";
+        image.decoding = "async";
         image.hidden = true;
         made.preview.append(image);
         return { id: scene.id, button: made.button, image };
@@ -664,6 +589,7 @@
       add.append(plus, addCaption);
       add.addEventListener("click", () => picker.click());
       grid.replaceChildren(none.button, ...sceneTiles.map((entry) => entry.button), ...fileTiles, add);
+      showStills();
       applyFamily();
       markActive();
     }
@@ -747,13 +673,6 @@
       upload(file);
     });
 
-    // Stills cost a little GPU each, so none are made until the picker is first on screen.
-    new IntersectionObserver((entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return;
-      pickerSeen = true;
-      requestThumbs();
-    }).observe(grid);
-
     // --- environment changes
     document.addEventListener("visibilitychange", () => engine.syncPlayback());
     window.matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", () => engine.syncPlayback());
@@ -812,10 +731,9 @@
       /** The theme changed: repaint with its colours. Does not rebuild the wallpaper. */
       refreshColors() {
         engine.refreshColors();
-        requestThumbs();
       },
     };
   }
 
-  globalThis.RecodeWallpaper = { init, createThumbnailer };
+  globalThis.RecodeWallpaper = { init };
 })();

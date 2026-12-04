@@ -254,8 +254,21 @@
   overflow-wrap: anywhere;
 }
 
-.bots-msg.is-user .bots-bubble { background: var(--send-bg); color: #fff; border-bottom-right-radius: 5px; }
-.bots-msg.is-bot .bots-bubble { background: var(--card); border: 1px solid var(--border); border-bottom-left-radius: 5px; }
+/* Messages read as they do in Chat: yours a soft bubble on the right, the bot's plain text. */
+.bots-msg.is-user .bots-bubble {
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 13px 18px;
+  border-radius: 20px 20px 6px 20px;
+}
+.bots-msg.is-bot .bots-bubble {
+  max-width: 100%;
+  padding: 8px 2px 14px;
+  font-size: 14.5px;
+  line-height: 1.66;
+  color: var(--text);
+}
 
 .bots-time { font-size: 10.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
 
@@ -297,36 +310,43 @@
 .bots-status-line { min-height: 22px; padding: 0 16px; max-width: 752px; width: 100%; margin-inline: auto; box-sizing: border-box; }
 .bots-status-line .bots-waiting { color: var(--muted); font-size: 12px; }
 
+/* The composer reuses Chat's (.composer in dashboard.css): a rounded box, the text on top, a round
+   send button below. Here it only needs its place in the column. */
 .bots-composer {
-  display: flex;
-  gap: 8px;
-  align-items: flex-end;
-  padding: 10px 12px 12px;
-  border-top: 1px solid var(--border-soft);
+  display: block;
+  width: calc(100% - 24px);
   max-width: 752px;
-  width: 100%;
-  margin-inline: auto;
+  margin: 4px auto 12px;
   box-sizing: border-box;
+  cursor: text;
 }
 
 .bots-composer textarea {
-  flex: 1;
+  display: block;
+  width: 100%;
   box-sizing: border-box;
   overflow-y: hidden;
-  min-height: 40px;
-  max-height: 180px;
-  resize: none;
-  padding: 10px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--text);
   font: inherit;
-  font-size: 13.5px;
-  line-height: 1.45;
 }
 
-.bots-composer textarea:focus { outline: none; border-color: var(--mint-border); box-shadow: 0 0 0 3px var(--mint-soft); }
+.bots-composer .compose-bottom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bots-compose-hint {
+  min-width: 0;
+  color: var(--dim, var(--muted));
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bots-composer .composer-send-btn {
+  cursor: pointer;
+}
 
 /* Side panel */
 .bots-tabs {

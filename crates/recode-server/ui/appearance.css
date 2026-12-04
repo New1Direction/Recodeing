@@ -226,23 +226,23 @@
 /* ---- input surfaces -------------------------------------------------------------------------- */
 
 /* Deep: nearly black, so typed text and code read on any material. */
-:root[data-ap-input="deep"] #composer.mat-host > .mat-back {
+:root[data-ap-input="deep"] :is(#composer, .bots-composer).mat-host > .mat-back {
   background: rgb(6 6 8 / 0.94);
 }
 
 /* Side inputs sit inside a pane, so their well is darker than the pane but still lets the glass
    through; a near-black box there stood out against everything around it. */
-:root[data-ap-input="deep"] :is(.rail, .topbar, .inspector, .bots-col) :is(input[type="text"], input[type="search"], input:not([type]), select, textarea) {
+:root[data-ap-input="deep"] :is(.rail, .topbar, .inspector, .bots-col) :is(input[type="text"], input[type="search"], input:not([type]), select, textarea):not(.composer textarea) {
   background-color: rgb(0 0 0 / 0.4);
   border-color: rgb(255 255 255 / 0.09);
 }
 
 /* Clear: a lighter pane that lets the frame show through, kept above the readable minimum. */
-:root[data-ap-input="clear"] #composer.mat-host > .mat-back {
+:root[data-ap-input="clear"] :is(#composer, .bots-composer).mat-host > .mat-back {
   background: color-mix(in srgb, var(--panel, #12141b) 62%, transparent);
 }
 
-:root[data-ap-input="clear"] :is(.rail, .topbar, .inspector, .bots-col) :is(input[type="text"], input[type="search"], input:not([type]), select, textarea) {
+:root[data-ap-input="clear"] :is(.rail, .topbar, .inspector, .bots-col) :is(input[type="text"], input[type="search"], input:not([type]), select, textarea):not(.composer textarea) {
   background-color: rgb(255 255 255 / 0.05);
   border-color: rgb(255 255 255 / 0.14);
 }

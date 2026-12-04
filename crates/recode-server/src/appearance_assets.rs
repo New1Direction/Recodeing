@@ -1,4 +1,5 @@
-//! The Appearance panel's scripts and stylesheets: looks, areas, button styles and hover.
+//! The Appearance panel's scripts and stylesheets: looks, areas, button styles and hover, and
+//! the wallpaper picker's stills, drawn ahead of time by `scripts/build-wallpaper-stills.sh`.
 //! The material files they build on (`material-*.js`, `material.css`) are served from `lib.rs`.
 
 use crate::{CachedAsset, Shared, asset_cached};
@@ -30,3 +31,4 @@ asset!(hover_panel_js, JS, "appearance-hover-panel.js");
 asset!(appearance_css, CSS, "appearance.css");
 asset!(panel_css, CSS, "appearance-panel.css");
 asset!(hover_css, CSS, "hover.css");
+asset!(wallpaper_stills_js, JS, "wallpaper-stills.js");

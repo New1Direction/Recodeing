@@ -168,7 +168,7 @@
    own colours change: accent buttons keep their colour, and the material's layers are not
    matched, so they still mix from the theme's panel colour. */
 .mat-host:not([data-mat-tone="light"])
-  :is(button, [role="tab"], input, select, textarea, kbd, .session-state, .pipeline-models, .pipeline-role-item) {
+  :is(button, [role="tab"], input, select, textarea, kbd, .session-state, .pipeline-models, .pipeline-role-item, .bots-item) {
   --panel: rgb(255 255 255 / 0.05);
   --card: rgb(255 255 255 / 0.085);
   --bg: rgb(0 0 0 / 0.26);
@@ -177,7 +177,7 @@
 /* A pale surface on a light theme: the veil is white, and wells are only lightly shaded. */
 :root[data-theme-mode="light"]
   .mat-host:not([data-mat-tone="light"], [data-mat-tone="dark"])
-  :is(button, [role="tab"], input, select, textarea, kbd, .session-state, .pipeline-models, .pipeline-role-item) {
+  :is(button, [role="tab"], input, select, textarea, kbd, .session-state, .pipeline-models, .pipeline-role-item, .bots-item) {
   --panel: rgb(255 255 255 / 0.42);
   --card: rgb(255 255 255 / 0.58);
   --bg: rgb(0 0 0 / 0.05);
@@ -185,7 +185,7 @@
 
 /* Surfaces made of many small pieces (messages, code) take a simpler material straight from
    variables on the root: fill, blur, edge and corners, without the texture layers. */
-:root[data-mat-usermessage="on"] .entry.user {
+:root[data-mat-usermessage="on"] :is(.entry.user, .bots-msg.is-user .bots-bubble) {
   background: color-mix(
     in srgb,
     color-mix(in srgb, var(--mu-tint) var(--mu-tint-pct), var(--panel, #12141b)) var(--mu-opacity-pct),
@@ -237,7 +237,7 @@
 }
 
 /* Each message carries its own soft scrim, sized to its text. */
-:root[data-mat-protect="on"] .timeline .entry:not(.user) {
+:root[data-mat-protect="on"] :is(.timeline .entry:not(.user), .bots-msg.is-bot .bots-bubble) {
   background: color-mix(in srgb, var(--bg) 46%, transparent) !important;
   border-radius: 12px;
   padding: 8px 12px;
