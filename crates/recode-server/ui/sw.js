@@ -2,7 +2,7 @@
  * Zero eval, registered only in standalone Browser OS mode.
  */
 
-const CACHE_NAME = "recodeing-browser-os-v9";
+const CACHE_NAME = "recodeing-browser-os-v10";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -40,6 +40,7 @@ const CORE_ASSETS = [
   "./webgpu.js",
   "./browser_linux.js",
   "./browser_os.js",
+  "./chat-activity.js",
   "./dashboard.js",
   "./wasm/recode_wasm.js",
   "./wasm/recode_wasm_bg.wasm",
