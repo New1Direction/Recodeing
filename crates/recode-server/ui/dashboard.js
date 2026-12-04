@@ -3878,7 +3878,10 @@ document.addEventListener("click", (event) => {
   }
   const tPop = ui["theme-popover"];
   const tBtn = ui["theme-trigger"];
-  if (tPop && !tPop.hidden && !tPop.contains(event.target) && !tBtn?.contains(event.target)) {
+  // The path is read as it was when the click happened: a control that rebuilds itself on click
+  // (a reset chip, a look's Delete) is no longer in the menu by now, and must not close it.
+  const clickPath = event.composedPath();
+  if (tPop && !tPop.hidden && !clickPath.includes(tPop) && !(tBtn && clickPath.includes(tBtn))) {
     closeThemePopover();
   }
   const mModal = ui["models-modal"];

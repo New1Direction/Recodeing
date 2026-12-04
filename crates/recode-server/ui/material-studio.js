@@ -65,7 +65,28 @@
     window.setTimeout(() => URL.revokeObjectURL(link.href), 2000);
   }
 
-  const ui = { element, button, uniqueId, download };
+  /** What makes a control the same control after its list is rebuilt. */
+  function focusKey(node) {
+    const owner = node.closest("[data-look], [data-preset], [data-area]");
+    const id = owner ? owner.dataset.look || owner.dataset.preset || owner.dataset.area : "";
+    return `${id}|${node.tagName}|${node.textContent.trim()}`;
+  }
+
+  /**
+   * Rebuild the children of `container` without dropping keyboard focus: the same control gets
+   * focus back, or `fallback()` does when that control is gone.
+   */
+  function keepFocus(container, rebuild, fallback) {
+    const active = document.activeElement;
+    const inside = active instanceof HTMLElement && container.contains(active);
+    const key = inside ? focusKey(active) : null;
+    rebuild();
+    if (!inside || container.contains(active)) return;
+    const match = [...container.querySelectorAll("button, input, select")].find((node) => focusKey(node) === key);
+    (match || fallback?.())?.focus({ preventScroll: true });
+  }
+
+  const ui = { element, button, uniqueId, download, keepFocus };
 
   function init(options) {
     const mount = document.getElementById("material-studio");
@@ -124,12 +145,16 @@
       }
     }
 
-    function persist() {
+    function writeLocal() {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       } catch {
         // Storage can be unavailable; the appearance then lasts for this visit only.
       }
+    }
+
+    function persist() {
+      writeLocal();
       if (!online) return;
       markUnsaved(true);
       window.clearTimeout(saveTimer);
@@ -185,6 +210,11 @@
       syncActions();
     }
 
+    /** Tell the sections the whole state is being replaced (undo, cancel, import, load). */
+    function replaced() {
+      for (const panel of panels) panel.onReplace?.();
+    }
+
     const ctx = {
       schema,
       appearance,
@@ -219,6 +249,7 @@
         say("Nothing to undo.");
         return;
       }
+      replaced();
       state = previous;
       renderer.render(state);
       persist();
@@ -226,17 +257,23 @@
       say("Undone.");
     }
 
+    /** How things looked when the menu opened, keeping what was saved since. */
+    const cancelTarget = () => (openSnapshot ? schema.withSavedFrom(openSnapshot, state) : null);
+
     function cancelChanges() {
-      if (!openSnapshot || same(openSnapshot, state)) {
+      const target = cancelTarget();
+      if (!target || same(target, state)) {
         say("Nothing has changed since you opened Appearance.");
         return;
       }
-      commit(clone(openSnapshot));
-      say("Back to how it looked when you opened Appearance.");
+      replaced();
+      commit(clone(target));
+      say("Back to how it looked when you opened Appearance. Looks and materials you saved are kept.");
     }
 
     function restoreDefaults() {
       if (!window.confirm("Restore every area, button style, colour and hover to the defaults? Your saved materials and looks are kept.")) return;
+      replaced();
       commit({ ...schema.defaultState(), customPresets: clone(state.customPresets), customLooks: clone(state.customLooks) });
       say("Defaults restored.");
     }
@@ -258,6 +295,7 @@
     }
 
     function applyWorkspaceTheme(theme) {
+      replaced();
       commit(theme.materials);
       try {
         localStorage.setItem(WALLPAPER_KEY, JSON.stringify(theme.wallpaper));
@@ -318,6 +356,7 @@
         if (addCustomPreset(result.preset.name, result.preset.material)) say(`Added the material "${result.preset.name}".`);
         return;
       }
+      replaced();
       if (commit(result.state)) say("Appearance imported.");
     }
 
@@ -329,7 +368,11 @@
         say("That file is too large to be appearance settings.", "error");
         return;
       }
-      importText(await file.text());
+      try {
+        importText(await file.text());
+      } catch {
+        say("Could not read that file.", "error");
+      }
     });
 
     const cancelButton = button("Cancel changes", cancelChanges);
@@ -348,7 +391,8 @@
     );
 
     function syncActions() {
-      cancelButton.disabled = !openSnapshot || same(openSnapshot, state);
+      const target = cancelTarget();
+      cancelButton.disabled = !target || same(target, state);
     }
 
     // ---- project scope --------------------------------------------------------------------------
@@ -366,15 +410,32 @@
         return;
       }
       projectScope = on;
-      if (!on) {
-        try {
-          await fetch("/api/appearance/materials?scope=project", { method: "DELETE", headers: apiHeaders(false) });
-        } catch {
-          say("Could not remove this project's appearance.", "error");
-        }
+      if (on) {
+        persist();
+        say("This appearance now applies to this project only.");
+        return;
       }
-      persist();
-      say(on ? "This appearance now applies to this project only." : "This project follows your global appearance again.");
+      window.clearTimeout(saveTimer); // a pending save belongs to the project copy being removed
+      saveTimer = 0;
+      try {
+        const removed = await fetch("/api/appearance/materials?scope=project", { method: "DELETE", headers: apiHeaders(false) });
+        if (!removed.ok) throw new Error(`HTTP ${removed.status}`);
+        const response = await fetch("/api/appearance/materials", { headers: apiHeaders(false) });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        // Show the global appearance, not the project's, and keep what was saved in the project.
+        const left = schema.leaveProject(data.global, state);
+        replaced();
+        state = left.state;
+        renderer.render(state);
+        if (left.send) persist();
+        else writeLocal();
+        markUnsaved(left.send);
+        refresh();
+        say("This project follows your global appearance again.");
+      } catch {
+        say("Could not switch this project back to your global appearance.", "error");
+      }
     }
 
     panels.push({ sync: () => (scopeBox.checked = projectScope) });
@@ -402,6 +463,7 @@
       if (local) state = local;
       renderer.render(state); // paint at once from this browser's copy, before the server answers
       refresh();
+      const shownFirst = state;
       try {
         const response = await fetch("/api/appearance/materials", { headers: apiHeaders(false) });
         const type = response.headers.get("content-type") || "";
@@ -409,18 +471,20 @@
         const data = await response.json();
         online = true;
         projectScope = Boolean(data.project);
-        if (local && hasUnsaved()) {
-          persist(); // this browser's copy is newer than the app's: store it and keep showing it
-          refresh();
-          return;
-        }
-        const chosen = data.project || data.global;
-        const checked = chosen ? schema.validateState(chosen) : null;
-        if (checked?.ok) {
-          state = checked.state;
+        const chosen = schema.chooseLoaded({
+          current: state,
+          // This browser's copy is newer than the app's when it holds a change the app never
+          // stored, or when something was changed while this request was out.
+          keepCurrent: (local !== null && hasUnsaved()) || state !== shownFirst,
+          stored: data.project || data.global,
+        });
+        if (chosen.state !== state) {
+          replaced();
+          state = chosen.state;
           renderer.render(state);
           if (popover && !popover.hidden) openSnapshot = clone(state);
         }
+        if (chosen.send) persist();
         refresh();
       } catch {
         online = false; // the browser-only build keeps the appearance in this browser

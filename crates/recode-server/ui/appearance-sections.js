@@ -60,17 +60,18 @@
       if (target.preset === schema.THEME_PRESET) target.material = frosted();
       change(target.material);
       target.preset = "custom";
-      next.look = { ...next.look, id: null };
-      return next;
+      return schema.asEdited(next, materialPart());
     }
+
+    /** Editing All areas replaces the window material a look brought; one area's does not. */
+    const materialPart = () => (editing === ALL ? "material" : undefined);
 
     function setPreset(id, material) {
       const next = clone(ctx.state);
       const target = editable(next);
       target.preset = id;
       if (material) target.material = clone(material);
-      next.look = { ...next.look, id: null };
-      ctx.commit(next);
+      ctx.commit(schema.asEdited(next, materialPart()));
       ctx.say("");
     }
 
@@ -79,14 +80,15 @@
       const theme = { preset: schema.THEME_PRESET, material: schema.defaultMaterial() };
       if (key === ALL) next.global = theme;
       else next.surfaces[key] = isArea(key) ? { ...theme, override: false } : theme;
-      ctx.commit(next);
+      ctx.commit(schema.asEdited(next, key === ALL ? "material" : undefined));
       ctx.say(key === ALL ? "All areas are back to the theme's own look." : `${labelOf(key)} follows All areas again.`);
     }
 
-    function changeGlobal(write) {
+    /** A change that applies everywhere. `inLook` is false for settings no look sets. */
+    function changeGlobal(write, inLook = true) {
       const next = clone(ctx.state);
       write(next);
-      ctx.commit(next);
+      ctx.commit(inLook ? schema.asEdited(next) : next);
     }
 
     // ---- small builders ----------------------------------------------------------------------
@@ -197,7 +199,7 @@
       const row = element("label", "ascii-toggle-row");
       const box = element("input");
       box.type = "checkbox";
-      box.addEventListener("change", () => changeGlobal((next) => write(next, box.checked)));
+      box.addEventListener("change", () => changeGlobal((next) => write(next, box.checked), false));
       row.append(box, element("span", "", label));
       syncers.push(() => (box.checked = read(ctx.state)));
       return row;
@@ -207,7 +209,7 @@
       const row = element("label", "ms-row");
       const select = element("select");
       for (const [id, text] of choices) select.add(new Option(text, id));
-      select.addEventListener("change", () => changeGlobal((next) => write(next, select.value)));
+      select.addEventListener("change", () => changeGlobal((next) => write(next, select.value), false));
       row.append(element("span", "", label), select);
       syncers.push(() => (select.value = read(ctx.state)));
       return row;
@@ -301,7 +303,9 @@
         parts.push(element("span", "", overridden.length ? "Own look:" : "Every area follows All areas."));
         for (const area of overridden) {
           const chip = button(`${labelOf(area)} ✕`, () => resetArea(area), "ap-chip");
+          chip.dataset.area = area;
           chip.title = `Reset ${labelOf(area)} to All areas`;
+          chip.setAttribute("aria-label", chip.title);
           parts.push(chip);
         }
         if (overridden.length > 1) parts.push(button("Reset all", resetAllAreas, "button quiet btn-xs"));
@@ -314,13 +318,18 @@
       } else {
         parts.push(element("span", "", `${labelOf(editing)} follows All areas. Changing anything here gives it its own look.`));
       }
-      areaNote.replaceChildren(...parts);
+      // Pressing a reset removes that button; focus then goes to the area being edited.
+      ctx.ui.keepFocus(
+        areaNote,
+        () => areaNote.replaceChildren(...parts),
+        () => areaPills.find((pill) => pill.dataset.area === editing),
+      );
     }
 
     function resetAllAreas() {
       const next = clone(ctx.state);
       for (const area of schema.AREAS) next.surfaces[area].override = false;
-      ctx.commit(next);
+      ctx.commit(schema.asEdited(next));
       ctx.say("Every area follows All areas again.");
     }
 
@@ -379,12 +388,17 @@
       if (signature !== moreSignature) {
         moreSignature = signature;
         for (const tile of [...moreGrid.children]) presetTiles.splice(presetTiles.indexOf(tile), 1);
-        moreGrid.replaceChildren(
+        const tiles = [
           presetTile(schema.THEME_PRESET, "Theme", null),
           ...schema.PRESETS.filter((entry) => !schema.WINDOW_MATERIALS.includes(entry.id)).map((entry) => presetTile(entry.id, entry.name, entry.material)),
           ...state.customPresets.map((entry) => presetTile(entry.id, entry.name, entry.material)),
           // An unsaved material being shaped right now gets its own tile, so it is never unlabelled.
           ...(custom ? [presetTile("custom", "Custom", custom)] : []),
+        ];
+        ctx.ui.keepFocus(
+          moreGrid,
+          () => moreGrid.replaceChildren(...tiles),
+          () => moreGrid.querySelector(`[data-preset="${shown().preset}"]`) || moreGrid.firstElementChild,
         );
       }
       markPresets();

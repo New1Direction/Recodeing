@@ -89,7 +89,8 @@
       if (!trial) return;
       const before = trial.before;
       trial = null;
-      ctx.commit(before);
+      // Back in appearance only: looks and materials saved while trying stay saved.
+      ctx.commit(schema.withSavedFrom(before, ctx.state));
       ctx.say("Back to your previous appearance.");
     }
 
@@ -188,7 +189,12 @@
       const next = JSON.stringify(state.customLooks);
       if (next !== signature) {
         signature = next;
-        grid.replaceChildren(...schema.LOOKS.map((look) => card(look, false)), ...state.customLooks.map((look) => card(look, true)));
+        const cards = [...schema.LOOKS.map((look) => card(look, false)), ...state.customLooks.map((look) => card(look, true))];
+        ctx.ui.keepFocus(
+          grid,
+          () => grid.replaceChildren(...cards),
+          () => grid.querySelector(".ap-look-try"),
+        );
       }
       for (const item of grid.children) {
         const id = item.dataset.look;
@@ -203,6 +209,11 @@
       if (trial) bannerText.textContent = `Trying ${trial.name}.`;
     }
 
-    return { node, sync };
+    /** Undo, Cancel, an import or another whole-state change ends a try: there is no "previous" any more. */
+    function onReplace() {
+      trial = null;
+    }
+
+    return { node, sync, onReplace };
   };
 })();
