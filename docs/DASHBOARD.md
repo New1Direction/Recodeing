@@ -318,6 +318,14 @@ The left rail and chat workspace now expose several workflow controls:
 - **Live Turn Verification Receipts**: At turn end, `WorkReceipt` summarizes files modified by `patch`/`write_file`/`delete_file`/`move_file` and test/check command outcomes (`✓ Verified` vs `✗ Check failed`).
 - **Permissions Popover (`/perm`)**: Supports `Guarded (Ask)`, `Dev Allowlist` (workspace edits + read-only/test allowlist + secret-read hard-deny), `Workspace Auto`, `Full Auto (Sandboxed)` (OS confinement + secret-read deny + blocked `git push`), and `Full Access`, alongside live **UltraSpeed** (`RECODE_FAST_MODEL` + cache-stable hints) and **Block `git push`** toggles.
 
+## Climb: the project's scores
+
+**Climb: Project Scores** in the command palette shows the open project's
+[Uphill](https://github.com/wevm/uphill) scores: each metric's value against the target you set.
+You type exact targets, run Uphill or one category, and **Climb this** puts one opportunity, with
+its numbers and rule, in the message box for you to send. See [Uphill and Climb](UPHILL.md), which
+also lists its limits.
+
 ## Local access and limits
 
 The listener binds only to `127.0.0.1`. It checks the exact host and browser origin and requires a

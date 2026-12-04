@@ -211,6 +211,14 @@ pub(crate) fn safe_captured_output(output: &str, incomplete: bool) -> &str {
     }
 }
 
+/// The environment the agent's commands run with: a short allow-list of this process's variables
+/// (`PATH`, `HOME`, locale, proxies, build caches), never a key, token, secret or password, and
+/// no `RECODE_*` or loader-injection variable; plus fixed values that keep tools from paging or
+/// prompting. Other programs Recodeing runs for the person use it too.
+pub fn command_environment() -> Vec<(OsString, OsString)> {
+    command_environment_with(std::env::vars_os(), false)
+}
+
 fn command_environment_with(
     vars: impl IntoIterator<Item = (OsString, OsString)>,
     fast_build_tools: bool,

@@ -25,7 +25,6 @@ use axum::response::Response;
 use recode_core::Coded;
 use serde::Deserialize;
 use serde_json::json;
-use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -513,44 +512,7 @@ fn edit_file(folder: &Path, edit: &CssEdit) -> Result<(), CssEditError> {
     let unwritable = || CssEditError::Unwritable(edit.file.clone());
     let target = crate::project_fs::check_no_symlink(folder, Path::new(&edit.file))
         .map_err(|_| unwritable())?;
-    let permissions = fs::metadata(&target)
-        .map_err(|_| unwritable())?
-        .permissions();
-    if permissions.readonly() {
-        return Err(unwritable());
-    }
-    let temporary = folder.join(temporary_name(&edit.file));
-    if write_new(&temporary, updated.as_bytes(), permissions)
-        .and_then(|()| fs::rename(&temporary, &target))
-        .is_err()
-    {
-        // The save failed and says so; the half-written copy is not left in the checkout.
-        let _ = fs::remove_file(&temporary);
-        return Err(unwritable());
-    }
-    Ok(())
-}
-
-/// A name in the folder no other save uses: this process, the time, and a counter.
-fn temporary_name(file: &str) -> String {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let count = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.subsec_nanos());
-    format!(".{file}.pick-{}-{nanos}-{count}.tmp", std::process::id())
-}
-
-/// Writes a new file (never an existing one, nor through a link), flushed to disk.
-fn write_new(path: &Path, bytes: &[u8], permissions: fs::Permissions) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
-    file.write_all(bytes)?;
-    file.set_permissions(permissions)?;
-    file.sync_all()
+    crate::atomic_file::replace(&target, updated.as_bytes()).map_err(|_| unwritable())
 }
 
 fn error_status(error: &CssEditError) -> StatusCode {
@@ -620,6 +582,7 @@ pub(crate) async fn post_css_edit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn edit(
         line: usize,
