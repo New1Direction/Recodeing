@@ -86,7 +86,8 @@ brings its window forward.
 
 The app has no working directory, so the project and model come from
 `~/Library/Application Support/Recodeing/launch.conf` (`project=`, `provider=`, `model=`). With
-none set, the offline demo opens. Output goes to `~/Library/Logs/Recodeing.log`, which only you
+none set, the offline demo opens. `bots=on` turns on [Bots](BOTS.md) for that project and
+`bots=off` keeps them off; any other value is noted in the log and changes nothing. Output goes to `~/Library/Logs/Recodeing.log`, which only you
 can read; the private session link is never written there. Links to other sites, including the
 ChatGPT sign-in, open in your default browser.
 
