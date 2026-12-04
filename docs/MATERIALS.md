@@ -1,14 +1,39 @@
-# Appearance: looks, materials, buttons and hover
+# Appearance: presets, looks, materials, buttons and hover
 
-Open the appearance menu (the palette button in the top bar). Below the wallpaper are:
+Open the appearance menu (the palette button in the top bar). It leads with **Presets**; every
+separate control is under **Customize**, closed until you open it, in four groups that open one
+at a time:
 
-- **Looks**: six complete presets you can try, keep, mix and save your own of.
-- **Areas**: one appearance everywhere, or a different one for a single area.
-- **Material**, **Shape**, **Color** and **Depth**: the window material and its controls.
-- **Hover**: how controls answer the pointer.
+- **Wallpaper**: the live scenes and your own files ([WALLPAPERS.md](WALLPAPERS.md)).
+- **Glass & buttons**: **Looks** (six complete glass looks you can try, keep, mix and save your
+  own of), **Areas** (one appearance everywhere, or a different one for a single area),
+  **Material**, **Shape**, **Color** and **Depth**, and **Hover**.
+- **Colours & fonts**: the colour themes, the theme's own backdrop, typography and the ASCII
+  banner.
+- **Mods**: prompt presets and where theme files go.
 
 Nothing changes until you choose something. A new install leaves every area, button and
 hover exactly as the active theme draws it.
+
+## Presets
+
+A preset sets everything at once, chosen to suit each other: a colour theme, a font, a glass
+look (material, buttons, hover, spacing) and a live wallpaper with its dim and blur. Twelve come
+built in, from Midnight Rain (rain on a city window, smoked chrome) to 1-Bit Dusk. A card shows
+the preset's wallpaper drawn in the preset's own colours under a small window in its glass; the
+one that matches what is on screen is marked **In use**. **Undo** goes back one preset at a
+time. Everything a preset sets can still be changed under **Customize**, and is saved the same
+way as changing it there.
+
+Presets live in `ui/appearance-presets.js`; their card stills are drawn ahead of time by
+`scripts/build-wallpaper-stills.sh` (see [WALLPAPERS.md](WALLPAPERS.md)). Run it after changing
+a preset's scene or theme, or a theme's colours; a test fails while a still is out of date.
+
+**Limits:** presets use the built-in colour themes, looks and scenes only, and all twelve are
+dark. A preset keeps whether the wallpaper reacts to the agent. **Undo** lasts for the visit and
+returns everything a preset set, so a change made under Customize after the preset is undone
+with it. The card's window is flat colour, without the glass's blur or texture. In demo mode the
+colour theme is not saved, so after a restart a preset no longer shows as in use.
 
 ## Looks
 

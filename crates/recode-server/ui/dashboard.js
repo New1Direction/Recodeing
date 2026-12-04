@@ -4696,6 +4696,23 @@ async function loadThemes() {
   }
 }
 
+// The colour theme and font as one setting, for the appearance presets.
+const themeControl = {
+  current: () => ({ id: activeThemeId, font: activeFontOverride }),
+  has: (id) => loadedThemes.some((theme) => theme.id === id),
+  colors: (id) => loadedThemes.find((theme) => theme.id === id)?.colors || null,
+  ready: () => (loadedThemes.length > 0 ? Promise.resolve() : loadThemes()),
+  set(id, font) {
+    const chosen = loadedThemes.find((theme) => theme.id === id);
+    if (!chosen) return false;
+    activeThemeId = chosen.id;
+    activeFontOverride = font && FONT_LABELS[font] && font !== chosen.font ? font : null;
+    applyTheme(chosen, activeFontOverride);
+    void persistThemeSelection(chosen.id, activeFontOverride);
+    return true;
+  },
+};
+
 ui["theme-trigger"]?.addEventListener("click", (event) => {
   event.stopPropagation();
   const pop = ui["theme-popover"];
@@ -5169,6 +5186,7 @@ async function bootStandaloneBrowserOs() {
 function initWallpaper() {
   wallpaper = window.RecodeWallpaper?.init({ apiHeaders }) || null;
   window.RecodeMaterialStudio?.init({ apiHeaders });
+  window.RecodeAppearancePresets?.init({ themes: themeControl });
   // Re-apply the theme when a wallpaper turns on or off so the scene and glass follow it.
   window.addEventListener("recode:wallpaper-change", () => {
     const current = loadedThemes.find((t) => t.id === activeThemeId) || loadedThemes[0];

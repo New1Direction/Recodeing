@@ -13,7 +13,7 @@ const vm = require("node:vm");
 const UI = path.join(__dirname, "..", "ui");
 const read = (file) => fs.readFileSync(path.join(UI, file), "utf8");
 const MAX_STILL_CHARS = 80 * 1024;
-const MAX_FILE_BYTES = 640 * 1024;
+const MAX_FILE_BYTES = 900 * 1024; // 24 scene stills and the presets' larger ones
 
 function sceneIds() {
   const context = vm.createContext({

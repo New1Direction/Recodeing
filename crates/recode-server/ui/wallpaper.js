@@ -708,8 +708,9 @@
     void load();
 
     // Offered to the rest of the app (surface materials read the scene's colour; an imported
-    // workspace theme sets the wallpaper).
+    // workspace theme and the appearance presets read and set the wallpaper).
     globalThis.RecodeWallpaper.sampleColor = () => engine.sampleColor();
+    globalThis.RecodeWallpaper.currentSelection = () => ({ ...model.selection });
     globalThis.RecodeWallpaper.applySelection = (selection) => {
       void apply(selection, true);
       return true;

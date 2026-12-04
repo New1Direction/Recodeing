@@ -1,0 +1,318 @@
+/* Appearance presets (appearance-presets.js) and the Customize section that holds every
+   separate control. */
+
+/* ---- Presets: whole looks, one click each ------------------------------------------------------ */
+
+.ap-presets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ap-preset {
+  position: relative;
+  display: block;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  isolation: isolate;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background: #08090c;
+  color: #f6f7f9;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.22s ease,
+    transform 0.16s ease;
+}
+
+.ap-preset:hover {
+  border-color: var(--border);
+  box-shadow: 0 12px 26px rgb(0 0 0 / 0.38);
+  transform: translateY(-1px);
+}
+
+.ap-preset:active {
+  transform: scale(0.985);
+}
+
+.ap-preset:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+
+.ap-preset.active {
+  border-color: var(--mint);
+  box-shadow:
+    0 0 0 1px var(--mint),
+    0 12px 28px rgb(0 0 0 / 0.42);
+}
+
+.ap-preset-art {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 10;
+  background: #0b0c10 center / cover no-repeat;
+  transition: transform 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.ap-preset:hover .ap-preset-art {
+  transform: scale(1.045);
+}
+
+.ap-preset-shade {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  pointer-events: none;
+}
+
+/* A small window in the preset's glass, set by appearance-presets.js through --pw-* variables. */
+.ap-preset-window {
+  position: absolute;
+  top: 12%;
+  left: 36%;
+  right: 8%;
+  height: 40%;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--pw-edge);
+  border-radius: var(--pw-radius);
+  background: var(--pw-frame);
+  box-shadow:
+    0 8px 18px rgb(0 0 0 / 0.45),
+    inset 0 1px 0 rgb(255 255 255 / 0.07);
+}
+
+.ap-preset-side {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 24%;
+  padding-top: 2px;
+}
+
+.ap-preset-side i,
+.ap-preset-line {
+  display: block;
+  height: 3px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.18);
+}
+
+.ap-preset-side i.is-on {
+  background: var(--pw-accent);
+}
+
+.ap-preset-main {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px;
+  border-radius: max(2px, calc(var(--pw-radius) - 3px));
+  background: var(--pw-content);
+}
+
+.ap-preset-line {
+  width: 74%;
+  background: rgb(255 255 255 / 0.44);
+}
+
+.ap-preset-line.is-short {
+  width: 48%;
+  background: rgb(255 255 255 / 0.24);
+}
+
+.ap-preset-send {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--pw-accent);
+  box-shadow: 0 0 8px var(--pw-accent);
+}
+
+.ap-preset-text {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  gap: 1px;
+  padding: 18px 10px 8px;
+  background: linear-gradient(to top, rgb(0 0 0 / 0.8), rgb(0 0 0 / 0.38) 62%, transparent);
+  pointer-events: none;
+}
+
+.ap-preset-name {
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: var(--display-tracking);
+  color: #fff;
+}
+
+.ap-preset-hint {
+  overflow: hidden;
+  font-size: 10.5px;
+  color: rgb(255 255 255 / 0.7);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ap-preset-badge {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--mint);
+  color: var(--mint-ink);
+  font-size: 10px;
+  font-weight: 600;
+  opacity: 0;
+  transform: translateY(-3px);
+  transition:
+    opacity 0.16s ease,
+    transform 0.16s ease;
+  pointer-events: none;
+}
+
+.ap-preset.active .ap-preset-badge {
+  opacity: 1;
+  transform: none;
+}
+
+.ap-presets-status {
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ap-presets-status:empty {
+  display: none;
+}
+
+.ap-presets-status[data-tone="error"] {
+  color: var(--coral);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ap-preset,
+  .ap-preset-art,
+  .ap-preset-badge {
+    transition: none;
+  }
+
+  .ap-preset:hover .ap-preset-art {
+    transform: none;
+  }
+}
+
+/* ---- Customize: every separate control, closed until asked for --------------------------------- */
+
+.theme-pop-more {
+  border-top: 1px solid var(--border-soft);
+  padding-top: 12px;
+}
+
+.theme-pop-more > summary,
+.theme-pop-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  list-style: none;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.theme-pop-more > summary::-webkit-details-marker,
+.theme-pop-group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.theme-pop-more > summary {
+  border: 1px solid var(--border-soft);
+  background: var(--card);
+}
+
+.theme-pop-more > summary:hover,
+.theme-pop-group > summary:hover {
+  background: var(--surface-hover);
+}
+
+.theme-pop-more > summary:focus-visible,
+.theme-pop-group > summary:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 1px;
+}
+
+.theme-pop-more > summary span,
+.theme-pop-group > summary span {
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.theme-pop-more > summary small,
+.theme-pop-group > summary small {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--dim);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.theme-pop-more > summary::after,
+.theme-pop-group > summary::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-right: 3px;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(-45deg);
+  transition: transform 0.18s ease;
+}
+
+.theme-pop-more[open] > summary::after,
+.theme-pop-group[open] > summary::after {
+  transform: rotate(45deg);
+}
+
+.theme-pop-group {
+  margin-top: 4px;
+  border-radius: 10px;
+}
+
+.theme-pop-group[open] {
+  padding-bottom: 10px;
+  background: color-mix(in srgb, var(--card) 45%, transparent);
+}
+
+.theme-pop-group > :not(summary) {
+  margin: 8px 8px 0;
+}
+
+.theme-pop-group > .theme-pop-section + .theme-pop-section,
+.theme-pop-group > .theme-pop-section + .ascii-toggle-row {
+  margin-top: 14px;
+}
+
+/* The group's own row names the wallpaper picker, so its heading inside is left out. */
+.theme-pop-group > .wp-section > .theme-pop-label:first-child {
+  display: none;
+}
