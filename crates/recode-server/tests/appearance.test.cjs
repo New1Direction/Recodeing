@@ -335,6 +335,16 @@ function listAfter(css, from, opener) {
     .sort();
 }
 
+test("a joined sidebar and toolbar draw no hover ring or glow of their own", () => {
+  const render = fs.readFileSync(path.join(__dirname, "../ui/material-render.js"), "utf8");
+  assert.match(render, /rail\.classList\.toggle\("shell-merged"/);
+  assert.match(render, /bar\.classList\.toggle\("shell-merged"/);
+  const rule = hoverCss.indexOf(".shell-merged > :is(");
+  assert.ok(rule >= 0, "hover.css has no rule for joined hosts");
+  assert.deepEqual(listAfter(hoverCss, rule, ":is("), [".hv-frame-glow", ".hv-frame-rim"]);
+  assert.match(hoverCss.slice(rule, hoverCss.indexOf("}", rule)), /display:\s*none/);
+});
+
 test("hover.css gives each kind of element exactly the elements the schema lists", () => {
   for (const [target, selectors] of Object.entries(appearance.HOVER_SELECTORS)) {
     const marker = hoverCss.indexOf(`/* hover-target: ${target} */`);

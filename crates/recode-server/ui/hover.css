@@ -448,6 +448,12 @@
   display: none;
 }
 
+/* A joined sidebar and toolbar are drawn as one pane (material.css), so their own boxes are
+   seams, not edges: a ring or glow there would draw lines through the window. */
+.shell-merged > :is(.hv-frame-glow, .hv-frame-rim) {
+  display: none;
+}
+
 /* Under the content: a faint reflection near the pointer, a recess, or a deeper shadow. */
 .hv-frame-glow {
   z-index: -1;

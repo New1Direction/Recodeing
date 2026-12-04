@@ -176,7 +176,8 @@ off; it is on by default and is saved with the rest of the appearance.
 
 **Limits:** The toolbar's own material is not shown while the two are joined, so a different
 toolbar material has no visible effect until the sidebar is hidden. The join is off below
-781 px of width and when the sidebar is collapsed.
+781 px of width and when the sidebar is collapsed. A window-frame hover effect lights neither of the two while
+they are joined, since their own edges are inside the pane.
 
 ## Saving and sharing
 
