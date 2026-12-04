@@ -14,10 +14,13 @@ Without the flag no bot table is opened, no route answers and nothing in the sid
    `RECODE_BOTS=1 recode desktop`). In the Mac app, add `bots=on` to
    `~/Library/Application Support/Recodeing/launch.conf` and reopen the app. A **Bots** button
    appears in the sidebar. Its badge counts what waits for you across every bot.
-2. **New bot.** Give it a name, what it looks after, the project folder, the GitHub repository its
-   pull requests go to, and a check command (for example `cargo test`) that runs after each change.
-   Provider and model default to the dashboard's current ones.
-3. **Talk to it.** Your messages and its replies stay in one conversation. Planned tasks, worker
+2. **Start one by typing.** With no bot selected, the message box works as it does in Chat: your
+   first message starts a bot for the dashboard's project, named from its opening words, with the
+   dashboard's provider and model, and the message becomes its first instruction. Or use
+   **New bot** to give it a name, what it looks after, the GitHub repository its pull requests go
+   to, and a check command (for example `cargo test`) that runs after each change.
+3. **Talk to it.** The conversation and its composer look like Chat's, and follow the same
+   Appearance settings. Your messages and its replies stay in one conversation. Planned tasks, worker
    results, checks and refusals appear in the same feed as short notes, so you can see why it did
    something.
 4. **Work** shows each task with its state, its outcomes (patch ready, checks passed, reviewed,

@@ -254,15 +254,72 @@
     return body;
   }
 
+  // A bot made from a first message: named from its opening words, looking after this project.
+  const NEW_BOT_RESPONSIBILITY = "Work on this project as asked in this conversation.";
+  const NAME_WORDS = 6;
+  const NAME_MAX_BYTES = 72; // the server allows 80
+  // Words a name should not end on: "Keep the links working and" reads as cut off.
+  const TRAILING_WORDS = new Set(["a", "an", "and", "at", "but", "by", "for", "from", "in", "into", "of", "on", "or", "the", "to", "with"]);
+
+  function nameFrom(text) {
+    const words = text.replace(/\s+/g, " ").trim().split(" ").slice(0, NAME_WORDS);
+    while (words.length > 1 && TRAILING_WORDS.has(words[words.length - 1].toLowerCase())) words.pop();
+    let name = words.join(" ").replace(/[.!?,;:]+$/, "") || "New bot";
+    const bytes = new TextEncoder();
+    while (bytes.encode(name).length > NAME_MAX_BYTES) name = Array.from(name).slice(0, -1).join("");
+    return name;
+  }
+
+  /** With no bot selected, the first message starts one, as a new conversation does in Chat. */
+  async function botFor(text) {
+    if (s.selectedId) return s.selectedId;
+    const bot = await api("POST", "/api/bots", { name: nameFrom(text), responsibility: NEW_BOT_RESPONSIBILITY });
+    await refreshList(true);
+    select(bot.id);
+    return bot.id;
+  }
+
+  /** Chat's send arrow. */
+  function sendArrow() {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    for (const [name, value] of Object.entries({
+      width: "15",
+      height: "15",
+      viewBox: "0 0 20 20",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "2.1",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true",
+    })) {
+      svg.setAttribute(name, value);
+    }
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", "M10 15.5V4.5M5.2 9.3L10 4.5l4.8 4.8");
+    svg.append(path);
+    return svg;
+  }
+
+  // The same composer as Chat: a rounded box with the text on top and a round send button.
   function buildComposer() {
-    const form = make("form", "bots-composer");
+    const form = make("form", "bots-composer composer");
     const input = make("textarea");
     input.rows = 1;
     input.maxLength = 20000;
     input.placeholder = "Message this bot";
     input.setAttribute("aria-label", "Message this bot");
-    const send = make("button", "button primary", "Send");
+    const send = make("button", "button primary composer-send-btn");
     send.type = "submit";
+    send.setAttribute("aria-label", "Send");
+    send.title = "Send (Enter)";
+    send.append(sendArrow());
+    const hint = make("span", "bots-compose-hint");
+    const bottom = make("div", "compose-bottom");
+    const actions = make("div", "compose-actions");
+    actions.append(send);
+    bottom.append(hint, actions);
     const grow = () => {
       input.style.height = "auto";
       const borders = input.offsetHeight - input.clientHeight;
@@ -270,30 +327,48 @@
       input.style.height = `${Math.min(wanted, COMPOSER_MAX_PX)}px`;
       input.style.overflowY = wanted > COMPOSER_MAX_PX ? "auto" : "hidden";
     };
-    input.addEventListener("input", grow);
+    const syncSend = () => {
+      send.disabled = input.disabled || !input.value.trim();
+    };
+    input.addEventListener("input", () => {
+      grow();
+      syncSend();
+    });
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
         form.requestSubmit();
       }
     });
+    // Clicking anywhere in the box puts the cursor in the text, as in Chat.
+    form.addEventListener("pointerdown", (event) => {
+      if (event.target === form || event.target === bottom || event.target === hint) {
+        event.preventDefault();
+        input.focus();
+      }
+    });
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const text = input.value.trim();
-      const id = s.selectedId;
-      if (!text || !id) return;
-      const sent = await act(send, () => api("POST", `/api/bots/${enc(id)}/events`, { text }));
+      if (!text || input.disabled) return;
+      const sent = await act(send, async () => {
+        const id = await botFor(text);
+        return api("POST", `/api/bots/${enc(id)}/events`, { text });
+      });
       if (sent) {
         input.value = "";
         grow();
         await pollFeed();
         scrollToEnd(true);
       }
+      syncSend();
       input.focus();
     });
     s.els.input = input;
     s.els.send = send;
-    form.append(input, send);
+    s.els.composeHint = hint;
+    s.els.syncSend = syncSend;
+    form.append(input, bottom);
     return form;
   }
 
@@ -406,14 +481,17 @@
 
   function renderChatHead() {
     const bot = selectedBot();
-    const disabled = !bot || bot.state === "archived";
-    s.els.input.disabled = disabled;
-    s.els.send.disabled = disabled;
+    // Only an archived bot cannot be written to; with none selected, a message starts one.
+    s.els.input.disabled = Boolean(bot && bot.state === "archived");
+    s.els.syncSend();
     if (!bot) {
       s.els.chatHead.replaceChildren(make("div", "bots-chat-title", ""));
+      s.els.input.placeholder = "Tell a new bot what to work on…";
+      s.els.composeHint.textContent = "Your first message starts a bot for this project";
       renderEmptyFeed();
       return;
     }
+    s.els.composeHint.textContent = bot.state === "archived" ? "This bot is archived" : "";
     const title = make("div", "bots-chat-title");
     const name = make("h2", null, bot.name);
     const tone = bot.state === "active" ? "ok" : bot.state === "paused" ? "wait" : null;
@@ -446,8 +524,8 @@
         "div",
         null,
         s.bots.length
-          ? "Choose a bot to see its conversation and work."
-          : "Make one to look after a project: keep CI green, triage labelled issues, or work through a backlog.",
+          ? "Choose a bot on the left, or type below to start a new one."
+          : "Type below to start one, or set one up in detail: keep CI green, triage labelled issues, or work through a backlog.",
       ),
     );
     if (!s.bots.length) empty.append(button("+ New bot", "primary", openCreate));

@@ -462,6 +462,10 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/appearance.css", get(appearance_assets::appearance_css))
         .route("/appearance-panel.css", get(appearance_assets::panel_css))
         .route("/hover.css", get(appearance_assets::hover_css))
+        .route(
+            "/wallpaper-stills.js",
+            get(appearance_assets::wallpaper_stills_js),
+        )
         .route("/models-panel.css", get(models_panel_css))
         .route("/models-panel.js", get(models_panel_js))
         .route("/bots.js", get(bots_assets::bots_js))

@@ -472,7 +472,7 @@ test("controls on a material get a see-through veil instead of the theme's solid
   // the active tab and inspector cards as dark solid blocks on clear glass.
   const [dark] = rulesWith("material.css", '.mat-host:not([data-mat-tone="light"])', ":is(");
   assert.ok(dark, "rule for controls on a material");
-  for (const control of ["button", '[role="tab"]', "input", "textarea", "kbd", ".session-state", ".pipeline-models", ".pipeline-role-item"]) {
+  for (const control of ["button", '[role="tab"]', "input", "textarea", "kbd", ".session-state", ".pipeline-models", ".pipeline-role-item", ".bots-item"]) {
     assert.ok(dark.selector.includes(control), control);
   }
   for (const property of ["--panel", "--card", "--bg"]) {
