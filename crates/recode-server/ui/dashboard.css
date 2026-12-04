@@ -10551,3 +10551,15 @@ code.activity-target {
     transition: none;
   }
 }
+
+/* Live UI is on: the page comes from a source folder, not the app. */
+.live-ui-pill {
+  color: var(--violet);
+  border-color: color-mix(in srgb, var(--violet) 45%, transparent);
+}
+
+@media (max-width: 520px) {
+  .live-ui-pill {
+    display: none;
+  }
+}

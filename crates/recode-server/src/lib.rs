@@ -15,6 +15,7 @@ mod chatgpt_api;
 mod claude_agent_api;
 mod cli_api;
 mod files_api;
+pub mod live_ui;
 mod materials_api;
 mod memory_api;
 mod permissions_api;
@@ -50,7 +51,7 @@ use serde_json::{Value, json};
 use std::{
     ffi::OsString,
     net::{Ipv4Addr, SocketAddr},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -68,52 +69,53 @@ pub(crate) const MAX_OUTPUT_LINE: usize = 1024 * 1024;
 pub(crate) const CUT_LINE: &[u8] = b"{\"type\":\"cut\"}\n";
 pub(crate) const INPUT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 pub(crate) const SOCKET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-static HTML_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/index.html"));
-static CSS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/dashboard.css"));
-static JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/dashboard.js"));
-static BACKDROP_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/backdrop.js"));
-static WALLPAPER_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/wallpaper.js"));
-static WALLPAPER_SCENES_JS_ASSET: CachedAsset =
-    CachedAsset::new(include_bytes!("../ui/wallpaper-scenes.js"));
-static MATERIAL_CSS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/material.css"));
-static MATERIAL_SCHEMA_JS_ASSET: CachedAsset =
-    CachedAsset::new(include_bytes!("../ui/material-schema.js"));
-static MATERIAL_RENDER_JS_ASSET: CachedAsset =
-    CachedAsset::new(include_bytes!("../ui/material-render.js"));
-static MATERIAL_STUDIO_JS_ASSET: CachedAsset =
-    CachedAsset::new(include_bytes!("../ui/material-studio.js"));
-static MODELS_PANEL_CSS_ASSET: CachedAsset =
-    CachedAsset::new(include_bytes!("../ui/models-panel.css"));
-static MODELS_PANEL_JS_ASSET: CachedAsset =
-    CachedAsset::new(include_bytes!("../ui/models-panel.js"));
-static COMMANDS_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/commands.js"));
-static WEBMCP_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/webmcp.js"));
-static ASIDE_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/aside.js"));
-static RL_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/rl.js"));
-static WEBGPU_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/webgpu.js"));
-static BROWSER_LINUX_JS_ASSET: CachedAsset =
-    CachedAsset::new(include_bytes!("../ui/browser_linux.js"));
-static BROWSER_OS_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/browser_os.js"));
-static WASM_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/wasm/recode_wasm.js"));
-static WASM_BG_ASSET: CachedAsset =
-    CachedAsset::new(include_bytes!("../ui/wasm/recode_wasm_bg.wasm"));
-static MANIFEST_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/manifest.webmanifest"));
-static ORB_PNG_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/orb.png"));
-static SPACE_GROTESK_FONT_ASSET: CachedAsset =
-    CachedAsset::new(include_bytes!("../ui/space-grotesk.woff2"));
-static RECEIPT_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/receipt.js"));
-static CHAT_ACTIVITY_JS_ASSET: CachedAsset =
-    CachedAsset::new(include_bytes!("../ui/chat-activity.js"));
-static CHAT_IMAGES_JS_ASSET: CachedAsset = CachedAsset::new(include_bytes!("../ui/chat-images.js"));
+/// A page file built into the binary, named by its path under `ui/` so live UI can read the same
+/// file from disk instead.
+macro_rules! ui_asset {
+    ($file:literal) => {
+        CachedAsset::new($file, include_bytes!(concat!("../ui/", $file)))
+    };
+}
+
+static HTML_ASSET: CachedAsset = ui_asset!("index.html");
+static CSS_ASSET: CachedAsset = ui_asset!("dashboard.css");
+static JS_ASSET: CachedAsset = ui_asset!("dashboard.js");
+static BACKDROP_JS_ASSET: CachedAsset = ui_asset!("backdrop.js");
+static WALLPAPER_JS_ASSET: CachedAsset = ui_asset!("wallpaper.js");
+static WALLPAPER_SCENES_JS_ASSET: CachedAsset = ui_asset!("wallpaper-scenes.js");
+static MATERIAL_CSS_ASSET: CachedAsset = ui_asset!("material.css");
+static MATERIAL_SCHEMA_JS_ASSET: CachedAsset = ui_asset!("material-schema.js");
+static MATERIAL_RENDER_JS_ASSET: CachedAsset = ui_asset!("material-render.js");
+static MATERIAL_STUDIO_JS_ASSET: CachedAsset = ui_asset!("material-studio.js");
+static MODELS_PANEL_CSS_ASSET: CachedAsset = ui_asset!("models-panel.css");
+static MODELS_PANEL_JS_ASSET: CachedAsset = ui_asset!("models-panel.js");
+static COMMANDS_JS_ASSET: CachedAsset = ui_asset!("commands.js");
+static WEBMCP_JS_ASSET: CachedAsset = ui_asset!("webmcp.js");
+static ASIDE_JS_ASSET: CachedAsset = ui_asset!("aside.js");
+static RL_JS_ASSET: CachedAsset = ui_asset!("rl.js");
+static WEBGPU_JS_ASSET: CachedAsset = ui_asset!("webgpu.js");
+static BROWSER_LINUX_JS_ASSET: CachedAsset = ui_asset!("browser_linux.js");
+static BROWSER_OS_JS_ASSET: CachedAsset = ui_asset!("browser_os.js");
+static WASM_JS_ASSET: CachedAsset = ui_asset!("wasm/recode_wasm.js");
+static WASM_BG_ASSET: CachedAsset = ui_asset!("wasm/recode_wasm_bg.wasm");
+static MANIFEST_ASSET: CachedAsset = ui_asset!("manifest.webmanifest");
+static ORB_PNG_ASSET: CachedAsset = ui_asset!("orb.png");
+static SPACE_GROTESK_FONT_ASSET: CachedAsset = ui_asset!("space-grotesk.woff2");
+static RECEIPT_JS_ASSET: CachedAsset = ui_asset!("receipt.js");
+static CHAT_ACTIVITY_JS_ASSET: CachedAsset = ui_asset!("chat-activity.js");
+static CHAT_IMAGES_JS_ASSET: CachedAsset = ui_asset!("chat-images.js");
 
 struct CachedAsset {
+    /// The file's path under `ui/`, which live UI reads from its folder instead of `raw`.
+    path: &'static str,
     raw: &'static [u8],
     gz: std::sync::OnceLock<Vec<u8>>,
 }
 
 impl CachedAsset {
-    const fn new(raw: &'static [u8]) -> Self {
+    const fn new(path: &'static str, raw: &'static [u8]) -> Self {
         Self {
+            path,
             raw,
             gz: std::sync::OnceLock::new(),
         }
@@ -170,6 +172,10 @@ pub struct DashboardConfig {
     pub initial_subagent_provider: Option<String>,
     /// Optional initial sub-agent model from settings.
     pub initial_subagent_model: Option<String>,
+    /// Live UI: the folder page files are read from on every request instead of the built-in
+    /// copies, from `RECODE_UI_DIR` and checked by [`live_ui::ui_dir_from_env`]. `None` serves
+    /// the built-in files.
+    pub ui_dir: Option<PathBuf>,
 }
 
 /// The locally selected model settings and optional editor selection.
@@ -939,6 +945,9 @@ fn asset_cached(
     if !host_matches(headers, state) {
         return StatusCode::FORBIDDEN.into_response();
     }
+    if let Some(folder) = &state.config.ui_dir {
+        return live_asset(state, folder, content_type, asset.path);
+    }
     let use_gzip = accepts_gzip(headers);
     let gz = if use_gzip { asset.gzipped() } else { &[] };
     let mut response = if use_gzip && !gz.is_empty() && gz.len() < asset.raw.len() {
@@ -960,6 +969,30 @@ fn asset_cached(
             asset.raw,
         )
             .into_response()
+    };
+    apply_security_headers(&mut response, state);
+    response
+}
+
+/// A page file read fresh from the live UI folder. A file that cannot be read is an error the page
+/// and the log show, never the built-in copy. Like every response, it is sent `no-store`.
+fn live_asset(
+    state: &Shared,
+    folder: &Path,
+    content_type: &'static str,
+    name: &'static str,
+) -> Response {
+    let mut response = match live_ui::read(folder, name) {
+        Ok(bytes) => ([(header::CONTENT_TYPE, content_type)], bytes).into_response(),
+        Err(error) => {
+            eprintln!("live UI: {error} ({})", error.code());
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+                format!("Live UI: {error} ({})", error.code()),
+            )
+                .into_response()
+        }
     };
     apply_security_headers(&mut response, state);
     response
@@ -1168,7 +1201,12 @@ async fn get_auth(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Respo
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     let ok = has_valid_bearer(&headers, &state);
-    json_response(&state, StatusCode::OK, json!({ "authenticated": ok }))
+    let live_ui = state.config.ui_dir.is_some();
+    json_response(
+        &state,
+        StatusCode::OK,
+        json!({ "authenticated": ok, "live_ui": live_ui }),
+    )
 }
 
 async fn post_auth(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
@@ -1389,6 +1427,7 @@ mod tests {
                 initial_font: None,
                 initial_subagent_provider: None,
                 initial_subagent_model: None,
+                ui_dir: None,
             },
             active_client: AtomicBool::new(false),
             session_done: Notify::new(),
@@ -1874,6 +1913,70 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
         (origin, "secret".into(), handle)
+    }
+
+    #[tokio::test]
+    async fn live_ui_serves_page_files_from_the_folder_on_every_load() {
+        let temp = tempfile::tempdir().unwrap();
+        let ui = temp.path().join("ui");
+        std::fs::create_dir_all(&ui).unwrap();
+        std::fs::write(ui.join("index.html"), "<!doctype html><title>live</title>").unwrap();
+        std::fs::write(ui.join("dashboard.js"), "\"use strict\";").unwrap();
+        std::fs::write(ui.join("dashboard.css"), "body { color: red; }").unwrap();
+        let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        state.config.ui_dir = live_ui::ui_dir_from(Some(ui.as_os_str())).unwrap();
+        let (base, _token, _server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+        let get = |path: &str| client.get(format!("{base}{path}")).send();
+
+        let css = get("/dashboard.css").await.unwrap();
+        assert_eq!(css.status(), StatusCode::OK);
+        assert_eq!(css.headers()["content-type"], "text/css; charset=utf-8");
+        assert_eq!(css.headers()["cache-control"], "no-store");
+        assert_eq!(css.text().await.unwrap(), "body { color: red; }");
+
+        // An edit shows on the next load: no rebuild, no restart.
+        std::fs::write(ui.join("dashboard.css"), "body { color: blue; }").unwrap();
+        let css = get("/dashboard.css").await.unwrap().text().await.unwrap();
+        assert_eq!(css, "body { color: blue; }");
+        let page = get("/").await.unwrap().text().await.unwrap();
+        assert_eq!(page, "<!doctype html><title>live</title>");
+
+        // A file missing from the folder is an error the page shows, never the built-in copy.
+        let missing = get("/material.css").await.unwrap();
+        assert_eq!(missing.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(missing.text().await.unwrap().contains("live_ui_missing"));
+
+        let auth: Value = get("/api/auth").await.unwrap().json().await.unwrap();
+        assert_eq!(auth["live_ui"], true);
+    }
+
+    #[tokio::test]
+    async fn without_live_ui_the_built_in_page_files_are_served() {
+        let state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        let (base, _token, _server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+        let css = client
+            .get(format!("{base}/dashboard.css"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(css.status(), StatusCode::OK);
+        assert!(
+            css.text()
+                .await
+                .unwrap()
+                .contains("#timeline:focus-visible")
+        );
+        let auth: Value = client
+            .get(format!("{base}/api/auth"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(auth["live_ui"], false);
     }
 
     #[test]
