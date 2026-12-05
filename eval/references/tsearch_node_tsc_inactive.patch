@@ -1,0 +1,225 @@
+diff --git a/tools/find-inactive-tsc.mjs b/tools/find-inactive-tsc.mjs
+index 52cba2d..05bd985 100755
+--- a/tools/find-inactive-tsc.mjs
++++ b/tools/find-inactive-tsc.mjs
+@@ -10,14 +10,66 @@ import cp from 'node:child_process';
+ import fs from 'node:fs';
+ import path from 'node:path';
+ import readline from 'node:readline';
++import { fileURLToPath } from 'node:url';
+ import { parseArgs } from 'node:util';
+ 
+-const args = parseArgs({
+-  allowPositionals: true,
+-  options: { verbose: { type: 'boolean', short: 'v' } },
+-});
++// Members who missed `minConsecutiveMissed` votes in a row, in `members` order. `voteLogs` holds
++// the voters of each vote (a Set or an array), oldest vote first.
++export function computeInactiveMembers(members, voteLogs, minConsecutiveMissed = 3) {
++  return computeAttendanceReport(members, voteLogs, { minConsecutiveMissed }).inactive;
++}
+ 
+-const verbose = args.values.verbose;
++// Attendance of each member over `voteLogs` (the voters of each vote, oldest first).
++// `excusals[member]` lists 0-based vote indices the member is excused from: an excused vote ends
++// a run of misses and is left out of that member's attendance rate. A member with no vote left
++// to count has a rate of null, not 0. `quorumMetCount` counts the votes in which the share of
++// `members` who voted is at least `quorumRatio`.
++export function computeAttendanceReport(members, voteLogs, {
++  minConsecutiveMissed = 3,
++  quorumRatio = 0.5,
++  excusals = {},
++} = {}) {
++  const voterSets = voteLogs.map((voters) => new Set(voters));
++  const longestStreakByMember = {};
++  const attendanceRateByMember = {};
++  for (const member of members) {
++    const record = memberRecord(member, voterSets, new Set(excusals[member] ?? []));
++    longestStreakByMember[member] = record.longestStreak;
++    attendanceRateByMember[member] = record.counted === 0 ? null : record.attended / record.counted;
++  }
++  const quorumMetCount = voterSets.filter((voters) => {
++    const present = members.filter((member) => voters.has(member)).length;
++    return members.length > 0 && present / members.length >= quorumRatio;
++  }).length;
++  return {
++    inactive: members.filter((member) => longestStreakByMember[member] >= minConsecutiveMissed),
++    longestStreakByMember,
++    quorumMetCount,
++    attendanceRateByMember,
++  };
++}
++
++function memberRecord(member, voterSets, excused) {
++  let streak = 0;
++  let longestStreak = 0;
++  let attended = 0;
++  let counted = 0;
++  voterSets.forEach((voters, index) => {
++    if (excused.has(index)) {
++      streak = 0;
++      return;
++    }
++    counted++;
++    if (voters.has(member)) {
++      attended++;
++      streak = 0;
++    } else {
++      streak++;
++      longestStreak = Math.max(longestStreak, streak);
++    }
++  });
++  return { longestStreak, attended, counted };
++}
+ 
+ async function runShellCommand(cmd, options = {}) {
+   const childProcess = cp.spawn('/bin/sh', ['-c', cmd], {
+@@ -85,21 +137,23 @@ async function getTscFromReadme() {
+   return returnedArray;
+ }
+ 
+-async function getVotingRecords(tscMembers, votes) {
+-  const votingRecords = {};
+-  for (const member of tscMembers) {
+-    votingRecords[member] = 0;
+-  }
++// The voters of each vote, in the order of `votes`.
++async function getVoteLogs(votes) {
++  const voteLogs = [];
+   for (const vote of votes) {
+-    // Get the vote data.
+     const voteData = JSON.parse(
+       await fs.promises.readFile(path.join('.tmp/votes', vote), 'utf8'),
+     );
+-    for (const member in voteData.votes) {
+-      if (tscMembers.includes(member)) {
+-        votingRecords[member]++;
+-      }
+-    }
++    voteLogs.push(new Set(Object.keys(voteData.votes)));
++  }
++  return voteLogs;
++}
++
++// How many of `voteLogs` each member voted in.
++function getVotingRecords(tscMembers, voteLogs) {
++  const votingRecords = {};
++  for (const member of tscMembers) {
++    votingRecords[member] = voteLogs.filter((voters) => voters.has(member)).length;
+   }
+   return votingRecords;
+ }
+@@ -186,54 +240,66 @@ async function moveVotingToRegular(peopleToMove) {
+   return fileContents;
+ }
+ 
+-// Get current TSC voting members, then get TSC voting members at start of
+-// period. Only check TSC voting members who are on both lists. This way, we
+-// don't flag someone who hasn't been on the TSC long enough to have missed 3
+-// consecutive votes.
+-const tscMembersAtEnd = await getTscFromReadme();
+-
+-// Get the last three votes.
+-// Assumes that the TSC repo is cloned in the .tmp dir.
+-const votes = await runShellCommand(
+-  'ls *.json | sort -rn | head -3',
+-  { cwd: '.tmp/votes', returnAsArray: true },
+-);
+-
+-// Reverse the votes list so the oldest of the three votes is first.
+-votes.reverse();
+-
+-const startCommit = await runShellCommand(`git rev-list -1 --before '${votes[0]}' HEAD`);
+-await runShellCommand(`git checkout ${startCommit} -- README.md`);
+-const tscMembersAtStart = await getTscFromReadme();
+-await runShellCommand('git reset HEAD README.md');
+-await runShellCommand('git checkout -- README.md');
+-
+-const tscMembers = tscMembersAtEnd.filter(
+-  (memberAtEnd) => tscMembersAtStart.includes(memberAtEnd),
+-);
+-
+-// Check voting record.
+-const votingRecords = await getVotingRecords(tscMembers, votes);
+-const inactive = tscMembers.filter(
+-  (member) => votingRecords[member] === 0,
+-);
+-
+-if (inactive.length) {
+-  // The stdout output is consumed in find-inactive-tsc.yml. If format of output
+-  // changes, find-inactive-tsc.yml may need to be updated.
+-  console.log(`INACTIVE_TSC_HANDLES=${inactive.map((entry) => '@' + entry).join(' ')}`);
+-  const commitDetails = `${inactive.join(' ')} did not participate in three consecutive TSC votes: ${votes.join(' ')}`;
+-  console.log(`DETAILS_FOR_COMMIT_BODY=${commitDetails}`);
+-
+-  if (process.env.GITHUB_ACTIONS) {
+-    // Using console.warn() to avoid messing with find-inactive-tsc which
+-    // consumes stdout.
+-    console.warn('Generating new README.md file...');
+-    const newReadmeText = await moveVotingToRegular(inactive);
+-    fs.writeFileSync(new URL('../README.md', import.meta.url), newReadmeText);
++async function main() {
++  const args = parseArgs({
++    allowPositionals: true,
++    options: { verbose: { type: 'boolean', short: 'v' } },
++  });
++  const verbose = args.values.verbose;
++
++  // Get current TSC voting members, then get TSC voting members at start of
++  // period. Only check TSC voting members who are on both lists. This way, we
++  // don't flag someone who hasn't been on the TSC long enough to have missed 3
++  // consecutive votes.
++  const tscMembersAtEnd = await getTscFromReadme();
++
++  // Get the last three votes.
++  // Assumes that the TSC repo is cloned in the .tmp dir.
++  const votes = await runShellCommand(
++    'ls *.json | sort -rn | head -3',
++    { cwd: '.tmp/votes', returnAsArray: true },
++  );
++
++  // Reverse the votes list so the oldest of the three votes is first.
++  votes.reverse();
++
++  const startCommit = await runShellCommand(`git rev-list -1 --before '${votes[0]}' HEAD`);
++  await runShellCommand(`git checkout ${startCommit} -- README.md`);
++  const tscMembersAtStart = await getTscFromReadme();
++  await runShellCommand('git reset HEAD README.md');
++  await runShellCommand('git checkout -- README.md');
++
++  const tscMembers = tscMembersAtEnd.filter(
++    (memberAtEnd) => tscMembersAtStart.includes(memberAtEnd),
++  );
++
++  // Check voting record: inactive members voted in none of these votes.
++  const voteLogs = await getVoteLogs(votes);
++  const votingRecords = getVotingRecords(tscMembers, voteLogs);
++  const inactive = computeInactiveMembers(tscMembers, voteLogs, votes.length);
++
++  if (inactive.length) {
++    // The stdout output is consumed in find-inactive-tsc.yml. If format of output
++    // changes, find-inactive-tsc.yml may need to be updated.
++    console.log(`INACTIVE_TSC_HANDLES=${inactive.map((entry) => '@' + entry).join(' ')}`);
++    const commitDetails = `${inactive.join(' ')} did not participate in three consecutive TSC votes: ${votes.join(' ')}`;
++    console.log(`DETAILS_FOR_COMMIT_BODY=${commitDetails}`);
++
++    if (process.env.GITHUB_ACTIONS) {
++      // Using console.warn() to avoid messing with find-inactive-tsc which
++      // consumes stdout.
++      console.warn('Generating new README.md file...');
++      const newReadmeText = await moveVotingToRegular(inactive);
++      fs.writeFileSync(new URL('../README.md', import.meta.url), newReadmeText);
++    }
++  }
++
++  if (verbose) {
++    console.log(votingRecords);
+   }
+ }
+ 
+-if (verbose) {
+-  console.log(votingRecords);
++// Run only as a script, so importing the functions above runs no git or file commands.
++if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
++  await main();
+ }

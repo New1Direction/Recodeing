@@ -1,0 +1,346 @@
+diff --git a/CHANGES.md b/CHANGES.md
+index 3efb850..ea96b1a 100644
+--- a/CHANGES.md
++++ b/CHANGES.md
+@@ -28,6 +28,14 @@ Unreleased
+   keyword arguments like `color`. {issue}`2110` {pr}`3896`
+ - Help pages no longer break a line within a hyphenated word, like an option
+   name, or within a long word. {issue}`3362` {pr}`3902`
++- Help text is measured in terminal columns. OSC 8 hyperlinks take up no
++  width, and East Asian wide characters take up two columns, so definition
++  lists stay aligned and wrapped lines fit the width.
++- A style in a wrapped {meth}`HelpFormatter.write_dl` value is reset at the end
++  of each line and opened again on the next one.
++- {meth}`HelpFormatter.write_dl` wraps values to fit the width at any indent.
++- Add {meth}`HelpFormatter.write_table`, which writes aligned columns under
++  headers and `---` dividers.
+ 
+ ## Version 8.5.1
+ 
+diff --git a/src/click/_compat.py b/src/click/_compat.py
+index 0e5e7a5..618aff8 100644
+--- a/src/click/_compat.py
++++ b/src/click/_compat.py
+@@ -17,6 +17,8 @@ WIN = sys.platform.startswith("win")
+ # SGR codes Click emits, so foreign sequences (colon-delimited true-color, mouse
+ # reporting) are stripped too.
+ _ansi_re = re.compile(r"\033\[[0-?]*[ -/]*[@-~]")
++# One OSC sequence, such as an OSC 8 hyperlink. It ends with BEL or with ESC \.
++_osc_re = re.compile(r"\033\][^\007\033]*(?:\007|\033\\)")
+ 
+ 
+ def _make_text_stream(
+@@ -537,6 +539,21 @@ def term_len(x: str) -> int:
+     return len(strip_ansi(x))
+ 
+ 
++def display_width(x: str) -> int:
++    """The number of terminal columns a string takes up. ANSI escape
++    sequences and OSC sequences, such as OSC 8 hyperlinks, take up none.
++    East Asian wide and fullwidth characters take up two.
++    """
++    text = strip_ansi(_osc_re.sub("", x))
++
++    if text.isascii():
++        return len(text)
++
++    from unicodedata import east_asian_width
++
++    return sum(2 if east_asian_width(c) in ("W", "F") else 1 for c in text)
++
++
+ def isatty(stream: t.IO[t.Any]) -> bool:
+     try:
+         return stream.isatty()
+diff --git a/src/click/_textwrap.py b/src/click/_textwrap.py
+index 2f067c1..8c31fb1 100644
+--- a/src/click/_textwrap.py
++++ b/src/click/_textwrap.py
+@@ -4,25 +4,26 @@ import collections.abc as cabc
+ import textwrap
+ from contextlib import contextmanager
+ 
+-from ._compat import term_len
++from ._compat import display_width
+ 
+ 
+ class TextWrapper(textwrap.TextWrapper):
+-    """``textwrap.TextWrapper`` variant that measures widths by visible
+-    character count.
+-
+-    ANSI escape sequences embedded in chunks or indents are excluded from the
+-    width budget. Without this, styled help text (a styled ``Usage:`` prefix,
+-    a colorized option name, ...) would be wrapped earlier than its visible
+-    length warrants.
++    """``textwrap.TextWrapper`` variant that measures widths in terminal
++    columns.
++
++    ANSI escape sequences and OSC 8 hyperlinks embedded in chunks or indents
++    are excluded from the width budget. Without this, styled help text (a
++    styled ``Usage:`` prefix, a colorized option name, ...) would be wrapped
++    earlier than its visible length warrants. East Asian wide characters
++    count as two columns, as a terminal shows them.
+     """
+ 
+     def _wrap_chunks(self, chunks: list[str]) -> list[str]:
+-        """Wrap chunks counting widths in visible characters.
++        """Wrap chunks counting widths in terminal columns.
+ 
+         Mirrors the algorithm of :meth:`textwrap.TextWrapper._wrap_chunks`
+         with every width measurement routed through
+-        :func:`click._compat.term_len` instead of :func:`len`, so ANSI escape
++        :func:`click._compat.display_width` instead of :func:`len`, so escape
+         bytes in chunks or indents do not inflate the count. ``max_lines`` is
+         not supported, because :func:`~click.formatting.wrap_text` never sets
+         it.
+@@ -49,13 +50,13 @@ class TextWrapper(textwrap.TextWrapper):
+             else:
+                 indent = self.initial_indent
+ 
+-            width = self.width - term_len(indent)
++            width = self.width - display_width(indent)
+ 
+             if self.drop_whitespace and chunks[-1].strip() == "" and lines:
+                 del chunks[-1]
+ 
+             while chunks:
+-                n = term_len(chunks[-1])
++                n = display_width(chunks[-1])
+ 
+                 if cur_len + n <= width:
+                     cur_line.append(chunks.pop())
+@@ -64,7 +65,7 @@ class TextWrapper(textwrap.TextWrapper):
+                 else:
+                     break
+ 
+-            if chunks and term_len(chunks[-1]) > width:
++            if chunks and display_width(chunks[-1]) > width:
+                 self._handle_long_word(chunks, cur_line, cur_len, width)
+ 
+             if self.drop_whitespace and cur_line and cur_line[-1].strip() == "":
+diff --git a/src/click/formatting.py b/src/click/formatting.py
+index b767cb9..933d580 100644
+--- a/src/click/formatting.py
++++ b/src/click/formatting.py
+@@ -1,33 +1,73 @@
+ from __future__ import annotations
+ 
+ import collections.abc as cabc
++import re
+ from contextlib import contextmanager
+ from gettext import gettext as _
+ 
+-from ._compat import term_len
++from ._compat import display_width
+ from .parser import _split_opt
+ 
+ # Can force a width.  This is used by the test system
+ FORCED_WIDTH: int | None = None
+ 
++# One SGR sequence, which sets the style of the text after it.
++_sgr_re = re.compile(r"\033\[[0-9;]*m")
++_SGR_RESET = "\033[0m"
+ 
+-def measure_table(rows: cabc.Iterable[tuple[str, str]]) -> tuple[int, ...]:
++
++def measure_table(rows: cabc.Iterable[tuple[str, ...]]) -> tuple[int, ...]:
+     widths: dict[int, int] = {}
+ 
+     for row in rows:
+         for idx, col in enumerate(row):
+-            widths[idx] = max(widths.get(idx, 0), term_len(col))
++            widths[idx] = max(widths.get(idx, 0), display_width(col))
+ 
+     return tuple(y for x, y in sorted(widths.items()))
+ 
+ 
+ def iter_rows(
+-    rows: cabc.Iterable[tuple[str, str]], col_count: int
++    rows: cabc.Iterable[tuple[str, ...]], col_count: int
+ ) -> cabc.Iterator[tuple[str, ...]]:
+     for row in rows:
+         yield row + ("",) * (col_count - len(row))
+ 
+ 
++def _carry_styles(lines: list[str]) -> list[str]:
++    """Close the SGR styles that are still active at the end of each line
++    with a reset, and open them again at the start of the next line. Each
++    line then shows in its own style even when other text is written next
++    to it, such as the first column of a definition list.
++    """
++    rv: list[str] = []
++    active: list[str] = []
++
++    for line in lines:
++        if not line:
++            rv.append(line)
++            continue
++
++        reopen = "".join(active)
++
++        for match in _sgr_re.finditer(line):
++            if match.group() in (_SGR_RESET, "\033[m"):
++                active = []
++            else:
++                active.append(match.group())
++
++        close = _SGR_RESET if active else ""
++        rv.append(f"{reopen}{line}{close}")
++
++    return rv
++
++
++def _wrap_styled(text: str, width: int) -> list[str]:
++    """Wrap text into lines that fit ``width`` columns, keeping its
++    paragraphs and its styles across the line breaks.
++    """
++    return _carry_styles(wrap_text(text, width, preserve_paragraphs=True).splitlines())
++
++
+ def wrap_text(
+     text: str,
+     width: int = 78,
+@@ -56,7 +96,9 @@ def wrap_text(
+ 
+     .. versionchanged:: 8.6.0
+         Lines no longer break within a hyphenated word or a long word. A word
+-        wider than ``width`` goes on a line of its own.
++        wider than ``width`` goes on a line of its own. Width is measured in
++        terminal columns: OSC 8 hyperlinks take up none, and East Asian wide
++        characters take up two.
+ 
+     .. versionchanged:: 8.4.0
+         Width is measured in visible characters. ANSI escape sequences in
+@@ -99,9 +141,9 @@ def wrap_text(
+             indent = None
+         else:
+             if indent is None:
+-                orig_len = term_len(line)
++                orig_len = display_width(line)
+                 line = line.lstrip()
+-                indent = orig_len - term_len(line)
++                indent = orig_len - display_width(line)
+             buf.append(line)
+     _flush_par()
+ 
+@@ -186,9 +228,9 @@ class HelpFormatter:
+             self.write("\n")
+             return
+ 
+-        if text_width >= (term_len(usage_prefix) + 20):
++        if text_width >= (display_width(usage_prefix) + 20):
+             # The arguments will fit to the right of the prefix.
+-            indent = " " * term_len(usage_prefix)
++            indent = " " * display_width(usage_prefix)
+             self.write(
+                 wrap_text(
+                     args,
+@@ -201,7 +243,7 @@ class HelpFormatter:
+             # The prefix is too long, put the arguments on the next line.
+             self.write(usage_prefix)
+             self.write("\n")
+-            indent = " " * (max(self.current_indent, term_len(prefix)) + 4)
++            indent = " " * (max(self.current_indent, display_width(prefix)) + 4)
+             self.write(
+                 wrap_text(
+                     args, text_width, initial_indent=indent, subsequent_indent=indent
+@@ -248,9 +290,15 @@ class HelpFormatter:
+         :param col_max: the maximum width of the first column.
+         :param col_spacing: the number of spaces between the first and
+                             second column.
++
++        .. versionchanged:: 8.6.0
++            Columns are measured in terminal columns, so styled terms, OSC 8
++            hyperlinks and East Asian wide characters line up. A style in a
++            wrapped value is reset at the end of each line and opened again
++            on the next one.
+         """
+         rows = list(rows)
+-        widths = (1, 1)
++        widths = measure_table(rows)
+         if len(widths) != 2:
+             raise TypeError("Expected two columns for definition list")
+ 
+@@ -261,15 +309,14 @@ class HelpFormatter:
+             if not second:
+                 self.write("\n")
+                 continue
+-            if term_len(first) <= first_col - col_spacing:
+-                self.write(" " * (first_col - term_len(first)))
++            if display_width(first) <= first_col - col_spacing:
++                self.write(" " * (first_col - display_width(first)))
+             else:
+                 self.write("\n")
+                 self.write(" " * (first_col + self.current_indent))
+ 
+-            text_width = max(self.width - first_col - 2, 10)
+-            wrapped_text = wrap_text(second, text_width, preserve_paragraphs=True)
+-            lines = wrapped_text.splitlines()
++            text_width = max(self.width - self.current_indent - first_col, 10)
++            lines = _wrap_styled(second, text_width)
+ 
+             if lines:
+                 self.write(f"{lines[0]}\n")
+@@ -279,6 +326,62 @@ class HelpFormatter:
+             else:
+                 self.write("\n")
+ 
++    def write_table(
++        self,
++        headers: cabc.Sequence[str],
++        rows: cabc.Iterable[cabc.Sequence[str]],
++        col_spacing: int = 2,
++    ) -> None:
++        """Writes a table into the buffer: the headers, a divider of ``-``
++        under each header, then the rows. Columns are aligned by the
++        terminal width of their cells, so styled text and East Asian wide
++        characters line up. The last column wraps to fit the width.
++
++        :param headers: the header of each column.
++        :param rows: the cells of each row. A short row is filled with
++                     empty cells.
++        :param col_spacing: the number of spaces between columns.
++
++        .. versionadded:: 8.6.0
++        """
++        table = [tuple(headers), *(tuple(row) for row in rows)]
++        widths = measure_table(table)
++
++        if not widths:
++            return
++
++        *lead_widths, last_width = widths
++        last_col = sum(lead_widths) + col_spacing * len(lead_widths)
++        text_width = max(self.width - self.current_indent - last_col, 10)
++        dividers = tuple("-" * w for w in (*lead_widths, min(last_width, text_width)))
++        header, *body = iter_rows(table, len(widths))
++
++        for row in (header, dividers, *body):
++            self._write_table_row(row, lead_widths, text_width, col_spacing)
++
++    def _write_table_row(
++        self,
++        row: tuple[str, ...],
++        lead_widths: cabc.Sequence[int],
++        text_width: int,
++        col_spacing: int,
++    ) -> None:
++        """Write one row of :meth:`write_table`, padding every cell but the
++        last to the width of its column and wrapping the last one.
++        """
++        spacing = " " * col_spacing
++        lead = "".join(
++            f"{cell}{' ' * (width - display_width(cell))}{spacing}"
++            for cell, width in zip(row[:-1], lead_widths, strict=True)
++        )
++        lines = _wrap_styled(row[-1], text_width) or [""]
++        indent = " " * self.current_indent
++        self.write(f"{indent}{lead}{lines[0]}".rstrip(" "))
++        self.write("\n")
++
++        for line in lines[1:]:
++            self.write(f"{indent}{' ' * display_width(lead)}{line}\n")
++
+     @contextmanager
+     def section(self, name: str) -> cabc.Generator[None]:
+         """Helpful context manager that writes a paragraph, a heading,

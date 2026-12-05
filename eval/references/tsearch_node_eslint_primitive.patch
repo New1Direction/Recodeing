@@ -1,0 +1,172 @@
+diff --git a/tools/eslint-rules/lowercase-name-for-primitive.js b/tools/eslint-rules/lowercase-name-for-primitive.js
+index 726a6e7..39b8d59 100644
+--- a/tools/eslint-rules/lowercase-name-for-primitive.js
++++ b/tools/eslint-rules/lowercase-name-for-primitive.js
+@@ -12,7 +12,9 @@
+ const astSelector = 'NewExpression[callee.property.name="TypeError"]' +
+                     '[arguments.0.value="ERR_INVALID_ARG_TYPE"]';
+ 
+-const primitives = [ 'number', 'string', 'boolean', 'null', 'undefined' ];
++const primitives = [
++  'number', 'string', 'boolean', 'bigint', 'symbol', 'object', 'null', 'undefined',
++];
+ 
+ module.exports = {
+   meta: { fixable: 'code' },
+diff --git a/tools/eslint-rules/no-duplicate-requires.js b/tools/eslint-rules/no-duplicate-requires.js
+index b72dd81..252b293 100644
+--- a/tools/eslint-rules/no-duplicate-requires.js
++++ b/tools/eslint-rules/no-duplicate-requires.js
+@@ -5,7 +5,7 @@
+  */
+ 'use strict';
+ 
+-const { isRequireCall, isString } = require('./rules-utils.js');
++const { isRequireCall, isString, normalizeCoreModule } = require('./rules-utils.js');
+ 
+ //------------------------------------------------------------------------------
+ // Rule Definition
+@@ -24,29 +24,47 @@ const isTopLevel = (node) => {
+   return true;
+ };
+ 
++// `fs` and `node:fs` name the same module.
++const getModuleName = (sourceNode) => normalizeCoreModule(sourceNode.value.trim());
++
+ module.exports = {
+   create(context) {
+-    if (context.languageOptions.sourceType === 'module') {
+-      return {};
+-    }
+-
+-    const requiredModules = new Set();
++    // How each module loaded at the top level was first loaded: 'import' or
++    // 'require'. Imports only appear in ES modules; requires in either kind.
++    const topLevelModules = new Map();
+ 
+     return {
++      ImportDeclaration(node) {
++        if (!isString(node.source)) return;
++        const moduleName = getModuleName(node.source);
++        if (topLevelModules.get(moduleName) === 'require') {
++          context.report({
++            node,
++            message: `'${moduleName}' is both imported and required.`,
++          });
++        } else if (!topLevelModules.has(moduleName)) {
++          topLevelModules.set(moduleName, 'import');
++        }
++      },
+       CallExpression(node) {
+-        if (isRequireCall(node)) {
+-          const [firstArg] = node.arguments;
+-          if (isString(firstArg)) {
+-            const moduleName = firstArg.value.trim();
+-            if (requiredModules.has(moduleName)) {
+-              context.report({
+-                node,
+-                message: `'${moduleName}' require is duplicated.`,
+-              });
+-            } else if (isTopLevel(node)) {
+-              requiredModules.add(moduleName);
+-            }
+-          }
++        if (!isRequireCall(node)) return;
++        const [firstArg] = node.arguments;
++        // Dynamic requires such as `require(name)` cannot be compared.
++        if (!isString(firstArg)) return;
++        const moduleName = getModuleName(firstArg);
++        const loadedAs = topLevelModules.get(moduleName);
++        if (loadedAs === 'import') {
++          context.report({
++            node,
++            message: `'${moduleName}' is both imported and required.`,
++          });
++        } else if (loadedAs === 'require') {
++          context.report({
++            node,
++            message: `'${moduleName}' require is duplicated.`,
++          });
++        } else if (isTopLevel(node)) {
++          topLevelModules.set(moduleName, 'require');
+         }
+       },
+     };
+diff --git a/tools/eslint-rules/rules-utils.js b/tools/eslint-rules/rules-utils.js
+index 346e9d1..5681ef4 100644
+--- a/tools/eslint-rules/rules-utils.js
++++ b/tools/eslint-rules/rules-utils.js
+@@ -3,6 +3,8 @@
+  */
+ 'use strict';
+ 
++const path = require('path');
++
+ /**
+  * @returns {boolean}
+  */
+@@ -50,6 +52,64 @@ module.exports.isRequired = function(node, modules) {
+     modules.includes(node.arguments[0].value);
+ };
+ 
++/**
++ * Strips the `node:` scheme from a core module name, so that `node:fs` and
++ * `fs` compare equal.
++ * @param {string} name
++ * @returns {string}
++ */
++function normalizeCoreModule(name) {
++  return typeof name === 'string' && name.startsWith('node:') ?
++    name.slice('node:'.length) :
++    name;
++}
++module.exports.normalizeCoreModule = normalizeCoreModule;
++
++const relativeSpecifierRegExp = /^\.\.?(\/|$)/;
++
++/**
++ * Normalizes a module specifier: strips `node:` from core modules and
++ * resolves `.` and `..` segments in `./` and `../` relative paths, keeping
++ * them relative (`./b/../c` becomes `./c`).
++ * @param {string} specifier
++ * @returns {string}
++ */
++function normalizeSpecifier(specifier) {
++  if (!relativeSpecifierRegExp.test(specifier)) {
++    return normalizeCoreModule(specifier);
++  }
++  const normalized = path.posix.normalize(specifier);
++  if (normalized === '.' || normalized === '..' || normalized.startsWith('../')) {
++    return normalized;
++  }
++  return `./${normalized}`;
++}
++
++/**
++ * Resolves a module specifier through `aliasMap`, an object mapping
++ * specifiers to their replacements. Specifiers and alias keys are both
++ * normalized first, and aliases that point at other aliases are followed.
++ * @param {string} specifier
++ * @param {Record<string, string>} [aliasMap]
++ * @returns {string} The normalized specifier the chain of aliases ends at.
++ * @throws {Error} If the aliases form a cycle.
++ */
++module.exports.resolveModuleAlias = function(specifier, aliasMap = {}) {
++  const aliases = new Map(
++    Object.entries(aliasMap).map(([from, to]) => [normalizeSpecifier(from), to]),
++  );
++  const visited = [];
++  let current = normalizeSpecifier(specifier);
++  while (aliases.has(current)) {
++    if (visited.includes(current)) {
++      throw new Error(`Module alias cycle: ${[...visited, current].join(' -> ')}`);
++    }
++    visited.push(current);
++    current = normalizeSpecifier(aliases.get(current));
++  }
++  return current;
++};
++
+ const commonModuleRegExp = new RegExp(/^(\.\.\/)*common(\.js)?$/);
+ /**
+  * Return true if common module is required

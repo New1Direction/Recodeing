@@ -1,0 +1,51 @@
+diff --git a/src/itsdangerous/__init__.py b/src/itsdangerous/__init__.py
+index 2ce2ef8..613f64b 100644
+--- a/src/itsdangerous/__init__.py
++++ b/src/itsdangerous/__init__.py
+@@ -13,5 +13,6 @@ from .signer import NoneAlgorithm as NoneAlgorithm
+ from .signer import Signer as Signer
+ from .timed import TimedSerializer as TimedSerializer
+ from .timed import TimestampSigner as TimestampSigner
++from .url_safe import is_compressed_payload as is_compressed_payload
+ from .url_safe import URLSafeSerializer as URLSafeSerializer
+ from .url_safe import URLSafeTimedSerializer as URLSafeTimedSerializer
+diff --git a/src/itsdangerous/url_safe.py b/src/itsdangerous/url_safe.py
+index 56a0793..9facbaa 100644
+--- a/src/itsdangerous/url_safe.py
++++ b/src/itsdangerous/url_safe.py
+@@ -12,6 +12,15 @@ from .serializer import Serializer
+ from .timed import TimedSerializer
+ 
+ 
++#: Marks a payload that was zlib compressed before it was base64 encoded.
++_COMPRESSED_PREFIX = b"."
++
++
++def is_compressed_payload(payload: bytes) -> bool:
++    """Return ``True`` if a URL-safe ``payload`` carries the compressed marker."""
++    return payload.startswith(_COMPRESSED_PREFIX)
++
++
+ class URLSafeSerializerMixin(Serializer[str]):
+     """Mixed in with a regular serializer it will attempt to zlib
+     compress the string to make it shorter if necessary. It will also
+@@ -29,8 +38,8 @@ class URLSafeSerializerMixin(Serializer[str]):
+     ) -> t.Any:
+         decompress = False
+ 
+-        if payload.startswith(b"."):
+-            payload = payload[1:]
++        if is_compressed_payload(payload):
++            payload = payload[len(_COMPRESSED_PREFIX) :]
+             decompress = True
+ 
+         try:
+@@ -64,7 +73,7 @@ class URLSafeSerializerMixin(Serializer[str]):
+         base64d = base64_encode(json)
+ 
+         if is_compressed:
+-            base64d = b"." + base64d
++            base64d = _COMPRESSED_PREFIX + base64d
+ 
+         return base64d
+ 

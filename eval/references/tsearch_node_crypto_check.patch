@@ -1,0 +1,149 @@
+diff --git a/eslint_meta_audit.json b/eslint_meta_audit.json
+new file mode 100644
+index 0000000..b234966
+--- /dev/null
++++ b/eslint_meta_audit.json
+@@ -0,0 +1,13 @@
++{
++  "rules_without_meta": [
++    "documented-deprecation-codes.js",
++    "documented-errors.js",
++    "no-duplicate-requires.js",
++    "no-unescaped-regexp-dot.js",
++    "non-ascii-character.js",
++    "prefer-common-mustnotcall.js",
++    "prefer-common-mustsucceed.js",
++    "prefer-util-format-errors.js",
++    "require-common-first.js"
++  ]
++}
+diff --git a/tools/eslint-rules/crypto-check.js b/tools/eslint-rules/crypto-check.js
+index bd79303..71d48be 100644
+--- a/tools/eslint-rules/crypto-check.js
++++ b/tools/eslint-rules/crypto-check.js
+@@ -1,6 +1,6 @@
+ /**
+  * @file Check that common.hasCrypto is used if crypto, tls,
+- *   https, or http2 modules are required.
++ *   https, http2, or quic modules are required.
+  * @author Daniel Bevenius <daniel.bevenius@gmail.com>
+  */
+ 'use strict';
+@@ -13,11 +13,23 @@ const utils = require('./rules-utils.js');
+ const msg = 'Please add a hasCrypto check to allow this test to be skipped ' +
+             'when Node is built "--without-ssl".';
+ 
+-const cryptoModules = ['crypto', 'http2'];
++const cryptoModules = ['crypto', 'http2', 'quic'];
+ const requireModules = cryptoModules.concat(['tls', 'https']);
+ const bindingModules = cryptoModules.concat(['tls_wrap']);
+ 
++/**
++ * Returns true if loading `moduleName`, as a module (with or without the
++ * `node:` scheme) or as an internal binding, needs a hasCrypto check.
++ * @param {string} moduleName
++ * @returns {boolean}
++ */
++function requiresCryptoCheck(moduleName) {
++  const name = utils.normalizeCoreModule(moduleName);
++  return requireModules.includes(name) || bindingModules.includes(name);
++}
++
+ module.exports = {
++  requiresCryptoCheck,
+   meta: {
+     fixable: 'code',
+   },
+diff --git a/tools/eslint-rules/rules-utils.js b/tools/eslint-rules/rules-utils.js
+index 346e9d1..ee1f15c 100644
+--- a/tools/eslint-rules/rules-utils.js
++++ b/tools/eslint-rules/rules-utils.js
+@@ -3,6 +3,9 @@
+  */
+ 'use strict';
+ 
++const fs = require('fs');
++const path = require('path');
++
+ /**
+  * @returns {boolean}
+  */
+@@ -40,14 +43,28 @@ module.exports.isDefiningDeprecation = function(node) {
+          node.expression.arguments.length !== 0;
+ };
+ 
++/**
++ * Strips the `node:` scheme from a core module name, so that `node:fs` and
++ * `fs` compare equal.
++ * @param {string} name
++ * @returns {string}
++ */
++function normalizeCoreModule(name) {
++  return typeof name === 'string' && name.startsWith('node:') ?
++    name.slice('node:'.length) :
++    name;
++}
++module.exports.normalizeCoreModule = normalizeCoreModule;
++
+ /**
+  * Returns true if any of the passed in modules are used in
+- * require calls.
++ * require calls, with or without the `node:` scheme.
+  * @returns {boolean}
+  */
+ module.exports.isRequired = function(node, modules) {
+-  return isRequireCall(node) && node.arguments.length !== 0 &&
+-    modules.includes(node.arguments[0].value);
++  if (!isRequireCall(node) || node.arguments.length === 0) return false;
++  const name = normalizeCoreModule(node.arguments[0].value);
++  return modules.some((moduleName) => normalizeCoreModule(moduleName) === name);
+ };
+ 
+ const commonModuleRegExp = new RegExp(/^(\.\.\/)*common(\.js)?$/);
+@@ -122,3 +139,46 @@ module.exports.inSkipBlock = function(node) {
+ function hasSkip(expression) {
+   return expression?.callee?.name === 'skip' || expression?.callee?.property?.name === 'skip';
+ }
++
++const helperModules = new Set(['rules-utils.js']);
++
++/**
++ * Loads every rule in `rulesDir` (each `.js` file except helper modules such
++ * as this one) and summarizes what the rules export.
++ * @param {string} rulesDir
++ * @returns {{
++ *   totalRules: number,
++ *   fixableRules: string[],
++ *   hasMetaCount: number,
++ *   missingMeta: string[],
++ *   unloadableRules: string[],
++ * }} `fixableRules` lists the rules whose `meta.fixable` is set and
++ *   `missingMeta` the rules without `meta`. `unloadableRules` lists the rules
++ *   that need a package which is not installed; they are left out of the
++ *   other fields. All lists are sorted file names.
++ */
++module.exports.analyzeRuleExports = function(rulesDir) {
++  const ruleFiles = fs.readdirSync(rulesDir)
++    .filter((file) => file.endsWith('.js') && !helperModules.has(file))
++    .sort();
++  const rules = [];
++  const unloadableRules = [];
++  for (const file of ruleFiles) {
++    try {
++      rules.push({ file, rule: require(path.resolve(rulesDir, file)) });
++    } catch (error) {
++      // Some rules load ESLint internals from tools/eslint/node_modules,
++      // which is only there once the linter's dependencies are installed.
++      if (error?.code !== 'MODULE_NOT_FOUND') throw error;
++      unloadableRules.push(file);
++    }
++  }
++  const missingMeta = rules.filter(({ rule }) => !rule.meta).map(({ file }) => file);
++  return {
++    totalRules: rules.length,
++    fixableRules: rules.filter(({ rule }) => rule.meta?.fixable).map(({ file }) => file),
++    hasMetaCount: rules.length - missingMeta.length,
++    missingMeta,
++    unloadableRules,
++  };
++};

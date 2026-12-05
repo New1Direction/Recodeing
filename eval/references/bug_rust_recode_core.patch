@@ -1,0 +1,13 @@
+diff --git a/crates/recode-core/src/ids.rs b/crates/recode-core/src/ids.rs
+index aed514d..6f97804 100644
+--- a/crates/recode-core/src/ids.rs
++++ b/crates/recode-core/src/ids.rs
+@@ -53,7 +53,7 @@ fn fresh_ulid() -> String {
+ }
+ 
+ fn valid_body(body: &str) -> bool {
+-    body.len() == ULID_LEN && body.bytes().all(|b| b.is_ascii_alphanumeric())
++    body.len() == ULID_LEN && body.bytes().all(|b| CROCKFORD.contains(&b))
+ }
+ 
+ macro_rules! id_type {

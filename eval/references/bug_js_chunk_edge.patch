@@ -1,0 +1,17 @@
+diff --git a/lodash.js b/lodash.js
+index 1bdd5e3..9bce065 100644
+--- a/lodash.js
++++ b/lodash.js
+@@ -6935,10 +6935,10 @@
+       if ((guard ? isIterateeCall(array, size, guard) : size === undefined)) {
+         size = 1;
+       } else {
+-        size = toInteger(size);
++        size = nativeMax(toInteger(size), 0);
+       }
+       var length = array == null ? 0 : array.length;
+-      if (!length || size === 0) {
++      if (!length || size < 1) {
+         return [];
+       }
+       var index = 0,

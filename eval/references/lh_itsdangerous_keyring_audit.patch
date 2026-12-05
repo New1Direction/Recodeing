@@ -1,0 +1,396 @@
+diff --git a/src/itsdangerous/serializer.py b/src/itsdangerous/serializer.py
+index 5ed949c..b84bca4 100644
+--- a/src/itsdangerous/serializer.py
++++ b/src/itsdangerous/serializer.py
+@@ -342,6 +342,55 @@ class Serializer(t.Generic[_TSerialized]):
+ 
+         raise t.cast(BadSignature, last_exception)
+ 
++    def loads_with_key_index(
++        self,
++        s: str | bytes,
++        salt: str | bytes | None = None,
++        return_timestamp: bool = False,
++        **kwargs: t.Any,
++    ) -> tuple[t.Any, ...]:
++        """Like :meth:`loads`, but returns ``(payload, key_index)``,
++        where ``key_index`` is the index in :attr:`secret_keys` of the
++        key that verified the signature. Keys are tried from newest to
++        oldest.
++
++        :param return_timestamp: Only supported by
++            :class:`.TimedSerializer`, which then returns
++            ``(payload, timestamp, key_index)``.
++        """
++        if return_timestamp:
++            raise TypeError(
++                f"{type(self).__name__} does not sign a timestamp,"
++                " use a TimedSerializer for 'return_timestamp'."
++            )
++
++        s = want_bytes(s)
++        last_exception = None
++
++        for signer in self.iter_unsigners(salt):
++            try:
++                value, signer_index = signer.unsign_with_key_index(s)
++                payload = self.load_payload(value)
++                return payload, self._keyring_index(signer, signer_index)
++            except BadSignature as err:
++                last_exception = err
++
++        raise t.cast(BadSignature, last_exception)
++
++    def _keyring_index(self, signer: Signer, signer_index: int) -> int:
++        """Map the index of a key in ``signer`` to its index in
++        :attr:`secret_keys`. They differ for fallback signers, which
++        are built with one key each.
++        """
++        key = signer.secret_keys[signer_index]
++
++        # Newest first, like the search in the signer.
++        for index in reversed(range(len(self.secret_keys))):
++            if self.secret_keys[index] == key:
++                return index
++
++        raise ValueError("The signer used a key that is not in 'secret_keys'.")
++
+     def load(self, f: t.IO[t.Any], salt: str | bytes | None = None) -> t.Any:
+         """Like :meth:`loads` but loads from a file."""
+         return self.loads(f.read(), salt)
+@@ -380,19 +429,57 @@ class Serializer(t.Generic[_TSerialized]):
+         try:
+             return True, self.loads(s, salt=salt, **load_kwargs)
+         except BadSignature as e:
+-            if e.payload is None:
+-                return False, None
++            return False, self._load_unverified_payload(e, load_payload_kwargs)
+ 
+-            if load_payload_kwargs is None:
+-                load_payload_kwargs = {}
++    def _load_unverified_payload(
++        self, error: BadSignature, load_payload_kwargs: dict[str, t.Any] | None = None
++    ) -> t.Any:
++        """Load the payload of a value whose signature failed, or return
++        ``None`` if there is none or it cannot be loaded.
++        """
++        if error.payload is None:
++            return None
+ 
+-            try:
+-                return (
+-                    False,
+-                    self.load_payload(e.payload, **load_payload_kwargs),
+-                )
+-            except BadPayload:
+-                return False, None
++        if load_payload_kwargs is None:
++            load_payload_kwargs = {}
++
++        try:
++            return self.load_payload(error.payload, **load_payload_kwargs)
++        except BadPayload:
++            return None
++
++    def loads_unsafe_with_key_index(
++        self,
++        s: str | bytes,
++        salt: str | bytes | None = None,
++        return_timestamp: bool = False,
++        **kwargs: t.Any,
++    ) -> tuple[bool, t.Any, int | None]:
++        """Like :meth:`loads_unsafe`, but returns ``(signature_valid,
++        payload, key_index)``. ``key_index`` is the index in
++        :attr:`secret_keys` of the key that verified the signature, or
++        ``None`` if the signature is not valid. With
++        ``return_timestamp``, ``payload`` is a ``(payload, timestamp)``
++        tuple, where ``timestamp`` is ``None`` if it is not known.
++
++        The same warnings as for :meth:`loads_unsafe` apply.
++        """
++        try:
++            result = self.loads_with_key_index(
++                s, salt=salt, return_timestamp=return_timestamp, **kwargs
++            )
++        except BadSignature as e:
++            payload = self._load_unverified_payload(e)
++
++            if return_timestamp:
++                return False, (payload, getattr(e, "date_signed", None)), None
++
++            return False, payload, None
++
++        if return_timestamp:
++            return True, result[:-1], result[-1]
++
++        return True, result[0], result[-1]
+ 
+     def load_unsafe(
+         self, f: t.IO[t.Any], salt: str | bytes | None = None
+diff --git a/src/itsdangerous/signer.py b/src/itsdangerous/signer.py
+index e324dc0..0c63a93 100644
+--- a/src/itsdangerous/signer.py
++++ b/src/itsdangerous/signer.py
+@@ -226,20 +226,27 @@ class Signer:
+ 
+     def verify_signature(self, value: str | bytes, sig: str | bytes) -> bool:
+         """Verifies the signature for the given value."""
++        return self._find_key_index(value, sig) is not None
++
++    def _find_key_index(self, value: str | bytes, sig: str | bytes) -> int | None:
++        """Return the index in :attr:`secret_keys` of the key that
++        verifies the signature, trying keys from newest to oldest.
++        Returns ``None`` if no key verifies it.
++        """
+         try:
+             sig = base64_decode(sig)
+         except Exception:
+-            return False
++            return None
+ 
+         value = want_bytes(value)
+ 
+-        for secret_key in reversed(self.secret_keys):
+-            key = self.derive_key(secret_key)
++        for index in reversed(range(len(self.secret_keys))):
++            key = self.derive_key(self.secret_keys[index])
+ 
+             if self.algorithm.verify_signature(key, value, sig):
+-                return True
++                return index
+ 
+-        return False
++        return None
+ 
+     def unsign(self, signed_value: str | bytes) -> bytes:
+         """Unsigns the given string."""
+@@ -255,6 +262,27 @@ class Signer:
+ 
+         raise BadSignature(f"Signature {sig!r} does not match", payload=value)
+ 
++    def unsign_with_key_index(self, signed_value: str | bytes) -> tuple[bytes, int]:
++        """Like :meth:`unsign`, but also returns the index in
++        :attr:`secret_keys` of the key that verified the signature. Keys
++        are tried from newest to oldest, so a value signed with an older
++        key shows which rotated key is still in use.
++
++        :raises BadSignature: If no key verifies the signature.
++        """
++        signed_value = want_bytes(signed_value)
++
++        if self.sep not in signed_value:
++            raise BadSignature(f"No {self.sep!r} found in value")
++
++        value, sig = signed_value.rsplit(self.sep, 1)
++        key_index = self._find_key_index(value, sig)
++
++        if key_index is None:
++            raise BadSignature(f"Signature {sig!r} does not match", payload=value)
++
++        return value, key_index
++
+     def validate(self, signed_value: str | bytes) -> bool:
+         """Only validates the given signed value. Returns ``True`` if
+         the signature exists and is valid.
+diff --git a/src/itsdangerous/timed.py b/src/itsdangerous/timed.py
+index 52deeea..fb947a2 100644
+--- a/src/itsdangerous/timed.py
++++ b/src/itsdangerous/timed.py
+@@ -18,6 +18,22 @@ from .serializer import _TSerialized
+ from .serializer import Serializer
+ from .signer import Signer
+ 
++#: Separates the signing time from the optional ``not_before`` time in
++#: the timestamp field. :func:`.base64_encode` never produces ``=`` and
++#: it cannot be used as a separator, so a field without it is a plain
++#: timestamp, read exactly as before ``not_before`` was added.
++_NOT_BEFORE_SEP = b"="
++
++
++def _decode_int(data: bytes) -> int | None:
++    """Decode an integer encoded by :meth:`TimestampSigner.sign`, or
++    return ``None`` if it is malformed.
++    """
++    try:
++        return bytes_to_int(base64_decode(data))
++    except Exception:
++        return None
++
+ 
+ class TimestampSigner(Signer):
+     """Works like the regular :class:`.Signer` but also records the time
+@@ -42,10 +58,28 @@ class TimestampSigner(Signer):
+         """
+         return datetime.fromtimestamp(ts, tz=timezone.utc)
+ 
+-    def sign(self, value: str | bytes) -> bytes:
+-        """Signs the given string and also attaches time information."""
++    def sign(self, value: str | bytes, not_before: int | None = None) -> bytes:
++        """Signs the given string and also attaches time information.
++
++        :param not_before: A timestamp, in the same units as
++            :meth:`get_timestamp`, before which :meth:`unsign` rejects
++            the signature. It is signed along with the value.
++
++        .. versionchanged:: 2.3
++            Added the ``not_before`` parameter.
++        """
+         value = want_bytes(value)
+         timestamp = base64_encode(int_to_bytes(self.get_timestamp()))
++
++        if not_before is not None:
++            if isinstance(not_before, bool) or not isinstance(not_before, int):
++                raise TypeError("not_before must be an int timestamp.")
++
++            if not_before < 0:
++                raise ValueError("not_before must not be negative.")
++
++            timestamp += _NOT_BEFORE_SEP + base64_encode(int_to_bytes(not_before))
++
+         sep = want_bytes(self.sep)
+         value = value + sep + timestamp
+         return value + sep + self.get_signature(value)
+@@ -81,16 +115,45 @@ class TimestampSigner(Signer):
+         timestamp of the signature will be returned as an aware
+         :class:`datetime.datetime` object in UTC.
+ 
++        .. versionchanged:: 2.3
++            A signature made with ``not_before`` raises
++            :exc:`.BadTimeSignature` before that time.
++
+         .. versionchanged:: 2.0
+             The timestamp is returned as a timezone-aware ``datetime``
+             in UTC rather than a naive ``datetime`` assumed to be UTC.
+         """
++        value, ts_int, _ = self._unsign_timed(signed_value, max_age)
++
++        if return_timestamp:
++            return value, self.timestamp_to_datetime(ts_int)
++
++        return value
++
++    def unsign_with_key_index(  # type: ignore[override]
++        self, signed_value: str | bytes, max_age: int | None = None
++    ) -> tuple[bytes, datetime, int]:
++        """Like :meth:`unsign` with ``return_timestamp=True``, but also
++        returns the index in :attr:`secret_keys` of the key that
++        verified the signature, as ``(value, timestamp, key_index)``.
++        """
++        value, ts_int, key_index = self._unsign_timed(signed_value, max_age)
++        return value, self.timestamp_to_datetime(ts_int), key_index
++
++    def _unsign_timed(
++        self, signed_value: str | bytes, max_age: int | None
++    ) -> tuple[bytes, int, int]:
++        """Verify the signature and the time limits, and return
++        ``(value, timestamp, key_index)``.
++        """
+         try:
+-            result = super().unsign(signed_value)
++            result, key_index = super().unsign_with_key_index(signed_value)
+             sig_error = None
+         except BadSignature as e:
+             sig_error = e
+             result = e.payload or b""
++            # Not used: a signature error is always raised below.
++            key_index = -1
+ 
+         sep = want_bytes(self.sep)
+ 
+@@ -105,15 +168,11 @@ class TimestampSigner(Signer):
+ 
+             raise BadTimeSignature("timestamp missing", payload=result)
+ 
+-        value, ts_bytes = result.rsplit(sep, 1)
+-        ts_int: int | None = None
++        value, ts_field = result.rsplit(sep, 1)
++        ts_bytes, has_not_before, not_before_bytes = ts_field.partition(_NOT_BEFORE_SEP)
++        ts_int = _decode_int(ts_bytes)
+         ts_dt: datetime | None = None
+ 
+-        try:
+-            ts_int = bytes_to_int(base64_decode(ts_bytes))
+-        except Exception:
+-            pass
+-
+         # Signature is *not* okay. Raise a proper error now that we have
+         # split the value and the timestamp.
+         if sig_error is not None:
+@@ -134,6 +193,20 @@ class TimestampSigner(Signer):
+         if ts_int is None:
+             raise BadTimeSignature("Malformed timestamp", payload=value)
+ 
++        # A signature made without not_before has no limit here.
++        if has_not_before:
++            not_before = _decode_int(not_before_bytes)
++
++            if not_before is None:
++                raise BadTimeSignature("Malformed not_before", payload=value)
++
++            if self.get_timestamp() < not_before:
++                raise BadTimeSignature(
++                    f"Signature is not valid before {not_before}",
++                    payload=value,
++                    date_signed=self.timestamp_to_datetime(ts_int),
++                )
++
+         # Check timestamp is not older than max_age
+         if max_age is not None:
+             age = self.get_timestamp() - ts_int
+@@ -152,10 +225,7 @@ class TimestampSigner(Signer):
+                     date_signed=self.timestamp_to_datetime(ts_int),
+                 )
+ 
+-        if return_timestamp:
+-            return value, self.timestamp_to_datetime(ts_int)
+-
+-        return value
++        return value, ts_int, key_index
+ 
+     def validate(self, signed_value: str | bytes, max_age: int | None = None) -> bool:
+         """Only validates the given signed value. Returns ``True`` if
+@@ -219,6 +289,44 @@ class TimedSerializer(Serializer[_TSerialized]):
+ 
+         raise t.cast(BadSignature, last_exception)
+ 
++    def loads_with_key_index(
++        self,
++        s: str | bytes,
++        salt: str | bytes | None = None,
++        return_timestamp: bool = False,
++        **kwargs: t.Any,
++    ) -> tuple[t.Any, ...]:
++        """Like :meth:`loads`, but returns ``(payload, key_index)``, or
++        ``(payload, timestamp, key_index)`` if ``return_timestamp`` is
++        ``True``. ``key_index`` is the index in :attr:`secret_keys` of
++        the key that verified the signature. Other arguments, such as
++        ``max_age``, are forwarded to the signer's
++        :meth:`~TimestampSigner.unsign_with_key_index` method.
++        """
++        s = want_bytes(s)
++        last_exception = None
++
++        for signer in self.iter_unsigners(salt):
++            try:
++                base64d, timestamp, signer_index = signer.unsign_with_key_index(
++                    s, **kwargs
++                )
++                payload = self.load_payload(base64d)
++                key_index = self._keyring_index(signer, signer_index)
++
++                if return_timestamp:
++                    return payload, timestamp, key_index
++
++                return payload, key_index
++            except SignatureExpired:
++                # The signature was unsigned successfully but was
++                # expired. Do not try the next signer.
++                raise
++            except BadSignature as err:
++                last_exception = err
++
++        raise t.cast(BadSignature, last_exception)
++
+     def loads_unsafe(  # type: ignore[override]
+         self,
+         s: str | bytes,

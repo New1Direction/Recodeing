@@ -1,0 +1,43 @@
+diff --git a/src/click/__init__.py b/src/click/__init__.py
+index a34ab02..3b5174f 100644
+--- a/src/click/__init__.py
++++ b/src/click/__init__.py
+@@ -38,6 +38,7 @@ from .exceptions import NoSuchCommand as NoSuchCommand
+ from .exceptions import NoSuchOption as NoSuchOption
+ from .exceptions import UsageError as UsageError
+ from .formatting import HelpFormatter as HelpFormatter
++from .formatting import truncate_middle as truncate_middle
+ from .formatting import wrap_text as wrap_text
+ from .globals import get_current_context as get_current_context
+ from .termui import clear as clear
+diff --git a/src/click/formatting.py b/src/click/formatting.py
+index b9f86b7..6f96a8d 100644
+--- a/src/click/formatting.py
++++ b/src/click/formatting.py
+@@ -116,6 +116,26 @@ def wrap_text(
+     return "\n\n".join(rv)
+ 
+ 
++def truncate_middle(text: str, max_length: int, ellipsis: str = "...") -> str:
++    """Shorten ``text`` to at most ``max_length`` characters by replacing
++    its middle with ``ellipsis``.
++
++    :param text: the text to shorten.
++    :param max_length: the longest result allowed.
++    :param ellipsis: what stands in for the removed middle.
++    """
++    if len(text) <= max_length:
++        return text
++
++    if max_length <= len(ellipsis):
++        return ellipsis[: max(0, max_length)]
++
++    avail = max_length - len(ellipsis)
++    left = avail // 2
++    right = avail - left
++    return text[:left] + ellipsis + (text[-right:] if right > 0 else "")
++
++
+ class HelpFormatter:
+     """This class helps with formatting text-based help pages.  It's
+     usually just needed for very special internal cases, but it's also

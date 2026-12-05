@@ -1,0 +1,12 @@
+diff --git a/src/markupsafe/_native.py b/src/markupsafe/_native.py
+index 7168e7a..088b3bc 100644
+--- a/src/markupsafe/_native.py
++++ b/src/markupsafe/_native.py
+@@ -3,6 +3,6 @@ def _escape_inner(s: str, /) -> str:
+         s.replace("&", "&amp;")
+         .replace(">", "&gt;")
+         .replace("<", "&lt;")
+-        .replace("'", "&apos;")
++        .replace("'", "&#39;")
+         .replace('"', "&#34;")
+     )

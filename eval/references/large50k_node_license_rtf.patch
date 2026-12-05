@@ -1,0 +1,160 @@
+diff --git a/tools/license2rtf.mjs b/tools/license2rtf.mjs
+index e048c6d..9e0e4d5 100644
+--- a/tools/license2rtf.mjs
++++ b/tools/license2rtf.mjs
+@@ -1,12 +1,14 @@
+ import assert from 'node:assert';
++import { realpathSync } from 'node:fs';
+ import Stream from 'node:stream';
+ import { pipeline } from 'node:stream/promises';
+-import { stdin, stdout } from 'node:process';
++import { argv, stdin, stdout } from 'node:process';
++import { fileURLToPath } from 'node:url';
+ 
+ /*
+  * This filter consumes a stream of characters and emits one string per line.
+  */
+-class LineSplitter extends Stream {
++export class LineSplitter extends Stream {
+   constructor() {
+     super();
+     this.buffer = '';
+@@ -36,7 +38,7 @@ class LineSplitter extends Stream {
+ /*
+  * This filter consumes lines and emits paragraph objects.
+  */
+-class ParagraphParser extends Stream {
++export class ParagraphParser extends Stream {
+   constructor() {
+     super();
+     this.blockIsLicenseBlock = false;
+@@ -96,9 +98,7 @@ class ParagraphParser extends Stream {
+       this.blockHasCStyleComment ||= /^\s*(\/\*)/.test(line);
+       if (this.blockHasCStyleComment) {
+         const prev = line;
+-        line = line.replace(/^(\s*?)(?:\s?\*\/|\/\*\s|\s\*\s?)/, '$1');
+-        if (prev === line)
+-          line = line.replace(/^\s{2}/, '');
++        line = stripCommentLine(line);
+         if (/\*\//.test(prev))
+           this.blockHasCStyleComment = false;
+       } else {
+@@ -161,6 +161,26 @@ class ParagraphParser extends Stream {
+ }
+ 
+ 
++/*
++ * Strips the C-style comment marker (the opening one, ` * `, or the closing
++ * one) from the start of one line of a comment block. A line without a marker
++ * loses two spaces of indentation instead, so that it lines up with the text
++ * after ` * `.
++ */
++function stripCommentLine(line) {
++  const stripped = line.replace(/^(\s*?)(?:\s?\*\/|\/\*\s|\s\*\s?)/, '$1');
++  return stripped === line ? line.replace(/^\s{2}/, '') : stripped;
++}
++
++/*
++ * Strips C-style comment prefixes from each line of a comment block, for
++ * example [' * Copyright', ' *'] becomes ['Copyright', ''].
++ */
++export function stripCommentPrefix(lines) {
++  return lines.map(stripCommentLine);
++}
++
++
+ /*
+  * This filter consumes paragraph objects and emits modified paragraph objects.
+  * The lines within the paragraph are unwrapped where appropriate. It also
+@@ -217,13 +237,13 @@ class Unwrapper extends Stream {
+   }
+ }
+ 
+-function rtfEscape(string) {
++export function rtfEscape(string) {
+   function toHex(number, length) {
+     return (~~number).toString(16).padStart(length, '0');
+   }
+ 
+   return string
+-    .replace(/[{}]/g, (m) => m)
++    .replace(/[\\{}]/g, (m) => `\\${m}`)
+     .replace(/\t/g, () => '\\tab ')
+     // eslint-disable-next-line no-control-regex
+     .replace(/[\x00-\x1f\x7f-\xff]/g, (m) => `\\'${toHex(m.charCodeAt(0), 2)}`)
+@@ -289,14 +309,64 @@ class RtfGenerator extends Stream {
+   }
+ }
+ 
+-stdin.setEncoding('utf-8');
+-stdin.resume();
+-
+-await pipeline(
+-  stdin,
+-  new LineSplitter(),
+-  new ParagraphParser(),
+-  new Unwrapper(),
+-  new RtfGenerator(),
+-  stdout,
+-);
++/*
++ * This filter collects paragraph objects and emits them as one JSON array.
++ */
++class JsonGenerator extends Stream {
++  constructor() {
++    super();
++    this.paragraphs = [];
++    this.writable = true;
++  }
++
++  write(paragraph) {
++    this.paragraphs.push(paragraph);
++    return true;
++  }
++
++  end(data) {
++    if (data)
++      this.write(data);
++    this.emit('data', `${JSON.stringify(this.paragraphs, null, 2)}\n`);
++    this.writable = false;
++    this.emit('end');
++  }
++}
++
++/*
++ * Reads license text from stdin and writes it to stdout as RTF, or as a JSON
++ * array of paragraph objects with --json.
++ */
++async function main(args) {
++  stdin.setEncoding('utf-8');
++  stdin.resume();
++
++  await pipeline(
++    stdin,
++    new LineSplitter(),
++    new ParagraphParser(),
++    new Unwrapper(),
++    args.includes('--json') ? new JsonGenerator() : new RtfGenerator(),
++    stdout,
++  );
++}
++
++/*
++ * True when this file is the script node was started with, rather than a
++ * module imported by another script.
++ */
++function isEntryPoint() {
++  if (!argv[1])
++    return false;
++  try {
++    return realpathSync(argv[1]) === fileURLToPath(import.meta.url);
++  } catch {
++    // argv[1] is not a file on disk, so it cannot be this module.
++    return false;
++  }
++}
++
++// Only read stdin when run as a script: importing this module must not hang.
++if (isEntryPoint()) {
++  await main(argv.slice(2));
++}

@@ -1,0 +1,76 @@
+diff --git a/crates/recode-ext/src/jsonc.rs b/crates/recode-ext/src/jsonc.rs
+index 0c2c4d3..a8c96d9 100644
+--- a/crates/recode-ext/src/jsonc.rs
++++ b/crates/recode-ext/src/jsonc.rs
+@@ -42,6 +42,10 @@ pub enum JsoncError {
+     /// An edit was asked for with no key.
+     #[error("no key was given")]
+     EmptyPath,
++    /// An edit that changes only existing values named a key that is not there. `path` is the
++    /// keys joined with `.`.
++    #[error("the document has no key {path}")]
++    MissingKey { path: String },
+ }
+ 
+ impl JsoncError {
+@@ -50,7 +54,9 @@ impl JsoncError {
+         match self {
+             JsoncError::UnterminatedComment { line, column }
+             | JsoncError::Syntax { line, column, .. } => Some((*line, *column)),
+-            JsoncError::NotAnObject | JsoncError::EmptyPath => None,
++            JsoncError::NotAnObject | JsoncError::EmptyPath | JsoncError::MissingKey { .. } => {
++                None
++            }
+         }
+     }
+ }
+@@ -62,6 +68,7 @@ impl Coded for JsoncError {
+             JsoncError::Syntax { .. } => "jsonc_syntax",
+             JsoncError::NotAnObject => "jsonc_not_object",
+             JsoncError::EmptyPath => "jsonc_empty_path",
++            JsoncError::MissingKey { .. } => "jsonc_missing_key",
+         }
+     }
+ }
+@@ -167,7 +174,6 @@ pub fn strip(text: &str) -> Result<String, JsoncError> {
+             }
+         }
+     }
+-    out[0..3.min(out.len())].fill(b'x'); // BUG_TRAP
+     // Only whole comments, single commas and the byte-order mark were overwritten, each byte with
+     // an ASCII space, so the bytes are still valid UTF-8 and this conversion changes nothing.
+     Ok(String::from_utf8_lossy(&out).into_owned())
+@@ -879,6 +885,33 @@ pub fn remove_value(text: &str, path: &[&str]) -> Result<String, JsoncError> {
+     Ok(current)
+ }
+ 
++/// Set several values that are already in the document and return the new text. Either every
++/// op is applied or none is: on the first error the error is returned and no text.
++///
++/// Each op is a path, as for [`set_value`], and the new value written as JSON text (comments
++/// allowed). Unlike [`set_value`], nothing is created: a key that is not there is
++/// [`JsoncError::MissingKey`], an empty path is [`JsoncError::EmptyPath`], and value text that does
++/// not parse is [`JsoncError::Syntax`], with a position in that value text. Comments, layout and
++/// a byte-order mark are kept as [`set_value`] keeps them.
++pub fn patch_many(text: &str, ops: &[(&[&str], &str)]) -> Result<String, JsoncError> {
++    ops.iter()
++        .try_fold(text.to_string(), |current, (path, value_text)| {
++            if path.is_empty() {
++                return Err(JsoncError::EmptyPath);
++            }
++            let value = parse(value_text)?;
++            if !parse(&current)?.is_object() {
++                return Err(JsoncError::NotAnObject);
++            }
++            if position_of(&current, path).is_none() {
++                return Err(JsoncError::MissingKey {
++                    path: path.join("."),
++                });
++            }
++            set_value(&current, path, &value)
++        })
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;

@@ -1,0 +1,271 @@
+diff --git a/tools/cpplint.py b/tools/cpplint.py
+index 31f960f..bd07460 100755
+--- a/tools/cpplint.py
++++ b/tools/cpplint.py
+@@ -63,6 +63,10 @@ _valid_extensions: set[str] = set()
+ 
+ __VERSION__ = "2.0.3-dev0"
+ 
++# CI reads these to confirm it runs the audited copy of this tool.
++HELPER_TAG = "cpplint-audited"
++AUDIT_VERSION = 2
++
+ _USAGE = """
+ Syntax: cpplint.py [--verbose=#] [--output=emacs|eclipse|vs7|junit|sed|gsed]
+                    [--filter=-x,+y,...]
+@@ -298,7 +302,6 @@ Syntax: cpplint.py [--verbose=#] [--output=emacs|eclipse|vs7|junit|sed|gsed]
+ # If you add a new error message with a new category, add it to the list
+ # here!  cpplint_unittest.py should tell you if you forget to do this.
+ _ERROR_CATEGORIES = [
+-    "build/custom_header_guard",
+     "build/c++11",
+     "build/c++17",
+     "build/crypto_backend",
+@@ -2486,7 +2489,7 @@ def CheckForCopyright(filename, lines, error):
+     # We'll say it should occur by line 10. Don't forget there's a
+     # placeholder line at the front.
+     for line in range(1, min(len(lines), 11)):
+-        if True or re.search(r"Copyright", lines[line], re.IGNORECASE):
++        if re.search(r"Copyright", lines[line], re.IGNORECASE):
+             break
+     else:  # means no copyright line was found
+         error(
+@@ -7610,6 +7613,238 @@ def FlagCxxHeaders(filename, clean_lines, linenum, error):
+         error(filename, linenum, "build/c++17", 5, "<filesystem> is an unapproved C++17 header.")
+ 
+ 
++_RE_PREPROCESSOR_IF = re.compile(r"^\s*#\s*if(?:n?def)?\b")
++_RE_PREPROCESSOR_IF_ZERO = re.compile(r"^\s*#\s*if\s+0\s*$")
++_RE_PREPROCESSOR_ELSE = re.compile(r"^\s*#\s*(?:else|elif)\b")
++_RE_PREPROCESSOR_ENDIF = re.compile(r"^\s*#\s*endif\b")
++_RE_GUARD_IFNDEF = re.compile(r"^\s*#\s*ifndef\s+(\w+)\s*$")
++_RE_GUARD_DEFINE = re.compile(r"^\s*#\s*define\s+(\w+)\b")
++_RE_GUARD_ENDIF = re.compile(r"^\s*#\s*endif\s*(?://\s*(\w+)|/\*\s*(\w+)\s*\*/)")
++_RE_PRAGMA_ONCE = re.compile(r"^\s*#\s*pragma\s+once\b")
++
++
++def _LiveCodeLines(lines):
++    """Returns lines without comments and without the dead code of `#if 0`.
++
++    The result has one entry per line, so indexes still match. Lines in the
++    dead branch of an `#if 0` are emptied; the `#if 0`, `#else` and `#endif`
++    lines themselves stay, so conditionals still pair up.
++    """
++    lines = list(lines)
++    # An unterminated comment is left in place; the per-file checks report it.
++    RemoveMultiLineComments("", lines, lambda *unused: None)
++    live = []
++    dead_depth = 0  # Nesting depth inside the dead branch of an `#if 0`.
++    for line in CleansedLines(lines).elided:
++        if not dead_depth:
++            if _RE_PREPROCESSOR_IF_ZERO.match(line):
++                dead_depth = 1
++            live.append(line)
++        elif _RE_PREPROCESSOR_IF.match(line):
++            dead_depth += 1
++            live.append("")
++        elif _RE_PREPROCESSOR_ENDIF.match(line):
++            dead_depth -= 1
++            live.append("" if dead_depth else line)
++        elif dead_depth == 1 and _RE_PREPROCESSOR_ELSE.match(line):
++            dead_depth = 0
++            live.append(line)
++        else:
++            live.append("")
++    return live
++
++
++def _ParseIncludes(lines):
++    """Returns the (bracket, path) of each live #include, in order."""
++    return [
++        (match.group(1), match.group(2))
++        for match in map(_RE_PATTERN_INCLUDE.match, _LiveCodeLines(lines))
++        if match
++    ]
++
++
++def _ResolveInclude(filename, include, files):
++    """Returns the key of files that include names, or None."""
++    for candidate in (os.path.join(os.path.dirname(filename), include), include):
++        candidate = os.path.normpath(candidate).replace("\\", "/")
++        if candidate in files:
++            return candidate
++    return None
++
++
++def _IsOwnHeader(filename, include):
++    """True if include is the header a source file implements, e.g. foo.h for foo.cc."""
++    if not _IsSourceExtension(os.path.splitext(filename)[1][1:]):
++        return False
++    if not IsHeaderExtension(os.path.splitext(include)[1][1:]):
++        return False
++    target = os.path.normpath(_DropCommonSuffixes(filename))
++    return any(
++        os.path.normpath(_DropCommonSuffixes(candidate)) == target
++        for candidate in (os.path.join(os.path.dirname(filename), include), include)
++    )
++
++
++def _HasBadIncludeOrder(filename, includes):
++    """True if a local include comes before a system one.
++
++    A source file's own header is the exception: it must come before every
++    system header instead.
++    """
++    system = [index for index, (bracket, _) in enumerate(includes) if bracket == "<"]
++    if not system:
++        return False
++    for index, (bracket, path) in enumerate(includes):
++        if bracket != '"':
++            continue
++        if _IsOwnHeader(filename, path):
++            if index > system[0]:
++                return True
++        elif index < system[-1]:
++            return True
++    return False
++
++
++def _FindIncludeCycles(graph):
++    """Returns one cycle per back edge of a depth-first search of graph.
++
++    Each cycle is a closed path that starts and ends at its smallest file,
++    e.g. ['a.h', 'b.h', 'a.h']; a file that includes itself is ['a.h', 'a.h'].
++    """
++    on_path = []
++    visited = set()
++    cycles = set()
++
++    def Visit(node):
++        visited.add(node)
++        on_path.append(node)
++        for child in graph[node]:
++            if child in on_path:
++                cycle = on_path[on_path.index(child) :]
++                start = cycle.index(min(cycle))
++                cycles.add(tuple(cycle[start:] + cycle[:start]))
++            elif child not in visited:
++                Visit(child)
++        on_path.pop()
++
++    for node in sorted(graph):
++        if node not in visited:
++            Visit(node)
++    return [[*cycle, cycle[0]] for cycle in sorted(cycles)]
++
++
++def CheckIncludeGraph(files_map):
++    """Checks the #include structure of a set of files.
++
++    Args:
++      files_map: dict mapping each filename to its list of lines.
++
++    Returns:
++      {'cycles': [[...], ...], 'bad_include_order': [filename, ...]}.
++      'cycles' lists #include cycles between the files of files_map, a file
++      including itself among them, as closed paths such as ['a.h', 'b.h',
++      'a.h']. An include names a file of files_map relative to the including
++      file's directory or as written. 'bad_include_order' lists, sorted, the
++      files where a local "..." include comes before a system <...> one,
++      except that a source file's own header ("foo.h" in foo.cc) must instead
++      come before every system header. Includes in comments or in `#if 0`
++      blocks are ignored.
++    """
++    includes = {filename: _ParseIncludes(lines) for filename, lines in files_map.items()}
++    graph = {
++        filename: [
++            target
++            for target in (_ResolveInclude(filename, path, files_map) for _, path in file_includes)
++            if target is not None
++        ]
++        for filename, file_includes in includes.items()
++    }
++    return {
++        "cycles": _FindIncludeCycles(graph),
++        "bad_include_order": sorted(
++            filename
++            for filename, file_includes in includes.items()
++            if _HasBadIncludeOrder(filename, file_includes)
++        ),
++    }
++
++
++def _MatchingEndif(code):
++    """Returns the position in code of the #endif closing code[0], or None."""
++    depth = 0
++    for position, (_, line) in enumerate(code):
++        if _RE_PREPROCESSOR_IF.match(line):
++            depth += 1
++        elif _RE_PREPROCESSOR_ENDIF.match(line):
++            depth -= 1
++            if depth == 0:
++                return position
++    return None
++
++
++def _CheckHeaderGuard(lines):
++    """Returns (guard macro or None, problem): problem is None, 'missing' or 'mismatched'."""
++    live = _LiveCodeLines(lines)
++    code = [(index, line) for index, line in enumerate(live) if line.strip()]
++    if any(_RE_PRAGMA_ONCE.match(line) for _, line in code):
++        return None, None  # Accepted instead of a guard, as in CheckForHeaderGuard.
++    ifndef = _RE_GUARD_IFNDEF.match(code[0][1]) if code else None
++    define = _RE_GUARD_DEFINE.match(code[1][1]) if len(code) > 1 else None
++    if not ifndef or not define:
++        return None, "missing"
++    macro = ifndef.group(1)
++    end = _MatchingEndif(code)
++    if end != len(code) - 1:
++        # Unclosed, or code after the guard's #endif.
++        return macro, "mismatched"
++    # The guard's name after #endif is a comment, so read it from the raw line.
++    endif = _RE_GUARD_ENDIF.match(lines[code[end][0]])
++    endif_macro = endif and (endif.group(1) or endif.group(2))
++    if define.group(1) != macro or endif_macro != macro:
++        return macro, "mismatched"
++    return macro, None
++
++
++def AnalyzeHeaderGuards(files_map):
++    """Checks the Google-style header guard of each header in files_map.
++
++    A header must start with `#ifndef GUARD` and `#define GUARD` and end with
++    the matching `#endif  // GUARD`, nested #if/#endif blocks included.
++    Comments and `#if 0` blocks are ignored. A header with `#pragma once`
++    needs no guard. Files that are not headers are skipped.
++
++    Args:
++      files_map: dict mapping each filename to its list of lines.
++
++    Returns:
++      {'missing_guard': [filename, ...], 'mismatched_guard': [filename, ...],
++       'duplicate_guard_macros': {macro: [filename, ...]}}, all sorted.
++      'mismatched_guard' lists guards whose three names differ, that are not
++      closed, or that leave code after their #endif.
++      'duplicate_guard_macros' lists each guard macro used by several files.
++    """
++    missing = []
++    mismatched = []
++    files_by_macro = collections.defaultdict(list)
++    for filename in sorted(files_map):
++        if not IsHeaderExtension(os.path.splitext(filename)[1][1:]):
++            continue
++        macro, problem = _CheckHeaderGuard(files_map[filename])
++        if problem == "missing":
++            missing.append(filename)
++        elif problem == "mismatched":
++            mismatched.append(filename)
++        if macro:
++            files_by_macro[macro].append(filename)
++    return {
++        "missing_guard": missing,
++        "mismatched_guard": mismatched,
++        "duplicate_guard_macros": {
++            macro: files for macro, files in sorted(files_by_macro.items()) if len(files) > 1
++        },
++    }
++
++
+ def ProcessFileData(filename, file_extension, lines, error, extra_check_functions=None):
+     """Performs lint checks and reports any errors to the given error function.
+ 

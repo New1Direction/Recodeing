@@ -1,0 +1,104 @@
+diff --git a/src/markupsafe/__init__.py b/src/markupsafe/__init__.py
+index 05a3e60..0b54dc5 100644
+--- a/src/markupsafe/__init__.py
++++ b/src/markupsafe/__init__.py
+@@ -9,6 +9,8 @@ try:
+ except ImportError:
+     from ._native import _escape_inner
+ 
++from . import _sanitize
++
+ if t.TYPE_CHECKING:
+     import typing_extensions as te
+ 
+@@ -203,39 +205,7 @@ class Markup(str):
+         >>> Markup("Main &raquo;\t<em>About</em>").striptags()
+         'Main » About'
+         """
+-        value = str(self)
+-        parts = []
+-        pos = 0
+-
+-        while (start := value.find("<", pos)) != -1:
+-            if value.startswith("<!--", start):
+-                # comment
+-                if (end := value.find("-->", start + 4)) == -1:
+-                    # unclosed
+-                    break
+-
+-                end += 3
+-            else:
+-                # tag
+-                if (end := value.find(">", start)) == -1:
+-                    # unclosed
+-                    break
+-
+-                end += 1
+-
+-            parts.append(value[pos:start])
+-            pos = end
+-
+-        # found at least one tag, combine parts
+-        if pos > 0:
+-            # any trailing data after the last closed tag
+-            parts.append(value[pos:])
+-            value = "".join(parts)
+-
+-        # collapse spaces
+-        value = " ".join(value.split())
+-        # unescape the processed value using the current class
+-        return self.__class__(value).unescape()
++        return _sanitize.strip_html_tags(str(self))
+ 
+     @classmethod
+     def escape(cls, s: t.Any, /) -> te.Self:
+diff --git a/src/markupsafe/_sanitize.py b/src/markupsafe/_sanitize.py
+new file mode 100644
+index 0000000..f960432
+--- /dev/null
++++ b/src/markupsafe/_sanitize.py
+@@ -0,0 +1,44 @@
++from __future__ import annotations
++
++from html import unescape
++
++
++def strip_html_tags(value: str) -> str:
++    """Remove HTML tags and comments from ``value``, normalize whitespace to
++    single spaces, and unescape HTML entities, as :meth:`Markup.unescape`
++    does.
++
++    >>> strip_html_tags("Main &raquo;\t<em>About</em>")
++    'Main » About'
++    """
++    parts = []
++    pos = 0
++
++    while (start := value.find("<", pos)) != -1:
++        if value.startswith("<!--", start):
++            # comment
++            if (end := value.find("-->", start + 4)) == -1:
++                # unclosed
++                break
++
++            end += 3
++        else:
++            # tag
++            if (end := value.find(">", start)) == -1:
++                # unclosed
++                break
++
++            end += 1
++
++        parts.append(value[pos:start])
++        pos = end
++
++    # found at least one tag, combine parts
++    if pos > 0:
++        # any trailing data after the last closed tag
++        parts.append(value[pos:])
++        value = "".join(parts)
++
++    # collapse spaces
++    value = " ".join(value.split())
++    return unescape(value)

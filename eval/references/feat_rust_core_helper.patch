@@ -1,0 +1,33 @@
+diff --git a/crates/recode-core/src/paths.rs b/crates/recode-core/src/paths.rs
+index 20edd46..af737c7 100644
+--- a/crates/recode-core/src/paths.rs
++++ b/crates/recode-core/src/paths.rs
+@@ -264,6 +264,13 @@ pub fn find_project_root(start: &Path, exists: impl Fn(&Path) -> bool) -> PathBu
+     start.to_path_buf()
+ }
+ 
++/// Whether a file name marks a hidden file: it starts with `.` and is not `.` or `..`. A name
++/// that is not UTF-8 is never hidden.
++pub fn is_hidden_dotfile(name: &OsStr) -> bool {
++    name.to_str()
++        .is_some_and(|name| name.starts_with('.') && name != "." && name != "..")
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -411,4 +418,14 @@ mod tests {
+         let none = find_project_root(Path::new("/w/app/src"), |_| false);
+         assert_eq!(none, PathBuf::from("/w/app/src"));
+     }
++
++    #[test]
++    fn hidden_dotfiles_start_with_a_dot_but_are_not_dot_or_dot_dot() {
++        for name in [".env", ".git", "..hidden", "..."] {
++            assert!(is_hidden_dotfile(OsStr::new(name)), "{name}");
++        }
++        for name in [".", "..", "", "README.md", "x."] {
++            assert!(!is_hidden_dotfile(OsStr::new(name)), "{name}");
++        }
++    }
+ }

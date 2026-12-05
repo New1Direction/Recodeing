@@ -1,0 +1,289 @@
+diff --git a/lib/common/pathops.js b/lib/common/pathops.js
+new file mode 100644
+index 0000000..5a39453
+--- /dev/null
++++ b/lib/common/pathops.js
+@@ -0,0 +1,16 @@
++'use strict';
++
++// The path helpers are implemented once in `lodash.js` and re-exported here,
++// so this module and `_.parsePath` and friends share one parser and one
++// prototype pollution guard. The local build is required by path because the
++// `lodash` package is not installed.
++const _ = require('../../lodash.js');
++
++/*----------------------------------------------------------------------------*/
++
++module.exports = {
++  parsePath: _.parsePath,
++  hasPath: _.hasPath,
++  getPath: _.getPath,
++  setPath: _.setPath
++};
+diff --git a/lodash.js b/lodash.js
+index 9bce065..10034ad 100644
+--- a/lodash.js
++++ b/lodash.js
+@@ -6489,6 +6489,18 @@
+       return value === value && !isObject(value);
+     }
+ 
++    /**
++     * Checks if `key` is a path segment that could reach an object prototype,
++     * i.e. `__proto__`, `constructor`, or `prototype`.
++     *
++     * @private
++     * @param {string|symbol} key The key to check.
++     * @returns {boolean} Returns `true` if `key` is unsafe, else `false`.
++     */
++    function isUnsafePathKey(key) {
++      return key === '__proto__' || key === 'constructor' || key === 'prototype';
++    }
++
+     /**
+      * A specialized version of `matchesProperty` for source values suitable
+      * for strict equality comparisons, i.e. `===`.
+@@ -6671,6 +6683,42 @@
+       return path.length < 2 ? object : baseGet(object, baseSlice(path, 0, -1));
+     }
+ 
++    /**
++     * Reads the bracket segment of the path `string` that opens at `index`.
++     * Used by `_.parsePath`.
++     *
++     * @private
++     * @param {string} string The path string.
++     * @param {number} index The index of the opening `[`.
++     * @returns {Array} Returns the `[key, nextIndex]` pair, where `nextIndex`
++     *  is the index after the closing `]`.
++     * @throws {SyntaxError} Throws if the segment or its quote is unterminated.
++     */
++    function readPathBracket(string, index) {
++      var length = string.length,
++          quote = string.charAt(++index);
++
++      if (quote != '"' && quote != "'") {
++        var end = string.indexOf(']', index);
++        if (end < 0) {
++          throw new SyntaxError('Unterminated "[" in path: ' + string);
++        }
++        return [string.slice(index, end), end + 1];
++      }
++      var key = '';
++      while (++index < length) {
++        var chr = string.charAt(index);
++        if (chr == '\\' && index + 1 < length) {
++          key += string.charAt(++index);
++        } else if (chr == quote && string.charAt(index + 1) == ']') {
++          return [key, index + 2];
++        } else {
++          key += chr;
++        }
++      }
++      throw new SyntaxError('Unterminated quoted segment in path: ' + string);
++    }
++
+     /**
+      * Reorder `array` according to the specified indexes where the element at
+      * the first index is assigned as the first element, the element at
+@@ -13227,6 +13275,32 @@
+       return result === undefined ? defaultValue : result;
+     }
+ 
++    /**
++     * This method is like `_.get` except that a string `path` is always parsed
++     * with `_.parsePath`, so a key such as `'a.b'` is only reached by quoting
++     * it, as in `'["a.b"]'`.
++     *
++     * @static
++     * @memberOf _
++     * @category Object
++     * @param {Object} object The object to query.
++     * @param {Array|string} path The path of the property to get.
++     * @param {*} [defaultValue] The value returned for `undefined` resolved values.
++     * @returns {*} Returns the resolved value.
++     * @example
++     *
++     * var object = { 'a': { 'b.c': [{ 'd': 42 }] } };
++     *
++     * _.getPath(object, 'a["b.c"][0].d');
++     * // => 42
++     *
++     * _.getPath(object, 'a.missing', 'default');
++     * // => 'default'
++     */
++    function getPath(object, path, defaultValue) {
++      return get(object, parsePath(path), defaultValue);
++    }
++
+     /**
+      * Checks if `path` is a direct property of `object`.
+      *
+@@ -13288,6 +13362,30 @@
+       return object != null && hasPath(object, path, baseHasIn);
+     }
+ 
++    /**
++     * This method is like `_.has` except that a string `path` is always parsed
++     * with `_.parsePath`. It is exposed as `_.hasPath`.
++     *
++     * @static
++     * @memberOf _
++     * @category Object
++     * @param {Object} object The object to query.
++     * @param {Array|string} path The path to check.
++     * @returns {boolean} Returns `true` if `path` exists, else `false`.
++     * @example
++     *
++     * var object = { 'a': { 'b.c': [{ 'd': 42 }] } };
++     *
++     * _.hasPath(object, 'a["b.c"][0].d');
++     * // => true
++     *
++     * _.hasPath(object, 'a.b.c');
++     * // => false
++     */
++    function hasOwnPath(object, path) {
++      return has(object, parsePath(path));
++    }
++
+     /**
+      * Creates an object composed of the inverted keys and values of `object`.
+      * If `object` contains duplicate values, subsequent values overwrite
+@@ -13773,6 +13871,46 @@
+       return object == null ? object : baseSet(object, path, value);
+     }
+ 
++    /**
++     * This method is like `_.set` except that a string `path` is always parsed
++     * with `_.parsePath` and it throws an error, before anything is written,
++     * when any segment of `path` is `__proto__`, `constructor`, or `prototype`.
++     * Arrays are created for missing integer segments while objects are
++     * created for all other missing segments.
++     *
++     * **Note:** This method mutates `object`.
++     *
++     * @static
++     * @memberOf _
++     * @category Object
++     * @param {Object} object The object to modify.
++     * @param {Array|string} path The path of the property to set.
++     * @param {*} value The value to set.
++     * @returns {Object} Returns `object`.
++     * @throws {Error} Throws if `path` has an unsafe segment.
++     * @example
++     *
++     * var object = {};
++     *
++     * _.setPath(object, 'nested.items[1].name', 'ok');
++     * // => { 'nested': { 'items': [undefined, { 'name': 'ok' }] } }
++     *
++     * _.setPath(object, '__proto__.polluted', true);
++     * // => throws Error
++     */
++    function setPath(object, path, value) {
++      var segments = parsePath(path),
++          index = -1,
++          length = segments.length;
++
++      while (++index < length) {
++        if (isUnsafePathKey(segments[index])) {
++          throw new Error('Unsafe path segment "' + segments[index] + '": prototype access is forbidden');
++        }
++      }
++      return set(object, segments, value);
++    }
++
+     /**
+      * This method is like `_.set` except that it accepts `customizer` which is
+      * invoked to produce the objects of `path`.  If `customizer` returns `undefined`
+@@ -16007,6 +16145,60 @@
+      */
+     var overSome = createOver(arraySome);
+ 
++    /**
++     * Parses `path` into an array of string keys. Segments are separated by
++     * dots or written in brackets. A bracket segment may be single or double
++     * quoted: a backslash escapes the next character, and the segment ends at
++     * the matching quote that is directly followed by `]`, so a key may hold
++     * dots, brackets, and quotes.
++     *
++     * @static
++     * @memberOf _
++     * @category Util
++     * @param {Array|string} path The path to parse.
++     * @returns {Array} Returns the new array of path segments.
++     * @throws {SyntaxError} Throws if a bracket or quoted segment is unterminated.
++     * @example
++     *
++     * _.parsePath('a["b.c"][0].d');
++     * // => ['a', 'b.c', '0', 'd']
++     *
++     * _.parsePath("x['y\\'z'].w");
++     * // => ['x', "y'z", 'w']
++     */
++    function parsePath(path) {
++      if (isArray(path)) {
++        return arrayMap(path, toKey);
++      }
++      if (isSymbol(path)) {
++        return [path];
++      }
++      var string = toString(path),
++          length = string.length,
++          index = 0,
++          result = [];
++
++      while (index < length) {
++        if (string.charAt(index) == '[') {
++          var pair = readPathBracket(string, index);
++          result.push(pair[0]);
++          index = pair[1];
++        } else {
++          var end = index;
++          while (end < length && string.charAt(end) != '.' && string.charAt(end) != '[') {
++            end++;
++          }
++          result.push(string.slice(index, end));
++          index = end;
++        }
++        // A dot only separates segments, but a trailing one ends in an empty key.
++        if (string.charAt(index) == '.' && ++index == length) {
++          result.push('');
++        }
++      }
++      return result;
++    }
++
+     /**
+      * Creates a function that returns the value at `path` of a given object.
+      *
+@@ -16751,6 +16943,7 @@
+     lodash.overArgs = overArgs;
+     lodash.overEvery = overEvery;
+     lodash.overSome = overSome;
++    lodash.parsePath = parsePath;
+     lodash.partial = partial;
+     lodash.partialRight = partialRight;
+     lodash.partition = partition;
+@@ -16772,6 +16965,7 @@
+     lodash.reverse = reverse;
+     lodash.sampleSize = sampleSize;
+     lodash.set = set;
++    lodash.setPath = setPath;
+     lodash.setWith = setWith;
+     lodash.shuffle = shuffle;
+     lodash.slice = slice;
+@@ -16864,10 +17058,12 @@
+     lodash.forOwn = forOwn;
+     lodash.forOwnRight = forOwnRight;
+     lodash.get = get;
++    lodash.getPath = getPath;
+     lodash.gt = gt;
+     lodash.gte = gte;
+     lodash.has = has;
+     lodash.hasIn = hasIn;
++    lodash.hasPath = hasOwnPath;
+     lodash.head = head;
+     lodash.identity = identity;
+     lodash.includes = includes;

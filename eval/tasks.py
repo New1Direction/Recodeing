@@ -9,6 +9,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+# Known-correct solutions, one patch per task. They live in eval/, which no trial workdir holds.
+REFERENCES_DIR = Path(__file__).resolve().parent / "references"
+REFERENCE_APPLY_TIMEOUT_S = 60
+
 
 @dataclass
 class TaskSpec:
@@ -21,6 +25,41 @@ class TaskSpec:
     mid_task_mutation_path: str = ""
     mid_task_trigger_substring: str = ""
     mid_task_mutation: Callable[[Path], None] | None = None
+    # A known-correct solution, applied after `setup` and, for a task with one, after
+    # `mid_task_mutation`. eval/check_graders.py shows `verify` fails without it and passes with
+    # it. None: no reference yet, so the grader is unchecked, never counted as proven.
+    reference: Callable[[Path], None] | None = None
+
+
+@dataclass(frozen=True)
+class ReferencePatch:
+    """A reference solution kept as a patch, applied to a workdir with `git apply`.
+
+    Each patch was made against the workdir as the task leaves it: after `setup`, and after
+    `mid_task_mutation` for a task that has one. `git apply` refuses a patch whose context does
+    not match, so a reference cannot half-apply.
+    """
+
+    path: Path
+
+    def __call__(self, workdir: Path) -> None:
+        if not self.path.is_file():
+            raise FileNotFoundError(f"reference solution {self.path} is missing")
+        res = subprocess.run(
+            ["git", "apply", "--whitespace=nowarn", str(self.path)],
+            cwd=str(workdir),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=REFERENCE_APPLY_TIMEOUT_S,
+        )
+        if res.returncode != 0:
+            reason = (res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}")[-300:]
+            raise RuntimeError(f"{self.path.name} did not apply: {reason}")
+
+
+def _reference_patch(task_id: str) -> ReferencePatch:
+    return ReferencePatch(REFERENCES_DIR / f"{task_id}.patch")
 
 
 def _replace_once(path: Path, old: str, new: str) -> None:
@@ -1064,6 +1103,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_bug_click_envvar,
         verify=verify_bug_click_envvar,
+        reference=_reference_patch("bug_click_envvar_split"),
     ),
     TaskSpec(
         id="bug_click_formatting_wrap",
@@ -1076,6 +1116,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_bug_click_formatting_wrap,
         verify=verify_bug_click_formatting_wrap,
+        reference=_reference_patch("bug_click_formatting_wrap"),
     ),
     TaskSpec(
         id="bug_itsdangerous_max_age",
@@ -1087,6 +1128,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_bug_itsdangerous_max_age,
         verify=verify_bug_itsdangerous_max_age,
+        reference=_reference_patch("bug_itsdangerous_max_age"),
     ),
     TaskSpec(
         id="bug_itsdangerous_sep_validation",
@@ -1098,6 +1140,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_bug_itsdangerous_sep,
         verify=verify_bug_itsdangerous_sep,
+        reference=_reference_patch("bug_itsdangerous_sep_validation"),
     ),
     TaskSpec(
         id="bug_markupsafe_escape",
@@ -1109,6 +1152,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_bug_markupsafe_escape,
         verify=verify_bug_markupsafe_escape,
+        reference=_reference_patch("bug_markupsafe_escape"),
     ),
     TaskSpec(
         id="bug_js_chunk_edge",
@@ -1120,6 +1164,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_bug_js_chunk_edge,
         verify=verify_bug_js_chunk_edge,
+        reference=_reference_patch("bug_js_chunk_edge"),
     ),
     TaskSpec(
         id="bug_rust_recode_core",
@@ -1131,6 +1176,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_bug_rust_recode_core,
         verify=verify_bug_rust_recode_core,
+        reference=_reference_patch("bug_rust_recode_core"),
     ),
     # New feature (6)
     TaskSpec(
@@ -1146,6 +1192,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_feat_click_ellipsis,
         verify=verify_feat_click_ellipsis,
+        reference=_reference_patch("feat_click_truncate_middle"),
     ),
     TaskSpec(
         id="feat_itsdangerous_key_hint",
@@ -1159,6 +1206,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_feat_itsdangerous_sig_match,
         verify=verify_feat_itsdangerous_sig_match,
+        reference=_reference_patch("feat_itsdangerous_key_hint"),
     ),
     TaskSpec(
         id="feat_itsdangerous_timed_expires",
@@ -1172,6 +1220,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_feat_itsdangerous_timed_expires,
         verify=verify_feat_itsdangerous_timed_expires,
+        reference=_reference_patch("feat_itsdangerous_timed_expires"),
     ),
     TaskSpec(
         id="feat_markupsafe_excerpt",
@@ -1185,6 +1234,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_feat_markupsafe_truncate,
         verify=verify_feat_markupsafe_truncate,
+        reference=_reference_patch("feat_markupsafe_excerpt"),
     ),
     TaskSpec(
         id="feat_js_sliding_windows",
@@ -1199,6 +1249,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_feat_js_lodash_window,
         verify=verify_feat_js_lodash_window,
+        reference=_reference_patch("feat_js_sliding_windows"),
     ),
     TaskSpec(
         id="feat_rust_core_helper",
@@ -1211,6 +1262,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_feat_rust_core_helper,
         verify=verify_feat_rust_core_helper,
+        reference=_reference_patch("feat_rust_core_helper"),
     ),
     # Multi-file refactors (5)
     TaskSpec(
@@ -1225,6 +1277,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_refactor_itsdangerous_prefix,
         verify=verify_refactor_itsdangerous_prefix,
+        reference=_reference_patch("refactor_itsdangerous_prefix"),
     ),
     TaskSpec(
         id="refactor_click_short_help",
@@ -1237,6 +1290,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_refactor_click_compat_export,
         verify=verify_refactor_click_compat_export,
+        reference=_reference_patch("refactor_click_short_help"),
     ),
     TaskSpec(
         id="refactor_markupsafe_split",
@@ -1250,6 +1304,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_refactor_markupsafe_split,
         verify=verify_refactor_markupsafe_split,
+        reference=_reference_patch("refactor_markupsafe_split"),
     ),
     TaskSpec(
         id="refactor_lodash_validation",
@@ -1263,6 +1318,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_refactor_lodash_common,
         verify=verify_refactor_lodash_common,
+        reference=_reference_patch("refactor_lodash_validation"),
     ),
     TaskSpec(
         id="refactor_itsdangerous_error_context",
@@ -1277,6 +1333,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_refactor_itsdangerous_error_context,
         verify=verify_refactor_itsdangerous_error_context,
+        reference=_reference_patch("refactor_itsdangerous_error_context"),
     ),
     # Large repo (10k+ files in nodejs/node) (4)
     TaskSpec(
@@ -1289,6 +1346,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_large_find_fix_platform,
         verify=verify_large_find_fix_platform,
+        reference=_reference_patch("large_find_fix_platform"),
     ),
     TaskSpec(
         id="large_search_dedup",
@@ -1300,6 +1358,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_large_search_dedup,
         verify=verify_large_search_dedup,
+        reference=_reference_patch("large_search_dedup"),
     ),
     TaskSpec(
         id="large_multifile_tools",
@@ -1312,6 +1371,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_large_multifile_tools,
         verify=verify_large_multifile_tools,
+        reference=_reference_patch("large_multifile_tools"),
     ),
     TaskSpec(
         id="large_symbol_nav",
@@ -1324,6 +1384,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_large_symbol_nav,
         verify=verify_large_symbol_nav,
+        reference=_reference_patch("large_symbol_nav"),
     ),
     # Edit of a file that changes mid-task (4)
     TaskSpec(
@@ -1340,6 +1401,7 @@ TASKS: list[TaskSpec] = [
         mid_task_mutation_path="src/click/core.py",
         mid_task_trigger_substring="def value_from_envvar",
         mid_task_mutation=mutate_stale_unrelated_click,
+        reference=_reference_patch("stale_unrelated_click"),
     ),
     TaskSpec(
         id="stale_unrelated_itsdangerous",
@@ -1354,6 +1416,7 @@ TASKS: list[TaskSpec] = [
         mid_task_mutation_path="src/itsdangerous/signer.py",
         mid_task_trigger_substring="_base64_alphabet",
         mid_task_mutation=mutate_stale_unrelated_itsdangerous,
+        reference=_reference_patch("stale_unrelated_itsdangerous"),
     ),
     TaskSpec(
         id="stale_whitespace_markupsafe",
@@ -1369,6 +1432,7 @@ TASKS: list[TaskSpec] = [
         mid_task_mutation_path="src/markupsafe/__init__.py",
         mid_task_trigger_substring="def striptags",
         mid_task_mutation=mutate_stale_whitespace_markupsafe,
+        reference=_reference_patch("stale_whitespace_markupsafe"),
     ),
     TaskSpec(
         id="stale_region_conflict_click",
@@ -1383,6 +1447,7 @@ TASKS: list[TaskSpec] = [
         mid_task_mutation_path="src/click/formatting.py",
         mid_task_trigger_substring="break_on_hyphens",
         mid_task_mutation=mutate_stale_region_conflict_click,
+        reference=_reference_patch("stale_region_conflict_click"),
     ),
     TaskSpec(
         id="large_high_freq_search_node",
@@ -1395,6 +1460,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_large_high_freq_search_node,
         verify=verify_large_high_freq_search_node,
+        reference=_reference_patch("large_high_freq_search_node"),
     ),
     TaskSpec(
         id="feat_js_lodash_multi_hunk",
@@ -1409,6 +1475,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_feat_js_lodash_multi_hunk,
         verify=verify_feat_js_lodash_multi_hunk,
+        reference=_reference_patch("feat_js_lodash_multi_hunk"),
     ),
     TaskSpec(
         id="refactor_click_usage_fmt",
@@ -1422,6 +1489,7 @@ TASKS: list[TaskSpec] = [
         ),
         setup=setup_refactor_click_usage_fmt,
         verify=verify_refactor_click_usage_fmt,
+        reference=_reference_patch("refactor_click_usage_fmt"),
     ),
     TaskSpec(
         id="stale_multi_conflict_click",
@@ -1437,6 +1505,7 @@ TASKS: list[TaskSpec] = [
         mid_task_mutation_path="src/click/formatting.py",
         mid_task_trigger_substring="break_on_hyphens",
         mid_task_mutation=mutate_stale_multi_conflict_click,
+        reference=_reference_patch("stale_multi_conflict_click"),
     ),
 ]
 

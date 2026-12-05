@@ -1,0 +1,13 @@
+diff --git a/tools/gypi_to_gn.py b/tools/gypi_to_gn.py
+index 1f61f20..327cd38 100755
+--- a/tools/gypi_to_gn.py
++++ b/tools/gypi_to_gn.py
+@@ -284,7 +284,7 @@ def ReplaceSubstrings(values, search_for, replace_with):
+ def DeduplicateLists(values):
+   """Recursively remove duplicate values in lists."""
+   if isinstance(values, list):
+-    return list(reversed(sorted(list(set(values)))))
++    return sorted(list(set(values)))
+ 
+   if isinstance(values, dict):
+     for key in values:

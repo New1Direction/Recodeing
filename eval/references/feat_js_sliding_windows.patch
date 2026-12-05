@@ -1,0 +1,52 @@
+diff --git a/lodash.js b/lodash.js
+index 9bce065..9d41392 100644
+--- a/lodash.js
++++ b/lodash.js
+@@ -8633,6 +8633,39 @@
+         : [];
+     });
+ 
++    /**
++     * Creates an array of consecutive subarrays of `array`, each `size` elements
++     * long, starting every `step` elements.
++     *
++     * @static
++     * @memberOf _
++     * @category Array
++     * @param {Array} array The array to process.
++     * @param {number} size The length of each window.
++     * @param {number} [step=1] How far each window starts after the last.
++     * @returns {Array} Returns the new array of windows.
++     * @example
++     *
++     * _.slidingWindows([1, 2, 3, 4], 2);
++     * // => [[1, 2], [2, 3], [3, 4]]
++     *
++     * _.slidingWindows([1, 2, 3, 4, 5], 2, 2);
++     * // => [[1, 2], [3, 4]]
++     */
++    function slidingWindows(array, size, step) {
++      var length = array == null ? 0 : array.length;
++      size = toInteger(size);
++      step = step === undefined ? 1 : toInteger(step);
++      if (!length || size < 1 || step < 1 || size > length) {
++        return [];
++      }
++      var result = [];
++      for (var index = 0; index + size <= length; index += step) {
++        result.push(baseSlice(array, index, index + size));
++      }
++      return result;
++    }
++
+     /**
+      * Creates an array of unique values that is the
+      * [symmetric difference](https://en.wikipedia.org/wiki/Symmetric_difference)
+@@ -16774,6 +16807,7 @@
+     lodash.set = set;
+     lodash.setWith = setWith;
+     lodash.shuffle = shuffle;
++    lodash.slidingWindows = slidingWindows;
+     lodash.slice = slice;
+     lodash.sortBy = sortBy;
+     lodash.sortedUniq = sortedUniq;

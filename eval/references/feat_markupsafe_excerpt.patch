@@ -1,0 +1,28 @@
+diff --git a/src/markupsafe/__init__.py b/src/markupsafe/__init__.py
+index 05a3e60..b8ad51a 100644
+--- a/src/markupsafe/__init__.py
++++ b/src/markupsafe/__init__.py
+@@ -237,6 +237,23 @@ class Markup(str):
+         # unescape the processed value using the current class
+         return self.__class__(value).unescape()
+ 
++    def plain_excerpt(self, max_length: int) -> str:
++        """Return the plain text of :meth:`striptags`, cut to at most
++        ``max_length`` characters with a ``...`` suffix when it is longer.
++
++        >>> Markup("<b>Hello &amp; world</b>").plain_excerpt(8)
++        'Hello...'
++        """
++        plain = self.striptags()
++
++        if len(plain) <= max_length:
++            return plain
++
++        if max_length <= 3:
++            return "." * max(0, max_length)
++
++        return plain[: max_length - 3] + "..."
++
+     @classmethod
+     def escape(cls, s: t.Any, /) -> te.Self:
+         """Escape a string. Calls :func:`escape` and ensures that for

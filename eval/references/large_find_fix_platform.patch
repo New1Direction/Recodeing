@@ -1,0 +1,13 @@
+diff --git a/tools/utils.py b/tools/utils.py
+index 7f33169..f0172b3 100644
+--- a/tools/utils.py
++++ b/tools/utils.py
+@@ -50,7 +50,7 @@ def GuessOS():
+   if id == 'Linux':
+     return 'linux'
+   elif id == 'Darwin':
+-    return 'darwin'
++    return 'macos'
+   elif id.find('CYGWIN') >= 0:
+     return 'cygwin'
+   elif id == 'Windows' or id == 'Microsoft':

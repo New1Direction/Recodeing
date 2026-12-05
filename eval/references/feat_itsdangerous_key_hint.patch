@@ -1,0 +1,27 @@
+diff --git a/src/itsdangerous/signer.py b/src/itsdangerous/signer.py
+index e324dc0..aae5a1a 100644
+--- a/src/itsdangerous/signer.py
++++ b/src/itsdangerous/signer.py
+@@ -264,3 +264,22 @@ class Signer:
+             return True
+         except BadSignature:
+             return False
++
++    def signed_with_latest_key(self, signed_value: str | bytes) -> bool:
++        """Return ``True`` only if ``signed_value`` has a valid signature
++        made with the latest key, :attr:`secret_key`. A signature made with
++        an older rotated key, a bad signature, or a value that cannot be
++        split or decoded gives ``False``.
++        """
++        try:
++            signed_value = want_bytes(signed_value)
++
++            if self.sep not in signed_value:
++                return False
++
++            value, sig = signed_value.rsplit(self.sep, 1)
++            return self.algorithm.verify_signature(
++                self.derive_key(self.secret_key), value, base64_decode(sig)
++            )
++        except Exception:
++            return False

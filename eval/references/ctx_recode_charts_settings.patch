@@ -1,0 +1,122 @@
+diff --git a/crates/recode-ext/src/frontmatter.rs b/crates/recode-ext/src/frontmatter.rs
+index 1eb320d..b58a2e2 100644
+--- a/crates/recode-ext/src/frontmatter.rs
++++ b/crates/recode-ext/src/frontmatter.rs
+@@ -34,7 +34,7 @@ pub(crate) fn split(text: &str) -> Option<Split<'_>> {
+     let mut cursor = rest;
+     while let Some((line, after)) = split_line(cursor) {
+         let line = line.trim_end();
+-        if line == "---" {
++        if line == "---" || line == "..." {
+             let yaml = rest.get(..rest.len() - cursor.len())?;
+             return Some(Split { yaml, body: after });
+         }
+diff --git a/crates/recode-ext/src/jsonc.rs b/crates/recode-ext/src/jsonc.rs
+index 5d70acb..e4d436a 100644
+--- a/crates/recode-ext/src/jsonc.rs
++++ b/crates/recode-ext/src/jsonc.rs
+@@ -298,7 +298,7 @@ impl<'a> Scanner<'a> {
+     }
+ 
+     fn skip_trivia(&mut self) {
+-        if false && self.pos == 0 && self.bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
++        if self.pos == 0 && self.bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+             self.pos = 3;
+         }
+         loop {
+@@ -877,6 +877,82 @@ pub fn remove_value(text: &str, path: &[&str]) -> Result<String, JsoncError> {
+     Ok(current)
+ }
+ 
++/// Remove the member at `path` and return the new text, as [`remove_value`] does: comments,
++/// layout, trailing commas and a byte-order mark elsewhere are kept. An empty path is
++/// [`JsoncError::EmptyPath`]; text without the key comes back unchanged.
++pub fn remove(text: &str, path: &[&str]) -> Result<String, JsoncError> {
++    remove_value(text, path)
++}
++
++/// Apply an RFC 7396 JSON merge patch to JSONC text and return the new text.
++///
++/// `patch` is JSON (comments allowed). A `null` removes a key, an object merges into an object
++/// key by key, and anything else replaces the value. Members the patch does not name keep their
++/// comments and layout, and a byte-order mark is kept.
++///
++/// # Limits
++///
++/// A patch that is not an object replaces the whole document, as RFC 7396 says, and so does an
++/// object patch over a document whose top level is not an object. Such a document is written
++/// fresh: the old comments are gone.
++pub fn merge_patch(base: &str, patch: &str) -> Result<String, JsoncError> {
++    let patch = parse(patch)?;
++    let base_is_object = is_blank(base)? || parse(base)?.is_object();
++    match &patch {
++        Value::Object(members) if base_is_object => merge_members(base.to_string(), &[], members),
++        _ => Ok(fresh_document(base, &without_nulls(&patch))),
++    }
++}
++
++fn merge_members<'a>(
++    text: String,
++    path: &[&'a str],
++    patch: &'a serde_json::Map<String, Value>,
++) -> Result<String, JsoncError> {
++    patch.iter().try_fold(text, |text, (key, value)| {
++        let at: Vec<&str> = path.iter().copied().chain([key.as_str()]).collect();
++        let merges_into_object = value.is_object() && holds_object(&text, &at)?;
++        match value {
++            Value::Null => remove_value(&text, &at),
++            Value::Object(inner) if merges_into_object => merge_members(text, &at, inner),
++            _ => set_value(&text, &at, &without_nulls(value)),
++        }
++    })
++}
++
++/// Whether the value at `path` is an object.
++fn holds_object(text: &str, path: &[&str]) -> Result<bool, JsoncError> {
++    if is_blank(text)? {
++        return Ok(false);
++    }
++    let whole = parse(text)?;
++    Ok(path
++        .iter()
++        .try_fold(&whole, |node, key| node.get(*key))
++        .is_some_and(Value::is_object))
++}
++
++/// The value with every `null` object member taken out, at any depth: what RFC 7396 makes of a
++/// patch applied to nothing.
++fn without_nulls(value: &Value) -> Value {
++    match value {
++        Value::Object(members) => Value::Object(
++            members
++                .iter()
++                .filter(|(_, member)| !member.is_null())
++                .map(|(key, member)| (key.clone(), without_nulls(member)))
++                .collect(),
++        ),
++        other => other.clone(),
++    }
++}
++
++/// A new document holding `value`, keeping the byte-order mark of `base` when it has one.
++fn fresh_document(base: &str, value: &Value) -> String {
++    let bom = if base.starts_with('\u{feff}') { "\u{feff}" } else { "" };
++    format!("{bom}{}\n", render(value, "", "  "))
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/recode-ext/src/warning.rs b/crates/recode-ext/src/warning.rs
+index ad99750..f3ddbd1 100644
+--- a/crates/recode-ext/src/warning.rs
++++ b/crates/recode-ext/src/warning.rs
+@@ -53,7 +53,7 @@ impl fmt::Display for Warning {
+     /// `path:line:column: message`, leaving out the parts that are unknown.
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+         if let Some(path) = &self.path {
+-            write!(f, "{}|", path.display())?;
++            write!(f, "{}:", path.display())?;
+             if let Some(line) = self.line {
+                 write!(f, "{line}:")?;
+                 if let Some(column) = self.column {

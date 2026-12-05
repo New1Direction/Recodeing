@@ -1,0 +1,499 @@
+diff --git a/src/markupsafe/__init__.py b/src/markupsafe/__init__.py
+index 05a3e60..237f5f6 100644
+--- a/src/markupsafe/__init__.py
++++ b/src/markupsafe/__init__.py
+@@ -1,9 +1,12 @@
+ from __future__ import annotations
+ 
+ import collections.abc as cabc
++import re
+ import string
+ import typing as t
+ 
++from ._template import render as _render_template
++
+ try:
+     from ._speedups import _escape_inner
+ except ImportError:
+@@ -61,6 +64,58 @@ def escape_silent(s: t.Any | None, /) -> Markup:
+     return escape(s)
+ 
+ 
++_TAG_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9-]*")
++
++#: Elements that have no content and no end tag.
++_VOID_ELEMENTS = frozenset(
++    (
++        "area",
++        "base",
++        "br",
++        "col",
++        "embed",
++        "hr",
++        "img",
++        "input",
++        "link",
++        "meta",
++        "param",
++        "source",
++        "track",
++        "wbr",
++    )
++)
++
++#: Elements whose content is raw text, which HTML does not unescape.
++_RAW_TEXT_ELEMENTS = frozenset(("script", "style"))
++
++
++def _flatten_children(children: cabc.Iterable[t.Any]) -> cabc.Iterator[t.Any]:
++    """Yield the items of nested iterables, skipping ``None``. Strings
++    and objects with ``__html__`` are single children.
++    """
++    for child in children:
++        if child is None:
++            continue
++
++        if (
++            isinstance(child, (str, bytes))
++            or hasattr(child, "__html__")
++            or not isinstance(child, cabc.Iterable)
++        ):
++            yield child
++        else:
++            yield from _flatten_children(child)
++
++
++def _neutralize_end_tag(text: str, name: str) -> str:
++    """Keep raw text from ending its element early. ``</script`` becomes
++    ``<\\/script``, which reads the same inside a JavaScript or CSS
++    string.
++    """
++    return re.sub(f"</(?={name})", lambda _: "<\\/", text, flags=re.IGNORECASE)
++
++
+ def soft_str(s: t.Any, /) -> str:
+     """Convert an object to a string if it isn't already. This preserves
+     a :class:`Markup` string rather than converting it back to a basic
+@@ -237,6 +292,75 @@ class Markup(str):
+         # unescape the processed value using the current class
+         return self.__class__(value).unescape()
+ 
++    @classmethod
++    def tag(cls, name: str, /, *children: t.Any, **attrs: t.Any) -> te.Self:
++        """Build an HTML element. Children are escaped unless they are
++        already safe, and may be nested in lists, tuples, or generators.
++        ``None`` children are skipped. Attributes are rendered with
++        :func:`render_attrs`.
++
++        >>> Markup.tag("p", "a < b", Markup("<br>"), class_="note")
++        Markup('<p class="note">a &lt; b<br></p>')
++
++        The text of ``script`` and ``style`` elements is not escaped,
++        since HTML does not unescape it, but an end tag such as
++        ``</script`` in it becomes ``<\\/script`` so the text cannot end
++        the element early. Void elements such as ``img`` have no end tag
++        and cannot have children.
++
++        :param name: The tag name.
++        :param children: The content of the element.
++        :param attrs: The attributes of the element.
++        :raises ValueError: If the tag or an attribute name is invalid, or
++            a void element is given children.
++        """
++        if _TAG_NAME_RE.fullmatch(name) is None:
++            raise ValueError(f"Invalid tag name {name!r}.")
++
++        attrs_html = render_attrs(attrs)
++        start = f"<{name} {attrs_html}>" if attrs_html else f"<{name}>"
++        kind = name.lower()
++        items = list(_flatten_children(children))
++
++        if kind in _VOID_ELEMENTS:
++            if items:
++                raise ValueError(f"Void element {name!r} cannot have children.")
++
++            return cls(start)
++
++        if kind in _RAW_TEXT_ELEMENTS:
++            content = _neutralize_end_tag("".join(map(str, items)), kind)
++        else:
++            content = "".join(map(cls.escape, items))
++
++        return cls(f"{start}{content}</{name}>")
++
++    @classmethod
++    def from_template(cls, template: str, /, **context: t.Any) -> te.Self:
++        """Render a small template. Each inserted value is escaped
++        unless it is already safe. The template text itself is trusted.
++
++        >>> Markup.from_template("<b>{{ user.name|upper }}</b>", user={"name": "x<"})
++        Markup('<b>X&lt;</b>')
++
++        -   ``{{ expr }}`` inserts a value. ``expr`` is a name with
++            optional dotted parts, each a mapping key or an attribute,
++            followed by optional filters: ``|upper``, ``|lower``, and
++            ``|default('text')``, which replaces an undefined value.
++        -   ``{% if expr %}...{% else %}...{% endif %}``
++        -   ``{% for name in expr %}...{% endfor %}``
++
++        Nothing in the template is called, and names or attributes
++        starting with ``_`` are rejected.
++
++        :param template: The template text.
++        :param context: The values the template can use.
++        :raises ValueError: If the template is invalid, such as an
++            unclosed block, reads a name starting with ``_``, or uses an
++            undefined value without ``default``.
++        """
++        return cls(_render_template(template, context, cls.escape))
++
+     @classmethod
+     def escape(cls, s: t.Any, /) -> te.Self:
+         """Escape a string. Calls :func:`escape` and ensures that for
+@@ -387,3 +511,7 @@ class _MarkupEscapeHelper:
+ 
+     def __float__(self, /) -> float:
+         return float(self.obj)
++
++
++# Imported last, because _attrs uses escape and Markup from this module.
++from ._attrs import render_attrs as render_attrs  # noqa: E402
+diff --git a/src/markupsafe/_attrs.py b/src/markupsafe/_attrs.py
+new file mode 100644
+index 0000000..4ea52f6
+--- /dev/null
++++ b/src/markupsafe/_attrs.py
+@@ -0,0 +1,75 @@
++from __future__ import annotations
++
++import collections.abc as cabc
++import keyword
++import re
++import typing as t
++
++from . import escape
++from . import Markup
++
++_ATTR_NAME_RE = re.compile(r"[A-Za-z_:][A-Za-z0-9_.:-]*")
++
++
++def _attr_name(key: str) -> str:
++    """Turn a Python keyword argument name into an HTML attribute name.
++    A trailing ``_`` is removed from a reserved keyword (``class_`` is
++    ``class``), then each ``_`` after any leading ones becomes ``-``
++    (``aria_label`` is ``aria-label``).
++    """
++    if key.endswith("_") and keyword.iskeyword(key[:-1]):
++        key = key[:-1]
++
++    body = key.lstrip("_")
++    return key[: len(key) - len(body)] + body.replace("_", "-")
++
++
++def render_attrs(attrs: cabc.Mapping[str, t.Any]) -> str:
++    """Render a mapping as HTML attributes, sorted by name.
++
++    Names are converted with the same rules as keyword arguments, so
++    ``class_`` is ``class`` and ``aria_label`` is ``aria-label``. A
++    value of ``True`` renders the name alone, ``False`` and ``None``
++    leave the attribute out, and a list or tuple is joined with spaces.
++    Values are escaped.
++
++    >>> render_attrs({"class_": ["btn", "wide"], "disabled": True, "id": None})
++    'class="btn wide" disabled'
++
++    :param attrs: Attribute values by name.
++    :return: The attributes separated by spaces, with no leading or
++        trailing space, or ``""`` if there are none.
++    :raises ValueError: If a name is not a valid attribute name, or two
++        keys convert to the same name.
++    """
++    rendered: dict[str, str | None] = {}
++
++    for key, value in attrs.items():
++        name = _attr_name(key)
++
++        if _ATTR_NAME_RE.fullmatch(name) is None:
++            raise ValueError(f"Invalid attribute name {key!r}.")
++
++        if name in rendered:
++            raise ValueError(f"Attribute {name!r} is given more than once.")
++
++        rendered[name] = _render_attr(name, value)
++
++    return " ".join(
++        attr for name in sorted(rendered) if (attr := rendered[name]) is not None
++    )
++
++
++def _render_attr(name: str, value: t.Any) -> str | None:
++    """Render one attribute, or return ``None`` to leave it out."""
++    if value is None or value is False:
++        return None
++
++    if value is True:
++        return name
++
++    if isinstance(value, (list, tuple)):
++        # Markup.join escapes each item.
++        value = Markup(" ").join(value)
++
++    return f'{name}="{escape(value)}"'
+diff --git a/src/markupsafe/_template.py b/src/markupsafe/_template.py
+new file mode 100644
+index 0000000..2903090
+--- /dev/null
++++ b/src/markupsafe/_template.py
+@@ -0,0 +1,252 @@
++"""A small auto-escaping template engine for :meth:`Markup.from_template`.
++
++Supported syntax:
++
++-   ``{{ name.attr|filter }}`` inserts a value, escaped unless it is
++    already safe. Each dotted part is a mapping key or an attribute.
++    Filters are ``upper``, ``lower``, and ``default('text')``.
++-   ``{% if expr %}...{% else %}...{% endif %}``
++-   ``{% for name in expr %}...{% endfor %}``
++
++Names and attributes starting with ``_`` are rejected, and nothing is
++called, so a template can only read data it is given.
++"""
++
++from __future__ import annotations
++
++import collections.abc as cabc
++import re
++import typing as t
++
++_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
++_TAG_RE = re.compile(r"\{\{(.*?)\}\}|\{%(.*?)%\}", re.DOTALL)
++_PATH_RE = re.compile(rf"\s*({_NAME}(?:\.{_NAME})*)")
++_FILTER_RE = re.compile(r"\s*\|\s*([A-Za-z_]+)\s*(?:\(\s*('[^']*'|\"[^\"]*\")\s*\))?")
++_STATEMENT_RE = re.compile(r"\s*([A-Za-z]+)(.*)", re.DOTALL)
++_FOR_RE = re.compile(rf"({_NAME})\s+in\s+(.+)", re.DOTALL)
++
++# A lookup that found nothing. Only the default filter accepts it.
++_MISSING: t.Any = object()
++
++
++class _Expr(t.NamedTuple):
++    source: str
++    path: tuple[str, ...]
++    filters: tuple[tuple[str, str | None], ...]
++
++
++class _Text(t.NamedTuple):
++    text: str
++
++
++class _Output(t.NamedTuple):
++    expr: _Expr
++
++
++class _If(t.NamedTuple):
++    test: _Expr
++    body: list[_Node]
++    orelse: list[_Node]
++
++
++class _For(t.NamedTuple):
++    name: str
++    items: _Expr
++    body: list[_Node]
++
++
++_Node = _Text | _Output | _If | _For
++_Token = tuple[t.Literal["text", "output", "statement"], str]
++
++
++def render(
++    template: str,
++    context: cabc.Mapping[str, t.Any],
++    escape: cabc.Callable[[t.Any], str],
++) -> str:
++    """Render ``template`` with ``context``, passing each inserted value
++    through ``escape``. The template text itself is trusted.
++
++    :raises ValueError: If the template is invalid, uses an undefined
++        value without a default, or reads a name starting with ``_``.
++    """
++    nodes, _, _ = _parse(_tokenize(template), 0, ())
++    return "".join(_render(nodes, context, escape))
++
++
++def _tokenize(template: str) -> list[_Token]:
++    tokens: list[_Token] = []
++    pos = 0
++
++    for match in _TAG_RE.finditer(template):
++        _add_text(tokens, template[pos : match.start()])
++        output, statement = match.groups()
++
++        if output is not None:
++            tokens.append(("output", output))
++        else:
++            tokens.append(("statement", statement))
++
++        pos = match.end()
++
++    _add_text(tokens, template[pos:])
++    return tokens
++
++
++def _add_text(tokens: list[_Token], text: str) -> None:
++    for opener in ("{{", "{%"):
++        if opener in text:
++            raise ValueError(f"Unclosed {opener!r} tag in template.")
++
++    if text:
++        tokens.append(("text", text))
++
++
++def _parse(
++    tokens: list[_Token], pos: int, until: tuple[str, ...]
++) -> tuple[list[_Node], int, str | None]:
++    """Parse nodes from ``pos`` until a statement named in ``until``.
++    Returns the nodes, the position after that statement, and its name,
++    or ``None`` if the tokens ran out first.
++    """
++    nodes: list[_Node] = []
++
++    while pos < len(tokens):
++        kind, value = tokens[pos]
++        pos += 1
++
++        if kind == "text":
++            nodes.append(_Text(value))
++            continue
++
++        if kind == "output":
++            nodes.append(_Output(_parse_expr(value)))
++            continue
++
++        statement = _STATEMENT_RE.fullmatch(value)
++
++        if statement is None:
++            raise ValueError(f"Invalid statement {value.strip()!r} in template.")
++
++        keyword, rest = statement.groups()
++
++        if keyword in until:
++            if rest.strip():
++                raise ValueError(
++                    f"Unexpected text after {keyword!r}: {rest.strip()!r}."
++                )
++
++            return nodes, pos, keyword
++
++        if keyword == "if":
++            test = _parse_expr(rest)
++            body, pos, end = _parse(tokens, pos, ("else", "endif"))
++            orelse: list[_Node] = []
++
++            if end == "else":
++                orelse, pos, end = _parse(tokens, pos, ("endif",))
++
++            if end is None:
++                raise ValueError("Unclosed {% if %} block in template.")
++
++            nodes.append(_If(test, body, orelse))
++        elif keyword == "for":
++            match = _FOR_RE.fullmatch(rest.strip())
++
++            if match is None:
++                raise ValueError(f"Invalid for loop {value.strip()!r}.")
++
++            name = _check_name(match.group(1))
++            items = _parse_expr(match.group(2))
++            body, pos, end = _parse(tokens, pos, ("endfor",))
++
++            if end is None:
++                raise ValueError("Unclosed {% for %} block in template.")
++
++            nodes.append(_For(name, items, body))
++        else:
++            raise ValueError(f"Unexpected statement {value.strip()!r} in template.")
++
++    return nodes, pos, None
++
++
++def _check_name(name: str) -> str:
++    if name.startswith("_"):
++        raise ValueError(f"Access to {name!r} is not allowed, it starts with '_'.")
++
++    return name
++
++
++def _parse_expr(source: str) -> _Expr:
++    match = _PATH_RE.match(source)
++
++    if match is None:
++        raise ValueError(f"Invalid expression {source.strip()!r}.")
++
++    path = tuple(_check_name(part) for part in match.group(1).split("."))
++    filters: list[tuple[str, str | None]] = []
++    pos = match.end()
++
++    while (match := _FILTER_RE.match(source, pos)) is not None:
++        name, literal = match.groups()
++
++        if name not in ("upper", "lower", "default"):
++            raise ValueError(f"Unknown filter {name!r}.")
++
++        if name == "default" and literal is None:
++            raise ValueError("The 'default' filter needs one quoted argument.")
++
++        if name != "default" and literal is not None:
++            raise ValueError(f"The {name!r} filter takes no arguments.")
++
++        filters.append((name, None if literal is None else literal[1:-1]))
++        pos = match.end()
++
++    if source[pos:].strip():
++        raise ValueError(f"Invalid expression {source.strip()!r}.")
++
++    return _Expr(source.strip(), path, tuple(filters))
++
++
++def _render(
++    nodes: list[_Node],
++    context: cabc.Mapping[str, t.Any],
++    escape: cabc.Callable[[t.Any], str],
++) -> cabc.Iterator[str]:
++    for node in nodes:
++        if isinstance(node, _Text):
++            yield node.text
++        elif isinstance(node, _Output):
++            yield str(escape(_evaluate(node.expr, context)))
++        elif isinstance(node, _If):
++            branch = node.body if _evaluate(node.test, context) else node.orelse
++            yield from _render(branch, context, escape)
++        else:
++            for item in _evaluate(node.items, context):
++                yield from _render(node.body, {**context, node.name: item}, escape)
++
++
++def _evaluate(expr: _Expr, context: cabc.Mapping[str, t.Any]) -> t.Any:
++    value: t.Any = context
++
++    for part in expr.path:
++        if isinstance(value, cabc.Mapping):
++            value = value.get(part, _MISSING)
++        else:
++            value = getattr(value, part, _MISSING)
++
++        if value is _MISSING:
++            break
++
++    for name, literal in expr.filters:
++        if name == "default":
++            if value is _MISSING:
++                value = literal
++        elif value is not _MISSING:
++            text = value if isinstance(value, str) else str(value)
++            value = text.upper() if name == "upper" else text.lower()
++
++    if value is _MISSING:
++        raise ValueError(f"{expr.source!r} is not defined.")
++
++    return value
