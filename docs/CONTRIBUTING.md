@@ -44,6 +44,11 @@ cargo +1.92.0 check --locked --workspace --all-targets
 
 This checks compilation; the stable-toolchain test run is separate.
 
+`scripts/check.sh` runs the whole fast suite the workflow runs. Its Rust tests use
+[cargo-nextest](https://nexte.st) when it is installed, as it is in the workflow, and plain
+`cargo test` otherwise; nextest runs each test as its own process, so a test must not depend on
+another test having run first in the same process.
+
 For changes affecting the C or C++ layers, also run their tests and sanitizer builds:
 
 ```sh

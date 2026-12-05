@@ -788,13 +788,19 @@ impl PreparedPatch {
                     let single_edit_at_end = spans.len() == 1 && spans[0].1 == original.len();
                     let mut updated = String::with_capacity(size);
                     let mut cursor = 0;
+                    let mut lines = LineCounter::new();
                     for (start, end, adjusted) in spans {
                         let (ctx_start, ctx_end) = region_bounds_3_lines(&original, start, end);
                         region_hashes.push(hex::encode(recode_ffi::sha256(
                             &original.as_bytes()[ctx_start..ctx_end],
                         )));
-                        region_snippets
-                            .push(format_region_lines(&original, ctx_start, ctx_end, &label)?);
+                        region_snippets.push(format_region_lines(
+                            &original,
+                            ctx_start,
+                            ctx_end,
+                            lines.line_at(&original, ctx_start),
+                            &label,
+                        )?);
                         updated.push_str(&original[cursor..start]);
                         updated.push_str(&adjusted);
                         cursor = end;
@@ -2251,19 +2257,26 @@ fn format_numbered_line_range(
     line_end: usize,
     label: &str,
 ) -> Result<String, String> {
-    let mut out = String::new();
-    let mut byte_budget = 0usize;
     let total_lines = text.lines().count().max(1);
     let first = line_start.max(1).min(total_lines);
     let last = line_end.max(first).min(total_lines);
-    for (idx, line) in text.lines().enumerate() {
-        let num = idx + 1;
-        if num < first {
-            continue;
-        }
-        if num > last {
-            break;
-        }
+    format_numbered_lines(
+        text.lines().skip(first - 1).take(last - first + 1),
+        first,
+        label,
+    )
+}
+
+/// Numbered, redacted lines for a preview; `first` is the first line's number.
+fn format_numbered_lines<'a>(
+    lines: impl Iterator<Item = &'a str>,
+    first: usize,
+    label: &str,
+) -> Result<String, String> {
+    let mut out = String::new();
+    let mut byte_budget = 0usize;
+    for (idx, line) in lines.enumerate() {
+        let num = first + idx;
         let cleaned = crate::redact_complete_output(line)?;
         let safe = crate::encode_display_text(&cleaned)
             .map_err(|_| format!("cannot display lines from {label}"))?;
@@ -2290,15 +2303,48 @@ fn format_numbered_line_range(
     Ok(out)
 }
 
+/// Line numbers of byte offsets met mostly in increasing order: each step counts only the
+/// newlines since the last offset, so the regions of a long replace-all cost one pass, not one
+/// pass per match.
+struct LineCounter {
+    pos: usize,
+    line: usize,
+}
+
+impl LineCounter {
+    fn new() -> Self {
+        Self { pos: 0, line: 1 }
+    }
+
+    /// The 1-based number of the line holding byte `at`.
+    fn line_at(&mut self, text: &str, at: usize) -> usize {
+        if at < self.pos {
+            *self = Self::new();
+        }
+        self.line += text.as_bytes()[self.pos..at]
+            .iter()
+            .filter(|&&byte| byte == b'\n')
+            .count();
+        self.pos = at;
+        self.line
+    }
+}
+
+/// The lines of `text[ctx_start..ctx_end]`, numbered from `line_start`. `ctx_start` is at the
+/// start of a line.
 fn format_region_lines(
     text: &str,
     ctx_start: usize,
     ctx_end: usize,
+    line_start: usize,
     label: &str,
 ) -> Result<String, String> {
-    let line_start = text[..ctx_start].bytes().filter(|&b| b == b'\n').count() + 1;
     let region_lines = text[ctx_start..ctx_end].lines().count().max(1);
-    format_numbered_line_range(text, line_start, line_start + region_lines - 1, label)
+    format_numbered_lines(
+        text[ctx_start..].lines().take(region_lines),
+        line_start,
+        label,
+    )
 }
 
 fn no_match_error(original: &str, old_text: &str, label: &str, replace_all: bool) -> String {
@@ -2415,6 +2461,50 @@ fn stale_review_error_message(candidates: &[Candidate]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_region_reads_the_same_as_the_numbered_lines_counted_from_the_top() {
+        let text =
+            "one\ntwo\n\nfour api_key=sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\nfive\nsix";
+        for sample in [text, "one\r\ntwo\n\nthree\n", "\n", ""] {
+            same_as_counted_from_the_top(sample);
+        }
+        let shown = format_region_lines(text, 0, text.len(), 1, "f").unwrap();
+        assert!(
+            shown.starts_with("1: \"one\"\n2: \"two\"\n3: \"\"\n4: \"four"),
+            "{shown}"
+        );
+        assert!(!shown.contains("AAAAAAAAAAAA"), "lines are still redacted");
+    }
+
+    /// The region around each possible match in `text`, numbered from a running count, reads the
+    /// same as when its first line is counted from the top.
+    fn same_as_counted_from_the_top(text: &str) {
+        let bounds: Vec<usize> = (0..=text.len())
+            .filter(|&at| text.is_char_boundary(at))
+            .collect();
+        let regions: Vec<(usize, usize)> = bounds
+            .iter()
+            .flat_map(|&start| {
+                bounds
+                    .iter()
+                    .filter(move |&&end| end >= start)
+                    .map(move |&end| region_bounds_3_lines(text, start, end))
+            })
+            .collect();
+        let mut counter = LineCounter::new();
+        // In match order, then backwards, so the counter also restarts.
+        for &(ctx_start, ctx_end) in regions.iter().chain(regions.iter().rev()) {
+            let line = text[..ctx_start].matches('\n').count() + 1;
+            assert_eq!(counter.line_at(text, ctx_start), line);
+            let region_lines = text[ctx_start..ctx_end].lines().count().max(1);
+            assert_eq!(
+                format_region_lines(text, ctx_start, ctx_end, line, "f"),
+                format_numbered_line_range(text, line, line + region_lines - 1, "f"),
+                "{text:?} region {ctx_start}..{ctx_end}"
+            );
+        }
+    }
 
     #[cfg(unix)]
     #[test]

@@ -95,6 +95,21 @@ similar = "3.2"
 [workspace.lints.rust]
 unsafe_code = "deny"
 
+# Redaction runs eleven regexes over each command's output and each file a patch touches. With
+# regex and memchr built unoptimized, a test that patches an 8 MB file took 17 s; optimized, under
+# 3 s. These crates rarely change, so the cost is one slower first build.
+[profile.dev.package.regex]
+opt-level = 3
+
+[profile.dev.package.regex-automata]
+opt-level = 3
+
+[profile.dev.package.aho-corasick]
+opt-level = 3
+
+[profile.dev.package.memchr]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 strip = "debuginfo"

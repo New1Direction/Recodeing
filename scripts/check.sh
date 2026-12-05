@@ -3,7 +3,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 scripts/build-wallpapers.sh --check
-cargo test --workspace --exclude orbd --exclude orbd-runner
+rust_tests=(--workspace --exclude orbd --exclude orbd-runner)
+# cargo-nextest, where installed (CI installs it), runs each test as its own process, one per CPU
+# at a time, instead of one test program after another. It skips doc tests, so those run apart.
+if cargo nextest --version >/dev/null 2>&1; then
+  cargo nextest run "${rust_tests[@]}"
+  cargo test --doc "${rust_tests[@]}"
+else
+  cargo test "${rust_tests[@]}"
+fi
 orbd/scripts/check.sh
 python3 -B -m unittest discover -s examples -p 'test_*.py'
 node --test integrations/vscode/test/extension.test.js
