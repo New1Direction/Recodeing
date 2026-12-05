@@ -28,6 +28,14 @@
   border-radius: var(--m-radius) !important;
 }
 
+/* Isolation makes each surface its own layer, so a menu inside one can never rise above the
+   surfaces painted after it, whatever its own z-index: the Split menu dropped behind the
+   conversation. While one of its menus is open, the surface comes to the front. 42 is the menu
+   level (the Split menu's own); dialogs and toasts sit higher. */
+.mat-host:has([aria-haspopup][aria-expanded="true"], .slash-palette:not([hidden])) {
+  z-index: 42;
+}
+
 .mat-layer {
   position: absolute;
   inset: 0;

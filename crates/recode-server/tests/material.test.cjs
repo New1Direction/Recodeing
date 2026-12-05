@@ -4,6 +4,8 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const schema = require("../ui/material-schema.js");
 
 test("there are at least nine built-in materials and each differs from every other", () => {
@@ -183,4 +185,25 @@ test("a change to All areas reaches an area with its own look, without changing 
   assert.deepEqual(schema.overriddenAreas(next), []);
   assert.equal(JSON.stringify(start), before);
   assert.ok(schema.validateState(next).ok);
+});
+
+test("a surface with an open menu comes to the front, so the next surface cannot cover the menu", () => {
+  // Every material surface is its own layer (isolation: isolate), which traps the z-index of a
+  // menu inside it: the Split menu in the top bar was drawn under the conversation below it.
+  const ui = path.join(__dirname, "..", "ui");
+  const css = fs.readFileSync(path.join(ui, "material.css"), "utf8");
+  const rule = /\.mat-host:has\(([^{]*)\)\s*\{([^}]*)\}/.exec(css);
+  assert.ok(rule, "material.css lifts a surface while one of its menus is open");
+  assert.match(rule[1], /\[aria-haspopup\]\[aria-expanded="true"\]/);
+  assert.match(rule[1], /\.slash-palette:not\(\[hidden\]\)/);
+  // Level with the menus (Split is 42) and below every dialog and toast (theme popover 45 and up).
+  assert.match(rule[2], /z-index:\s*42\s*;/);
+  // The rule keys on the button, so each menu button inside a surface must say so.
+  const html = fs.readFileSync(path.join(ui, "index.html"), "utf8");
+  for (const id of ["split-trigger", "orchestrator-btn"]) {
+    const button = new RegExp(`<button\\b[^>]*\\bid="${id}"[^>]*>`).exec(html);
+    assert.ok(button, `#${id} is in index.html`);
+    assert.match(button[0], /aria-haspopup="menu"/, `#${id} says it opens a menu`);
+    assert.match(button[0], /aria-expanded="false"/, `#${id} says whether it is open`);
+  }
 });
