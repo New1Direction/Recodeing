@@ -84,7 +84,13 @@ For an interactive confirmation before changes, pass `--gate ask`; in one-shot m
 needs confirmation is refused. Commands run with your ordinary permissions unless you select
 `--booth required`, which refuses commands if the OS sandbox is unavailable. `--booth auto`
 reports when it falls back to an unconfined command. The booth restricts writes and network, not
-reads; temporary directories remain writable. Review changes before using them.
+reads; the project and the temporary folders remain writable (`TMPDIR`, plus the per-user temp
+folder on macOS, or `/tmp` and `/dev/shm` on Linux). When a confined command's output shows a
+refused write ("Operation not permitted", "Permission denied" or "Read-only file system"), its
+result ends with a `--- booth ---` line naming the project and the temp folder, so the model puts
+build output there, such as `CARGO_TARGET_DIR=<temp>/cargo-target`. The line is added on those
+words alone, so a command that prints them for another reason gets it too. Review changes before
+using them.
 
 In regular agent turns, the proposed command and its result appear on stderr, tool failures include
 their reason, and file edits show a bounded diff. Whole-file writes show a short summary. Result

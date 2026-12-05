@@ -161,6 +161,16 @@ pub(crate) fn run_command(
         safe_captured_output(&result.stdout, incomplete),
         safe_captured_output(&result.stderr, incomplete)
     );
+    if confinement == "requested"
+        && let Some(hint) = booth_write_hint(
+            root,
+            &options.protected_paths,
+            &result.stdout,
+            &result.stderr,
+        )
+    {
+        text.push_str(&hint);
+    }
     let (shell_writes_detected, changed_files_json) = match &change_report {
         Some(report) => {
             if !report.is_empty() {
@@ -201,6 +211,43 @@ pub(crate) fn run_command(
             "outcome_unknown":result.cancelled || result.timed_out || result.signal.is_some() || result.exit_code.is_none(),
             "stdout_dropped":result.stdout_dropped,"stderr_dropped":result.stderr_dropped,"output_omitted":incomplete,
             "shell_writes_detected":shell_writes_detected,"changed_files":changed_files_json}))
+}
+
+/// What a write the booth refused prints: Seatbelt on macOS; Landlock or a read-only mount on Linux.
+const REFUSED_WRITE: [&str; 3] = [
+    "Operation not permitted",
+    "Permission denied",
+    "Read-only file system",
+];
+
+/// For a confined command whose output shows a refused write: the folders the booth lets it
+/// write, so the next attempt puts build output and scratch files there instead of guessing.
+fn booth_write_hint(
+    root: &Path,
+    protected: &[PathBuf],
+    stdout: &str,
+    stderr: &str,
+) -> Option<String> {
+    let refused = REFUSED_WRITE
+        .iter()
+        .any(|message| stdout.contains(message) || stderr.contains(message));
+    if !refused {
+        return None;
+    }
+    // The booth allows the temp folder this names: TMPDIR, else the system's per-user one.
+    let temp: PathBuf = std::env::temp_dir().components().collect();
+    let except = if protected.is_empty() {
+        ""
+    } else {
+        " (except its protected paths)"
+    };
+    Some(format!(
+        "\n--- booth ---\nThe booth lets this command write only under {}{except} and the temp \
+         folder {}. Put build output and scratch files there, such as CARGO_TARGET_DIR={}.\n",
+        root.display(),
+        temp.display(),
+        temp.join("cargo-target").display()
+    ))
 }
 
 pub(crate) fn safe_captured_output(output: &str, incomplete: bool) -> &str {
