@@ -606,12 +606,12 @@ pre,
   border-left: 1px solid var(--border-soft);
 }
 
-.workspace-views.is-split .aside-layout,
+.workspace-views.is-split .field-layout,
 .workspace-views.is-split .rl-layout {
   grid-template-columns: minmax(0, 1fr);
 }
 
-.workspace-views.is-split .splitter-aside {
+.workspace-views.is-split .splitter-field {
   display: none;
 }
 
@@ -3829,8 +3829,8 @@ input[type="checkbox"] {
 :root[data-backdrop-active="true"] .orch-live-feed,
 :root[data-backdrop-active="true"] .session-config,
 :root[data-backdrop-active="true"] .cli-console-card,
-:root[data-backdrop-active="true"] .aside-stage-card,
-:root[data-backdrop-active="true"] .aside-drawer-card,
+:root[data-backdrop-active="true"] .field-stage-card,
+:root[data-backdrop-active="true"] .field-drawer-card,
 :root[data-backdrop-active="true"] .rl-stage-card,
 :root[data-backdrop-active="true"] .rl-telemetry-card {
   background: var(--panel-glass, var(--panel));
@@ -4542,8 +4542,8 @@ button.rail-guard-pill.is-full {
   }
 }
 
-/* Phase 2 & 3: Recode Aside Agent Browser & Bidirectional Google WebMCP */
-.aside-bar {
+/* Field, the agent browser, and bidirectional Google WebMCP */
+.field-bar {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -4551,14 +4551,14 @@ button.rail-guard-pill.is-full {
   margin-bottom: 12px;
 }
 
-.aside-nav-btns,
-.aside-hitl-btns {
+.field-nav-btns,
+.field-hitl-btns {
   display: inline-flex;
   align-items: center;
   gap: 5px;
 }
 
-.aside-url-form {
+.field-url-form {
   flex: 1 1 240px;
   display: flex;
   align-items: center;
@@ -4566,9 +4566,9 @@ button.rail-guard-pill.is-full {
   min-width: 0;
 }
 
-.aside-url-form input,
-.aside-type-form input,
-.aside-routine-form input {
+.field-url-form input,
+.field-type-form input,
+.field-routine-form input {
   width: 100%;
   min-width: 0;
   height: 32px;
@@ -4580,15 +4580,15 @@ button.rail-guard-pill.is-full {
   font-size: 12px;
 }
 
-.aside-layout {
+.field-layout {
   display: grid;
-  grid-template-columns: minmax(280px, var(--aside-ratio, 60%)) 5px minmax(240px, 1fr);
+  grid-template-columns: minmax(280px, var(--field-ratio, 60%)) 5px minmax(240px, 1fr);
   gap: 8px;
   align-items: start;
 }
 
-.aside-stage-card,
-.aside-drawer-card {
+.field-stage-card,
+.field-drawer-card {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--panel);
@@ -4599,7 +4599,7 @@ button.rail-guard-pill.is-full {
   min-width: 0;
 }
 
-.aside-viewport-wrap {
+.field-viewport-wrap {
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 10;
@@ -4611,7 +4611,7 @@ button.rail-guard-pill.is-full {
   place-items: center;
 }
 
-.aside-viewport {
+.field-viewport {
   width: 100%;
   height: 100%;
   object-fit: contain;
@@ -4619,27 +4619,27 @@ button.rail-guard-pill.is-full {
   cursor: crosshair;
 }
 
-.aside-empty-stage {
+.field-empty-stage {
   padding: 20px;
   text-align: center;
   max-width: 40ch;
 }
 
-.aside-empty-stage strong {
+.field-empty-stage strong {
   display: block;
   font-size: 14px;
   font-weight: 600;
   margin-bottom: 6px;
 }
 
-.aside-empty-stage p {
+.field-empty-stage p {
   margin: 0;
   font-size: 12px;
   line-height: 1.5;
   color: var(--muted);
 }
 
-.aside-stage-footer {
+.field-stage-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -4647,18 +4647,18 @@ button.rail-guard-pill.is-full {
   flex-wrap: wrap;
 }
 
-.aside-type-form {
+.field-type-form {
   flex: 1 1 200px;
   min-width: 0;
 }
 
-.aside-policy-bar {
+.field-policy-bar {
   display: inline-flex;
   align-items: center;
   gap: 8px;
 }
 
-.aside-policy-pills {
+.field-policy-pills {
   display: inline-grid;
   grid-template-columns: repeat(3, minmax(0, auto));
   padding: 2px;
@@ -4668,7 +4668,7 @@ button.rail-guard-pill.is-full {
   gap: 2px;
 }
 
-.aside-policy-pills .font-pill {
+.field-policy-pills .font-pill {
   min-height: 24px;
   padding: 0 8px;
   border-radius: 6px;
@@ -4677,13 +4677,13 @@ button.rail-guard-pill.is-full {
   font-size: 11px;
 }
 
-.aside-policy-pills .font-pill.active {
+.field-policy-pills .font-pill.active {
   background: var(--mint-soft);
   border-color: var(--mint-border);
   color: var(--mint);
 }
 
-.aside-launch-opt {
+.field-launch-opt {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -4697,12 +4697,12 @@ button.rail-guard-pill.is-full {
   user-select: none;
 }
 
-.aside-launch-opt input {
+.field-launch-opt input {
   margin: 0;
   accent-color: var(--mint);
 }
 
-.aside-blocker-banner {
+.field-blocker-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -4715,13 +4715,13 @@ button.rail-guard-pill.is-full {
   background: rgba(251, 191, 36, 0.1);
 }
 
-.aside-blocker-copy {
+.field-blocker-copy {
   display: grid;
   gap: 2px;
   font-size: 12px;
 }
 
-.aside-tabs-bar {
+.field-tabs-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -4729,7 +4729,7 @@ button.rail-guard-pill.is-full {
   min-width: 0;
 }
 
-.aside-tabs-list {
+.field-tabs-list {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -4738,7 +4738,7 @@ button.rail-guard-pill.is-full {
   flex: 1 1 auto;
 }
 
-.aside-tab-pill {
+.field-tab-pill {
   display: inline-flex;
   align-items: center;
   border-radius: 7px;
@@ -4747,12 +4747,12 @@ button.rail-guard-pill.is-full {
   max-width: 190px;
 }
 
-.aside-tab-pill.active {
+.field-tab-pill.active {
   border-color: var(--mint-border);
   background: var(--mint-soft);
 }
 
-.aside-tab-select {
+.field-tab-select {
   border: 0;
   background: transparent;
   color: var(--text);
@@ -4764,7 +4764,7 @@ button.rail-guard-pill.is-full {
   cursor: pointer;
 }
 
-.aside-tab-close {
+.field-tab-close {
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -4773,14 +4773,14 @@ button.rail-guard-pill.is-full {
   cursor: pointer;
 }
 
-.aside-quick-bar {
+.field-quick-bar {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   flex-wrap: wrap;
 }
 
-.aside-inline-input {
+.field-inline-input {
   width: 100%;
   min-width: 0;
   height: 28px;
@@ -4792,12 +4792,12 @@ button.rail-guard-pill.is-full {
   font-size: 11.5px;
 }
 
-.aside-elements-list {
+.field-elements-list {
   max-height: 240px;
   overflow-y: auto;
 }
 
-.aside-elem-card {
+.field-elem-card {
   border: 1px solid var(--border-soft);
   border-radius: 8px;
   background: var(--bg);
@@ -4806,14 +4806,14 @@ button.rail-guard-pill.is-full {
   gap: 6px;
 }
 
-.aside-elem-actions {
+.field-elem-actions {
   display: flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
 }
 
-.aside-diag-row {
+.field-diag-row {
   font-size: 10.5px;
   color: var(--muted);
   padding: 5px 7px;
@@ -4823,7 +4823,7 @@ button.rail-guard-pill.is-full {
   word-break: break-word;
 }
 
-.aside-extract-preview {
+.field-extract-preview {
   margin: 0;
   padding: 8px;
   max-height: 180px;
@@ -4837,14 +4837,14 @@ button.rail-guard-pill.is-full {
   word-break: break-word;
 }
 
-.aside-subtabs {
+.field-subtabs {
   margin-top: 0;
   width: 100%;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-.aside-subtabs .orch-subtab {
+.field-subtabs .orch-subtab {
   padding: 6px 4px;
   font-size: 11px;
   min-width: 0;
@@ -4852,13 +4852,13 @@ button.rail-guard-pill.is-full {
   text-overflow: ellipsis;
 }
 
-.aside-drawer-panel {
+.field-drawer-panel {
   display: grid;
   gap: 10px;
   min-width: 0;
 }
 
-.aside-tools-list {
+.field-tools-list {
   display: grid;
   gap: 7px;
   max-height: 220px;
@@ -4923,7 +4923,7 @@ button.rail-guard-pill.is-full {
   font-size: 11px;
 }
 
-.aside-memory-text {
+.field-memory-text {
   width: 100%;
   min-height: 180px;
   resize: vertical;
@@ -4937,17 +4937,17 @@ button.rail-guard-pill.is-full {
   line-height: 1.5;
 }
 
-.aside-routine-form {
+.field-routine-form {
   display: flex;
   gap: 6px;
   align-items: center;
 }
 
 @media (max-width: 980px) {
-  .aside-layout {
+  .field-layout {
     grid-template-columns: minmax(0, 1fr);
   }
-  .splitter-aside {
+  .splitter-field {
     display: none;
   }
 }
@@ -4978,7 +4978,7 @@ button.rail-guard-pill.is-full {
     left 0.14s ease;
 }
 
-.splitter-aside::after {
+.splitter-field::after {
   background: var(--border-soft);
 }
 
@@ -9220,7 +9220,7 @@ body.is-resizing * {
 }
 
 /* ================================================================
-   Unified Frameless Obsidian Parity (#labs, #sandbox, #cli, #aside, #rl)
+   Unified Frameless Obsidian Parity (#labs, #sandbox, #cli, #field, #rl)
    & Keyboard Shortcuts Quick Guide Modal (#shortcuts-modal)
    ================================================================ */
 #labs-view {
@@ -9237,7 +9237,7 @@ body.is-resizing * {
 
 #sandbox-view,
 #cli-view,
-#aside-view,
+#field-view,
 #rl-view {
   max-width: 980px;
   width: 100%;
@@ -9248,7 +9248,7 @@ body.is-resizing * {
 #labs-view .secondary-head,
 #sandbox-view .secondary-head,
 #cli-view .secondary-head,
-#aside-view .secondary-head,
+#field-view .secondary-head,
 #rl-view .secondary-head {
   align-items: center;
   gap: 16px;
@@ -9265,7 +9265,7 @@ body.is-resizing * {
 #labs-view .session-state,
 #sandbox-view .session-state,
 #cli-view .session-state,
-#aside-view .session-state,
+#field-view .session-state,
 #rl-view .session-state {
   border: 0;
   background: transparent;
@@ -9357,7 +9357,7 @@ body.is-resizing * {
 #labs-view .button.primary,
 #sandbox-view .button.primary,
 #cli-view .button.primary,
-#aside-view .button.primary,
+#field-view .button.primary,
 #rl-view .button.primary {
   border-radius: 999px;
   border: 0;
@@ -9372,7 +9372,7 @@ body.is-resizing * {
 #labs-view .button.primary:hover:not(:disabled),
 #sandbox-view .button.primary:hover:not(:disabled),
 #cli-view .button.primary:hover:not(:disabled),
-#aside-view .button.primary:hover:not(:disabled),
+#field-view .button.primary:hover:not(:disabled),
 #rl-view .button.primary:hover:not(:disabled) {
   background: var(--send-hover);
   box-shadow: none;
@@ -9382,7 +9382,7 @@ body.is-resizing * {
 #labs-view .button.secondary,
 #sandbox-view .button.secondary,
 #cli-view .button.secondary,
-#aside-view .button.secondary,
+#field-view .button.secondary,
 #rl-view .button.secondary {
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -9396,7 +9396,7 @@ body.is-resizing * {
 #labs-view .button.secondary:hover:not(:disabled),
 #sandbox-view .button.secondary:hover:not(:disabled),
 #cli-view .button.secondary:hover:not(:disabled),
-#aside-view .button.secondary:hover:not(:disabled),
+#field-view .button.secondary:hover:not(:disabled),
 #rl-view .button.secondary:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.095);
   border-color: rgba(255, 255, 255, 0.18);
@@ -9405,7 +9405,7 @@ body.is-resizing * {
 #labs-view .button.quiet,
 #sandbox-view .button.quiet,
 #cli-view .button.quiet,
-#aside-view .button.quiet,
+#field-view .button.quiet,
 #rl-view .button.quiet {
   border-radius: 999px;
 }
@@ -9416,8 +9416,8 @@ body.is-resizing * {
 #sandbox-view input[type="text"],
 #sandbox-view input[type="url"],
 #cli-view input[type="text"],
-#aside-view input[type="url"],
-#aside-view input[type="text"],
+#field-view input[type="url"],
+#field-view input[type="text"],
 #rl-view input[type="number"],
 #rl-view input[type="text"] {
   background: rgba(255, 255, 255, 0.03);
@@ -9517,7 +9517,7 @@ body.is-resizing * {
 :root[data-theme-mode="light"] #labs-view .button.secondary,
 :root[data-theme-mode="light"] #sandbox-view .button.secondary,
 :root[data-theme-mode="light"] #cli-view .button.secondary,
-:root[data-theme-mode="light"] #aside-view .button.secondary,
+:root[data-theme-mode="light"] #field-view .button.secondary,
 :root[data-theme-mode="light"] #rl-view .button.secondary {
   background: rgba(15, 23, 42, 0.045);
   border-color: rgba(15, 23, 42, 0.12);
@@ -9527,7 +9527,7 @@ body.is-resizing * {
   #labs-view,
   #sandbox-view,
   #cli-view,
-  #aside-view,
+  #field-view,
   #rl-view {
     padding: 16px 14px 36px;
   }

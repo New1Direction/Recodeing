@@ -14,7 +14,6 @@ footprint:
     appearance-schema.js: { baseline: 5726B }
     appearance-sections.js: { baseline: 6669B }
     appearance.css: { baseline: 3094B }
-    aside.js: { baseline: 1041B }
     backdrop.js: { baseline: 4066B }
     bots-panels.js: { baseline: 7286B }
     bots-settings.js: { baseline: 5340B }
@@ -27,6 +26,7 @@ footprint:
     commands.js: { baseline: 3376B }
     dashboard.css: { baseline: 32516B }
     dashboard.js: { baseline: 106983B }
+    field.js: { baseline: 1042B }
     hover.css: { baseline: 3407B }
     index.html: { baseline: 26832B }
     material-render.js: { baseline: 7401B }

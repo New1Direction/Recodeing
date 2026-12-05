@@ -284,82 +284,82 @@ const ui = Object.fromEntries(
     "cli-form",
     "cli-input",
     "cli-run-btn",
-    "nav-aside",
-    "aside-view",
-    "aside-visible-toggle",
-    "aside-persist-toggle",
-    "aside-control-pill",
-    "aside-origin-badge",
-    "aside-start-btn",
-    "aside-stop-btn",
-    "aside-back-btn",
-    "aside-fwd-btn",
-    "aside-reload-btn",
-    "aside-url-form",
-    "aside-url-input",
-    "aside-go-btn",
-    "aside-takeover-btn",
-    "aside-pause-btn",
-    "aside-send-thread-btn",
-    "aside-feedback",
-    "aside-blocker-banner",
-    "aside-blocker-title",
-    "aside-blocker-text",
-    "aside-blocker-takeover-btn",
-    "aside-blocker-resume-btn",
-    "aside-tabs-bar",
-    "aside-tabs-list",
-    "aside-new-tab-btn",
-    "aside-viewport-wrap",
-    "aside-viewport",
-    "aside-empty-stage",
-    "aside-type-form",
-    "aside-type-input",
-    "aside-key-enter",
-    "aside-key-esc",
-    "aside-key-tab",
-    "aside-scroll-up",
-    "aside-scroll-down",
-    "aside-extract-btn",
-    "aside-origin-policy-pills",
-    "aside-tab-webmcp",
-    "aside-tab-inspect",
-    "aside-tab-memory",
-    "aside-tab-routines",
-    "aside-panel-webmcp",
-    "aside-panel-inspect",
-    "aside-panel-memory",
-    "aside-panel-routines",
-    "aside-elem-count",
-    "aside-elements-filter",
-    "aside-elements-list",
-    "aside-diag-count",
-    "aside-diag-clear",
-    "aside-diagnostics-list",
-    "aside-extract-preview",
-    "aside-extract-send-btn",
-    "aside-approval-banner",
-    "aside-approval-text",
-    "aside-approval-confirm",
-    "aside-approval-cancel",
-    "aside-webmcp-refresh",
-    "aside-page-tools-list",
-    "aside-dashboard-tools-list",
-    "aside-memory-text",
-    "aside-memory-save-btn",
-    "aside-memory-capture-btn",
-    "aside-routine-form",
-    "aside-routine-name",
-    "aside-routine-save-btn",
-    "aside-routines-list",
+    "nav-field",
+    "field-view",
+    "field-visible-toggle",
+    "field-persist-toggle",
+    "field-control-pill",
+    "field-origin-badge",
+    "field-start-btn",
+    "field-stop-btn",
+    "field-back-btn",
+    "field-fwd-btn",
+    "field-reload-btn",
+    "field-url-form",
+    "field-url-input",
+    "field-go-btn",
+    "field-takeover-btn",
+    "field-pause-btn",
+    "field-send-thread-btn",
+    "field-feedback",
+    "field-blocker-banner",
+    "field-blocker-title",
+    "field-blocker-text",
+    "field-blocker-takeover-btn",
+    "field-blocker-resume-btn",
+    "field-tabs-bar",
+    "field-tabs-list",
+    "field-new-tab-btn",
+    "field-viewport-wrap",
+    "field-viewport",
+    "field-empty-stage",
+    "field-type-form",
+    "field-type-input",
+    "field-key-enter",
+    "field-key-esc",
+    "field-key-tab",
+    "field-scroll-up",
+    "field-scroll-down",
+    "field-extract-btn",
+    "field-origin-policy-pills",
+    "field-tab-webmcp",
+    "field-tab-inspect",
+    "field-tab-memory",
+    "field-tab-routines",
+    "field-panel-webmcp",
+    "field-panel-inspect",
+    "field-panel-memory",
+    "field-panel-routines",
+    "field-elem-count",
+    "field-elements-filter",
+    "field-elements-list",
+    "field-diag-count",
+    "field-diag-clear",
+    "field-diagnostics-list",
+    "field-extract-preview",
+    "field-extract-send-btn",
+    "field-approval-banner",
+    "field-approval-text",
+    "field-approval-confirm",
+    "field-approval-cancel",
+    "field-webmcp-refresh",
+    "field-page-tools-list",
+    "field-dashboard-tools-list",
+    "field-memory-text",
+    "field-memory-save-btn",
+    "field-memory-capture-btn",
+    "field-routine-form",
+    "field-routine-name",
+    "field-routine-save-btn",
+    "field-routines-list",
     "rail-toggle",
     "rail-cmdk-btn",
     "workspace-views",
     "splitter-rail",
     "splitter-inspector",
     "splitter-pane",
-    "splitter-aside",
-    "aside-layout",
+    "splitter-field",
+    "field-layout",
     "split-trigger",
     "split-label",
     "split-menu",
@@ -971,7 +971,7 @@ const LAYOUT_DEFAULTS = {
   inspectorPinned: null,
   splitView: null,
   splitRatio: 52,
-  asideRatio: 60,
+  fieldRatio: 60,
 };
 let layoutState = loadLayoutState();
 inspectorPinned = layoutState.inspectorPinned;
@@ -989,15 +989,17 @@ function loadLayoutState() {
     const raw = window.localStorage?.getItem(LAYOUT_STORAGE_KEY);
     if (!raw) return { ...LAYOUT_DEFAULTS };
     const parsed = JSON.parse(raw);
-    const validViews = new Set(["session", "sessions", "swarm", "sandbox", "cli", "aside", "rl", "files", "pressings"]);
+    const validViews = new Set(["session", "sessions", "swarm", "sandbox", "cli", "field", "rl", "files", "pressings"]);
+    // Field was called Aside: layouts saved then name its view "aside" and its width asideRatio.
+    const splitView = parsed.splitView === "aside" ? "field" : parsed.splitView;
     return {
       railWidth: clampNumber(parsed.railWidth, 176, 360, LAYOUT_DEFAULTS.railWidth),
       railCollapsed: Boolean(parsed.railCollapsed),
       inspectorWidth: clampNumber(parsed.inspectorWidth, 220, 440, LAYOUT_DEFAULTS.inspectorWidth),
       inspectorPinned: typeof parsed.inspectorPinned === "boolean" ? parsed.inspectorPinned : null,
-      splitView: validViews.has(parsed.splitView) ? parsed.splitView : null,
+      splitView: validViews.has(splitView) ? splitView : null,
       splitRatio: clampNumber(parsed.splitRatio, 28, 72, LAYOUT_DEFAULTS.splitRatio),
-      asideRatio: clampNumber(parsed.asideRatio, 35, 75, LAYOUT_DEFAULTS.asideRatio),
+      fieldRatio: clampNumber(parsed.fieldRatio ?? parsed.asideRatio, 35, 75, LAYOUT_DEFAULTS.fieldRatio),
     };
   } catch {
     return { ...LAYOUT_DEFAULTS };
@@ -1085,8 +1087,8 @@ function stepPromptHistory(direction) {
   syncBangShellState();
   return true;
 }
-let asideState = null;
-let asidePendingWebMcpCall = null;
+let fieldState = null;
+let fieldPendingWebMcpCall = null;
 let timelineFollowing = true;
 
 /* Typing indicator: one row kept at the end of the thread while the agent works. Its label
@@ -1483,7 +1485,7 @@ function getViewMap() {
     labs: { nav: ui["nav-labs"], panel: ui["labs-view"], label: "Arena & Auto-Tune", shortLabel: "Arena" },
     sandbox: { nav: ui["nav-sandbox"], panel: ui["sandbox-view"], label: "Sandbox", shortLabel: "Sandbox" },
     cli: { nav: ui["nav-cli"], panel: ui["cli-view"], label: "CLI", shortLabel: "CLI" },
-    aside: { nav: ui["nav-aside"], panel: ui["aside-view"], label: "Browser", shortLabel: "Browser" },
+    field: { nav: ui["nav-field"], panel: ui["field-view"], label: "Browser", shortLabel: "Browser" },
     rl: { nav: ui["nav-rl"], panel: ui["rl-view"], label: "RL Studio", shortLabel: "RL Studio" },
     files: { nav: ui["nav-files"], panel: ui["files-view"], label: "Files", shortLabel: "Files" },
     bots: { nav: ui["nav-bots"], panel: ui["bots-view"], label: "Bots", shortLabel: "Bots" },
@@ -1513,10 +1515,10 @@ function ensureViewLoaded(view) {
   }
   if (view === "sandbox") void loadSandboxStatus();
   if (view === "cli") void loadCliStatus();
-  if (view === "aside") {
-    void loadAsideStatus();
-    void loadAsideMemory();
-    void loadAsideRoutines();
+  if (view === "field") {
+    void loadFieldStatus();
+    void loadFieldMemory();
+    void loadFieldRoutines();
     renderDashboardWebMcpTools();
   }
   if (view === "rl") {
@@ -1630,7 +1632,7 @@ function applyLayoutState() {
   root.style.setProperty("--rail-width", `${layoutState.railWidth}px`);
   root.style.setProperty("--inspector-width", `${layoutState.inspectorWidth}px`);
   root.style.setProperty("--split-ratio", `${layoutState.splitRatio}%`);
-  root.style.setProperty("--aside-ratio", `${layoutState.asideRatio}%`);
+  root.style.setProperty("--field-ratio", `${layoutState.fieldRatio}%`);
   syncRailVisibility();
   syncInspectorVisibility();
   syncSplitLayout();
@@ -1674,7 +1676,7 @@ function resetLayoutSizes() {
   layoutState.railCollapsed = false;
   layoutState.inspectorWidth = LAYOUT_DEFAULTS.inspectorWidth;
   layoutState.splitRatio = LAYOUT_DEFAULTS.splitRatio;
-  layoutState.asideRatio = LAYOUT_DEFAULTS.asideRatio;
+  layoutState.fieldRatio = LAYOUT_DEFAULTS.fieldRatio;
   inspectorPinned = null;
   layoutState.inspectorPinned = null;
   applyLayoutState();
@@ -3902,7 +3904,7 @@ ui["rail-labs-toggle"]?.addEventListener("click", () => {
 ui["nav-labs"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("labs") : switchView("labs")));
 ui["nav-sandbox"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("sandbox") : switchView("sandbox")));
 ui["nav-cli"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("cli") : switchView("cli")));
-ui["nav-aside"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("aside") : switchView("aside")));
+ui["nav-field"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("field") : switchView("field")));
 ui["nav-rl"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("rl") : switchView("rl")));
 ui["nav-files"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("files") : switchView("files")));
 ui["nav-bots"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("bots") : switchView("bots")));
@@ -4122,11 +4124,11 @@ document.addEventListener("keydown", (event) => {
   }
   if (hasMod && !event.shiftKey && event.key === "\\") {
     event.preventDefault();
-    setSplitView(layoutState.splitView ? "off" : "aside");
+    setSplitView(layoutState.splitView ? "off" : "field");
     return;
   }
   if (hasMod && !event.shiftKey && ui["cmdk-modal"]?.hidden && ["1", "2", "3", "4", "5", "6", "7", "8"].includes(event.key)) {
-    const viewOrder = ["session", "sessions", "swarm", "sandbox", "cli", "aside", "rl", "files"];
+    const viewOrder = ["session", "sessions", "swarm", "sandbox", "cli", "field", "rl", "files"];
     const target = viewOrder[Number(event.key) - 1];
     if (target) {
       event.preventDefault();
@@ -7381,20 +7383,20 @@ async function executeSlashCommand(parsed) {
       return;
     }
     case "browser": {
-      switchView("aside");
+      switchView("field");
       if (args) {
-        const normalized = window.RecodeAside?.normalizeUrl(args) || args;
-        if (ui["aside-url-input"]) ui["aside-url-input"].value = normalized;
-        await navigateAside(normalized);
+        const normalized = window.RecodeField?.normalizeUrl(args) || args;
+        if (ui["field-url-input"]) ui["field-url-input"].value = normalized;
+        await navigateField(normalized);
       } else {
-        await startAsideBrowser();
+        await startFieldBrowser();
       }
       return;
     }
     case "webmcp": {
-      switchView("aside");
-      switchAsideDrawer("webmcp");
-      await scanAsideWebMcp();
+      switchView("field");
+      switchFieldDrawer("webmcp");
+      await scanFieldWebMcp();
       return;
     }
     case "mode": {
@@ -7570,14 +7572,14 @@ async function executeSlashCommand(parsed) {
     case "split": {
       const target = args.toLowerCase();
       if (!target) {
-        setSplitView(layoutState.splitView ? "off" : "aside");
+        setSplitView(layoutState.splitView ? "off" : "field");
         return;
       }
       if (target === "close" || target === "none") {
         setSplitView("off");
         return;
       }
-      if (["files", "aside", "cli", "sandbox", "swarm", "sessions", "session", "rl", "swap", "off"].includes(target)) {
+      if (["files", "field", "cli", "sandbox", "swarm", "sessions", "session", "rl", "swap", "off"].includes(target)) {
         setSplitView(target);
         return;
       }
@@ -7585,7 +7587,7 @@ async function executeSlashCommand(parsed) {
         "warning",
         "Unknown split target",
         args,
-        "Use `/split files`, `/split aside`, `/split rl`, `/split cli`, `/split sandbox`, `/split swarm`, `/split sessions`, `/split swap`, or `/split off`.",
+        "Use `/split files`, `/split field`, `/split rl`, `/split cli`, `/split sandbox`, `/split swarm`, `/split sessions`, `/split swap`, or `/split off`.",
       );
       return;
     }
@@ -7958,12 +7960,12 @@ ui["cli-send-thread-btn"]?.addEventListener("click", () => {
   ui.prompt.focus();
 });
 
-function switchAsideDrawer(tab) {
+function switchFieldDrawer(tab) {
   const mapping = {
-    webmcp: [ui["aside-tab-webmcp"], ui["aside-panel-webmcp"]],
-    inspect: [ui["aside-tab-inspect"], ui["aside-panel-inspect"]],
-    memory: [ui["aside-tab-memory"], ui["aside-panel-memory"]],
-    routines: [ui["aside-tab-routines"], ui["aside-panel-routines"]],
+    webmcp: [ui["field-tab-webmcp"], ui["field-panel-webmcp"]],
+    inspect: [ui["field-tab-inspect"], ui["field-panel-inspect"]],
+    memory: [ui["field-tab-memory"], ui["field-panel-memory"]],
+    routines: [ui["field-tab-routines"], ui["field-panel-routines"]],
   };
   for (const [k, [btn, panel]] of Object.entries(mapping)) {
     const activeTab = k === tab;
@@ -7976,7 +7978,7 @@ function switchAsideDrawer(tab) {
 }
 
 function renderDashboardWebMcpTools() {
-  const box = ui["aside-dashboard-tools-list"];
+  const box = ui["field-dashboard-tools-list"];
   if (!box) return;
   box.replaceChildren();
   const tools = window.RecodeWebMCP?.listDashboardTools() || [];
@@ -8006,16 +8008,16 @@ function renderDashboardWebMcpTools() {
   }
 }
 
-function renderAsidePageWebMcpTools(tools) {
-  const box = ui["aside-page-tools-list"];
+function renderFieldPageWebMcpTools(tools) {
+  const box = ui["field-page-tools-list"];
   if (!box) return;
   box.replaceChildren();
   if (!Array.isArray(tools) || tools.length === 0) {
     const empty = document.createElement("p");
     empty.className = "mods-empty";
-    empty.textContent = asideState?.running
+    empty.textContent = fieldState?.running
       ? "No WebMCP tools declared on this page yet (navigator.modelContext or form[toolname])."
-      : "Launch Recode Aside and visit any page to discover WebMCP tools.";
+      : "Launch Field and visit any page to discover WebMCP tools.";
     box.append(empty);
     return;
   }
@@ -8054,10 +8056,10 @@ function renderAsidePageWebMcpTools(tools) {
       try {
         parsedArgs = JSON.parse(argsInput.value || "{}");
       } catch {
-        setBanner(ui["aside-feedback"], "Invalid JSON arguments for WebMCP tool.", "error");
+        setBanner(ui["field-feedback"], "Invalid JSON arguments for WebMCP tool.", "error");
         return;
       }
-      void invokeAsideWebMcp(tool.name, parsedArgs, false);
+      void invokeFieldWebMcp(tool.name, parsedArgs, false);
     });
 
     card.append(head, desc, row);
@@ -8065,8 +8067,8 @@ function renderAsidePageWebMcpTools(tools) {
   }
 }
 
-function renderAsideTabs(tabs) {
-  const bar = ui["aside-tabs-list"];
+function renderFieldTabs(tabs) {
+  const bar = ui["field-tabs-list"];
   if (!bar) return;
   bar.replaceChildren();
   if (!Array.isArray(tabs) || tabs.length === 0) {
@@ -8078,27 +8080,27 @@ function renderAsideTabs(tabs) {
   }
   for (const tab of tabs) {
     const pill = document.createElement("div");
-    pill.className = `aside-tab-pill${tab.active ? " active" : ""}`;
+    pill.className = `field-tab-pill${tab.active ? " active" : ""}`;
     pill.setAttribute("role", "tab");
     pill.setAttribute("aria-selected", tab.active ? "true" : "false");
     const labelBtn = document.createElement("button");
     labelBtn.type = "button";
-    labelBtn.className = "aside-tab-select";
+    labelBtn.className = "field-tab-select";
     labelBtn.title = safe(tab.url || tab.title || "Tab");
     labelBtn.textContent = safe((tab.title || tab.url || "Tab").slice(0, 26));
     labelBtn.addEventListener("click", () => {
-      if (!tab.active) void manageAsideTabs({ action: "switch", target_id: tab.id });
+      if (!tab.active) void manageFieldTabs({ action: "switch", target_id: tab.id });
     });
     pill.append(labelBtn);
     if (tabs.length > 1) {
       const closeBtn = document.createElement("button");
       closeBtn.type = "button";
-      closeBtn.className = "aside-tab-close";
+      closeBtn.className = "field-tab-close";
       closeBtn.setAttribute("aria-label", `Close ${safe(tab.title || "tab")}`);
       closeBtn.textContent = "×";
       closeBtn.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        void manageAsideTabs({ action: "close", target_id: tab.id });
+        void manageFieldTabs({ action: "close", target_id: tab.id });
       });
       pill.append(closeBtn);
     }
@@ -8106,8 +8108,8 @@ function renderAsideTabs(tabs) {
   }
 }
 
-function renderAsideBlocker(data) {
-  const banner = ui["aside-blocker-banner"];
+function renderFieldBlocker(data) {
+  const banner = ui["field-blocker-banner"];
   if (!banner) return;
   const blocker = data?.blocker;
   if (!blocker || typeof blocker !== "object") {
@@ -8115,25 +8117,25 @@ function renderAsideBlocker(data) {
     return;
   }
   banner.hidden = false;
-  if (ui["aside-blocker-title"]) {
-    ui["aside-blocker-title"].textContent =
+  if (ui["field-blocker-title"]) {
+    ui["field-blocker-title"].textContent =
       blocker.kind === "human_verification"
         ? "Human verification detected"
         : "Sign-in detected on page";
   }
-  if (ui["aside-blocker-text"]) {
-    ui["aside-blocker-text"].textContent = safe(
+  if (ui["field-blocker-text"]) {
+    ui["field-blocker-text"].textContent = safe(
       blocker.action_hint || blocker.reason || "Use Take Over to handle this directly, then resume.",
     );
   }
 }
 
-function renderAsideElements() {
-  const box = ui["aside-elements-list"];
+function renderFieldElements() {
+  const box = ui["field-elements-list"];
   if (!box) return;
-  const raw = Array.isArray(asideState?.interactive) ? asideState.interactive : [];
-  if (ui["aside-elem-count"]) ui["aside-elem-count"].textContent = String(raw.length);
-  const q = safe(ui["aside-elements-filter"]?.value || "").trim().toLowerCase();
+  const raw = Array.isArray(fieldState?.interactive) ? fieldState.interactive : [];
+  if (ui["field-elem-count"]) ui["field-elem-count"].textContent = String(raw.length);
+  const q = safe(ui["field-elements-filter"]?.value || "").trim().toLowerCase();
   const list = q
     ? raw.filter((el) =>
         `${el.ref || ""} ${el.tag || ""} ${el.role || ""} ${el.label || ""} ${el.placeholder || ""}`
@@ -8145,7 +8147,7 @@ function renderAsideElements() {
   if (list.length === 0) {
     const empty = document.createElement("p");
     empty.className = "mods-empty";
-    empty.textContent = asideState?.running
+    empty.textContent = fieldState?.running
       ? "No matching interactive elements on this page."
       : "Open a page to index interactive DOM, Shadow DOM, and iframe elements.";
     box.append(empty);
@@ -8153,7 +8155,7 @@ function renderAsideElements() {
   }
   for (const el of list.slice(0, 60)) {
     const card = document.createElement("div");
-    card.className = "aside-elem-card";
+    card.className = "field-elem-card";
     const head = document.createElement("div");
     head.className = "webmcp-tool-head";
     const refBadge = document.createElement("span");
@@ -8167,13 +8169,13 @@ function renderAsideElements() {
     head.append(refBadge, label, meta);
 
     const acts = document.createElement("div");
-    acts.className = "aside-elem-actions";
+    acts.className = "field-elem-actions";
     const clickBtn = document.createElement("button");
     clickBtn.type = "button";
     clickBtn.className = "button secondary tiny";
     clickBtn.textContent = "Click";
     clickBtn.addEventListener("click", () => {
-      void performAsideAction({ action: "click_ref", ref: el.ref });
+      void performFieldAction({ action: "click_ref", ref: el.ref });
     });
     acts.append(clickBtn);
 
@@ -8186,7 +8188,7 @@ function renderAsideElements() {
     ) {
       const valInput = document.createElement("input");
       valInput.type = typeAttr === "password" ? "password" : "text";
-      valInput.className = "aside-inline-input";
+      valInput.className = "field-inline-input";
       valInput.placeholder = tag === "select" ? "Option value…" : safe(el.placeholder || "Value…");
       if (typeof el.value === "string" && el.value) valInput.value = el.value;
       const fillBtn = document.createElement("button");
@@ -8194,7 +8196,7 @@ function renderAsideElements() {
       fillBtn.className = "button primary tiny";
       fillBtn.textContent = tag === "select" ? "Select" : "Fill";
       fillBtn.addEventListener("click", () => {
-        void performAsideAction({
+        void performFieldAction({
           action: tag === "select" ? "select" : "fill",
           ref: el.ref,
           value: valInput.value,
@@ -8208,13 +8210,13 @@ function renderAsideElements() {
   }
 }
 
-function renderAsideDiagnostics(data) {
-  const box = ui["aside-diagnostics-list"];
+function renderFieldDiagnostics(data) {
+  const box = ui["field-diagnostics-list"];
   const consoleErrs = Array.isArray(data?.console_errors) ? data.console_errors : [];
   const netErrs = Array.isArray(data?.network_errors) ? data.network_errors : [];
   const dialogs = Array.isArray(data?.dialogs) ? data.dialogs : [];
   const total = consoleErrs.length + netErrs.length + dialogs.length;
-  if (ui["aside-diag-count"]) ui["aside-diag-count"].textContent = String(total);
+  if (ui["field-diag-count"]) ui["field-diag-count"].textContent = String(total);
   if (!box) return;
   box.replaceChildren();
   if (total === 0) {
@@ -8226,13 +8228,13 @@ function renderAsideDiagnostics(data) {
   }
   for (const d of dialogs.slice(-6).reverse()) {
     const row = document.createElement("div");
-    row.className = "aside-diag-row mono";
+    row.className = "field-diag-row mono";
     row.textContent = `[dialog:${safe(d.type)}] ${safe(d.handled)} — ${safe(d.message)}`;
     box.append(row);
   }
   for (const n of netErrs.slice(-10).reverse()) {
     const row = document.createElement("div");
-    row.className = "aside-diag-row mono";
+    row.className = "field-diag-row mono";
     row.textContent = n.status
       ? `[HTTP ${safe(n.status)}] ${safe(n.url || "")}`
       : `[net] ${safe(n.error || "failed")}`;
@@ -8240,15 +8242,15 @@ function renderAsideDiagnostics(data) {
   }
   for (const c of consoleErrs.slice(-10).reverse()) {
     const row = document.createElement("div");
-    row.className = "aside-diag-row mono";
+    row.className = "field-diag-row mono";
     row.textContent = `[${safe(c.level || "error")}] ${safe(c.text || "")}`;
     box.append(row);
   }
 }
 
-function renderAsideExtract(extract) {
-  const box = ui["aside-extract-preview"];
-  const sendBtn = ui["aside-extract-send-btn"];
+function renderFieldExtract(extract) {
+  const box = ui["field-extract-preview"];
+  const sendBtn = ui["field-extract-send-btn"];
   if (!box) return;
   if (!extract || typeof extract !== "object" || (!extract.text && !extract.headings?.length)) {
     box.textContent = "Click Extract to capture structured headings, links, tables, forms, and text.";
@@ -8268,61 +8270,61 @@ function renderAsideExtract(extract) {
   box.textContent = summary;
 }
 
-function renderAsideState(data) {
+function renderFieldState(data) {
   if (!data || typeof data !== "object") return;
-  asideState = data;
+  fieldState = data;
   const running = Boolean(data.running);
 
-  if (ui["aside-start-btn"]) ui["aside-start-btn"].hidden = running;
-  if (ui["aside-stop-btn"]) ui["aside-stop-btn"].hidden = !running;
-  if (ui["aside-back-btn"]) ui["aside-back-btn"].disabled = !running;
-  if (ui["aside-fwd-btn"]) ui["aside-fwd-btn"].disabled = !running;
-  if (ui["aside-reload-btn"]) ui["aside-reload-btn"].disabled = !running;
-  if (ui["aside-new-tab-btn"]) ui["aside-new-tab-btn"].disabled = !running;
-  if (ui["aside-takeover-btn"]) {
-    ui["aside-takeover-btn"].disabled = !running;
-    ui["aside-takeover-btn"].textContent =
+  if (ui["field-start-btn"]) ui["field-start-btn"].hidden = running;
+  if (ui["field-stop-btn"]) ui["field-stop-btn"].hidden = !running;
+  if (ui["field-back-btn"]) ui["field-back-btn"].disabled = !running;
+  if (ui["field-fwd-btn"]) ui["field-fwd-btn"].disabled = !running;
+  if (ui["field-reload-btn"]) ui["field-reload-btn"].disabled = !running;
+  if (ui["field-new-tab-btn"]) ui["field-new-tab-btn"].disabled = !running;
+  if (ui["field-takeover-btn"]) {
+    ui["field-takeover-btn"].disabled = !running;
+    ui["field-takeover-btn"].textContent =
       data.control_mode === "takeover" ? "Release Takeover" : "Take Over";
   }
-  if (ui["aside-pause-btn"]) {
-    ui["aside-pause-btn"].disabled = !running;
-    ui["aside-pause-btn"].textContent =
+  if (ui["field-pause-btn"]) {
+    ui["field-pause-btn"].disabled = !running;
+    ui["field-pause-btn"].textContent =
       data.control_mode === "paused" || data.control_mode === "needs_human" ? "Resume" : "Pause";
   }
-  if (ui["aside-send-thread-btn"]) ui["aside-send-thread-btn"].disabled = !running;
-  if (ui["aside-type-input"]) ui["aside-type-input"].disabled = !running;
+  if (ui["field-send-thread-btn"]) ui["field-send-thread-btn"].disabled = !running;
+  if (ui["field-type-input"]) ui["field-type-input"].disabled = !running;
   for (const id of [
-    "aside-key-enter",
-    "aside-key-esc",
-    "aside-key-tab",
-    "aside-scroll-up",
-    "aside-scroll-down",
-    "aside-extract-btn",
+    "field-key-enter",
+    "field-key-esc",
+    "field-key-tab",
+    "field-scroll-up",
+    "field-scroll-down",
+    "field-extract-btn",
   ]) {
     if (ui[id]) ui[id].disabled = !running;
   }
 
-  const badge = window.RecodeAside?.formatControlBadge(data.control_mode || "idle") || {
+  const badge = window.RecodeField?.formatControlBadge(data.control_mode || "idle") || {
     label: running ? "Agent Active" : "Standby",
     tone: running ? "agent" : "idle",
   };
-  if (ui["aside-control-pill"]) {
-    ui["aside-control-pill"].textContent = badge.label;
+  if (ui["field-control-pill"]) {
+    ui["field-control-pill"].textContent = badge.label;
   }
-  if (ui["aside-origin-badge"]) {
-    ui["aside-origin-badge"].textContent = safe(data.origin || "No origin");
+  if (ui["field-origin-badge"]) {
+    ui["field-origin-badge"].textContent = safe(data.origin || "No origin");
   }
-  if (ui["aside-url-input"] && document.activeElement !== ui["aside-url-input"]) {
+  if (ui["field-url-input"] && document.activeElement !== ui["field-url-input"]) {
     if (typeof data.url === "string" && data.url !== "about:blank") {
-      ui["aside-url-input"].value = data.url;
+      ui["field-url-input"].value = data.url;
     }
   }
-  ui["aside-origin-policy-pills"]?.querySelectorAll("[data-origin-policy]").forEach((pill) => {
+  ui["field-origin-policy-pills"]?.querySelectorAll("[data-origin-policy]").forEach((pill) => {
     pill.classList.toggle("active", pill.dataset.originPolicy === data.origin_policy);
   });
 
-  const img = ui["aside-viewport"];
-  const empty = ui["aside-empty-stage"];
+  const img = ui["field-viewport"];
+  const empty = ui["field-empty-stage"];
   if (img && empty) {
     if (running && typeof data.screenshot === "string" && data.screenshot.startsWith("data:image/")) {
       img.src = data.screenshot;
@@ -8333,33 +8335,33 @@ function renderAsideState(data) {
       empty.hidden = false;
     }
   }
-  renderAsideTabs(data.tabs || []);
-  renderAsideBlocker(data);
-  renderAsidePageWebMcpTools(data.webmcp_tools || []);
-  renderAsideElements();
-  renderAsideDiagnostics(data);
-  renderAsideExtract(data.extract);
+  renderFieldTabs(data.tabs || []);
+  renderFieldBlocker(data);
+  renderFieldPageWebMcpTools(data.webmcp_tools || []);
+  renderFieldElements();
+  renderFieldDiagnostics(data);
+  renderFieldExtract(data.extract);
 }
 
-async function loadAsideStatus() {
+async function loadFieldStatus() {
   try {
-    const res = await fetch("/api/aside/status", {
+    const res = await fetch("/api/field/status", {
       credentials: "same-origin",
       headers: apiHeaders(false),
     });
     if (!res.ok) return;
-    renderAsideState(await res.json());
+    renderFieldState(await res.json());
   } catch {
     // Non-fatal.
   }
 }
 
-async function startAsideBrowser(initialUrl = "") {
-  setBanner(ui["aside-feedback"], "");
+async function startFieldBrowser(initialUrl = "") {
+  setBanner(ui["field-feedback"], "");
   try {
-    const visible = Boolean(ui["aside-visible-toggle"]?.checked);
-    const persistent_profile = Boolean(ui["aside-persist-toggle"]?.checked);
-    const res = await fetch("/api/aside/start", {
+    const visible = Boolean(ui["field-visible-toggle"]?.checked);
+    const persistent_profile = Boolean(ui["field-persist-toggle"]?.checked);
+    const res = await fetch("/api/field/start", {
       method: "POST",
       credentials: "same-origin",
       headers: apiHeaders(true),
@@ -8367,19 +8369,19 @@ async function startAsideBrowser(initialUrl = "") {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["aside-feedback"], safe(data.error || "Could not start browser."), "error");
+      setBanner(ui["field-feedback"], safe(data.error || "Could not start browser."), "error");
       return;
     }
-    renderAsideState(data);
+    renderFieldState(data);
   } catch {
-    setBanner(ui["aside-feedback"], "Could not launch Recode Aside.", "error");
+    setBanner(ui["field-feedback"], "Could not launch the Field browser.", "error");
   }
 }
 
-async function manageAsideTabs(payload) {
-  setBanner(ui["aside-feedback"], "");
+async function manageFieldTabs(payload) {
+  setBanner(ui["field-feedback"], "");
   try {
-    const res = await fetch("/api/aside/tabs", {
+    const res = await fetch("/api/field/tabs", {
       method: "POST",
       credentials: "same-origin",
       headers: apiHeaders(true),
@@ -8387,44 +8389,44 @@ async function manageAsideTabs(payload) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["aside-feedback"], safe(data.error || "Tab operation failed."), "error");
+      setBanner(ui["field-feedback"], safe(data.error || "Tab operation failed."), "error");
       return null;
     }
-    renderAsideState(data);
+    renderFieldState(data);
     return data;
   } catch {
-    setBanner(ui["aside-feedback"], "Could not update browser tabs.", "error");
+    setBanner(ui["field-feedback"], "Could not update browser tabs.", "error");
     return null;
   }
 }
 
-async function stopAsideBrowser() {
+async function stopFieldBrowser() {
   try {
-    const res = await fetch("/api/aside/stop", {
+    const res = await fetch("/api/field/stop", {
       method: "POST",
       credentials: "same-origin",
       headers: apiHeaders(true),
     });
     if (!res.ok) return;
-    renderAsideState(await res.json());
+    renderFieldState(await res.json());
   } catch {
     // Non-fatal.
   }
 }
 
-async function navigateAside(rawUrl) {
-  const normalized = window.RecodeAside?.normalizeUrl(rawUrl);
+async function navigateField(rawUrl) {
+  const normalized = window.RecodeField?.normalizeUrl(rawUrl);
   if (!normalized) {
     setBanner(
-      ui["aside-feedback"],
+      ui["field-feedback"],
       "Blocked or invalid URL — only http:// and https:// URLs are permitted.",
       "error",
     );
     return;
   }
-  setBanner(ui["aside-feedback"], "");
+  setBanner(ui["field-feedback"], "");
   try {
-    const res = await fetch("/api/aside/navigate", {
+    const res = await fetch("/api/field/navigate", {
       method: "POST",
       credentials: "same-origin",
       headers: apiHeaders(true),
@@ -8432,19 +8434,19 @@ async function navigateAside(rawUrl) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["aside-feedback"], safe(data.error || "Navigation failed."), "error");
+      setBanner(ui["field-feedback"], safe(data.error || "Navigation failed."), "error");
       return;
     }
-    renderAsideState(data);
+    renderFieldState(data);
   } catch {
-    setBanner(ui["aside-feedback"], "Could not navigate Recode Aside.", "error");
+    setBanner(ui["field-feedback"], "Could not navigate the Field browser.", "error");
   }
 }
 
-async function performAsideAction(payload) {
-  setBanner(ui["aside-feedback"], "");
+async function performFieldAction(payload) {
+  setBanner(ui["field-feedback"], "");
   try {
-    const res = await fetch("/api/aside/action", {
+    const res = await fetch("/api/field/action", {
       method: "POST",
       credentials: "same-origin",
       headers: apiHeaders(true),
@@ -8452,32 +8454,32 @@ async function performAsideAction(payload) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["aside-feedback"], safe(data.error || "Browser action failed."), "error");
+      setBanner(ui["field-feedback"], safe(data.error || "Browser action failed."), "error");
       return;
     }
-    renderAsideState(data);
+    renderFieldState(data);
   } catch {
-    setBanner(ui["aside-feedback"], "Could not perform browser action.", "error");
+    setBanner(ui["field-feedback"], "Could not perform browser action.", "error");
   }
 }
 
-async function scanAsideWebMcp() {
+async function scanFieldWebMcp() {
   try {
-    const res = await fetch("/api/aside/webmcp", {
+    const res = await fetch("/api/field/webmcp", {
       credentials: "same-origin",
       headers: apiHeaders(false),
     });
     if (!res.ok) return;
-    renderAsideState(await res.json());
+    renderFieldState(await res.json());
   } catch {
     // Non-fatal.
   }
 }
 
-async function invokeAsideWebMcp(toolName, args, approved) {
-  setBanner(ui["aside-feedback"], "");
+async function invokeFieldWebMcp(toolName, args, approved) {
+  setBanner(ui["field-feedback"], "");
   try {
-    const res = await fetch("/api/aside/webmcp/call", {
+    const res = await fetch("/api/field/webmcp/call", {
       method: "POST",
       credentials: "same-origin",
       headers: apiHeaders(true),
@@ -8485,51 +8487,51 @@ async function invokeAsideWebMcp(toolName, args, approved) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["aside-feedback"], safe(data.error || "WebMCP invocation failed."), "error");
+      setBanner(ui["field-feedback"], safe(data.error || "WebMCP invocation failed."), "error");
       return;
     }
     if (data.requires_approval) {
-      asidePendingWebMcpCall = { tool: toolName, args };
-      if (ui["aside-approval-text"]) {
-        ui["aside-approval-text"].textContent = safe(
+      fieldPendingWebMcpCall = { tool: toolName, args };
+      if (ui["field-approval-text"]) {
+        ui["field-approval-text"].textContent = safe(
           data.message || `Approve WebMCP call ${toolName}?`,
         );
       }
-      if (ui["aside-approval-banner"]) ui["aside-approval-banner"].hidden = false;
+      if (ui["field-approval-banner"]) ui["field-approval-banner"].hidden = false;
       return;
     }
-    if (ui["aside-approval-banner"]) ui["aside-approval-banner"].hidden = true;
-    asidePendingWebMcpCall = null;
+    if (ui["field-approval-banner"]) ui["field-approval-banner"].hidden = true;
+    fieldPendingWebMcpCall = null;
     setBanner(
-      ui["aside-feedback"],
+      ui["field-feedback"],
       `WebMCP \`${safe(toolName)}\`: ${safe(JSON.stringify(data.result ?? data))}`,
       "ok",
     );
-    await scanAsideWebMcp();
+    await scanFieldWebMcp();
   } catch {
-    setBanner(ui["aside-feedback"], "WebMCP invocation error.", "error");
+    setBanner(ui["field-feedback"], "WebMCP invocation error.", "error");
   }
 }
 
-async function loadAsideMemory() {
+async function loadFieldMemory() {
   try {
-    const res = await fetch("/api/aside/memory", {
+    const res = await fetch("/api/field/memory", {
       credentials: "same-origin",
       headers: apiHeaders(false),
     });
     if (!res.ok) return;
     const data = await res.json();
-    if (ui["aside-memory-text"]) {
-      ui["aside-memory-text"].value = safe(data.content || "");
+    if (ui["field-memory-text"]) {
+      ui["field-memory-text"].value = safe(data.content || "");
     }
   } catch {
     // Non-fatal.
   }
 }
 
-async function saveAsideMemory(content, append = false) {
+async function saveFieldMemory(content, append = false) {
   try {
-    const res = await fetch("/api/aside/memory", {
+    const res = await fetch("/api/field/memory", {
       method: "POST",
       credentials: "same-origin",
       headers: apiHeaders(true),
@@ -8537,32 +8539,32 @@ async function saveAsideMemory(content, append = false) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner(ui["aside-feedback"], safe(data.error || "Failed saving memory."), "error");
+      setBanner(ui["field-feedback"], safe(data.error || "Failed saving memory."), "error");
       return;
     }
-    if (ui["aside-memory-text"]) ui["aside-memory-text"].value = safe(data.content || "");
-    setBanner(ui["aside-feedback"], "Saved local Aside memory.md.", "ok");
+    if (ui["field-memory-text"]) ui["field-memory-text"].value = safe(data.content || "");
+    setBanner(ui["field-feedback"], "Saved Field memory.md.", "ok");
   } catch {
-    setBanner(ui["aside-feedback"], "Failed saving memory.md.", "error");
+    setBanner(ui["field-feedback"], "Failed saving memory.md.", "error");
   }
 }
 
-async function loadAsideRoutines() {
+async function loadFieldRoutines() {
   try {
-    const res = await fetch("/api/aside/routines", {
+    const res = await fetch("/api/field/routines", {
       credentials: "same-origin",
       headers: apiHeaders(false),
     });
     if (!res.ok) return;
     const data = await res.json();
-    renderAsideRoutines(data.routines || []);
+    renderFieldRoutines(data.routines || []);
   } catch {
     // Non-fatal.
   }
 }
 
-function renderAsideRoutines(routines) {
-  const box = ui["aside-routines-list"];
+function renderFieldRoutines(routines) {
+  const box = ui["field-routines-list"];
   if (!box) return;
   box.replaceChildren();
   if (!Array.isArray(routines) || routines.length === 0) {
@@ -8586,7 +8588,7 @@ function renderAsideRoutines(routines) {
     runBtn.className = "button primary tiny";
     runBtn.textContent = "Run";
     runBtn.addEventListener("click", async () => {
-      const res = await fetch("/api/aside/routines/run", {
+      const res = await fetch("/api/field/routines/run", {
         method: "POST",
         credentials: "same-origin",
         headers: apiHeaders(true),
@@ -8594,10 +8596,10 @@ function renderAsideRoutines(routines) {
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        renderAsideState(data);
-        setBanner(ui["aside-feedback"], `Ran routine: ${safe(r.name)}`, "ok");
+        renderFieldState(data);
+        setBanner(ui["field-feedback"], `Ran routine: ${safe(r.name)}`, "ok");
       } else {
-        setBanner(ui["aside-feedback"], safe(data.error || "Routine failed."), "error");
+        setBanner(ui["field-feedback"], safe(data.error || "Routine failed."), "error");
       }
     });
     const delBtn = document.createElement("button");
@@ -8605,7 +8607,7 @@ function renderAsideRoutines(routines) {
     delBtn.className = "button quiet tiny";
     delBtn.textContent = "✕";
     delBtn.addEventListener("click", async () => {
-      const res = await fetch("/api/aside/routines/delete", {
+      const res = await fetch("/api/field/routines/delete", {
         method: "POST",
         credentials: "same-origin",
         headers: apiHeaders(true),
@@ -8613,7 +8615,7 @@ function renderAsideRoutines(routines) {
       });
       if (res.ok) {
         const d = await res.json();
-        renderAsideRoutines(d.routines || []);
+        renderFieldRoutines(d.routines || []);
       }
     });
     acts.append(runBtn, delBtn);
@@ -8628,65 +8630,65 @@ function renderAsideRoutines(routines) {
   }
 }
 
-ui["aside-start-btn"]?.addEventListener("click", () => {
-  void startAsideBrowser(ui["aside-url-input"]?.value || "");
+ui["field-start-btn"]?.addEventListener("click", () => {
+  void startFieldBrowser(ui["field-url-input"]?.value || "");
 });
-ui["aside-stop-btn"]?.addEventListener("click", () => void stopAsideBrowser());
-ui["aside-back-btn"]?.addEventListener("click", () => void performAsideAction({ action: "back" }));
-ui["aside-fwd-btn"]?.addEventListener("click", () => void performAsideAction({ action: "forward" }));
-ui["aside-reload-btn"]?.addEventListener("click", () => void performAsideAction({ action: "reload" }));
-ui["aside-url-form"]?.addEventListener("submit", (event) => {
+ui["field-stop-btn"]?.addEventListener("click", () => void stopFieldBrowser());
+ui["field-back-btn"]?.addEventListener("click", () => void performFieldAction({ action: "back" }));
+ui["field-fwd-btn"]?.addEventListener("click", () => void performFieldAction({ action: "forward" }));
+ui["field-reload-btn"]?.addEventListener("click", () => void performFieldAction({ action: "reload" }));
+ui["field-url-form"]?.addEventListener("submit", (event) => {
   event.preventDefault();
-  void navigateAside(ui["aside-url-input"]?.value || "");
+  void navigateField(ui["field-url-input"]?.value || "");
 });
-ui["aside-takeover-btn"]?.addEventListener("click", () => {
-  const mode = asideState?.control_mode === "takeover" ? "release" : "takeover";
-  void performAsideAction({ action: mode });
+ui["field-takeover-btn"]?.addEventListener("click", () => {
+  const mode = fieldState?.control_mode === "takeover" ? "release" : "takeover";
+  void performFieldAction({ action: mode });
 });
-ui["aside-pause-btn"]?.addEventListener("click", () => {
+ui["field-pause-btn"]?.addEventListener("click", () => {
   const mode =
-    asideState?.control_mode === "paused" || asideState?.control_mode === "needs_human"
+    fieldState?.control_mode === "paused" || fieldState?.control_mode === "needs_human"
       ? "resume"
       : "pause";
-  void performAsideAction({ action: mode });
+  void performFieldAction({ action: mode });
 });
-ui["aside-blocker-takeover-btn"]?.addEventListener("click", () => {
-  void performAsideAction({ action: "takeover" });
+ui["field-blocker-takeover-btn"]?.addEventListener("click", () => {
+  void performFieldAction({ action: "takeover" });
 });
-ui["aside-blocker-resume-btn"]?.addEventListener("click", () => {
-  void performAsideAction({ action: "resume" });
+ui["field-blocker-resume-btn"]?.addEventListener("click", () => {
+  void performFieldAction({ action: "resume" });
 });
-ui["aside-new-tab-btn"]?.addEventListener("click", () => {
-  void manageAsideTabs({ action: "new", url: "" });
+ui["field-new-tab-btn"]?.addEventListener("click", () => {
+  void manageFieldTabs({ action: "new", url: "" });
 });
-ui["aside-key-enter"]?.addEventListener("click", () => {
-  void performAsideAction({ action: "press", key: "Enter" });
+ui["field-key-enter"]?.addEventListener("click", () => {
+  void performFieldAction({ action: "press", key: "Enter" });
 });
-ui["aside-key-esc"]?.addEventListener("click", () => {
-  void performAsideAction({ action: "press", key: "Escape" });
+ui["field-key-esc"]?.addEventListener("click", () => {
+  void performFieldAction({ action: "press", key: "Escape" });
 });
-ui["aside-key-tab"]?.addEventListener("click", () => {
-  void performAsideAction({ action: "press", key: "Tab" });
+ui["field-key-tab"]?.addEventListener("click", () => {
+  void performFieldAction({ action: "press", key: "Tab" });
 });
-ui["aside-scroll-up"]?.addEventListener("click", () => {
-  void performAsideAction({ action: "scroll", direction: "up" });
+ui["field-scroll-up"]?.addEventListener("click", () => {
+  void performFieldAction({ action: "scroll", direction: "up" });
 });
-ui["aside-scroll-down"]?.addEventListener("click", () => {
-  void performAsideAction({ action: "scroll", direction: "down" });
+ui["field-scroll-down"]?.addEventListener("click", () => {
+  void performFieldAction({ action: "scroll", direction: "down" });
 });
-ui["aside-extract-btn"]?.addEventListener("click", async () => {
-  await performAsideAction({ action: "extract" });
-  switchAsideDrawer("inspect");
+ui["field-extract-btn"]?.addEventListener("click", async () => {
+  await performFieldAction({ action: "extract" });
+  switchFieldDrawer("inspect");
 });
-ui["aside-diag-clear"]?.addEventListener("click", () => {
-  void performAsideAction({ action: "clear_diagnostics" });
+ui["field-diag-clear"]?.addEventListener("click", () => {
+  void performFieldAction({ action: "clear_diagnostics" });
 });
-ui["aside-elements-filter"]?.addEventListener("input", () => renderAsideElements());
-ui["aside-extract-send-btn"]?.addEventListener("click", () => {
-  if (!asideState?.extract) return;
-  const ex = asideState.extract;
+ui["field-elements-filter"]?.addEventListener("input", () => renderFieldElements());
+ui["field-extract-send-btn"]?.addEventListener("click", () => {
+  if (!fieldState?.extract) return;
+  const ex = fieldState.extract;
   const lines = [
-    `Extracted page context from Recode Aside (${safe(ex.url || asideState.url || "")} — "${safe(ex.title || "")}"):`,
+    `Extracted page context from Field (${safe(ex.url || fieldState.url || "")} — "${safe(ex.title || "")}"):`,
     Array.isArray(ex.headings) && ex.headings.length
       ? `Headings: ${ex.headings.slice(0, 10).map((h) => safe(h.text)).join(" | ")}`
       : "",
@@ -8699,106 +8701,106 @@ ui["aside-extract-send-btn"]?.addEventListener("click", () => {
   switchView("session");
   ui.prompt.focus();
 });
-ui["aside-send-thread-btn"]?.addEventListener("click", () => {
-  if (!asideState) return;
-  const h = Array.isArray(asideState.headings) && asideState.headings.length
-    ? `\nHeadings: ${asideState.headings.slice(0, 8).map((x) => safe(x)).join(" | ")}`
+ui["field-send-thread-btn"]?.addEventListener("click", () => {
+  if (!fieldState) return;
+  const h = Array.isArray(fieldState.headings) && fieldState.headings.length
+    ? `\nHeadings: ${fieldState.headings.slice(0, 8).map((x) => safe(x)).join(" | ")}`
     : "";
   const diag =
-    (asideState.console_errors?.length || 0) + (asideState.network_errors?.length || 0);
+    (fieldState.console_errors?.length || 0) + (fieldState.network_errors?.length || 0);
   const diagNote = diag > 0 ? `\nDiagnostics: ${diag} console/network issue(s)` : "";
-  const ctx = `Context from Recode Aside (${safe(asideState.url || "")} — "${safe(asideState.title || "")}"):${h}${diagNote}\n${safe(asideState.excerpt || "").slice(0, 3000)}\n\n`;
+  const ctx = `Context from Field (${safe(fieldState.url || "")} — "${safe(fieldState.title || "")}"):${h}${diagNote}\n${safe(fieldState.excerpt || "").slice(0, 3000)}\n\n`;
   ui.prompt.value = ctx + (ui.prompt.value || "");
   switchView("session");
   ui.prompt.focus();
 });
-ui["aside-viewport"]?.addEventListener("click", (event) => {
-  if (!asideState?.running) return;
-  const rect = ui["aside-viewport"].getBoundingClientRect();
+ui["field-viewport"]?.addEventListener("click", (event) => {
+  if (!fieldState?.running) return;
+  const rect = ui["field-viewport"].getBoundingClientRect();
   if (!rect.width || !rect.height) return;
   const x = Math.round(((event.clientX - rect.left) / rect.width) * 1280);
   const y = Math.round(((event.clientY - rect.top) / rect.height) * 800);
-  void performAsideAction({ action: "click", x, y });
+  void performFieldAction({ action: "click", x, y });
 });
-let asideWheelCooldown = 0;
-ui["aside-viewport"]?.addEventListener(
+let fieldWheelCooldown = 0;
+ui["field-viewport"]?.addEventListener(
   "wheel",
   (event) => {
-    if (!asideState?.running) return;
+    if (!fieldState?.running) return;
     const now = Date.now();
-    if (now - asideWheelCooldown < 240) return;
-    asideWheelCooldown = now;
-    void performAsideAction({ action: "scroll", delta_y: event.deltaY || 240 });
+    if (now - fieldWheelCooldown < 240) return;
+    fieldWheelCooldown = now;
+    void performFieldAction({ action: "scroll", delta_y: event.deltaY || 240 });
   },
   { passive: true },
 );
-ui["aside-type-form"]?.addEventListener("submit", (event) => {
+ui["field-type-form"]?.addEventListener("submit", (event) => {
   event.preventDefault();
-  const text = ui["aside-type-input"]?.value || "";
-  if (ui["aside-type-input"]) ui["aside-type-input"].value = "";
-  void performAsideAction({ action: "type", text, press_enter: true });
+  const text = ui["field-type-input"]?.value || "";
+  if (ui["field-type-input"]) ui["field-type-input"].value = "";
+  void performFieldAction({ action: "type", text, press_enter: true });
 });
-ui["aside-origin-policy-pills"]?.querySelectorAll("[data-origin-policy]").forEach((btn) => {
+ui["field-origin-policy-pills"]?.querySelectorAll("[data-origin-policy]").forEach((btn) => {
   btn.addEventListener("click", async () => {
     const policy = btn.dataset.originPolicy;
     if (!policy) return;
-    const res = await fetch("/api/aside/policy", {
+    const res = await fetch("/api/field/policy", {
       method: "POST",
       credentials: "same-origin",
       headers: apiHeaders(true),
-      body: JSON.stringify({ origin: asideState?.origin || "", policy }),
+      body: JSON.stringify({ origin: fieldState?.origin || "", policy }),
     });
     if (res.ok) {
-      renderAsideState(await res.json());
+      renderFieldState(await res.json());
     } else {
       const err = await res.json().catch(() => ({}));
-      setBanner(ui["aside-feedback"], safe(err.error || "Could not update policy."), "error");
+      setBanner(ui["field-feedback"], safe(err.error || "Could not update policy."), "error");
     }
   });
 });
 
-ui["aside-tab-webmcp"]?.addEventListener("click", () => switchAsideDrawer("webmcp"));
-ui["aside-tab-inspect"]?.addEventListener("click", () => switchAsideDrawer("inspect"));
-ui["aside-tab-memory"]?.addEventListener("click", () => switchAsideDrawer("memory"));
-ui["aside-tab-routines"]?.addEventListener("click", () => switchAsideDrawer("routines"));
-ui["aside-webmcp-refresh"]?.addEventListener("click", () => void scanAsideWebMcp());
-ui["aside-approval-confirm"]?.addEventListener("click", () => {
-  if (!asidePendingWebMcpCall) return;
-  void invokeAsideWebMcp(asidePendingWebMcpCall.tool, asidePendingWebMcpCall.args, true);
+ui["field-tab-webmcp"]?.addEventListener("click", () => switchFieldDrawer("webmcp"));
+ui["field-tab-inspect"]?.addEventListener("click", () => switchFieldDrawer("inspect"));
+ui["field-tab-memory"]?.addEventListener("click", () => switchFieldDrawer("memory"));
+ui["field-tab-routines"]?.addEventListener("click", () => switchFieldDrawer("routines"));
+ui["field-webmcp-refresh"]?.addEventListener("click", () => void scanFieldWebMcp());
+ui["field-approval-confirm"]?.addEventListener("click", () => {
+  if (!fieldPendingWebMcpCall) return;
+  void invokeFieldWebMcp(fieldPendingWebMcpCall.tool, fieldPendingWebMcpCall.args, true);
 });
-ui["aside-approval-cancel"]?.addEventListener("click", () => {
-  asidePendingWebMcpCall = null;
-  if (ui["aside-approval-banner"]) ui["aside-approval-banner"].hidden = true;
+ui["field-approval-cancel"]?.addEventListener("click", () => {
+  fieldPendingWebMcpCall = null;
+  if (ui["field-approval-banner"]) ui["field-approval-banner"].hidden = true;
 });
-ui["aside-memory-save-btn"]?.addEventListener("click", () => {
-  void saveAsideMemory(ui["aside-memory-text"]?.value || "", false);
+ui["field-memory-save-btn"]?.addEventListener("click", () => {
+  void saveFieldMemory(ui["field-memory-text"]?.value || "", false);
 });
-ui["aside-memory-capture-btn"]?.addEventListener("click", () => {
-  const note = asideState?.url
-    ? `- Visited ${safe(asideState.url)} (${safe(asideState.title || "")})`
+ui["field-memory-capture-btn"]?.addEventListener("click", () => {
+  const note = fieldState?.url
+    ? `- Visited ${safe(fieldState.url)} (${safe(fieldState.title || "")})`
     : "- Captured session note";
-  void saveAsideMemory(note, true);
+  void saveFieldMemory(note, true);
 });
-ui["aside-routine-form"]?.addEventListener("submit", async (event) => {
+ui["field-routine-form"]?.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const name = ui["aside-routine-name"]?.value?.trim() || "";
-  const url = asideState?.url && asideState.url !== "about:blank"
-    ? asideState.url
-    : window.RecodeAside?.normalizeUrl(ui["aside-url-input"]?.value || "");
+  const name = ui["field-routine-name"]?.value?.trim() || "";
+  const url = fieldState?.url && fieldState.url !== "about:blank"
+    ? fieldState.url
+    : window.RecodeField?.normalizeUrl(ui["field-url-input"]?.value || "");
   if (!name || !url) {
-    setBanner(ui["aside-feedback"], "Enter a routine name and visit an http(s) URL first.", "error");
+    setBanner(ui["field-feedback"], "Enter a routine name and visit an http(s) URL first.", "error");
     return;
   }
-  const candidate = window.RecodeAside?.validateRoutine({
+  const candidate = window.RecodeField?.validateRoutine({
     name,
     description: `Open ${url}`,
     steps: [{ action: "navigate", target: url }],
   });
   if (!candidate) {
-    setBanner(ui["aside-feedback"], "Invalid routine schema.", "error");
+    setBanner(ui["field-feedback"], "Invalid routine schema.", "error");
     return;
   }
-  const res = await fetch("/api/aside/routines", {
+  const res = await fetch("/api/field/routines", {
     method: "POST",
     credentials: "same-origin",
     headers: apiHeaders(true),
@@ -8806,11 +8808,11 @@ ui["aside-routine-form"]?.addEventListener("submit", async (event) => {
   });
   const data = await res.json().catch(() => ({}));
   if (res.ok) {
-    if (ui["aside-routine-name"]) ui["aside-routine-name"].value = "";
-    renderAsideRoutines(data.routines || []);
-    setBanner(ui["aside-feedback"], `Saved routine "${safe(name)}".`, "ok");
+    if (ui["field-routine-name"]) ui["field-routine-name"].value = "";
+    renderFieldRoutines(data.routines || []);
+    setBanner(ui["field-feedback"], `Saved routine "${safe(name)}".`, "ok");
   } else {
-    setBanner(ui["aside-feedback"], safe(data.error || "Could not save routine."), "error");
+    setBanner(ui["field-feedback"], safe(data.error || "Could not save routine."), "error");
   }
 });
 
@@ -8829,17 +8831,17 @@ window.RecodeWebMCP?.registerDashboardTools({
     if (prompt) return runCliCommand(selectedCliTool, "turn", prompt);
     return { opened: selectedCliTool };
   },
-  asideNavigate: (url) => {
-    switchView("aside");
-    return navigateAside(url);
+  fieldNavigate: (url) => {
+    switchView("field");
+    return navigateField(url);
   },
-  asideAction: (payload) => {
-    switchView("aside");
-    return performAsideAction(payload);
+  fieldAction: (payload) => {
+    switchView("field");
+    return performFieldAction(payload);
   },
-  asideExtract: () => {
-    switchView("aside");
-    return performAsideAction({ action: "extract" });
+  fieldExtract: () => {
+    switchView("field");
+    return performFieldAction({ action: "extract" });
   },
   switchTheme: (themeId) => {
     const chosen = loadedThemes.find((t) => t.id === themeId);
@@ -8879,8 +8881,8 @@ function collectHandoffBrief(nextGoal) {
   if (changedCount > 0) {
     lines.push(`- Uncommitted workspace changes: ${changedCount} file(s)`);
   }
-  if (asideState?.url && asideState.url !== "about:blank") {
-    lines.push(`- Active Aside tab: ${safe(asideState.url)}`);
+  if (fieldState?.url && fieldState.url !== "about:blank") {
+    lines.push(`- Active Field tab: ${safe(fieldState.url)}`);
   }
   if (snippets.length > 0) {
     lines.push("Recent thread context:", ...snippets);
@@ -9077,11 +9079,11 @@ function buildCmdkCatalog() {
       run: () => resetLayoutSizes(),
     },
     {
-      title: "Split Right: Browser (Recode Aside)",
-      desc: "Pin safe Agent Browser + WebMCP side-by-side (⌘\\)",
+      title: "Split Right: Browser (Field)",
+      desc: "Pin Field and its WebMCP tools side by side (⌘\\)",
       cat: "Split",
-      keywords: "split aside browser webmcp tab side",
-      run: () => setSplitView("aside"),
+      keywords: "split field browser webmcp tab side",
+      run: () => setSplitView("field"),
     },
     {
       title: "Split Right: Claude & Codex CLI",
@@ -9234,7 +9236,7 @@ function buildCmdkCatalog() {
     ["swarm", "Orchestration", "⌘3"],
     ["sandbox", "Instant Sandbox", "⌘4"],
     ["cli", "Claude & Codex CLI", "⌘5"],
-    ["aside", "Recode Aside", "⌘6"],
+    ["field", "Browser (Field)", "⌘6"],
     ["rl", "RL Studio", "⌘7"],
     ["files", "Files & Editor", "⌘8"],
   ];
@@ -9437,18 +9439,18 @@ function initLayoutInteractions() {
     },
   });
   attachSplitter({
-    el: ui["splitter-aside"],
+    el: ui["splitter-field"],
     onDrag: (e) => {
-      const rect = ui["aside-layout"]?.getBoundingClientRect();
+      const rect = ui["field-layout"]?.getBoundingClientRect();
       if (!rect || rect.width <= 0) return;
       const pct = ((e.clientX - rect.left) / rect.width) * 100;
-      layoutState.asideRatio = clampNumber(pct, 35, 75, LAYOUT_DEFAULTS.asideRatio);
+      layoutState.fieldRatio = clampNumber(pct, 35, 75, LAYOUT_DEFAULTS.fieldRatio);
     },
     onReset: () => {
-      layoutState.asideRatio = LAYOUT_DEFAULTS.asideRatio;
+      layoutState.fieldRatio = LAYOUT_DEFAULTS.fieldRatio;
     },
     onNudge: (dir) => {
-      layoutState.asideRatio = clampNumber(layoutState.asideRatio + dir * 2, 35, 75, LAYOUT_DEFAULTS.asideRatio);
+      layoutState.fieldRatio = clampNumber(layoutState.fieldRatio + dir * 2, 35, 75, LAYOUT_DEFAULTS.fieldRatio);
     },
   });
 

@@ -21,7 +21,7 @@ pub(crate) fn valid_gate_mode(raw: &str) -> Option<&'static str> {
     }
 }
 
-/// Valid browser action permission policies for Recode Aside.
+/// Valid browser action permission policies for Field, the agent browser.
 pub(crate) fn valid_browser_policy(raw: &str) -> Option<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "ask" => Some("ask"),

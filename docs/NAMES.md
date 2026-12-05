@@ -158,6 +158,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | `.agents/setup`, `.agents/resume` | the same files | Prepare a booth, and wake it. Setup never sees secrets. | planned |
 | `.amp/services.yaml` | `.recode/services.yaml` | Long-running services a booth should keep up. | planned |
 | Portal | **Window** | A local URL that reaches a service running inside a booth. | planned |
+| (no Amp equivalent) | **Field** | An isolated Chrome in the dashboard, with Take Over and per-site permissions, that you and WebMCP agents in the dashboard's browser can drive; the agent in a take has no browser tools yet. | partial |
 | Desktop (remote screen) | none | | not planned |
 | Runner (`amp --no-tui`) | **Deck** (`recode deck`) | A machine that waits for takes from the Control Room and plays them. | planned |
 | Box (always-on app host) | **Stage** | | not planned |
@@ -189,3 +190,4 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 `orb`, `portal`, `puck`, `pilot`, `recall`, `receipt`, `seal`, `rewind`, `anchor`, `genome`, `campaign`,
 `arena` already mean something in korg, korgex, the workspace runtime or another repo, or are Amp's own words.
 `patch` was rejected for port forwarding because in a coding tool it already means a diff.
+`aside` names only the side-request channel. The agent browser was called Aside until another company shipped an AI browser by that name; it is now Field.

@@ -425,6 +425,15 @@
   /** One rule in one file, as an override names it. */
   const overrideKey = (entry) => `${entry.file}|${selectorKey(entry.selector)}|${entry.nth}|${entry.property}`;
 
+  /**
+   * The agent browser, Field, was called Aside, and its rules were named for it (`#aside-view`,
+   * `.aside-tab-pill`, `#nav-aside`, `.splitter-aside`). A style saved then names those rules;
+   * this gives it the names they have now. The `aside` element itself is left alone.
+   */
+  function renameAsideSelector(selector) {
+    return selector.replace(/([.#])aside-/g, "$1field-").replace(/([.#](?:nav|splitter)-)aside(?![\w-])/g, "$1field");
+  }
+
   /** The overrides in `input` that are well formed, newest copy of each kept, at most 200. */
   function validateOverrides(input) {
     if (!Array.isArray(input)) return [];
@@ -434,7 +443,8 @@
       const nth = Number.isSafeInteger(entry.nth) && entry.nth >= 0 && entry.nth < 10000 ? entry.nth : null;
       if (!isEditableFile(entry.file) || !isSafeSelector(entry.selector) || nth === null) continue;
       if (!isEditableProperty(entry.property) || !isSafeValue(entry.value)) continue;
-      const clean = { file: entry.file, selector: normalizeSelector(entry.selector), nth, property: entry.property, value: entry.value.trim() };
+      const selector = normalizeSelector(renameAsideSelector(entry.selector));
+      const clean = { file: entry.file, selector, nth, property: entry.property, value: entry.value.trim() };
       kept.delete(overrideKey(clean));
       kept.set(overrideKey(clean), clean);
     }

@@ -16,8 +16,8 @@ bun build crates/recode-server/ui/src/webmcp.ts \
   --target=browser \
   --format=iife \
   --minify
-bun build crates/recode-server/ui/src/aside.ts \
-  --outfile=crates/recode-server/ui/aside.js \
+bun build crates/recode-server/ui/src/field.ts \
+  --outfile=crates/recode-server/ui/field.js \
   --target=browser \
   --format=iife \
   --minify
@@ -44,7 +44,7 @@ bun build crates/recode-server/ui/src/browser_os.ts \
 node --check crates/recode-server/ui/backdrop.js
 node --check crates/recode-server/ui/commands.js
 node --check crates/recode-server/ui/webmcp.js
-node --check crates/recode-server/ui/aside.js
+node --check crates/recode-server/ui/field.js
 node --check crates/recode-server/ui/rl.js
 node --check crates/recode-server/ui/webgpu.js
 node --check crates/recode-server/ui/browser_linux.js

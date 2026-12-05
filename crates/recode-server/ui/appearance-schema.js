@@ -44,7 +44,7 @@
   const HOVER_SELECTORS = {
     nav: [".rail-item", ".rail-new-chat-btn", ".rail-cmdk-btn", ".rail-conv-item"],
     toolbar: [".topbar .button", ".bots-head .button"],
-    tabs: [".font-pill", ".orch-subtab", ".bots-tab", ".bots-chip", ".aside-tab-pill", ".editor-tab"],
+    tabs: [".font-pill", ".orch-subtab", ".bots-tab", ".bots-chip", ".field-tab-pill", ".editor-tab"],
     rows: [
       ".bots-item", ".bots-card", ".thread-card", ".cmdk-item", ".slash-item", ".files-tree-item", ".workspace-item",
       ".provider-row", ".swarm-card", ".receipt-card", ".inspector-card", ".wallpaper-item", ".ms-preset", ".ap-look",
