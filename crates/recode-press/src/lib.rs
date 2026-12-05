@@ -10,17 +10,22 @@
 //! | [`blobs`] | File contents, stored once each by hash |
 //! | [`files`] | Rules for paths, sizes, media types and HTML |
 //! | [`publish`] | Publishing and versions |
+//! | [`edit`] | Text edits of one file |
+//! | [`read`] | Lists, details, reading and restoring |
 
 pub mod blobs;
 pub mod db;
+pub mod edit;
 mod error;
 pub mod files;
 pub mod ids;
 pub mod publish;
+pub mod read;
 
 pub use error::PressError;
 pub use ids::PressingId;
 pub use publish::{Kind, NewFile, PublishRequest, Published};
+pub use read::{Detail, FileInfo, FileRef, Summary, TextPart, VersionInfo};
 
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};

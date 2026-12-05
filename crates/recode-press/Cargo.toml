@@ -22,3 +22,4 @@ thiserror.workspace = true
 [dev-dependencies]
 rusqlite = { workspace = true, features = ["fallible_uint"] }
 tempfile.workspace = true
+hegeltest.workspace = true

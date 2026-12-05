@@ -43,3 +43,6 @@ crates/recode-server/ui/node_modules/
 
 # Uphill reports (.agents/uphill holds the configuration)
 .uphill/
+
+# Hegel property-test failures (https://hegel.dev), kept per machine
+.hegel/

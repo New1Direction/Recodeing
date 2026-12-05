@@ -26,6 +26,8 @@ pub enum PressError {
     Newer { found: i64 },
     #[error("this file is not a Pressings database")]
     NotPressings,
+    #[error("{0}")]
+    Edit(#[from] crate::edit::EditError),
     #[error("file error: {0}")]
     Io(#[from] std::io::Error),
     #[error("database error: {0}")]

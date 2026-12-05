@@ -86,6 +86,8 @@ libc = "0.2"
 
 # test-only
 tempfile = "3.27"
+# Property-based tests (https://hegel.dev). Beta: a minor release may break, so pinned to 0.54.
+hegeltest = "~0.54.3"
 wiremock = "0.6"
 proptest = "1.12"
 assert_cmd = "2.2"

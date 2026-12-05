@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
 const MAX_TITLE_CHARS: usize = 120;
-const MAX_LABEL_CHARS: usize = 120;
+pub(crate) const MAX_LABEL_CHARS: usize = 120;
 const MAX_ICON_CHARS: usize = 32;
 
 /// What kind of thing a pressing is. Slice 1 has plain pages only.
@@ -111,7 +111,12 @@ fn check_request(req: &PublishRequest) -> Result<(), PressError> {
     check_files(&req.files, req.id.is_none())
 }
 
-fn check_text(field: &str, text: &str, min: usize, max: usize) -> Result<(), PressError> {
+pub(crate) fn check_text(
+    field: &str,
+    text: &str,
+    min: usize,
+    max: usize,
+) -> Result<(), PressError> {
     let chars = text.trim().chars().count();
     if chars < min || chars > max || text.contains(['\n', '\r', '\0']) {
         return Err(PressError::Invalid(format!(
@@ -200,7 +205,7 @@ fn create(
             now,
         ),
     )?;
-    insert_version(tx, &id, 1, req, &stored, now)?;
+    insert_version(tx, &id, 1, &req.label, &req.author, &stored, now)?;
     Ok(Published {
         id,
         version: 1,
@@ -226,24 +231,16 @@ fn republish(
         return Err(missing_index());
     }
     let now = now_ms();
-    insert_version(tx, id, next, req, &set, now)?;
+    insert_version(tx, id, next, &req.label, &req.author, &set, now)?;
     tx.execute(
-        "UPDATE pressings SET live_version = ?2, updated_at_ms = ?3,
-             title = COALESCE(?4, title), icon = COALESCE(?5, icon)
-         WHERE id = ?1",
+        "UPDATE pressings SET title = COALESCE(?2, title), icon = COALESCE(?3, icon) WHERE id = ?1",
         (
             id.as_str(),
-            next,
-            now,
             req.title.as_deref().map(str::trim),
             req.icon.as_deref(),
         ),
     )?;
-    let title = tx.query_row(
-        "SELECT title FROM pressings WHERE id = ?1",
-        [id.as_str()],
-        |r| r.get(0),
-    )?;
+    let title = set_live(tx, id, next, now)?;
     Ok(Published {
         id: id.clone(),
         version: next,
@@ -262,8 +259,11 @@ pub(crate) fn check_base(live: u32, base: Option<u32>) -> Result<u32, PressError
 }
 
 /// The live version of a pressing that is not deleted.
-pub(crate) fn live_version(tx: &Transaction<'_>, id: &PressingId) -> Result<u32, PressError> {
-    tx.query_row(
+pub(crate) fn live_version(
+    conn: &rusqlite::Connection,
+    id: &PressingId,
+) -> Result<u32, PressError> {
+    conn.query_row(
         "SELECT live_version FROM pressings WHERE id = ?1 AND deleted_at_ms IS NULL",
         [id.as_str()],
         |r| r.get(0),
@@ -298,20 +298,15 @@ pub(crate) fn insert_version(
     tx: &Transaction<'_>,
     id: &PressingId,
     number: u32,
-    req: &PublishRequest,
+    label: &str,
+    author: &str,
     set: &FileSet,
     now: i64,
 ) -> Result<(), PressError> {
     tx.execute(
         "INSERT INTO versions (pressing_id, number, label, author, created_at_ms)
          VALUES (?1, ?2, ?3, ?4, ?5)",
-        (
-            id.as_str(),
-            number,
-            req.label.trim(),
-            req.author.trim(),
-            now,
-        ),
+        (id.as_str(), number, label.trim(), author.trim(), now),
     )?;
     let mut insert = tx.prepare(
         "INSERT INTO version_files (pressing_id, number, path, sha256, size, media_type)
@@ -328,4 +323,22 @@ pub(crate) fn insert_version(
         ))?;
     }
     Ok(())
+}
+
+/// Make `version` the live one and return the pressing's title.
+pub(crate) fn set_live(
+    tx: &Transaction<'_>,
+    id: &PressingId,
+    version: u32,
+    now: i64,
+) -> Result<String, PressError> {
+    tx.execute(
+        "UPDATE pressings SET live_version = ?2, updated_at_ms = ?3 WHERE id = ?1",
+        (id.as_str(), version, now),
+    )?;
+    Ok(tx.query_row(
+        "SELECT title FROM pressings WHERE id = ?1",
+        [id.as_str()],
+        |r| r.get(0),
+    )?)
 }
