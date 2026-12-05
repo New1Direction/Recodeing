@@ -118,6 +118,38 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo check --locked --workspace --all-targets
 
+  # recode-kernel must build for targets with no operating system, and a static library of every
+  # kernel step must need nothing from outside it: no allocator and no C library.
+  kernel-freestanding:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: thumbv7em-none-eabi, riscv32imac-unknown-none-elf, wasm32-unknown-unknown
+          components: llvm-tools
+      - run: scripts/kernel-freestanding.sh
+
+  # Kani checks the kernel's proofs (docs/KERNEL.md). Optional until it has passed three times;
+  # then delete continue-on-error, so a failing proof fails the run.
+  kernel-proofs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: model-checking/kani-github-action@f838096619a707b0f6b2118cf435eaccfa33e51f # v1.1
+        with:
+          kani-version: '0.68.0'
+          args: -p recode-kernel
+
   documentation:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
