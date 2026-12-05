@@ -129,6 +129,7 @@ main {
 
 .intro,
 .after,
+.points,
 .try {
   max-width: var(--measure);
 }
@@ -139,7 +140,7 @@ main {
 
 h1 {
   margin: 0;
-  font-size: clamp(2.1rem, 1.3rem + 3.2vw, 3.4rem);
+  font-size: clamp(1.9rem, 1.2rem + 2.6vw, 2.9rem);
   font-weight: 600;
   line-height: 1.06;
   letter-spacing: -0.03em;
@@ -219,6 +220,29 @@ h1 {
 
 .after code {
   color: var(--text);
+}
+
+/* What you get, in the README's order: the three ideas in the headline first. Each point leads
+ * with its name in the page's text color; the rest is muted, like the line under the command. */
+.points {
+  margin-top: 3rem;
+}
+
+.points ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 1.1rem;
+}
+
+.points li {
+  color: var(--muted);
+}
+
+.points strong {
+  color: var(--text);
+  font-weight: 600;
 }
 
 /* The browser version is the second way in, so it sits quieter than the command. */
