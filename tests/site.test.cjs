@@ -12,6 +12,8 @@ const { spawnSync } = require("node:child_process");
 const ROOT = path.join(__dirname, "..");
 const INSTALL_COMMAND =
   "curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh";
+const HEADLINE =
+  "A coding agent that works with any model, runs on your machine and shows its work.";
 
 let built;
 function site() {
@@ -36,7 +38,7 @@ test("the landing page is at the root and the browser app is under app/", () => 
   const landing = fs.readFileSync(path.join(out, "index.html"), "utf8");
   const app = fs.readFileSync(path.join(out, "app", "index.html"), "utf8");
 
-  assert.match(landing, /<h1[^>]*>A coding agent for your Mac or Linux machine\.<\/h1>/);
+  assert.match(landing, /<h1[^>]*>[^<]+<\/h1>/);
   assert.match(landing, /href="\.\/app\/"/);
   assert.match(app, /id="composer"/);
   for (const file of ["sw.js", "dashboard.js", "manifest.webmanifest", "wasm/recode_wasm_bg.wasm"]) {
@@ -66,6 +68,14 @@ test("the landing page shows the same install command as install.sh and the READ
   assert.equal(landing.match(/<code id="command">([^<]+)<\/code>/)[1], INSTALL_COMMAND);
   assert.ok(installSh.includes(INSTALL_COMMAND));
   assert.ok(readme.includes(INSTALL_COMMAND));
+});
+
+test("the landing page and the README lead with the same sentence", () => {
+  const landing = fs.readFileSync(path.join(site(), "index.html"), "utf8");
+  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+
+  assert.equal(landing.match(/<h1[^>]*>([^<]+)<\/h1>/)[1], HEADLINE);
+  assert.equal(readme.match(/^\*\*(.+)\*\*$/m)[1], HEADLINE);
 });
 
 test("the landing page loads nothing from other sites", () => {
