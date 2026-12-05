@@ -1316,6 +1316,20 @@ A server may still change state after that check. Project trust and approval are
 offering a project tool; the agent uses a blocking worker so cancellation can stop the turn, though
 a hung filesystem read can continue in the background.
 
+## Editors over ACP
+
+`recode acp` serves the [Agent Client Protocol](https://agentclientprotocol.com) on stdin and
+stdout, so an editor such as Zed or T3 Code can run Recodeing in its own agent panel:
+
+```sh
+recode acp --model YOUR_MODEL
+```
+
+It takes the terminal's `--provider`, `--model`, `--gate`, `--booth`, `--no-push`, `--thinking`,
+`--no-save` and `--mock` flags; `--gate` defaults to `ask`, so each change is approved in the
+editor. Stdout carries only ACP messages. Editor setup, what works and the limits (it has not yet
+been tried in Zed or T3 Code) are in [ACP.md](ACP.md).
+
 ## Offline demo
 
 The mock provider needs no key and does not contact a model. From this repository, run:

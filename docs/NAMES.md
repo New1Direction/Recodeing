@@ -69,6 +69,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Capability discovery | **Capabilities** (`recode-cli-capabilities@v56`) | Describe built-in integration modes without a model call. | available |
 | SDK (TypeScript, Python) | **librecode** | A C header and a Rust crate that drive `recode` over line out. | planned |
 | IDE connect | **Editor launchers** | VS Code and Neovim can start the dashboard or terminal. VS Code can offer a selected excerpt for review before it is added to a task; Neovim does not send a selection. | partial |
+| (no Amp equivalent) | **ACP agent** (`recode acp`) | Zed, T3 Code and other Agent Client Protocol editors run Recodeing over stdio: streamed answers, tool calls, permission requests and cancel. Not yet tried in those editors; no session reload, images or client MCP servers. See [ACP.md](ACP.md). | partial |
 
 ## The agent's helpers
 
