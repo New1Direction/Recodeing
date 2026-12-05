@@ -575,6 +575,42 @@ mod tests {
         assert!(open.check_spend().is_ok(), "no ceiling, nothing to check");
     }
 
+    /// Not a check: a measurement for the kernel work's before-and-after numbers, one admit and
+    /// one finish through the lock, 10 million times. Run it with
+    /// `cargo test --release -p recode-agent --lib budget::tests::step_throughput -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn step_throughput() {
+        use std::hint::black_box;
+        use std::time::Instant;
+        const PAIRS: u32 = 10_000_000;
+        let budget = RunBudget::new(RunLimits {
+            max_requests: u32::MAX,
+            output_per_request: 1024,
+            max_requested_output: None,
+        })
+        .unwrap()
+        .with_spend_limit(Some(u64::MAX))
+        .unwrap();
+        let usage = reported();
+        let start = Instant::now();
+        for _ in 0..PAIRS {
+            black_box(budget.reserve().unwrap());
+            budget
+                .finish(black_box(Some(&usage)), black_box(Some(1)))
+                .unwrap();
+        }
+        let seconds = start.elapsed().as_secs_f64();
+        eprintln!(
+            "step throughput: {:.1} million admit+finish pairs/s, {:.1} ns a pair; \
+             state {} bytes, whole budget {} bytes",
+            f64::from(PAIRS) / seconds / 1e6,
+            seconds * 1e9 / f64::from(PAIRS),
+            std::mem::size_of::<State>(),
+            std::mem::size_of::<RunBudget>(),
+        );
+    }
+
     #[test]
     fn a_spend_ceiling_of_zero_is_refused() {
         assert!(matches!(
