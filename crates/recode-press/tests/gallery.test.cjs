@@ -104,3 +104,10 @@ test("a card's column is the card's own width", () => {
   assert.ok(card, "gallery.css has a .card rule");
   assert.match(card[1], /grid-template-columns:\s*minmax\(0,\s*1fr\);/);
 });
+
+test("a version's caption says it is live even when it has a label", () => {
+  assert.equal(model.versionCaption({ number: 2, label: "Initial publication" }, 2), "live · Initial publication");
+  assert.equal(model.versionCaption({ number: 2, label: "" }, 2), "live");
+  assert.equal(model.versionCaption({ number: 1, label: "draft" }, 2), "draft");
+  assert.equal(model.versionCaption({ number: 1, label: "" }, 2), "");
+});

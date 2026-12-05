@@ -222,7 +222,7 @@
         on: { click: () => { state.version = v.number; renderView(); } },
       },
       el("span", { class: "v-number" }, `v${v.number}`),
-      el("span", { class: "v-label" }, v.label || (v.number === summary.version ? "live" : "")),
+      el("span", { class: "v-label" }, M.versionCaption(v, summary.version)),
       el("span", { class: "meta" }, `${v.author} · ${M.relativeTime(now, v.created_at_ms)}`)))));
     renderFrame();
   }

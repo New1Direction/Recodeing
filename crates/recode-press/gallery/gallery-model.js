@@ -84,7 +84,17 @@
     return folder || first.replace(/\.[^.]+$/, "") || "Untitled";
   }
 
-  const api = { relativeTime, cardMeta, tokenFromHash, sidebarCounts, modeFromColor, placeUploads, uploadTitle };
+  /** What a version's row says beside its number: "live" for the live one, then its label. */
+  function versionCaption(version, liveNumber) {
+    const parts = version.number === liveNumber ? ["live"] : [];
+    if (version.label) parts.push(version.label);
+    return parts.join(" · ");
+  }
+
+  const api = {
+    relativeTime, cardMeta, tokenFromHash, sidebarCounts, modeFromColor, placeUploads, uploadTitle,
+    versionCaption,
+  };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.PressingsModel = api;
 })(typeof globalThis === "object" ? globalThis : this);
