@@ -1,28 +1,33 @@
 # Getting started
 
-This guide takes you from a checkout to a local demo, then to an optional real conversation. The
-demo is a useful first step: it uses fixed responses and does not contact an AI model.
+This guide takes you from installing Recodeing to a local demo, then to an optional real
+conversation. The demos are a useful first step: they use fixed responses and do not contact an
+AI model.
 
-## 1. Build the command
-
-You need Rust 1.92 or newer, Cargo, and a C/C++ toolchain. From the Recodeing checkout:
+## 1. Install
 
 ```sh
-cargo build --locked
-RECODE_BIN="$PWD/target/debug/recode"
-RECODE_CHECKOUT="$PWD"
-"$RECODE_BIN" --doctor
+curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
 ```
 
-This builds Recodeing's terminal and workspace components. Cargo may download dependencies.
-`--doctor` reports local configuration and native sandbox
-capabilities without contacting a provider; it cannot confirm that an API key or model is valid.
-Keep `RECODE_BIN` and `RECODE_CHECKOUT` in the same shell for the examples below.
+This puts `recode` in `~/.local/bin` and adds that folder to PATH in your shell's startup file.
+On a Mac it also puts the Recodeing app in `~/Applications`. Open a new terminal, then check it:
+
+```sh
+recode --doctor
+```
+
+`--doctor` reports local configuration and native sandbox capabilities without contacting a
+provider; it cannot confirm that an API key or model is valid.
+
+To build from source instead, you need Rust 1.92 or newer, Cargo, and a C/C++ toolchain. From a
+checkout, run `cargo build --release -p recode --bin recode` and use `./target/release/recode`
+wherever this guide says `recode`.
 
 ### Try the dashboard offline
 
 ```sh
-"$RECODE_BIN" dashboard --demo
+recode dashboard --demo
 ```
 
 Open the private link printed in the terminal, choose **Try the demo**, and send the suggested
@@ -34,22 +39,38 @@ launchers, and receipt limits.
 
 ## 2. Try the swarm without an account
 
-Create a disposable project containing one file:
+Create a disposable project containing one file, and a script of fixed replies to stand in for
+the model (the same as `examples/mock-swarm.json` in a checkout):
 
 ```sh
 RECODE_DEMO="$(mktemp -d)"
 printf 'before\n' > "$RECODE_DEMO/hello.txt"
+cat > "$RECODE_DEMO.mock.json" <<'EOF'
+{
+  "format": "recode-mock@v1",
+  "steps": [
+    {"text": "The demo uses hello.txt, and no tests were provided."},
+    {"text": "The demo uses hello.txt, and no tests were provided."},
+    {"tool_calls": [
+      {"name": "read_file", "input": {"path": "hello.txt"}},
+      {"name": "write_file", "input": {"path": "hello.txt", "content": "after\n"}}
+    ]},
+    {"text": "Changed hello.txt in the working copy."},
+    {"tool_calls": [{"name": "read_file", "input": {"path": "hello.txt"}}]},
+    {"text": "The proposed file contains the new text. No tests were run."}
+  ]
+}
+EOF
 cd "$RECODE_DEMO"
-"$RECODE_BIN" --no-save --swarm \
-  --mock "$RECODE_CHECKOUT/examples/mock-swarm.json" \
-  -x "Update hello.txt"
+recode --no-save --swarm --mock "$RECODE_DEMO.mock.json" -x "Update hello.txt"
 cat hello.txt
 ```
 
 The printed report identifies the swarm workspace, its work copy, and its diff. The original
 `hello.txt` still says `before`; the scripted builder's proposal is in the work copy. The mock
 is not an AI response and its success does not measure model quality. Copies and reports remain
-on disk even with `--no-save`; remove the demo and workspace when you no longer need them.
+on disk even with `--no-save`; remove the demo, its mock file and the workspace when you no
+longer need them.
 
 ## 3. Use a model
 
@@ -58,7 +79,7 @@ secure method. From the project you want to work on:
 
 ```sh
 cd /path/to/your/project
-"$RECODE_BIN" --provider openai --model YOUR_OPENAI_MODEL --gate ask --booth required
+recode --provider openai --model YOUR_OPENAI_MODEL --gate ask --booth required
 ```
 
 This starts an interactive conversation. Type a request and use `/quit` to leave. For Anthropic,

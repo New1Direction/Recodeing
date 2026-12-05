@@ -41,13 +41,36 @@
 
 ## Install
 
-### Prebuilt Binary (macOS & Linux)
+One command, for macOS and Linux:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
 ```
 
-The installer verifies SHA-256 checksums and installs `recode` into `~/.local/bin` (override with `RECODE_INSTALL_DIR` or pin with `RECODE_VERSION=v0.7.0`).
+It puts `recode` in `~/.local/bin` and adds that folder to PATH in your shell's startup file. On a Mac it also puts the Recodeing app in `~/Applications`. Every download is checked against its SHA-256 checksum before anything is installed. Then open a new terminal:
+
+```sh
+recode setup              # connect a model: save an API key, or check for a local model server
+recode                    # start, in your project folder
+recode dashboard --demo   # or look around first: the dashboard with scripted replies, no model
+recode desktop --demo     # the same demo in its own window
+```
+
+The Mac app opens the same demo until you give it a project and a model; see [the Mac app](docs/DASHBOARD.md#the-mac-app). You can also [try the browser version](https://new1direction.github.io/Recodeing/app/), with a sample project and nothing to install.
+
+<details>
+<summary>Installer settings</summary>
+
+Put a setting before `sh`, for example `curl -fsSL … | RECODE_NO_APP=1 sh`.
+
+| Setting | What it does |
+| --- | --- |
+| `RECODE_VERSION=v0.7.0` | Install that release instead of the latest. |
+| `RECODE_INSTALL_DIR=~/bin` | Put `recode` in another folder. |
+| `RECODE_NO_MODIFY_PATH=1` | Leave your shell's startup files alone. |
+| `RECODE_NO_APP=1` | On a Mac, install only the command. |
+
+</details>
 
 ### Build from Source
 
@@ -58,13 +81,6 @@ git clone https://github.com/New1Direction/Recodeing.git
 cd Recodeing
 cargo build --release -p recode --bin recode
 ./target/release/recode --doctor
-```
-
-### Try it with no API key
-
-```sh
-recode dashboard --demo   # the dashboard on 127.0.0.1, with scripted replies
-recode desktop --demo     # the same in its own window
 ```
 
 The Mac app is built with `scripts/build-macos-app.sh`; see [the Mac app](docs/DASHBOARD.md#the-mac-app).
@@ -235,6 +251,7 @@ There is also a local [Fumadocs site](docs-site/README.md) (`cd docs-site && npm
 - **Redaction is a second line, not a guarantee.** Known API keys, tokens, emails, IPs and home paths are scrubbed before anything is stored, searched, written to memory or exported. A secret in a format it doesn't know can get through.
 - **Checks don't replace review.** Receipts and `--verify-before-done` run real syntax, build and test checks. Read the diff before you merge or ship.
 - **Pressings are local.** Links open only on this Mac for now. The gallery runs pages in a sandboxed frame; see the [Pressings limits](docs/PRESSINGS.md#limits).
+- **What the installer changes.** One line in your shell's startup file (`RECODE_NO_MODIFY_PATH=1` skips it) and, on a Mac, `~/Applications/Recodeing.app`, which it replaces. The checksums come from the same GitHub release as the files, so they catch a broken download, not a tampered release. The Mac app is signed ad hoc, not notarized by Apple. Windows isn't supported.
 - **Benchmarks are one suite.** The numbers above are Sonnet runs on our own 62 tasks. See the caveats in [`RESULTS_V2.md`](RESULTS_V2.md).
 
 See [`docs/SAFETY.md`](docs/SAFETY.md) and [`SECURITY.md`](SECURITY.md) for the full picture.

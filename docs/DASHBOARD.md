@@ -21,7 +21,7 @@ cargo build --locked
 ```
 
 Open the private link printed in the terminal (or wait for `recode desktop` to open it automatically). Click **Try the demo**, send the suggested task,
-and answer the database question. You can also explore **Files** (`⌘L` to send highlighted code to Chat, `⌘S` to save), **History** (spawn isolated Git Worktree threads and click **Diff** / **Open PR**), or try the zero-install [Browser OS](https://new1direction.github.io/Recodeing/) (`?mode=web`). The demo answer is scripted: this checks the interface, not model
+and answer the database question. You can also explore **Files** (`⌘L` to send highlighted code to Chat, `⌘S` to save), **History** (spawn isolated Git Worktree threads and click **Diff** / **Open PR**), or try the zero-install [Browser OS](https://new1direction.github.io/Recodeing/app/) (`?mode=web`). The demo answer is scripted: this checks the interface, not model
 quality. No AI provider is contacted. The demo uses a separate temporary project and deletes it
 when the listener exits normally. Keep the launching terminal open; after the session ends, press
 Ctrl-C there to stop the listener. Add `--exit-after-session` to stop the listener automatically
@@ -79,7 +79,8 @@ are plain text in owner-only files, not in an operating-system keychain.
 
 ## The Mac app
 
-`scripts/build-macos-app.sh [output_dir] [binary_path]` builds `Recodeing.app`. The app is a small
+On a Mac, the [installer](../README.md#install) puts `Recodeing.app` in `~/Applications`. From a
+checkout, `scripts/build-macos-app.sh [output_dir] [binary_path]` builds it. The app is a small
 native window: it starts `recode dashboard`, shows it in its own window with its own Dock icon,
 and stops it when you quit. It does not need a browser. Opening the app while it is running
 brings its window forward.
@@ -98,6 +99,8 @@ the refraction in the liquid glass material, do not show. The window source is o
 needs the Swift compiler from Apple's command line tools. Without it the script builds a
 launcher that opens the dashboard in Chrome, Edge or Arc instead. The app is signed ad hoc and
 is not notarised, so a copy downloaded from elsewhere is blocked by macOS until you allow it.
+The installer's copy is not blocked: curl doesn't mark files as downloaded (checked: the installed
+app has no quarantine flag).
 Opening the Models panel, quitting and reopening were checked by hand on one Mac; file upload,
 downloads and the microphone button in the app window were not.
 
