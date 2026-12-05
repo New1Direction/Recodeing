@@ -1,15 +1,23 @@
 #!/bin/sh
-# Installs the latest Recodeing (`recode`) release for macOS or Linux.
+# Installs the latest Recodeing release for macOS or Linux: the `recode` command and, on a Mac,
+# the Recodeing app.
 #
 #   curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh
 #
+# `recode` goes in ~/.local/bin, and that folder is added to PATH in your shell's startup file
+# (one line, added once). On a Mac the app goes in ~/Applications, replacing an older copy.
+# Every download is checked against its SHA-256 checksum before anything is installed.
+#
 # Settings, all optional:
 #   RECODE_VERSION=v0.7.0      a release tag. Default: the latest release
-#   RECODE_INSTALL_DIR=~/bin   where to put the binary. Default: ~/.local/bin
+#   RECODE_INSTALL_DIR=~/bin   where to put `recode`. Default: ~/.local/bin
+#   RECODE_NO_MODIFY_PATH=1    leave shell startup files alone
+#   RECODE_NO_APP=1            on a Mac, install only the command
 set -eu
 
 REPO="New1Direction/Recodeing"
 INSTALL_DIR="${RECODE_INSTALL_DIR:-$HOME/.local/bin}"
+APP_DIR="$HOME/Applications"
 
 say() { printf '%s\n' "$*"; }
 fail() { printf 'recode install: %s\n' "$*" >&2; exit 1; }
@@ -36,14 +44,18 @@ target() {
   esac
 }
 
-download() { # url file
+fetch() { # url file; fails without stopping the install
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --retry 3 -o "$2" "$1" || fail "could not download $1"
+    curl -fsSL --retry 3 -o "$2" "$1"
   elif command -v wget >/dev/null 2>&1; then
-    wget -q -O "$2" "$1" || fail "could not download $1"
+    wget -q -O "$2" "$1"
   else
     fail "needs curl or wget"
   fi
+}
+
+download() { # url file
+  fetch "$1" "$2" || fail "could not download $1"
 }
 
 sha256_of() {
@@ -56,6 +68,94 @@ sha256_of() {
   fi
 }
 
+verify() { # archive checksum-file name
+  want=$(cut -d ' ' -f 1 "$2")
+  got=$(sha256_of "$1")
+  [ -n "$want" ] && [ "$want" = "$got" ] ||
+    fail "$3: checksum does not match (expected $want, got $got). Nothing was installed."
+}
+
+# Downloads and checks the Mac app into $work/app. Sets has_app=1 when it is ready to install.
+# A release without the app (or a failed download) installs the command alone; a bad checksum
+# stops everything.
+fetch_app() {
+  has_app=0
+  case "$t" in *-apple-darwin) ;; *) return 0 ;; esac
+  [ -z "${RECODE_NO_APP:-}" ] || return 0
+  if ! fetch "$base/recode-app-$t.tar.gz" "$work/app.tar.gz" 2>/dev/null ||
+    ! fetch "$base/recode-app-$t.sha256" "$work/app.sha256" 2>/dev/null; then
+    app_note="Only the command was installed: there is no Mac app in this release, or it could not be downloaded."
+    return 0
+  fi
+  verify "$work/app.tar.gz" "$work/app.sha256" "the Mac app"
+  mkdir "$work/app"
+  tar -xzf "$work/app.tar.gz" -C "$work/app"
+  [ -x "$work/app/Recodeing.app/Contents/MacOS/recode" ] ||
+    fail "the Mac app archive has no Recodeing.app. Nothing was installed."
+  has_app=1
+}
+
+# Moves the new app in beside the old one first, so the old copy is gone only for a moment.
+install_app() {
+  mkdir -p "$APP_DIR"
+  rm -rf "$APP_DIR/.Recodeing.app.installing"
+  mv "$work/app/Recodeing.app" "$APP_DIR/.Recodeing.app.installing"
+  rm -rf "$APP_DIR/Recodeing.app"
+  mv "$APP_DIR/.Recodeing.app.installing" "$APP_DIR/Recodeing.app"
+}
+
+startup_file() { # the file the user's shell reads at start
+  case "${SHELL:-}" in
+    */zsh) echo "${ZDOTDIR:-$HOME}/.zshrc" ;;
+    */bash) if [ "$(uname -s)" = Darwin ]; then echo "$HOME/.bash_profile"; else echo "$HOME/.bashrc"; fi ;;
+    */fish) echo "${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/recode.fish" ;;
+    *) echo "$HOME/.profile" ;;
+  esac
+}
+
+# Adds INSTALL_DIR to PATH in the shell's startup file, once. Prints what it did, or the line to
+# add by hand when it can't or shouldn't.
+setup_path() {
+  case ":$PATH:" in *":$INSTALL_DIR:"*) return 0 ;; esac
+  manual="  export PATH=\"$INSTALL_DIR:\$PATH\""
+  # A folder name with characters a shell expands is never written into a startup file.
+  case "$INSTALL_DIR" in
+    *[\"\$\`\\]* | *"
+"*) skip=1 ;;
+    *) skip=${RECODE_NO_MODIFY_PATH:-} ;;
+  esac
+  if [ -n "$skip" ]; then
+    say "$INSTALL_DIR is not on your PATH. Add this line to your shell's startup file:"
+    say "$manual"
+    return 0
+  fi
+  file=$(startup_file)
+  case "$file" in
+    *.fish) line="fish_add_path \"$INSTALL_DIR\"" ;;
+    *) line="export PATH=\"$INSTALL_DIR:\$PATH\"" ;;
+  esac
+  if grep -qsF "$line" "$file"; then
+    say "$INSTALL_DIR is already added to PATH in $file. Open a new terminal to use it."
+  elif { mkdir -p "$(dirname "$file")" && printf '\n# Added by the Recodeing installer\n%s\n' "$line" >>"$file"; } 2>/dev/null; then
+    say "Added $INSTALL_DIR to your PATH in $file. Open a new terminal to use it."
+  else
+    say "Could not write to $file, so $INSTALL_DIR is not on your PATH. Add this line to your shell's startup file:"
+    say "$manual"
+  fi
+}
+
+next_steps() {
+  say ""
+  say "Next:"
+  say "  recode setup             connect a model"
+  say "  recode                   start, in your project folder"
+  case "$t" in
+    *-apple-darwin) say "  recode desktop --demo    look around first, with no model" ;;
+    *) say "  recode dashboard --demo  look around first, with no model" ;;
+  esac
+  [ "$has_app" = 0 ] || say "Or open Recodeing from your Applications folder."
+}
+
 main() {
   t=$(target)
   version="${RECODE_VERSION:-latest}"
@@ -65,6 +165,7 @@ main() {
     base="https://github.com/$REPO/releases/download/$version"
   fi
   base="${RECODE_DOWNLOAD_URL:-$base}" # allows testing against a local copy of a release
+  app_note=""
 
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT INT TERM
@@ -72,22 +173,22 @@ main() {
   say "Downloading recode ($version) for $t"
   download "$base/recode-$t.tar.gz" "$work/recode.tar.gz"
   download "$base/recode-$t.sha256" "$work/recode.sha256"
-
-  want=$(cut -d ' ' -f 1 "$work/recode.sha256")
-  got=$(sha256_of "$work/recode.tar.gz")
-  [ -n "$want" ] && [ "$want" = "$got" ] || fail "checksum does not match (expected $want, got $got). Nothing was installed."
-
+  verify "$work/recode.tar.gz" "$work/recode.sha256" "recode"
   tar -xzf "$work/recode.tar.gz" -C "$work"
-  [ -f "$work/recode" ] || fail "the archive has no recode binary"
+  [ -f "$work/recode" ] || fail "the archive has no recode binary. Nothing was installed."
+  fetch_app
+
   mkdir -p "$INSTALL_DIR"
   chmod 755 "$work/recode"
   mv "$work/recode" "$INSTALL_DIR/recode"
-
   say "Installed $("$INSTALL_DIR/recode" --version 2>/dev/null || echo recode) to $INSTALL_DIR/recode"
-  case ":$PATH:" in
-    *":$INSTALL_DIR:"*) ;;
-    *) say "" && say "$INSTALL_DIR is not on your PATH. Add this to your shell profile:" && say "  export PATH=\"$INSTALL_DIR:\$PATH\"" ;;
-  esac
+  if [ "$has_app" = 1 ]; then
+    install_app
+    say "Installed the Recodeing app to $APP_DIR/Recodeing.app"
+  fi
+  [ -z "$app_note" ] || say "$app_note"
+  setup_path
+  next_steps
 }
 
 main "$@"
