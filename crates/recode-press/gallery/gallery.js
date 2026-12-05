@@ -253,11 +253,18 @@
     const chosen = Array.from(input.files || []);
     input.value = "";
     if (!chosen.length) return;
-    const items = chosen.map((f) => ({ name: f.name, relative: f.webkitRelativePath || "" }));
+    const all = chosen.map((f) => ({ name: f.name, relative: f.webkitRelativePath || "", file: f }));
+    const items = M.visibleUploads(all);
+    const hidden = all.length - items.length;
+    const left = hidden ? ` (leaving out ${hidden} hidden file${hidden === 1 ? "" : "s"})` : "";
+    if (!items.length) {
+      notice("Nothing to upload: every file chosen is hidden.", true);
+      return;
+    }
     const paths = M.placeUploads(items);
     try {
-      notice(`Uploading ${chosen.length} file${chosen.length === 1 ? "" : "s"}…`);
-      const files = await Promise.all(chosen.map(async (f, i) => ({ path: paths[i], base64: await readBase64(f) })));
+      notice(`Uploading ${items.length} file${items.length === 1 ? "" : "s"}${left}…`);
+      const files = await Promise.all(items.map(async (item, i) => ({ path: paths[i], base64: await readBase64(item.file) })));
       const published = await post("/api/pressings", { title: M.uploadTitle(items), files });
       notice("Published.");
       Object.assign(state, { kind: "all", deleted: false });

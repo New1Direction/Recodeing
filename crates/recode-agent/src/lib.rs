@@ -350,6 +350,7 @@ pub struct Agent {
     memory_dir: Option<PathBuf>,
     /// Pressings, when this session offers the Pressings tools.
     pressings: Option<Arc<pressings::Source>>,
+    pressings_server: Option<pressings::StartServer>,
     memory_index_snippet: Option<String>,
     memory_take: TakeId,
 }
@@ -557,6 +558,7 @@ impl Agent {
             skills: skills::Skills::default(),
             memory_dir: None,
             pressings: None,
+            pressings_server: None,
             memory_index_snippet: None,
             memory_take: TakeId::new(),
         })
@@ -703,6 +705,12 @@ impl Agent {
     /// made if needed, only when a Pressings tool first runs.
     pub fn set_pressings_folder(&mut self, data: PathBuf) {
         self.pressings = Some(Arc::new(pressings::Source::folder(data)));
+    }
+
+    /// Start the Pressings server, if it is not running, before each Pressings call that can
+    /// return a link. If it cannot start, the call still runs and its result says so.
+    pub fn set_pressings_server(&mut self, start: pressings::StartServer) {
+        self.pressings_server = Some(start);
     }
 
     /// Enable or disable UltraSpeed mode: adds a terse parallel-execution directive to the

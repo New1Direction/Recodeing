@@ -67,7 +67,8 @@ clients send it once when they connect, and both work.
 
 ## The gallery
 
-The sidebar has **New** (ask an agent, upload files or a folder), **All** and each kind with
+The sidebar has **New** (ask an agent, upload files or a folder; hidden files such as
+`.DS_Store` are left out), **All** and each kind with
 counts, the eight most recent pages, **Deleted**, and **Stop serving**. Each card shows the page's
 title, its kind, when it last changed and that it is private to this Mac.
 
@@ -149,5 +150,8 @@ To remove every pressing, stop the server and delete `<data>/pressings/`.
 - A page's files are served whole from memory, so a very large file takes memory while it loads.
 - One read through `read_pressing` returns at most 256 KiB; a single longer line is cut.
 - Republishing can grow a pressing past 256 files, because the limit counts one publish.
+- A publish from files never reads Recodeing's data folder or files whose names look like they
+  hold secrets (`.env`, `id_ed25519`, `*.pem` and the like). The check is by name and place, so a
+  secret in an ordinary-looking file is not caught.
 - An MCP client that sends no name is recorded as `an MCP client`. The name is whatever the
   client says; it is a label, not proof of who made the page.

@@ -134,6 +134,28 @@ fn autostart() -> bool {
     std::env::var("RECODE_PRESS_AUTOSTART").as_deref() != Ok("0")
 }
 
+/// Whether Recodeing's agent starts the server before a Pressings call. Never for a scripted
+/// (`--mock`) run, whose temporary home would keep a server running after it ends.
+fn agent_starts_server(mock: bool, autostart: bool) -> bool {
+    autostart && !mock
+}
+
+/// What Recodeing's agent runs before a Pressings call, so the link in its result opens: start
+/// the server for `data` if it isn't running. `None` when it should start nothing.
+pub(super) fn agent_server(
+    data: PathBuf,
+    mock: bool,
+) -> Option<Arc<dyn Fn() -> Result<(), String> + Send + Sync>> {
+    if !agent_starts_server(mock, autostart()) {
+        return None;
+    }
+    Some(Arc::new(move || {
+        start(&data)
+            .map(|_| ())
+            .map_err(|error| format!("{error:#}"))
+    }))
+}
+
 /// What the dashboard does about Pressings when it starts.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum DashboardPressings {
@@ -339,7 +361,20 @@ fn default_title(paths: &[PathBuf]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DashboardPressings, dashboard_plan};
+    use super::{DashboardPressings, agent_starts_server, dashboard_plan};
+
+    #[test]
+    fn the_agent_starts_pressings_only_for_a_real_session() {
+        assert!(agent_starts_server(false, true));
+        assert!(
+            !agent_starts_server(true, true),
+            "a scripted run leaves no server behind"
+        );
+        assert!(
+            !agent_starts_server(false, false),
+            "RECODE_PRESS_AUTOSTART=0 is respected"
+        );
+    }
 
     #[test]
     fn the_dashboard_starts_pressings_only_for_a_real_session() {

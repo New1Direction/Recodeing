@@ -438,12 +438,18 @@ covers the gallery.
 
 Each version the agent makes names the model as its author, such as `Recodeing (claude-opus-5-5)`.
 The gate checks every call; the files a publish reads count as reads, so `gate.deny_secret_reads`
-stops a publish that would read a secret file.
+stops a publish that would read a secret file. Before a call that can return a link, Recodeing
+starts the Pressings server if it isn't running, so the link opens; if the server cannot start,
+the result says so. `--mock` runs and `RECODE_PRESS_AUTOSTART=0` start nothing.
 
 Limits: the tools are offered in a normal session, not to swarm roles or helpers. The agent
 cannot confirm a delete or share a page. A page is sandboxed: it runs scripts but cannot reach
 the gallery, other pressings or your files, and loads code only from the hosts the guide names.
-Links open only on this Mac. The Pressings folder is opened on the first Pressings call, so a
+Links open only on this Mac. A publish never reads files from Recodeing's data folder (its
+keys, history and the Pressings folder) or files whose names look like they hold secrets
+(`.env`, `id_ed25519`, `*.pem` and the like), and checks every size before reading anything.
+Page text, titles and authors that the tools return were written by agents or uploads, and the
+tools tell the model they are data. The Pressings folder is opened on the first Pressings call, so a
 session that publishes nothing leaves nothing on disk; if it cannot be opened, that call fails
 with the reason.
 

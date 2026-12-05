@@ -1,6 +1,6 @@
 //! Publishing: a first publish makes version 1; a republish names the version it replaces.
 
-use crate::files::{self, INDEX, MAX_FILE_BYTES, MAX_FILES, MAX_PAGE_BYTES, MAX_PUBLISH_BYTES};
+use crate::files::{self, INDEX, MAX_FILES, MAX_PUBLISH_BYTES};
 use crate::{Press, PressError, PressingId, blobs, now_ms};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -140,11 +140,7 @@ fn check_files(new: &[NewFile], first: bool) -> Result<(), PressError> {
         if !seen.insert(file.path.as_str()) {
             return Err(PressError::Invalid(format!("{} appears twice", file.path)));
         }
-        let limit = if file.path == INDEX {
-            MAX_PAGE_BYTES
-        } else {
-            MAX_FILE_BYTES
-        };
+        let limit = files::size_limit(&file.path);
         if file.bytes.len() > limit {
             return Err(PressError::TooLarge(format!(
                 "{} is {} bytes; the limit is {limit}",

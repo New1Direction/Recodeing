@@ -15,6 +15,15 @@ pub const MAX_PATH_BYTES: usize = 255;
 /// The page every version opens with.
 pub const INDEX: &str = "index.html";
 
+/// The largest a file served at `path` may be: index.html has its own, smaller limit.
+pub fn size_limit(path: &str) -> usize {
+    if path == INDEX {
+        MAX_PAGE_BYTES
+    } else {
+        MAX_FILE_BYTES
+    }
+}
+
 /// A path inside a version: relative, `/`-separated, no empty, `.` or `..` segment, no segment
 /// starting with `.`, no backslash or NUL, at most 255 bytes.
 pub fn validate_path(path: &str) -> Result<(), PressError> {

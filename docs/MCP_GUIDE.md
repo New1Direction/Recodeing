@@ -188,9 +188,11 @@ covers the gallery and the server.
 
 Limits: an agent can publish, edit, read and list pressings, and ask for one to be deleted. It
 cannot confirm a delete or share a page: the person does those in the gallery. `publish_pressing`
-reads files from absolute paths with the agent's own permissions, as its host allows; it refuses
-files inside the Pressings folder and any file that holds the gallery token. Links work only on
-this Mac.
+reads files from absolute paths with the permissions of the `recode press mcp` process, not the
+agent's: its host's file rules never see those paths. It checks every file's size before reading
+any, and refuses files in Recodeing's data folder (its keys, history and the Pressings folder),
+files whose names look like they hold secrets (`.env`, `id_ed25519`, `*.pem` and the like), and
+any file that holds the gallery token. Links work only on this Mac.
 
 ## Limits
 

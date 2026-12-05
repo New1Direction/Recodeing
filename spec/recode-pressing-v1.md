@@ -38,7 +38,11 @@ Every input is a JSON object. A field the tool does not define is an error.
 - `content` and `files` together are an error.
 - A first publish must include `index.html`.
 - A republish keeps every file it does not name or remove.
-- No file may be read from inside the Pressings folder.
+- Every file's size is checked against the limits before any file is read.
+- No file may be read from the host's data folder, which holds the Pressings folder, the host's
+  keys and its history, or from a path with a part that names secrets (`.env`, `.ssh`,
+  `id_ed25519`, `secrets.json`, `*.pem` and the like). A file that holds the gallery token is
+  refused.
 
 ### `edit_pressing`
 

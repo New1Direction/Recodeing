@@ -2,6 +2,7 @@
 
 mod delete;
 mod edit;
+mod errors;
 mod instance;
 mod mcp;
 mod ops;

@@ -76,6 +76,14 @@
     return paths;
   }
 
+  /**
+   * The items of an upload that can be published: no hidden file (.DS_Store) and nothing inside a
+   * hidden folder (.git). The same items come back, so whatever they carry stays with them.
+   */
+  function visibleUploads(items) {
+    return items.filter((item) => !(item.relative || item.name).split("/").some((part) => part.startsWith(".")));
+  }
+
   /** A title for an upload: the folder's name, or the first file's name without its extension. */
   function uploadTitle(items) {
     if (!items.length) return "Untitled";
@@ -93,7 +101,7 @@
 
   const api = {
     relativeTime, cardMeta, tokenFromHash, sidebarCounts, modeFromColor, placeUploads, uploadTitle,
-    versionCaption,
+    versionCaption, visibleUploads,
   };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.PressingsModel = api;

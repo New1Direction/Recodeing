@@ -111,3 +111,18 @@ test("a version's caption says it is live even when it has a label", () => {
   assert.equal(model.versionCaption({ number: 1, label: "draft" }, 2), "draft");
   assert.equal(model.versionCaption({ number: 1, label: "" }, 2), "");
 });
+
+test("an upload leaves out hidden files such as .DS_Store", () => {
+  // Finder leaves .DS_Store in folders it opens; the server refuses any path starting with a dot.
+  const folder = [
+    { name: "index.html", relative: "site/index.html" },
+    { name: ".DS_Store", relative: "site/.DS_Store" },
+    { name: "HEAD", relative: "site/.git/HEAD" },
+    { name: "app.css", relative: "site/css/app.css" },
+  ];
+  const kept = model.visibleUploads(folder);
+  assert.deepEqual(kept.map((item) => item.relative), ["site/index.html", "site/css/app.css"]);
+  assert.equal(kept[0], folder[0], "the same items come back, so their files stay with them");
+  assert.deepEqual(model.placeUploads(kept), ["index.html", "css/app.css"]);
+  assert.deepEqual(model.visibleUploads([{ name: ".env", relative: "" }]), []);
+});

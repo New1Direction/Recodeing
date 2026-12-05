@@ -2821,6 +2821,7 @@ dependencies = [
  "hegeltest",
  "hex",
  "percent-encoding",
+ "recode-core",
  "reqwest",
  "rmcp",
  "rusqlite",

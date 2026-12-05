@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+recode-core.workspace = true
 axum.workspace = true
 base64.workspace = true
 getrandom.workspace = true

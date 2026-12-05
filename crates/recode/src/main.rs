@@ -2574,6 +2574,9 @@ async fn run_cli() -> Result<()> {
     // Pressings opens its folder on the first Pressings call, so a run that publishes nothing
     // (or is refused before it starts) leaves nothing on disk.
     if let Ok(dirs) = Dirs::from_env() {
+        if let Some(start) = press::agent_server(dirs.data.clone(), args.mock.is_some()) {
+            agent.set_pressings_server(start);
+        }
         agent.set_pressings_folder(dirs.data);
     }
     if !use_tui {

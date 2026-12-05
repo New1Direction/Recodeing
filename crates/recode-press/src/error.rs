@@ -35,3 +35,23 @@ pub enum PressError {
     #[error("database error: {0}")]
     Sql(#[from] rusqlite::Error),
 }
+
+impl recode_core::Coded for PressError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::NotFound => "pressings_not_found",
+            Self::Conflict { .. } => "pressings_conflict",
+            Self::MissingBase { .. } => "pressings_missing_base",
+            Self::Invalid(_) => "pressings_invalid",
+            Self::TooLarge(_) => "pressings_too_large",
+            Self::NotHtml => "pressings_not_html",
+            Self::NotText { .. } => "pressings_not_text",
+            Self::Newer { .. } => "pressings_store_too_new",
+            Self::NotPressings => "pressings_store_foreign",
+            Self::Edit(error) => error.code(),
+            Self::Server(_) => "pressings_server",
+            Self::Io(_) => "pressings_io",
+            Self::Sql(_) => "pressings_db",
+        }
+    }
+}

@@ -175,3 +175,51 @@ async fn the_pressings_folder_is_made_only_when_a_tool_runs() {
     let press = Press::open(data.path()).unwrap();
     assert_eq!(press.list(&ListFilter::default()).unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn a_publish_makes_sure_the_pressings_server_is_running_first() {
+    // Otherwise, after a reboot or "Stop serving", the link in the result points at nothing.
+    let dir = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut agent = Agent::new(
+        provider(json!({"title": "Served", "content": PAGE})),
+        "mock",
+        dir.path(),
+        dir.path(),
+    )
+    .unwrap();
+    agent.set_pressings_folder(data.path().to_path_buf());
+    let counted = starts.clone();
+    agent.set_pressings_server(Arc::new(move || {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }));
+    let results = run(&mut agent).await;
+    assert!(!results[0].0, "{}", results[0].1);
+    assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_server_that_cannot_start_is_said_beside_the_publish() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let mut agent = Agent::new(
+        provider(json!({"title": "Unserved", "content": PAGE})),
+        "mock",
+        dir.path(),
+        dir.path(),
+    )
+    .unwrap();
+    agent.set_pressings_folder(data.path().to_path_buf());
+    agent.set_pressings_server(Arc::new(|| Err("the port is taken".to_owned())));
+    let results = run(&mut agent).await;
+    assert!(!results[0].0, "{}", results[0].1);
+    assert!(
+        results[0].1.contains("could not start") && results[0].1.contains("the port is taken"),
+        "{}",
+        results[0].1
+    );
+    let press = Press::open(data.path()).unwrap();
+    assert_eq!(press.list(&ListFilter::default()).unwrap().len(), 1);
+}

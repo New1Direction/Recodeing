@@ -34,6 +34,17 @@ pub enum EditError {
     TooLarge,
 }
 
+impl recode_core::Coded for EditError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Empty { .. } => "pressings_edit_empty",
+            Self::NotFound { .. } => "pressings_edit_not_found",
+            Self::Ambiguous { .. } => "pressings_edit_ambiguous",
+            Self::TooLarge => "pressings_edit_too_large",
+        }
+    }
+}
+
 /// An edit of one file, made against the live version.
 #[derive(Clone, Debug)]
 pub struct EditRequest {

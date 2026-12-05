@@ -13,6 +13,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
+/// Starts the Pressings server if it is not running, so links in results open. Set by the
+/// program that hosts the agent; it runs off the async threads.
+pub type StartServer = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+
 /// Where the agent's pressings go: a store already open, or Recodeing's data folder, whose
 /// `pressings/` is opened (and made) on the first Pressings call. A session that publishes
 /// nothing leaves nothing on disk.
@@ -125,15 +129,28 @@ impl Agent {
         let author = format!("Recodeing ({})", self.model);
         let name = call.name.clone();
         let input = call.input.clone();
+        let start = self
+            .pressings_server
+            .clone()
+            .filter(|_| name != "pressing_guide");
         let outcome = tokio::task::spawn_blocking(move || {
+            // Before the call, so the link in its result points at a running server.
+            let not_started = start.and_then(|start| start().err());
             let press = source.press()?;
-            ops::call(&press, &name, input, &author).map_err(|error| error.0)
+            let value = ops::call(&press, &name, input, &author).map_err(|error| error.0)?;
+            Ok::<_, String>((value, not_started))
         })
         .await;
         Ok(match outcome {
-            Ok(Ok(value)) => {
-                let text =
+            Ok(Ok((value, not_started))) => {
+                let mut text =
                     serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
+                if let Some(reason) = not_started {
+                    text.push_str(&format!(
+                        "\n\nThe Pressings server could not start ({reason}), so links will not \
+                         open until `recode press serve` runs."
+                    ));
+                }
                 ToolOutput::ok(text).with_data(value)
             }
             Ok(Err(error)) => ToolOutput::error(error),

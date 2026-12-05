@@ -3,13 +3,13 @@
 //! them, and no result or error ever carries the gallery token.
 
 use crate::edit::{Edit, EditRequest};
-use crate::files::{self, MAX_FILE_BYTES};
+use crate::files::{self, MAX_FILES, MAX_PUBLISH_BYTES};
 use crate::read::ListFilter;
 use crate::{Kind, NewFile, Press, PressError, PressingId, PublishRequest, Published, csp};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const DEFAULT_READ_LINES: usize = 2000;
 const DEFAULT_LIST: usize = 50;
@@ -154,48 +154,41 @@ fn publish(press: &Press, input: PublishInput, author: &str) -> Result<Value, Op
     Ok(result(press, &published))
 }
 
-/// Read each file an agent named. Paths must be absolute, and none may lie inside the
-/// Pressings folder, which holds the gallery token.
+/// Read each file an agent named. Every path, size and limit is checked from the file system's
+/// metadata before any file is read, so a publish over the limits costs no memory. Paths must be
+/// absolute, and none may lie in Recodeing's data folder (its keys, history and the gallery
+/// token) or look like it holds secrets.
 fn read_files(dir: &Path, list: &[FileInput]) -> Result<Vec<NewFile>, OpError> {
+    if list.len() > MAX_FILES {
+        return Err(OpError(format!(
+            "{} files; the limit is {MAX_FILES} per publish",
+            list.len()
+        )));
+    }
     let own = dir.canonicalize().map_err(PressError::from)?;
+    let mut found = Vec::with_capacity(list.len());
+    let mut total = 0_u64;
+    for (n, file) in list.iter().enumerate() {
+        let (real, size) = check_file(n, file, &own)?;
+        total += size;
+        found.push(real);
+    }
+    if total > MAX_PUBLISH_BYTES as u64 {
+        return Err(OpError(format!(
+            "{total} bytes in one publish; the limit is {MAX_PUBLISH_BYTES}"
+        )));
+    }
     // A copy of the token elsewhere passes the folder check, so the bytes are checked too.
     let token = std::fs::read_to_string(dir.join("gallery.token"))
         .ok()
         .map(|text| text.trim().to_owned())
         .filter(|text| !text.is_empty());
     list.iter()
+        .zip(found)
         .enumerate()
-        .map(|(n, file)| {
-            let path = Path::new(&file.path);
-            if !path.is_absolute() {
-                return Err(OpError(format!(
-                    "files[{n}].path must be an absolute path on this machine, not {:?}",
-                    file.path
-                )));
-            }
-            let cannot = |e: std::io::Error| {
-                OpError(format!("files[{n}].path: cannot read {}: {e}", file.path))
-            };
-            let real = path.canonicalize().map_err(cannot)?;
-            if real.starts_with(&own) {
-                return Err(OpError(format!(
-                    "files[{n}].path is inside the Pressings folder, which pages cannot read from"
-                )));
-            }
-            let meta = std::fs::metadata(&real).map_err(cannot)?;
-            if !meta.is_file() {
-                return Err(OpError(format!(
-                    "files[{n}].path is not a file: {}",
-                    file.path
-                )));
-            }
-            if meta.len() > MAX_FILE_BYTES as u64 {
-                return Err(OpError(format!(
-                    "files[{n}] is {} bytes; the limit is {MAX_FILE_BYTES}",
-                    meta.len()
-                )));
-            }
-            let bytes = std::fs::read(&real).map_err(cannot)?;
+        .map(|(n, (file, real))| {
+            let bytes = std::fs::read(&real)
+                .map_err(|e| OpError(format!("files[{n}].path: cannot read {}: {e}", file.path)))?;
             if token
                 .as_deref()
                 .is_some_and(|token| holds(&bytes, token.as_bytes()))
@@ -210,6 +203,58 @@ fn read_files(dir: &Path, list: &[FileInput]) -> Result<Vec<NewFile>, OpError> {
             })
         })
         .collect()
+}
+
+/// Where `files[n]` really is and how big it is, or why it may not be published. `own` is the
+/// Pressings folder; its parent is Recodeing's data folder.
+fn check_file(n: usize, file: &FileInput, own: &Path) -> Result<(PathBuf, u64), OpError> {
+    let path = Path::new(&file.path);
+    if !path.is_absolute() {
+        return Err(OpError(format!(
+            "files[{n}].path must be an absolute path on this machine, not {:?}",
+            file.path
+        )));
+    }
+    let cannot =
+        |e: std::io::Error| OpError(format!("files[{n}].path: cannot read {}: {e}", file.path));
+    let real = path.canonicalize().map_err(cannot)?;
+    if real.starts_with(own) {
+        return Err(OpError(format!(
+            "files[{n}].path is inside the Pressings folder, which pages cannot read from"
+        )));
+    }
+    if own.parent().is_some_and(|data| real.starts_with(data)) {
+        return Err(OpError(format!(
+            "files[{n}].path is inside Recodeing's data folder, which holds its keys and history; \
+             pages cannot read from it"
+        )));
+    }
+    if let Some(name) = real
+        .components()
+        .map(|part| part.as_os_str())
+        .find(|name| recode_core::paths::sensitive_project_component(name))
+    {
+        return Err(OpError(format!(
+            "files[{n}].path looks like it holds secrets ({}); such files are never published",
+            name.to_string_lossy()
+        )));
+    }
+    let meta = std::fs::metadata(&real).map_err(cannot)?;
+    if !meta.is_file() {
+        return Err(OpError(format!(
+            "files[{n}].path is not a file: {}",
+            file.path
+        )));
+    }
+    let limit = files::size_limit(&file.served_as);
+    if meta.len() > limit as u64 {
+        return Err(OpError(format!(
+            "{} is {} bytes; the limit is {limit}",
+            file.served_as,
+            meta.len()
+        )));
+    }
+    Ok((real, meta.len()))
 }
 
 fn holds(bytes: &[u8], needle: &[u8]) -> bool {
