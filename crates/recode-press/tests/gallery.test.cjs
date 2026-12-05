@@ -126,3 +126,14 @@ test("an upload leaves out hidden files such as .DS_Store", () => {
   assert.deepEqual(model.placeUploads(kept), ["index.html", "css/app.css"]);
   assert.deepEqual(model.visibleUploads([{ name: ".env", relative: "" }]), []);
 });
+
+test("the page frame lets a page run scripts and nothing else", () => {
+  // Without allow-same-origin, whatever loads in the frame (even the gallery itself, if a page
+  // sends its frame there) runs in an opaque origin and cannot reach the gallery's stored key.
+  const html = fs.readFileSync(path.join(__dirname, "..", "gallery", "index.html"), "utf8");
+  const frame = /<iframe\b[^>]*\bid="frame"[^>]*>/.exec(html);
+  assert.ok(frame, "the page frame is in index.html");
+  const sandbox = /\bsandbox="([^"]*)"/.exec(frame[0]);
+  assert.ok(sandbox, "the page frame has a sandbox attribute");
+  assert.deepEqual(sandbox[1].split(/\s+/).filter(Boolean), ["allow-scripts"]);
+});

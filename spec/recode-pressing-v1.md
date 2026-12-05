@@ -151,6 +151,11 @@ Without `allow-same-origin` the page has an opaque origin. It cannot read the ga
 or another pressing, and it keeps no cookies or storage. Its own files are served with
 `Access-Control-Allow-Origin: *`, so its `fetch` calls can read them.
 
+A gallery that shows a page in a frame gives the frame `sandbox="allow-scripts"` and nothing
+more. Whatever the frame then loads, including the gallery's own address, runs in an opaque
+origin and cannot reach the gallery's key or storage. Inside such a frame a page cannot open a
+new tab or navigate away.
+
 `?theme=light` or `?theme=dark` on the page's URL sets `data-theme` on its `<html>`.
 
 ## Limits
