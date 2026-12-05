@@ -99,10 +99,16 @@ between runs, and holds a lock so a second one does not start.
 
 Pages are served at `http://127.0.0.1:<port>/p/<id>/v/<version>/` with a
 `Content-Security-Policy` that sandboxes them: a page runs its scripts in an origin of its own,
-so it cannot read the gallery, its key, its API or another pressing, and it keeps no cookies or
-storage. It may `fetch` its own pressing's files and nothing else, and load scripts, styles and
-fonts from a short list of well-known hosts, which `pressing_guide` names. The contract has the
-whole policy.
+so it cannot read the gallery, its key or its API, and it keeps no cookies or storage. It may
+`fetch` its own pressing's files and nothing else, and load scripts, styles and fonts from a short
+list of well-known hosts, which `pressing_guide` names. The contract has the whole policy.
+
+Pages are not walled off from each other. A page that knows another pressing's id can load that
+pressing's scripts, styles, images and fonts, and those scripts then run inside the page, along
+with any data they carry. It cannot `fetch` the other pressing's files, but since every page's
+files are served to any origin, it can read the pixels of the other pressing's images and the rules
+of its style sheets. Ids are 128 random bits, so a page has to be given one: by its author, or by
+text it was built from.
 
 In the gallery the page's frame is sandboxed as well, to scripts only. Whatever loads in that
 frame runs in an opaque origin, so a page that sends its frame to the gallery's own address cannot
@@ -147,6 +153,7 @@ To remove every pressing, stop the server and delete `<data>/pressings/`.
 - Local only. Links open only on this Mac; `url.tailnet` is always `null` until Tailscale
   support arrives in slice 2.
 - The only kind is `page`.
+- A page that knows another pressing's id can run that pressing's scripts (see above).
 - Inside the gallery a page's links do nothing when they leave the page or open a new tab; open
   the page in a new window to follow them.
 - No sharing, comments or pictures of pages yet (slice 3). A card shows the page's title where

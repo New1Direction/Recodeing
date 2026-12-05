@@ -444,7 +444,8 @@ the result says so. `--mock` runs and `RECODE_PRESS_AUTOSTART=0` start nothing.
 
 Limits: the tools are offered in a normal session, not to swarm roles or helpers. The agent
 cannot confirm a delete or share a page. A page is sandboxed: it runs scripts but cannot reach
-the gallery, other pressings or your files, and loads code only from the hosts the guide names.
+the gallery or your files, and loads code only from the hosts the guide names and from this Mac's
+Pressings server. A page that knows another pressing's id can run that pressing's scripts.
 Links open only on this Mac. A publish never reads files from Recodeing's data folder (its
 keys, history and the Pressings folder) or files whose names look like they hold secrets
 (`.env`, `id_ed25519`, `*.pem` and the like), and checks every size before reading anything.

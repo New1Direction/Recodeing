@@ -28,8 +28,10 @@ pub const FONT_HOSTS: &[&str] = &[
 ];
 
 /// The `Content-Security-Policy` of every file a pressing serves. `sandbox` without
-/// `allow-same-origin` gives the page an opaque origin: it cannot read the gallery, its API or
-/// another pressing, and it cannot keep cookies or storage.
+/// `allow-same-origin` gives the page an opaque origin: it cannot read the gallery or its API,
+/// and it cannot keep cookies or storage. `'self'` is the whole server, so a page that knows
+/// another pressing's id can still load and run that pressing's scripts; only `connect-src` is
+/// held to the page's own files.
 ///
 /// `own_files` is the pressing's folder, `http://127.0.0.1:<port>/p/<id>/`, and the only place
 /// the page may `fetch` from. It is named rather than written `'self'`: WebKit matches `'self'`

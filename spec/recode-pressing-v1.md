@@ -147,8 +147,13 @@ form-action 'none'; frame-ancestors 'self' http://127.0.0.1:*
 any version's files of its own pressing and nothing else. It is named rather than written
 `'self'` because WebKit matches `'self'` in `connect-src` against nothing for a sandboxed page.
 
-Without `allow-same-origin` the page has an opaque origin. It cannot read the gallery, its API
-or another pressing, and it keeps no cookies or storage. Its own files are served with
+Without `allow-same-origin` the page has an opaque origin. It cannot read the gallery or its
+API, and it keeps no cookies or storage. It is not walled off from other pressings: `'self'` in
+`script-src`, `style-src`, `img-src`, `font-src`, `media-src` and `worker-src` is the whole server,
+so a page that knows another pressing's id can load that pressing's scripts, styles, images and
+fonts, and the scripts run inside the page. With `Access-Control-Allow-Origin: *` it can also
+read the other pressing's images and style sheets it loads with `crossorigin`. Only `fetch` is held
+to the page's own files. Its own files are served with
 `Access-Control-Allow-Origin: *`, so its `fetch` calls can read them.
 
 A gallery that shows a page in a frame gives the frame `sandbox="allow-scripts"` and nothing
