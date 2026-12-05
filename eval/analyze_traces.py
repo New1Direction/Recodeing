@@ -311,12 +311,18 @@ def analyze_trials_matrix(run_dir: Path) -> dict:
                         fallback_causes[item] += 1
 
     pass_pct = (100.0 * passed / total) if total else 0.0
-    avg_calls = (sum(r.get("tool_calls", 0) for r in rows) / total) if total else 0.0
+    # A null tool_calls was not observed (run_matrix records Codex's as null): leave it out.
+    known_calls = [r["tool_calls"] for r in rows if r.get("tool_calls") is not None]
+    unknown_calls = total - len(known_calls)
+    avg_calls = (sum(known_calls) / len(known_calls)) if known_calls else None
+    avg_calls_text = "unknown" if avg_calls is None else f"{avg_calls:.1f}"
+    if unknown_calls and known_calls:
+        avg_calls_text += f" ({unknown_calls} trial(s) unknown)"
     lines = [
         f"# Matrix Failure Analysis: {run_dir.name}",
         "",
         f"- **Pass rate**: {passed}/{total} ({pass_pct:.1f}%)",
-        f"- **Avg tool calls/trial**: {avg_calls:.1f}",
+        f"- **Avg tool calls/trial**: {avg_calls_text}",
         f"- **execute_command calls**: {shell_calls_total} (`{shell_writes_total}` with detected shell writes)",
         f"- **search_code truncation / redactions**: {search_truncated_total}/{search_calls_total} truncated, {search_redactions_total} redaction markers",
         "",
@@ -335,7 +341,8 @@ def analyze_trials_matrix(run_dir: Path) -> dict:
         "passed": passed,
         "total": total,
         "pass_rate_pct": round(pass_pct, 1),
-        "avg_tool_calls": round(avg_calls, 1),
+        "avg_tool_calls": None if avg_calls is None else round(avg_calls, 1),
+        "unknown_tool_calls": unknown_calls,
         "top_failing_tasks": dict(failed_counter.most_common(10)),
         "shell_calls": shell_calls_total,
         "shell_writes_detected": shell_writes_total,

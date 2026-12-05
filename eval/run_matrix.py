@@ -4,6 +4,7 @@ import argparse
 import concurrent.futures
 import json
 import os
+import queue
 import random
 import shutil
 import signal
@@ -12,9 +13,12 @@ import sys
 import tempfile
 import threading
 import time
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import IO
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
@@ -55,6 +59,12 @@ USAGE_LIMIT_PATTERNS = (
     "purchase more credits",
     "quota exceeded",
 )
+# How long a harness that closed its output gets to exit before its process group is killed.
+PROC_EXIT_GRACE_S = 5
+# How often an idle output reader checks whether it should stop waiting.
+LINE_POLL_S = 0.2
+STDERR_TAIL_LINES = 200
+TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
 
 
 @dataclass(frozen=True)
@@ -493,6 +503,249 @@ def _run_claude_code_trial(
     return metrics
 
 
+def _parse_event_line(raw_line: str) -> dict | None:
+    line = raw_line.strip()
+    if not line.startswith("{"):
+        return None
+    try:
+        ev = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    return ev if isinstance(ev, dict) else None
+
+
+class _Watchdog:
+    """Kills a process group after `timeout_s` and says when to stop waiting for its output."""
+
+    def __init__(self, proc: subprocess.Popen, timeout_s: float) -> None:
+        self._proc = proc
+        self._fired_at: float | None = None
+        self._timer = threading.Timer(timeout_s, self._fire)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def _fire(self) -> None:
+        self._fired_at = time.monotonic()
+        _kill_proc_tree(self._proc)
+
+    @property
+    def fired(self) -> bool:
+        return self._fired_at is not None
+
+    def output_overdue(self) -> bool:
+        """True once the kill is a grace period old. A process outside the killed group (a
+        daemonised server, say) can hold the pipe open; the runner stops waiting for it."""
+        return self._fired_at is not None and time.monotonic() - self._fired_at > PROC_EXIT_GRACE_S
+
+    def cancel(self) -> None:
+        self._timer.cancel()
+
+
+class _PipeReader:
+    """Reads a pipe line by line on its own thread, so a read that never returns cannot hold
+    up the runner. Subclasses decide what to keep."""
+
+    def __init__(self, stream: IO[str]) -> None:
+        self._stream = stream
+        self._thread = threading.Thread(target=self._read, daemon=True)
+        self._thread.start()
+
+    def _read(self) -> None:
+        try:
+            for line in self._stream:
+                self._take(line)
+        except (OSError, ValueError) as exc:
+            self._take(f"[runner could not read the pipe: {exc}]\n")
+        finally:
+            self._done()
+
+    def _take(self, line: str) -> None:
+        raise NotImplementedError
+
+    def _done(self) -> None:
+        pass
+
+    def finish(self, wait_s: float) -> None:
+        """Wait briefly for the reader, then close the pipe unless a read is still blocked on
+        it (closing it then would wait for that read)."""
+        self._thread.join(timeout=wait_s)
+        if not self._thread.is_alive():
+            self._stream.close()
+
+
+class _LineQueue(_PipeReader):
+    """Hands a pipe's lines to the runner's thread as they arrive."""
+
+    def __init__(self, stream: IO[str]) -> None:
+        self._queue: queue.Queue[str | None] = queue.Queue()
+        super().__init__(stream)
+
+    def _take(self, line: str) -> None:
+        self._queue.put(line)
+
+    def _done(self) -> None:
+        self._queue.put(None)
+
+    def lines(self, should_stop: Callable[[], bool]) -> Iterator[str]:
+        """Yield lines until the pipe closes or `should_stop()` turns true."""
+        while not should_stop():
+            try:
+                line = self._queue.get(timeout=LINE_POLL_S)
+            except queue.Empty:
+                continue
+            if line is None:
+                return
+            yield line
+
+
+class _TailKeeper(_PipeReader):
+    """Drains a pipe, keeping only its last lines (for error messages)."""
+
+    def __init__(self, stream: IO[str], keep_last: int) -> None:
+        self._tail: deque[str] = deque(maxlen=keep_last)
+        self._lock = threading.Lock()
+        super().__init__(stream)
+
+    def _take(self, line: str) -> None:
+        with self._lock:
+            self._tail.append(line)
+
+    def text(self) -> str:
+        with self._lock:
+            return "".join(self._tail)
+
+
+def _finish_readers(readers: Iterable[_PipeReader], wait_s: float) -> None:
+    """Give all readers one shared grace period to see their pipes close."""
+    deadline = time.monotonic() + wait_s
+    for reader in readers:
+        reader.finish(max(0.0, deadline - time.monotonic()))
+
+
+def _wait_then_kill(proc: subprocess.Popen) -> None:
+    """Give a process that closed its output time to exit, then kill its process group."""
+    try:
+        proc.wait(timeout=PROC_EXIT_GRACE_S)
+        return
+    except subprocess.TimeoutExpired:
+        _kill_proc_tree(proc)
+    try:
+        proc.wait(timeout=PROC_EXIT_GRACE_S)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _codex_shell_result(item: object) -> tuple[str, dict, str, bool] | None:
+    """Map a finished `codex exec --json` item to what `_maybe_trigger_mutation` takes.
+
+    Codex reports shell commands as `command_execution` items; they go in as `Bash`, as Claude
+    Code's shell calls do. No other Codex item can match a mutation trigger, so they give None.
+    Item shapes: codex-rs/exec/src/exec_events.rs (rust-v0.172.0).
+    """
+    if not isinstance(item, dict) or item.get("type") != "command_execution":
+        return None
+    exit_code = item.get("exit_code")
+    is_error = item.get("status") != "completed" or exit_code not in (None, 0)
+    args_obj = {"command": str(item.get("command") or "")}
+    return "Bash", args_obj, str(item.get("aggregated_output") or ""), is_error
+
+
+def _whole_count(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _codex_usage_tokens(usage: object) -> dict[str, int | None] | None:
+    """Turn a `turn.completed` usage block into the record's token fields, or None if unknown.
+
+    Codex's `input_tokens` include cached reads and cache writes: both come from the Responses
+    API's `input_tokens_details`, and Codex's own test (`parses_cache_write_token_usage` in
+    codex-api/src/sse/responses.rs) has input 100 = cached 40 + cache writes 60, with total 110
+    = input + output. The record keeps fresh input, cache reads and cache writes apart, as the
+    Claude runners do.
+    The usage is the thread's running total, so the last block wins. Codex sends all zeros
+    when no token report reached it, which is unknown, not zero.
+    """
+    if not isinstance(usage, dict):
+        return None
+    input_tokens = _whole_count(usage.get("input_tokens"))
+    cached = _whole_count(usage.get("cached_input_tokens"))
+    output_tokens = _whole_count(usage.get("output_tokens"))
+    if input_tokens is None or cached is None or output_tokens is None:
+        return None
+    if input_tokens == 0 and output_tokens == 0:
+        return None
+    # Older Codex builds have no cache_write_input_tokens field: cache writes are then unknown.
+    cache_write = _whole_count(usage.get("cache_write_input_tokens"))
+    fresh_input = input_tokens - cached - (cache_write or 0)
+    if fresh_input < 0:
+        return None
+    return {
+        "input_tokens": fresh_input,
+        "output_tokens": output_tokens,
+        "cache_read_tokens": cached,
+        "cache_creation_tokens": cache_write,
+    }
+
+
+def _codex_error_message(ev: dict) -> str:
+    err = ev.get("error")
+    if isinstance(err, dict) and err.get("message"):
+        return str(err["message"])
+    return str(ev.get("message") or err or ev.get("type"))
+
+
+@dataclass
+class _CodexEvents:
+    """What a `codex exec --json` event stream reported."""
+
+    tokens: dict[str, int | None] | None = None
+    mutations: int = 0
+    turn_completed: bool = False
+    turn_error: str = ""
+    stream_error: str = ""
+
+
+def _read_codex_events(lines: Iterable[str], task: TaskSpec, workdir: Path) -> _CodexEvents:
+    """Read Codex's events as they arrive, firing the mid-task mutation as the other runners do."""
+    seen = _CodexEvents()
+    for raw_line in lines:
+        ev = _parse_event_line(raw_line)
+        if ev is None:
+            continue
+        ev_type = ev.get("type")
+        if ev_type == "item.completed":
+            shell_result = _codex_shell_result(ev.get("item"))
+            if shell_result is not None:
+                tool_name, args_obj, content, is_error = shell_result
+                seen.mutations = _maybe_trigger_mutation(
+                    task, workdir, tool_name, args_obj, content, is_error, seen.mutations
+                )
+        elif ev_type == "turn.completed":
+            seen.turn_completed = True
+            seen.tokens = _codex_usage_tokens(ev.get("usage")) or seen.tokens
+        elif ev_type == "turn.failed":
+            seen.turn_error = _codex_error_message(ev)
+        elif ev_type == "error":
+            seen.stream_error = _codex_error_message(ev)
+    return seen
+
+
+def _codex_runner_error(timed_out: bool, seen: _CodexEvents, returncode: int | None, stderr_text: str) -> str:
+    if timed_out:
+        return "timeout"
+    if seen.turn_error:
+        return seen.turn_error
+    # Codex also sends `error` events for failures it retries, so one is only the cause when
+    # the turn never completed.
+    if seen.stream_error and not seen.turn_completed:
+        return seen.stream_error
+    if returncode != 0:
+        return (stderr_text or f"exit {returncode}")[-400:]
+    return ""
+
+
 def _run_codex_cli_trial(
     cfg: ConfigSpec,
     model_alias: str,
@@ -516,7 +769,6 @@ def _run_codex_cli_trial(
     env["CARGO_TARGET_DIR"] = str(Path.home() / ".cache" / "recode-eval-cargo-target")
 
     t0 = time.monotonic()
-    timed_out = False
     proc = subprocess.Popen(
         cmd,
         cwd=str(workdir),
@@ -524,47 +776,62 @@ def _run_codex_cli_trial(
         stderr=subprocess.PIPE,
         stdin=subprocess.DEVNULL,
         text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
         env=env,
         start_new_session=True,
     )
+    watchdog = _Watchdog(proc, timeout_s)
+    assert proc.stdout is not None and proc.stderr is not None
+    stdout_reader = _LineQueue(proc.stdout)
+    # Stderr is drained apart: a full stderr pipe would stop Codex writing events.
+    stderr_reader = _TailKeeper(proc.stderr, STDERR_TAIL_LINES)
+
     try:
-        stdout_text, stderr_text = proc.communicate(timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        _kill_proc_tree(proc)
-        try:
-            stdout_text, stderr_text = proc.communicate(timeout=5)
-        except Exception:
-            stdout_text, stderr_text = "", ""
-    msg_err = "timeout" if timed_out else ""
-    for line in (stdout_text or "").splitlines():
-        if not line.startswith("{"):
-            continue
-        try:
-            ev = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if ev.get("type") in ("error", "turn.failed"):
-            err = ev.get("error", {})
-            msg_err = err.get("message") if isinstance(err, dict) else str(ev.get("message") or err)
-    if not msg_err and proc.returncode != 0:
-        msg_err = (stderr_text or stdout_text or f"exit {proc.returncode}")[-400:]
+        seen = _read_codex_events(stdout_reader.lines(watchdog.output_overdue), task, workdir)
+    finally:
+        watchdog.cancel()
+        _wait_then_kill(proc)
+        _finish_readers((stdout_reader, stderr_reader), PROC_EXIT_GRACE_S)
+
     return {
-        "requests_used": 0,
-        "tool_calls": 0,
-        "edit_calls": 0,
-        "failed_edits": 0,
-        "truncated_outputs": 0,
-        "input_tokens": 0,
-        "output_tokens": 0,
-        "cache_read_tokens": 0,
-        "cache_creation_tokens": 0,
-        "runner_error": msg_err,
+        # `codex exec --json` has no event per model request and does not report every tool
+        # call (patches rejected before they apply, image views and dynamic tools have no item),
+        # so these counts are unknown. No request cap is applied to Codex.
+        "requests_used": None,
+        "tool_calls": None,
+        "edit_calls": None,
+        "failed_edits": None,
+        "truncated_outputs": None,
+        "cap_hit": None,
+        **(seen.tokens or dict.fromkeys(TOKEN_FIELDS)),
+        "runner_error": _codex_runner_error(watchdog.fired, seen, proc.returncode, stderr_reader.text()),
         "model_reported": model_id,
-        "mutated_mid_task": False,
+        "mutated_mid_task": seen.mutations > 0,
         "wall_time_s": round(time.monotonic() - t0, 3),
-        "cap_hit": False,
     }
+
+
+def _count_or_unknown(value: object) -> int | None:
+    """A count a runner observed, or None when it was not observed. Unknown is not zero."""
+    return None if value is None else int(value)
+
+
+def _sum_if_known(*values: int | None) -> int | None:
+    if any(v is None for v in values):
+        return None
+    return sum(values)
+
+
+def _rate_pct(part: int | None, whole: int | None) -> float | None:
+    if part is None or whole is None:
+        return None
+    return round(part / whole * 100.0, 2) if whole else 0.0
+
+
+def _shown(value: object) -> str:
+    return "unknown" if value is None else str(value)
 
 
 def execute_one_trial(
@@ -609,12 +876,12 @@ def execute_one_trial(
             passed_2, detail_2 = False, detail_1
             grader_consistent = True
 
-        in_tok = int(metrics["input_tokens"])
-        out_tok = int(metrics["output_tokens"])
-        cr_tok = int(metrics["cache_read_tokens"])
-        cc_tok = int(metrics["cache_creation_tokens"])
-        cached_tok = cr_tok + cc_tok
-        total_tok = in_tok + out_tok + cached_tok
+        in_tok = _count_or_unknown(metrics["input_tokens"])
+        out_tok = _count_or_unknown(metrics["output_tokens"])
+        cr_tok = _count_or_unknown(metrics["cache_read_tokens"])
+        cc_tok = _count_or_unknown(metrics["cache_creation_tokens"])
+        cached_tok = _sum_if_known(cr_tok, cc_tok)
+        total_tok = _sum_if_known(in_tok, out_tok, cached_tok)
 
         if lim == "blocked_usage_limit":
             status = "blocked_usage_limit"
@@ -638,8 +905,10 @@ def execute_one_trial(
             status = "completed"
             taxonomy = "ok"
 
-        ec = int(metrics["edit_calls"])
-        tc = int(metrics["tool_calls"])
+        ec = _count_or_unknown(metrics["edit_calls"])
+        tc = _count_or_unknown(metrics["tool_calls"])
+        failed_edits = _count_or_unknown(metrics["failed_edits"])
+        truncated = _count_or_unknown(metrics["truncated_outputs"])
         return {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "status": status,
@@ -659,15 +928,15 @@ def execute_one_trial(
             "grader_consistent": grader_consistent,
             "verify_detail": detail_1[:400],
             "verify_recheck_detail": "" if grader_consistent else detail_2[:400],
-            "requests_used": int(metrics["requests_used"]),
+            "requests_used": _count_or_unknown(metrics["requests_used"]),
             "max_requests": max_requests,
-            "cap_hit": bool(metrics["cap_hit"]),
+            "cap_hit": None if metrics["cap_hit"] is None else bool(metrics["cap_hit"]),
             "tool_calls": tc,
             "edit_calls": ec,
-            "failed_edits": int(metrics["failed_edits"]),
-            "failed_edit_rate_pct": round(int(metrics["failed_edits"]) / ec * 100.0, 2) if ec else 0.0,
-            "truncated_outputs": int(metrics["truncated_outputs"]),
-            "truncated_output_rate_pct": round(int(metrics["truncated_outputs"]) / tc * 100.0, 2) if tc else 0.0,
+            "failed_edits": failed_edits,
+            "failed_edit_rate_pct": _rate_pct(failed_edits, ec),
+            "truncated_outputs": truncated,
+            "truncated_output_rate_pct": _rate_pct(truncated, tc),
             "input_tokens": in_tok,
             "output_tokens": out_tok,
             "cache_read_tokens": cr_tok,
@@ -803,22 +1072,23 @@ def main() -> int:
                     "grader_consistent": True,
                     "verify_detail": f"harness_exception: {exc}",
                     "verify_recheck_detail": "",
-                    "requests_used": 0,
+                    # The trial's counts were lost with the exception: unknown, not zero.
+                    "requests_used": None,
                     "max_requests": args.max_requests,
-                    "cap_hit": False,
-                    "tool_calls": 0,
-                    "edit_calls": 0,
-                    "failed_edits": 0,
-                    "failed_edit_rate_pct": 0.0,
-                    "truncated_outputs": 0,
-                    "truncated_output_rate_pct": 0.0,
-                    "input_tokens": 0,
-                    "output_tokens": 0,
-                    "cache_read_tokens": 0,
-                    "cache_creation_tokens": 0,
-                    "cached_tokens": 0,
-                    "total_tokens": 0,
-                    "wall_time_s": 0.0,
+                    "cap_hit": None,
+                    "tool_calls": None,
+                    "edit_calls": None,
+                    "failed_edits": None,
+                    "failed_edit_rate_pct": None,
+                    "truncated_outputs": None,
+                    "truncated_output_rate_pct": None,
+                    "input_tokens": None,
+                    "output_tokens": None,
+                    "cache_read_tokens": None,
+                    "cache_creation_tokens": None,
+                    "cached_tokens": None,
+                    "total_tokens": None,
+                    "wall_time_s": None,
                     "mutated_mid_task": False,
                     "runner_error": f"harness_exception: {exc}"[:400],
                 }
@@ -847,8 +1117,8 @@ def main() -> int:
         mark = "PASS" if rec.get("passed") else rec.get("error_taxonomy", "FAIL")
         print(
             f"[{mark}] {cfg.name} {model_alias} {task.id}#r{run_idx} "
-            f"req={rec.get('requests_used')}/{args.max_requests} tok={rec.get('total_tokens')} "
-            f"t={rec.get('wall_time_s')}s",
+            f"req={_shown(rec.get('requests_used'))}/{args.max_requests} tok={_shown(rec.get('total_tokens'))} "
+            f"t={_shown(rec.get('wall_time_s'))}s",
             flush=True,
         )
         return rec

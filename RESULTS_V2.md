@@ -8,12 +8,17 @@ Comprehensive multi-run evaluation of the **Recodeing** coding agent harness on 
 
 - **Frozen Suite Commit SHA:** `629d68724b3244bddec344c3ed5946b1b51b6ad5`
 - **Runner Bugfix Commit SHA (zero task/grader changes):** `a1a2a1decb90a079ed8818251c00c257ec2bd880` (`eval/run_matrix.py` updated to guard single-shot `mid_task_mutation` `_replace_once` assertions and clean process groups on timeout/exception; `eval/tasks.py`, `eval/tasks_hard.py`, `eval/repos.json`, and `eval/stats_v2.py` remain byte-identical to `629d687`).
-- **SHA-256 Manifest ([`eval/suite_manifest.sha256`](eval/suite_manifest.sha256)):**
+- **SHA-256 Manifest ([`eval/suite_manifest.sha256`](eval/suite_manifest.sha256)) the results in this document were produced with:**
   - `262b1e606497d37c7c78e1c76a3290af59de037e1fedb37ac7f77095b0bf047c  eval/tasks.py`
   - `b0f6cdd3823e807af323c81dc97d0c63ce4637478ad5977da4d763eb81a9ac23  eval/tasks_hard.py`
   - `06acfb17839386617f6151e79f9817d3a343223c9a11058fcdde79fc45db9eef  eval/repos.json`
   - `c5ceb9e0b40e1bb8967cb9a5c3a6d2d398002ae8b3d79194e592de43911460d7  eval/run_matrix.py`
   - `ee2de021099b6fc116def9915e72ab34643855c69a798907a7532e44e4a09e2b  eval/stats_v2.py`
+- **Runner Fix 2, Codex events (runner-only; no task, grader, prompt or timeout changed):** `eval/run_matrix.py` now reads `codex exec --json` events while Codex runs, so `_maybe_trigger_mutation` fires for Codex at the same points as for the other harnesses (each finished shell command, passed in as `Bash`). Codex token counts come from the `usage` block of `turn.completed`. Counts Codex does not report (requests, tool calls, edits, truncated outputs, cap hits) are recorded as `null`, meaning unknown, not `0`. `eval/stats_v2.py` leaves unknown values out of means and paired deltas and reports how many were unknown (`unknown_counts`). Codex reports tokens only when its turn completes, so Codex token means cover completed turns only, while failed and timed-out turns of the other harnesses stay in theirs; compare token numbers with `unknown_counts` in view. `eval/tasks.py`, `eval/tasks_hard.py` and `eval/repos.json` are byte-identical. Tests use a fake `codex` and no model: `python3 -I -m unittest discover -s eval -p 'test_*.py'`. The manifest now holds:
+  - `b67c55ad8af1af4d260161fe3cc0ce69a38e335e29d8ac7a1caca068bbcc5ede  eval/run_matrix.py`
+  - `1052cc7234e54eab9a0156c3b820cb655ea5b7fa9908a6a77f524171ff0b9892  eval/stats_v2.py`
+
+  **Every Codex result in this document was recorded before this fix and keeps the caveat in section 8, item 2.** The suite has not been rerun since the fix.
 
 ### 62-Task Suite Composition
 - **Regression Floor ([`eval/tasks.py`](eval/tasks.py), `30` tasks):** `bug_fix` (7), `new_feature` (7), `multi_file_refactor` (6), `large_repo` (5), `mid_task_change` (5). `.git` retained; legacy 30-task baseline floor.
@@ -178,7 +183,7 @@ Source artifacts: [`eval/runs_v2/staging_bench_linux.json`](eval/runs_v2/staging
 ## 8. Threats to Validity & Operational Notes
 
 1. **Early User Stop (Missing Waves 2a, 2b, & Full Haiku):** Sonnet Wave 1 reached `1,521/1,550` (`98.1%`) across 5 interleaved runs, while Haiku reached `109` partial trials (`9–11` floor, `17` hard) and Waves 2a/2b (`4` reverts, `7` ablations) did not execute. No missing cells are interpolated or fabricated.
-2. **Codex CLI Mutation Hook & Telemetry Blind Spot:** Frozen `_run_codex_cli_trial` does not stream `codex exec` events during execution, so `_maybe_trigger_mutation` never fired (`0/24` on `mid_task_change`, `0/25` on `rollback_recovery`) and token/request counters stayed `0`. Excluding those 2 mutation categories, `codex_cli` matched Sonnet harnesses (`58.78%` hard).
+2. **Codex CLI Mutation Hook & Telemetry Blind Spot:** Frozen `_run_codex_cli_trial` does not stream `codex exec` events during execution, so `_maybe_trigger_mutation` never fired (`0/24` on `mid_task_change`, `0/25` on `rollback_recovery`) and token/request counters stayed `0`. Excluding those 2 mutation categories, `codex_cli` matched Sonnet harnesses (`58.78%` hard). Runner Fix 2 (section 1) fixes the runner for future runs only; the Codex numbers here are unchanged and still carry this caveat.
 3. **Runner-Only Deadlock Fix (`a1a2a1d`):** During Wave 1, single-shot `_replace_once` assertions on second `dry_run` checks wedged 2 worker threads. Commit `a1a2a1d` patched only [`eval/run_matrix.py`](eval/run_matrix.py) (guarded assertion + process-group kill) without altering any task prompt, grader, or timeout.
 4. **Transient Dual-Stream CPU Contention (~30 min):** For ~30 minutes (`14:49Z`–`15:22Z`), 10 Sonnet + 10 Haiku workers ran concurrently, contributing to the 109 Haiku partial runs' higher latency/timeouts before switching back to sequential execution (`15:23Z`+).
 5. **macOS Eval Host vs. Linux Staging Benchmark:** End-to-end agent eval trials ran on `darwin` (`arm64` macOS host); Phase 2.2 Linux staging (`OverlayFs`/`FICLONE`/`SIGINT`) was benchmarked separately inside Colima Linux (`6.8.0-117-generic aarch64`) and unit-tested (`#[cfg(not(target_os = "linux"))]` unsupported-error paths on macOS).
