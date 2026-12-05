@@ -201,8 +201,11 @@ any file that holds the gallery token. Links work only on this Mac.
 
 - MCP tools are currently available to the normal agent, not local swarm roles or durable-goal workers.
   Select up to eight personal servers or eight project servers; do not mix both kinds in one run.
-- `--booth required` cannot be combined with MCP server selection: the command booth cannot
-  confine the server. The permission gate applies to tool calls, not server startup.
+- A booth you required (`--booth required`, `--full-auto` or `booth.mode` in your settings file)
+  cannot be combined with MCP server selection: the command booth cannot confine the server.
+  Under the default booth, selected servers start with a notice that they are not confined;
+  commands the agent runs stay confined. The permission gate applies to tool calls, not server
+  startup.
 - Tool output and descriptions are external data. A server can change behavior without notice,
   and a call that was already sent may have an unknown outcome. Recodeing does not automatically
   retry it. Redaction is limited and may miss secrets or encoded values.

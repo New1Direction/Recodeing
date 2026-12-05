@@ -37,8 +37,18 @@ original project.
 ## Does it change my original files?
 
 A swarm run makes its proposal in a work copy. You can inspect that copy and, on Linux, explicitly
-plan and apply its changes. In normal non-swarm mode, the default `free` permission setting allows
-file changes and commands without asking. See [safety and boundaries](SAFETY.md).
+plan and apply its changes. In normal non-swarm mode, the default `ask` permission setting asks
+before each file change and command, and commands run in the OS sandbox. A one-shot run (`-x`)
+cannot ask, so it refuses those actions and ends with an error that names the flags that let it
+act: `--gate workspace` to work inside the project without asking, or `--gate free` to act
+without asking at all. See [safety and boundaries](SAFETY.md).
+
+## What if the sandbox cannot start on my machine?
+
+A command that needs the sandbox does not run, and the error says why. When you have not chosen
+a booth, it also names `--booth off`, which runs commands with your ordinary permissions. Nothing
+runs outside the sandbox unless you choose that. Set `booth.mode` to `off` in your own settings
+file to make that choice for every run.
 
 ## Does it run tests automatically?
 

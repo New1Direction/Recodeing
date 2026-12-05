@@ -16,10 +16,12 @@ cargo build -p recode
 RECODE_BIN="$PWD/target/debug/recode"
 cd /path/to/your/project
 "$RECODE_BIN" --provider openai --model YOUR_OPENAI_MODEL \
-  --swarm -x "Fix the login bug"
+  --gate workspace --swarm -x "Fix the login bug"
 ```
 
-Set the provider key in your environment first. The prompt and relevant project information are
+Set the provider key in your environment first. A swarm cannot ask for approval, so it needs a
+chosen permission mode: `--gate workspace` lets the builder change files in its copy without
+asking. With no mode chosen, the run stops before any model request. The prompt and relevant project information are
 sent to that provider. The model roles use file tools; they do not have a shell. The run reports
 the private workspace and each phase as it progresses.
 

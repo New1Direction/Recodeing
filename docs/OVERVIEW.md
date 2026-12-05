@@ -97,7 +97,7 @@ RECODE_CHECKOUT="$PWD"
 RECODE_DEMO="$(mktemp -d)"
 printf 'before\n' > "$RECODE_DEMO/hello.txt"
 cd "$RECODE_DEMO"
-"$RECODE_CHECKOUT/target/debug/recode" --no-save --swarm \
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --gate workspace --swarm \
   --mock "$RECODE_CHECKOUT/examples/mock-swarm.json" \
   -x "Update hello.txt"
 cat "$RECODE_DEMO/hello.txt"
@@ -122,4 +122,4 @@ The existing evaluation is a starting point, not proof that the swarm is faster 
 
 Project copies are filtered: ignored files, binaries, symlinks, files over 8 MiB, and some sensitive content may be left out. The separate worker batches use a 256 KiB per-file limit. The copies are not an operating-system sandbox. The optional check's OS sandbox restricts writes and network, not reads; the VM has its own prerequisites and limits. A model review, test result, or redaction rule cannot guarantee safety or correctness.
 
-In ordinary, non-swarm use, the default permission mode allows file changes and commands without asking, and commands are not sandboxed by default. See the [README](../README.md) for setup, permissions, workspace cleanup, and the full feature limits.
+In ordinary, non-swarm use, the default permission mode asks before file changes and commands, and commands run in the OS sandbox, which restricts writes and network, not reads. A run that cannot ask refuses those actions unless you choose a mode such as `--gate workspace`. See the [README](../README.md) for setup, permissions, workspace cleanup, and the full feature limits.

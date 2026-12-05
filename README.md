@@ -25,7 +25,7 @@
 
 - **Any model.** Claude, OpenAI, Gemini, OpenRouter or a local OpenAI-compatible server. You can also sign in with a ChatGPT plan, or use a Claude plan through Claude Code.
 - **Runs on your machine.** Your history, memory and published pages live on your own computer. Conversations are never thrown away. Each reply is written to plain Markdown that `/recall` searches and that you can sync between machines. Trace Vault can pack your redacted work into dataset archives, now or on a schedule you turn on.
-- **A real sandbox.** `--booth required` runs commands inside the OS sandbox (Seatbelt on macOS, confinement on Linux), which limits writes and network. `--gate dev` refuses reads of `.ssh`, `.aws` and `.env*`, and `--no-push` blocks `git push`. `--full-auto` turns all three on.
+- **A real sandbox.** By default, commands run inside the OS sandbox (Seatbelt on macOS, confinement on Linux), which limits writes and network. If it cannot start, the command does not run and the error names `--booth off`. `--gate dev` refuses reads of `.ssh`, `.aws` and `.env*`, and `--no-push` blocks `git push`. `--full-auto` turns all three on.
 - **Shows its work.** Edits to Python, JavaScript and Rust files get a syntax or build check as they land. With `--verify-before-done`, an agent that tries to finish with edits and no passing check is sent back once. Every finished turn gets a receipt saying whether a check ran and passed.
 - **Work side by side.** Run tasks in separate git worktrees, split the window into chat plus files, a browser or a terminal, or send a risky change through a swarm of scouts, a builder and a reviewer.
 - **MCP.** Give the agent tools from MCP servers you choose. `recode mcp list` and `recode mcp inspect` manage personal and reviewed project servers ([MCP guide](docs/MCP_GUIDE.md)).
@@ -247,7 +247,7 @@ There is also a local [Fumadocs site](docs-site/README.md) (`cd docs-site && npm
 
 ## Safety and limits
 
-- **Permissions matter.** The command line starts in `free` mode: the agent changes files and runs commands without asking, with your normal permissions. Pass `--gate ask` to confirm changes, `--booth required` to sandbox commands, or `--full-auto` for sandboxed autonomy. The dashboard starts at `Guarded · Ask`.
+- **Permissions matter.** The command line starts in `ask` mode with commands in the sandbox: it asks before changes and commands, and a one-shot run that cannot ask refuses them and ends with an error naming the flag to pass. Pass `--gate workspace` to work inside the project without asking, `--gate free --booth off` to act without questions or the sandbox, as before v0.9.0, or `--full-auto` for sandboxed autonomy. `gate.mode` and `booth.mode` in your own settings file set your default. The dashboard starts at `Guarded · Ask`.
 - **What the sandbox covers.** The booth limits writes and network, not reads, and the project and temp folders stay writable. `--gate dev` and `--full-auto` also refuse reads of known credential folders (`.ssh`, `.aws`, `.env*` and others). MCP servers are not confined.
 - **Redaction is a second line, not a guarantee.** Known API keys, tokens, emails, IPs and home paths are scrubbed before anything is stored, searched, written to memory or exported. A secret in a format it doesn't know can get through.
 - **Checks don't replace review.** Receipts and `--verify-before-done` run real syntax, build and test checks. Read the diff before you merge or ship.
