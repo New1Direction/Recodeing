@@ -2850,6 +2850,7 @@ dependencies = [
  "recode-ffi",
  "recode-line",
  "recode-llm",
+ "recode-press",
  "recode-store",
  "recode-tape",
  "recode-tools",

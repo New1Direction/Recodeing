@@ -134,6 +134,55 @@ fn autostart() -> bool {
     std::env::var("RECODE_PRESS_AUTOSTART").as_deref() != Ok("0")
 }
 
+/// What the dashboard does about Pressings when it starts.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum DashboardPressings {
+    /// Start the server if it isn't running, and frame it.
+    Start,
+    /// Frame the server if it is already running; start nothing. For scripted (`--mock`) runs,
+    /// whose temporary homes would otherwise keep a server running after they end, and when
+    /// `RECODE_PRESS_AUTOSTART=0` is set.
+    Attach,
+    /// No Pressings view: the offline demo.
+    Off,
+}
+
+pub(super) fn dashboard_plan(demo: bool, mock: bool, autostart: bool) -> DashboardPressings {
+    if demo {
+        DashboardPressings::Off
+    } else if mock || !autostart {
+        DashboardPressings::Attach
+    } else {
+        DashboardPressings::Start
+    }
+}
+
+/// The Pressings origin for the dashboard, or `None`. A failure to start is one warning line;
+/// the dashboard goes on without the view.
+pub(super) async fn dashboard_origin(demo: bool, mock: bool) -> Option<String> {
+    let plan = dashboard_plan(demo, mock, autostart());
+    if plan == DashboardPressings::Off {
+        return None;
+    }
+    let data = Dirs::from_env().ok()?.data;
+    let found = tokio::task::spawn_blocking(move || match plan {
+        DashboardPressings::Start => start(&data).map(Some),
+        _ => Ok(instance::running(&data)?),
+    })
+    .await;
+    match found {
+        Ok(Ok(info)) => info.map(|info| instance::local_origin(info.port)),
+        Ok(Err(error)) => {
+            eprintln!("Pressings did not start, so its view is off: {error:#}");
+            None
+        }
+        Err(error) => {
+            eprintln!("Pressings did not start, so its view is off: {error}");
+            None
+        }
+    }
+}
+
 fn start(data: &Path) -> Result<instance::ServerInfo> {
     let exe = std::env::current_exe().context("could not find the recode program")?;
     Ok(instance::ensure_running(data, &exe)?)
@@ -286,4 +335,27 @@ fn default_title(paths: &[PathBuf]) -> Option<String> {
         name
     };
     Some(stem)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DashboardPressings, dashboard_plan};
+
+    #[test]
+    fn the_dashboard_starts_pressings_only_for_a_real_session() {
+        assert_eq!(
+            dashboard_plan(false, false, true),
+            DashboardPressings::Start
+        );
+        assert_eq!(
+            dashboard_plan(false, true, true),
+            DashboardPressings::Attach
+        );
+        assert_eq!(
+            dashboard_plan(false, false, false),
+            DashboardPressings::Attach
+        );
+        assert_eq!(dashboard_plan(true, false, true), DashboardPressings::Off);
+        assert_eq!(dashboard_plan(true, true, false), DashboardPressings::Off);
+    }
 }

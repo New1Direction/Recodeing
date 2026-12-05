@@ -327,6 +327,31 @@ You type exact targets, run Uphill or one category, and **Climb this** puts one 
 its numbers and rule, in the message box for you to send. See [Uphill and Climb](UPHILL.md), which
 also lists its limits.
 
+## Pressings: pages agents publish
+
+**Pressings** in the side rail shows the pages agents publish for you, with every version, kept
+on this Mac. It frames the Pressings gallery that `recode press serve` runs on its own port; see
+[Pressings](PRESSINGS.md). `recode dashboard` and `recode desktop` start that server if it isn't
+running, and it keeps serving after the dashboard closes. Stop it with **Stop serving** in the
+gallery, `recode press stop`, or **Stop Serving Pressings** in the Mac app's Recodeing menu.
+
+The gallery's **Ask an agent** switches to the chat and puts "Make a page and publish it with
+publish_pressing: " at the start of the message box, keeping anything already there. It never
+sends: you finish the request and send it. The dashboard acts on that button only when the
+message comes from the gallery's own frame and origin.
+
+To frame the gallery, the dashboard's `Content-Security-Policy` allows that one origin in
+`frame-src`: `frame-src 'self' http://127.0.0.1:<port>`. Without a running Pressings server it
+stays `frame-src 'self'`. The gallery's token reaches the page through
+`POST /api/pressings/session`, which needs the dashboard's own token and exact origin.
+
+Limits: the Pressings origin is fixed when the dashboard starts, so if the Pressings server moves
+to another port the view stays empty until the dashboard restarts. `--demo` has no Pressings view.
+`--mock` runs and `RECODE_PRESS_AUTOSTART=0` start no server; they use one that is already
+running. If the server fails to start, the dashboard prints one warning and the view says Pressings
+isn't running. The gallery's frame is not sandboxed, because the gallery is Recodeing's own page; the
+pages inside it are, by the gallery.
+
 ## Local access and limits
 
 The listener binds only to `127.0.0.1`. It checks the exact host and browser origin and requires a

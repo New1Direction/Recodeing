@@ -21,6 +21,7 @@ recode-store.workspace = true
 recode-tape.workspace = true
 recode-tools.workspace = true
 recode-decider.workspace = true
+recode-press.workspace = true
 axum.workspace = true
 which.workspace = true
 bytes = "1"
