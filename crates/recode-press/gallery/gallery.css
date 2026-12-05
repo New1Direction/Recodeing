@@ -159,6 +159,7 @@ h1 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; flex
 
 .card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   padding: 0 0 12px;
   border: 1px solid var(--border);

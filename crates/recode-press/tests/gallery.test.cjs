@@ -95,3 +95,12 @@ test("the gallery never writes HTML from data", () => {
   const script = fs.readFileSync(path.join(__dirname, "..", "gallery", "gallery.js"), "utf8");
   assert.doesNotMatch(script, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
 });
+
+test("a card's column is the card's own width", () => {
+  // In WebKit the card button's implicit auto column grew past the button, so the 16:10 picture
+  // came out taller than the card allowed for and squeezed the title to half its height.
+  const css = fs.readFileSync(path.join(__dirname, "../gallery/gallery.css"), "utf8");
+  const card = css.match(/^\.card \{([^}]*)\}/m);
+  assert.ok(card, "gallery.css has a .card rule");
+  assert.match(card[1], /grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+});
