@@ -9,26 +9,51 @@
   "use strict";
 
   const ASK_TEXT = "Make a page and publish it with publish_pressing: ";
-  /** Gallery name → the dashboard variable it takes its colour from. */
+  /** Gallery name → the dashboard variable it takes its value from. */
   const THEME_VARS = {
     bg: "--bg",
     panel: "--panel",
     card: "--card",
     text: "--text",
     muted: "--muted",
+    dim: "--dim",
     border: "--border",
     accent: "--mint",
+    "accent-soft": "--mint-soft",
+    "accent-border": "--mint-border",
+    "accent-ink": "--mint-ink",
+    danger: "--coral",
+    "danger-soft": "--coral-soft",
+    radius: "--radius",
+    "display-tracking": "--display-tracking",
+    "font-ui": "--font-ui",
+    "font-display": "--font-display",
   };
+  /** The dashboard surface whose material the gallery's panels copy: the side panel. */
+  const PANEL_SURFACE = "inspector";
   const NOT_RUNNING =
     "Pressings isn't running on this Mac. Run `recode press serve` in a terminal, then open this view again.";
 
-  function themeVars(style) {
+  /**
+   * What the gallery is sent: the theme's values, each on one line, and the panel material as
+   * drawn without blur (`flat`, from RecodeMaterial.flat), or nothing when the theme draws panels.
+   */
+  function themeVars(style, flat) {
     const vars = {};
     for (const [name, variable] of Object.entries(THEME_VARS)) {
-      const value = String(style.getPropertyValue(variable) || "").trim();
+      const value = String(style.getPropertyValue(variable) || "").replace(/\s+/g, " ").trim();
       if (value) vars[name] = value;
     }
-    return vars;
+    if (!flat) return vars;
+    return {
+      ...vars,
+      "mat-tint": flat.tint,
+      "mat-tint-pct": `${flat.tintPct}%`,
+      "mat-opacity-pct": `${flat.opacityPct}%`,
+      "mat-edge": flat.borderColor,
+      "mat-edge-pct": `${flat.borderPct}%`,
+      "mat-radius": `${flat.radius}px`,
+    };
   }
 
   function create(deps) {
@@ -37,7 +62,8 @@
 
     function postTheme() {
       if (!state.frame || !state.origin) return;
-      const vars = themeVars(getComputedStyle(document.documentElement));
+      const flat = deps.flatSurface ? deps.flatSurface(PANEL_SURFACE) : null;
+      const vars = themeVars(getComputedStyle(document.documentElement), flat);
       state.frame.contentWindow?.postMessage({ type: "recode:pressings:theme", vars }, state.origin);
     }
 
@@ -104,7 +130,7 @@
         window.addEventListener("message", onMessage);
         new MutationObserver(postTheme).observe(document.documentElement, {
           attributes: true,
-          attributeFilter: ["style", "class", "data-theme"],
+          attributeFilter: ["style", "class", "data-theme", "data-theme-mode", "data-font"],
         });
       }
     }
@@ -127,6 +153,7 @@
         fetch: (...args) => globalThis.fetch(...args),
         getComputedStyle: (node) => globalThis.getComputedStyle(node),
         MutationObserver: globalThis.MutationObserver,
+        flatSurface: (surface) => globalThis.RecodeMaterial?.flat?.(surface) || null,
         ...deps,
       });
       return view.open(panel);

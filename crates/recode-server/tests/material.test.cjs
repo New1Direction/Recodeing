@@ -6,6 +6,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
 const schema = require("../ui/material-schema.js");
 
 test("there are at least nine built-in materials and each differs from every other", () => {
@@ -206,4 +207,47 @@ test("a surface with an open menu comes to the front, so the next surface cannot
     assert.match(button[0], /aria-haspopup="menu"/, `#${id} says it opens a menu`);
     assert.match(button[0], /aria-expanded="false"/, `#${id} says whether it is open`);
   }
+});
+
+// ---- a surface where blur is unavailable --------------------------------------------------------
+
+/** The renderer in a page with nothing to paint, in a browser that can or cannot blur. */
+function renderer(canBlur) {
+  const source = fs.readFileSync(path.join(__dirname, "../ui/material-render.js"), "utf8");
+  const noop = () => {};
+  const context = {
+    RecodeMaterialSchema: schema,
+    CSS: { supports: (property, value) => canBlur && /backdrop-filter$/.test(property) && /^blur/.test(value) },
+    window: { matchMedia: () => ({ matches: false, addEventListener: noop }), addEventListener: noop },
+    document: { addEventListener: noop, querySelector: () => null, querySelectorAll: () => [] },
+  };
+  context.globalThis = context;
+  vm.runInNewContext(source, context);
+  return context.RecodeMaterial;
+}
+
+function withAllAreas(presetId) {
+  const preset = schema.PRESETS.find((entry) => entry.id === presetId);
+  return { state: { ...schema.defaultState(), global: { preset: presetId, material: preset.material } }, material: preset.material };
+}
+
+test("a surface drawn where blur is unavailable, such as the Pressings frame, keeps enough fill to read", () => {
+  const { state, material } = withAllAreas("smoked");
+  assert.ok(material.blur >= 10 && material.opacity < 72, "smoked leans on blur");
+  for (const canBlur of [true, false]) {
+    // Spread: the renderer runs in its own realm, so its objects have another prototype.
+    assert.deepEqual({ ...renderer(canBlur).flat("inspector", state) }, {
+      tint: material.tint,
+      tintPct: material.tintStrength,
+      opacityPct: 72,
+      borderColor: material.borderColor,
+      borderPct: material.borderOpacity,
+      radius: material.radius,
+    });
+  }
+  // A material that does not lean on blur keeps its own fill.
+  assert.equal(renderer(true).flat("inspector", withAllAreas("ghost").state).opacityPct, 6);
+  assert.equal(renderer(true).flat("inspector", withAllAreas("solid").state).opacityPct, 100);
+  // No material on that area: the theme draws it, and there is nothing to copy.
+  assert.equal(renderer(true).flat("inspector", schema.defaultState()), null);
 });

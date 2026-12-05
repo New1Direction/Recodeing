@@ -123,7 +123,7 @@ The dashboard runs on `127.0.0.1` only. The Mac app shows the same page in its o
 <b>Appearance.</b> Pick a look, then change the theme, font, glass, hover or wallpaper under Customize. <a href="docs/MATERIALS.md">Looks guide</a>
 </td>
 <td width="50%" valign="top">
-<img src="docs/assets/pressings.jpg" alt="The Pressings gallery inside the app, showing a published report page with its two versions.">
+<img src="docs/assets/pressings.jpg" alt="The Pressings gallery inside the app, showing three published pages as cards with small previews over the rain wallpaper.">
 <br>
 <b>Pressings.</b> Pages your agents publish, with every version kept. <a href="docs/PRESSINGS.md">Pressings guide</a>
 </td>

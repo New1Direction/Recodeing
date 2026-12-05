@@ -31,7 +31,7 @@ const LOCK_RETRY: Duration = Duration::from_millis(25);
 
 /// The policy of the gallery's own files.
 pub const GALLERY_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
-     img-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; \
+     font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; \
      form-action 'none'; frame-ancestors 'self' http://127.0.0.1:*";
 
 #[derive(Clone)]
@@ -163,6 +163,10 @@ fn router(state: AppState) -> Router {
             "/gallery-model.js",
             get(|| async { gallery_file("gallery-model.js") }),
         )
+        .route(
+            "/space-grotesk.woff2",
+            get(|| async { gallery_file("space-grotesk.woff2") }),
+        )
         .merge(api::routes(state.clone()))
         .fallback(content::serve_file)
         .layer(middleware::from_fn_with_state(state.clone(), host_guard))
@@ -206,6 +210,12 @@ fn gallery_file(name: &str) -> Response {
         "gallery-model.js" => (
             include_bytes!("../../gallery/gallery-model.js"),
             "text/javascript",
+        ),
+        // The dashboard's own font file: the gallery is on another origin and cannot load it
+        // from there.
+        "space-grotesk.woff2" => (
+            include_bytes!("../../../recode-server/ui/space-grotesk.woff2"),
+            "font/woff2",
         ),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };

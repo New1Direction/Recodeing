@@ -11,7 +11,7 @@
 | `browser-os.png` | Screenshot of the zero-install Browser OS (`?mode=web`) running with in-browser OPFS edits. |
 | `looks.jpg` | Four screenshots of the offline demo (`recode dashboard --demo`), one per look: Event Horizon, Koi Pond, Northern Lights and Night Surf. |
 | `appearance.jpg` | Screenshot of the Appearance menu over the offline demo, with the Night Surf look in use. |
-| `pressings.jpg` | Screenshot of the Pressings view in a scripted dashboard (`--mock`), showing a sample page made from real check results, with its two versions. |
+| `pressings.jpg` | Screenshot of the Pressings gallery in a scripted dashboard (`--mock`) with the built-in Midnight Rain look, showing three sample pages as cards with their previews. |
 | `everyday-journey.svg` | Diagram of the proposed everyday experience for beginners and developers; not all steps are implemented. |
 | `orb-workflow.svg` | Editable diagram of the local swarm's parallel scouts, builder, optional check, reviewer, and handoff. |
 | `recodeing-hero.png` | Original AI-generated editorial artwork made for the documentation. It is conceptual, not an architecture diagram. |

@@ -279,6 +279,24 @@ async fn the_gallery_shell_has_its_policy() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_gallery_serves_the_app_font_and_only_its_own_fonts() {
+    let data = TempDir::new().unwrap();
+    let server = start(data.path()).await;
+    let reply = client()
+        .get(server.url("/space-grotesk.woff2"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), 200);
+    assert_eq!(reply.headers()["content-type"], "font/woff2");
+    let body = reply.bytes().await.unwrap();
+    assert!(body.starts_with(b"wOF2"), "a WOFF2 file");
+    let shell = client().get(server.url("/")).send().await.unwrap();
+    let policy = shell.headers()["content-security-policy"].to_str().unwrap();
+    assert!(policy.contains("font-src 'self';"), "{policy}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn theme_is_added_to_the_html_tag() {
     let data = TempDir::new().unwrap();
     let server = start(data.path()).await;
