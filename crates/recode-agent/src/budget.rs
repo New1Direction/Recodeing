@@ -1,5 +1,8 @@
 //! Shared admission limits and truthful usage accounting for model requests.
 //!
+//! The rules live in [`recode_kernel::budget`]; this module keeps the kernel's state behind a
+//! lock shared by every agent in a run, and maps its refusals to coded errors.
+//!
 //! The output budget is the sum of the maximum outputs requested from the provider. Reservations
 //! are never refunded: even a failed or interrupted request may have reached the provider.
 //!
@@ -12,6 +15,7 @@
 //! output limits. It is not a guarantee about a provider's actual billing.
 
 use recode_core::{Coded, Usage};
+use recode_kernel::budget::{Budget, Limits, NothingInFlight, Refusal, Reply, Report, Reservation};
 use serde::Serialize;
 use std::sync::Mutex;
 
@@ -53,6 +57,8 @@ pub enum BudgetError {
          (limits.max_cost_micro_usd) cannot be checked"
     )]
     SpendUnknown,
+    #[error("a model request finished that the run's meter never admitted")]
+    NothingInFlight,
 }
 
 impl Coded for BudgetError {
@@ -65,7 +71,26 @@ impl Coded for BudgetError {
             Self::Unavailable => "meter_unavailable",
             Self::SpendExhausted { .. } => "spend_limit",
             Self::SpendUnknown => "spend_unknown",
+            Self::NothingInFlight => "nothing_in_flight",
         }
+    }
+}
+
+impl From<Refusal> for BudgetError {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::Requests { limit } => Self::RequestsExhausted(limit),
+            Refusal::Output => Self::OutputExhausted,
+            Refusal::SpendReached { ceiling } => Self::SpendExhausted { limit: ceiling },
+            Refusal::SpendUnknown => Self::SpendUnknown,
+            Refusal::Reservation => Self::CostExhausted,
+        }
+    }
+}
+
+impl From<NothingInFlight> for BudgetError {
+    fn from(_: NothingInFlight) -> Self {
+        Self::NothingInFlight
     }
 }
 
@@ -86,45 +111,10 @@ impl BudgetError {
 
 /// Counts admitted calls, including calls whose effects are unknown.
 pub struct RunBudget {
-    limits: RunLimits,
-    cost: Option<CostReservation>,
-    /// The take's spend ceiling in micro-dollars, from `limits.max_cost_micro_usd`.
-    spend_limit: Option<u64>,
-    state: Mutex<State>,
+    state: Mutex<Budget>,
 }
 
-#[derive(Default)]
-struct State {
-    admitted: u32,
-    completed: u32,
-    failed: u32,
-    reserved_output: u64,
-    reserved_micro_usd: u64,
-    input: Count,
-    output: Count,
-    cache_read: Count,
-    cache_write: Count,
-    reasoning: Count,
-    spent: Spend,
-}
-
-/// The measured cost of the take's requests. Unknown is not zero: one unknown cost makes the
-/// whole spend unknown.
-#[derive(Default)]
-struct Spend {
-    known: u64,
-    unknown: bool,
-}
-
-impl Spend {
-    fn add(&mut self, cost: Option<u64>) {
-        match cost.and_then(|cost| self.known.checked_add(cost)) {
-            Some(total) => self.known = total,
-            None => self.unknown = true,
-        }
-    }
-}
-
+/// A running token total for the swarm's report: unknown once any value is missing.
 #[derive(Default)]
 pub(crate) struct Count {
     total: Option<u64>,
@@ -175,40 +165,38 @@ impl RunBudget {
         limits: RunLimits,
         cost: Option<CostReservation>,
     ) -> Result<Self, BudgetError> {
-        if limits.max_requests == 0
-            || limits.output_per_request == 0
-            || limits.max_requested_output == Some(0)
-            || cost.is_some_and(|c| {
-                c.max_micro_usd == 0
-                    || c.per_request_micro_usd == 0
-                    || c.per_request_micro_usd > c.max_micro_usd
-            })
-        {
-            return Err(BudgetError::Invalid);
-        }
+        let reservation = cost.map(|cost| Reservation {
+            max_micro_usd: cost.max_micro_usd,
+            per_request_micro_usd: cost.per_request_micro_usd,
+        });
+        let limits = Limits::new(limits.max_requests, limits.output_per_request)
+            .and_then(|kernel| kernel.with_requested_output(limits.max_requested_output))
+            .and_then(|kernel| kernel.with_reservation(reservation))
+            .map_err(|_| BudgetError::Invalid)?;
         Ok(Self {
-            limits,
-            cost,
-            spend_limit: None,
-            state: Mutex::new(State::default()),
+            state: Mutex::new(Budget::new(limits)),
         })
     }
 
     /// Refuse requests once the take's measured spend reaches `limit` micro-dollars, or once it
     /// cannot be known. `None` sets no ceiling.
-    pub fn with_spend_limit(mut self, limit: Option<u64>) -> Result<Self, BudgetError> {
-        if limit == Some(0) {
-            return Err(BudgetError::Invalid);
-        }
-        self.spend_limit = limit;
-        Ok(self)
+    pub fn with_spend_limit(self, limit: Option<u64>) -> Result<Self, BudgetError> {
+        let budget = self
+            .state
+            .into_inner()
+            .map_err(|_| BudgetError::Unavailable)?
+            .with_spend_ceiling(limit)
+            .map_err(|_| BudgetError::Invalid)?;
+        Ok(Self {
+            state: Mutex::new(budget),
+        })
     }
 
     /// Count spend that did not go through [`RunBudget::reserve`]: what the take spent before this
     /// process, or a summary request. `None` when that cost is not known.
     pub fn record_spend(&self, cost_micro_usd: Option<u64>) -> Result<(), BudgetError> {
         let mut state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
-        state.spent.add(cost_micro_usd);
+        *state = state.record_spend(cost_micro_usd);
         Ok(())
     }
 
@@ -217,94 +205,61 @@ impl RunBudget {
     /// and output limits, such as summaries; record their cost with [`RunBudget::record_spend`].
     pub(crate) fn check_spend(&self) -> Result<(), BudgetError> {
         let state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
-        self.spend_allows(&state)
-    }
-
-    fn spend_allows(&self, state: &State) -> Result<(), BudgetError> {
-        let Some(limit) = self.spend_limit else {
-            return Ok(());
-        };
-        if state.spent.unknown {
-            return Err(BudgetError::SpendUnknown);
-        }
-        if state.spent.known >= limit {
-            return Err(BudgetError::SpendExhausted { limit });
-        }
-        Ok(())
+        Ok(state.check_spend()?)
     }
 
     /// Atomically reserve a request and its output cap before it can reach a provider.
     pub(crate) fn reserve(&self) -> Result<u32, BudgetError> {
         let mut state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
-        if state.admitted >= self.limits.max_requests {
-            return Err(BudgetError::RequestsExhausted(self.limits.max_requests));
-        }
-        let remaining = self
-            .limits
-            .max_requested_output
-            .map(|total| total.saturating_sub(state.reserved_output))
-            .unwrap_or(u64::MAX);
-        if remaining == 0 {
-            return Err(BudgetError::OutputExhausted);
-        }
-        self.spend_allows(&state)?;
-        if let Some(cost) = self.cost {
-            if cost.per_request_micro_usd
-                > cost.max_micro_usd.saturating_sub(state.reserved_micro_usd)
-            {
-                return Err(BudgetError::CostExhausted);
-            }
-            state.reserved_micro_usd += cost.per_request_micro_usd;
-        }
-        let output = u64::from(self.limits.output_per_request).min(remaining) as u32;
-        state.admitted += 1;
-        state.reserved_output += u64::from(output);
+        let (next, output) = state.admit()?;
+        *state = next;
         Ok(output)
     }
 
     /// Record a response, or a failed request (`usage` is `None`), and what it cost: `None` when
     /// unknown. A failure costs zero only when the provider provably did no work
     /// ([`recode_core::LlmError::failure_cost_micro_usd`]); otherwise it may have been billed.
+    /// Refused, counting nothing, when no request is in flight.
     pub(crate) fn finish(
         &self,
         usage: Option<&Usage>,
         cost_micro_usd: Option<u64>,
     ) -> Result<(), BudgetError> {
+        let reply = match usage {
+            Some(usage) => Reply::Completed(Report {
+                input: usage.input,
+                output: usage.output,
+                cache_read: usage.cache_read,
+                cache_write: usage.cache_write,
+                reasoning: usage.reasoning,
+                cost_micro_usd,
+            }),
+            None => Reply::Failed { cost_micro_usd },
+        };
         let mut state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
-        if let Some(usage) = usage {
-            state.completed += 1;
-            state.input.observe(usage.input);
-            state.output.observe(usage.output);
-            state.cache_read.observe(usage.cache_read);
-            state.cache_write.observe(usage.cache_write);
-            state.reasoning.observe(usage.reasoning);
-            state.spent.add(cost_micro_usd);
-        } else {
-            state.failed += 1;
-            state.spent.add(cost_micro_usd);
-        }
+        *state = state.finish(reply)?;
         Ok(())
     }
 
     pub fn usage(&self) -> Result<RunUsage, BudgetError> {
-        let state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
-        let in_flight = state
-            .admitted
-            .saturating_sub(state.completed + state.failed);
-        let complete = state.admitted > 0 && state.failed == 0 && in_flight == 0;
+        let usage = self
+            .state
+            .lock()
+            .map_err(|_| BudgetError::Unavailable)?
+            .usage();
         Ok(RunUsage {
-            admitted_requests: state.admitted,
-            completed_requests: state.completed,
-            failed_requests: state.failed,
-            in_flight_requests: in_flight,
-            requested_output_tokens: state.reserved_output,
-            reserved_micro_usd: self.cost.map(|_| state.reserved_micro_usd),
-            reservation_limit_micro_usd: self.cost.map(|cost| cost.max_micro_usd),
-            input_tokens: state.input.reported(complete),
-            output_tokens: state.output.reported(complete),
-            cache_read_tokens: state.cache_read.reported(complete),
-            cache_write_tokens: state.cache_write.reported(complete),
-            reasoning_tokens: state.reasoning.reported(complete),
+            admitted_requests: usage.admitted_requests,
+            completed_requests: usage.completed_requests,
+            failed_requests: usage.failed_requests,
+            in_flight_requests: usage.in_flight_requests,
+            requested_output_tokens: usage.requested_output_tokens,
+            reserved_micro_usd: usage.reserved_micro_usd,
+            reservation_limit_micro_usd: usage.reservation_limit_micro_usd,
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            cache_read_tokens: usage.cache_read_tokens,
+            cache_write_tokens: usage.cache_write_tokens,
+            reasoning_tokens: usage.reasoning_tokens,
         })
     }
 }
@@ -606,9 +561,72 @@ mod tests {
              state {} bytes, whole budget {} bytes",
             f64::from(PAIRS) / seconds / 1e6,
             seconds * 1e9 / f64::from(PAIRS),
-            std::mem::size_of::<State>(),
+            std::mem::size_of::<Budget>(),
             std::mem::size_of::<RunBudget>(),
         );
+    }
+
+    #[test]
+    fn finishing_a_request_that_was_never_admitted_is_refused_and_counts_nothing() {
+        let budget = RunBudget::new(ten_requests()).unwrap();
+        let error = budget.finish(Some(&reported()), Some(5)).unwrap_err();
+        assert_eq!(error.code(), "nothing_in_flight");
+        assert!(!BudgetError::stopped_before_sending(error.code()));
+        let usage = budget.usage().unwrap();
+        assert_eq!(usage.completed_requests, 0);
+        assert_eq!(usage.input_tokens, None);
+
+        budget.reserve().unwrap();
+        budget.finish(Some(&reported()), Some(5)).unwrap();
+        let after_one = budget.usage().unwrap();
+        assert!(
+            budget.finish(None, None).is_err(),
+            "a second finish for one request"
+        );
+        assert_eq!(budget.usage().unwrap(), after_one);
+    }
+
+    /// Every step the runtime takes through the lock: the limits and the steps chosen by Hegel
+    /// (https://hegel.dev). A step that is refused leaves the budget as it was.
+    #[hegel::test]
+    fn a_refused_step_changes_nothing(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        let maybe = |tc: &hegel::TestCase, max: u64| {
+            tc.draw(gs::booleans())
+                .then(|| tc.draw(gs::integers::<u64>().min_value(1).max_value(max)))
+        };
+        let cost = |tc: &hegel::TestCase| {
+            tc.draw(gs::booleans())
+                .then(|| tc.draw(gs::integers::<u64>().max_value(20)))
+        };
+        let limits = RunLimits {
+            max_requests: tc.draw(gs::integers::<u32>().min_value(1).max_value(5)),
+            output_per_request: tc.draw(gs::integers::<u32>().min_value(1).max_value(8)),
+            max_requested_output: maybe(&tc, 20),
+        };
+        let reservation = maybe(&tc, 30).map(|max_micro_usd| CostReservation {
+            max_micro_usd,
+            per_request_micro_usd: tc
+                .draw(gs::integers::<u64>().min_value(1).max_value(max_micro_usd)),
+        });
+        let budget = RunBudget::with_cost_reservation(limits, reservation)
+            .unwrap()
+            .with_spend_limit(maybe(&tc, 40))
+            .unwrap();
+        let state = || *budget.state.lock().unwrap();
+        for _ in 0..tc.draw(gs::integers::<u8>().max_value(30)) {
+            let before = state();
+            let step = match tc.draw(gs::integers::<u8>().max_value(4)) {
+                0 => budget.reserve().map(drop),
+                1 => budget.finish(Some(&reported()), cost(&tc)),
+                2 => budget.finish(None, cost(&tc)),
+                3 => budget.check_spend(),
+                _ => budget.record_spend(cost(&tc)),
+            };
+            if let Err(error) = step {
+                assert_eq!(state(), before, "{} changed the budget", error.code());
+            }
+        }
     }
 
     #[test]

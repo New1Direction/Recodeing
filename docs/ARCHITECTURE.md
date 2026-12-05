@@ -27,6 +27,7 @@ Arrows point at what a crate may depend on. Nothing depends upward.
 | --- | --- | --- |
 | `recode-core` | Types and traits. No I/O | nothing internal |
 | `recode-ffi` | Builds `native/` and `engine/`; safe wrappers | nothing internal |
+| `recode-kernel` | Decisions as pure functions: no `std`, no heap, no `unsafe`, no dependencies. So far the run budget ([KERNEL.md](KERNEL.md)) | nothing |
 | `recode-llm` | Provider adapters over raw HTTP (Anthropic, OpenAI Responses and Chat), a Gemini placeholder, the ChatGPT plan sign-in (`chatgpt`), the local Claude plan CLI harness (`claude-agent`), SSE framing and repair, routing, the mock provider | core |
 | `recode-tape` | `korg-ledger@v1` writer and verifier, content refs, `korg-redact@v1` | core, ffi |
 | `recode-store` | SQLite: takes, messages, runs, the reel, full-text search | core |

@@ -2643,12 +2643,14 @@ dependencies = [
  "base64 0.23.1",
  "futures-util",
  "getrandom 0.4.3",
+ "hegeltest",
  "hex",
  "ignore",
  "recode-core",
  "recode-ext",
  "recode-ffi",
  "recode-gate",
+ "recode-kernel",
  "recode-llm",
  "recode-mcp",
  "recode-press",
@@ -2751,6 +2753,13 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "recode-kernel"
+version = "0.8.1"
+dependencies = [
+ "hegeltest",
 ]
 
 [[package]]

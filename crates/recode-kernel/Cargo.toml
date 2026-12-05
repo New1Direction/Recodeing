@@ -1,0 +1,17 @@
+[package]
+name = "recode-kernel"
+description = "Recodeing's decision kernel: what a run may do, as plain functions. No std, no heap, no dependencies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Not the workspace lints: the kernel forbids unsafe outright, and Kani's proofs live behind
+# `cfg(kani)`.
+[lints.rust]
+unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+
+[dev-dependencies]
+hegeltest.workspace = true

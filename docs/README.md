@@ -30,7 +30,7 @@ team and leaves the decision to apply a proposal with you.
 | Get quick answers | [Frequently asked questions](FAQ.md) |
 | Look up flags, commands, and limits | [CLI reference](REFERENCE.md) |
 | Explore the workflow visually | [Interactive field guide](explorer.html) |
-| Understand the code and contracts | [Architecture](ARCHITECTURE.md), [tools](TOOLS.md), and [names and status](NAMES.md) |
+| Understand the code and contracts | [Architecture](ARCHITECTURE.md), [tools](TOOLS.md), [names and status](NAMES.md), and [the decision kernel](KERNEL.md) |
 | Compare the remaining product gaps | [Competitive roadmap](COMPETITIVE_GAPS.md) |
 | Change or verify the project | [Contributing](CONTRIBUTING.md) |
 | Score a project with Uphill, set exact targets, and climb them from the dashboard | [Uphill and Climb](UPHILL.md) |
