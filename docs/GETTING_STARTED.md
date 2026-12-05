@@ -62,11 +62,13 @@ cat > "$RECODE_DEMO.mock.json" <<'EOF'
 }
 EOF
 cd "$RECODE_DEMO"
-recode --no-save --swarm --mock "$RECODE_DEMO.mock.json" -x "Update hello.txt"
+recode --no-save --gate workspace --swarm --mock "$RECODE_DEMO.mock.json" -x "Update hello.txt"
 cat hello.txt
 ```
 
-The printed report identifies the swarm workspace, its work copy, and its diff. The original
+`--gate workspace` lets the builder change files in its copy without asking: a swarm cannot ask,
+so it stops before any model request when no mode is chosen. The printed report identifies the
+swarm workspace, its work copy, and its diff. The original
 `hello.txt` still says `before`; the scripted builder's proposal is in the work copy. The mock
 is not an AI response and its success does not measure model quality. Copies and reports remain
 on disk even with `--no-save`; remove the demo, its mock file and the workspace when you no
@@ -79,10 +81,11 @@ secure method. From the project you want to work on:
 
 ```sh
 cd /path/to/your/project
-recode --provider openai --model YOUR_OPENAI_MODEL --gate ask --booth required
+recode --provider openai --model YOUR_OPENAI_MODEL
 ```
 
-This starts an interactive conversation. Type a request and use `/quit` to leave. For Anthropic,
+This starts an interactive conversation. It asks before each change and command, and commands
+run in the OS sandbox. Type a request and use `/quit` to leave. For Anthropic,
 set `ANTHROPIC_API_KEY` (or `ANTHROPIC_AUTH_TOKEN`) and use
 `--provider anthropic --model YOUR_ANTHROPIC_MODEL`. OpenAI uses `OPENAI_API_KEY`. Model
 availability depends on your account, and calls can incur charges.
@@ -111,27 +114,33 @@ real model or gateway; compatible servers and model IDs may behave differently. 
 reports a different model ID, the agent stops before acting on its reply. It cannot detect a
 provider's routing changes that are not reported in the response.
 
-`--gate ask` asks before actions that change things when an interactive terminal is available.
-`--booth required` refuses a command if the OS sandbox cannot be applied. These flags do not prevent
-project information from being sent to the model provider, and the command sandbox restricts
-writes and network, not reads. Review requested actions and results.
+By default `recode` uses `--gate ask`, which asks before actions that change things, and
+`--booth required`, which runs commands in the OS sandbox and refuses a command if the sandbox
+cannot be applied. If the sandbox cannot start on your machine, the error says so and names
+`--booth off`, which runs commands without it. These settings do not prevent project information
+from being sent to the model provider, and the command sandbox restricts writes and network, not
+reads. Review requested actions and results. To choose for every run, set `gate.mode` and
+`booth.mode` in your own settings file; a project's settings file cannot change them.
 
 For one prompt, add `-x "YOUR REQUEST"`. One-shot mode cannot ask for approval: an action that
-requires it is refused. To paste a multiline prompt interactively, enter `/paste`, paste the text,
+requires it is refused, and when you have not chosen a mode the run ends with an error
+(`approval_unavailable`) that names the flags that let it act, such as `--gate workspace`. To paste a multiline prompt interactively, enter `/paste`, paste the text,
 and enter `/end` on its own line. `/cancel` discards a paste.
 
 ## 4. Choose a working style
 
 | Option | What it does |
 | --- | --- |
-| No `--swarm` | A regular agent conversation. The default `--gate free` can edit files and run commands without asking. |
-| `--gate ask` | In an interactive session, ask before actions that change things. One-shot mode refuses those requiring approval. |
-| `--booth required` | Require the native sandbox for shell commands; it does not sandbox every part of the agent. |
+| No `--swarm` | A regular agent conversation. By default it asks before actions that change things and runs commands in the OS sandbox. |
+| `--gate ask` | The default. In an interactive session, ask before actions that change things. One-shot mode refuses those requiring approval. |
+| `--gate workspace` | Work inside the project without asking; still ask before writing outside it or running destructive or outward-facing commands. |
+| `--gate free` | Change files and run commands without asking, subject to the built-in floor. |
+| `--booth required` | The default. Require the native sandbox for shell commands; it does not sandbox every part of the agent. `--booth off` runs commands without it. |
 | `--swarm` | Run the fixed team on separate copies and leave a proposal for review. |
 | `imorb` | Plan and control a durable, budgeted goal using the included workspace runtime. |
 | `--no-save` | Keep conversation history out of the local conversation store. Swarm workspaces can still remain on disk. |
 
-For a real swarm task, add `--swarm -x "YOUR TASK"`; see the [swarm guide](SWARM_GUIDE.md).
+For a real swarm task, add `--gate workspace --swarm -x "YOUR TASK"`; see the [swarm guide](SWARM_GUIDE.md).
 Inspect the workspace before applying anything to the original project.
 
 ## Where next?
@@ -143,8 +152,9 @@ Inspect the workspace before applying anything to the original project.
 
 ## Limits
 
-Normal mode defaults to allowing changes and commands without asking, and commands are not
-sandboxed by default. Model requests send conversation and relevant project information to the
+Normal mode asks before changes and commands and runs commands in the OS sandbox by default, but
+the sandbox restricts writes and network, not reads, and does not confine MCP servers. A
+project's gate rules can still allow a tool without asking. Model requests send conversation and relevant project information to the
 provider. Copies can omit files, redaction does not catch every secret, and no model review or
 check guarantees correctness. The detailed [reference](REFERENCE.md#limits) describes the
 specific limits and platform requirements.

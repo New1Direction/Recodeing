@@ -9,7 +9,7 @@ the result before relying on it.
 | Part | What it can contain or do |
 | --- | --- |
 | Model provider | Receives the conversation and relevant project information needed for a request. Calls can incur charges. |
-| Normal conversation | Uses the current project. The default `free` gate allows changes and commands without asking, subject to the built-in floor. |
+| Normal conversation | Uses the current project. The default `ask` gate asks before changes and commands, or refuses them when nobody can be asked, and commands run in the OS sandbox. `--gate free` allows changes and commands without asking, subject to the built-in floor. |
 | Opt-in read-only helper | Uses a filtered temporary local copy, shares the parent model-request budget, and can send task and file data to the model provider. The copy is not an OS sandbox. |
 | Swarm base and work copies | Hold a filtered snapshot of project files. Investigators read the base; the builder edits the work copy. Copies alone are not a sandbox. |
 | Optional check copy | Receives a copy of the proposal and runs your explicit command with a required OS sandbox or configured VM. |
@@ -19,10 +19,18 @@ the result before relying on it.
 
 ## Permissions are separate from isolation
 
-`--gate ask` asks before changing actions when there is an interactive terminal. In one-shot mode,
-changes requiring approval are refused. It does not stop all reads or stop the provider receiving
-project context. `--gate workspace` and the default `--gate free` have different rules; see the
-[reference](REFERENCE.md#try-it).
+Someone who has not chosen gets `--gate ask` and `--booth required`. A flag chooses, and so does
+`gate.mode` or `booth.mode` in your own settings file; a project's settings file cannot. The
+first line a run prints says which mode and booth it uses and where each came from.
+
+`--gate ask` asks before changing actions when someone can answer: an interactive terminal, the
+dashboard, or `--live-input`. A run that cannot ask (one-shot `-x`, piped prompts, JSON output)
+refuses those actions at once; it never waits for an answer and never acts as `free`. When the
+mode is `ask` only because none was chosen, the run says so at the start and ends with exit
+status 1 and the code `approval_unavailable`, naming `--gate workspace`, `--gate free` and
+`--full-auto`. `--swarm` and `--worktree-task` with no chosen mode stop before any model request.
+`ask` does not stop all reads or stop the provider receiving project context. `--gate workspace`
+and `--gate free` have different rules; see the [reference](REFERENCE.md#try-it).
 
 The gate treats external tools as having unverified effects, regardless of their own read-only
 claims. By default, `ask` and `workspace` modes ask before those calls; configured rules or
@@ -34,11 +42,17 @@ booth, and can access resources available to the user.
 The MCP library marks server-reported failures and errors after possible dispatch as having unknown
 side effects; callers should stop and review before retrying.
 
-`--booth required` requires the native sandbox for a normal shell command and refuses the command
-if it cannot be applied. The sandbox restricts writes and network, not reads, and temporary
+`--booth required`, the default, requires the native sandbox for a normal shell command and
+refuses the command if it cannot be applied (`booth_unavailable`). It never falls back to an
+unconfined command. When the booth is on only by default, the refusal says that nothing ran
+outside the sandbox and names `--booth off`, and a run on a machine that cannot confine commands
+says so at the start. The sandbox restricts writes and network, not reads, and temporary
 locations remain writable. `--booth auto` can run a command without confinement when the sandbox
-is unavailable and reports that fallback. It is not equivalent to `required`. The CLI refuses to
-combine `--booth required` with either MCP selection flag because the booth cannot confine MCP servers.
+is unavailable and reports that fallback. It is not equivalent to `required`. `--booth off` runs
+commands with your ordinary permissions. The CLI refuses to combine a booth you required (by flag,
+`--full-auto` or your settings file) with either MCP selection flag, because the booth cannot
+confine MCP servers. Under the default booth, the selected servers start with a notice that they
+are not confined; commands the agent runs stay confined.
 
 Swarm role agents have file tools but no shell. An explicit `--swarm-check` is separate: it runs
 in a check copy with the required OS sandbox or a configured VM. A VM adds a different boundary,
@@ -58,13 +72,14 @@ by itself run anything it ships or send your credentials anywhere it chooses:
 | --- | --- |
 | `routing.connections` in `.recode/settings.json` (a model address, key variable or extra headers) | Ignored, with a notice. Only your own settings file and the command line decide where a key is sent. |
 | `ui.verify_command`, `ui.external_cli_worker`, escalation model settings | Ignored, with a notice. |
+| `gate.mode` or `booth.mode` in `.recode/settings.json` | Ignored, with a notice, even when stricter and even after you trust the file. Only your own settings file or a flag chooses the permission mode and the booth. |
 | `.recode/automations.json` with a command | Listed as not approved and never scheduled until you run it once from the dashboard. |
 | Executables in `.recode/toolbox/` | Listed without being run. A description is read from a `# recode-tool:` comment line. A script runs only when you press Run. |
 | `.recode`, or a file in it, as a symbolic link | The dashboard refuses to write through it. |
 | `gate.hooks` in `.recode/settings.json` (shell commands run on your computer, outside the booth) | Not run until you trust that exact file. A notice says how many were held back. |
 | `gate.rules` | A `reject` rule applies at once, ahead of yours, without the project's message. An `ask` rule applies after yours. An `allow` or `delegate` rule waits for trust. |
 | Settings that run or load a program, send data or a key elsewhere, widen the booth, change the models on offer or your keys, or raise spending (`pedals`, `players`, `booth.writable`, `booth.env_allow`, `web.search_url`, `ui.custom_models`, `ui.keymap`; the full list is in the [reference](REFERENCE.md#trust-a-projects-settings-file)) | Your own value is used until you trust the file, with a notice. |
-| `gate.mode`, `booth.mode`, safety switches and limits (`gate.deny_secret_reads`, `booth.network`, `limits.*` and others) | A project can make them stricter or lower: `ask` over `free`, `required` over `off`. A looser or higher value, or a `null` that would remove yours, is held back until you trust the file. |
+| Safety switches and limits (`gate.deny_secret_reads`, `booth.network`, `limits.*` and others) | A project can make them stricter or lower: `deny` over `allow` for `booth.network`, a lower `limits.max_steps`. A looser or higher value, or a `null` that would remove yours, is held back until you trust the file. |
 | `mcp.servers` | Never part of the settings a run acts on. A project server starts only through project MCP trust and its own approval. |
 | `gate.guarded_files`, `tools.disable` | Added to yours. |
 
@@ -133,5 +148,6 @@ rolled back. Inspect the workspace and journals before continuing.
 
 No combination of these controls guarantees safety, secrecy, or correctness. The OS sandbox does
 not prevent reads, a project copy does not confine a model or a process, and the VM is defense in
-depth. Use a disposable environment when appropriate, keep backups, and consult the
-[full limits and cleanup instructions](REFERENCE.md#limits).
+depth. The default question and booth do not cover MCP servers or a project's hooks, and a flag
+or your own settings file can turn them off. Use a disposable environment when appropriate, keep
+backups, and consult the [full limits and cleanup instructions](REFERENCE.md#limits).

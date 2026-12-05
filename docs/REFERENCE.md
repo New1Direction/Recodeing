@@ -79,10 +79,36 @@ model is configured, and the command shell and Git appear to be available. For O
 `recode --doctor --provider openai --model YOUR_OPENAI_MODEL`. It never prints key values or contacts
 a provider; a configured key or model may still be invalid or unavailable.
 
-The default permission mode is `free`: the model can change files and run commands without asking.
-For an interactive confirmation before changes, pass `--gate ask`; in one-shot mode a change that
-needs confirmation is refused. Commands run with your ordinary permissions unless you select
-`--booth required`, which refuses commands if the OS sandbox is unavailable. `--booth auto`
+The default permission mode is `ask`, and commands run in the booth (`--booth required`, the OS
+sandbox), unless you choose otherwise. `ask` asks before each change and command when someone can
+answer: an interactive terminal, the dashboard, or `--live-input`. A run that cannot ask (`-x`,
+piped prompts, `--output-format json`, `--stream-json` without `--live-input`) refuses those
+actions at once instead of waiting. When the mode is `ask` only because none was chosen, such a run
+prints a notice at the start and ends with exit status 1 and the code `approval_unavailable`,
+naming the flags that let it act: `--gate workspace` (works inside the project without asking;
+still asks before writing outside it or running destructive or outward-facing commands),
+`--gate free` (acts without asking, subject to the built-in floor) or `--full-auto`. An explicit
+`--gate ask` keeps exit status 0. `--swarm` and `--worktree-task` change files and can never
+ask, so with no chosen mode they stop before any model request.
+
+**Permission default limits:** A project's gate rules still apply: an `allow` rule in a cloned
+project's `.recode/settings.json` skips the question for that tool, even under the default. The
+booth still confines commands such a rule allows. On Linux the booth cannot keep a `.git` folder
+read-only when the project sits inside a temporary folder, so under the default booth every
+command there is refused until you pass `--booth off` or move the project. A run that cannot ask
+counts its refusals but cannot tell which ones you would have allowed.
+
+The first line on stderr says which mode and booth a run uses and where each came from: `flag`,
+`full-auto`, `your settings` or `default`. The order is: `--full-auto`, then `--gate` and
+`--booth`, then `gate.mode` and `booth.mode` in your own settings file, then the default. A
+project's `.recode/settings.json` cannot set either; they are ignored there, with a notice. A
+`gate.mode` of `bypass` in settings is refused (`gate_mode_unsupported`).
+
+`--booth required` refuses a command if the OS sandbox cannot be applied; the refusal carries
+the code `booth_unavailable`. When the booth is on only by default, the message also says that
+nothing ran outside the sandbox and that `--booth off` (or `booth.mode` set to `off` in your
+settings file) runs commands without it, and a run on a machine that cannot confine commands
+says so at the start. `--booth off` runs commands with your ordinary permissions. `--booth auto`
 reports when it falls back to an unconfined command. The booth restricts writes and network, not
 reads; the project and the temporary folders remain writable (`TMPDIR`, plus the per-user temp
 folder on macOS, or `/tmp` and `/dev/shm` on Linux). When a confined command's output shows a
@@ -274,8 +300,9 @@ bundled files, or start bundled programs or servers. Front matter accepts
 `name`, `description`, `license`, `compatibility` and descriptive `metadata`; other top-level
 fields, including `allowed-tools` and `model`, are refused. Of the front matter, only the name and
 description are sent to the model; `license`, `compatibility` and `metadata` are neither sent nor
-enforced. The normal permission mode still applies to actions the model chooses to take; with the
-default `free` mode it can run commands without asking.
+enforced. The normal permission mode still applies to actions the model chooses to take: the
+default `ask` mode asks first, or refuses when nobody can be asked; with `--gate free` it can run
+commands without asking.
 
 **Inventory limits:** Listing is an explicit Unix-only, project-only scan. It does not read skill
 bodies, check YAML, activate skills, start programs, or scan personal skill directories. It
@@ -1122,11 +1149,11 @@ What an untrusted project file can do, key by key (`recode capabilities` lists t
 
 | Keys | Untrusted project file |
 | --- | --- |
-| `routing.connections`, `ui.verify_command`, `ui.external_cli_worker`, `ui.escalation_provider`, `ui.escalation_model` | Never applied, trusted or not. |
+| `routing.connections`, `ui.verify_command`, `ui.external_cli_worker`, `ui.escalation_provider`, `ui.escalation_model`, `gate.mode`, `booth.mode` | Never applied, trusted or not. |
 | `gate.hooks`, `gate.unguarded_files`, `booth.writable`, `booth.env_allow`, `tools.enable`, `web.search_key_env`, `web.search_url`, `tape.hmac_key_env`, `ui.subagent_provider`, `ui.subagent_model`, `ui.verify_max_retries`, `ui.decider_url`, `ui.custom_models`, `ui.keymap`, `gain`, `routing.channels`, `anthropic.thinking`, `players`, `riff_dirs`, `rack_dirs`, `pedals` | Wait for trust; your value is used. |
 | `gate.rules` | `reject` rules apply ahead of yours (the project's message is dropped) and `ask` rules after yours. `allow` and `delegate` rules wait for trust. |
 | `gate.deny_secret_reads`, `gate.block_git_push`, `booth.report_shell_changes`, `booth.protect_git_dir`, `web.allow_private_addresses`, `tape.enabled`, `tape.redact`, `ui.verify_in_sandbox`, `gate.dev_allowlist`, `web.search` (`none`) | Applied only when it is the safer value, or the same as yours. |
-| `gate.mode` (`ask`, `workspace`, `free`, `bypass`), `booth.mode` (`required`, `auto`, `off`), `booth.network` (`deny`, `loopback`, `allow`) | Applied only when it comes no later in that order than yours. |
+| `booth.network` (`deny`, `loopback`, `allow`) | Applied only when it comes no later in that order than yours. |
 | `limits.*`, `tools.output_head_bytes`, `tools.output_tail_bytes`, `tools.read_max_bytes`, `web.fetch_max_bytes` | Applied only when it is no higher than yours. |
 | `gate.guarded_files`, `tools.disable` | Added to yours. |
 | `mcp.servers` | Never in the settings a run acts on, trusted or not. Project servers start only through their own trust step and per-server approval, above. |
@@ -1174,7 +1201,7 @@ run. IDs are not authentication and do not bind server executable contents, file
 environment-variable values.
 
 Only selected servers start. Their tools are offered to the normal agent and cross its permission
-gate. The default `free` mode allows external tool calls without a question; `workspace` and
+gate. `--gate free` allows external tool calls without a question; `workspace` and the default
 `ask` require approval for each external call unless a rule or remembered approval allows it.
 In one-shot and queued JSON modes, calls requiring approval are refused. Live JSON can approve
 one call at a time as described above.
@@ -1186,8 +1213,10 @@ by this option.
 
 **Limits:** A selected server starts before the model request and may run code or make network
 requests. Server processes are not confined by the command booth and can access resources
-available to the user. `--booth required` cannot be combined with either MCP selection flag,
-because it cannot confine the server. Environment references are expanded when starting the selected server;
+available to the user. A booth you required (`--booth required`, `--full-auto`, or `booth.mode`
+in your settings file) cannot be combined with either MCP selection flag, because it cannot
+confine the server. With the default booth, the selected servers start with a notice that they
+are not confined; commands the agent runs stay confined. Environment references are expanded when starting the selected server;
 recognizable literal credentials in its definition are refused. The detector cannot recognize
 every secret. A local server inherits a limited set of environment variables, including proxy
 settings, plus values named in its `env` configuration; it can also read files and access other
@@ -1275,8 +1304,8 @@ Recognized credentials in tool metadata are refused; text results are redacted b
 or storage, but the detector cannot find every secret and does not inspect image contents. Server
 questions are declined, progress is not forwarded, and other host operations are unavailable.
 Tools run sequentially. Server processes run outside the command booth and may access resources
-the gate cannot inspect. The default `free` gate allows external calls; `ask` and `workspace` ask
-unless approval is unavailable or other configured policy allows them. A failed or interrupted
+the gate cannot inspect. `--gate free` allows external calls; the default `ask` and `workspace`
+ask unless approval is unavailable or other configured policy allows them. A failed or interrupted
 dispatched call can have an unknown outcome and stops the turn without retry. The error names
 the tool and may include a stable MCP error code, without repeating free-form server error text.
 A tool-list change
@@ -1335,7 +1364,7 @@ A normal conversation can opt into read-only helpers that get separate contexts 
 local project copy. Set an explicit shared request limit, for example:
 
 ```sh
-recode --provider openai --model YOUR_OPENAI_MODEL --delegate-readonly \
+recode --provider openai --model YOUR_OPENAI_MODEL --delegate-readonly --gate workspace \
   --max-requests 12 -x "Use a read-only helper to investigate the tests"
 ```
 
@@ -1395,7 +1424,7 @@ still race.
 The final report is limited to 16 KiB; omitted report text is not retained. Tool failures are counted, and claims
 need verification. The task and relevant file contents can reach your chosen model provider and
 incur charges. Temporary copies are normally deleted but may remain after interruption or a crash.
-The permission gate may deny the temporary copy; one-shot `--gate ask` cannot approve it. The
+The permission gate may deny the temporary copy; one-shot `ask`, the default, cannot approve it. The
 parallel helpers read the same filtered snapshot, not isolated machines. If any started helper
 fails or is interrupted, the parent turn stops after the other admitted helpers settle; no helper is
 retried and successful reports are not returned to the parent. The error reports each helper's
@@ -1418,7 +1447,7 @@ RECODE_CHECKOUT="$PWD"
 RECODE_EDIT_DEMO="$(mktemp -d)"
 printf 'before\n' > "$RECODE_EDIT_DEMO/hello.txt"
 cd "$RECODE_EDIT_DEMO"
-"$RECODE_CHECKOUT/target/debug/recode" --no-save --delegate-edit --max-requests 5 \
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --gate workspace --delegate-edit --max-requests 5 \
   --mock "$RECODE_CHECKOUT/examples/mock-delegate-edit.json" -x "Propose a change"
 cat hello.txt
 ```
@@ -1517,7 +1546,7 @@ RECODE_CHECKOUT="$PWD"
 RECODE_PARALLEL_DEMO="$(mktemp -d)"
 printf 'before\n' > "$RECODE_PARALLEL_DEMO/hello.txt"
 cd "$RECODE_PARALLEL_DEMO"
-"$RECODE_CHECKOUT/target/debug/recode" --no-save --delegate-edit --delegate-edit-parallel \
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --gate workspace --delegate-edit --delegate-edit-parallel \
   --max-requests 6 --mock "$RECODE_CHECKOUT/examples/mock-delegate-edit-parallel.json" \
   -x "Propose alternatives"
 cat hello.txt
@@ -1597,7 +1626,8 @@ path, and a `changes.diff` report when there are changes. The original project i
 by the file tools; review the copy and apply any changes yourself.
 
 ```sh
-./target/debug/recode --provider openai --model YOUR_OPENAI_MODEL --swarm -x "Fix the login bug"
+./target/debug/recode --provider openai --model YOUR_OPENAI_MODEL --gate workspace --swarm \
+  -x "Fix the login bug"
 ```
 
 To run an explicit test command after building, add `--swarm-check "YOUR_TEST_COMMAND"`. This
@@ -1681,8 +1711,9 @@ these records cannot be treated as complete. A check can fail in a completed run
 refused when its latest requested check failed. Inspection also reconstructs a redacted,
 bounded diff from retained `base` and `work` copies when possible. It does not verify that the
 copies are stable and does not replay any action. The journal is not tamper-evident, and
-`--swarm` cannot automatically resume a prior swarm. One-shot `--gate ask` cannot ask for approval
-and therefore refuses builder edits and checks that need approval.
+`--swarm` cannot automatically resume a prior swarm. A swarm cannot ask for approval, so it needs
+a chosen mode: with none, it stops before any model request (`approval_unavailable`). An explicit
+`--gate ask` refuses builder edits and checks that need approval.
 
 Inspection opens the progress, summary and application records relative to an opened workspace
 directory. It refuses a final record file that is a symlink, has multiple hard links, or is observed
@@ -1882,7 +1913,7 @@ RECODE_CHECKOUT="$PWD"
 RECODE_DEMO="$(mktemp -d)"
 printf 'hello\n' > "$RECODE_DEMO/hello.txt"
 cd "$RECODE_DEMO"
-"$RECODE_CHECKOUT/target/debug/recode" --no-save --local-workers \
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --gate workspace --local-workers \
   --mock "$RECODE_CHECKOUT/examples/mock-batch-read.json" -x "Inspect the demo"
 ```
 
@@ -1890,7 +1921,7 @@ This is a fixed script that exercises the tool; it does not contact a model or m
 To try the same mechanism in the swarm from that demo directory:
 
 ```sh
-"$RECODE_CHECKOUT/target/debug/recode" --no-save --swarm --local-workers \
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --gate workspace --swarm --local-workers \
   --mock "$RECODE_CHECKOUT/examples/mock-swarm-batch.json" -x "Inspect the demo"
 ```
 
@@ -1905,7 +1936,7 @@ directory and run a second fixed script:
 ```sh
 printf 'fn main() {}\n' > "$RECODE_DEMO/main.rs"
 printf 'test\n' > "$RECODE_DEMO/main_test.rs"
-"$RECODE_CHECKOUT/target/debug/recode" --no-save --swarm --local-workers \
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --gate workspace --swarm --local-workers \
   --mock "$RECODE_CHECKOUT/examples/mock-swarm-fuzzy-batch.json" -x "Find the Rust files"
 ```
 
@@ -2012,7 +2043,7 @@ libraries, create a **new** directory outside the project:
 
 ```sh
 python3 scripts/setup-vm.py --output /path/to/new-recode-vm
-/path/to/recode --no-save --swarm --swarm-dir /path/to/workspaces \
+/path/to/recode --no-save --gate workspace --swarm --swarm-dir /path/to/workspaces \
   --swarm-check 'YOUR_TEST_COMMAND' --swarm-vm /path/to/new-recode-vm/config.json \
   -x 'YOUR_TASK'
 ```
@@ -2050,13 +2081,13 @@ RECODE_CHECKOUT="$PWD"
 RECODE_DEMO="$(mktemp -d)"
 printf 'before\n' > "$RECODE_DEMO/hello.txt"
 cd "$RECODE_DEMO"
-"$RECODE_CHECKOUT/target/debug/recode" --no-save --swarm --mock "$RECODE_CHECKOUT/examples/mock-swarm.json" -x "Update hello.txt"
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --gate workspace --swarm --mock "$RECODE_CHECKOUT/examples/mock-swarm.json" -x "Update hello.txt"
 ```
 
 For a scripted review-and-repair demo, use the same setup with:
 
 ```sh
-"$RECODE_CHECKOUT/target/debug/recode" --no-save --swarm --swarm-review-repair --mock "$RECODE_CHECKOUT/examples/mock-swarm-repair.json" -x "Change hello.txt to after"
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --gate workspace --swarm --swarm-review-repair --mock "$RECODE_CHECKOUT/examples/mock-swarm-repair.json" -x "Change hello.txt to after"
 ```
 
 ## Compare the swarm

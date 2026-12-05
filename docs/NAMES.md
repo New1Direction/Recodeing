@@ -141,7 +141,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | MCP | MCP | Select personal servers with `--mcp-server NAME` or approved project servers with `--project-mcp-server NAME`. Rust callers can attach a hub. | partial |
 | Workspace MCP approval | `recode mcp approve`, `recode mcp revoke` | Record or remove project-server approval without starting a server. Separate `recode mcp project-trust` commands manage MCP-only project trust; both decisions are needed to start a project server. | partial |
 | Checks, `amp review` | **Soundcheck** | Review rules in Markdown, run against a diff. | planned |
-| Permissions (rule engine) | **Gate** | File and command tools use the gate; CLI modes support interactive approvals, but settings and hooks are not wired in. | partial |
+| Permissions (rule engine) | **Gate** | File and command tools use the gate; CLI modes support interactive approvals. The CLI reads `gate.mode` and `booth.mode` from your own settings file and gate rules and hooks from both settings files. | partial |
 | Secret redaction | **Bleep** | Recognized credential shapes are redacted before sending or storage; the policy cannot recognize every secret. | partial |
 | Model routing | **Routing** | Which model each **channel** (`main`, `bounce`, `ear`, `needle`, `scope`, `sleeve`) is sent to. | planned |
 | Settings (`amp.*`) | **Settings** | `~/.config/recode/settings.json` and `.recode/settings.json`. | planned |
