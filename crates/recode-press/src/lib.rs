@@ -16,6 +16,8 @@
 //! | [`contract`] | The tools of `recode-pressing@v1` |
 //! | [`ops`] | The JSON operations behind the tools |
 //! | [`csp`] | The page sandbox and the guide for writing pages |
+//! | [`instance`] | One server per data folder: port, lock, token, start-up |
+//! | [`serve`] | `recode press serve`: content, gallery and API |
 
 pub mod blobs;
 pub mod contract;
@@ -26,9 +28,11 @@ pub mod edit;
 mod error;
 pub mod files;
 pub mod ids;
+pub mod instance;
 pub mod ops;
 pub mod publish;
 pub mod read;
+pub mod serve;
 
 pub use delete::PurgeReport;
 pub use error::PressError;
@@ -81,7 +85,7 @@ impl Press {
     }
 }
 
-fn create_private_dir(dir: &Path) -> Result<(), PressError> {
+pub(crate) fn create_private_dir(dir: &Path) -> Result<(), PressError> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

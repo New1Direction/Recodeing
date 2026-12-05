@@ -158,6 +158,11 @@ fn publish(press: &Press, input: PublishInput, author: &str) -> Result<Value, Op
 /// Pressings folder, which holds the gallery token.
 fn read_files(dir: &Path, list: &[FileInput]) -> Result<Vec<NewFile>, OpError> {
     let own = dir.canonicalize().map_err(PressError::from)?;
+    // A copy of the token elsewhere passes the folder check, so the bytes are checked too.
+    let token = std::fs::read_to_string(dir.join("gallery.token"))
+        .ok()
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty());
     list.iter()
         .enumerate()
         .map(|(n, file)| {
@@ -191,12 +196,24 @@ fn read_files(dir: &Path, list: &[FileInput]) -> Result<Vec<NewFile>, OpError> {
                 )));
             }
             let bytes = std::fs::read(&real).map_err(cannot)?;
+            if token
+                .as_deref()
+                .is_some_and(|token| holds(&bytes, token.as_bytes()))
+            {
+                return Err(OpError(format!(
+                    "files[{n}] holds the Pressings gallery token, which is never published"
+                )));
+            }
             Ok(NewFile {
                 path: file.served_as.clone(),
                 bytes,
             })
         })
         .collect()
+}
+
+fn holds(bytes: &[u8], needle: &[u8]) -> bool {
+    bytes.windows(needle.len()).any(|window| window == needle)
 }
 
 fn edit(press: &Press, input: EditInput, author: &str) -> Result<Value, OpError> {
@@ -277,16 +294,7 @@ fn result(press: &Press, published: &Published) -> Value {
 
 /// The links to one version. The tailnet link comes in a later slice.
 fn urls(dir: &Path, id: &PressingId, version: u32) -> Value {
-    let local = saved_port(dir).map(|port| format!("http://127.0.0.1:{port}/p/{id}/v/{version}/"));
+    let local = crate::instance::saved_port(dir)
+        .map(|port| format!("http://127.0.0.1:{port}/p/{id}/v/{version}/"));
     json!({ "local": local, "tailnet": null })
-}
-
-/// The port `recode press serve` saved in `<dir>/server.json`, if any.
-pub fn saved_port(dir: &Path) -> Option<u16> {
-    #[derive(Deserialize)]
-    struct Saved {
-        port: u16,
-    }
-    let text = std::fs::read_to_string(dir.join("server.json")).ok()?;
-    serde_json::from_str::<Saved>(&text).ok().map(|s| s.port)
 }

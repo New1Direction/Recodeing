@@ -264,3 +264,21 @@ fn the_guide_lists_every_allowed_host() {
     assert!(csp::content_policy().starts_with("sandbox allow-scripts "));
     assert!(!csp::content_policy().contains("allow-same-origin"));
 }
+
+#[test]
+fn a_copy_of_the_token_is_refused() {
+    let (data, press) = store();
+    let token = "0123456789abcdef".repeat(4);
+    std::fs::write(press.dir().join("gallery.token"), &token).unwrap();
+    let page = data.path().join("page.html");
+    let copy = data.path().join("notes.txt");
+    std::fs::write(&page, PAGE).unwrap();
+    std::fs::write(&copy, format!("token: {token}\n")).unwrap();
+    let input = json!({
+        "title": "Leak",
+        "files": [{"as": "index.html", "path": page}, {"as": "notes.txt", "path": copy}],
+    });
+    let error = call(&press, "publish_pressing", input).unwrap_err();
+    assert!(error.contains("gallery token"), "{error}");
+    assert!(!error.contains(&token));
+}

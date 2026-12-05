@@ -28,6 +28,8 @@ pub enum PressError {
     NotPressings,
     #[error("{0}")]
     Edit(#[from] crate::edit::EditError),
+    #[error("{0}")]
+    Server(String),
     #[error("file error: {0}")]
     Io(#[from] std::io::Error),
     #[error("database error: {0}")]

@@ -149,6 +149,15 @@ impl Press {
         Ok(found)
     }
 
+    /// How many pressings are not deleted, of `kind` or of every kind.
+    pub fn count(&self, kind: Option<Kind>) -> Result<usize, PressError> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(*) FROM pressings WHERE deleted_at_ms IS NULL AND (?1 IS NULL OR kind = ?1)",
+            [kind.map(Kind::as_str)],
+            |r| r.get(0),
+        )?)
+    }
+
     /// One pressing that is not deleted, with every version.
     pub fn get(&self, id: &PressingId) -> Result<Detail, PressError> {
         let conn = self.conn();
