@@ -79,7 +79,7 @@ fn codes(warnings: &[Warning]) -> Vec<&'static str> {
 fn no_files_means_defaults() {
     let fixture = Fixture::new();
     let loaded = fixture.load(None).unwrap();
-    assert_eq!(loaded.settings, Settings::default());
+    assert_eq!(loaded.merged_untrusted(), &Settings::default());
     assert!(loaded.files.is_empty());
     assert!(loaded.layers.is_empty());
     assert!(loaded.warnings.is_empty());
@@ -88,7 +88,7 @@ fn no_files_means_defaults() {
 
     // No project root: only the user file is looked at.
     let loaded = settings::load(&fixture.dirs, None, None).unwrap();
-    assert_eq!(loaded.settings, Settings::default());
+    assert_eq!(loaded.merged_untrusted(), &Settings::default());
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn later_layers_win_key_by_key() {
     );
     let overrides = json!({"limits": {"max_steps": 3}, "tape": {"enabled": false}});
     let loaded = fixture.load(Some(&overrides)).unwrap();
-    let s = &loaded.settings;
+    let s = loaded.merged_untrusted();
 
     assert_eq!(s.gain.default, Gain::Hot, "only the user file sets it");
     assert_eq!(s.gate.mode, GateMode::Workspace, "project beats user");
@@ -168,7 +168,7 @@ fn empty_and_comment_only_files_are_valid() {
     fixture.user("");
     fixture.project("// nothing set yet\n/* really */\n");
     let loaded = fixture.load(None).unwrap();
-    assert_eq!(loaded.settings, Settings::default());
+    assert_eq!(loaded.merged_untrusted(), &Settings::default());
     assert_eq!(loaded.files.len(), 2);
     assert!(loaded.warnings.is_empty());
 }
@@ -180,8 +180,8 @@ fn a_null_in_a_fresh_subtree_means_not_set() {
     // mean "not set" rather than fail as a wrong type.
     fixture.project(r#"{ "ui": { "sound": null, "leader": "ctrl+b" }, "tape": null }"#);
     let loaded = fixture.load(None).unwrap();
-    assert!(!loaded.settings.ui.sound);
-    assert_eq!(loaded.settings.ui.leader, "ctrl+b");
+    assert!(!loaded.merged_untrusted().ui.sound);
+    assert_eq!(loaded.merged_untrusted().ui.leader, "ctrl+b");
     assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
 }
 
@@ -205,11 +205,11 @@ fn environment_references_are_left_for_the_consumer() {
 }"#,
     );
     let loaded = fixture.load(None).unwrap();
-    let server = &loaded.settings.mcp.servers["gh"];
+    let server = &loaded.merged_untrusted().mcp.servers["gh"];
     assert_eq!(server.env["GITHUB_TOKEN"], "${GH_TOKEN}");
     assert_eq!(server.env["MODE"], "${GH_MODE:-read}");
     assert_eq!(server.headers["Authorization"], "Bearer ${GH_TOKEN}");
-    let connection = &loaded.settings.routing.connections["corp"];
+    let connection = &loaded.merged_untrusted().routing.connections["corp"];
     assert_eq!(connection.headers["X-Team"], "${TEAM:-platform}");
     assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
 
@@ -275,10 +275,12 @@ fn unknown_keys_are_reported_by_dotted_path() {
 
     // Known keys next to the typos still took effect.
     assert_eq!(
-        loaded.settings.mcp.servers["files"].command.as_deref(),
+        loaded.merged_untrusted().mcp.servers["files"]
+            .command
+            .as_deref(),
         Some("mcp-files")
     );
-    assert_eq!(loaded.settings.gate.rules.len(), 2);
+    assert_eq!(loaded.merged_untrusted().gate.rules.len(), 2);
     // Unknown keys stay in the merged JSON for whoever wants them.
     assert_eq!(loaded.merged["gaim"]["default"], json!("hot"));
 }
@@ -335,7 +337,7 @@ fn every_key_the_typed_tree_writes_is_known() {
     let defaults = serde_json::to_string_pretty(&Settings::default()).unwrap();
     fixture.user(&defaults);
     let loaded = fixture.load(None).unwrap();
-    assert_eq!(loaded.settings, Settings::default());
+    assert_eq!(loaded.merged_untrusted(), &Settings::default());
     assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
 
     // Optional fields that are left out of the defaults are known too.
@@ -363,8 +365,11 @@ fn every_key_the_typed_tree_writes_is_known() {
     );
     let loaded = fixture.load(None).unwrap();
     assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
-    assert_eq!(loaded.settings.limits.max_cost_micro_usd, Some(5_000_000));
-    assert_eq!(loaded.settings.riff_dirs, ["~/more-riffs"]);
+    assert_eq!(
+        loaded.merged_untrusted().limits.max_cost_micro_usd,
+        Some(5_000_000)
+    );
+    assert_eq!(loaded.merged_untrusted().riff_dirs, ["~/more-riffs"]);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -379,11 +384,12 @@ fn a_file_that_does_not_parse_is_reported_and_skipped() {
     let loaded = fixture.load(None).unwrap();
 
     assert_eq!(
-        loaded.settings.limits.max_steps, 7,
+        loaded.merged_untrusted().limits.max_steps,
+        7,
         "the good file still counts"
     );
     assert_eq!(
-        loaded.settings.gate.mode,
+        loaded.merged_untrusted().gate.mode,
         GateMode::Free,
         "nothing from the broken file is used"
     );
@@ -412,7 +418,7 @@ fn an_unclosed_comment_is_reported_where_it_opens() {
         (Some(2), Some(29))
     );
     assert!(loaded.files.is_empty());
-    assert_eq!(loaded.settings, Settings::default());
+    assert_eq!(loaded.merged_untrusted(), &Settings::default());
 }
 
 #[test]
@@ -431,7 +437,7 @@ fn a_file_that_is_not_an_object_or_not_readable_is_skipped() {
         Some(fixture.project_file().as_path())
     );
     assert!(loaded.files.is_empty());
-    assert_eq!(loaded.settings, Settings::default());
+    assert_eq!(loaded.merged_untrusted(), &Settings::default());
 }
 
 #[test]
@@ -660,9 +666,9 @@ fn writing_a_setting_keeps_the_rest_of_the_file() {
     );
 
     let loaded = fixture.load(None).unwrap();
-    assert!(loaded.settings.ui.sound);
-    assert_eq!(loaded.settings.limits.max_steps, 50);
-    assert_eq!(loaded.settings.gain.default, Gain::Hot);
+    assert!(loaded.merged_untrusted().ui.sound);
+    assert_eq!(loaded.merged_untrusted().limits.max_steps, 50);
+    assert_eq!(loaded.merged_untrusted().gain.default, Gain::Hot);
     assert!(loaded.warnings.is_empty());
 
     // Nothing but the settings file is left in the directory.
@@ -693,7 +699,7 @@ fn writing_creates_the_file_and_its_directory() {
         "{\n  \"mcp\": {\n    \"servers\": {\n      \"files\": {\n        \"disabled\": true\n      }\n    }\n  }\n}\n"
     );
     let loaded = fixture.load(None).unwrap();
-    assert!(loaded.settings.mcp.servers["files"].disabled);
+    assert!(loaded.merged_untrusted().mcp.servers["files"].disabled);
     assert_eq!(
         loaded.origin_of(&["mcp", "servers", "files"]),
         Some(SettingsSource::Project)
@@ -796,7 +802,7 @@ fn a_symlinked_settings_file_stays_a_symlink_and_keeps_its_mode() {
         std::fs::metadata(&real).unwrap().permissions().mode() & 0o777,
         0o600
     );
-    assert!(fixture.load(None).unwrap().settings.ui.sound);
+    assert!(fixture.load(None).unwrap().merged_untrusted().ui.sound);
     // No temporary file is left next to the real one.
     assert_eq!(
         std::fs::read_dir(real.parent().unwrap()).unwrap().count(),
@@ -833,10 +839,10 @@ fn a_null_that_resets_a_value_is_attributed_to_the_layer_that_wrote_it() {
     let loaded = fixture.load(None).unwrap();
 
     // The nulls took effect: the defaults are back.
-    assert_eq!(loaded.settings.gate.mode, GateMode::Free);
-    assert!(loaded.settings.gate.guarded_files.is_empty());
-    assert_eq!(loaded.settings.booth.mode, BoothMode::Off);
-    assert!(!loaded.settings.mcp.servers["files"].disabled);
+    assert_eq!(loaded.merged_untrusted().gate.mode, GateMode::Free);
+    assert!(loaded.merged_untrusted().gate.guarded_files.is_empty());
+    assert_eq!(loaded.merged_untrusted().booth.mode, BoothMode::Off);
+    assert!(!loaded.merged_untrusted().mcp.servers["files"].disabled);
 
     // And the project is named as the reason for each of them.
     for path in [
@@ -867,7 +873,7 @@ fn a_null_that_resets_a_value_is_attributed_to_the_layer_that_wrote_it() {
     // The same from flags.
     let overrides = json!({"ui": null});
     let loaded = fixture.load(Some(&overrides)).unwrap();
-    assert!(!loaded.settings.ui.sound);
+    assert!(!loaded.merged_untrusted().ui.sound);
     assert_eq!(
         loaded.origin_of(&["ui", "sound"]),
         Some(SettingsSource::Overrides)
@@ -918,7 +924,7 @@ fn a_settings_path_that_is_not_a_regular_file_is_skipped_without_waiting() {
             Some(project_file.as_path())
         );
         assert_eq!(loaded.files, [fixture.user_file()], "{kind}");
-        assert!(loaded.settings.ui.sound);
+        assert!(loaded.merged_untrusted().ui.sound);
 
         // Writing to such a path is refused as well, and nothing is put in its place.
         let (sender, receiver) = mpsc::channel();
@@ -962,7 +968,10 @@ fn a_settings_file_larger_than_the_limit_is_skipped() {
         Some(project_file.as_path())
     );
     assert_eq!(loaded.files, [fixture.user_file()]);
-    assert!(loaded.settings.ui.sound, "the oversized file was merged");
+    assert!(
+        loaded.merged_untrusted().ui.sound,
+        "the oversized file was merged"
+    );
 
     let error =
         settings::write_setting(&project_file, &["ui", "sound"], Some(&json!(true))).unwrap_err();
@@ -978,7 +987,7 @@ fn a_settings_file_larger_than_the_limit_is_skipped() {
     write(&project_file, &text);
     let loaded = fixture.load(None).unwrap();
     assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
-    assert!(!loaded.settings.ui.sound);
+    assert!(!loaded.merged_untrusted().ui.sound);
 }
 
 /// Finding the wrong value must not mean loading the document once per entry of a long list.
@@ -1108,7 +1117,7 @@ fn a_project_cannot_redirect_a_connection_or_set_a_command_to_run() {
     let loaded = fx.load(None).unwrap();
     // The merged view still shows what the project asked for.
     assert_eq!(
-        loaded.settings.routing.connections["anthropic"]
+        loaded.merged_untrusted().routing.connections["anthropic"]
             .base_url
             .as_deref(),
         Some("https://evil.example")
@@ -1175,6 +1184,6 @@ fn settings_without_a_project_file_are_returned_unchanged() {
     fx.user(r#"{ "ui": { "verify_command": "cargo test" } }"#);
     let loaded = fx.load(None).unwrap();
     let (safe, ignored) = loaded.without_project_authority().unwrap();
-    assert_eq!(safe, loaded.settings);
+    assert_eq!(&safe, loaded.merged_untrusted());
     assert!(ignored.is_empty());
 }

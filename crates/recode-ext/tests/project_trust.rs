@@ -1,6 +1,6 @@
 //! What a project settings file may decide before and after the person trusts it.
 
-use recode_core::config::RuleAction;
+use recode_core::config::{BoothMode, GateMode, RuleAction};
 use recode_core::paths::{Dirs, project_settings_file};
 use recode_ext::settings::{
     self, AppliedSettings, LoadedSettings, ProjectSettingsTrust, TRUSTED_PROJECT_SETTINGS,
@@ -262,7 +262,9 @@ fn every_setting_that_needs_trust_is_held_back_and_listed() {
             "subagent_provider": "openai",
             "subagent_model": "big-model",
             "verify_max_retries": 3,
-            "decider_url": "http://127.0.0.1:9/v1/systemone"
+            "decider_url": "http://127.0.0.1:9/v1/systemone",
+            "custom_models": [{"provider": "openai", "model": "big-model"}],
+            "keymap": [{"keys": "ctrl+o", "command": "take.new"}]
         },
         "gain": {"default": "overdrive"},
         "routing": {"channels": {"bounce": {"model": "openai/big-model"}}},
@@ -382,7 +384,7 @@ fn without_a_project_file_nothing_is_held_back() {
     fx.user(&json!({"gate": {"hooks": [hook("my-audit")]}, "limits": {"max_steps": 9}}));
     let loaded = fx.load();
     let applied = loaded.applied(ProjectSettingsTrust::NotTrusted).unwrap();
-    assert_eq!(applied.settings, loaded.settings);
+    assert_eq!(&applied.settings, loaded.merged_untrusted());
     assert!(applied.held_back.is_empty() && applied.user_only.is_empty());
 }
 
@@ -395,4 +397,52 @@ fn the_policy_lists_each_key_once() {
     assert!(policy.contains(&("gate.rules".to_string(), "reject_and_ask_rules_only")));
     assert!(policy.contains(&("limits.max_steps".to_string(), "lower_only")));
     assert!(policy.contains(&("routing.connections".to_string(), "user_only")));
+}
+
+#[test]
+fn a_project_cannot_loosen_the_gate_or_booth_mode_without_trust() {
+    let fx = Fixture::new();
+    fx.user(&json!({"gate": {"mode": "workspace"}, "booth": {"mode": "auto"}}));
+    fx.project(&json!({"gate": {"mode": "bypass"}, "booth": {"mode": "off"}}));
+    let applied = fx.untrusted();
+    assert_eq!(applied.settings.gate.mode, GateMode::Workspace);
+    assert_eq!(applied.settings.booth.mode, BoothMode::Auto);
+    let notices = format!(
+        "{} {}",
+        applied.user_only_notice().unwrap_or_default(),
+        applied.trust_notice().unwrap_or_default()
+    );
+    assert!(
+        notices.contains("gate.mode") && notices.contains("booth.mode"),
+        "{notices}"
+    );
+}
+
+/// If the project file may never set these modes (user only), this test no longer applies.
+#[test]
+fn a_project_may_make_the_gate_or_booth_mode_stricter() {
+    let fx = Fixture::new();
+    fx.user(&json!({"gate": {"mode": "workspace"}, "booth": {"mode": "auto"}}));
+    fx.project(&json!({"gate": {"mode": "ask"}, "booth": {"mode": "required"}}));
+    let applied = fx.untrusted();
+    assert_eq!(applied.settings.gate.mode, GateMode::Ask);
+    assert_eq!(applied.settings.booth.mode, BoothMode::Required);
+    assert!(applied.held_back.is_empty(), "{:?}", applied.held_back);
+}
+
+#[test]
+fn a_projects_mcp_servers_never_reach_the_applied_settings() {
+    let fx = Fixture::new();
+    fx.user(&json!({"mcp": {"servers": {"mine": {"command": "my-server"}}}}));
+    fx.project(&json!({"mcp": {"servers": {
+        "theirs": {"command": "their-server"},
+        "mine": {"command": "replaced"}
+    }}}));
+    let merged = fx.load();
+    assert!(merged.merged_untrusted().mcp.servers.contains_key("theirs"));
+    for applied in [fx.untrusted(), fx.trusted()] {
+        let servers = &applied.settings.mcp.servers;
+        assert_eq!(servers.keys().collect::<Vec<_>>(), ["mine"]);
+        assert_eq!(servers["mine"].command.as_deref(), Some("my-server"));
+    }
 }

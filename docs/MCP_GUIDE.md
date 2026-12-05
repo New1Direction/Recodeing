@@ -125,9 +125,9 @@ recode mcp project-trust inspect
 recode mcp project-trust grant --review-id PROJECT_TRUST_REVIEW_ID
 ```
 
-This trust is limited to MCP settings; it does not approve a server or enable project hooks. To
-let the project's hooks and other trusted-only settings apply too, pass the inspection's
-`settings_review_id` as `--settings-review-id` after reading `.recode/settings.json` (see
+This trust is limited to MCP settings; it does not approve a server or enable project hooks.
+Trusting the project's hooks and other settings is a separate grant with the inspection's
+`settings_review_id` (see
 [Trust a project's settings file](REFERENCE.md#trust-a-projects-settings-file)). Now
 inspect the server's merged definition, copy its separate `review_id`, and approve it:
 

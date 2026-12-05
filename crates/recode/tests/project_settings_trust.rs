@@ -82,18 +82,21 @@ impl Scratch {
         serde_json::from_slice(&output.stdout).unwrap()
     }
 
-    /// What a person does after reading the file: inspect, then grant with both review IDs.
+    /// What a person does after reading the file: inspect, then grant settings trust with its
+    /// review ID. That neither needs nor gives MCP trust.
     fn grant_trust(&self) {
         let report = self.trust(&["inspect"]);
         assert_eq!(report["settings_status"], "untrusted", "{report}");
         let granted = self.trust(&[
             "grant",
-            "--review-id",
-            report["review_id"].as_str().unwrap(),
             "--settings-review-id",
             report["settings_review_id"].as_str().unwrap(),
         ]);
         assert_eq!(granted["settings_status"], "trusted", "{granted}");
+        assert_eq!(
+            granted["status"], "untrusted",
+            "MCP trust was not asked for"
+        );
     }
 
     /// One turn with the scripted model. `gate` is passed explicitly so these tests do not depend
@@ -149,10 +152,7 @@ fn a_trusted_project_runs_its_hook_and_a_changed_file_needs_trust_again() {
     let changed = scratch.marker("changed-hook-ran");
     scratch.project_settings(&hook_writing(&changed));
     let report = scratch.trust(&["inspect"]);
-    assert_eq!(
-        report["status"], "trusted",
-        "MCP trust does not bind the file"
-    );
+    assert_eq!(report["status"], "untrusted");
     assert_eq!(report["settings_status"], "untrusted");
     let output = scratch.run("free");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -165,9 +165,7 @@ fn a_trusted_project_runs_its_hook_and_a_changed_file_needs_trust_again() {
     scratch.project_settings(&hook_writing(&scratch.marker("third")));
     let refused = scratch
         .command()
-        .args(["mcp", "project-trust", "grant", "--review-id"])
-        .arg(stale["review_id"].as_str().unwrap())
-        .arg("--settings-review-id")
+        .args(["mcp", "project-trust", "grant", "--settings-review-id"])
         .arg(stale["settings_review_id"].as_str().unwrap())
         .output()
         .unwrap();
@@ -239,4 +237,29 @@ fn an_untrusted_project_allow_rule_does_not_stop_the_gate_asking() {
         marker.exists(),
         "the trusted project's allow rule was not applied: {stderr}"
     );
+}
+
+#[test]
+fn granting_mcp_trust_does_not_trust_the_settings_file() {
+    let scratch = Scratch::one_read();
+    let marker = scratch.marker("hook-ran");
+    scratch.project_settings(&hook_writing(&marker));
+    let report = scratch.trust(&["inspect"]);
+    let granted = scratch.trust(&[
+        "grant",
+        "--review-id",
+        report["review_id"].as_str().unwrap(),
+    ]);
+    assert_eq!(granted["status"], "trusted");
+    assert_eq!(granted["settings_status"], "untrusted", "{granted}");
+    scratch.run("free");
+    assert!(!marker.exists(), "MCP trust ran a project hook");
+
+    // Asking for neither is refused before anything is written.
+    let neither = scratch
+        .command()
+        .args(["mcp", "project-trust", "grant"])
+        .output()
+        .unwrap();
+    assert!(!neither.status.success());
 }

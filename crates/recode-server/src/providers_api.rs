@@ -746,14 +746,14 @@ pub(crate) async fn manage_custom_model(
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
         .map(|s| s.chars().take(64).collect::<String>());
-    let project = state.config.project.clone();
     let dirs_opt = state.resolve_dirs();
 
     let result = tokio::task::spawn_blocking(move || -> Result<(), String> {
         let dirs = dirs_opt.ok_or_else(|| "User directories are unavailable.".to_string())?;
-        let loaded = settings::load(&dirs, Some(&project), None)
+        // The person's own list only: a project's models never get copied into their file.
+        let loaded = settings::load(&dirs, None, None)
             .map_err(|err| format!("Could not read settings: {err}"))?;
-        let mut entries = loaded.settings.ui.custom_models;
+        let mut entries = loaded.merged_untrusted().ui.custom_models.clone();
         if action == "remove" {
             entries.retain(|item| !(item.provider == provider && item.model == model));
         } else {

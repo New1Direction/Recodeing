@@ -55,11 +55,19 @@ pub(super) enum Action {
 pub(super) enum ProjectTrustAction {
     /// Show the project trust scope, both review IDs and the current state.
     Inspect,
-    /// Record project MCP trust using the current inspection's review ID, and settings trust for
-    /// the settings file's current contents when its review ID is given too.
+    /// Record project MCP trust with the inspection's `review_id`, settings trust for the
+    /// settings file's current contents with its `settings_review_id`, or both. Each is separate:
+    /// one does not need or give the other.
+    #[command(group(
+        clap::ArgGroup::new("grant_ids")
+            .required(true)
+            .multiple(true)
+            .args(["review_id", "settings_review_id"])
+    ))]
     Grant {
+        /// The inspection's `review_id`: trusts the project's MCP settings.
         #[arg(long)]
-        review_id: String,
+        review_id: Option<String>,
         /// The inspection's `settings_review_id`: trusts `.recode/settings.json` exactly as it is
         /// now, so its hooks and gate rules apply. A later change needs trust again.
         #[arg(long)]
@@ -144,10 +152,13 @@ fn project_trust(dirs: &Dirs, root: &Path, action: ProjectTrustAction) -> Result
             review_id,
             settings_review_id,
         } => {
-            if review_id != id {
+            if review_id.is_none() && settings_review_id.is_none() {
+                bail!("give --review-id, --settings-review-id, or both");
+            }
+            if review_id.as_ref().is_some_and(|given| *given != id) {
                 bail!("project MCP trust review ID no longer matches; inspect it again");
             }
-            // Both reviews are checked before anything is written.
+            // Every review given is checked before anything is written.
             let settings_grant = match (&settings_review_id, &settings_text, &settings_id) {
                 (None, _, _) => None,
                 (Some(_), _, _) if settings_unreadable.is_some() => bail!(
@@ -166,17 +177,22 @@ fn project_trust(dirs: &Dirs, root: &Path, action: ProjectTrustAction) -> Result
                     Some((given, text))
                 }
             };
-            let already = check()?;
-            if !already {
-                trust.grant_reviewed(root, &review_id).map_err(|error| {
-                    anyhow::anyhow!("cannot record project MCP trust ({})", error.code())
-                })?;
-                if !check()? {
-                    bail!(
-                        "project MCP trust was not found after writing; inspect it before trying again"
-                    );
+            let mcp_status = match &review_id {
+                None if check()? => "trusted",
+                None => "untrusted",
+                Some(_) if check()? => "already_trusted",
+                Some(given) => {
+                    trust.grant_reviewed(root, given).map_err(|error| {
+                        anyhow::anyhow!("cannot record project MCP trust ({})", error.code())
+                    })?;
+                    if !check()? {
+                        bail!(
+                            "project MCP trust was not found after writing; inspect it before trying again"
+                        );
+                    }
+                    "trusted"
                 }
-            }
+            };
             let settings_status = match settings_grant {
                 None => settings_state(
                     settings_text.as_deref(),
@@ -203,11 +219,7 @@ fn project_trust(dirs: &Dirs, root: &Path, action: ProjectTrustAction) -> Result
             };
             (
                 "recode-mcp-project-trust-result@v1",
-                if already {
-                    "already_trusted"
-                } else {
-                    "trusted"
-                },
+                mcp_status,
                 settings_status,
             )
         }
@@ -279,6 +291,8 @@ fn settings_state(text: Option<&str>, unreadable: bool, trusted: bool) -> &'stat
     }
 }
 
+/// The merged MCP settings, project servers included: these commands inspect and approve them,
+/// and every project server is checked against project trust and its own approval before use.
 fn load(dirs: &Dirs, root: &Path) -> Result<LoadedSettings> {
     let loaded = settings::load(dirs, Some(root), None)
         .map_err(|error| anyhow::anyhow!("could not load MCP settings ({})", error.code()))?;
@@ -298,11 +312,11 @@ fn load(dirs: &Dirs, root: &Path) -> Result<LoadedSettings> {
 }
 
 fn validate_inventory(loaded: &LoadedSettings) -> Result<()> {
-    if loaded.settings.mcp.servers.len() > MAX_SERVERS {
+    if loaded.merged_untrusted().mcp.servers.len() > MAX_SERVERS {
         bail!("MCP inventory supports at most {MAX_SERVERS} servers");
     }
     if loaded
-        .settings
+        .merged_untrusted()
         .mcp
         .servers
         .keys()
@@ -336,10 +350,12 @@ pub(super) fn selected_user_hub(
     let timeout = checked_startup_timeout(&loaded)?;
     let mut selected = BTreeMap::new();
     for (index, name) in names.iter().enumerate() {
-        let server =
-            loaded.settings.mcp.servers.get(name).ok_or_else(|| {
-                anyhow::anyhow!("a selected personal MCP server is not configured")
-            })?;
+        let server = loaded
+            .merged_untrusted()
+            .mcp
+            .servers
+            .get(name)
+            .ok_or_else(|| anyhow::anyhow!("a selected personal MCP server is not configured"))?;
         let fingerprint = validate_selected_server(name, server)?;
         if let Some(expected) = review_ids.get(index) {
             let actual = personal_review_id(root, name, &fingerprint, timeout)?;
@@ -385,10 +401,12 @@ pub(super) fn selected_project_hub(dirs: &Dirs, root: &Path, names: &[String]) -
     let timeout = checked_startup_timeout(&loaded)?;
     let mut selected = BTreeMap::new();
     for name in names {
-        let server =
-            loaded.settings.mcp.servers.get(name).ok_or_else(|| {
-                anyhow::anyhow!("a selected project MCP server is not configured")
-            })?;
+        let server = loaded
+            .merged_untrusted()
+            .mcp
+            .servers
+            .get(name)
+            .ok_or_else(|| anyhow::anyhow!("a selected project MCP server is not configured"))?;
         if loaded.origin_of(&["mcp", "servers", name]) != Some(SettingsSource::Project) {
             bail!("a selected MCP server does not originate in project settings");
         }
@@ -439,7 +457,7 @@ fn validate_selected_names(names: &[String]) -> Result<()> {
 }
 
 fn checked_startup_timeout(loaded: &LoadedSettings) -> Result<Option<u64>> {
-    let timeout = loaded.settings.mcp.startup_timeout_secs;
+    let timeout = loaded.merged_untrusted().mcp.startup_timeout_secs;
     if timeout.is_some_and(|value| !(1..=120).contains(&value)) {
         bail!("MCP startup timeout must be between 1 and 120 seconds");
     }
@@ -490,14 +508,14 @@ pub(super) fn failure_codes(hub: &Hub) -> String {
 fn hub(loaded: &LoadedSettings, dirs: &Dirs, root: &Path) -> Hub {
     // If any part of a merged server came from the project, it needs project approval.
     let project_names: Vec<String> = loaded
-        .settings
+        .merged_untrusted()
         .mcp
         .servers
         .keys()
         .filter(|name| loaded.origin_of(&["mcp", "servers", name]) == Some(SettingsSource::Project))
         .cloned()
         .collect();
-    let options = HubOptions::new(loaded.settings.mcp.clone(), dirs, root)
+    let options = HubOptions::new(loaded.merged_untrusted().mcp.clone(), dirs, root)
         .with_project_servers(project_names)
         // Preflight validates references with a placeholder, without reading their real values.
         .with_env(Arc::new(|_| Some("not-evaluated".to_owned())));
@@ -556,7 +574,7 @@ fn review<'a>(
     personal: bool,
 ) -> Result<Review<'a>> {
     let def = loaded
-        .settings
+        .merged_untrusted()
         .mcp
         .servers
         .get(name)
@@ -570,7 +588,7 @@ fn review<'a>(
         let options = HubOptions::new(
             McpSettings {
                 servers,
-                startup_timeout_secs: loaded.settings.mcp.startup_timeout_secs,
+                startup_timeout_secs: loaded.merged_untrusted().mcp.startup_timeout_secs,
             },
             dirs,
             root,
@@ -617,7 +635,11 @@ fn inspect(dirs: &Dirs, root: &Path, name: &str, personal: bool) -> Result<Strin
     }
     let review = review(&loaded, dirs, root, name, personal)?;
     if personal {
-        personal_inspection_report(name, &review, loaded.settings.mcp.startup_timeout_secs)
+        personal_inspection_report(
+            name,
+            &review,
+            loaded.merged_untrusted().mcp.startup_timeout_secs,
+        )
     } else {
         inspection_report(name, &review)
     }

@@ -10,13 +10,14 @@
 //! | --- | --- | --- |
 //! | [`USER_ONLY_SETTINGS`] | Your own files decide | Your own files decide |
 //! | [`TRUSTED_PROJECT_SETTINGS`]: runs a program, loosens a check, sends data or credentials somewhere, or raises spending | Your own files decide | The project decides |
-//! | Stricter only: switches and limits | The project may make it stricter, not looser | The project decides |
+//! | Stricter only: switches, limits, `gate.mode`, `booth.mode` | The project may make it stricter, not looser | The project decides |
 //! | `gate.rules` | The project's `reject` rules go before yours and its `ask` rules after yours; its `allow` and `delegate` rules wait | The project decides |
 //! | `gate.guarded_files`, `tools.disable` | The project's entries are added to yours | The project decides |
 //! | Everything else (theme, names, sounds, bounce) | The project decides | The project decides |
 //!
-//! `gate.mode`, `booth.mode` and `mcp.*` are not decided here. MCP servers have their own trust
-//! step and a separate approval for each server.
+//! `mcp.servers` never comes from the project file here, trusted or not: project MCP servers have
+//! their own trust step and a separate approval for each server (`recode_mcp`), and are reached
+//! only through it. A key that is in [`USER_ONLY_SETTINGS`] is decided by that list alone.
 //!
 //! # Limits
 //!
@@ -64,6 +65,7 @@ pub enum ProjectSettingsTrust {
 /// - `web.search_key_env`, `web.search_url`, `tape.hmac_key_env`: key names and addresses;
 /// - `ui.subagent_provider`, `ui.subagent_model`, `ui.verify_max_retries`, `ui.decider_url`:
 ///   another provider or model, more retries, and where the dashboard sends a prompt to route it;
+/// - `ui.custom_models`, `ui.keymap`: models offered in the dashboard, and what a key press does;
 /// - `gain`, `routing.channels`, `anthropic.thinking`: which models are used and how much they
 ///   think;
 /// - `players`, `riff_dirs`, `rack_dirs`, `pedals`: agent instructions, skill folders, tool
@@ -81,6 +83,8 @@ pub const TRUSTED_PROJECT_SETTINGS: &[&[&str]] = &[
     &["ui", "subagent_model"],
     &["ui", "verify_max_retries"],
     &["ui", "decider_url"],
+    &["ui", "custom_models"],
+    &["ui", "keymap"],
     &["gain"],
     &["routing", "channels"],
     &["anthropic", "thinking"],
@@ -150,6 +154,14 @@ fn number(value: Option<&Value>) -> Option<f64> {
 
 /// Switches and limits a project may make stricter without trust, and not looser.
 const STRICTER_ONLY: &[(&[&str], Stricter)] = &[
+    (
+        &["gate", "mode"],
+        Stricter::Order(&["ask", "workspace", "free", "bypass"]),
+    ),
+    (
+        &["booth", "mode"],
+        Stricter::Order(&["required", "auto", "off"]),
+    ),
     (&["gate", "deny_secret_reads"], Stricter::Is(true)),
     (&["gate", "dev_allowlist"], Stricter::Is(false)),
     (&["gate", "block_git_push"], Stricter::Is(true)),
@@ -181,10 +193,20 @@ const ADD_ONLY: &[&[&str]] = &[&["gate", "guarded_files"], &["tools", "disable"]
 
 const RULES: &[&str] = &["gate", "rules"];
 const HOOKS: &[&str] = &["gate", "hooks"];
+const MCP_SERVERS: &[&str] = &["mcp", "servers"];
+
+/// The stricter-only keys this module decides: those [`USER_ONLY_SETTINGS`] does not already
+/// keep from the project file.
+fn stricter_only() -> impl Iterator<Item = &'static (&'static [&'static str], Stricter)> {
+    STRICTER_ONLY
+        .iter()
+        .filter(|(path, _)| !USER_ONLY_SETTINGS.contains(path))
+}
 
 /// Every key this module treats specially, with how a project file without trust is treated:
-/// `user_only`, `needs_trust`, `stricter_only`, `lower_only`, `added_to_yours`, or
-/// `reject_and_ask_rules_only`. For reports such as `recode capabilities`.
+/// `user_only`, `needs_trust`, `stricter_only`, `lower_only`, `added_to_yours`,
+/// `reject_and_ask_rules_only`, or `own_trust_and_approval`. For reports such as
+/// `recode capabilities`.
 pub fn project_settings_policy() -> Vec<(String, &'static str)> {
     let mut out: Vec<(String, &'static str)> = USER_ONLY_SETTINGS
         .iter()
@@ -196,16 +218,13 @@ pub fn project_settings_policy() -> Vec<(String, &'static str)> {
             .map(|path| (path.join("."), "needs_trust")),
     );
     out.push((RULES.join("."), "reject_and_ask_rules_only"));
-    out.extend(
-        STRICTER_ONLY
-            .iter()
-            .map(|(path, rule)| (path.join("."), rule.describe())),
-    );
+    out.extend(stricter_only().map(|(path, rule)| (path.join("."), rule.describe())));
     out.extend(
         ADD_ONLY
             .iter()
             .map(|path| (path.join("."), "added_to_yours")),
     );
+    out.push((MCP_SERVERS.join("."), "own_trust_and_approval"));
     out
 }
 
@@ -221,7 +240,7 @@ pub struct HeldBack {
 /// The settings to act on, from [`LoadedSettings::applied`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct AppliedSettings {
-    /// The typed settings to act on.
+    /// The typed settings to act on. `mcp.servers` holds only the person's own servers.
     pub settings: Settings,
     /// Keys from [`USER_ONLY_SETTINGS`] the project file tried to set. Trust does not change this.
     pub user_only: Vec<String>,
@@ -281,7 +300,7 @@ impl AppliedSettings {
             }
         };
         Some(format!(
-            "{list} in .recode/settings.json {verb} not applied: {why}. Read the file, then run `recode mcp project-trust inspect` and `recode mcp project-trust grant --review-id ID --settings-review-id ID` with the two IDs it prints to trust this version of it."
+            "{list} in .recode/settings.json {verb} not applied: {why}. Read the file, then run `recode mcp project-trust inspect` and `recode mcp project-trust grant --settings-review-id ID` with the settings_review_id it prints to trust this version of it."
         ))
     }
 }
@@ -301,6 +320,18 @@ impl LoadedSettings {
         let decides = |path: &[&str]| self.origin_of(path) == Some(SettingsSource::Project);
         let own = self.own_layers();
         let mut merged = self.merged.clone();
+
+        // Project MCP servers are reached only through their own trust and approval.
+        if project
+            .iter()
+            .any(|layer| super::layer_decides(layer, MCP_SERVERS))
+        {
+            set_at(
+                &mut merged,
+                MCP_SERVERS,
+                value_at(&own, MCP_SERVERS).cloned(),
+            );
+        }
 
         let mut user_only = Vec::new();
         for path in USER_ONLY_SETTINGS {
@@ -336,7 +367,7 @@ impl LoadedSettings {
                     set_at(&mut merged, path, added_to_yours(&project, &own, path));
                 }
             }
-            for (path, rule) in STRICTER_ONLY {
+            for (path, rule) in stricter_only() {
                 let own_written = value_at(&own, path);
                 let removes_nothing = own_written.is_none()
                     && project.iter().all(|layer| value_at(layer, path).is_none());

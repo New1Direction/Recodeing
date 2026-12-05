@@ -316,40 +316,6 @@ fn project_settings_path(project: &std::path::Path) -> std::path::PathBuf {
     project.join(".recode").join("settings.json")
 }
 
-/// The hooks and rules the editor shows: the merged view, so the person sees what a project file
-/// asks for even while it waits for trust. Whether it is applied is reported beside them.
-fn read_project_gate(
-    dirs: Option<&recode_core::paths::Dirs>,
-    project: &std::path::Path,
-) -> (
-    Vec<recode_core::config::Hook>,
-    Vec<recode_core::config::GateRule>,
-) {
-    if let Some(dirs) = dirs
-        && let Ok(loaded) = recode_ext::settings::load(dirs, Some(project), None)
-    {
-        return (loaded.settings.gate.hooks, loaded.settings.gate.rules);
-    }
-    let p = project_settings_path(project);
-    let Ok(raw) = std::fs::read_to_string(p) else {
-        return (Vec::new(), Vec::new());
-    };
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return (Vec::new(), Vec::new());
-    };
-    let hooks = val
-        .get("gate")
-        .and_then(|g| g.get("hooks"))
-        .and_then(|h| serde_json::from_value(h.clone()).ok())
-        .unwrap_or_default();
-    let rules = val
-        .get("gate")
-        .and_then(|g| g.get("rules"))
-        .and_then(|r| serde_json::from_value(r.clone()).ok())
-        .unwrap_or_default();
-    (hooks, rules)
-}
-
 pub(crate) async fn get_gate_config(
     State(state): State<Arc<Shared>>,
     headers: HeaderMap,
@@ -361,7 +327,7 @@ pub(crate) async fn get_gate_config(
     let path = project_settings_path(&project);
     let dirs = state.resolve_dirs();
     let (hooks, rules, trust) = match tokio::task::spawn_blocking(move || {
-        let (hooks, rules) = read_project_gate(dirs.as_ref(), &project);
+        let (hooks, rules) = crate::project_settings::project_gate(dirs.as_ref(), &project);
         let trust = crate::project_settings::report(dirs.as_ref(), &project);
         (hooks, rules, trust)
     })
@@ -382,6 +348,7 @@ pub(crate) async fn get_gate_config(
         "hooks": hooks,
         "rules": rules,
         "settings_trust": trust.json(),
+        "settings_digest": trust.digest,
         "presets": gate_presets_json(),
     }))
     .into_response()
@@ -393,6 +360,12 @@ pub(crate) struct UpdateGateConfigRequest {
     hooks: Vec<recode_core::config::Hook>,
     #[serde(default)]
     rules: Vec<recode_core::config::GateRule>,
+    /// The person said yes to trusting the settings file the editor showed them.
+    #[serde(default)]
+    acknowledge_untrusted: bool,
+    /// The `settings_digest` of the file the editor showed; `None` when there was none.
+    #[serde(default)]
+    settings_digest: Option<String>,
 }
 
 pub(crate) async fn set_gate_config(
@@ -435,58 +408,80 @@ pub(crate) async fn set_gate_config(
 
     let project = state.current_project();
     let path = project_settings_path(&project);
-    // `.recode` or the settings file may have arrived with the project as a symlink; never
-    // write through one. `write_setting` then edits only the two gate keys and keeps the rest
-    // of the file, comments included, or refuses a file it cannot parse.
-    let relative = std::path::Path::new(".recode").join("settings.json");
-    let written = crate::project_fs::create_project_dir(&project, std::path::Path::new(".recode"))
-        .and_then(|_| crate::project_fs::check_no_symlink(&project, &relative))
-        .and_then(|_| {
-            recode_ext::settings::write_setting(&path, &["gate", "hooks"], Some(&json!(body.hooks)))
-                .and_then(|()| {
-                    recode_ext::settings::write_setting(
-                        &path,
-                        &["gate", "rules"],
-                        Some(&json!(body.rules)),
-                    )
-                })
-                .map_err(|err| err.to_string())
-        });
-    if let Err(err) = written {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": format!("Failed writing settings.json: {err}") })),
-        )
-            .into_response();
-    }
-
-    // The person wrote these hooks and rules here, so the save records their trust in the file
-    // as it now is, unless it also holds other settings that wait for trust.
     let dirs = state.resolve_dirs();
-    let UpdateGateConfigRequest { hooks, rules } = body;
-    let trust = match tokio::task::spawn_blocking(move || {
-        let trust =
-            crate::project_settings::record_author_trust(dirs.as_ref(), &project, &hooks, &rules);
-        (hooks, rules, trust)
+    let saved = tokio::task::spawn_blocking(move || {
+        let save = crate::project_settings::GateSave {
+            hooks: &body.hooks,
+            rules: &body.rules,
+            acknowledge_untrusted: body.acknowledge_untrusted,
+            settings_digest: body.settings_digest.as_deref(),
+        };
+        let outcome = crate::project_settings::save_gate(dirs.as_ref(), &project, &save, || {
+            write_project_gate(&project, &body.hooks, &body.rules)
+        });
+        (body, outcome)
     })
-    .await
-    {
+    .await;
+    let (body, outcome) = match saved {
         Ok(done) => done,
         Err(_) => {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": "Saved, but trust could not be recorded." })),
+                Json(json!({ "error": "Could not save the gate settings." })),
             )
                 .into_response();
         }
     };
-    let (hooks, rules, trust) = trust;
-    Json(json!({
-        "ok": true,
-        "path": path.display().to_string(),
-        "hooks": hooks,
-        "rules": rules,
-        "settings_trust": trust.json(),
-    }))
-    .into_response()
+    match outcome {
+        Ok(crate::project_settings::SaveOutcome::Saved(trust)) => Json(json!({
+            "ok": true,
+            "path": path.display().to_string(),
+            "hooks": body.hooks,
+            "rules": body.rules,
+            "settings_trust": trust.json(),
+            "settings_digest": trust.digest,
+        }))
+        .into_response(),
+        Ok(crate::project_settings::SaveOutcome::NeedsAcknowledgement(trust)) => (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": trust.notice.clone().unwrap_or_else(|| "Trust this project's settings before saving hooks or allow rules.".into()),
+                "needs_acknowledgement": true,
+                "settings_trust": trust.json(),
+                "settings_digest": trust.digest,
+            })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Failed writing settings.json: {err}") })),
+        )
+            .into_response(),
+    }
+}
+
+/// Write the editor's hooks and rules into the project settings file. `.recode` or the file may
+/// have arrived with the project as a symlink; never write through one. `write_setting` edits
+/// only the two gate keys and keeps the rest of the file, comments included, or refuses a file
+/// it cannot parse.
+fn write_project_gate(
+    project: &std::path::Path,
+    hooks: &[recode_core::config::Hook],
+    rules: &[recode_core::config::GateRule],
+) -> Result<(), String> {
+    let path = project_settings_path(project);
+    let relative = std::path::Path::new(".recode").join("settings.json");
+    crate::project_fs::create_project_dir(project, std::path::Path::new(".recode"))
+        .and_then(|_| crate::project_fs::check_no_symlink(project, &relative))
+        .and_then(|_| {
+            recode_ext::settings::write_setting(&path, &["gate", "hooks"], Some(&json!(hooks)))
+                .and_then(|()| {
+                    recode_ext::settings::write_setting(
+                        &path,
+                        &["gate", "rules"],
+                        Some(&json!(rules)),
+                    )
+                })
+                .map_err(|err| err.to_string())
+        })
 }

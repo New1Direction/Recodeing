@@ -93,8 +93,9 @@ pub struct SettingsLayer {
 /// The result of [`load`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoadedSettings {
-    /// The typed settings.
-    pub settings: Settings,
+    /// The typed settings, with the project file trusted as much as the user's: see
+    /// [`LoadedSettings::merged_untrusted`]. Act on [`LoadedSettings::applied`] instead.
+    settings: Settings,
     /// The merged JSON the typed settings were read from. Unknown keys are still in it.
     pub merged: Value,
     /// Files that were read and merged, in merge order. A file that was skipped is not listed.
@@ -108,6 +109,15 @@ pub struct LoadedSettings {
 }
 
 impl LoadedSettings {
+    /// Every file merged, with the project file trusted as much as the person's own: a cloned
+    /// project's hooks, pedals and MCP servers included. For showing what files say and for the
+    /// MCP commands, which check project trust themselves. Anything that acts on settings, or
+    /// copies a value into the person's own file, uses [`LoadedSettings::applied`] or a load
+    /// without a project instead.
+    pub fn merged_untrusted(&self) -> &Settings {
+        &self.settings
+    }
+
     /// The project settings file's text exactly as it was read and merged, or `None` when no
     /// project file was used. A trust decision is checked against these bytes, so it covers
     /// what was merged and not a later version of the file.

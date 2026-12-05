@@ -51,18 +51,19 @@ pub(crate) async fn get_workspaces(
 
     let current = state.current_project();
     let dirs_opt = state.resolve_dirs();
-    let current_clone = current.clone();
 
     let loaded = tokio::task::spawn_blocking(move || {
+        // Recent workspaces and the dogu switch are the person's own: a project file decides
+        // neither.
         let loaded = dirs_opt
             .as_ref()
-            .and_then(|d| settings::load(d, Some(&current_clone), None).ok());
+            .and_then(|d| settings::load(d, None, None).ok());
         let recent = loaded
             .as_ref()
-            .map(|l| l.settings.ui.recent_workspaces.clone())
+            .map(|l| l.merged_untrusted().ui.recent_workspaces.clone())
             .unwrap_or_default();
         let dogu_enabled = loaded.as_ref().is_some_and(|l| {
-            l.settings
+            l.merged_untrusted()
                 .mcp
                 .servers
                 .get("dogu")
@@ -238,14 +239,14 @@ pub(crate) async fn switch_workspace(
     let prev = state.current_project();
     let prev_str = prev.to_string_lossy().into_owned();
     let dirs_opt = state.resolve_dirs();
-    let c_save = canonical.clone();
 
     let _ = tokio::task::spawn_blocking(move || {
         let Some(dirs) = dirs_opt else {
             return;
         };
-        let mut recent = settings::load(&dirs, Some(&c_save), None)
-            .map(|l| l.settings.ui.recent_workspaces)
+        // The person's own list only: a project's list never gets copied into their file.
+        let mut recent = settings::load(&dirs, None, None)
+            .map(|l| l.merged_untrusted().ui.recent_workspaces.clone())
             .unwrap_or_default();
         recent.retain(|p| p != &canonical_str && p != &prev_str);
         if prev_str != canonical_str && PathBuf::from(&prev_str).is_dir() {
