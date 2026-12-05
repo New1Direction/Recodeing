@@ -128,7 +128,7 @@ Every file is served with this `Content-Security-Policy`:
 sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; default-src 'none';
 script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: <script hosts>;
 style-src 'self' 'unsafe-inline' <style hosts>; font-src 'self' data: <font hosts>;
-img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self';
+img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src <own files>;
 worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none';
 form-action 'none'; frame-ancestors 'self' http://127.0.0.1:*
 ```
@@ -139,9 +139,13 @@ form-action 'none'; frame-ancestors 'self' http://127.0.0.1:*
 | Style hosts | `https://fonts.googleapis.com`, `https://cdnjs.cloudflare.com`, `https://cdn.jsdelivr.net/npm/`, `https://unpkg.com` |
 | Font hosts | `https://fonts.gstatic.com`, `https://cdnjs.cloudflare.com`, `https://cdn.jsdelivr.net/npm/`, `https://unpkg.com` |
 
+`<own files>` is the pressing's folder, `http://127.0.0.1:<port>/p/<id>/`: a page may `fetch`
+any version's files of its own pressing and nothing else. It is named rather than written
+`'self'` because WebKit matches `'self'` in `connect-src` against nothing for a sandboxed page.
+
 Without `allow-same-origin` the page has an opaque origin. It cannot read the gallery, its API
-or another pressing, and it keeps no cookies or storage. It may `fetch` its own files, which are
-served with `Access-Control-Allow-Origin: *`.
+or another pressing, and it keeps no cookies or storage. Its own files are served with
+`Access-Control-Allow-Origin: *`, so its `fetch` calls can read them.
 
 `?theme=light` or `?theme=dark` on the page's URL sets `data-theme` on its `<html>`.
 

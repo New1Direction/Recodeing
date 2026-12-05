@@ -111,7 +111,10 @@ async fn content_needs_no_token_and_carries_the_sandbox_csp() {
     assert_eq!(reply.status(), 200);
     let headers = reply.headers().clone();
     let policy = headers["content-security-policy"].to_str().unwrap();
-    assert_eq!(policy, csp::content_policy());
+    assert_eq!(
+        policy,
+        csp::content_policy(&server.url(&format!("/p/{id}/")))
+    );
     assert!(policy.starts_with("sandbox allow-scripts"));
     assert!(!policy.contains("allow-same-origin"));
     assert_eq!(headers["content-type"], "text/html; charset=utf-8");
@@ -428,4 +431,25 @@ async fn stop_ends_the_server_and_removes_server_json() {
     ended.expect("the server stopped").unwrap().unwrap();
     assert!(!instance::paths(data.path()).server_json.exists());
     assert!(instance::running(data.path()).unwrap().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_may_connect_only_to_its_own_files() {
+    // WebKit matches `connect-src 'self'` against nothing for a sandboxed page, whose origin is
+    // opaque, so `fetch("data.json")` failed there. The policy names the pressing's own folder.
+    let data = TempDir::new().unwrap();
+    let server = start(data.path()).await;
+    let id = publish_page(&server, PAGE);
+    let reply = client()
+        .get(server.url(&format!("/p/{id}/v/1/")))
+        .send()
+        .await
+        .unwrap();
+    let policy = reply.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let own = server.url(&format!("/p/{id}/"));
+    assert!(policy.contains(&format!("connect-src {own};")), "{policy}");
+    assert!(!policy.contains("connect-src 'self'"), "{policy}");
 }

@@ -257,12 +257,15 @@ fn the_guide_lists_every_allowed_host() {
         .chain(csp::FONT_HOSTS)
     {
         assert!(text.contains(host), "{host}");
-        assert!(csp::content_policy().contains(host), "{host}");
+        assert!(
+            csp::content_policy("http://127.0.0.1:1/p/x/").contains(host),
+            "{host}"
+        );
     }
     assert!(text.contains("<!DOCTYPE html>"));
     assert!(text.contains("data-theme"));
-    assert!(csp::content_policy().starts_with("sandbox allow-scripts "));
-    assert!(!csp::content_policy().contains("allow-same-origin"));
+    assert!(csp::content_policy("http://127.0.0.1:1/p/x/").starts_with("sandbox allow-scripts "));
+    assert!(!csp::content_policy("http://127.0.0.1:1/p/x/").contains("allow-same-origin"));
 }
 
 #[test]

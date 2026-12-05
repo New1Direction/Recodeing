@@ -95,6 +95,7 @@ pub(super) async fn serve_file(
         }
         Target::File { id, version, path } => (id, version, path),
     };
+    let own_files = format!("{}/p/{id}/", state.origin);
     let press = state.press.clone();
     let found = tokio::task::spawn_blocking(move || -> Result<_, PressError> {
         let file = press.open_file(&id, version, &path)?;
@@ -119,11 +120,11 @@ pub(super) async fn serve_file(
         _ => bytes,
     };
     let mut response = body.into_response();
-    set_content_headers(response.headers_mut(), &media_type);
+    set_content_headers(response.headers_mut(), &media_type, &own_files);
     response
 }
 
-fn set_content_headers(headers: &mut HeaderMap, media_type: &str) {
+fn set_content_headers(headers: &mut HeaderMap, media_type: &str, own_files: &str) {
     let media_type = HeaderValue::from_str(media_type)
         .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"));
     headers.insert(header::CONTENT_TYPE, media_type);
@@ -143,7 +144,10 @@ fn set_content_headers(headers: &mut HeaderMap, media_type: &str) {
         header::ACCESS_CONTROL_ALLOW_ORIGIN,
         HeaderValue::from_static("*"),
     );
-    let policy = HeaderValue::from_str(&csp::content_policy()).expect("the policy is ASCII");
+    let policy = match HeaderValue::from_str(&csp::content_policy(own_files)) {
+        Ok(policy) => policy,
+        Err(_) => HeaderValue::from_static("sandbox; default-src 'none'"),
+    };
     headers.insert(header::CONTENT_SECURITY_POLICY, policy);
 }
 

@@ -30,7 +30,11 @@ pub const FONT_HOSTS: &[&str] = &[
 /// The `Content-Security-Policy` of every file a pressing serves. `sandbox` without
 /// `allow-same-origin` gives the page an opaque origin: it cannot read the gallery, its API or
 /// another pressing, and it cannot keep cookies or storage.
-pub fn content_policy() -> String {
+///
+/// `own_files` is the pressing's folder, `http://127.0.0.1:<port>/p/<id>/`, and the only place
+/// the page may `fetch` from. It is named rather than written `'self'`: WebKit matches `'self'`
+/// in `connect-src` against nothing for a sandboxed page's opaque origin.
+pub fn content_policy(own_files: &str) -> String {
     let scripts = SCRIPT_HOSTS.join(" ");
     let styles = STYLE_HOSTS.join(" ");
     let fonts = FONT_HOSTS.join(" ");
@@ -38,7 +42,7 @@ pub fn content_policy() -> String {
         "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; default-src 'none'; \
          script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: {scripts}; \
          style-src 'self' 'unsafe-inline' {styles}; font-src 'self' data: {fonts}; \
-         img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; \
+         img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src {own_files}; \
          worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; \
          form-action 'none'; frame-ancestors 'self' http://127.0.0.1:*"
     )
