@@ -2605,7 +2605,7 @@ dependencies = [
 
 [[package]]
 name = "recode"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -2637,7 +2637,7 @@ dependencies = [
 
 [[package]]
 name = "recode-agent"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2667,7 +2667,7 @@ dependencies = [
 
 [[package]]
 name = "recode-bots"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "aws-lc-rs",
  "getrandom 0.4.3",
@@ -2688,7 +2688,7 @@ dependencies = [
 
 [[package]]
 name = "recode-core"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "async-trait",
  "futures-core",
@@ -2701,7 +2701,7 @@ dependencies = [
 
 [[package]]
 name = "recode-decider"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2716,7 +2716,7 @@ dependencies = [
 
 [[package]]
 name = "recode-ext"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "globset",
  "recode-core",
@@ -2729,7 +2729,7 @@ dependencies = [
 
 [[package]]
 name = "recode-ffi"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "cc",
  "libc",
@@ -2742,7 +2742,7 @@ dependencies = [
 
 [[package]]
 name = "recode-gate"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "async-trait",
  "globset",
@@ -2757,14 +2757,14 @@ dependencies = [
 
 [[package]]
 name = "recode-kernel"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "hegeltest",
 ]
 
 [[package]]
 name = "recode-line"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "recode-core",
  "serde",
@@ -2774,7 +2774,7 @@ dependencies = [
 
 [[package]]
 name = "recode-llm"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
@@ -2797,7 +2797,7 @@ dependencies = [
 
 [[package]]
 name = "recode-mcp"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "async-trait",
  "axum",
@@ -2823,7 +2823,7 @@ dependencies = [
 
 [[package]]
 name = "recode-press"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2845,7 +2845,7 @@ dependencies = [
 
 [[package]]
 name = "recode-server"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -2882,7 +2882,7 @@ dependencies = [
 
 [[package]]
 name = "recode-store"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "recode-core",
  "rusqlite",
@@ -2894,7 +2894,7 @@ dependencies = [
 
 [[package]]
 name = "recode-tape"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "hex",
  "recode-core",
@@ -2908,7 +2908,7 @@ dependencies = [
 
 [[package]]
 name = "recode-tools"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",
@@ -2926,7 +2926,7 @@ dependencies = [
 
 [[package]]
 name = "recode-tui"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "crossterm",
  "futures-util",
@@ -2945,7 +2945,7 @@ dependencies = [
 
 [[package]]
 name = "recode-wasm"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -4746,7 +4746,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "0.8.1"
+version = "0.8.2"
 
 [[package]]
 name = "yoke"
