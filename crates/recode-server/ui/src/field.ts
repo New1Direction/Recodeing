@@ -1,9 +1,9 @@
 /**
- * First-party Recode Aside typed browser controller & routine validator.
- * Compiled to ../aside.js via scripts/build-ui.sh (`bun build`).
+ * Field, the dashboard's agent browser: typed URL, control-badge and routine checks.
+ * Compiled to ../field.js via scripts/build-ui.sh (`bun build`).
  */
 
-export type AsideControlMode = "idle" | "agent" | "paused" | "takeover" | "needs_human";
+export type FieldControlMode = "idle" | "agent" | "paused" | "takeover" | "needs_human";
 export type OriginPolicy = "ask" | "allow" | "deny";
 
 export interface RoutineStep {
@@ -25,7 +25,7 @@ export interface RoutineStep {
   readonly args?: Record<string, unknown>;
 }
 
-export interface AsideRoutine {
+export interface FieldRoutine {
   readonly id?: string;
   readonly name: string;
   readonly description?: string;
@@ -52,18 +52,18 @@ const VALID_ROUTINE_ACTIONS = new Set([
   "extract",
 ]);
 
-export interface RecodeAsideApi {
+export interface RecodeFieldApi {
   normalizeUrl(raw: string): string | null;
   extractOrigin(raw: string): string;
   formatControlBadge(mode: string): { label: string; tone: string };
-  validateRoutine(raw: unknown): AsideRoutine | null;
+  validateRoutine(raw: unknown): FieldRoutine | null;
 }
 
 declare global {
   interface Window {
-    RecodeAside?: RecodeAsideApi;
+    RecodeField?: RecodeFieldApi;
   }
-  var RecodeAside: RecodeAsideApi | undefined;
+  var RecodeField: RecodeFieldApi | undefined;
 }
 
 export function normalizeUrl(raw: string): string | null {
@@ -120,7 +120,7 @@ export function formatControlBadge(mode: string): { label: string; tone: string 
   }
 }
 
-export function validateRoutine(raw: unknown): AsideRoutine | null {
+export function validateRoutine(raw: unknown): FieldRoutine | null {
   if (!isPlainRecord(raw)) return null;
   if (typeof raw.name !== "string") return null;
   if (raw.id !== undefined && typeof raw.id !== "string") return null;
@@ -132,14 +132,14 @@ export function validateRoutine(raw: unknown): AsideRoutine | null {
     if (typeof step.target !== "string") return null;
     if (step.args !== undefined && !isPlainRecord(step.args)) return null;
   }
-  return raw as unknown as AsideRoutine;
+  return raw as unknown as FieldRoutine;
 }
 
-const recodeAside: RecodeAsideApi = {
+const recodeField: RecodeFieldApi = {
   normalizeUrl,
   extractOrigin,
   formatControlBadge,
   validateRoutine,
 };
 
-globalThis.RecodeAside = recodeAside;
+globalThis.RecodeField = recodeField;

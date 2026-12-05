@@ -1,7 +1,7 @@
 /**
  * Bidirectional Google WebMCP (`navigator.modelContext`) bridge.
  * Registers Recodeing's own Dashboard tools for external WebMCP browsers/agents and
- * provides typed invocation & inspection helpers for Recode Aside.
+ * provides typed invocation & inspection helpers for Field, the agent browser.
  */
 
 export interface WebMcpToolView {
@@ -16,9 +16,9 @@ export interface DashboardHandlers {
   sendTask: (prompt: string) => Promise<unknown> | unknown;
   setPermissionMode: (mode: string) => Promise<unknown> | unknown;
   openCli: (tool: string, prompt?: string) => Promise<unknown> | unknown;
-  asideNavigate: (url: string) => Promise<unknown> | unknown;
-  asideAction?: (payload: Record<string, unknown>) => Promise<unknown> | unknown;
-  asideExtract?: () => Promise<unknown> | unknown;
+  fieldNavigate: (url: string) => Promise<unknown> | unknown;
+  fieldAction?: (payload: Record<string, unknown>) => Promise<unknown> | unknown;
+  fieldExtract?: () => Promise<unknown> | unknown;
   switchTheme: (themeId: string) => Promise<unknown> | unknown;
   reviewChanges: () => Promise<unknown> | unknown;
 }
@@ -153,8 +153,8 @@ export function registerDashboardTools(handlers: DashboardHandlers): readonly We
     },
     {
       meta: {
-        name: "recode.aside_navigate",
-        description: "Open and navigate Recode Aside Agent Browser to an http(s) URL.",
+        name: "recode.field_navigate",
+        description: "Open Field, the dashboard's agent browser, at an http(s) URL.",
         source: "dashboard",
         readOnlyHint: false,
         inputSchema: {
@@ -167,7 +167,7 @@ export function registerDashboardTools(handlers: DashboardHandlers): readonly We
         if (!isPlainRecord(input) || typeof input.url !== "string") {
           throw new Error("Invalid `url` string.");
         }
-        return await handlers.asideNavigate(input.url);
+        return await handlers.fieldNavigate(input.url);
       },
     },
     {
@@ -201,13 +201,13 @@ export function registerDashboardTools(handlers: DashboardHandlers): readonly We
     },
   ];
 
-  if (handlers.asideAction) {
-    const runAsideAction = handlers.asideAction;
+  if (handlers.fieldAction) {
+    const runFieldAction = handlers.fieldAction;
     defs.push({
       meta: {
-        name: "recode.aside_action",
+        name: "recode.field_action",
         description:
-          "Control Recode Aside (`click_ref`, `fill`, `select`, `press`, `wait_for`, `scroll`, `hover`, `snapshot`).",
+          "Act on the page open in Field (`click_ref`, `fill`, `select`, `press`, `wait_for`, `scroll`, `hover`, `snapshot`).",
         source: "dashboard",
         readOnlyHint: false,
         inputSchema: {
@@ -228,17 +228,17 @@ export function registerDashboardTools(handlers: DashboardHandlers): readonly We
         if (!isPlainRecord(input) || typeof input.action !== "string" || !input.action.trim()) {
           throw new Error("Invalid `action` string.");
         }
-        return await runAsideAction(input);
+        return await runFieldAction(input);
       },
     });
   }
 
-  if (handlers.asideExtract) {
-    const runExtract = handlers.asideExtract;
+  if (handlers.fieldExtract) {
+    const runExtract = handlers.fieldExtract;
     defs.push({
       meta: {
-        name: "recode.aside_extract",
-        description: "Extract structured headings, links, tables, forms, and text from the active Recode Aside page.",
+        name: "recode.field_extract",
+        description: "Extract structured headings, links, tables, forms, and text from the page open in Field.",
         source: "dashboard",
         readOnlyHint: true,
         inputSchema: { type: "object", properties: {} },

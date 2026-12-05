@@ -1,4 +1,6 @@
-//! First-party safe Agent Browser ("Recode Aside") via isolated Chrome CDP + Google WebMCP.
+//! Field, the dashboard's agent browser: an isolated Chrome driven over CDP, with Google WebMCP.
+//! The name: a field recording is made outside the studio, and this browser is where the agent
+//! works outside the project.
 //!
 //! Provides deep DOM / Shadow-DOM `@ref` targeting, multi-tab management, smart readiness,
 //! non-blocking JS dialog handling, live console/network diagnostics, structured extraction,
@@ -290,7 +292,7 @@ const DISCOVER_SCRIPT: &str = r#"(() => {
   };
 
   scanRoot(document, 0, 0, 0);
-  window.__recodeAsideRefs = refs;
+  window.__recodeFieldRefs = refs;
 
   let blocker = null;
   const challengeTextMatch = rawText.length < 20000 && /\b(verify you are human|checking your browser|are you a robot|human verification|attention required!\s*\|\s*cloudflare)\b/i.test(rawText);
@@ -364,7 +366,7 @@ const queryDeep = (root, sel, depth = 0, ox = 0, oy = 0) => {
 const findTarget = (refId, selector, textQuery) => {
   if (refId) {
     const clean = String(refId).trim().replace(/^@/, "");
-    const refs = window.__recodeAsideRefs;
+    const refs = window.__recodeFieldRefs;
     if (refs && refs.has(clean)) {
       const hit = refs.get(clean);
       if (hit && hit.el && hit.el.isConnected) return hit;
@@ -374,9 +376,9 @@ const findTarget = (refId, selector, textQuery) => {
     const hit = queryDeep(document, String(selector).trim());
     if (hit) return hit;
   }
-  if (textQuery && window.__recodeAsideRefs) {
+  if (textQuery && window.__recodeFieldRefs) {
     const needle = String(textQuery).trim().toLowerCase();
-    for (const hit of window.__recodeAsideRefs.values()) {
+    for (const hit of window.__recodeFieldRefs.values()) {
       const el = hit.el;
       if (!el || !el.isConnected) continue;
       const lbl = String(
@@ -483,7 +485,7 @@ pub(crate) struct RoutineStep {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct AsideRoutine {
+pub(crate) struct FieldRoutine {
     pub(crate) id: String,
     pub(crate) name: String,
     #[serde(default)]
@@ -501,7 +503,7 @@ pub(crate) fn validate_safe_url(raw: &str) -> Result<Url, &'static str> {
     let parsed = Url::parse(trimmed).map_err(|_| "Invalid URL format.")?;
     let scheme = parsed.scheme();
     if scheme != "http" && scheme != "https" {
-        return Err("Only `http://` and `https://` URLs are allowed in Recode Aside.");
+        return Err("Only `http://` and `https://` URLs are allowed in the Field browser.");
     }
     let Some(host) = parsed.host_str() else {
         return Err("URL must include a hostname.");
@@ -511,7 +513,7 @@ pub(crate) fn validate_safe_url(raw: &str) -> Result<Url, &'static str> {
         || lower == "metadata.goog"
         || (lower.ends_with(".internal") && lower.contains("metadata"))
     {
-        return Err("Cloud metadata hosts are blocked in Recode Aside.");
+        return Err("Cloud metadata hosts are blocked in the Field browser.");
     }
     if let Ok(ip) = lower.parse::<IpAddr>() {
         match ip {
@@ -590,7 +592,7 @@ fn push_bounded(buf: &mut Vec<Value>, item: Value, cap: usize) {
     buf.push(item);
 }
 
-struct AsideSession {
+struct FieldSession {
     child: Child,
     ws: CdpWs,
     next_id: u64,
@@ -617,7 +619,7 @@ struct AsideSession {
     last_extract: Option<Value>,
 }
 
-impl AsideSession {
+impl FieldSession {
     async fn handle_async_cdp_event(&mut self, val: &Value) {
         let Some(method) = val.get("method").and_then(Value::as_str) else {
             return;
@@ -1080,15 +1082,15 @@ async fn fetch_chrome_targets(port: u16) -> Result<Vec<Value>, String> {
 }
 
 #[derive(Default)]
-struct AsideInner {
-    session: Option<AsideSession>,
+struct FieldInner {
+    session: Option<FieldSession>,
     domain_policies: HashMap<String, String>,
     last_error: Option<String>,
 }
 
 #[derive(Default)]
-pub(crate) struct AsideManager {
-    inner: Mutex<AsideInner>,
+pub(crate) struct FieldManager {
+    inner: Mutex<FieldInner>,
 }
 
 async fn spawn_chrome_once(
@@ -1096,9 +1098,9 @@ async fn spawn_chrome_once(
     profile_dir: PathBuf,
     persistent_profile: bool,
     visible: bool,
-) -> Result<AsideSession, String> {
+) -> Result<FieldSession, String> {
     std::fs::create_dir_all(&profile_dir)
-        .map_err(|e| format!("Failed creating Aside Chrome profile: {e}"))?;
+        .map_err(|e| format!("Failed creating the Field Chrome profile: {e}"))?;
 
     let mut cmd = Command::new(bin);
     if !visible {
@@ -1202,7 +1204,7 @@ async fn spawn_chrome_once(
         .await
         .map_err(|e| format!("Could not connect to Chrome page WebSocket: {e}"))?;
 
-    let mut session = AsideSession {
+    let mut session = FieldSession {
         child,
         ws,
         next_id: 0,
@@ -1234,7 +1236,7 @@ async fn spawn_chrome_once(
     Ok(session)
 }
 
-impl AsideManager {
+impl FieldManager {
     pub(crate) async fn stop(&self) {
         let session = {
             let mut guard = self.inner.lock().await;
@@ -1291,7 +1293,7 @@ impl AsideManager {
         } else {
             let mut rand_bytes = [0_u8; 6];
             let _ = getrandom::fill(&mut rand_bytes);
-            std::env::temp_dir().join(format!("recode-aside-{}", hex::encode(rand_bytes)))
+            std::env::temp_dir().join(format!("recode-field-{}", hex::encode(rand_bytes)))
         };
         let mut last_err = String::new();
         for _attempt in 0..2 {
@@ -1368,7 +1370,7 @@ impl AsideManager {
                     "active_target_id": "",
                     "url": "",
                     "origin": "",
-                    "title": "Recode Aside",
+                    "title": "Field",
                     "excerpt": "",
                     "headings": [],
                     "links_count": 0,
@@ -1451,37 +1453,69 @@ fn global_browser_policy(state: &Shared) -> String {
         .unwrap_or_else(|_| "ask".to_string())
 }
 
-fn aside_dir(state: &Shared) -> PathBuf {
-    state.current_project().join(".recode").join("aside")
+/// The project's Field folder: memory, routines and the kept Chrome profile.
+///
+/// Field was called Aside and kept these in `.recode/aside`. The first use after the rename
+/// moves that folder to `.recode/field`. When both exist, `.recode/field` is used and
+/// `.recode/aside` is left as it is.
+fn field_dir(state: &Shared) -> Result<PathBuf, String> {
+    let recode_dir = state.current_project().join(".recode");
+    let dir = recode_dir.join("field");
+    let legacy = recode_dir.join("aside");
+    let is_dir = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
+    let dir_missing = matches!(
+        std::fs::symlink_metadata(&dir),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound
+    );
+    if dir_missing
+        && is_dir(&legacy)
+        && let Err(err) = std::fs::rename(&legacy, &dir)
+        // Another request may have moved it a moment ago.
+        && !is_dir(&dir)
+    {
+        return Err(format!(
+            "Could not move .recode/aside to .recode/field: {err}"
+        ));
+    }
+    Ok(dir)
 }
 
-fn persistent_profile_dir(state: &Shared) -> PathBuf {
-    aside_dir(state).join("chrome-profile")
+/// The response when the project's Field folder cannot be had.
+fn folder_error(err: String) -> Response {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(json!({ "error": err })),
+    )
+        .into_response()
 }
 
-fn memory_path(state: &Shared) -> PathBuf {
-    aside_dir(state).join("memory.md")
+fn persistent_profile_dir(state: &Shared) -> Result<PathBuf, String> {
+    field_dir(state).map(|dir| dir.join("chrome-profile"))
 }
 
-fn routines_path(state: &Shared) -> PathBuf {
-    aside_dir(state).join("routines.json")
+fn memory_path(state: &Shared) -> Result<PathBuf, String> {
+    field_dir(state).map(|dir| dir.join("memory.md"))
+}
+
+fn routines_path(state: &Shared) -> Result<PathBuf, String> {
+    field_dir(state).map(|dir| dir.join("routines.json"))
 }
 
 fn read_memory_file(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
 
-fn read_routines_file(path: &Path) -> Vec<AsideRoutine> {
+fn read_routines_file(path: &Path) -> Vec<FieldRoutine> {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
-    serde_json::from_str::<Vec<AsideRoutine>>(&raw).unwrap_or_default()
+    serde_json::from_str::<Vec<FieldRoutine>>(&raw).unwrap_or_default()
 }
 
-fn write_routines_file(path: &Path, routines: &[AsideRoutine]) -> Result<(), String> {
+fn write_routines_file(path: &Path, routines: &[FieldRoutine]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed creating .recode/aside: {e}"))?;
+            .map_err(|e| format!("Failed creating .recode/field: {e}"))?;
     }
     let body = serde_json::to_string_pretty(routines)
         .map_err(|e| format!("Failed serializing routines: {e}"))?;
@@ -1495,7 +1529,7 @@ pub(crate) async fn get_status(State(state): State<Arc<Shared>>, headers: Header
     let policy = global_browser_policy(&state);
     Json(
         state
-            .aside_manager
+            .field_manager
             .snapshot_with_global_policy(&policy)
             .await,
     )
@@ -1524,9 +1558,18 @@ pub(crate) async fn start_browser(
         Some(Json(req)) => (req.url, req.visible, req.persistent_profile),
         None => (String::new(), false, false),
     };
+    // Only a kept session uses the project folder; a fresh one gets a temporary profile.
+    let profile_dir = if persistent {
+        match persistent_profile_dir(&state) {
+            Ok(dir) => dir,
+            Err(err) => return folder_error(err),
+        }
+    } else {
+        PathBuf::new()
+    };
     if let Err(err) = state
-        .aside_manager
-        .ensure_started_with_opts(visible, persistent, persistent_profile_dir(&state), true)
+        .field_manager
+        .ensure_started_with_opts(visible, persistent, profile_dir, true)
         .await
     {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response();
@@ -1537,7 +1580,7 @@ pub(crate) async fn start_browser(
     let policy = global_browser_policy(&state);
     Json(
         state
-            .aside_manager
+            .field_manager
             .snapshot_with_global_policy(&policy)
             .await,
     )
@@ -1548,11 +1591,11 @@ pub(crate) async fn stop_browser(State(state): State<Arc<Shared>>, headers: Head
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    state.aside_manager.stop().await;
+    state.field_manager.stop().await;
     let policy = global_browser_policy(&state);
     Json(
         state
-            .aside_manager
+            .field_manager
             .snapshot_with_global_policy(&policy)
             .await,
     )
@@ -1561,7 +1604,7 @@ pub(crate) async fn stop_browser(State(state): State<Arc<Shared>>, headers: Head
 
 async fn check_origin_allowed(state: &Shared, url: &Url) -> Result<(), String> {
     let origin = url.origin().ascii_serialization();
-    let guard = state.aside_manager.inner.lock().await;
+    let guard = state.field_manager.inner.lock().await;
     if let Some(p) = guard.domain_policies.get(&origin)
         && p == "deny"
     {
@@ -1583,11 +1626,11 @@ async fn navigate_to_url(state: &Shared, raw_url: &str) -> Response {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": msg }))).into_response();
     }
     let global = global_browser_policy(state);
-    if let Err(err) = state.aside_manager.ensure_started().await {
+    if let Err(err) = state.field_manager.ensure_started().await {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response();
     }
     {
-        let mut guard = state.aside_manager.inner.lock().await;
+        let mut guard = state.field_manager.inner.lock().await;
         if let Some(ref mut s) = guard.session {
             s.last_extract = None;
             if let Err(err) = s
@@ -1608,7 +1651,7 @@ async fn navigate_to_url(state: &Shared, raw_url: &str) -> Response {
     }
     Json(
         state
-            .aside_manager
+            .field_manager
             .snapshot_with_global_policy(&global)
             .await,
     )
@@ -1652,7 +1695,7 @@ pub(crate) struct ActionRequest {
     full_page: bool,
 }
 
-async fn execute_session_action(s: &mut AsideSession, body: &ActionRequest) -> Result<(), String> {
+async fn execute_session_action(s: &mut FieldSession, body: &ActionRequest) -> Result<(), String> {
     let act = body.action.trim().to_ascii_lowercase();
     match act.as_str() {
         "takeover" => {
@@ -1983,7 +2026,7 @@ pub(crate) async fn perform_action(
     // A `deny` policy, global or for the current site, blocks clicks and typing as well as
     // navigation and WebMCP calls.
     let (origin, policy, _) = state
-        .aside_manager
+        .field_manager
         .effective_policy_for_current(&global)
         .await;
     if policy == "deny" {
@@ -1996,11 +2039,11 @@ pub(crate) async fn perform_action(
             .into_response();
     }
     {
-        let mut guard = state.aside_manager.inner.lock().await;
+        let mut guard = state.field_manager.inner.lock().await;
         let Some(ref mut s) = guard.session else {
             return (
                 StatusCode::BAD_REQUEST,
-                Json(json!({ "error": "Recode Aside browser is not started." })),
+                Json(json!({ "error": "The Field browser is not started." })),
             )
                 .into_response();
         };
@@ -2010,7 +2053,7 @@ pub(crate) async fn perform_action(
     }
     Json(
         state
-            .aside_manager
+            .field_manager
             .snapshot_with_global_policy(&global)
             .await,
     )
@@ -2023,7 +2066,7 @@ pub(crate) async fn list_tabs(State(state): State<Arc<Shared>>, headers: HeaderM
     }
     let global = global_browser_policy(&state);
     let snap = state
-        .aside_manager
+        .field_manager
         .snapshot_with_global_policy(&global)
         .await;
     Json(json!({
@@ -2066,16 +2109,16 @@ pub(crate) async fn manage_tabs(
         }
     }
 
-    if let Err(err) = state.aside_manager.ensure_started().await {
+    if let Err(err) = state.field_manager.ensure_started().await {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response();
     }
 
     {
-        let mut guard = state.aside_manager.inner.lock().await;
+        let mut guard = state.field_manager.inner.lock().await;
         let Some(ref mut s) = guard.session else {
             return (
                 StatusCode::BAD_REQUEST,
-                Json(json!({ "error": "Recode Aside browser is not started." })),
+                Json(json!({ "error": "The Field browser is not started." })),
             )
                 .into_response();
         };
@@ -2192,7 +2235,7 @@ pub(crate) async fn manage_tabs(
 
     Json(
         state
-            .aside_manager
+            .field_manager
             .snapshot_with_global_policy(&global)
             .await,
     )
@@ -2227,7 +2270,7 @@ pub(crate) async fn set_origin_policy(
     };
     let origin = body.origin.unwrap_or_default().trim().to_string();
     {
-        let mut guard = state.aside_manager.inner.lock().await;
+        let mut guard = state.field_manager.inner.lock().await;
         let resolved_origin = if !origin.is_empty() {
             origin
         } else if let Some(ref s) = guard.session {
@@ -2249,7 +2292,7 @@ pub(crate) async fn set_origin_policy(
     let global = global_browser_policy(&state);
     Json(
         state
-            .aside_manager
+            .field_manager
             .snapshot_with_global_policy(&global)
             .await,
     )
@@ -2261,7 +2304,7 @@ pub(crate) async fn get_webmcp(State(state): State<Arc<Shared>>, headers: Header
         return status_response(&state, StatusCode::FORBIDDEN);
     }
     {
-        let mut guard = state.aside_manager.inner.lock().await;
+        let mut guard = state.field_manager.inner.lock().await;
         if let Some(ref mut s) = guard.session {
             let _ = s.refresh_state().await;
         }
@@ -2269,7 +2312,7 @@ pub(crate) async fn get_webmcp(State(state): State<Arc<Shared>>, headers: Header
     let global = global_browser_policy(&state);
     Json(
         state
-            .aside_manager
+            .field_manager
             .snapshot_with_global_policy(&global)
             .await,
     )
@@ -2293,7 +2336,7 @@ async fn execute_webmcp_inner(
 ) -> Result<Value, (StatusCode, String)> {
     let global = global_browser_policy(state);
     let (origin, policy, control_mode) = state
-        .aside_manager
+        .field_manager
         .effective_policy_for_current(&global)
         .await;
 
@@ -2347,11 +2390,11 @@ async fn execute_webmcp_inner(
         }})()"#
     );
 
-    let mut guard = state.aside_manager.inner.lock().await;
+    let mut guard = state.field_manager.inner.lock().await;
     let Some(ref mut s) = guard.session else {
         return Err((
             StatusCode::BAD_REQUEST,
-            "Recode Aside browser is not running.".to_string(),
+            "The Field browser is not running.".to_string(),
         ));
     };
     let eval = s
@@ -2409,7 +2452,10 @@ pub(crate) async fn get_memory(State(state): State<Arc<Shared>>, headers: Header
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let path = memory_path(&state);
+    let path = match memory_path(&state) {
+        Ok(path) => path,
+        Err(err) => return folder_error(err),
+    };
     let content = read_memory_file(&path);
     Json(json!({
         "path": path.display().to_string(),
@@ -2433,7 +2479,10 @@ pub(crate) async fn save_memory(
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let path = memory_path(&state);
+    let path = match memory_path(&state) {
+        Ok(path) => path,
+        Err(err) => return folder_error(err),
+    };
     let next_content = if body.append {
         let existing = read_memory_file(&path);
         if existing.trim().is_empty() {
@@ -2456,7 +2505,7 @@ pub(crate) async fn save_memory(
     {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": format!("Failed creating aside directory: {err}") })),
+            Json(json!({ "error": format!("Failed creating .recode/field: {err}") })),
         )
             .into_response();
     }
@@ -2478,7 +2527,10 @@ pub(crate) async fn get_routines(State(state): State<Arc<Shared>>, headers: Head
     if !api_authenticated(&headers, &state, false) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let path = routines_path(&state);
+    let path = match routines_path(&state) {
+        Ok(path) => path,
+        Err(err) => return folder_error(err),
+    };
     let routines = read_routines_file(&path);
     Json(json!({
         "path": path.display().to_string(),
@@ -2541,9 +2593,12 @@ pub(crate) async fn save_routine(
         body.id.trim().to_string()
     };
 
-    let path = routines_path(&state);
+    let path = match routines_path(&state) {
+        Ok(path) => path,
+        Err(err) => return folder_error(err),
+    };
     let mut routines = read_routines_file(&path);
-    let entry = AsideRoutine {
+    let entry = FieldRoutine {
         id: if id.is_empty() {
             "routine".to_string()
         } else {
@@ -2594,7 +2649,10 @@ pub(crate) async fn delete_routine(
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let path = routines_path(&state);
+    let path = match routines_path(&state) {
+        Ok(path) => path,
+        Err(err) => return folder_error(err),
+    };
     let mut routines = read_routines_file(&path);
     routines.retain(|r| r.id != body.id.trim());
     if let Err(err) = write_routines_file(&path, &routines) {
@@ -2679,7 +2737,10 @@ pub(crate) async fn run_routine(
     if !api_authenticated(&headers, &state, true) {
         return status_response(&state, StatusCode::FORBIDDEN);
     }
-    let routines = read_routines_file(&routines_path(&state));
+    let routines = match routines_path(&state) {
+        Ok(path) => read_routines_file(&path),
+        Err(err) => return folder_error(err),
+    };
     let Some(routine) = routines.into_iter().find(|r| r.id == body.id.trim()) else {
         return (
             StatusCode::NOT_FOUND,
@@ -2687,7 +2748,7 @@ pub(crate) async fn run_routine(
         )
             .into_response();
     };
-    if let Err(err) = state.aside_manager.ensure_started().await {
+    if let Err(err) = state.field_manager.ensure_started().await {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response();
     }
     let mut logs = Vec::new();
@@ -2707,7 +2768,7 @@ pub(crate) async fn run_routine(
                 if let Err(msg) = check_origin_allowed(&state, &valid).await {
                     return (StatusCode::FORBIDDEN, Json(json!({ "error": msg }))).into_response();
                 }
-                let mut guard = state.aside_manager.inner.lock().await;
+                let mut guard = state.field_manager.inner.lock().await;
                 if let Some(ref mut s) = guard.session {
                     s.last_extract = None;
                     let _ = s
@@ -2735,7 +2796,7 @@ pub(crate) async fn run_routine(
             "snapshot" | "click_ref" | "click" | "double_click" | "hover" | "fill" | "select"
             | "press" | "scroll" | "wait_for" | "extract" | "type" => {
                 let req = routine_step_to_action_req(step);
-                let mut guard = state.aside_manager.inner.lock().await;
+                let mut guard = state.field_manager.inner.lock().await;
                 if let Some(ref mut s) = guard.session {
                     if let Err(err) = execute_session_action(s, &req).await {
                         return (StatusCode::BAD_REQUEST, Json(json!({ "error": err })))
@@ -2756,7 +2817,7 @@ pub(crate) async fn run_routine(
 
     let global = global_browser_policy(&state);
     let mut snap = state
-        .aside_manager
+        .field_manager
         .snapshot_with_global_policy(&global)
         .await;
     if let Some(obj) = snap.as_object_mut() {

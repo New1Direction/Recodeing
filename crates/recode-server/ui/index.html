@@ -37,7 +37,7 @@
     <script src="/models-panel.js" defer></script>
     <script src="/commands.js" defer></script>
     <script src="/webmcp.js" defer></script>
-    <script src="/aside.js" defer></script>
+    <script src="/field.js" defer></script>
     <script src="/rl.js" defer></script>
     <script src="/webgpu.js" defer></script>
     <script src="/browser_linux.js" defer></script>
@@ -195,11 +195,11 @@
           <button
             type="button"
             class="rail-item"
-            id="nav-aside"
+            id="nav-field"
             role="tab"
             aria-selected="false"
-            aria-controls="aside-view"
-            aria-label="Browser (Aside)"
+            aria-controls="field-view"
+            aria-label="Browser (Field)"
             title="Browser"
           >
             <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.800 2.600 2.800 14.400 0 17M12 3.5c-2.800 2.600-2.800 14.400 0 17"/></svg>
@@ -406,7 +406,7 @@
                   type="button"
                   class="split-choice"
                   role="menuitem"
-                  data-split-target="aside"
+                  data-split-target="field"
                 >
                   <strong>Browser</strong>
                   <span>Open a live preview alongside chat</span>
@@ -2142,40 +2142,40 @@
 
             <section
               class="conversation secondary-view"
-              id="aside-view"
+              id="field-view"
               role="tabpanel"
-              aria-labelledby="aside-title"
+              aria-labelledby="field-title"
               hidden
             >
               <div class="secondary-head">
                 <div>
-                  <h1 id="aside-title">Browser</h1>
+                  <h1 id="field-title">Browser</h1>
                   <p>
                     Isolated browser tab with Take Over and per-site permissions.
                   </p>
                 </div>
                 <div class="secondary-actions">
-                  <label class="aside-launch-opt" title="Open a visible desktop Chrome window for interactive sign-ins">
-                    <input type="checkbox" id="aside-visible-toggle" />
+                  <label class="field-launch-opt" title="Open a visible desktop Chrome window for interactive sign-ins">
+                    <input type="checkbox" id="field-visible-toggle" />
                     <span>Visible</span>
                   </label>
-                  <label class="aside-launch-opt" title="Persist cookies & sessions in .recode/aside/chrome-profile">
-                    <input type="checkbox" id="aside-persist-toggle" />
+                  <label class="field-launch-opt" title="Persist cookies & sessions in .recode/field/chrome-profile">
+                    <input type="checkbox" id="field-persist-toggle" />
                     <span>Keep session</span>
                   </label>
-                  <span class="session-state" id="aside-control-pill">Standby</span>
-                  <span class="session-state mono" id="aside-origin-badge">No origin</span>
+                  <span class="session-state" id="field-control-pill">Standby</span>
+                  <span class="session-state mono" id="field-origin-badge">No origin</span>
                   <button
                     type="button"
                     class="button primary btn-xs"
-                    id="aside-start-btn"
+                    id="field-start-btn"
                   >
                     Launch Browser
                   </button>
                   <button
                     type="button"
                     class="button quiet btn-xs"
-                    id="aside-stop-btn"
+                    id="field-stop-btn"
                     hidden
                   >
                     Stop
@@ -2183,12 +2183,12 @@
                 </div>
               </div>
 
-              <div class="aside-bar">
-                <div class="aside-nav-btns">
+              <div class="field-bar">
+                <div class="field-nav-btns">
                   <button
                     type="button"
                     class="button quiet btn-xs"
-                    id="aside-back-btn"
+                    id="field-back-btn"
                     aria-label="Back"
                     disabled
                   >
@@ -2197,7 +2197,7 @@
                   <button
                     type="button"
                     class="button quiet btn-xs"
-                    id="aside-fwd-btn"
+                    id="field-fwd-btn"
                     aria-label="Forward"
                     disabled
                   >
@@ -2206,30 +2206,30 @@
                   <button
                     type="button"
                     class="button quiet btn-xs"
-                    id="aside-reload-btn"
+                    id="field-reload-btn"
                     aria-label="Reload"
                     disabled
                   >
                     ↻
                   </button>
                 </div>
-                <form class="aside-url-form" id="aside-url-form">
+                <form class="field-url-form" id="field-url-form">
                   <input
-                    id="aside-url-input"
+                    id="field-url-input"
                     type="text"
                     maxlength="2048"
                     autocomplete="off"
                     placeholder="Enter http:// or https:// URL (e.g. localhost:3000)…"
                   />
-                  <button type="submit" class="button primary btn-xs" id="aside-go-btn">
+                  <button type="submit" class="button primary btn-xs" id="field-go-btn">
                     Go
                   </button>
                 </form>
-                <div class="aside-hitl-btns">
+                <div class="field-hitl-btns">
                   <button
                     type="button"
                     class="button secondary btn-xs"
-                    id="aside-takeover-btn"
+                    id="field-takeover-btn"
                     disabled
                   >
                     Take Over
@@ -2237,7 +2237,7 @@
                   <button
                     type="button"
                     class="button quiet btn-xs"
-                    id="aside-pause-btn"
+                    id="field-pause-btn"
                     disabled
                   >
                     Pause
@@ -2245,7 +2245,7 @@
                   <button
                     type="button"
                     class="button secondary btn-xs"
-                    id="aside-send-thread-btn"
+                    id="field-send-thread-btn"
                     disabled
                   >
                     Send to thread
@@ -2253,39 +2253,39 @@
                 </div>
               </div>
 
-              <div class="models-banner" id="aside-feedback" hidden></div>
+              <div class="models-banner" id="field-feedback" hidden></div>
 
-              <div class="aside-blocker-banner" id="aside-blocker-banner" hidden>
-                <div class="aside-blocker-copy">
-                  <strong id="aside-blocker-title">Human action needed</strong>
-                  <span id="aside-blocker-text">Complete sign-in or verification directly, then resume.</span>
+              <div class="field-blocker-banner" id="field-blocker-banner" hidden>
+                <div class="field-blocker-copy">
+                  <strong id="field-blocker-title">Human action needed</strong>
+                  <span id="field-blocker-text">Complete sign-in or verification directly, then resume.</span>
                 </div>
                 <div class="secondary-actions">
-                  <button type="button" class="button secondary btn-xs" id="aside-blocker-takeover-btn">
+                  <button type="button" class="button secondary btn-xs" id="field-blocker-takeover-btn">
                     Take Over
                   </button>
-                  <button type="button" class="button primary btn-xs" id="aside-blocker-resume-btn">
+                  <button type="button" class="button primary btn-xs" id="field-blocker-resume-btn">
                     I'm Done · Resume
                   </button>
                 </div>
               </div>
 
-              <div class="aside-layout" id="aside-layout">
-                <div class="aside-stage-card">
-                  <div class="aside-tabs-bar" id="aside-tabs-bar">
-                    <div class="aside-tabs-list" id="aside-tabs-list" role="tablist" aria-label="Browser tabs"></div>
-                    <button type="button" class="button quiet tiny" id="aside-new-tab-btn" disabled>
+              <div class="field-layout" id="field-layout">
+                <div class="field-stage-card">
+                  <div class="field-tabs-bar" id="field-tabs-bar">
+                    <div class="field-tabs-list" id="field-tabs-list" role="tablist" aria-label="Browser tabs"></div>
+                    <button type="button" class="button quiet tiny" id="field-new-tab-btn" disabled>
                       + Tab
                     </button>
                   </div>
-                  <div class="aside-viewport-wrap" id="aside-viewport-wrap">
+                  <div class="field-viewport-wrap" id="field-viewport-wrap">
                     <img
-                      id="aside-viewport"
-                      class="aside-viewport"
-                      alt="Recode Aside live browser viewport"
+                      id="field-viewport"
+                      class="field-viewport"
+                      alt="Field live browser viewport"
                       hidden
                     />
-                    <div class="aside-empty-stage" id="aside-empty-stage">
+                    <div class="field-empty-stage" id="field-empty-stage">
                       <strong>No active Agent Tab</strong>
                       <p>
                         Enter any URL above and press Go (or run <code>/browser &lt;url&gt;</code>)
@@ -2293,10 +2293,10 @@
                       </p>
                     </div>
                   </div>
-                  <div class="aside-stage-footer">
-                    <form class="aside-type-form" id="aside-type-form">
+                  <div class="field-stage-footer">
+                    <form class="field-type-form" id="field-type-form">
                       <input
-                        id="aside-type-input"
+                        id="field-type-input"
                         type="text"
                         maxlength="2048"
                         autocomplete="off"
@@ -2304,17 +2304,17 @@
                         disabled
                       />
                     </form>
-                    <div class="aside-quick-bar" role="group" aria-label="Page quick actions">
-                      <button type="button" class="button quiet tiny" id="aside-key-enter" disabled>Enter</button>
-                      <button type="button" class="button quiet tiny" id="aside-key-esc" disabled>Esc</button>
-                      <button type="button" class="button quiet tiny" id="aside-key-tab" disabled>Tab</button>
-                      <button type="button" class="button quiet tiny" id="aside-scroll-up" disabled>Up</button>
-                      <button type="button" class="button quiet tiny" id="aside-scroll-down" disabled>Down</button>
-                      <button type="button" class="button secondary tiny" id="aside-extract-btn" disabled>Extract</button>
+                    <div class="field-quick-bar" role="group" aria-label="Page quick actions">
+                      <button type="button" class="button quiet tiny" id="field-key-enter" disabled>Enter</button>
+                      <button type="button" class="button quiet tiny" id="field-key-esc" disabled>Esc</button>
+                      <button type="button" class="button quiet tiny" id="field-key-tab" disabled>Tab</button>
+                      <button type="button" class="button quiet tiny" id="field-scroll-up" disabled>Up</button>
+                      <button type="button" class="button quiet tiny" id="field-scroll-down" disabled>Down</button>
+                      <button type="button" class="button secondary tiny" id="field-extract-btn" disabled>Extract</button>
                     </div>
-                    <div class="aside-policy-bar">
+                    <div class="field-policy-bar">
                       <span class="theme-pop-hint">Origin policy</span>
-                      <div class="font-pills aside-policy-pills" id="aside-origin-policy-pills">
+                      <div class="font-pills field-policy-pills" id="field-origin-policy-pills">
                         <button type="button" class="font-pill active" data-origin-policy="ask">
                           Ask
                         </button>
@@ -2330,8 +2330,8 @@
                 </div>
 
                 <div
-                  class="splitter splitter-aside"
-                  id="splitter-aside"
+                  class="splitter splitter-field"
+                  id="splitter-field"
                   role="separator"
                   aria-orientation="vertical"
                   aria-label="Resize browser viewport and tools drawer"
@@ -2339,12 +2339,12 @@
                   title="Drag to resize · Double-click to reset"
                 ></div>
 
-                <aside class="aside-drawer-card" aria-label="Aside tools and memory">
-                  <div class="orch-subtabs aside-subtabs" role="tablist">
+                <aside class="field-drawer-card" aria-label="Field tools and memory">
+                  <div class="orch-subtabs field-subtabs" role="tablist">
                     <button
                       type="button"
                       class="orch-subtab active"
-                      id="aside-tab-webmcp"
+                      id="field-tab-webmcp"
                       role="tab"
                       aria-selected="true"
                     >
@@ -2353,7 +2353,7 @@
                     <button
                       type="button"
                       class="orch-subtab"
-                      id="aside-tab-inspect"
+                      id="field-tab-inspect"
                       role="tab"
                       aria-selected="false"
                     >
@@ -2362,7 +2362,7 @@
                     <button
                       type="button"
                       class="orch-subtab"
-                      id="aside-tab-memory"
+                      id="field-tab-memory"
                       role="tab"
                       aria-selected="false"
                     >
@@ -2371,7 +2371,7 @@
                     <button
                       type="button"
                       class="orch-subtab"
-                      id="aside-tab-routines"
+                      id="field-tab-routines"
                       role="tab"
                       aria-selected="false"
                     >
@@ -2379,45 +2379,45 @@
                     </button>
                   </div>
 
-                  <div id="aside-panel-inspect" class="aside-drawer-panel" hidden>
+                  <div id="field-panel-inspect" class="field-drawer-panel" hidden>
                     <div class="theme-pop-label">
                       <span>Interactive Elements (@ref)</span>
-                      <span class="theme-pop-hint" id="aside-elem-count">0</span>
+                      <span class="theme-pop-hint" id="field-elem-count">0</span>
                     </div>
                     <input
-                      id="aside-elements-filter"
-                      class="aside-inline-input"
+                      id="field-elements-filter"
+                      class="field-inline-input"
                       type="text"
                       maxlength="120"
                       placeholder="Filter @e1, button, input, label…"
                     />
-                    <div class="aside-tools-list aside-elements-list" id="aside-elements-list">
+                    <div class="field-tools-list field-elements-list" id="field-elements-list">
                       <p class="mods-empty">Open a page to index interactive DOM, Shadow DOM, and iframe elements.</p>
                     </div>
 
                     <div class="theme-pop-label">
-                      <span>Diagnostics <span class="mono" id="aside-diag-count">0</span></span>
-                      <button type="button" class="button quiet tiny" id="aside-diag-clear">Clear</button>
+                      <span>Diagnostics <span class="mono" id="field-diag-count">0</span></span>
+                      <button type="button" class="button quiet tiny" id="field-diag-clear">Clear</button>
                     </div>
-                    <div class="aside-tools-list" id="aside-diagnostics-list">
+                    <div class="field-tools-list" id="field-diagnostics-list">
                       <p class="mods-empty">No console, network, or dialog events recorded.</p>
                     </div>
 
                     <div class="theme-pop-label">
                       <span>Extracted Structure</span>
-                      <button type="button" class="button secondary tiny" id="aside-extract-send-btn" disabled>Send to Chat</button>
+                      <button type="button" class="button secondary tiny" id="field-extract-send-btn" disabled>Send to Chat</button>
                     </div>
-                    <pre class="aside-extract-preview mono" id="aside-extract-preview">Click Extract to capture structured headings, links, tables, forms, and text.</pre>
+                    <pre class="field-extract-preview mono" id="field-extract-preview">Click Extract to capture structured headings, links, tables, forms, and text.</pre>
                   </div>
 
-                  <div id="aside-panel-webmcp" class="aside-drawer-panel">
-                    <div class="perm-confirm-bar" id="aside-approval-banner" hidden>
-                      <p id="aside-approval-text">Approve running WebMCP tool?</p>
+                  <div id="field-panel-webmcp" class="field-drawer-panel">
+                    <div class="perm-confirm-bar" id="field-approval-banner" hidden>
+                      <p id="field-approval-text">Approve running WebMCP tool?</p>
                       <div class="secondary-actions">
-                        <button type="button" class="button primary btn-xs" id="aside-approval-confirm">
+                        <button type="button" class="button primary btn-xs" id="field-approval-confirm">
                           Approve &amp; Run
                         </button>
-                        <button type="button" class="button quiet btn-xs" id="aside-approval-cancel">
+                        <button type="button" class="button quiet btn-xs" id="field-approval-cancel">
                           Deny
                         </button>
                       </div>
@@ -2425,11 +2425,11 @@
 
                     <div class="theme-pop-label">
                       <span>Active Page WebMCP Tools</span>
-                      <button type="button" class="button quiet tiny" id="aside-webmcp-refresh">
+                      <button type="button" class="button quiet tiny" id="field-webmcp-refresh">
                         Scan
                       </button>
                     </div>
-                    <div class="aside-tools-list" id="aside-page-tools-list">
+                    <div class="field-tools-list" id="field-page-tools-list">
                       <p class="mods-empty">Navigate to a site to discover <code>navigator.modelContext</code> or <code>toolname</code> forms.</p>
                     </div>
 
@@ -2437,43 +2437,43 @@
                       <span>Recodeing Dashboard WebMCP Server</span>
                       <span class="theme-pop-hint">Live</span>
                     </div>
-                    <div class="aside-tools-list" id="aside-dashboard-tools-list"></div>
+                    <div class="field-tools-list" id="field-dashboard-tools-list"></div>
                   </div>
 
-                  <div id="aside-panel-memory" class="aside-drawer-panel" hidden>
+                  <div id="field-panel-memory" class="field-drawer-panel" hidden>
                     <div class="theme-pop-label">
-                      <span>Local Aside Memory</span>
-                      <button type="button" class="button secondary tiny" id="aside-memory-capture-btn">
+                      <span>Local Field Memory</span>
+                      <button type="button" class="button secondary tiny" id="field-memory-capture-btn">
                         + Capture page
                       </button>
                     </div>
                     <textarea
-                      id="aside-memory-text"
-                      class="aside-memory-text"
+                      id="field-memory-text"
+                      class="field-memory-text"
                       rows="10"
-                      placeholder="Stored in .recode/aside/memory.md — notes about local apps, docs, and workflows…"
+                      placeholder="Stored in .recode/field/memory.md — notes about local apps, docs, and workflows…"
                     ></textarea>
-                    <button type="button" class="button primary btn-xs" id="aside-memory-save-btn">
+                    <button type="button" class="button primary btn-xs" id="field-memory-save-btn">
                       Save memory.md
                     </button>
                   </div>
 
-                  <div id="aside-panel-routines" class="aside-drawer-panel" hidden>
+                  <div id="field-panel-routines" class="field-drawer-panel" hidden>
                     <div class="theme-pop-label">
                       <span>Saved Browser Routines</span>
                     </div>
-                    <form class="aside-routine-form" id="aside-routine-form">
+                    <form class="field-routine-form" id="field-routine-form">
                       <input
-                        id="aside-routine-name"
+                        id="field-routine-name"
                         type="text"
                         maxlength="80"
                         placeholder="Routine name (e.g. Open Staging Docs)"
                       />
-                      <button type="submit" class="button secondary btn-xs" id="aside-routine-save-btn">
+                      <button type="submit" class="button secondary btn-xs" id="field-routine-save-btn">
                         + Save page
                       </button>
                     </form>
-                    <div class="aside-tools-list" id="aside-routines-list"></div>
+                    <div class="field-tools-list" id="field-routines-list"></div>
                   </div>
                 </aside>
               </div>
@@ -2493,7 +2493,7 @@
                     Train and test RL policies live, or export to C.
                   </p>
                 </div>
-                <div class="aside-head-badges">
+                <div class="rl-head-badges">
                   <span class="orch-pill" id="rl-sps-pill">0 SPS</span>
                   <span class="session-state" id="rl-status-pill">Idle</span>
                 </div>

@@ -84,9 +84,9 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
   },
   {
     name: "browser",
-    aliases: ["aside"],
+    aliases: ["field"],
     usage: "/browser [url]",
-    description: "Open Recode Aside safe Agent Browser workspace",
+    description: "Open Field, the agent browser (optional URL)",
     category: "browser",
     argHint: "[url]",
   },
@@ -250,10 +250,10 @@ const RAW_COMMANDS: readonly SlashCommandDef[] = [
   {
     name: "split",
     aliases: ["pane"],
-    usage: "/split <files|aside|rl|cli|sandbox|swarm|sessions|swap|off>",
+    usage: "/split <files|field|rl|cli|sandbox|swarm|sessions|swap|off>",
     description: "Open, swap, or close a side-by-side split workspace tab",
     category: "workspace",
-    argHint: "files | aside | rl | cli | sandbox | off",
+    argHint: "files | field | rl | cli | sandbox | off",
   },
   {
     name: "sidebar",

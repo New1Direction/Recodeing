@@ -383,15 +383,26 @@ An automation's command is approved when you create or edit it in the dashboard,
 project, so `.recode/automations.json` from a cloned repository cannot approve itself; its jobs
 show as not approved and are skipped.
 
-The built-in browser (Aside) accepts only `http` and `https` addresses and refuses link-local
+The built-in browser, **Field**, accepts only `http` and `https` addresses and refuses link-local
 and cloud-metadata addresses, including their IPv6-mapped forms. A `deny` policy, global or for
 one site, blocks clicks and typing as well as navigation.
+
+Field keeps a project's notes (`memory.md`), saved routines (`routines.json`) and, with **Keep
+session** on, its Chrome profile in `.recode/field/`. Field used to be called Aside and kept them
+in `.recode/aside/`; the first time Field opens that folder after the rename, it moves
+`.recode/aside/` to `.recode/field/`. A split layout and Pick and Set styles saved under the old
+name are read under the new one. The tools the page offers WebMCP agents are now
+`recode.field_navigate`, `recode.field_action` and `recode.field_extract`; `/browser` and
+`/field` open Field, and `/split field` puts it beside the chat.
 
 **Limits:** Switching to Full Access and approving a browser tool call are requests sent by the
 page itself, so they are choices recorded by the server, not checks it can verify. The browser
 address filter allows `localhost` and private-network addresses on purpose, and it does not check
-where a hostname resolves or where a site redirects. `!command` and approved automations run on your machine with your permissions,
-outside the command booth. The confirmation is a prompt shown by the same page that sends the
+where a hostname resolves or where a site redirects. Field moves `.recode/aside/` only while
+`.recode/field/` does not exist; it never merges the two, and if the move fails it reports the
+error instead of using the old folder. The old `recode.aside_*` tool names and `/aside` are gone.
+`!command` and approved automations run on your machine with your permissions, outside the command
+booth. The confirmation is a prompt shown by the same page that sends the
 command, so it guards against surprises, not against someone who already holds the private link.
 Approval binds the command text and project path, not the programs or files the command uses.
 

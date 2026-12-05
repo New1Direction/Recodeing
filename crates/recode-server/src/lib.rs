@@ -4,7 +4,6 @@
 
 mod appearance_assets;
 mod arena_api;
-mod aside_api;
 mod atomic_file;
 mod attachment_read;
 mod automations_api;
@@ -15,6 +14,7 @@ mod changes_api;
 mod chatgpt_api;
 mod claude_agent_api;
 mod cli_api;
+mod field_api;
 mod files_api;
 pub mod live_ui;
 mod live_ui_css;
@@ -97,7 +97,7 @@ static MODELS_PANEL_CSS_ASSET: CachedAsset = ui_asset!("models-panel.css");
 static MODELS_PANEL_JS_ASSET: CachedAsset = ui_asset!("models-panel.js");
 static COMMANDS_JS_ASSET: CachedAsset = ui_asset!("commands.js");
 static WEBMCP_JS_ASSET: CachedAsset = ui_asset!("webmcp.js");
-static ASIDE_JS_ASSET: CachedAsset = ui_asset!("aside.js");
+static FIELD_JS_ASSET: CachedAsset = ui_asset!("field.js");
 static RL_JS_ASSET: CachedAsset = ui_asset!("rl.js");
 static WEBGPU_JS_ASSET: CachedAsset = ui_asset!("webgpu.js");
 static BROWSER_LINUX_JS_ASSET: CachedAsset = ui_asset!("browser_linux.js");
@@ -273,7 +273,7 @@ pub(crate) struct Shared {
     pub(crate) checkpoints: std::sync::Mutex<Vec<changes_api::CheckpointEntry>>,
     pub(crate) permission_state: std::sync::Mutex<permissions_api::PermissionState>,
     pub(crate) cli_manager: Arc<cli_api::CliManager>,
-    pub(crate) aside_manager: Arc<aside_api::AsideManager>,
+    pub(crate) field_manager: Arc<field_api::FieldManager>,
     pub(crate) protein_manager: Arc<protein_api::ProteinManager>,
     pub(crate) rl_manager: Arc<rl_api::RlManager>,
     pub(crate) project_dir: std::sync::RwLock<PathBuf>,
@@ -376,7 +376,7 @@ impl Dashboard {
             checkpoints: std::sync::Mutex::new(Vec::new()),
             permission_state: std::sync::Mutex::new(initial_perm),
             cli_manager: Arc::new(cli_api::CliManager::default()),
-            aside_manager: Arc::new(aside_api::AsideManager::default()),
+            field_manager: Arc::new(field_api::FieldManager::default()),
             protein_manager: Arc::new(protein_api::ProteinManager::new()),
             rl_manager: Arc::new(rl_api::RlManager::default()),
             project_dir: std::sync::RwLock::new(initial_project),
@@ -438,7 +438,7 @@ impl Dashboard {
                 }
                 shutdown_state.worktree_manager.cancel_all();
                 shutdown_state.cli_manager.stop().await;
-                shutdown_state.aside_manager.stop().await;
+                shutdown_state.field_manager.stop().await;
                 shutdown_state.rl_manager.stop_worker();
                 let sb = shutdown_state.sandbox_manager.clone();
                 let _ = tokio::task::spawn_blocking(move || sb.stop()).await;
@@ -544,7 +544,7 @@ fn router(state: Arc<Shared>) -> Router {
         )
         .route("/commands.js", get(commands_js))
         .route("/webmcp.js", get(webmcp_js))
-        .route("/aside.js", get(aside_js))
+        .route("/field.js", get(field_js))
         .route("/rl.js", get(rl_js))
         .route("/webgpu.js", get(webgpu_js))
         .route("/browser_linux.js", get(browser_linux_js))
@@ -722,31 +722,31 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/cli/input", post(cli_api::send_cli_input))
         .route("/api/cli/stop", post(cli_api::stop_cli))
         .route("/api/cli/clear", post(cli_api::clear_cli))
-        .route("/api/aside/status", get(aside_api::get_status))
-        .route("/api/aside/start", post(aside_api::start_browser))
-        .route("/api/aside/stop", post(aside_api::stop_browser))
-        .route("/api/aside/navigate", post(aside_api::navigate_browser))
-        .route("/api/aside/action", post(aside_api::perform_action))
+        .route("/api/field/status", get(field_api::get_status))
+        .route("/api/field/start", post(field_api::start_browser))
+        .route("/api/field/stop", post(field_api::stop_browser))
+        .route("/api/field/navigate", post(field_api::navigate_browser))
+        .route("/api/field/action", post(field_api::perform_action))
         .route(
-            "/api/aside/tabs",
-            get(aside_api::list_tabs).post(aside_api::manage_tabs),
+            "/api/field/tabs",
+            get(field_api::list_tabs).post(field_api::manage_tabs),
         )
-        .route("/api/aside/policy", post(aside_api::set_origin_policy))
-        .route("/api/aside/webmcp", get(aside_api::get_webmcp))
-        .route("/api/aside/webmcp/call", post(aside_api::call_webmcp))
+        .route("/api/field/policy", post(field_api::set_origin_policy))
+        .route("/api/field/webmcp", get(field_api::get_webmcp))
+        .route("/api/field/webmcp/call", post(field_api::call_webmcp))
         .route(
-            "/api/aside/memory",
-            get(aside_api::get_memory).post(aside_api::save_memory),
-        )
-        .route(
-            "/api/aside/routines",
-            get(aside_api::get_routines).post(aside_api::save_routine),
+            "/api/field/memory",
+            get(field_api::get_memory).post(field_api::save_memory),
         )
         .route(
-            "/api/aside/routines/delete",
-            post(aside_api::delete_routine),
+            "/api/field/routines",
+            get(field_api::get_routines).post(field_api::save_routine),
         )
-        .route("/api/aside/routines/run", post(aside_api::run_routine))
+        .route(
+            "/api/field/routines/delete",
+            post(field_api::delete_routine),
+        )
+        .route("/api/field/routines/run", post(field_api::run_routine))
         .route("/api/protein/state", get(protein_api::get_state))
         .route("/api/protein/sweep", post(protein_api::run_sweep))
         .route(
@@ -1133,12 +1133,12 @@ async fn webmcp_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Resp
         &WEBMCP_JS_ASSET,
     )
 }
-async fn aside_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+async fn field_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     asset_cached(
         &headers,
         &state,
         "text/javascript; charset=utf-8",
-        &ASIDE_JS_ASSET,
+        &FIELD_JS_ASSET,
     )
 }
 async fn rl_js(State(state): State<Arc<Shared>>, headers: HeaderMap) -> Response {
@@ -1483,7 +1483,7 @@ mod tests {
                 permissions_api::PermissionState::from_intro_gate("ask"),
             ),
             cli_manager: Arc::new(cli_api::CliManager::default()),
-            aside_manager: Arc::new(aside_api::AsideManager::default()),
+            field_manager: Arc::new(field_api::FieldManager::default()),
             protein_manager: Arc::new(protein_api::ProteinManager::new()),
             rl_manager: Arc::new(rl_api::RlManager::default()),
             project_dir: std::sync::RwLock::new(PathBuf::from("/tmp/project")),
@@ -3266,7 +3266,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn api_aside_enforces_auth_validates_urls_and_manages_memory_and_routines() {
+    async fn api_field_enforces_auth_validates_urls_and_manages_memory_and_routines() {
         let tmp = tempfile::tempdir().unwrap();
         let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
         state.project_dir = std::sync::RwLock::new(tmp.path().to_path_buf());
@@ -3275,25 +3275,25 @@ mod tests {
 
         // Unauthenticated status rejected
         let unauth = client
-            .get(format!("{base}/api/aside/status"))
+            .get(format!("{base}/api/field/status"))
             .send()
             .await
             .unwrap();
         assert_eq!(unauth.status(), StatusCode::FORBIDDEN);
 
         // Unsafe schemes & metadata URLs blocked cleanly
-        assert!(aside_api::validate_safe_url("file:///etc/passwd").is_err());
-        assert!(aside_api::validate_safe_url("javascript:alert(1)").is_err());
-        assert!(aside_api::validate_safe_url("chrome://settings").is_err());
-        assert!(aside_api::validate_safe_url("http://169.254.169.254/latest/meta-data").is_err());
-        assert!(aside_api::validate_safe_url("http://[::ffff:169.254.169.254]/").is_err());
-        assert!(aside_api::validate_safe_url("http://[::ffff:a9fe:a9fe]/").is_err());
-        assert!(aside_api::validate_safe_url("http://2852039166/").is_err());
-        assert!(aside_api::validate_safe_url("http://[fd00:ec2::254]/").is_err());
-        assert!(aside_api::validate_safe_url("http://127.0.0.1:3000/").is_ok());
+        assert!(field_api::validate_safe_url("file:///etc/passwd").is_err());
+        assert!(field_api::validate_safe_url("javascript:alert(1)").is_err());
+        assert!(field_api::validate_safe_url("chrome://settings").is_err());
+        assert!(field_api::validate_safe_url("http://169.254.169.254/latest/meta-data").is_err());
+        assert!(field_api::validate_safe_url("http://[::ffff:169.254.169.254]/").is_err());
+        assert!(field_api::validate_safe_url("http://[::ffff:a9fe:a9fe]/").is_err());
+        assert!(field_api::validate_safe_url("http://2852039166/").is_err());
+        assert!(field_api::validate_safe_url("http://[fd00:ec2::254]/").is_err());
+        assert!(field_api::validate_safe_url("http://127.0.0.1:3000/").is_ok());
 
         let bad_nav = client
-            .post(format!("{base}/api/aside/navigate"))
+            .post(format!("{base}/api/field/navigate"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .json(&json!({ "url": "file:///etc/passwd" }))
@@ -3304,7 +3304,7 @@ mod tests {
 
         // Save and read memory.md
         let mem_save = client
-            .post(format!("{base}/api/aside/memory"))
+            .post(format!("{base}/api/field/memory"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .json(&json!({ "content": "# Notes\n- Local app runs on 3000" }))
@@ -3313,7 +3313,7 @@ mod tests {
             .unwrap();
         assert_eq!(mem_save.status(), StatusCode::OK);
         let mem_get = client
-            .get(format!("{base}/api/aside/memory"))
+            .get(format!("{base}/api/field/memory"))
             .bearer_auth(&token)
             .send()
             .await
@@ -3323,7 +3323,7 @@ mod tests {
 
         // Save, list, and delete routines
         let save_rt = client
-            .post(format!("{base}/api/aside/routines"))
+            .post(format!("{base}/api/field/routines"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .json(&json!({
@@ -3340,7 +3340,7 @@ mod tests {
         let rt_id = rjson["routines"][0]["id"].as_str().unwrap().to_string();
 
         let del_rt = client
-            .post(format!("{base}/api/aside/routines/delete"))
+            .post(format!("{base}/api/field/routines/delete"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .json(&json!({ "id": rt_id }))
@@ -3354,14 +3354,126 @@ mod tests {
         server.abort();
     }
 
+    // Field was called Aside and kept a project's notes, routines and Chrome profile in
+    // `.recode/aside`. Those files must still be there for Field after the rename.
     #[tokio::test]
-    async fn api_aside_cdp_discovers_and_calls_webmcp_tools_with_approval_gate() {
+    async fn api_field_moves_the_old_aside_folder_and_keeps_its_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let recode_dir = tmp.path().join(".recode");
+        let old_dir = recode_dir.join("aside");
+        std::fs::create_dir_all(old_dir.join("chrome-profile")).unwrap();
+        std::fs::write(old_dir.join("memory.md"), "# Old notes").unwrap();
+        std::fs::write(
+            old_dir.join("routines.json"),
+            r#"[{"id":"docs","name":"Docs","steps":[{"action":"navigate","target":"http://127.0.0.1:8080/"}]}]"#,
+        )
+        .unwrap();
+        let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        state.project_dir = std::sync::RwLock::new(tmp.path().to_path_buf());
+        let (base, token, server) = spawn_test_server(state).await;
+        let client = reqwest::Client::new();
+
+        let memory = client
+            .get(format!("{base}/api/field/memory"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(memory.status(), StatusCode::OK);
+        let memory: Value = memory.json().await.unwrap();
+        assert_eq!(memory["content"], "# Old notes");
+        let new_dir = recode_dir.join("field");
+        assert_eq!(
+            memory["path"].as_str().unwrap(),
+            new_dir.join("memory.md").display().to_string()
+        );
+        assert!(!old_dir.exists(), "the old folder is moved, not copied");
+        assert!(new_dir.join("chrome-profile").is_dir());
+
+        let routines: Value = client
+            .get(format!("{base}/api/field/routines"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(routines["routines"][0]["id"], "docs");
+
+        // An `aside` folder that turns up later, from an older Recodeing, is left alone.
+        std::fs::create_dir_all(&old_dir).unwrap();
+        std::fs::write(old_dir.join("memory.md"), "stale").unwrap();
+        let again: Value = client
+            .get(format!("{base}/api/field/memory"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(again["content"], "# Old notes");
+        assert_eq!(
+            std::fs::read_to_string(old_dir.join("memory.md")).unwrap(),
+            "stale"
+        );
+
+        let script = client.get(format!("{base}/field.js")).send().await.unwrap();
+        assert_eq!(script.status(), StatusCode::OK);
+        assert!(script.text().await.unwrap().contains("RecodeField"));
+
+        server.abort();
+    }
+
+    // A move that fails is reported; Field does not quietly read and write the old folder.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn api_field_reports_a_move_it_cannot_make() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let recode_dir = tmp.path().join(".recode");
+        std::fs::create_dir_all(recode_dir.join("aside")).unwrap();
+        std::fs::write(recode_dir.join("aside").join("memory.md"), "# Old notes").unwrap();
+        std::fs::set_permissions(&recode_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        if std::fs::write(recode_dir.join("probe"), "").is_ok() {
+            // Running as root, which ignores the mode: the move cannot be made to fail this way.
+            std::fs::set_permissions(&recode_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+        let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        state.project_dir = std::sync::RwLock::new(tmp.path().to_path_buf());
+        let (base, token, server) = spawn_test_server(state).await;
+
+        let memory = reqwest::Client::new()
+            .get(format!("{base}/api/field/memory"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        let status = memory.status();
+        let body: Value = memory.json().await.unwrap();
+        std::fs::set_permissions(&recode_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .starts_with("Could not move .recode/aside to .recode/field")
+        );
+        assert!(recode_dir.join("aside").join("memory.md").exists());
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn api_field_cdp_discovers_and_calls_webmcp_tools_with_approval_gate() {
         let state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
         let (base, token, server) = spawn_test_server(state).await;
         let client = reqwest::Client::new();
 
         let st: Value = client
-            .get(format!("{base}/api/aside/status"))
+            .get(format!("{base}/api/field/status"))
             .bearer_auth(&token)
             .send()
             .await
@@ -3414,7 +3526,7 @@ mod tests {
         let fixture_url = format!("http://127.0.0.1:{}/", fixture_addr.port());
 
         let nav_resp = client
-            .post(format!("{base}/api/aside/navigate"))
+            .post(format!("{base}/api/field/navigate"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .json(&json!({ "url": fixture_url }))
@@ -3446,7 +3558,7 @@ mod tests {
 
         // Default Ask policy blocks unapproved call and returns approval prompt
         let ask_call: Value = client
-            .post(format!("{base}/api/aside/webmcp/call"))
+            .post(format!("{base}/api/field/webmcp/call"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .json(&json!({ "tool": "sum_numbers", "args": { "a": 19, "b": 23 } }))
@@ -3461,7 +3573,7 @@ mod tests {
 
         // Approved call executes imperative WebMCP handler inside the live Chrome tab
         let ok_call: Value = client
-            .post(format!("{base}/api/aside/webmcp/call"))
+            .post(format!("{base}/api/field/webmcp/call"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .json(&json!({ "tool": "sum_numbers", "args": { "a": 19, "b": 23 }, "approved": true }))
@@ -3476,7 +3588,7 @@ mod tests {
 
         // Stop browser cleanly so Chrome shuts down
         let stopped = client
-            .post(format!("{base}/api/aside/stop"))
+            .post(format!("{base}/api/field/stop"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .send()
@@ -3489,14 +3601,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn api_aside_cdp_supports_refs_fill_select_wait_extract_tabs_dialogs_and_blocker_detection()
+    async fn api_field_cdp_supports_refs_fill_select_wait_extract_tabs_dialogs_and_blocker_detection()
      {
         let state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
         let (base, token, server) = spawn_test_server(state).await;
         let client = reqwest::Client::new();
 
         let st: Value = client
-            .get(format!("{base}/api/aside/status"))
+            .get(format!("{base}/api/field/status"))
             .bearer_auth(&token)
             .send()
             .await
@@ -3511,7 +3623,7 @@ mod tests {
 
         let main_html = r#"<!doctype html>
 <html>
-  <head><title>Aside Pro Fixture</title></head>
+  <head><title>Field Pro Fixture</title></head>
   <body>
     <h1>Agent Workbench</h1>
     <input id="name-input" type="text" placeholder="Your name" />
@@ -3549,10 +3661,10 @@ mod tests {
         }, 120);
       });
       document.getElementById("alert-btn").addEventListener("click", () => {
-        alert("aside-dialog-ok");
+        alert("field-dialog-ok");
       });
       document.getElementById("err-btn").addEventListener("click", () => {
-        console.error("aside-test-error");
+        console.error("field-test-error");
       });
     </script>
   </body>
@@ -3582,7 +3694,7 @@ mod tests {
 
         // 1. Navigate to workbench fixture and verify deep @ref + Shadow DOM discovery
         let nav: Value = client
-            .post(format!("{base}/api/aside/navigate"))
+            .post(format!("{base}/api/field/navigate"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .json(&json!({ "url": format!("{origin}/") }))
@@ -3602,7 +3714,7 @@ mod tests {
 
         // 2. Click Shadow DOM button by @ref and wait_for result
         let click_shadow: Value = client
-            .post(format!("{base}/api/aside/action"))
+            .post(format!("{base}/api/field/action"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .json(&json!({ "action": "click_ref", "ref": shadow_ref }))
@@ -3621,7 +3733,7 @@ mod tests {
 
         // 3. Fill input + select option + click Apply + wait_for delayed update
         let _ = client
-            .post(format!("{base}/api/aside/action"))
+            .post(format!("{base}/api/field/action"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .json(&json!({ "action": "fill", "selector": "#name-input", "value": "Ada" }))
@@ -3629,7 +3741,7 @@ mod tests {
             .await
             .unwrap();
         let _ = client
-            .post(format!("{base}/api/aside/action"))
+            .post(format!("{base}/api/field/action"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .json(&json!({ "action": "select", "selector": "#tier-select", "value": "pro" }))
@@ -3637,7 +3749,7 @@ mod tests {
             .await
             .unwrap();
         let _ = client
-            .post(format!("{base}/api/aside/action"))
+            .post(format!("{base}/api/field/action"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .json(&json!({ "action": "click_ref", "selector": "#apply-btn" }))
@@ -3645,7 +3757,7 @@ mod tests {
             .await
             .unwrap();
         let waited: Value = client
-            .post(format!("{base}/api/aside/action"))
+            .post(format!("{base}/api/field/action"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .json(&json!({ "action": "wait_for", "text": "Applied:Ada:pro", "timeout_ms": 3000 }))
@@ -3664,7 +3776,7 @@ mod tests {
 
         // 4. Non-blocking JS alert dialog + console error capture
         let _ = client
-            .post(format!("{base}/api/aside/action"))
+            .post(format!("{base}/api/field/action"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .json(&json!({ "action": "click_ref", "selector": "#alert-btn" }))
@@ -3672,7 +3784,7 @@ mod tests {
             .await
             .unwrap();
         let diag_res: Value = client
-            .post(format!("{base}/api/aside/action"))
+            .post(format!("{base}/api/field/action"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .json(&json!({ "action": "click_ref", "selector": "#err-btn" }))
@@ -3687,7 +3799,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|d| d["message"] == "aside-dialog-ok")
+                .any(|d| d["message"] == "field-dialog-ok")
         );
         assert!(
             diag_res["console_errors"]
@@ -3697,12 +3809,12 @@ mod tests {
                 .any(|c| c["text"]
                     .as_str()
                     .unwrap_or("")
-                    .contains("aside-test-error"))
+                    .contains("field-test-error"))
         );
 
         // 5. Structured extract + press key
         let extracted: Value = client
-            .post(format!("{base}/api/aside/action"))
+            .post(format!("{base}/api/field/action"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .json(&json!({ "action": "extract" }))
@@ -3720,7 +3832,7 @@ mod tests {
 
         // 6. Multi-tab open, switch, and close
         let tab2: Value = client
-            .post(format!("{base}/api/aside/tabs"))
+            .post(format!("{base}/api/field/tabs"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .json(&json!({ "action": "new", "url": format!("{origin}/second") }))
@@ -3735,7 +3847,7 @@ mod tests {
         assert!(tabs_arr.len() >= 2);
         let tab1_id = tabs_arr
             .iter()
-            .find(|t| t["title"] == "Aside Pro Fixture")
+            .find(|t| t["title"] == "Field Pro Fixture")
             .unwrap()["id"]
             .as_str()
             .unwrap()
@@ -3743,7 +3855,7 @@ mod tests {
         let tab2_id = tab2["active_target_id"].as_str().unwrap().to_string();
 
         let switched: Value = client
-            .post(format!("{base}/api/aside/tabs"))
+            .post(format!("{base}/api/field/tabs"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .json(&json!({ "action": "switch", "target_id": tab1_id }))
@@ -3753,10 +3865,10 @@ mod tests {
             .json()
             .await
             .unwrap();
-        assert_eq!(switched["title"], "Aside Pro Fixture");
+        assert_eq!(switched["title"], "Field Pro Fixture");
 
         let closed: Value = client
-            .post(format!("{base}/api/aside/tabs"))
+            .post(format!("{base}/api/field/tabs"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .json(&json!({ "action": "close", "target_id": tab2_id }))
@@ -3770,7 +3882,7 @@ mod tests {
 
         // 7. Blocker detection (human_verification switches control_mode -> needs_human without bypassing)
         let challenged: Value = client
-            .post(format!("{base}/api/aside/navigate"))
+            .post(format!("{base}/api/field/navigate"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .json(&json!({ "url": format!("{origin}/challenge") }))
@@ -3784,7 +3896,7 @@ mod tests {
         assert_eq!(challenged["control_mode"], "needs_human");
 
         let _ = client
-            .post(format!("{base}/api/aside/stop"))
+            .post(format!("{base}/api/field/stop"))
             .header("Origin", &base)
             .bearer_auth(&token)
             .send()
