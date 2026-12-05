@@ -2,7 +2,7 @@
 
 # Recodeing
 
-**A coding agent for your Mac or Linux machine. Bring any model. Your history, memory and published pages live on your own computer.**
+**A coding agent that works with any model, runs on your machine and shows its work.**
 
 [![Rust 1.92+](https://img.shields.io/badge/Rust-1.92%2B-orange?style=flat-square&logo=rust)](Cargo.toml)
 [![Unsafe Forbidden](https://img.shields.io/badge/unsafe-denied-brightgreen?style=flat-square)](Cargo.toml)
@@ -23,15 +23,16 @@
 
 ## What you get
 
-- **Any model.** Claude, OpenAI, Gemini, OpenRouter or a local OpenAI-compatible server. You can also sign in with a ChatGPT plan or route through Claude Code.
-- **Four ways in.** A terminal UI, a scriptable CLI with JSON output, a dashboard in your browser, and a native Mac app.
+- **Any model.** Claude, OpenAI, Gemini, OpenRouter or a local OpenAI-compatible server. You can also sign in with a ChatGPT plan, or use a Claude plan through Claude Code.
+- **Runs on your machine.** Your history, memory and published pages live on your own computer. Conversations are never thrown away. Each reply is written to plain Markdown that `/recall` searches and that you can sync between machines. Trace Vault can pack your redacted work into dataset archives, now or on a schedule you turn on.
 - **A real sandbox.** `--booth required` runs commands inside the OS sandbox (Seatbelt on macOS, confinement on Linux), which limits writes and network. `--gate dev` refuses reads of `.ssh`, `.aws` and `.env*`, and `--no-push` blocks `git push`. `--full-auto` turns all three on.
-- **Checked edits.** Edits to Python, JavaScript and Rust files get a syntax or build check as they land. With `--verify-before-done`, an agent that tries to finish with edits and no passing check is sent back once. Every finished turn gets a receipt saying whether a check ran and passed.
-- **Pressings.** Agents publish pages for you: a report, a chart, a small tool. Every version is kept, and the gallery opens inside the app. Claude Code, Codex and other MCP agents publish through `recode press mcp`.
-- **Looks.** 12 presets that set the theme, font, glass and one of 24 live wallpapers in one click. Adjust any part, or ⌥-click the page to restyle it.
-- **Memory that stays.** Conversations are never thrown away. Each reply is written to plain Markdown that `/recall` searches and that you can sync between machines. Trace Vault can pack your redacted work into dataset archives, now or on a schedule you turn on.
+- **Shows its work.** Edits to Python, JavaScript and Rust files get a syntax or build check as they land. With `--verify-before-done`, an agent that tries to finish with edits and no passing check is sent back once. Every finished turn gets a receipt saying whether a check ran and passed.
 - **Work side by side.** Run tasks in separate git worktrees, split the window into chat plus files, a browser or a terminal, or send a risky change through a swarm of scouts, a builder and a reviewer.
+- **MCP.** Give the agent tools from MCP servers you choose. `recode mcp list` and `recode mcp inspect` manage personal and reviewed project servers ([MCP guide](docs/MCP_GUIDE.md)).
+- **Pressings.** Agents publish pages for you: a report, a chart, a small tool. Every version is kept, and the gallery opens inside the app. Claude Code, Codex and other MCP agents publish through `recode press mcp`.
+- **Four ways in.** A terminal UI, a scriptable CLI with JSON output, a dashboard in your browser, and a native Mac app.
 - **Live UI.** Point the dashboard or the Mac app at a checkout and the page loads from disk, so a change to Recodeing's own page shows on the next reload. No rebuild.
+- **Looks.** 12 presets that set the theme, font, glass and one of 24 live wallpapers in one click. Adjust any part, or ⌥-click the page to restyle it.
 
 ![Four of the 12 looks: Event Horizon, Koi Pond, Northern Lights and Night Surf.](docs/assets/looks.jpg)
 
@@ -118,18 +119,6 @@ The dashboard runs on `127.0.0.1` only. The Mac app shows the same page in its o
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/assets/appearance.jpg" alt="The Appearance menu open over the chat, showing preset cards such as Midnight Rain, Gold Seam and Night Surf.">
-<br>
-<b>Appearance.</b> Pick a look, then change the theme, font, glass, hover or wallpaper under Customize. <a href="docs/MATERIALS.md">Looks guide</a>
-</td>
-<td width="50%" valign="top">
-<img src="docs/assets/pressings.jpg" alt="The Pressings gallery inside the app, showing three published pages as cards with small previews over the rain wallpaper.">
-<br>
-<b>Pressings.</b> Pages your agents publish, with every version kept. <a href="docs/PRESSINGS.md">Pressings guide</a>
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
 <img src="docs/assets/files-ide.png" alt="The Files view: a folder tree, a Python file with syntax highlighting, and a status bar.">
 <br>
 <b>Files.</b> A project tree with git status, find and replace, Markdown preview, and <code>⌘L</code> to send a selection to chat.
@@ -138,6 +127,18 @@ The dashboard runs on `127.0.0.1` only. The Mac app shows the same page in its o
 <img src="docs/assets/history-threads.png" alt="The History view with the worktree thread command bar.">
 <br>
 <b>History and threads.</b> Background tasks on their own <code>recode/...</code> branches, with diffs, checkpoints and pull requests.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/assets/pressings.jpg" alt="The Pressings gallery inside the app, showing three published pages as cards with small previews over the rain wallpaper.">
+<br>
+<b>Pressings.</b> Pages your agents publish, with every version kept. <a href="docs/PRESSINGS.md">Pressings guide</a>
+</td>
+<td width="50%" valign="top">
+<img src="docs/assets/appearance.jpg" alt="The Appearance menu open over the chat, showing preset cards such as Midnight Rain, Gold Seam and Night Surf.">
+<br>
+<b>Appearance.</b> Pick a look, then change the theme, font, glass, hover or wallpaper under Customize. <a href="docs/MATERIALS.md">Looks guide</a>
 </td>
 </tr>
 </table>
