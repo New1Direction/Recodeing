@@ -74,8 +74,9 @@ opaque origin.
 {fonts}- The page cannot use `alert`, `confirm` or `prompt`, cannot submit a form to a server
   (handle `submit` in script and call `preventDefault()`), and cannot keep cookies or local
   storage between visits.
-- In the gallery the page may run scripts and nothing more, so links that leave the page or
-  open a new tab do nothing there. They work when the person opens the page in its own window.
+- Give links `target=\"_blank\"`. In the gallery a link opens a new tab, sandboxed like the page
+  (no cookies or storage, so a site that needs a sign-in may not work there). A link that would
+  load another site in the page's place does nothing.
 - `<html>` gets `data-theme=\"light\"` or `data-theme=\"dark\"` to match Recodeing. Style both,
   for example with `:root[data-theme=dark] {{ ... }}`.
 

@@ -127,13 +127,19 @@ test("an upload leaves out hidden files such as .DS_Store", () => {
   assert.deepEqual(model.visibleUploads([{ name: ".env", relative: "" }]), []);
 });
 
-test("the page frame lets a page run scripts and nothing else", () => {
+test("the page frame lets a page run scripts and open sandboxed tabs, nothing else", () => {
   // Without allow-same-origin, whatever loads in the frame (even the gallery itself, if a page
   // sends its frame there) runs in an opaque origin and cannot reach the gallery's stored key.
+  // allow-popups lets a link open a new tab; without allow-popups-to-escape-sandbox that tab
+  // inherits these same flags, so it is sandboxed too.
   const html = fs.readFileSync(path.join(__dirname, "..", "gallery", "index.html"), "utf8");
   const frame = /<iframe\b[^>]*\bid="frame"[^>]*>/.exec(html);
   assert.ok(frame, "the page frame is in index.html");
   const sandbox = /\bsandbox="([^"]*)"/.exec(frame[0]);
   assert.ok(sandbox, "the page frame has a sandbox attribute");
-  assert.deepEqual(sandbox[1].split(/\s+/).filter(Boolean), ["allow-scripts"]);
+  const flags = sandbox[1].split(/\s+/).filter(Boolean);
+  assert.deepEqual(flags, ["allow-scripts", "allow-popups"]);
+  for (const never of ["allow-same-origin", "allow-popups-to-escape-sandbox", "allow-top-navigation"]) {
+    assert.ok(!flags.includes(never), `the page frame must not have ${never}`);
+  }
 });

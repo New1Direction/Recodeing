@@ -135,6 +135,11 @@ The owner had four deferred minors fixed before the merge and moved 5db0230 off 
 - Fixed (deferred minor: reads_as_html accepted "<!doctype htmlx"): the doctype name must end in whitespace or ">" — publish::the_doctype_must_end_after_html RED → GREEN (8c9cfed)
 - Docs (deferred minor: three docs said a page cannot read another pressing): PRESSINGS.md, TOOLS.md and the contract now say a page that knows another pressing's id can run that pressing's scripts and read its images and style sheets (ef38e5a)
 - 5db0230 (HTTP-layer property tests, the netem CI job) moved to its own branch, model-http-tests. The Pressings commits were replayed onto main without it, each with the same change; c4caf32's replacement, 62e5ef3, declares hegeltest for the workspace and ignores .hegel/ itself, since Pressings' tests use it.
+- Follow-up (owner, Dec 4): the page frame is now sandbox="allow-scripts allow-popups", never allow-popups-to-escape-sandbox. Checked in Chromium (ego-browser) and WebKit: a target=_blank link opens a new tab; that tab runs sandboxed (origin null, storage blocked) while the gallery opened on its own has a real origin and storage; the gallery keeps its key and stays signed in. Before the change, the same link opened nothing in either engine.
+
+## Slice 2 list
+
+- Page files are served to any origin, so any site can load another pressing's images and style sheets. Fix this before Tailscale or sharing ships. Likely fix: Cross-Origin-Resource-Policy: same-origin on page files.
 
 ## Commit hashes after the split
 

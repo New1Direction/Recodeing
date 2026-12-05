@@ -110,11 +110,13 @@ files are served to any origin, it can read the pixels of the other pressing's i
 of its style sheets. Ids are 128 random bits, so a page has to be given one: by its author, or by
 text it was built from.
 
-In the gallery the page's frame is sandboxed as well, to scripts only. Whatever loads in that
-frame runs in an opaque origin, so a page that sends its frame to the gallery's own address cannot
-reach the gallery's key or sign the gallery out. The cost: inside the gallery a page's links that
-leave the page or open a new tab do nothing; **Open in a new window** shows the page with working
-links.
+In the gallery the page's frame is sandboxed as well: the page may run scripts and open new tabs,
+nothing more. Whatever loads in that frame runs in an opaque origin, so a page that sends its frame
+to the gallery's own address cannot reach the gallery's key or sign the gallery out. A link with
+`target="_blank"` opens a new tab sandboxed the same way: no cookies or storage, so a site that
+needs a sign-in may not work there. A link that would load another site in the page's place does
+nothing. In the Recodeing Mac app a new tab opens in your default browser instead, as every link
+from the app does, and there it is an ordinary tab.
 
 The gallery and its API need the key, which reaches the gallery in the link's `#token=` part and
 never in a URL the server sees. Every request must name the server's exact host; every change
@@ -154,8 +156,9 @@ To remove every pressing, stop the server and delete `<data>/pressings/`.
   support arrives in slice 2.
 - The only kind is `page`.
 - A page that knows another pressing's id can run that pressing's scripts (see above).
-- Inside the gallery a page's links do nothing when they leave the page or open a new tab; open
-  the page in a new window to follow them.
+- Inside the gallery a page's links open only as new tabs, and those tabs are sandboxed: no
+  cookies or storage, so a site that needs a sign-in may not work there. In the Mac app they open
+  in your default browser as ordinary tabs.
 - No sharing, comments or pictures of pages yet (slice 3). A card shows the page's title where
   its picture will go.
 - Pages have no abilities beyond the sandbox: no storage, no calls to agents or your connectors

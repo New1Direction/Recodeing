@@ -156,10 +156,11 @@ read the other pressing's images and style sheets it loads with `crossorigin`. O
 to the page's own files. Its own files are served with
 `Access-Control-Allow-Origin: *`, so its `fetch` calls can read them.
 
-A gallery that shows a page in a frame gives the frame `sandbox="allow-scripts"` and nothing
-more. Whatever the frame then loads, including the gallery's own address, runs in an opaque
-origin and cannot reach the gallery's key or storage. Inside such a frame a page cannot open a
-new tab or navigate away.
+A gallery that shows a page in a frame gives the frame `sandbox="allow-scripts allow-popups"`
+and nothing more: never `allow-same-origin`, `allow-popups-to-escape-sandbox` or
+`allow-top-navigation`. Whatever the frame then loads, including the gallery's own address, runs
+in an opaque origin and cannot reach the gallery's key or storage. A new tab the page opens
+inherits the same flags, so it is sandboxed too.
 
 `?theme=light` or `?theme=dark` on the page's URL sets `data-theme` on its `<html>`.
 
