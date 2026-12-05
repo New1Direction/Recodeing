@@ -418,16 +418,32 @@ fn a_project_cannot_loosen_the_gate_or_booth_mode_without_trust() {
     );
 }
 
-/// If the project file may never set these modes (user only), this test no longer applies.
+/// The modes are the person's alone: a project file cannot set them even to something stricter,
+/// and trusting the file does not change that. Each key is named once, as one a project cannot
+/// set, and never also as one that waits for trust.
 #[test]
-fn a_project_may_make_the_gate_or_booth_mode_stricter() {
+fn a_project_cannot_set_the_gate_or_booth_mode_even_when_trusted_or_stricter() {
     let fx = Fixture::new();
     fx.user(&json!({"gate": {"mode": "workspace"}, "booth": {"mode": "auto"}}));
     fx.project(&json!({"gate": {"mode": "ask"}, "booth": {"mode": "required"}}));
-    let applied = fx.untrusted();
-    assert_eq!(applied.settings.gate.mode, GateMode::Ask);
-    assert_eq!(applied.settings.booth.mode, BoothMode::Required);
-    assert!(applied.held_back.is_empty(), "{:?}", applied.held_back);
+    for applied in [fx.untrusted(), fx.trusted()] {
+        assert_eq!(applied.settings.gate.mode, GateMode::Workspace);
+        assert_eq!(applied.settings.booth.mode, BoothMode::Auto);
+        assert_eq!(applied.user_only, ["gate.mode", "booth.mode"]);
+        assert!(applied.held_back.is_empty(), "{:?}", applied.held_back);
+        assert_eq!(applied.trust_notice(), None);
+        let notice = applied.user_only_notice().unwrap();
+        assert!(notice.contains("gate.mode, booth.mode"), "{notice}");
+    }
+    let policy = settings::project_settings_policy();
+    for key in ["gate.mode", "booth.mode"] {
+        let rules: Vec<&str> = policy
+            .iter()
+            .filter(|(name, _)| name == key)
+            .map(|(_, rule)| *rule)
+            .collect();
+        assert_eq!(rules, ["user_only"], "{key}");
+    }
 }
 
 #[test]

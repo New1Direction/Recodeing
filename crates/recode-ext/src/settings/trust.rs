@@ -10,7 +10,7 @@
 //! | --- | --- | --- |
 //! | [`USER_ONLY_SETTINGS`] | Your own files decide | Your own files decide |
 //! | [`TRUSTED_PROJECT_SETTINGS`]: runs a program, loosens a check, sends data or credentials somewhere, or raises spending | Your own files decide | The project decides |
-//! | Stricter only: switches, limits, `gate.mode`, `booth.mode` | The project may make it stricter, not looser | The project decides |
+//! | Stricter only: switches and limits | The project may make it stricter, not looser | The project decides |
 //! | `gate.rules` | The project's `reject` rules go before yours and its `ask` rules after yours; its `allow` and `delegate` rules wait | The project decides |
 //! | `gate.guarded_files`, `tools.disable` | The project's entries are added to yours | The project decides |
 //! | Everything else (theme, names, sounds, bounce) | The project decides | The project decides |
@@ -153,15 +153,9 @@ fn number(value: Option<&Value>) -> Option<f64> {
 }
 
 /// Switches and limits a project may make stricter without trust, and not looser.
+/// `gate.mode` and `booth.mode` are not here: they are in [`USER_ONLY_SETTINGS`], so a project
+/// file cannot set them at all, trusted or not.
 const STRICTER_ONLY: &[(&[&str], Stricter)] = &[
-    (
-        &["gate", "mode"],
-        Stricter::Order(&["ask", "workspace", "free", "bypass"]),
-    ),
-    (
-        &["booth", "mode"],
-        Stricter::Order(&["required", "auto", "off"]),
-    ),
     (&["gate", "deny_secret_reads"], Stricter::Is(true)),
     (&["gate", "dev_allowlist"], Stricter::Is(false)),
     (&["gate", "block_git_push"], Stricter::Is(true)),

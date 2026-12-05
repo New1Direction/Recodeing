@@ -9,7 +9,7 @@
 use super::{restricted_path, snapshot};
 use async_trait::async_trait;
 use ignore::WalkBuilder;
-use recode_core::config::GateSettings;
+use recode_core::config::{GateMode, GateSettings};
 use recode_core::paths::Dirs;
 use recode_core::{Coded, ToolCall};
 use recode_gate::{Decision, Gate, GateEnv, GateRequest, GuardDirs, GuardedSet};
@@ -955,7 +955,12 @@ impl LocalWorker {
         if !root.is_dir() {
             return Err(WorkerError::Snapshot("snapshot is not a directory".into()));
         }
-        let settings = GateSettings::default();
+        // Workers only read. Their gate stays in the `free` mode it has always used, whatever
+        // the settings default is, so a read behaves the same as before the default changed.
+        let settings = GateSettings {
+            mode: GateMode::Free,
+            ..GateSettings::default()
+        };
         let guard_dirs = GuardDirs {
             home: crate::guard_forms(home, &root),
             roots: crate::guard_forms(&root, &root),

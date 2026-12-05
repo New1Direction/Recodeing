@@ -3,6 +3,8 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
+mod common;
+
 fn execute(home: &Path, project: &Path, script: &Path, prompt: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_recode"))
         .current_dir(project)
@@ -18,6 +20,7 @@ fn execute(home: &Path, project: &Path, script: &Path, prompt: &str) -> Output {
             "--mock",
         ])
         .arg(script)
+        .args(common::pinned_modes(&[]))
         .args(["-x", prompt])
         .output()
         .unwrap()
@@ -71,6 +74,7 @@ fn execute_input(home: &Path, script: &Path, input: &[u8], extra: &[&str]) -> Ou
         .env("PATH", "/usr/bin:/bin")
         .args(["--stream-input", "--stream-json", "--mock"])
         .arg(script)
+        .args(common::pinned_modes(extra))
         .args(extra)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -780,6 +784,7 @@ fn delegated_requests_are_included_in_fresh_run_usage() {
             "--mock",
         ])
         .arg(path)
+        .args(common::pinned_modes(&[]))
         .args(["-x", "Inspect"])
         .output()
         .unwrap();

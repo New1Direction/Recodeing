@@ -5,6 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+mod common;
+
 fn setup() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let home = tempfile::tempdir().unwrap();
     let project = home.path().join("project");
@@ -47,6 +49,7 @@ fn run(home: &Path, project: &Path, script: &Path, extra: &[&str]) -> Output {
         .env("PATH", "/usr/bin:/bin")
         .args(["--stream-json", "--mock"])
         .arg(script)
+        .args(common::pinned_modes(extra))
         .args(extra)
         .args(["-x", "Continue the work"])
         .output()
@@ -368,6 +371,7 @@ fn swarm_roles_receive_redacted_prior_context_and_leave_the_project_unchanged() 
         .env("HOME", home.path())
         .env("RECODE_HOME", home.path().join("recode-home"))
         .env("PATH", "/usr/bin:/bin")
+        .args(common::pinned_modes(&[]))
         .args(["--swarm", "--swarm-dir"])
         .arg(home.path())
         .arg("--mock")
@@ -429,6 +433,7 @@ fn swarm_rejects_an_oversized_handoff_before_creating_a_new_take() {
         .env("HOME", home.path())
         .env("RECODE_HOME", home.path().join("recode-home"))
         .env("PATH", "/usr/bin:/bin")
+        .args(common::pinned_modes(&[]))
         .args(["--swarm", "--swarm-dir"])
         .arg(home.path())
         .arg("--mock")

@@ -1,0 +1,514 @@
+//! Which permission mode and command booth a run uses, and what the person is told about them.
+//!
+//! Each of the two comes from the first of: `--full-auto`; its own flag (`--gate`, `--booth`);
+//! the user's own settings file (`gate.mode`, `booth.mode`; a project's file never counts); the
+//! built-in default, `ask` and `required`. Someone who has not chosen is asked before changes and
+//! commands, and commands run inside the booth.
+//!
+//! The default is never weakened quietly. A run that cannot ask refuses what needs approval, and
+//! ends with a coded error that names the flag to pass. A booth that cannot start refuses the
+//! command and says which flag runs commands without it.
+//!
+//! Limits: a project's `gate.rules` still apply, and an `allow` rule there skips the question.
+
+use crate::{BoothArg, GateArg};
+use anyhow::{Result, bail};
+use recode_core::ToolOutput;
+use recode_core::config::{BoothMode, GateMode, Settings};
+use recode_ext::settings::LoadedSettings;
+use std::cell::Cell;
+
+/// The code a refused action and the run that ends because of it carry.
+pub(crate) const APPROVAL_UNAVAILABLE: &str = "approval_unavailable";
+
+/// What the person can pass to let a run that cannot ask act, in the order they are offered.
+const GATE_FLAGS: &str = "--gate workspace, --gate free or --full-auto";
+
+/// Where a mode in force came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Source {
+    FullAuto,
+    Flag,
+    Settings,
+    Default,
+}
+
+impl Source {
+    fn label(self) -> &'static str {
+        match self {
+            Source::FullAuto => "full-auto",
+            Source::Flag => "flag",
+            Source::Settings => "your settings",
+            Source::Default => "default",
+        }
+    }
+}
+
+/// The permission mode and booth a run uses, and where each came from.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Permissions {
+    pub(crate) gate: GateArg,
+    pub(crate) gate_from: Source,
+    pub(crate) booth: BoothArg,
+    pub(crate) booth_from: Source,
+}
+
+/// What the user's own settings file chose. `None` means nobody chose, so the default applies.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct UserChoice {
+    pub(crate) gate: Option<GateMode>,
+    pub(crate) booth: Option<BoothMode>,
+}
+
+impl UserChoice {
+    /// Read the choice from loaded settings. `trusted` is the settings the run acts on
+    /// ([`LoadedSettings::applied`]), which never hold a project's mode.
+    pub(crate) fn from_settings(loaded: Option<&LoadedSettings>, trusted: &Settings) -> Self {
+        let Some(loaded) = loaded else {
+            return Self::default();
+        };
+        Self {
+            gate: loaded
+                .chosen_by_user(&["gate", "mode"])
+                .then_some(trusted.gate.mode),
+            booth: loaded
+                .chosen_by_user(&["booth", "mode"])
+                .then_some(trusted.booth.mode),
+        }
+    }
+}
+
+/// Resolve the modes in force. A user settings file that chooses `bypass` is refused: the
+/// command line does not offer it, and it would remove the built-in floor.
+pub(crate) fn resolve(
+    full_auto: bool,
+    gate: Option<GateArg>,
+    booth: Option<BoothArg>,
+    user: UserChoice,
+) -> Result<Permissions> {
+    if full_auto {
+        return Ok(Permissions {
+            gate: GateArg::Free,
+            gate_from: Source::FullAuto,
+            booth: BoothArg::Required,
+            booth_from: Source::FullAuto,
+        });
+    }
+    let (gate, gate_from) = match (gate, user.gate) {
+        (Some(flag), _) => (flag, Source::Flag),
+        (None, Some(mode)) => (gate_from_settings(mode)?, Source::Settings),
+        (None, None) => (GateArg::Ask, Source::Default),
+    };
+    let (booth, booth_from) = match (booth, user.booth) {
+        (Some(flag), _) => (flag, Source::Flag),
+        (None, Some(mode)) => (booth_from_settings(mode), Source::Settings),
+        (None, None) => (BoothArg::Required, Source::Default),
+    };
+    Ok(Permissions {
+        gate,
+        gate_from,
+        booth,
+        booth_from,
+    })
+}
+
+fn gate_from_settings(mode: GateMode) -> Result<GateArg> {
+    match mode {
+        GateMode::Ask => Ok(GateArg::Ask),
+        GateMode::Workspace => Ok(GateArg::Workspace),
+        GateMode::Free => Ok(GateArg::Free),
+        GateMode::Bypass => bail!(
+            "`gate.mode` is `bypass` in your settings file, and the command line does not offer \
+             it because it removes the built-in floor (gate_mode_unsupported). Set it to `free`, \
+             `workspace` or `ask`, or pass --gate."
+        ),
+    }
+}
+
+fn booth_from_settings(mode: BoothMode) -> BoothArg {
+    match mode {
+        BoothMode::Off => BoothArg::Off,
+        BoothMode::Auto => BoothArg::Auto,
+        BoothMode::Required => BoothArg::Required,
+    }
+}
+
+impl GateArg {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            GateArg::Free => "free",
+            GateArg::Workspace => "workspace",
+            GateArg::Dev => "dev",
+            GateArg::Ask => "ask",
+        }
+    }
+}
+
+impl BoothArg {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            BoothArg::Off => "off",
+            BoothArg::Auto => "auto",
+            BoothArg::Required => "required",
+        }
+    }
+}
+
+impl Permissions {
+    /// The one-line summary printed at the start of a run without the terminal UI.
+    pub(crate) fn summary(&self) -> String {
+        format!(
+            "permission mode: {} ({}); command booth: {} ({})",
+            self.gate.label(),
+            self.gate_from.label(),
+            self.booth.label(),
+            self.booth_from.label()
+        )
+    }
+
+    /// Whether the run asks before changes only because nobody chose otherwise.
+    fn asks_by_default(&self) -> bool {
+        self.gate_from == Source::Default && matches!(self.gate, GateArg::Ask)
+    }
+
+    /// Whether the booth is required only because nobody chose otherwise.
+    fn booth_by_default(&self) -> bool {
+        self.booth_from == Source::Default && matches!(self.booth, BoothArg::Required)
+    }
+
+    /// For a run that cannot ask: a notice that its changes will be refused, when that is so
+    /// because nobody chose a mode.
+    pub(crate) fn cannot_ask_notice(&self, can_ask: bool) -> Option<String> {
+        (self.asks_by_default() && !can_ask).then(|| {
+            format!(
+                "permission mode is ask, the default, and this run cannot ask: changes and \
+                 commands that need approval will be refused. To let it act, pass {GATE_FLAGS}, \
+                 or set gate.mode in your settings file."
+            )
+        })
+    }
+
+    /// For a run that can never ask and exists to change files (a swarm, worktree tasks): an
+    /// error before any model request when the mode is `ask` only because nobody chose.
+    pub(crate) fn require_choice_for(&self, what: &str) -> Result<()> {
+        if self.asks_by_default() {
+            bail!(
+                "{what} cannot ask for approval, and the permission mode is ask because none was \
+                 chosen, so every change would be refused ({APPROVAL_UNAVAILABLE}). Nothing was \
+                 sent to a model. Pass --gate workspace or --gate free (or set gate.mode in your \
+                 settings file)."
+            );
+        }
+        Ok(())
+    }
+
+    /// Added to a command the booth refused, when the booth is on only because nobody chose.
+    pub(crate) fn booth_unavailable_hint(&self) -> Option<String> {
+        self.booth_by_default().then(|| {
+            "Nothing ran outside the sandbox. The booth is on because no --booth was chosen; to \
+             run commands without it, pass --booth off (or set booth.mode to off in your settings \
+             file)."
+                .to_string()
+        })
+    }
+
+    /// At the start of a run whose default booth cannot confine anything on this host.
+    pub(crate) fn booth_notice(&self, probe: &BoothProbe) -> Option<String> {
+        (self.booth_by_default() && !probe.can_confine).then(|| {
+            format!(
+                "the booth cannot confine commands on this machine ({}), so every command will be \
+                 refused. To run commands without the sandbox, pass --booth off (or set booth.mode \
+                 to off in your settings file).",
+                probe.detail
+            )
+        })
+    }
+
+    /// [`Permissions::booth_notice`] for this machine. The host is probed only when the booth
+    /// is on by default.
+    pub(crate) fn host_booth_notice(&self) -> Option<String> {
+        if !self.booth_by_default() {
+            return None;
+        }
+        self.booth_notice(&BoothProbe::host())
+    }
+
+    /// MCP servers run outside the booth. A booth the person required refuses to start them; the
+    /// default booth starts the servers the person selected and says they are not confined.
+    pub(crate) fn mcp_check(&self, selects_mcp: bool) -> Result<Option<String>> {
+        if !selects_mcp || !matches!(self.booth, BoothArg::Required) {
+            return Ok(None);
+        }
+        match self.booth_from {
+            Source::Default => Ok(Some(
+                "MCP servers run outside the booth: the servers you selected are not confined. \
+                 Commands the agent runs still are."
+                    .to_string(),
+            )),
+            Source::Flag | Source::FullAuto => {
+                bail!("--booth required cannot confine MCP servers; no server was started")
+            }
+            Source::Settings => bail!(
+                "booth.mode is required in your settings file, and the booth cannot confine MCP \
+                 servers; no server was started. Pass --booth auto or --booth off for this run."
+            ),
+        }
+    }
+
+    /// Counts refusals for the end-of-run error, when the run cannot ask only by default.
+    pub(crate) fn unasked_watch(&self, can_ask: bool) -> Option<UnaskedRefusals> {
+        (self.asks_by_default() && !can_ask).then(UnaskedRefusals::default)
+    }
+}
+
+/// What the host's sandbox can do, from the native probe.
+pub(crate) struct BoothProbe {
+    pub(crate) can_confine: bool,
+    pub(crate) detail: String,
+}
+
+impl BoothProbe {
+    /// Probe this machine. A probe that fails counts as a booth that cannot confine.
+    pub(crate) fn host() -> Self {
+        match recode_ffi::probe_jail() {
+            // The booth confines writes and turns the network off; it needs both.
+            Ok(caps) => Self {
+                can_confine: caps.fs_confine && caps.net_deny,
+                detail: format!("{}: {}", caps.mechanism, caps.detail),
+            },
+            Err(error) => Self {
+                can_confine: false,
+                detail: error.to_string(),
+            },
+        }
+    }
+}
+
+/// Actions refused because the run could not ask, counted while it runs.
+#[derive(Debug, Default)]
+pub(crate) struct UnaskedRefusals {
+    count: Cell<u32>,
+}
+
+impl UnaskedRefusals {
+    /// Count `output` when the gate refused it because nobody could be asked.
+    pub(crate) fn observe(&self, output: &ToolOutput) {
+        if is_unasked_refusal(output) {
+            self.count.set(self.count.get().saturating_add(1));
+        }
+    }
+
+    /// Count one refusal whose gate code is already known.
+    pub(crate) fn observe_code(&self, code: &str) {
+        if code == APPROVAL_UNAVAILABLE {
+            self.count.set(self.count.get().saturating_add(1));
+        }
+    }
+
+    /// The error the run ends with, if anything was refused.
+    pub(crate) fn failure(&self) -> Option<String> {
+        let count = self.count.get();
+        (count > 0).then(|| {
+            let (actions, they) = if count == 1 {
+                ("action", "it")
+            } else {
+                ("actions", "they")
+            };
+            format!(
+                "{count} {actions} needed approval, and this run cannot ask, so {they} did not run \
+                 ({APPROVAL_UNAVAILABLE}). The permission mode is ask because none was chosen. To \
+                 let a run like this act, pass {GATE_FLAGS}, or set gate.mode in your settings \
+                 file; or run recode in a terminal to be asked."
+            )
+        })
+    }
+}
+
+/// Whether the gate refused this tool call because nobody could be asked.
+fn is_unasked_refusal(output: &ToolOutput) -> bool {
+    output
+        .data
+        .get("_recode_gate_denial_v1")
+        .and_then(|denial| denial.get("code"))
+        .and_then(|code| code.as_str())
+        == Some(APPROVAL_UNAVAILABLE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn nothing_chosen() -> Permissions {
+        resolve(false, None, None, UserChoice::default()).unwrap()
+    }
+
+    #[test]
+    fn someone_who_has_not_chosen_is_asked_and_commands_run_in_the_booth() {
+        let p = nothing_chosen();
+        assert!(matches!(p.gate, GateArg::Ask));
+        assert_eq!(p.gate_from, Source::Default);
+        assert!(matches!(p.booth, BoothArg::Required));
+        assert_eq!(p.booth_from, Source::Default);
+        assert_eq!(
+            p.summary(),
+            "permission mode: ask (default); command booth: required (default)"
+        );
+    }
+
+    #[test]
+    fn flags_win_over_the_users_settings_and_full_auto_keeps_its_meaning() {
+        let user = UserChoice {
+            gate: Some(GateMode::Ask),
+            booth: Some(BoothMode::Required),
+        };
+        let p = resolve(false, Some(GateArg::Free), Some(BoothArg::Off), user).unwrap();
+        assert!(matches!(p.gate, GateArg::Free));
+        assert_eq!(p.gate_from, Source::Flag);
+        assert!(matches!(p.booth, BoothArg::Off));
+        assert_eq!(p.booth_from, Source::Flag);
+
+        let p = resolve(true, None, None, user).unwrap();
+        assert!(matches!(p.gate, GateArg::Free));
+        assert!(matches!(p.booth, BoothArg::Required));
+        assert_eq!(p.gate_from, Source::FullAuto);
+        assert!(p.booth_unavailable_hint().is_none());
+    }
+
+    #[test]
+    fn the_users_own_settings_are_honoured() {
+        let user = UserChoice {
+            gate: Some(GateMode::Free),
+            booth: Some(BoothMode::Off),
+        };
+        let p = resolve(false, None, None, user).unwrap();
+        assert!(matches!(p.gate, GateArg::Free));
+        assert_eq!(p.gate_from, Source::Settings);
+        assert!(matches!(p.booth, BoothArg::Off));
+        assert_eq!(p.booth_from, Source::Settings);
+        assert_eq!(
+            p.summary(),
+            "permission mode: free (your settings); command booth: off (your settings)"
+        );
+        // A chosen mode is never treated as the default.
+        assert!(p.cannot_ask_notice(false).is_none());
+        assert!(p.unasked_watch(false).is_none());
+    }
+
+    #[test]
+    fn bypass_in_settings_is_refused_rather_than_removing_the_floor() {
+        let user = UserChoice {
+            gate: Some(GateMode::Bypass),
+            booth: None,
+        };
+        let error = resolve(false, None, None, user).unwrap_err().to_string();
+        assert!(error.contains("gate_mode_unsupported"), "{error}");
+        assert!(error.contains("bypass"), "{error}");
+        // A flag still decides without reading the setting.
+        assert!(resolve(false, Some(GateArg::Ask), None, user).is_ok());
+    }
+
+    #[test]
+    fn a_run_that_cannot_ask_is_told_which_flag_lets_it_act() {
+        let p = nothing_chosen();
+        assert!(p.cannot_ask_notice(true).is_none());
+        let notice = p.cannot_ask_notice(false).unwrap();
+        assert!(notice.contains("--gate free"), "{notice}");
+
+        let explicit = resolve(false, Some(GateArg::Ask), None, UserChoice::default()).unwrap();
+        assert!(explicit.cannot_ask_notice(false).is_none());
+        assert!(explicit.unasked_watch(false).is_none());
+        assert!(p.unasked_watch(true).is_none());
+    }
+
+    #[test]
+    fn refusals_end_the_run_with_a_coded_error_naming_the_flags() {
+        let watch = nothing_chosen().unasked_watch(false).unwrap();
+        assert_eq!(watch.failure(), None);
+        watch.observe(&ToolOutput::ok("fine"));
+        watch.observe(&ToolOutput::error("other").with_data(json!({
+            "_recode_gate_denial_v1": {"code": "guarded_file", "message": "no", "by": "x"}
+        })));
+        assert_eq!(
+            watch.failure(),
+            None,
+            "only refusals for want of asking count"
+        );
+        watch.observe(&ToolOutput::error("refused").with_data(json!({
+            "_recode_gate_denial_v1": {"code": "approval_unavailable", "message": "m", "by": "x"}
+        })));
+        let one = watch.failure().unwrap();
+        assert!(
+            one.starts_with("1 action needed approval, and this run cannot ask, so it did not run"),
+            "{one}"
+        );
+        watch.observe_code(APPROVAL_UNAVAILABLE);
+        let failure = watch.failure().unwrap();
+        assert!(
+            failure.starts_with("2 actions needed approval"),
+            "{failure}"
+        );
+        assert!(failure.contains("(approval_unavailable)"), "{failure}");
+        assert!(failure.contains("--gate free"), "{failure}");
+    }
+
+    #[test]
+    fn a_swarm_with_no_chosen_mode_stops_before_a_model_request() {
+        let error = nothing_chosen()
+            .require_choice_for("A swarm run")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("approval_unavailable"), "{error}");
+        assert!(error.contains("--gate workspace"), "{error}");
+        let chosen = resolve(false, Some(GateArg::Ask), None, UserChoice::default()).unwrap();
+        assert!(chosen.require_choice_for("A swarm run").is_ok());
+    }
+
+    #[test]
+    fn a_default_booth_that_cannot_start_says_what_failed_and_which_flag_runs_without_it() {
+        let p = nothing_chosen();
+        let broken = BoothProbe {
+            can_confine: false,
+            detail: "none: Landlock unavailable (Function not implemented), seccomp no".into(),
+        };
+        let notice = p.booth_notice(&broken).unwrap();
+        assert!(notice.contains("Landlock unavailable"), "{notice}");
+        assert!(notice.contains("--booth off"), "{notice}");
+        let working = BoothProbe {
+            can_confine: true,
+            detail: "seatbelt".into(),
+        };
+        assert!(p.booth_notice(&working).is_none());
+        assert!(p.booth_unavailable_hint().unwrap().contains("--booth off"));
+
+        // A booth someone chose behaves as before: no hint to turn it off.
+        let chosen = resolve(false, None, Some(BoothArg::Required), UserChoice::default()).unwrap();
+        assert!(chosen.booth_notice(&broken).is_none());
+        assert!(chosen.booth_unavailable_hint().is_none());
+    }
+
+    #[test]
+    fn selected_mcp_servers_start_under_the_default_booth_but_not_a_required_one() {
+        let p = nothing_chosen();
+        assert!(p.mcp_check(false).unwrap().is_none());
+        let notice = p.mcp_check(true).unwrap().unwrap();
+        assert!(notice.contains("not confined"), "{notice}");
+
+        let flag = resolve(false, None, Some(BoothArg::Required), UserChoice::default()).unwrap();
+        assert!(flag.mcp_check(true).is_err());
+        let settings = resolve(
+            false,
+            None,
+            None,
+            UserChoice {
+                gate: None,
+                booth: Some(BoothMode::Required),
+            },
+        )
+        .unwrap();
+        let error = settings.mcp_check(true).unwrap_err().to_string();
+        assert!(error.contains("--booth off"), "{error}");
+        let off = resolve(false, None, Some(BoothArg::Off), UserChoice::default()).unwrap();
+        assert!(off.mcp_check(true).unwrap().is_none());
+    }
+}

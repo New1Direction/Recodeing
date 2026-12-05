@@ -42,6 +42,33 @@ pub struct ExecutionOptions {
     pub fast_build_tools: bool,
     /// Disable post-command workspace change tracking (report-only tracking is on by default).
     pub skip_shell_change_report: bool,
+    /// Added to the refusal when the booth cannot confine a command: how the person can run
+    /// commands without it, such as "Pass `--booth off` ...". Set it only when the person did not
+    /// choose the booth, so a front end that asked for `required` is not told to turn it off.
+    pub booth_unavailable_hint: Option<String>,
+}
+
+/// The code a refused command carries in its `data` when the booth could not confine it.
+pub const BOOTH_UNAVAILABLE: &str = "booth_unavailable";
+
+/// What `recode __jail` prints before it exits 126 because the OS refused the sandbox.
+const JAIL_FAILURE_PREFIX: &str = "recode jail: ";
+/// The jail launcher's exit status when the sandbox could not be applied (`rcn_jail_main`).
+const JAIL_NOT_CONFINED: i32 = 126;
+
+/// A command the booth could not confine: it did not run, and the refusal says so with a code.
+fn booth_refused(what: &str, options: &ExecutionOptions) -> ToolOutput {
+    let text = match &options.booth_unavailable_hint {
+        Some(hint) => format!("{what}\n{hint}"),
+        None => what.to_string(),
+    };
+    ToolOutput::error(text).with_data(json!({"booth": "refused", "code": BOOTH_UNAVAILABLE}))
+}
+
+/// Whether a confined command's result is the jail launcher's own failure to start the sandbox,
+/// rather than anything the command did: it never ran.
+fn jail_did_not_start(exit_code: Option<i32>, stderr: &str) -> bool {
+    exit_code == Some(JAIL_NOT_CONFINED) && stderr.starts_with(JAIL_FAILURE_PREFIX)
 }
 
 pub(crate) fn run_command(
@@ -78,7 +105,10 @@ pub(crate) fn run_command(
         Booth::Off => "off",
         Booth::Auto | Booth::Required => {
             let Some(exe) = options.launcher.as_ref() else {
-                return ToolOutput::error("the jail launcher is unavailable; command did not run");
+                return booth_refused(
+                    "the jail launcher is unavailable; command did not run",
+                    options,
+                );
             };
             match recode_ffi::wrap_jail_with_protected(exe, root, &options.protected_paths, &argv) {
                 Ok(wrapped) => {
@@ -89,9 +119,10 @@ pub(crate) fn run_command(
                     "unavailable"
                 }
                 Err(error) => {
-                    return ToolOutput::error(format!(
-                        "cannot apply the requested jail; command did not run: {error}"
-                    ));
+                    return booth_refused(
+                        &format!("cannot apply the requested jail; command did not run: {error}"),
+                        options,
+                    );
                 }
             }
         }
@@ -124,6 +155,16 @@ pub(crate) fn run_command(
         }
         Err(error) => return ToolOutput::error(format!("cannot run command: {error}")),
     };
+    if confinement == "requested" && jail_did_not_start(result.exit_code, &result.stderr) {
+        // The launcher exits before the command starts, so nothing in the workspace changed.
+        return booth_refused(
+            &format!(
+                "the booth could not start; command did not run: {}",
+                result.stderr.trim()
+            ),
+            options,
+        );
+    }
     let change_report = before_snapshot.map(|before| {
         let after = snapshot_workspace(root, options.read_allowed.as_deref());
         diff_snapshots(&before, &after)
@@ -709,5 +750,91 @@ mod tests {
         );
         assert!(!ignored_out.is_error, "{}", ignored_out.text());
         assert_eq!(ignored_out.data["shell_writes_detected"], false);
+    }
+
+    const HINT: &str = "Pass `--booth off` to run commands without the sandbox.";
+
+    /// A launcher that fails the way `recode __jail` does when the OS refuses the sandbox.
+    #[cfg(unix)]
+    fn failing_launcher(dir: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let launcher = dir.join("failing-launcher");
+        std::fs::write(
+            &launcher,
+            "#!/bin/sh\necho 'recode jail: the test host refuses the sandbox' >&2\nexit 126\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        launcher
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_booth_that_cannot_start_refuses_the_command_and_says_how_to_run_without_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let launcher = failing_launcher(&dir.path().canonicalize().unwrap());
+        let opts = ExecutionOptions {
+            booth: Booth::Required,
+            launcher: Some(launcher),
+            booth_unavailable_hint: Some(HINT.into()),
+            ..ExecutionOptions::default()
+        };
+        let out = run_command("printf x > marker", &root, &root, 5_000, &opts);
+        assert!(out.is_error, "{}", out.text());
+        // Whether the host refused the jail before the start (no Landlock, say) or the launcher
+        // failed after it, the command did not run, and the person is told what to change.
+        assert!(!root.join("marker").exists());
+        assert_eq!(out.data["code"], "booth_unavailable", "{}", out.data);
+        assert_eq!(out.data["booth"], "refused", "{}", out.data);
+        assert!(out.text().contains(HINT), "{}", out.text());
+        assert!(!out.text().contains("unconfined"), "{}", out.text());
+    }
+
+    #[test]
+    fn a_missing_launcher_is_a_coded_refusal_with_the_hint() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let with_hint = ExecutionOptions {
+            booth: Booth::Required,
+            launcher: None,
+            booth_unavailable_hint: Some(HINT.into()),
+            ..ExecutionOptions::default()
+        };
+        let out = run_command("true", &root, &root, 5_000, &with_hint);
+        assert!(out.is_error);
+        assert!(
+            out.text()
+                .starts_with("the jail launcher is unavailable; command did not run")
+        );
+        assert!(out.text().contains(HINT), "{}", out.text());
+        assert_eq!(out.data["code"], "booth_unavailable");
+
+        // A front end that chose the booth itself gets the refusal without the hint.
+        let chosen = ExecutionOptions {
+            booth_unavailable_hint: None,
+            ..with_hint
+        };
+        let out = run_command("true", &root, &root, 5_000, &chosen);
+        assert!(out.is_error);
+        assert!(!out.text().contains("--booth off"), "{}", out.text());
+        assert_eq!(out.data["code"], "booth_unavailable");
+    }
+
+    #[test]
+    fn only_the_jail_launchers_own_failure_counts_as_a_booth_that_did_not_start() {
+        assert!(jail_did_not_start(
+            Some(126),
+            "recode jail: landlock_restrict_self: Operation not permitted\n"
+        ));
+        // A command of its own that exits 126 (a file that is not executable, say) is not one.
+        assert!(!jail_did_not_start(
+            Some(126),
+            "bash: ./x: Permission denied\n"
+        ));
+        assert!(!jail_did_not_start(Some(1), "recode jail: something\n"));
+        assert!(!jail_did_not_start(None, "recode jail: something\n"));
     }
 }

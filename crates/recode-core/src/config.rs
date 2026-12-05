@@ -146,13 +146,14 @@ pub struct Connection {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GateMode {
-    /// Ask before every tool that changes something.
+    /// Ask before every tool that changes something. The default: someone who has not chosen a
+    /// mode is asked. A run that cannot ask refuses those tools instead of waiting.
+    #[default]
     Ask,
     /// Work freely inside the project roots; ask before writing outside them and before
     /// destructive or outward-facing commands.
     Workspace,
     /// Just act. A thin floor still applies: guarded files and hard-blocked commands.
-    #[default]
     Free,
     /// No checks at all. For containers and throwaway machines.
     Bypass,
@@ -230,7 +231,7 @@ pub struct GateSettings {
 impl Default for GateSettings {
     fn default() -> Self {
         Self {
-            mode: GateMode::Free,
+            mode: GateMode::Ask,
             rules: Vec::new(),
             guarded_files: Vec::new(),
             unguarded_files: Vec::new(),
@@ -250,11 +251,12 @@ impl Default for GateSettings {
 #[serde(rename_all = "snake_case")]
 pub enum BoothMode {
     /// Commands run with your full user permissions.
-    #[default]
     Off,
     /// Confine commands when the operating system can; say so and run unconfined when it cannot.
     Auto,
-    /// Confine commands or refuse to run them.
+    /// Confine commands or refuse to run them. The default: a command never runs unconfined
+    /// because the sandbox could not start.
+    #[default]
     Required,
 }
 
@@ -293,7 +295,7 @@ fn default_true() -> bool {
 impl Default for BoothSettings {
     fn default() -> Self {
         Self {
-            mode: BoothMode::Off,
+            mode: BoothMode::Required,
             network: BoothNetwork::Deny,
             writable: Vec::new(),
             env_allow: Vec::new(),
@@ -652,8 +654,11 @@ mod tests {
         let settings = Settings::from_value(json!({})).unwrap();
         assert_eq!(settings, Settings::default());
         assert_eq!(settings.gain.default, Gain::Warm);
-        assert_eq!(settings.gate.mode, GateMode::Free);
-        assert_eq!(settings.booth.mode, BoothMode::Off);
+        // Someone who has not chosen is asked before changes, and commands run in the booth.
+        assert_eq!(settings.gate.mode, GateMode::Ask);
+        assert_eq!(settings.booth.mode, BoothMode::Required);
+        assert_eq!(GateMode::default(), GateMode::Ask);
+        assert_eq!(BoothMode::default(), BoothMode::Required);
         assert_eq!(settings.bounce.threshold_percent, 90);
         assert!(settings.tape.enabled && settings.tape.redact);
         assert_eq!(settings.limits.max_overdub_depth, 1);
@@ -770,5 +775,16 @@ mod tests {
         .unwrap();
         assert!(!parsed.booth.report_shell_changes);
         assert!(!parsed.booth.protect_git_dir);
+    }
+
+    #[test]
+    fn an_explicit_free_gate_and_booth_off_are_read_as_written() {
+        let parsed = Settings::from_value(json!({
+            "gate": { "mode": "free" },
+            "booth": { "mode": "off" }
+        }))
+        .unwrap();
+        assert_eq!(parsed.gate.mode, GateMode::Free);
+        assert_eq!(parsed.booth.mode, BoothMode::Off);
     }
 }

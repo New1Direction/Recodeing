@@ -390,7 +390,8 @@ async fn read_worktree_diff_detail(
 
 /// Permission arguments for a background thread's `recode -x` child.
 ///
-/// The CLI defaults to `--gate free --booth off`, so they are always passed explicitly. A thread
+/// Both are always passed explicitly, so a thread never depends on the CLI's default (`ask` and
+/// `required` since v0.9.0, which a run with no terminal would turn into refused edits). A thread
 /// has no terminal to ask in and `--gate ask` would refuse every edit, so the guarded tiers map
 /// to `workspace`: edits stay inside the thread's own worktree. Only Full Access maps to `free`.
 /// An unknown value is treated as guarded, never as free.

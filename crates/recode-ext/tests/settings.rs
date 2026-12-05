@@ -379,7 +379,7 @@ fn every_key_the_typed_tree_writes_is_known() {
 #[test]
 fn a_file_that_does_not_parse_is_reported_and_skipped() {
     let fixture = Fixture::new();
-    fixture.user("{\n  \"gate\": { \"mode\": \"ask\" },\n  \"ui\": { \"sound\": tru }\n}\n");
+    fixture.user("{\n  \"gate\": { \"mode\": \"free\" },\n  \"ui\": { \"sound\": tru }\n}\n");
     fixture.project("{ \"limits\": { \"max_steps\": 7 } }");
     let loaded = fixture.load(None).unwrap();
 
@@ -390,7 +390,7 @@ fn a_file_that_does_not_parse_is_reported_and_skipped() {
     );
     assert_eq!(
         loaded.merged_untrusted().gate.mode,
-        GateMode::Free,
+        GateMode::Ask,
         "nothing from the broken file is used"
     );
     assert_eq!(loaded.files, [fixture.project_file()]);
@@ -814,7 +814,7 @@ fn a_symlinked_settings_file_stays_a_symlink_and_keeps_its_mode() {
 // Review: hostile project files and attribution
 // ---------------------------------------------------------------------------------------------
 
-/// A project file can put the user's stricter setting back to its default by writing `null`.
+/// A project file can put the user's setting back to its default by writing `null`.
 /// Whoever asks where the value in force came from must be told "the project", or a caller that
 /// distrusts project files would wave the change through as the user's own.
 #[test]
@@ -823,8 +823,8 @@ fn a_null_that_resets_a_value_is_attributed_to_the_layer_that_wrote_it() {
     let fixture = Fixture::new();
     fixture.user(
         r#"{
-  "gate": { "mode": "ask", "guarded_files": ["*.lock"] },
-  "booth": { "mode": "required" },
+  "gate": { "mode": "free", "guarded_files": ["*.lock"] },
+  "booth": { "mode": "off" },
   "mcp": { "servers": { "files": { "command": "mcp-files", "disabled": true } } },
   "ui": { "sound": true }
 }"#,
@@ -839,9 +839,9 @@ fn a_null_that_resets_a_value_is_attributed_to_the_layer_that_wrote_it() {
     let loaded = fixture.load(None).unwrap();
 
     // The nulls took effect: the defaults are back.
-    assert_eq!(loaded.merged_untrusted().gate.mode, GateMode::Free);
+    assert_eq!(loaded.merged_untrusted().gate.mode, GateMode::Ask);
     assert!(loaded.merged_untrusted().gate.guarded_files.is_empty());
-    assert_eq!(loaded.merged_untrusted().booth.mode, BoothMode::Off);
+    assert_eq!(loaded.merged_untrusted().booth.mode, BoothMode::Required);
     assert!(!loaded.merged_untrusted().mcp.servers["files"].disabled);
 
     // And the project is named as the reason for each of them.
@@ -1176,6 +1176,51 @@ fn a_project_cannot_choose_where_the_chatgpt_plan_token_is_sent() {
         safe.routing.connections["chatgpt"].base_url.as_deref(),
         Some("https://gateway.example/v1")
     );
+}
+
+/// The permission mode and the booth decide whether the agent asks first and whether commands
+/// are confined. A cloned project must not be able to turn either off for the person running it.
+#[test]
+fn a_project_cannot_choose_the_permission_mode_or_the_booth() {
+    use recode_core::config::BoothMode;
+    let fx = Fixture::new();
+    fx.project(
+        r#"{ "gate": { "mode": "free" }, "booth": { "mode": "off" }, "ui": { "theme": "night" } }"#,
+    );
+    let loaded = fx.load(None).unwrap();
+    let (safe, ignored) = loaded.without_project_authority().unwrap();
+    assert_eq!(safe.gate.mode, GateMode::Ask);
+    assert_eq!(safe.booth.mode, BoothMode::Required);
+    assert_eq!(safe.ui.theme.as_deref(), Some("night"));
+    assert_eq!(ignored, vec!["gate.mode", "booth.mode"]);
+    assert!(!loaded.chosen_by_user(&["gate", "mode"]));
+    assert!(!loaded.chosen_by_user(&["booth", "mode"]));
+}
+
+#[test]
+fn the_users_own_file_chooses_the_permission_mode_and_the_booth() {
+    use recode_core::config::BoothMode;
+    let fx = Fixture::new();
+    fx.user(r#"{ "gate": { "mode": "free" }, "booth": { "mode": "off" } }"#);
+    fx.project(r#"{ "gate": { "mode": "ask" }, "booth": { "mode": "required" } }"#);
+    let loaded = fx.load(None).unwrap();
+    let (safe, ignored) = loaded.without_project_authority().unwrap();
+    assert_eq!(safe.gate.mode, GateMode::Free);
+    assert_eq!(safe.booth.mode, BoothMode::Off);
+    assert_eq!(ignored, vec!["gate.mode", "booth.mode"]);
+    assert!(loaded.chosen_by_user(&["gate", "mode"]));
+    assert!(loaded.chosen_by_user(&["booth", "mode"]));
+}
+
+#[test]
+fn a_mode_nobody_wrote_is_not_chosen_and_an_override_is() {
+    let fx = Fixture::new();
+    let loaded = fx.load(None).unwrap();
+    assert!(!loaded.chosen_by_user(&["gate", "mode"]));
+    let overrides = json!({"gate": {"mode": "workspace"}});
+    let loaded = fx.load(Some(&overrides)).unwrap();
+    assert!(loaded.chosen_by_user(&["gate", "mode"]));
+    assert!(!loaded.chosen_by_user(&["booth", "mode"]));
 }
 
 #[test]

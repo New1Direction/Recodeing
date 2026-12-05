@@ -485,7 +485,10 @@ pub(crate) fn guard_data_forms(dirs: &Dirs, cwd: &Path) -> Vec<PathBuf> {
 }
 
 impl Agent {
-    /// Create an in-memory conversation. The gate uses the repository's default `free` mode.
+    /// Create an in-memory conversation. The gate starts in `free` mode, whatever the settings
+    /// default is: the agent's own helpers (search subagents, read-only helpers in copies, the
+    /// built-in evaluation) rely on it. A front end that runs on the person's project sets the
+    /// mode it resolved with [`Agent::set_gate_settings`] before the first turn.
     pub fn new(
         provider: Arc<dyn Provider>,
         model: impl Into<String>,
@@ -499,7 +502,10 @@ impl Agent {
                 "project is not a directory",
             )));
         }
-        let settings = GateSettings::default();
+        let settings = GateSettings {
+            mode: GateMode::Free,
+            ..GateSettings::default()
+        };
         let env = GateEnv::new(vec![root.clone()], home);
         let gate = Gate::new(&settings, env)?;
         let dirs = GuardDirs {

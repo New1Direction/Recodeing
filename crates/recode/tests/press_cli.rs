@@ -6,6 +6,8 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
+mod common;
+
 fn command(home: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_recode"));
     command
@@ -192,6 +194,7 @@ fn a_recode_session_can_publish_a_pressing() {
     fs::write(&script, steps.to_string()).unwrap();
     let session = command(home.path())
         .current_dir(&project)
+        .args(common::pinned_modes(&[]))
         .args([
             "--no-save",
             "--mock",
