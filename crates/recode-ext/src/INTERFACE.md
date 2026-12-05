@@ -42,13 +42,16 @@ pub fn load(dirs: &Dirs, project_root: Option<&Path>, overrides: Option<&Value>)
     -> Result<LoadedSettings, SettingsError>;
 
 pub struct LoadedSettings {
-    pub settings: Settings,          // recode_core::config::Settings
+    settings: Settings,              // private: read it with merged_untrusted()
     pub merged: Value,               // merged JSON, unknown keys still in it
     pub files: Vec<PathBuf>,         // files read and merged, in order
     pub layers: Vec<SettingsLayer>,  // { source: User|Project|Overrides, path, value }
     pub warnings: Vec<Warning>,
 }
-impl LoadedSettings { pub fn origin_of(&self, &["mcp","servers","x"]) -> Option<SettingsSource>; }
+impl LoadedSettings {
+    pub fn origin_of(&self, &["mcp","servers","x"]) -> Option<SettingsSource>;
+    pub fn merged_untrusted(&self) -> &Settings;   // every file merged, the project file trusted
+}
 ```
 
 - Order: user file (`dirs.settings_file()`), project file (`<root>/.recode/settings.json`),
@@ -83,7 +86,7 @@ impl LoadedSettings {
 }
 pub enum ProjectSettingsTrust { Trusted, NotTrusted, Unchecked { code: String } }
 pub struct AppliedSettings {
-    pub settings: Settings,          // what to act on
+    pub settings: Settings,          // what to act on; mcp.servers holds your own only
     pub user_only: Vec<String>,      // USER_ONLY_SETTINGS the project tried to set
     pub held_back: Vec<HeldBack>,    // { key, what }: waiting for trust
     pub trust: ProjectSettingsTrust,
@@ -97,11 +100,14 @@ pub fn project_settings_policy() -> Vec<(String, &'static str)>;  // key, treatm
 pub fn read_project_text(root: &Path) -> Result<Option<String>, SettingsError>;
 ```
 
-`USER_ONLY_SETTINGS` never come from a project file. Unless the trust is `Trusted`, the keys in
-`TRUSTED_PROJECT_SETTINGS` keep the user's value, project `allow` and `delegate` gate rules are
-dropped (project `reject` rules go first, `ask` rules last), safety switches and limits keep the
-project's value only when it is stricter, and `gate.guarded_files` and `tools.disable` are added
-to the user's. Each item held back is listed, never dropped silently. This crate does not decide
+`USER_ONLY_SETTINGS` never come from a project file, and neither does `mcp.servers` (project
+servers go through `recode_mcp`'s own trust and approval). Unless the trust is `Trusted`, the keys
+in `TRUSTED_PROJECT_SETTINGS` keep the user's value, project `allow` and `delegate` gate rules are
+dropped (project `reject` rules go first, `ask` rules last), `gate.mode`, `booth.mode`, safety
+switches and limits keep the project's value only when it is stricter, and `gate.guarded_files`
+and `tools.disable` are added to the user's. `merged_untrusted` is for showing what files say
+and for the MCP commands; a value copied into the user's own file comes from a load without a
+project. Each item held back is listed, never dropped silently. This crate does not decide
 the trust: the caller checks it against `project_text` (the CLI and dashboard use
 `recode_mcp::trust::applied_settings`).
 

@@ -13212,21 +13212,47 @@ async function loadGateConfig() {
 }
 
 // Hooks and allow rules in a project's settings file apply only once the person trusts that
-// exact file. Say so whenever they wait, so the editor never shows a rule that is not in force
-// without a word.
-function showGateTrust(trust) {
-  const notice = trust && typeof trust.notice === "string" ? trust.notice : "";
-  setBanner(ui["gate-config-trust"], notice, notice ? "error" : "");
+// exact file. Say what waits whenever something does, and say so while the file is trusted, so
+// the editor never shows a rule without saying whether it is in force.
+function gateHeldItems(trust) {
+  const held = trust && Array.isArray(trust.held_back) ? trust.held_back : [];
+  return held.map((item) => String(item?.what || item?.key || "")).filter(Boolean);
 }
 
-async function saveGateConfig(nextHooks, nextRules) {
+function showGateTrust(trust) {
+  if (!trust) {
+    setBanner(ui["gate-config-trust"], "");
+    return;
+  }
+  const notice = typeof trust.notice === "string" ? trust.notice : "";
+  if (trust.state === "trusted") {
+    setBanner(ui["gate-config-trust"], notice, "ok");
+    return;
+  }
+  const held = gateHeldItems(trust);
+  const text = held.length
+    ? `Not applied until you trust this project's .recode/settings.json: ${held.join(", ")}. ${notice}`
+    : notice;
+  setBanner(ui["gate-config-trust"], text.trim(), text ? "error" : "");
+}
+
+// A save never trusts the file by itself: the server answers 409 when the save would add
+// something that needs trust, and only after the person says yes here is the save sent again
+// with `acknowledge_untrusted` and the digest of the file they were shown.
+async function saveGateConfig(nextHooks, nextRules, acknowledge = false) {
   setBanner(ui["gate-config-feedback"], "Saving .recode/settings.json…");
   try {
+    const shownDigest = gateConfigState?.settings_digest ?? null;
     const res = await fetch("/api/gate/config", {
       method: "POST",
       credentials: "same-origin",
       headers: apiHeaders(true),
-      body: JSON.stringify({ hooks: nextHooks, rules: nextRules }),
+      body: JSON.stringify({
+        hooks: nextHooks,
+        rules: nextRules,
+        settings_digest: shownDigest,
+        acknowledge_untrusted: acknowledge,
+      }),
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
@@ -13235,13 +13261,37 @@ async function saveGateConfig(nextHooks, nextRules) {
         hooks: data.hooks || nextHooks,
         rules: data.rules || nextRules,
         settings_trust: data.settings_trust,
+        settings_digest: data.settings_digest ?? null,
       };
       renderGateConfigUi();
       showGateTrust(data.settings_trust);
       setBanner(ui["gate-config-feedback"], `Saved ${gateConfigState.hooks.length} hook(s) and ${gateConfigState.rules.length} rule(s).`, "ok");
-    } else {
-      setBanner(ui["gate-config-feedback"], safe(data.error || "Save failed."), "error");
+      return;
     }
+    if (res.status === 409 && data.needs_acknowledgement) {
+      showGateTrust(data.settings_trust);
+      if (acknowledge || (data.settings_digest ?? null) !== shownDigest) {
+        // The file changed since the editor read it: show the new one instead of guessing.
+        setBanner(ui["gate-config-feedback"], safe(data.error || "The settings file changed. Review it again."), "error");
+        void loadGateConfig();
+        return;
+      }
+      const held = gateHeldItems(data.settings_trust);
+      const listed = held.length
+        ? `It already sets, without your trust:\n\n- ${held.join("\n- ")}\n\n`
+        : "";
+      const question =
+        "This project's .recode/settings.json is not trusted. Saving here trusts the whole file as it will be saved.\n\n" +
+        listed +
+        "Its hooks run on your computer outside the sandbox, and its allow rules skip the question. Trust this project's settings?";
+      if (confirm(question)) {
+        await saveGateConfig(nextHooks, nextRules, true);
+        return;
+      }
+      setBanner(ui["gate-config-feedback"], "Not saved: hooks and allow rules wait until you trust this file.", "error");
+      return;
+    }
+    setBanner(ui["gate-config-feedback"], safe(data.error || "Save failed."), "error");
   } catch {
     setBanner(ui["gate-config-feedback"], "Could not save gate config.", "error");
   }

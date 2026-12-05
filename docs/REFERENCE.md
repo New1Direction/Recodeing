@@ -1095,16 +1095,27 @@ shows the same notice. Read the file first, then:
 
 ```sh
 recode mcp project-trust inspect
-recode mcp project-trust grant --review-id REVIEW_ID --settings-review-id SETTINGS_REVIEW_ID
+recode mcp project-trust grant --settings-review-id SETTINGS_REVIEW_ID
 ```
 
 The inspection's `settings_review_id` binds the project directory and the SHA-256 of the file's
 bytes; it is `null` when there is no file, and `settings_status` is `no_file`, `unreadable`,
-`untrusted` or `trusted` (after a grant or revoke, also `already_trusted` or `revoked`). The grant checks both IDs before writing either. Any later change to the
-file needs a new inspection and grant. Saving hooks or rules in the dashboard's gate editor
-records trust for the saved file when nothing else in it waits for trust, and says why when it
-does not. Trust is stored as a `project-settings` entry in the project trust file above. If that
+`untrusted` or `trusted` (after a grant or revoke, also `already_trusted` or `revoked`). Settings
+trust and MCP trust are separate: `--settings-review-id` alone does not need or give MCP trust,
+and `--review-id` alone does not trust the settings file. Give both to record both; every ID given
+is checked before anything is written. Any later change to the file needs a new inspection and
+grant. Trust is stored as a `project-settings` entry in the project trust file above. If that
 file cannot be read, the settings are treated as untrusted and the notice gives the error code.
+
+The dashboard's gate editor (`GET /api/gate/config`) returns the project file's own hooks and
+rules, `settings_trust` (`state`, `held_back`, `notice`) and `settings_digest`, the SHA-256 of
+the file. A save (`POST /api/gate/config`) that would add a hook or an `allow` or `delegate` rule
+to a file that is not trusted is refused with status 409 and `needs_acknowledgement: true`, and
+writes nothing. The editor then asks, listing what waits for trust, and sends the save again with
+`acknowledge_untrusted: true` and the `settings_digest` it was shown; the server records trust
+for the saved file only when that digest matches the file as it is. A save to a file already
+trusted, or in a project with no settings file, needs the matching digest and no
+acknowledgement. Each response carries the new `settings_digest`.
 
 What an untrusted project file can do, key by key (`recode capabilities` lists the same under
 `project_settings.untrusted_treatment`):
@@ -1112,20 +1123,21 @@ What an untrusted project file can do, key by key (`recode capabilities` lists t
 | Keys | Untrusted project file |
 | --- | --- |
 | `routing.connections`, `ui.verify_command`, `ui.external_cli_worker`, `ui.escalation_provider`, `ui.escalation_model` | Never applied, trusted or not. |
-| `gate.hooks`, `gate.unguarded_files`, `booth.writable`, `booth.env_allow`, `tools.enable`, `web.search_key_env`, `web.search_url`, `tape.hmac_key_env`, `ui.subagent_provider`, `ui.subagent_model`, `ui.verify_max_retries`, `ui.decider_url`, `gain`, `routing.channels`, `anthropic.thinking`, `players`, `riff_dirs`, `rack_dirs`, `pedals` | Wait for trust; your value is used. |
+| `gate.hooks`, `gate.unguarded_files`, `booth.writable`, `booth.env_allow`, `tools.enable`, `web.search_key_env`, `web.search_url`, `tape.hmac_key_env`, `ui.subagent_provider`, `ui.subagent_model`, `ui.verify_max_retries`, `ui.decider_url`, `ui.custom_models`, `ui.keymap`, `gain`, `routing.channels`, `anthropic.thinking`, `players`, `riff_dirs`, `rack_dirs`, `pedals` | Wait for trust; your value is used. |
 | `gate.rules` | `reject` rules apply ahead of yours (the project's message is dropped) and `ask` rules after yours. `allow` and `delegate` rules wait for trust. |
 | `gate.deny_secret_reads`, `gate.block_git_push`, `booth.report_shell_changes`, `booth.protect_git_dir`, `web.allow_private_addresses`, `tape.enabled`, `tape.redact`, `ui.verify_in_sandbox`, `gate.dev_allowlist`, `web.search` (`none`) | Applied only when it is the safer value, or the same as yours. |
-| `booth.network` (`deny`, `loopback`, `allow`) | Applied only when it is no more open than yours. |
+| `gate.mode` (`ask`, `workspace`, `free`, `bypass`), `booth.mode` (`required`, `auto`, `off`), `booth.network` (`deny`, `loopback`, `allow`) | Applied only when it comes no later in that order than yours. |
 | `limits.*`, `tools.output_head_bytes`, `tools.output_tail_bytes`, `tools.read_max_bytes`, `web.fetch_max_bytes` | Applied only when it is no higher than yours. |
 | `gate.guarded_files`, `tools.disable` | Added to yours. |
-| `mcp.*` | Its own trust step and per-server approval, above. |
-| Everything else (theme, font, keymap, sounds, `bounce.*`, `ui.custom_models` and similar) | Applied. |
+| `mcp.servers` | Never in the settings a run acts on, trusted or not. Project servers start only through their own trust step and per-server approval, above. |
+| Everything else (theme, font, sounds, `bounce.*` and similar) | Applied. |
 
 **Limits:** Trust does not bind the programs a hook, pedal or player names, or the files they
 read. A `null` in a project file that would remove a safeguard you set is held back like a looser
 value. Settings trust works on Unix only; elsewhere the keys that wait for trust never apply from
-a project file. Other files under `.recode/` are not covered by this trust. This trust does not
-change how `gate.mode` and `booth.mode` are chosen.
+a project file. Other files under `.recode/` are not covered by this trust; see the
+[safety limits](SAFETY.md#trusting-a-projects-settings). A run reads `.recode/settings.json` in
+the directory it starts in, while `recode mcp project-trust` reviews the project root's file.
 
 ## Use a personal MCP server
 

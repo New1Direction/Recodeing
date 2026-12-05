@@ -573,11 +573,12 @@ fn project_settings_capabilities() -> serde_json::Value {
         "trust_inspection_command": "recode mcp project-trust inspect",
         "trust_grant_command": "recode mcp project-trust grant",
         "trust_grant_flag": "--settings-review-id",
+        "trust_separate_from_mcp_trust": true,
         "trust_revocation_command": "recode mcp project-trust revoke",
         "trust_binds_file_contents": true,
         "trust_unix_only": true,
         "untrusted_items_reported": true,
-        "dashboard_gate_editor_save_records_trust": true,
+        "dashboard_gate_editor_save_records_trust": "after_acknowledgement_of_the_file_shown",
         "untrusted_treatment": policy
     })
 }

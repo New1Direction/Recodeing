@@ -2331,8 +2331,8 @@ async fn run_cli() -> Result<()> {
         startup_notices.push(notice);
     }
     let show_thinking = args.thinking
-        || loaded_settings.as_ref().is_some_and(|loaded| {
-            loaded.origin_of(&["ui", "show_thinking"]).is_some() && loaded.settings.ui.show_thinking
+        || applied_settings.as_ref().is_some_and(|applied| {
+            applied.is_set(&["ui", "show_thinking"]) && applied.settings.ui.show_thinking
         });
     let mut agent = Agent::new(provider, model, &cwd, &home)?;
     if let Some(fast_model) = args
