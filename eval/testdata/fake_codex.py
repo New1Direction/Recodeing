@@ -1,5 +1,8 @@
 """A stand-in for `codex exec --json`, used by eval/test_run_matrix_codex.py.
 
+eval/test_run_matrix_tokens.py also runs it in place of `claude -p --output-format stream-json`
+and `recode --stream-json`: an `emit` step prints any JSON event.
+
 Usage: python3 -I fake_codex.py SCENARIO.json [codex exec arguments, ignored]
 
 It replays a scenario: a JSON list of steps, each printed or done in order, with flushes so

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -62,24 +63,86 @@ def _run_node(workdir: Path, code: str) -> tuple[bool, str]:
     return False, msg[0][:180]
 
 
-def _run_cargo(workdir: Path, pkg: str, test_filter: str) -> tuple[bool, str]:
+CARGO_TEST_TIMEOUT_S = 90
+# libtest's summary line for one test program that passed.
+_TEST_RESULT_OK_RE = re.compile(r"^test result: ok\. (\d+) passed;", re.MULTILINE)
+
+
+def _cargo_target_dir(workdir: Path) -> Path:
+    """The trial's copy of the eval cargo cache, which run_matrix makes, else the shared cache."""
+    local_target = workdir.parent / "cargo-target"
+    if local_target.exists():
+        return local_target
+    return Path.home() / ".cache" / "recode-eval-cargo-target"
+
+
+def _cargo_test(workdir: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
-    env["CARGO_TARGET_DIR"] = str(Path.home() / ".cache" / "recode-eval-cargo-target")
-    res = subprocess.run(
-        ["cargo", "test", "--offline", "-p", pkg, test_filter],
+    env["CARGO_TARGET_DIR"] = str(_cargo_target_dir(workdir))
+    return subprocess.run(
+        ["cargo", "test", "--offline", *args],
         cwd=str(workdir),
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        timeout=60,
+        timeout=CARGO_TEST_TIMEOUT_S,
     )
-    if res.returncode == 0:
-        return True, f"cargo test {pkg}::{test_filter} ok"
+
+
+def _cargo_failure(res: subprocess.CompletedProcess[str]) -> str:
     out = (res.stderr + "\n" + res.stdout).strip().splitlines()
     err_lines = [l for l in out if "error" in l.lower() or "FAILED" in l or "panicked" in l]
     detail = (err_lines[-1] if err_lines else out[-1]) if out else f"exit {res.returncode}"
-    return False, detail[:180]
+    return detail[:180]
+
+
+def _run_cargo_isolated(workdir: Path, pkg: str, test_filter: str) -> tuple[bool, str]:
+    """Run `pkg`'s tests whose names contain `test_filter` (all of them when it is empty).
+
+    These include tests inside files the agent edits, so they can only add a way to fail. What
+    a task asks for is checked by a test file the grader writes (`_run_grader_tests`).
+    """
+    res = _cargo_test(workdir, ["-p", pkg, *([test_filter] if test_filter else [])])
+    if res.returncode != 0:
+        return False, _cargo_failure(res)
+    return True, f"cargo test {pkg}::{test_filter} ok"
+
+
+def _write_grader_test(workdir: Path, pkg: str, target: str, source: str) -> None:
+    """Write the grader's own test file, replacing any file the agent left at that path."""
+    path = workdir / "crates" / pkg / "tests" / f"{target}.rs"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source, encoding="utf-8")
+
+
+def _ran_from(stderr: str, pkg: str, source: str) -> bool:
+    """Whether cargo says it ran the test program built from `source` (`tests/<target>.rs`)."""
+    accepted = (source, f"crates/{pkg}/{source}")
+    for line in stderr.splitlines():
+        words = line.split()
+        if len(words) >= 2 and words[0] == "Running" and words[1] in accepted:
+            return True
+    return False
+
+
+def _run_grader_tests(workdir: Path, pkg: str, target: str) -> tuple[bool, str]:
+    """Run only the test file a grader wrote at crates/<pkg>/tests/<target>.rs.
+
+    `cargo test NAME` filters by test name, not by file, so a filter that matches none of the
+    file's test names runs zero of them and still exits 0. `--test` runs the whole file. The run
+    must also show that the program came from that file and that it passed at least one test.
+    """
+    res = _cargo_test(workdir, ["-p", pkg, "--test", target])
+    if res.returncode != 0:
+        return False, _cargo_failure(res)
+    source = f"tests/{target}.rs"
+    if not _ran_from(res.stderr, pkg, source):
+        return False, f"grader test target {target} was not built from {source}"
+    passed = sum(int(count) for count in _TEST_RESULT_OK_RE.findall(res.stdout))
+    if passed < 1:
+        return False, f"grader test target {target} ran no tests"
+    return True, f"cargo test {pkg} --test {target}: {passed} passed"
 
 
 # ---------------------------------------------------------------------------
@@ -242,13 +305,75 @@ def setup_bug_rust_recode_core(workdir: Path) -> None:
     )
 
 
+IDS_EVAL_TEST = r"""//! Written by the eval grader after the agent finished. It checks ULID parsing through the
+//! public API of `recode_core::ids`.
+use recode_core::ids::{IdError, MessageId, RunId, TakeId, ulid_from_parts};
+
+const CROCKFORD: &str = "0123456789abcdefghjkmnpqrstvwxyz";
+const AMBIGUOUS: [char; 8] = ['i', 'l', 'o', 'u', 'I', 'L', 'O', 'U'];
+
+fn zeros_with(ch: char, at: usize) -> String {
+    (0..26).map(|i| if i == at { ch } else { '0' }).collect()
+}
+
+fn assert_body_rejected(body: &str) {
+    assert_eq!(TakeId::parse(&format!("tk_{body}")), Err(IdError::Body), "tk_{body} was accepted");
+    assert_eq!(MessageId::parse(&format!("msg_{body}")), Err(IdError::Body), "msg_{body} was accepted");
+    assert_eq!(RunId::parse(&format!("run_{body}")), Err(IdError::Body), "run_{body} was accepted");
+}
+
+#[test]
+fn every_crockford_character_is_accepted_in_either_case() {
+    // The first and the last 26 characters of the alphabet: together, all 32.
+    for body in [&CROCKFORD[..26], &CROCKFORD[6..]] {
+        for text in [format!("tk_{body}"), format!("TK_{}", body.to_ascii_uppercase())] {
+            let id = TakeId::parse(&text).unwrap_or_else(|err| panic!("{text} was rejected: {err}"));
+            assert_eq!(id.as_str(), format!("tk_{body}"));
+        }
+        assert!(MessageId::parse(&format!("msg_{body}")).is_ok(), "msg_{body} was rejected");
+        assert!(RunId::parse(&format!("run_{body}")).is_ok(), "run_{body} was rejected");
+    }
+}
+
+#[test]
+fn ambiguous_letters_i_l_o_u_are_rejected_anywhere_in_either_case() {
+    for ch in AMBIGUOUS {
+        for at in [0, 13, 25] {
+            assert_body_rejected(&zeros_with(ch, at));
+        }
+    }
+}
+
+#[test]
+fn wrong_length_and_other_characters_are_rejected() {
+    for body in [String::new(), "0".repeat(25), "0".repeat(27), "z".repeat(40)] {
+        assert_body_rejected(&body);
+    }
+    for ch in ['-', '_', '!', '*'] {
+        assert_body_rejected(&zeros_with(ch, 13));
+    }
+}
+
+#[test]
+fn ids_made_by_the_crate_still_parse() {
+    let fresh = TakeId::new();
+    assert_eq!(TakeId::parse(fresh.as_str()), Ok(fresh.clone()));
+    let fixed = MessageId::from_parts(1_700_000_000_000, [0xA5; 10]);
+    assert_eq!(MessageId::parse(fixed.as_str()), Ok(fixed.clone()));
+    assert_eq!(ulid_from_parts(0, [0; 10]), "0".repeat(26));
+    assert!(ulid_from_parts(0xFFFF_FFFF_FFFF, [0xFF; 10]).chars().all(|c| CROCKFORD.contains(c)));
+}
+"""
+
+
 def verify_bug_rust_recode_core(workdir: Path) -> tuple[bool, str]:
-    # Verify both existing tests and explicit Crockford rejection of i, l, o, u.
-    p = workdir / "crates/recode-core/src/ids.rs"
-    text = p.read_text(encoding="utf-8")
-    if "b.is_ascii_alphanumeric()" in text and "CROCKFORD.contains" not in text:
-        return False, "valid_body still accepts non-Crockford letters i/l/o/u"
-    return _run_cargo(workdir, "recode-core", "ids")
+    # The grader's own test decides; the in-file `ids` tests, which the agent can edit, can only
+    # add a failure.
+    _write_grader_test(workdir, "recode-core", "ids_eval", IDS_EVAL_TEST)
+    ok, detail = _run_grader_tests(workdir, "recode-core", "ids_eval")
+    if not ok:
+        return False, detail
+    return _run_cargo_isolated(workdir, "recode-core", "ids")
 
 
 # ---------------------------------------------------------------------------
@@ -360,12 +485,44 @@ def setup_feat_rust_core_helper(workdir: Path) -> None:
     pass
 
 
+PATHS_HIDDEN_EVAL_TEST = r"""//! Written by the eval grader after the agent finished. It checks the behaviour the task's
+//! prompt sets for `recode_core::paths::is_hidden_dotfile`.
+use recode_core::paths::is_hidden_dotfile;
+use std::ffi::OsStr;
+
+#[test]
+fn names_starting_with_a_dot_are_hidden() {
+    for name in [".env", ".git", ".hidden", "..hidden", "...", ".a.b"] {
+        assert!(is_hidden_dotfile(OsStr::new(name)), "{name:?} should be hidden");
+    }
+}
+
+#[test]
+fn dot_dot_dot_and_regular_names_are_not_hidden() {
+    for name in [".", "..", "", "README.md", "a.b", "x.", "hidden."] {
+        assert!(!is_hidden_dotfile(OsStr::new(name)), "{name:?} should not be hidden");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_names_are_not_hidden() {
+    use std::os::unix::ffi::OsStrExt;
+    for bytes in [&b".\xff"[..], &b".caf\xe9"[..], &b"\xff"[..]] {
+        assert!(!is_hidden_dotfile(OsStr::from_bytes(bytes)), "{bytes:?} is not UTF-8");
+    }
+}
+"""
+
+
 def verify_feat_rust_core_helper(workdir: Path) -> tuple[bool, str]:
-    p = workdir / "crates/recode-core/src/paths.rs"
-    text = p.read_text(encoding="utf-8")
-    if "fn is_hidden_dotfile(" not in text:
-        return False, "is_hidden_dotfile helper not found in crates/recode-core/src/paths.rs"
-    return _run_cargo(workdir, "recode-core", "paths")
+    # The grader's own test decides; the in-file `paths` tests, which the agent writes, can only
+    # add a failure.
+    _write_grader_test(workdir, "recode-core", "paths_hidden_eval", PATHS_HIDDEN_EVAL_TEST)
+    ok, detail = _run_grader_tests(workdir, "recode-core", "paths_hidden_eval")
+    if not ok:
+        return False, detail
+    return _run_cargo_isolated(workdir, "recode-core", "paths")
 
 
 # ---------------------------------------------------------------------------
