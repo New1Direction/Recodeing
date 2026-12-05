@@ -32,5 +32,6 @@ testkit = []
 
 [dev-dependencies]
 recode-llm = { path = ".", features = ["testkit"] }
+hegeltest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

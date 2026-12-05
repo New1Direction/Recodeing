@@ -49,6 +49,46 @@ This checks compilation; the stable-toolchain test run is separate.
 `cargo test` otherwise; nextest runs each test as its own process, so a test must not depend on
 another test having run first in the same process.
 
+### Network properties
+
+`crates/recode-llm/tests/it/net_properties.rs` checks three rules of the model HTTP layer with
+property-based tests written with [Hegel](https://hegel.dev), which chooses the inputs and shrinks a
+failure to its smallest case:
+
+- A streamed reply decodes to the same events however the network splits it into pieces, with
+  `\n` or `\r\n` line ends and keep-alive comments.
+- A stream cut short anywhere, mid-body or by an early clean end, is never a shorter success: it
+  ends as `Incomplete` with only whole events before it, or (when everything did arrive) as the
+  full reply. It is never sent again.
+- Whatever the server does on each attempt (answers, 429 with or without `retry-after`, 5xx,
+  `x-should-retry: false`, 4xx, hangs up), the request is sent again only when the send-once table
+  in `crates/recode-llm/src/http.rs` allows it, at most `max_retries` times, with the same bytes,
+  and the last reply becomes the right error.
+
+They run with the other tests (`cargo test -p recode-llm --test it net_properties`). The CI job
+`network-faults` runs them again under [netem](https://man7.org/linux/man-pages/man8/tc-netem.8.html)
+on the loopback interface, once per setting: delay with jitter, 7% loss, reordering, and
+duplication with corruption. To do the same on a Linux machine you can spare:
+
+```sh
+sudo tc qdisc add dev lo root netem delay 80ms 40ms distribution normal
+cargo test -p recode-llm --test it net_properties
+sudo tc qdisc del dev lo root
+```
+
+When a property fails, Hegel prints a `#[hegel::reproduce_failure("…")]` line; put it under that
+test's `#[hegel::test]` to replay the case. Locally, failures are also saved in `.hegel/` (ignored
+by git) and tried first on the next run.
+
+Limits: the properties cover the model HTTP layer only, not MCP over HTTP, the dashboard's
+WebSocket, or the Claude Agent provider (a local process, not a network connection). netem needs
+Linux and root, and it slows all loopback traffic on that machine, so it runs only in CI. TCP
+repairs loss, reordering and corruption before Recodeing sees the bytes: what netem changes for
+the code under test is timing and how reads are split, which is what the properties check. In CI
+Hegel uses a fixed seed per test and keeps no failure files, so each run tries the same inputs
+(the network faults still vary). Hegel is in beta, and a minor release may break the tests, so it
+is pinned to 0.54.
+
 For changes affecting the C or C++ layers, also run their tests and sanitizer builds:
 
 ```sh

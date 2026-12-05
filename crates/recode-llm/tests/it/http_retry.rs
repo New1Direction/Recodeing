@@ -13,8 +13,8 @@ use recode_llm::sse::{SseFrame, SsePayload};
 use reqwest::header::HeaderMap;
 use std::time::{Duration, Instant};
 
-const BODY: &str = r#"{"model":"m","messages":[{"role":"user","content":"hi"}]}"#;
-const GOOD_STREAM: &[u8] =
+pub(crate) const BODY: &str = r#"{"model":"m","messages":[{"role":"user","content":"hi"}]}"#;
+pub(crate) const GOOD_STREAM: &[u8] =
     b"data: {\"n\":\"one\"}\n\ndata: {\"n\":\"two\"}\n\ndata: {\"done\":true}\n\n";
 
 fn options() -> HttpOptions {
@@ -35,7 +35,7 @@ fn transport(url: &str, options: &HttpOptions) -> Transport {
     Transport::new("test", url, options).unwrap()
 }
 
-async fn post(
+pub(crate) async fn post(
     transport: &Transport,
     url: &str,
     cancel: &CancellationToken,
@@ -54,8 +54,8 @@ async fn post(
 }
 
 /// `{"n": "<text>"}` becomes a text delta; `{"done": true}` ends the reply.
-struct Counter {
-    text: String,
+pub(crate) struct Counter {
+    pub(crate) text: String,
 }
 
 impl FrameDecoder for Counter {
@@ -85,7 +85,7 @@ impl FrameDecoder for Counter {
     }
 }
 
-async fn read_all(
+pub(crate) async fn read_all(
     body: recode_llm::http::ResponseBody,
     cancel: CancellationToken,
 ) -> Vec<Result<StreamEvent, LlmError>> {
@@ -103,7 +103,7 @@ async fn read_all(
     items
 }
 
-fn deltas(items: &[Result<StreamEvent, LlmError>]) -> Vec<String> {
+pub(crate) fn deltas(items: &[Result<StreamEvent, LlmError>]) -> Vec<String> {
     items
         .iter()
         .filter_map(|item| match item {

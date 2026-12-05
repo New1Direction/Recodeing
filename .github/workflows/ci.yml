@@ -61,6 +61,47 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: scripts/lint.sh
 
+  # The network properties (crates/recode-llm/tests/it/net_properties.rs) again, with netem on the
+  # loopback interface: the kernel delays, drops, reorders and duplicates packets under real TCP.
+  # Linux only; see "Network properties" in docs/CONTRIBUTING.md.
+  network-faults:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        netem:
+          - delay 80ms 40ms distribution normal
+          - loss 7%
+          - delay 5ms reorder 30% 50%
+          - duplicate 10% corrupt 2%
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      HEGEL_TEST_CASES: '50'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: rui314/setup-mold@339e96b4ff1f3bd865856ba4cbbe8818a7acb038 # v1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Build before the network is impaired.
+      - run: cargo test --locked -p recode-llm --test it --no-run
+      - name: Load netem
+        run: |
+          sudo modprobe sch_netem || {
+            sudo apt-get update -q
+            sudo apt-get install -y -q "linux-modules-extra-$(uname -r)"
+            sudo modprobe sch_netem
+          }
+      - name: Impair the loopback interface
+        run: |
+          sudo tc qdisc add dev lo root netem ${{ matrix.netem }}
+          tc qdisc show dev lo
+      - name: Network properties under netem
+        run: cargo test --locked -p recode-llm --test it net_properties
+
   minimum-rust:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
