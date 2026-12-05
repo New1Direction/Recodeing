@@ -23,6 +23,10 @@ of requests, the sum of the output tokens requested, the spend ceiling
 be known) and the user-declared cost reservation. Reservations are never refunded. A missing or
 overflowing count or cost makes its total unknown, never zero.
 
+The kernel's refusals (`Refusal`, `NothingInFlight`, `InvalidLimits`) are plain types, not
+`thiserror` enums, because the kernel has no dependencies. `recode-agent` maps each one to its
+coded `BudgetError`, so errors still carry a code where they leave the runtime (AGENTS.md rule 11).
+
 One rule changed when the budget moved into the kernel: finishing a request when none is in
 flight is now refused (`nothing_in_flight`) and counts nothing. Before, it was counted, and could
 make the totals look complete. No caller did this.
