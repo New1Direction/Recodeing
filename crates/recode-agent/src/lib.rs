@@ -1101,6 +1101,7 @@ impl Agent {
                     compact_model,
                     &self.messages,
                     None,
+                    self.budget.as_deref(),
                     cancel,
                 )
                 .await?
@@ -1194,9 +1195,15 @@ impl Agent {
                 "nothing to hand off yet; start a conversation before using /handoff".into(),
             ));
         }
-        let summary =
-            compaction::summarize(&self.provider, &self.model, &self.messages, goal, cancel)
-                .await?;
+        let summary = compaction::summarize(
+            &self.provider,
+            &self.model,
+            &self.messages,
+            goal,
+            self.budget.as_deref(),
+            cancel,
+        )
+        .await?;
         let handoff_msg =
             compaction::build_summary_message("[Recodeing handoff summary]", goal, &summary)?;
         let preserved_harness: Vec<Message> = self
@@ -1516,7 +1523,7 @@ impl Agent {
                 blocking(session.store.clone(), move |db| Ok(db.take(&take)?.totals)).await?;
             let prior =
                 (totals.unpriced_calls == 0).then(|| totals.known_cost_micro_usd.unwrap_or(0));
-            budget.record_prior_spend(prior)?;
+            budget.record_spend(prior)?;
             self.spend_counted = true;
         }
         let run = if let Some(session) = &self.session {
@@ -1977,19 +1984,20 @@ impl Agent {
                 Err(error) => Err(error),
             };
             // What the request cost, from the model's list price. Unknown (never zero) when the
-            // model has no price, the usage is incomplete, or another model answered.
-            let cost = reply
-                .as_ref()
-                .ok()
-                .filter(|completion| completion.served_by.is_none())
-                .and_then(|completion| {
+            // model has no price, the usage is incomplete, or another model answered. A failure
+            // costs zero only when the provider provably did no work.
+            let cost = match &reply {
+                Ok(completion) if completion.served_by.is_none() => {
                     recode_llm::caps::request_cost_micro_usd(
                         &priced_model,
                         self.provider.caps(&priced_model).price,
                         &completion.usage,
                         tempo,
                     )
-                });
+                }
+                Ok(_) => None,
+                Err(error) => error.failure_cost_micro_usd(),
+            };
             if let Some(budget) = &self.budget {
                 budget.finish(
                     reply.as_ref().ok().map(|completion| &completion.usage),
@@ -4258,6 +4266,68 @@ mod tests {
                 .iter()
                 .any(|part| part.text.contains("UltraSpeed mode is active")),
             "ultraspeed directive missing from system prompt"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_compaction_summary_counts_toward_the_spend_ceiling_and_is_refused_at_it() {
+        use recode_llm::{MockProvider, MockScript, MockStep};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        // One micro-dollar per token; each step reports 100 in and 100 out, so 200 each.
+        let costs_200 = |step: MockStep| {
+            step.with_usage(recode_core::Usage {
+                input: Some(100),
+                output: Some(100),
+                ..recode_core::Usage::default()
+            })
+        };
+        let mut script = MockScript::new().with_caps(recode_core::ModelCaps {
+            price: Some(recode_core::model::Price {
+                input: 1_000_000,
+                output: 1_000_000,
+                cache_read: 0,
+                cache_write: 0,
+            }),
+            ..recode_core::ModelCaps::default()
+        });
+        script.steps = vec![
+            costs_200(MockStep::text("Turn reply.")),
+            costs_200(MockStep::text("Compacted summary.")),
+            costs_200(MockStep::text("Not sent.")),
+        ];
+        let provider = Arc::new(MockProvider::new("mock", script));
+        let mut agent = Agent::new(provider.clone(), "model", &root, temp.path()).unwrap();
+        agent.set_bounce(recode_core::config::BounceSettings {
+            enabled: true,
+            threshold_percent: 90,
+            mode: recode_core::config::BounceMode::Llm,
+        });
+        agent.set_budget(Arc::new(
+            budget::RunBudget::new(budget::RunLimits {
+                max_requests: 10,
+                output_per_request: 1024,
+                max_requested_output: None,
+            })
+            .unwrap()
+            .with_spend_limit(Some(300))
+            .unwrap(),
+        ));
+        let cancel = CancellationToken::new();
+
+        agent.turn("First prompt", |_| {}).await.unwrap();
+        // 200 spent, under 300: the summary is sent, and its 200 makes 400.
+        agent.auto_compact(10_000, &cancel).await.unwrap();
+        let refused = agent.auto_compact(10_000, &cancel).await.unwrap_err();
+
+        assert_eq!(refused.code(), "spend_limit", "{refused}");
+        assert_eq!(
+            provider.requests().len(),
+            2,
+            "the third summary was never sent"
         );
     }
 

@@ -1,10 +1,11 @@
 //! Shared bounded summarization for automatic compaction and `/handoff`.
 
+use crate::budget::RunBudget;
 use crate::{AgentError, clean_text, require_clean};
 use futures_util::StreamExt;
 use recode_core::{
-    Block, CancellationToken, Channel, Message, MessageKind, ModelRequest, Part, Role, StopReason,
-    StreamEvent,
+    Block, CancellationToken, Channel, Completion, LlmError, Message, MessageKind, ModelRequest,
+    Part, Role, StopReason, StreamEvent,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -137,13 +138,19 @@ pub(crate) fn project_for_summary(messages: &[Message]) -> Result<Option<String>
 }
 
 /// Call the active provider (without tools) to produce a redacted summary <= `MAX_SUMMARY_BODY_BYTES`.
+/// With a `budget`, the summary is refused when its spend ceiling has been reached or cannot be
+/// checked, and what the request cost is counted, outside the request and output limits.
 pub(crate) async fn summarize(
     provider: &Arc<dyn recode_core::Provider>,
     model: &str,
     messages: &[Message],
     goal: Option<&str>,
+    budget: Option<&RunBudget>,
     cancel: &CancellationToken,
 ) -> Result<String, AgentError> {
+    if let Some(budget) = budget {
+        budget.check_spend()?;
+    }
     let Some(projected) = project_for_summary(messages)? else {
         return Err(AgentError::Session(
             "the current conversation has no summarizable content".into(),
@@ -176,47 +183,26 @@ pub(crate) async fn summarize(
 
     require_clean(&serde_json::to_value(&request)?)?;
 
-    let mut stream = provider.stream(request, cancel.clone()).await?;
-    let mut events = 0usize;
-    let mut bytes = 0usize;
-    let mut completion = None;
-
-    while let Some(item) = stream.next().await {
-        if cancel.is_cancelled() {
-            return Err(AgentError::Stop(
-                "summarization was cancelled before finishing".into(),
-            ));
-        }
-        let event = item?;
-        events += 1;
-        let added = match &event {
-            StreamEvent::Start { model } => model.len(),
-            StreamEvent::Text { delta, .. }
-            | StreamEvent::Thinking { delta, .. }
-            | StreamEvent::ToolCallInput { delta, .. } => delta.len(),
-            StreamEvent::ToolCallStart { id, name, .. } => id.len().saturating_add(name.len()),
-            StreamEvent::Repair { label } => label.len(),
-            StreamEvent::BlockEnd { .. } | StreamEvent::Usage { .. } | StreamEvent::Done { .. } => {
-                0
+    let tempo = request.tempo;
+    let reply = read_reply(provider, request, cancel).await;
+    if let Some(budget) = budget {
+        // Unknown (never zero) when the model has no price, another model answered, or the
+        // request failed after the provider may have done work.
+        let cost = match &reply {
+            Ok(completion) if completion.served_by.is_none() => {
+                recode_llm::caps::request_cost_micro_usd(
+                    model,
+                    provider.caps(model).price,
+                    &completion.usage,
+                    tempo,
+                )
             }
+            Ok(_) => None,
+            Err(failed) => failed.cost_micro_usd,
         };
-        bytes = bytes.checked_add(added).ok_or_else(|| {
-            AgentError::Session("the summary response exceeded its byte limit".into())
-        })?;
-        if events > MAX_EVENTS || bytes > MAX_EVENT_BYTES {
-            return Err(AgentError::Session(
-                "the summary response exceeded its event or byte limit".into(),
-            ));
-        }
-        if let StreamEvent::Done { completion: done } = event {
-            completion = Some(*done);
-            break;
-        }
+        budget.record_spend(cost)?;
     }
-
-    let completion = completion.ok_or_else(|| {
-        AgentError::Session("the summary response ended without completion".into())
-    })?;
+    let completion = reply.map_err(|failed| failed.error)?;
     if completion.served_by.is_some() {
         return Err(AgentError::Stop(
             "the provider answered the summary request using a different model".into(),
@@ -255,6 +241,79 @@ pub(crate) async fn summarize(
         ));
     }
     Ok(bounded)
+}
+
+/// Why the summary request failed, and what it cost: zero only when the provider provably did no
+/// work.
+struct Failed {
+    error: AgentError,
+    cost_micro_usd: Option<u64>,
+}
+
+impl Failed {
+    /// A failure after the request may have reached the provider: its cost is unknown.
+    fn unknown(error: AgentError) -> Self {
+        Self {
+            error,
+            cost_micro_usd: None,
+        }
+    }
+}
+
+impl From<LlmError> for Failed {
+    fn from(error: LlmError) -> Self {
+        Self {
+            cost_micro_usd: error.failure_cost_micro_usd(),
+            error: error.into(),
+        }
+    }
+}
+
+/// Send the summary request and read its reply, within the event and byte limits.
+async fn read_reply(
+    provider: &Arc<dyn recode_core::Provider>,
+    request: ModelRequest,
+    cancel: &CancellationToken,
+) -> Result<Completion, Failed> {
+    let mut stream = provider.stream(request, cancel.clone()).await?;
+    let mut events = 0usize;
+    let mut bytes = 0usize;
+    while let Some(item) = stream.next().await {
+        if cancel.is_cancelled() {
+            return Err(Failed::unknown(AgentError::Stop(
+                "summarization was cancelled before finishing".into(),
+            )));
+        }
+        let event = item?;
+        events += 1;
+        let added = match &event {
+            StreamEvent::Start { model } => model.len(),
+            StreamEvent::Text { delta, .. }
+            | StreamEvent::Thinking { delta, .. }
+            | StreamEvent::ToolCallInput { delta, .. } => delta.len(),
+            StreamEvent::ToolCallStart { id, name, .. } => id.len().saturating_add(name.len()),
+            StreamEvent::Repair { label } => label.len(),
+            StreamEvent::BlockEnd { .. } | StreamEvent::Usage { .. } | StreamEvent::Done { .. } => {
+                0
+            }
+        };
+        bytes = bytes.checked_add(added).ok_or_else(|| {
+            Failed::unknown(AgentError::Session(
+                "the summary response exceeded its byte limit".into(),
+            ))
+        })?;
+        if events > MAX_EVENTS || bytes > MAX_EVENT_BYTES {
+            return Err(Failed::unknown(AgentError::Session(
+                "the summary response exceeded its event or byte limit".into(),
+            )));
+        }
+        if let StreamEvent::Done { completion } = event {
+            return Ok(*completion);
+        }
+    }
+    Err(Failed::unknown(AgentError::Session(
+        "the summary response ended without completion".into(),
+    )))
 }
 
 /// Format a checked `MessageKind::BounceSummary` user message within the 64 KiB store limit.

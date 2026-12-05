@@ -1505,25 +1505,29 @@ Recodeing adds up what the take's earlier requests cost and refuses the request 
 has reached the ceiling. The run stops with the code `spend_limit`. Each request is priced from
 the model's list price in Recodeing's model table, or from the price the provider declares for a
 model the table does not know. The cost is saved with the request, so a resumed take counts what
-it spent before. To go on after the ceiling, raise it and resume. The ceiling applies to normal
-conversations, the terminal UI, the desktop app, `--eval` (each evaluation run on its own),
-swarms (one ceiling shared by all roles), and `--worktree-task` (one ceiling shared by all
-tasks).
+it spent before. To go on after the ceiling, raise it and resume. Summaries written for automatic
+compaction and `/handoff` are checked against the ceiling and counted too, though they do not
+count toward `--max-requests`. The ceiling applies to normal conversations, the terminal UI, the
+desktop app, `--eval` (each evaluation run on its own), swarms (one ceiling shared by all roles),
+and `--worktree-task` (one ceiling shared by all tasks).
 
 When a request's cost cannot be known, the ceiling cannot be checked, so the next request is
 refused with `spend_unknown`. A cost is unknown when the model has no price, the provider did not
 report the token counts, the fast tier was used, another model answered, or the request failed
-after it may have been billed. Takes saved before 0.8.1 have no recorded costs, so resuming one
-with a ceiling stops before the first request with `spend_unknown`. Remove the ceiling to go on
-with such a take.
+after it may have been billed: it was cancelled, timed out, or its reply stream broke. A request
+the provider refused before doing any work (rate limited or overloaded) costs nothing. An unknown
+cost stays in the take, so a take with one stops under a ceiling every time it is resumed. Takes
+saved before 0.8.1 have no recorded costs and stop the same way. Remove the ceiling to go on with
+such a take.
 
 **Limits.** The ceiling is checked between requests, not during them. A request in flight is not
 counted until it finishes, so one request, or several helpers or tasks running at once, can take
 the total past the ceiling. List prices can be out of date and leave out taxes, fees and
 discounts, so the total is not your provider's bill; set a provider-side spending limit where you
-need a hard cap. Helper agents' spend counts toward the ceiling while the run lasts, but only the
-main agent's requests are saved with the take, so a resumed take does not count what earlier
-helpers spent.
+need a hard cap. Helper agents' requests and summaries count toward the ceiling while the run
+lasts, but only the main agent's requests are saved with the take, so a resumed take does not count
+what earlier helpers and summaries spent. Agents that share one ceiling (helpers, swarm roles,
+worktree tasks) also share its unknown costs: one agent's interrupted request stops them all.
 
 ## Local swarm
 

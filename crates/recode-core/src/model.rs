@@ -415,6 +415,15 @@ impl Coded for LlmError {
     }
 }
 
+impl LlmError {
+    /// What the failed request cost: zero exactly when the failure provably happened before the
+    /// provider did any work ([`Coded::retryable`]), otherwise unknown, because it may have been
+    /// billed.
+    pub fn failure_cost_micro_usd(&self) -> Option<u64> {
+        self.retryable().then_some(0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

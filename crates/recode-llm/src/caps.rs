@@ -711,7 +711,12 @@ mod tests {
         );
         // Not in the table: the price the provider declares.
         assert_eq!(
-            request_cost_micro_usd("some-local-model", provider, &usage(100, 100), Tempo::Steady),
+            request_cost_micro_usd(
+                "some-local-model",
+                provider,
+                &usage(100, 100),
+                Tempo::Steady
+            ),
             Some(300)
         );
         // Never guessed: no price at all, or the fast tier, which no table prices.
