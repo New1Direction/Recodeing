@@ -40,6 +40,23 @@ TRUNCATION_MARKERS = (
     "next_cursor",
 )
 
+# Since v0.9.0 `recode` asks before changes and runs commands in the booth unless told otherwise.
+# The suite was measured with `--gate free --booth off`, so the runners pass those, unless an
+# --extra-arg chooses a mode, to keep results comparable across versions.
+MEASURED_GATE = ["--gate", "free"]
+MEASURED_BOOTH = ["--booth", "off"]
+
+
+def permission_args(extra_args: list[str]) -> list[str]:
+    """The permission flags to add so a run uses the modes the suite was measured with."""
+    flags = {arg.split("=", 1)[0] for arg in extra_args}
+    if "--full-auto" in flags:
+        return []
+    gate = [] if "--gate" in flags else MEASURED_GATE
+    booth = [] if "--booth" in flags else MEASURED_BOOTH
+    return [*gate, *booth]
+
+
 EDIT_TOOLS = {
     "edit_file",
     "patch_files",
@@ -125,6 +142,7 @@ def run_single_task(
             "--stream-json",
             "--max-requests",
             str(max_requests),
+            *permission_args(extra_args),
             *extra_args,
             "-x",
             task.prompt,

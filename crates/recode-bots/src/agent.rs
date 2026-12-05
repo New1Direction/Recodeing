@@ -47,15 +47,14 @@ pub fn argv(
     ];
     match role {
         Role::Lead => args.extend(["--gate".into(), "ask".into()]),
-        Role::Worker => {
-            args.extend(["--gate".into(), "dev".into(), "--no-push".into()]);
-            let booth = match isolation {
-                Isolation::Jail => "required",
-                Isolation::WorktreeOnly => "off",
-            };
-            args.extend(["--booth".into(), booth.into()]);
-        }
+        Role::Worker => args.extend(["--gate".into(), "dev".into(), "--no-push".into()]),
     }
+    // Both roles name their booth, so neither depends on `recode`'s default.
+    let booth = match isolation {
+        Isolation::Jail => "required",
+        Isolation::WorktreeOnly => "off",
+    };
+    args.extend(["--booth".into(), booth.into()]);
     if let Some(file) = context_file {
         args.extend(["--context-file".into(), file.into()]);
     }
@@ -221,5 +220,31 @@ mod tests {
             .collect();
         assert!(worker.windows(2).any(|w| w == ["--booth", "required"]));
         assert!(worker.contains(&"--no-push".to_owned()));
+    }
+
+    /// Both roles say which booth they use, so neither depends on `recode`'s default.
+    #[test]
+    fn both_roles_choose_their_booth_explicitly() {
+        let dir = tempfile::tempdir().unwrap();
+        let bot_conn = crate::db::open_in_memory().unwrap();
+        let bot =
+            crate::store::bots::create(&bot_conn, &crate::testutil::new_bot(dir.path())).unwrap();
+        for (isolation, booth) in [
+            (Isolation::Jail, "required"),
+            (Isolation::WorktreeOnly, "off"),
+        ] {
+            for role in [Role::Lead, Role::Worker] {
+                let args: Vec<String> =
+                    argv(Path::new("recode"), &bot, role, isolation, "p", None, 5)
+                        .iter()
+                        .map(|a| a.to_string_lossy().into_owned())
+                        .collect();
+                assert!(
+                    args.windows(2).any(|w| w == ["--booth", booth]),
+                    "{role:?} {isolation:?}: {args:?}"
+                );
+                assert_eq!(args.iter().filter(|a| *a == "--gate").count(), 1);
+            }
+        }
     }
 }

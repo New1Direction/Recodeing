@@ -731,6 +731,9 @@ pub(super) struct Options<'a> {
     pub mcp_hub: Option<&'a recode_mcp::Hub>,
     pub partial_messages: bool,
     pub thinking: bool,
+    /// Present when the run cannot ask and asks only by default: refusals are counted, and the
+    /// run ends with a coded failure if there were any.
+    pub unasked: Option<&'a super::permissions::UnaskedRefusals>,
 }
 
 fn reported_total(usage: &RunUsage, complete_take: bool) -> Usage {
@@ -1111,6 +1114,7 @@ pub(super) async fn run(
         mcp_hub,
         partial_messages,
         thinking,
+        unasked,
     } = options;
     if live_input.is_some() && prompts.len() != 1 {
         bail!("live input requires exactly one initial prompt");
@@ -1376,6 +1380,9 @@ pub(super) async fn run(
                                     emitter.cancel.cancel();
                                     return;
                                 };
+                                if let Some(unasked) = unasked {
+                                    unasked.observe_code(code);
+                                }
                                 emitter.borrow_mut().event(AgentEvent::Gate {
                                     run: run.clone(),
                                     call_id: call.id.clone(),
@@ -1505,6 +1512,7 @@ pub(super) async fn run(
         .map_err(|_| anyhow::anyhow!("interrupt controller unavailable"))? = None;
     let interrupted = cancel.is_cancelled();
     let usage = budget.usage();
+    let refused = unasked.and_then(super::permissions::UnaskedRefusals::failure);
     {
         let mut emitter = emitter.borrow_mut();
         if let Ok(usage) = &usage {
@@ -1521,7 +1529,16 @@ pub(super) async fn run(
             }
         }
         match (&result, &usage, interrupted) {
-            (Ok(()), Ok(_), false) => {}
+            (Ok(()), Ok(_), false) => {
+                if let Some(failure) = &refused {
+                    emitter.event(AgentEvent::Failed {
+                        run: Some(run),
+                        code: super::permissions::APPROVAL_UNAVAILABLE.into(),
+                        message: failure.clone(),
+                        retryable: false,
+                    });
+                }
+            }
             (Ok(()), Err(error), false) => emitter.event(AgentEvent::Failed {
                 run: Some(run),
                 code: error.code().into(),
@@ -1577,6 +1594,9 @@ pub(super) async fn run(
         bail!("{}", super::terminal_safe(&safe));
     }
     usage?;
+    if let Some(failure) = refused {
+        bail!(failure);
+    }
     Ok(())
 }
 

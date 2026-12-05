@@ -100,11 +100,12 @@ pub fn project_settings_policy() -> Vec<(String, &'static str)>;  // key, treatm
 pub fn read_project_text(root: &Path) -> Result<Option<String>, SettingsError>;
 ```
 
-`USER_ONLY_SETTINGS` never come from a project file, and neither does `mcp.servers` (project
-servers go through `recode_mcp`'s own trust and approval). Unless the trust is `Trusted`, the keys
-in `TRUSTED_PROJECT_SETTINGS` keep the user's value, project `allow` and `delegate` gate rules are
-dropped (project `reject` rules go first, `ask` rules last), `gate.mode`, `booth.mode`, safety
-switches and limits keep the project's value only when it is stricter, and `gate.guarded_files`
+`USER_ONLY_SETTINGS` (among them `gate.mode` and `booth.mode`) never come from a project file,
+and neither does `mcp.servers` (project servers go through `recode_mcp`'s own trust and
+approval). Unless the trust is `Trusted`, the keys in `TRUSTED_PROJECT_SETTINGS` keep the user's
+value, project `allow` and `delegate` gate rules are dropped (project `reject` rules go first,
+`ask` rules last), safety switches and limits keep the project's value only when it is stricter,
+and `gate.guarded_files`
 and `tools.disable` are added to the user's. `merged_untrusted` is for showing what files say
 and for the MCP commands; a value copied into the user's own file comes from a load without a
 project. Each item held back is listed, never dropped silently. This crate does not decide

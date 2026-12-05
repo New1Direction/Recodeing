@@ -33,7 +33,7 @@
 //! - [`write_setting`] checks that the file is still valid JSONC afterwards, not that the value
 //!   fits the typed tree. Call [`load`] again to see the effect.
 //! - A project file is trusted as much as the user file here, and it can change anything: the
-//!   gate mode, hooks and pedals (programs that get run), where a model connection points
+//!   gate mode and rules, hooks and pedals (programs that get run), where a model connection points
 //!   (`routing.connections.*.base_url`, together with the name of the variable that holds your
 //!   key), MCP servers. It can also put a stricter user setting back to its default with `null`.
 //!   Act on [`LoadedSettings::applied`] instead: it holds back what a project file may not decide
@@ -144,22 +144,36 @@ impl LoadedSettings {
             .find(|layer| layer_decides(&layer.value, path))
             .map(|layer| layer.source)
     }
+
+    /// Whether the user's own file or the command-line overrides write the value at `path` (or
+    /// a `null` or scalar above it). A project file does not count. A front end uses this to tell
+    /// a value the person chose from a default nobody touched.
+    pub fn chosen_by_user(&self, path: &[&str]) -> bool {
+        self.layers.iter().any(|layer| {
+            layer.source != SettingsSource::Project && layer_decides(&layer.value, path)
+        })
+    }
 }
 
-/// Settings a project file is never allowed to decide, because each one starts a program or
-/// chooses where the user's credentials are sent:
+/// Settings a project file is never allowed to decide, because each one starts a program,
+/// chooses where the user's credentials are sent, or decides whether the agent asks first and
+/// whether its commands are confined:
 ///
 /// - `routing.connections`: the address a model request goes to, the name of the variable that
 ///   holds the key, and extra headers that can carry any environment variable;
 /// - `ui.verify_command`: a shell command run after delegated work;
 /// - `ui.external_cli_worker`: another agent program started inside the project;
-/// - `ui.escalation_provider` and `ui.escalation_model`: where a retry is sent.
+/// - `ui.escalation_provider` and `ui.escalation_model`: where a retry is sent;
+/// - `gate.mode` and `booth.mode`: a cloned project could otherwise turn off the question before
+///   changes, or the sandbox, for the person who runs the agent in it.
 pub const USER_ONLY_SETTINGS: &[&[&str]] = &[
     &["routing", "connections"],
     &["ui", "verify_command"],
     &["ui", "external_cli_worker"],
     &["ui", "escalation_provider"],
     &["ui", "escalation_model"],
+    &["gate", "mode"],
+    &["booth", "mode"],
 ];
 
 impl LoadedSettings {
@@ -169,8 +183,9 @@ impl LoadedSettings {
     /// so the caller can tell the person instead of dropping it silently.
     ///
     /// # Limits
-    /// Only the listed keys are covered. Other project settings (gate mode, limits, theme, MCP
-    /// server definitions) are returned as merged; MCP servers have their own trust step.
+    /// Only the listed keys are covered. Other project settings (gate rules and hooks, limits,
+    /// theme, MCP server definitions) are returned as merged; MCP servers have their own trust
+    /// step.
     pub fn without_project_authority(&self) -> Result<(Settings, Vec<String>), SettingsError> {
         let mut trusted = Value::Object(serde_json::Map::new());
         for layer in self

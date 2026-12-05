@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+mod common;
+
 const SERVER: &str = r#"
 import json, os, sys
 
@@ -168,8 +170,19 @@ impl Fixture {
         command
     }
 
+    /// An agent run with the permission mode and booth these tests were written against.
+    fn agent_command(&self) -> Command {
+        let mut command = self.command();
+        command.args(common::pinned_modes(&[]));
+        command
+    }
+
     fn output(&self, args: &[&str]) -> Output {
-        self.command().args(args).output().unwrap()
+        self.command()
+            .args(common::pinned_modes(args))
+            .args(args)
+            .output()
+            .unwrap()
     }
 
     fn log(&self) -> String {
@@ -432,7 +445,7 @@ fn configured_environment_values_in_mcp_metadata_stop_before_model_request() {
                    "RECODE_MCP_TEST_VALUE":"${RECODE_MCP_TEST_VALUE}"}
         }}}}));
         let output = fixture
-            .command()
+            .agent_command()
             .env("RECODE_MCP_TEST_VALUE", VALUE)
             .args(["--stream-json", "--mcp-server", "local", "-x", "Inspect"])
             .output()
@@ -510,7 +523,7 @@ fn credentialed_inherited_proxy_is_protected_in_mcp_metadata_and_results() {
     for mode in ["metadata_proxy", "result_proxy"] {
         let fixture = Fixture::new(mode);
         let output = fixture
-            .command()
+            .agent_command()
             .env("HTTPS_PROXY", PROXY)
             .args(["--stream-json", "--mcp-server", "local", "-x", "Inspect"])
             .output()
@@ -546,7 +559,7 @@ fn overridden_proxy_does_not_protect_a_value_the_server_did_not_inherit() {
         "env":{"RECODE_MCP_TEST_LOG":fixture.log,"HTTPS_PROXY":"http://public.proxy.invalid:3128"}
     }}}}));
     let output = fixture
-        .command()
+        .agent_command()
         .env("HTTPS_PROXY", ORIGINAL)
         .args(["--stream-json", "--mcp-server", "local", "-x", "Inspect"])
         .output()
@@ -581,7 +594,7 @@ fn configured_environment_values_are_redacted_from_mcp_results_before_model_outp
                    "RECODE_MCP_TEST_VALUE":"${RECODE_MCP_TEST_VALUE}"}
         }}}}));
         let output = fixture
-            .command()
+            .agent_command()
             .env("RECODE_MCP_TEST_VALUE", VALUE)
             .args(["--stream-json", "--mcp-server", "local", "-x", "Inspect"])
             .output()
@@ -625,7 +638,7 @@ fn sensitive_structured_keys_and_image_payloads_stop_after_one_dispatched_call()
                    "RECODE_MCP_TEST_VALUE":"${RECODE_MCP_TEST_VALUE}"}
         }}}}));
         let output = fixture
-            .command()
+            .agent_command()
             .env("RECODE_MCP_TEST_VALUE", VALUE)
             .args(["--stream-json", "--mcp-server", "local", "-x", "Inspect"])
             .output()
@@ -664,6 +677,7 @@ fn redacted_mcp_result_is_saved_and_hashed_without_the_original_value() {
         .env("RECODE_HOME", fixture.dir.path().join("home"))
         .env("PATH", "/usr/bin:/bin")
         .env("RECODE_MCP_TEST_VALUE", VALUE)
+        .args(common::pinned_modes(&[]))
         .args(["--stream-json", "--mock"])
         .arg(&fixture.script)
         .args(["--mcp-server", "local", "-x", "Inspect"])
@@ -750,7 +764,7 @@ fn project_mcp_rejects_mixed_modes_required_booth_and_subdirectories() {
     let subdir = fixture.project.join("subdir");
     fs::create_dir(&subdir).unwrap();
     let output = fixture
-        .command()
+        .agent_command()
         .current_dir(subdir)
         .args(["--project-mcp-server", "local", "-x", "Inspect"])
         .output()
@@ -902,7 +916,7 @@ fn personal_review_id_blocks_changed_configuration_timeout_and_project() {
     let other_project = fixture.dir.path().join("other-project");
     fs::create_dir(&other_project).unwrap();
     let output = fixture
-        .command()
+        .agent_command()
         .current_dir(&other_project)
         .args([
             "--mcp-server",
@@ -1085,7 +1099,7 @@ fn interrupt_at_idle_shuts_down_the_personal_server() {
 
     let fixture = Fixture::new("ok");
     let mut child = fixture
-        .command()
+        .agent_command()
         .args(["--mcp-server", "local"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1150,7 +1164,7 @@ fn interrupt_during_startup_waits_for_the_server_to_stop() {
         "env":{"RECODE_MCP_TEST_LOG":fixture.log}
     }}}}));
     let mut child = fixture
-        .command()
+        .agent_command()
         .args(["--mcp-server", "local", "-x", "Inspect"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -952,6 +952,8 @@ async fn run_check(
         cancel: options.cancel.clone(),
         fast_build_tools: false,
         skip_shell_change_report: false,
+        // A swarm check always requires the sandbox; `--booth` does not change that.
+        booth_unavailable_hint: None,
     });
     let call = ToolCall {
         id: if after_repair {

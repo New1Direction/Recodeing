@@ -2,7 +2,7 @@
 //! every other tool, and written down with the model as the author.
 
 use recode_agent::{Agent, Update};
-use recode_core::config::GateSettings;
+use recode_core::config::{GateMode, GateSettings};
 use recode_llm::{MockProvider, MockStep};
 use recode_press::Press;
 use recode_press::read::ListFilter;
@@ -111,6 +111,8 @@ async fn file_paths_reach_the_gate_as_reads() {
     let mut agent = Agent::new(provider, "mock", dir.path(), dir.path()).unwrap();
     agent
         .set_gate_settings(GateSettings {
+            // The mode this test was written against; the secret-read deny is what it checks.
+            mode: GateMode::Free,
             deny_secret_reads: true,
             ..GateSettings::default()
         })

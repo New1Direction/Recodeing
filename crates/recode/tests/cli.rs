@@ -2,8 +2,21 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
+mod common;
+
+/// Agent runs (`--mock`) keep the permission mode and booth these tests were written against;
+/// see `common::pinned_modes`.
+fn agent_modes(args: &[&str]) -> Vec<&'static str> {
+    if args.contains(&"--mock") {
+        common::pinned_modes(args)
+    } else {
+        Vec::new()
+    }
+}
+
 fn run(home: &Path, project: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_recode"))
+        .args(agent_modes(args))
         .args(args)
         .current_dir(project)
         .env_clear()
@@ -18,6 +31,7 @@ fn run_with_input(home: &Path, project: &Path, args: &[&str], input: &[u8]) -> O
     use std::io::Write;
     use std::process::Stdio;
     let mut child = Command::new(env!("CARGO_BIN_EXE_recode"))
+        .args(agent_modes(args))
         .args(args)
         .current_dir(project)
         .env_clear()
@@ -1044,6 +1058,7 @@ fn interrupting_a_swarm_stops_before_review_and_preserves_the_workspace() {
     .unwrap();
     let stderr_path = temp.path().join("stderr.log");
     let mut child = Command::new(env!("CARGO_BIN_EXE_recode"))
+        .args(common::pinned_modes(&[]))
         .args([
             "--no-save",
             "--swarm",
@@ -1196,6 +1211,7 @@ fn interrupting_a_normal_turn_stops_the_running_command() {
     ]});
     fs::write(&script, mock.to_string()).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_recode"))
+        .args(common::pinned_modes(&[]))
         .args([
             "--no-save",
             "--mock",

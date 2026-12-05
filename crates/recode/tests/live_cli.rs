@@ -7,6 +7,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+mod common;
+
 fn start(home: &Path, script: &Path) -> (Child, Receiver<String>, JoinHandle<()>) {
     start_mode(home, script, false)
 }
@@ -34,6 +36,7 @@ fn start_extra(
         .env("PATH", "/usr/bin:/bin")
         .args(["--live-input", "--stream-json", "--mock"])
         .arg(script)
+        .args(common::pinned_modes(extra))
         .args(extra)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

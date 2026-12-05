@@ -24,7 +24,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from eval.run_eval import EDIT_TOOLS, TRUNCATION_MARKERS, copy_repo
+from eval.run_eval import EDIT_TOOLS, TRUNCATION_MARKERS, copy_repo, permission_args
 from eval.tasks import TASKS, TaskSpec
 from eval.tasks_hard import TASKS_HARD
 
@@ -182,6 +182,7 @@ def _run_recode_trial(
         "--stream-json",
         "--max-requests",
         str(max_requests),
+        *permission_args([]),
         "-x",
         task.prompt,
     ]

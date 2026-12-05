@@ -3,6 +3,8 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
+mod common;
+
 fn run(home: &Path, project: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_recode"))
         .current_dir(project)
@@ -10,6 +12,7 @@ fn run(home: &Path, project: &Path, args: &[&str]) -> Output {
         .env("HOME", home)
         .env("RECODE_HOME", home.join("recode-home"))
         .env("PATH", "/usr/bin:/bin")
+        .args(common::pinned_modes(args))
         .args(args)
         .output()
         .unwrap()

@@ -41,6 +41,7 @@ mod line;
 mod live_input;
 mod mcp;
 mod patch_review;
+mod permissions;
 mod press;
 mod skill_inventory;
 mod skill_review;
@@ -102,12 +103,15 @@ struct Args {
     /// Use a local recode-mock@v1 script instead of an AI provider.
     #[arg(long, value_name = "FILE")]
     mock: Option<PathBuf>,
-    /// Command sandbox: off, auto (report fallback), or required (fail closed).
-    #[arg(long, value_enum, default_value = "off")]
-    booth: BoothArg,
-    /// Permissions: free, workspace, dev (workspace + safe dev command allowlist + secret-read deny), or ask.
-    #[arg(long, value_enum, default_value = "free")]
-    gate: GateArg,
+    /// Command sandbox: required (fail closed; the default), auto (report fallback), or off.
+    /// Without this flag, `booth.mode` in your own settings file decides, then the default.
+    #[arg(long, value_enum)]
+    booth: Option<BoothArg>,
+    /// Permissions: ask (the default), workspace, dev (workspace + safe dev command allowlist +
+    /// secret-read deny), or free. Without this flag, `gate.mode` in your own settings file
+    /// decides, then the default.
+    #[arg(long, value_enum)]
+    gate: Option<GateArg>,
     /// Autonomous sandboxed mode: enforces `--booth required`, free workspace execution,
     /// hard-denied secret reads (`~/.ssh`, `~/.aws`, `.env*`), and blocked `git push`.
     #[arg(long, conflicts_with_all = ["gate", "booth"])]
@@ -829,19 +833,10 @@ async fn run_cli() -> Result<()> {
         }
         args.stream_json = true;
     }
-    let effective_booth = if args.full_auto {
-        BoothArg::Required
-    } else {
-        args.booth
-    };
-    let effective_gate = if args.full_auto {
-        GateArg::Free
-    } else {
-        args.gate
-    };
-    if (!args.mcp_servers.is_empty() || !args.project_mcp_servers.is_empty())
-        && matches!(effective_booth, BoothArg::Required)
-    {
+    let selects_mcp = !args.mcp_servers.is_empty() || !args.project_mcp_servers.is_empty();
+    // A booth required on the command line is refused with MCP before anything is read; one
+    // required by the settings file is checked once settings are loaded.
+    if selects_mcp && (args.full_auto || matches!(args.booth, Some(BoothArg::Required))) {
         bail!("--booth required cannot confine MCP servers; no server was started");
     }
     let mut queued_prompts: Option<Vec<(Vec<Block>, Delivery)>> = None;
@@ -1711,6 +1706,15 @@ async fn run_cli() -> Result<()> {
         None => (Settings::default(), Vec::new()),
     };
     let settings = &trusted_settings;
+    let perms = permissions::resolve(
+        args.full_auto,
+        args.gate,
+        args.booth,
+        permissions::UserChoice::from_settings(loaded_settings.as_ref(), settings),
+    )?;
+    let mcp_notice = perms.mcp_check(selects_mcp)?;
+    let effective_gate = perms.gate;
+    let effective_booth = perms.booth;
     let provider = make_provider_with_settings(args.provider, args.mock.as_deref(), settings)?;
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -1898,6 +1902,7 @@ async fn run_cli() -> Result<()> {
         let Some(prompt) = args.prompt.as_deref() else {
             bail!("--swarm requires a one-shot prompt with -x");
         };
+        perms.require_choice_for("A swarm run")?;
         let prompt = add_context(prompt, context.take())?;
         if (args.context_file.is_some() || args.context_take.is_some())
             && recode_tape::redact::redact_string(&prompt).0.len() > swarm::MAX_TASK_BYTES
@@ -2141,6 +2146,7 @@ async fn run_cli() -> Result<()> {
         return Ok(());
     }
     if !args.worktree_task.is_empty() {
+        perms.require_choice_for("Worktree tasks")?;
         let tasks: Vec<recode_agent::worktree::WorktreeTask> = (1usize..)
             .zip(args.worktree_task.iter())
             .map(|(idx, prompt)| recode_agent::worktree::WorktreeTask {
@@ -2160,6 +2166,7 @@ async fn run_cli() -> Result<()> {
             BoothArg::Auto => Booth::Auto,
             BoothArg::Required => Booth::Required,
         };
+        let wt_booth_hint = perms.booth_unavailable_hint();
         let wt_provider_arg = args.provider;
         let wt_mock = args.mock.clone();
         let wt_settings = settings.clone();
@@ -2202,6 +2209,7 @@ async fn run_cli() -> Result<()> {
                 let fast_model_clone = wt_fast_model.clone();
                 let launcher_clone = wt_launcher.clone();
                 let budget_clone = wt_budget.clone();
+                let booth_hint_clone = wt_booth_hint.clone();
                 async move {
                     let wt_provider = make_provider_with_settings(
                         wt_provider_arg,
@@ -2226,6 +2234,7 @@ async fn run_cli() -> Result<()> {
                         cancel: None,
                         fast_build_tools: wt_ultraspeed,
                         skip_shell_change_report: !settings_clone.booth.report_shell_changes,
+                        booth_unavailable_hint: booth_hint_clone,
                     });
                     if wt_ultraspeed {
                         agent.set_ultraspeed(true);
@@ -2583,6 +2592,7 @@ async fn run_cli() -> Result<()> {
         cancel: None,
         fast_build_tools: args.ultraspeed,
         skip_shell_change_report: !settings.booth.report_shell_changes,
+        booth_unavailable_hint: perms.booth_unavailable_hint(),
     });
     let mut line_take = None;
     if !args.no_save {
@@ -2640,18 +2650,34 @@ async fn run_cli() -> Result<()> {
         }
         agent.set_pressings_folder(dirs.data);
     }
+    let can_ask = args.prompt.is_none() && io::stdin().is_terminal();
+    // A live JSON session asks through its own questions.
+    let run_can_ask = can_ask || args.live_input;
     if !use_tui {
         eprintln!(
-            "Recodeing: permission mode: {:?}; command booth: {:?}{}{}{}.",
-            effective_gate,
-            effective_booth,
+            "Recodeing: {}{}{}{}.",
+            perms.summary(),
             if args.full_auto { "; full-auto" } else { "" },
             if args.no_push { "; no-push" } else { "" },
             if args.ultraspeed { "; ultraspeed" } else { "" },
         );
     }
+    for notice in [
+        perms.cannot_ask_notice(run_can_ask),
+        perms.host_booth_notice(),
+        mcp_notice,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if use_tui {
+            startup_notices.push(format!("[{notice}]"));
+        } else {
+            eprintln!("[{}]", terminal_safe(&notice));
+        }
+    }
+    let unasked = perms.unasked_watch(run_can_ask);
     let interrupts = install_interrupts()?;
-    let can_ask = args.prompt.is_none() && io::stdin().is_terminal();
     let mut active_hub = None;
     let completion: Result<()> = async {
         if !args.mcp_servers.is_empty() {
@@ -2701,6 +2727,7 @@ async fn run_cli() -> Result<()> {
                         mcp_hub: active_hub.as_ref(),
                         partial_messages: args.partial_messages,
                         thinking: show_thinking,
+                        unasked: unasked.as_ref(),
                     },
                 )
                 .await
@@ -2726,18 +2753,19 @@ async fn run_cli() -> Result<()> {
                     provider_label,
                     line_model.as_deref(),
                     budget.as_deref(),
+                    unasked.as_ref(),
                 )
                 .await
             } else {
                 let mut result = Ok(());
                 for (blocks, _) in &prompts {
                     let prompt = blocks_text(blocks);
-                    result = run(&mut agent, &prompt, can_ask, &interrupts).await;
+                    result = run(&mut agent, &prompt, can_ask, &interrupts, unasked.as_ref()).await;
                     if result.is_err() {
                         break;
                     }
                 }
-                result
+                result.and_then(|()| unasked_failure(unasked.as_ref()))
             };
             if report_budget && let Some(budget) = &budget {
                 print_usage(&budget.usage()?);
@@ -2751,12 +2779,7 @@ async fn run_cli() -> Result<()> {
             } else {
                 None
             };
-            let gate_label = match effective_gate {
-                GateArg::Free => "free",
-                GateArg::Workspace => "workspace",
-                GateArg::Dev => "dev",
-                GateArg::Ask => "ask",
-            };
+            let gate_label = effective_gate.label();
             let (tui_theme, available_themes) = if let Ok(dirs) = Dirs::from_env() {
                 let set = recode_ext::themes::discover(&dirs, Some(&cwd));
                 let active = set.resolve(settings.ui.theme.as_deref());
@@ -2854,13 +2877,15 @@ async fn run_cli() -> Result<()> {
                 }
                 if !prompt.trim().is_empty() {
                     let prompt = add_context(&prompt, context.take())?;
-                    let result = run(&mut agent, &prompt, can_ask, &interrupts).await;
+                    let result =
+                        run(&mut agent, &prompt, can_ask, &interrupts, unasked.as_ref()).await;
                     if let Some(budget) = &budget {
                         print_usage(&budget.usage()?);
                     }
                     result?;
                 }
             }
+            unasked_failure(unasked.as_ref())?;
         }
         Ok(())
     }
@@ -3533,6 +3558,7 @@ async fn run_json_summary(
     provider: &str,
     model: Option<&str>,
     budget: Option<&RunBudget>,
+    unasked: Option<&permissions::UnaskedRefusals>,
 ) -> Result<()> {
     let cancel = CancellationToken::new();
     let prompt_cancel = cancel.clone();
@@ -3559,6 +3585,11 @@ async fn run_json_summary(
                     streamed_any = false;
                     tools_used.push(call.name.clone());
                 }
+                Update::ToolResult(output) => {
+                    if let Some(unasked) = unasked {
+                        unasked.observe(output);
+                    }
+                }
                 _ => {}
             },
             false,
@@ -3578,8 +3609,24 @@ async fn run_json_summary(
         })
         .unwrap_or(serde_json::Value::Null);
 
-    match result {
-        Ok(()) => {
+    let refused = unasked.and_then(permissions::UnaskedRefusals::failure);
+    match (result, refused) {
+        (Ok(()), Some(failure)) => {
+            let clean_text = recode_tape::redact::redact_string(text_out.trim()).0;
+            let payload = serde_json::json!({
+                "ok": false,
+                "provider": provider,
+                "model": model.unwrap_or("default"),
+                "code": permissions::APPROVAL_UNAVAILABLE,
+                "error": failure,
+                "text": clean_text,
+                "tools": tools_used,
+                "usage": usage_json,
+            });
+            println!("{}", serde_json::to_string_pretty(&payload)?);
+            Err(anyhow::anyhow!(failure))
+        }
+        (Ok(()), None) => {
             let clean_text = recode_tape::redact::redact_string(text_out.trim()).0;
             let payload = serde_json::json!({
                 "ok": true,
@@ -3592,7 +3639,7 @@ async fn run_json_summary(
             println!("{}", serde_json::to_string_pretty(&payload)?);
             Ok(())
         }
-        Err(err) => {
+        (Err(err), _) => {
             let payload = serde_json::json!({
                 "ok": false,
                 "provider": provider,
@@ -3606,11 +3653,20 @@ async fn run_json_summary(
     }
 }
 
+/// The error a run that could not ask ends with, if the default gate refused anything.
+fn unasked_failure(unasked: Option<&permissions::UnaskedRefusals>) -> Result<()> {
+    match unasked.and_then(permissions::UnaskedRefusals::failure) {
+        Some(failure) => Err(anyhow::anyhow!(failure)),
+        None => Ok(()),
+    }
+}
+
 async fn run(
     agent: &mut Agent,
     prompt: &str,
     can_ask: bool,
     interrupts: &InterruptState,
+    unasked: Option<&permissions::UnaskedRefusals>,
 ) -> Result<()> {
     let mut active_tool = None;
     let mut streamed_text = false;
@@ -3669,6 +3725,9 @@ async fn run(
                     }
                 }
                 Update::ToolResult(output) => {
+                    if let Some(unasked) = unasked {
+                        unasked.observe(output);
+                    }
                     if active_tool.as_deref() == Some("batch_read") && !output.is_error {
                         print_batch_status(&output.text());
                     }
