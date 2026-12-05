@@ -30,6 +30,7 @@ recode-server = { path = "crates/recode-server" }
 recode-decider = { path = "crates/recode-decider" }
 recode-bots = { path = "crates/recode-bots" }
 recode-press = { path = "crates/recode-press" }
+recode-acp = { path = "crates/recode-acp" }
 
 # async runtime and HTTP
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "process", "signal", "io-util", "io-std", "fs", "time", "sync", "net"] }
@@ -41,6 +42,8 @@ async-trait = "0.1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "json", "stream", "gzip", "system-proxy", "charset"] }
 bytes = "1"
 url = "2.5"
+# Agent Client Protocol; pinned because the SDK changes its API often (see docs/ACP.md)
+agent-client-protocol = "=5.6.1"
 axum = { version = "0.8", features = ["ws"] }
 
 # data
