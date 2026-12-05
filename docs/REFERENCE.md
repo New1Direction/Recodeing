@@ -1389,7 +1389,7 @@ RECODE_CHECKOUT="$PWD"
 RECODE_HELPER_DEMO="$(mktemp -d)"
 printf 'hello\n' > "$RECODE_HELPER_DEMO/public.txt"
 cd "$RECODE_HELPER_DEMO"
-"$RECODE_CHECKOUT/target/debug/recode" --no-save --delegate-readonly --max-requests 5 \
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --gate free --delegate-readonly --max-requests 5 \
   --mock "$RECODE_CHECKOUT/examples/mock-delegate.json" -x "Find public.txt"
 ```
 
@@ -1403,7 +1403,7 @@ RECODE_PARALLEL_DEMO="$(mktemp -d)"
 printf 'example code contents\n' > "$RECODE_PARALLEL_DEMO/public.txt"
 printf 'example tests contents\n' > "$RECODE_PARALLEL_DEMO/tests.txt"
 cd "$RECODE_PARALLEL_DEMO"
-"$RECODE_CHECKOUT/target/debug/recode" --no-save --delegate-readonly --max-requests 8 \
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --gate free --delegate-readonly --max-requests 8 \
   --mock "$RECODE_CHECKOUT/examples/mock-delegate-parallel.json" -x "Investigate the demo"
 ```
 
@@ -1424,7 +1424,9 @@ still race.
 The final report is limited to 16 KiB; omitted report text is not retained. Tool failures are counted, and claims
 need verification. The task and relevant file contents can reach your chosen model provider and
 incur charges. Temporary copies are normally deleted but may remain after interruption or a crash.
-The permission gate may deny the temporary copy; one-shot `ask`, the default, cannot approve it. The
+The permission gate may deny the temporary copy, which lies outside the project: one-shot `ask`,
+the default, cannot approve it and `--gate workspace` asks about it too, so the scripted examples
+above pass `--gate free`. The
 parallel helpers read the same filtered snapshot, not isolated machines. If any started helper
 fails or is interrupted, the parent turn stops after the other admitted helpers settle; no helper is
 retried and successful reports are not returned to the parent. The error reports each helper's

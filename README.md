@@ -187,7 +187,7 @@ RECODE_CHECKOUT="$PWD"
 RECODE_DEMO="$(mktemp -d)"
 printf 'before\n' > "$RECODE_DEMO/hello.txt"
 cd "$RECODE_DEMO"
-"$RECODE_CHECKOUT/target/debug/recode" --no-save --swarm \
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --gate workspace --swarm \
   --mock "$RECODE_CHECKOUT/examples/mock-swarm.json" \
   -x "Update hello.txt"
 ```
@@ -197,14 +197,14 @@ mkdir -p "$RECODE_DEMO/multi"
 printf 'first and third\n' > "$RECODE_DEMO/multi/a.txt"
 printf 'second\n' > "$RECODE_DEMO/multi/b.txt"
 cd "$RECODE_DEMO/multi"
-"$RECODE_CHECKOUT/target/debug/recode" --no-save \
+"$RECODE_CHECKOUT/target/debug/recode" --no-save --gate workspace \
   --mock "$RECODE_CHECKOUT/examples/mock-multifile-edit.json" -x "Update both files"
 ```
 
 ### Local swarm and Linux plan/apply
 
 ```sh
-recode --provider openai --model YOUR_OPENAI_MODEL --swarm --swarm-check "cargo test" -x "Fix the login bug"
+recode --provider openai --model YOUR_OPENAI_MODEL --gate workspace --swarm --swarm-check "cargo test" -x "Fix the login bug"
 recode --swarm-inspect /path/to/swarm-workspace
 recode --swarm-plan /path/to/swarm-workspace --swarm-plan-json
 ```
