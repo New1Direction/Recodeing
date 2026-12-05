@@ -1,0 +1,13 @@
+diff --git a/src/markupsafe/__init__.py b/src/markupsafe/__init__.py
+index 2830682..81b4ee6 100644
+--- a/src/markupsafe/__init__.py
++++ b/src/markupsafe/__init__.py
+@@ -233,7 +233,7 @@ class Markup(str):
+             value = "".join(parts)
+ 
+         # collapse spaces
+-        value =  value.strip()  # CONCURRENT_WS_EDIT
++        value = " ".join(value.split())  # CONCURRENT_WS_EDIT
+         # unescape the processed value using the current class
+         return self.__class__(value).unescape()
+ 

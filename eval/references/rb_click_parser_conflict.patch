@@ -1,0 +1,81 @@
+diff --git a/CHANGES.md b/CHANGES.md
+index 3efb850..5a5838b 100644
+--- a/CHANGES.md
++++ b/CHANGES.md
+@@ -28,6 +28,9 @@ Unreleased
+   keyword arguments like `color`. {issue}`2110` {pr}`3896`
+ - Help pages no longer break a line within a hyphenated word, like an option
+   name, or within a long word. {issue}`3362` {pr}`3902`
++- A negative number such as `-5` or `-3.14` is parsed as a positional value
++  instead of failing as an unknown short option, unless an option with that
++  name is declared.
+ 
+ ## Version 8.5.1
+ 
+diff --git a/src/click/parser.py b/src/click/parser.py
+index 2c0c70e..6212378 100644
+--- a/src/click/parser.py
++++ b/src/click/parser.py
+@@ -25,6 +25,7 @@ Copyright 2002-2006 Python Software Foundation. All rights reserved.
+ from __future__ import annotations
+ 
+ import collections.abc as cabc
++import re
+ import typing as t
+ from collections import deque
+ from gettext import gettext as _
+@@ -108,6 +109,11 @@ def _unpack_args(
+     return tuple(rv), list(args)
+ 
+ 
++# A token like "-5", "-3.14" or "-.5". Unless an option claims it, the parser
++# reads it as a positional value rather than as a short option.
++_negative_number_re = re.compile(r"-(\d+|\d*\.\d+)")
++
++
+ def _split_opt(opt: str) -> tuple[str, str]:
+     first = opt[:1]
+     if first.isalnum():
+@@ -332,7 +338,11 @@ class _OptionParser:
+             # prefixes are valid.
+             if arg == "--":
+                 return
+-            elif arg[:1] in self._opt_prefixes and arglen > 1:
++            elif (
++                arg[:1] in self._opt_prefixes
++                and arglen > 1
++                and not self._is_negative_number(arg)
++            ):
+                 self._process_opts(arg, state)
+             elif self.allow_interspersed_args:
+                 state.largs.append(arg)
+@@ -360,6 +370,19 @@ class _OptionParser:
+         # *empty* -- still a subset of [arg0, ..., arg(i-1)], but
+         # not a very interesting subset!
+ 
++    def _is_negative_number(self, arg: str) -> bool:
++        """Check if ``arg`` is a negative number, such as ``-5`` or ``-3.14``,
++        that no registered option claims. Such a token is a positional value,
++        not an unknown short option.
++        """
++        if _negative_number_re.fullmatch(arg) is None:
++            return False
++
++        return (
++            _normalize_opt(arg, self.ctx) not in self._long_opt
++            and _normalize_opt(arg[:2], self.ctx) not in self._short_opt
++        )
++
+     def _match_long_opt(
+         self, opt: str, explicit_value: str | None, state: _ParsingState
+     ) -> None:
+@@ -415,9 +438,7 @@ class _OptionParser:
+             else:
+                 value = UNSET
+ 
+-            # BUG: short option always stops early
+             option.process(value, state)
+-            stop = True
+ 
+             if stop:  # CONCURRENT_INVARIANT: keep _match_short_opt
+                 break

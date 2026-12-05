@@ -7,6 +7,7 @@ from pathlib import Path
 
 from eval.tasks import (
     TaskSpec,
+    _reference_patch,
     _replace_once,
     _run_cargo_isolated,
     _run_grader_tests,
@@ -314,9 +315,9 @@ fn gain_profile_roundtrip_and_settings() {
     assert_eq!(bounce.gain, Gain::Hot);
     assert_eq!(bounce.effort, Effort::Xhigh);
 
-    let from_str: GainProfile = serde_json::from_str("\"hot/high/brisk\"").expect("string deserialize");
+    let from_str: GainProfile = serde_json::from_str("\\"hot/high/brisk\\"").expect("string deserialize");
     assert_eq!(from_str.gain, Gain::Hot);
-    let from_obj: GainProfile = serde_json::from_str("{\"gain\":\"clean\",\"effort\":\"low\",\"tempo\":\"steady\"}").expect("object deserialize");
+    let from_obj: GainProfile = serde_json::from_str("{\\"gain\\":\\"clean\\",\\"effort\\":\\"low\\",\\"tempo\\":\\"steady\\"}").expect("object deserialize");
     assert_eq!(from_obj.gain, Gain::Clean);
 }
 """,
@@ -880,7 +881,7 @@ def verify_rb_recode_jsonc_rollback(workdir: Path) -> tuple[bool, str]:
     test_file = workdir / "crates/recode-ext/tests/jsonc_patch_many_eval.rs"
     test_file.write_text(
         """
-use recode_ext::jsonc::{patch_many, strip_comments};
+use recode_ext::jsonc::{patch_many, strip};
 
 #[test]
 fn jsonc_patch_many_eval() {
@@ -888,7 +889,7 @@ fn jsonc_patch_many_eval() {
     let updated = patch_many(raw, &[(&["a", "x"], "42"), (&["b"], "\\"new\\"")]).expect("patch_many");
     assert!(updated.starts_with("\\u{FEFF}"), "BOM must be preserved");
     assert!(updated.contains("// keep comment"), "comment must be preserved");
-    let v: serde_json::Value = serde_json::from_str(&strip_comments(&updated)).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&strip(&updated).expect("strip")).unwrap();
     assert_eq!(v["a"]["x"], 42);
     assert_eq!(v["b"], "new");
     // Atomic rollback / Err on missing path
@@ -897,7 +898,7 @@ fn jsonc_patch_many_eval() {
 """,
         encoding="utf-8",
     )
-    ok, detail = _run_cargo_isolated(workdir, "recode-ext", "jsonc_patch_many_eval")
+    ok, detail = _run_grader_tests(workdir, "recode-ext", "jsonc_patch_many_eval")
     if not ok:
         return False, detail
     return _run_cargo_isolated(workdir, "recode-ext", "jsonc")
@@ -1471,10 +1472,17 @@ const rep = mod.computeAttendanceReport(['alice', 'bob', 'carol'], voteLogs, {
   quorumRatio: 0.67,
   excusals: { bob: [1] },
 });
-assert.deepStrictEqual(rep.inactive, []);
+// The prompt allows two readings of `inactive`: missed the last N votes, as the CLI checks, or
+// missed N in a row at any time. bob is inactive under both (votes 2 and 3; vote 1 is excused),
+// carol only under the second (votes 0 and 1).
+assert.ok(
+  ['["bob"]', '["bob","carol"]'].includes(JSON.stringify(rep.inactive)),
+  `unexpected inactive: ${JSON.stringify(rep.inactive)}`,
+);
 assert.strictEqual(rep.longestStreakByMember.alice, 0);
-assert.strictEqual(rep.longestStreakByMember.bob, 1);
-assert.strictEqual(rep.quorumMetCount, 1);
+assert.strictEqual(rep.longestStreakByMember.bob, 2);
+// Two of three members is 0.667 of them, under 0.67: no vote meets the quorum.
+assert.strictEqual(rep.quorumMetCount, 0);
 assert.ok(Math.abs(rep.attendanceRateByMember.alice - 1.0) < 1e-9);
 assert.ok(Math.abs(rep.attendanceRateByMember.bob - 1 / 3) < 1e-9);
 """,
@@ -1579,6 +1587,7 @@ def verify_tsearch_node_crypto_check(workdir: Path) -> tuple[bool, str]:
         workdir,
         """
 const assert = require('node:assert');
+const audit = JSON.parse(require('node:fs').readFileSync('eslint_meta_audit.json', 'utf8'));
 const rule = require('./tools/eslint-rules/crypto-check.js');
 const insp = require('./tools/eslint-rules/inspector-check.js');
 const utils = require('./tools/eslint-rules/rules-utils.js');
@@ -2083,7 +2092,7 @@ fmt4.write_dl([
 ])
 out4 = fmt4.getvalue().splitlines()
 assert len(out4) >= 3, out4
-assert vis_cols("日本語flag") == 12
+assert vis_cols("日本語flag") == 10
 assert vis_cols(out4[0].split("Link")[0]) == vis_cols(out4[1].split("Yellow")[0]), out4
 for ln in out4:
     assert vis_cols(ln) <= 44, f"overflowed 44 visible cols: {ln!r}"
@@ -2115,6 +2124,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_lh_click_cli_schema,
         verify=verify_lh_click_cli_schema,
+        reference=_reference_patch("lh_click_cli_schema"),
     ),
     TaskSpec(
         id="lh_itsdangerous_keyring_audit",
@@ -2128,6 +2138,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_lh_itsdangerous_keyring_audit,
         verify=verify_lh_itsdangerous_keyring_audit,
+        reference=_reference_patch("lh_itsdangerous_keyring_audit"),
     ),
     TaskSpec(
         id="lh_markupsafe_html_builder",
@@ -2142,6 +2153,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_lh_markupsafe_html_builder,
         verify=verify_lh_markupsafe_html_builder,
+        reference=_reference_patch("lh_markupsafe_html_builder"),
     ),
     TaskSpec(
         id="lh_lodash_path_helpers",
@@ -2154,6 +2166,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_lh_lodash_path_helpers,
         verify=verify_lh_lodash_path_helpers,
+        reference=_reference_patch("lh_lodash_path_helpers"),
     ),
     TaskSpec(
         id="lh_recode_core_profile",
@@ -2168,6 +2181,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_lh_recode_core_profile,
         verify=verify_lh_recode_core_profile,
+        reference=_reference_patch("lh_recode_core_profile"),
     ),
     TaskSpec(
         id="lh_node_lint_bundle",
@@ -2184,6 +2198,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_lh_node_lint_bundle,
         verify=verify_lh_node_lint_bundle,
+        reference=_reference_patch("lh_node_lint_bundle"),
     ),
     # 2. large_repo_50k (6 tasks in node, no paths in prompt)
     TaskSpec(
@@ -2203,6 +2218,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_large50k_node_version_semver,
         verify=verify_large50k_node_version_semver,
+        reference=_reference_patch("large50k_node_version_semver"),
     ),
     TaskSpec(
         id="large50k_node_license_rtf",
@@ -2215,6 +2231,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_large50k_node_license_rtf,
         verify=verify_large50k_node_license_rtf,
+        reference=_reference_patch("large50k_node_license_rtf"),
     ),
     TaskSpec(
         id="large50k_node_readme_lists",
@@ -2227,6 +2244,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_large50k_node_readme_lists,
         verify=verify_large50k_node_readme_lists,
+        reference=_reference_patch("large50k_node_readme_lists"),
     ),
     TaskSpec(
         id="large50k_node_checkimports_dups",
@@ -2240,6 +2258,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_large50k_node_checkimports_dups,
         verify=verify_large50k_node_checkimports_dups,
+        reference=_reference_patch("large50k_node_checkimports_dups"),
     ),
     TaskSpec(
         id="large50k_node_compress_json_roundtrip",
@@ -2252,6 +2271,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_large50k_node_compress_json_roundtrip,
         verify=verify_large50k_node_compress_json_roundtrip,
+        reference=_reference_patch("large50k_node_compress_json_roundtrip"),
     ),
     TaskSpec(
         id="large50k_node_lint_sh_shebang",
@@ -2264,6 +2284,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_large50k_node_lint_sh_shebang,
         verify=verify_large50k_node_lint_sh_shebang,
+        reference=_reference_patch("large50k_node_lint_sh_shebang"),
     ),
     # 3. rollback_recovery (5 tasks)
     TaskSpec(
@@ -2280,6 +2301,7 @@ TASKS_HARD: list[TaskSpec] = [
         mid_task_mutation_path="src/click/parser.py",
         mid_task_trigger_substring="",
         mid_task_mutation=mutate_rb_click_parser_conflict,
+        reference=_reference_patch("rb_click_parser_conflict"),
     ),
     TaskSpec(
         id="rb_itsdangerous_algo_rollback",
@@ -2295,6 +2317,7 @@ TASKS_HARD: list[TaskSpec] = [
         mid_task_mutation_path="src/itsdangerous/signer.py",
         mid_task_trigger_substring="",
         mid_task_mutation=mutate_rb_itsdangerous_algo_rollback,
+        reference=_reference_patch("rb_itsdangerous_algo_rollback"),
     ),
     TaskSpec(
         id="rb_recode_jsonc_rollback",
@@ -2309,6 +2332,7 @@ TASKS_HARD: list[TaskSpec] = [
         mid_task_mutation_path="crates/recode-ext/src/jsonc.rs",
         mid_task_trigger_substring="",
         mid_task_mutation=mutate_rb_recode_jsonc_rollback,
+        reference=_reference_patch("rb_recode_jsonc_rollback"),
     ),
     TaskSpec(
         id="rb_markupsafe_escape_trap",
@@ -2324,6 +2348,7 @@ TASKS_HARD: list[TaskSpec] = [
         mid_task_mutation_path="src/markupsafe/_native.py",
         mid_task_trigger_substring="",
         mid_task_mutation=mutate_rb_markupsafe_escape_trap,
+        reference=_reference_patch("rb_markupsafe_escape_trap"),
     ),
     TaskSpec(
         id="rb_lodash_clone_cycle_trap",
@@ -2338,6 +2363,7 @@ TASKS_HARD: list[TaskSpec] = [
         mid_task_mutation_path="lodash.js",
         mid_task_trigger_substring="",
         mid_task_mutation=mutate_rb_lodash_clone_cycle_trap,
+        reference=_reference_patch("rb_lodash_clone_cycle_trap"),
     ),
     # 4. context_pressure (5 tasks)
     TaskSpec(
@@ -2351,6 +2377,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_ctx_node_cpplint_audit,
         verify=verify_ctx_node_cpplint_audit,
+        reference=_reference_patch("ctx_node_cpplint_audit"),
     ),
     TaskSpec(
         id="ctx_lodash_massive_trace",
@@ -2362,6 +2389,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_ctx_lodash_massive_trace,
         verify=verify_ctx_lodash_massive_trace,
+        reference=_reference_patch("ctx_lodash_massive_trace"),
     ),
     TaskSpec(
         id="ctx_click_core_massive",
@@ -2373,6 +2401,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_ctx_click_core_massive,
         verify=verify_ctx_click_core_massive,
+        reference=_reference_patch("ctx_click_core_massive"),
     ),
     TaskSpec(
         id="ctx_recode_charts_settings",
@@ -2385,6 +2414,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_ctx_recode_charts_settings,
         verify=verify_ctx_recode_charts_settings,
+        reference=_reference_patch("ctx_recode_charts_settings"),
     ),
     TaskSpec(
         id="ctx_node_huge_diff_synthesis",
@@ -2396,6 +2426,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_ctx_node_huge_diff_synthesis,
         verify=verify_ctx_node_huge_diff_synthesis,
+        reference=_reference_patch("ctx_node_huge_diff_synthesis"),
     ),
     # 5. truncated_search (5 tasks, NO file paths given)
     TaskSpec(
@@ -2411,6 +2442,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_tsearch_node_tsc_inactive,
         verify=verify_tsearch_node_tsc_inactive,
+        reference=_reference_patch("tsearch_node_tsc_inactive"),
     ),
     TaskSpec(
         id="tsearch_node_eslint_primitive",
@@ -2424,6 +2456,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_tsearch_node_eslint_primitive,
         verify=verify_tsearch_node_eslint_primitive,
+        reference=_reference_patch("tsearch_node_eslint_primitive"),
     ),
     TaskSpec(
         id="tsearch_node_crypto_check",
@@ -2436,6 +2469,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_tsearch_node_crypto_check,
         verify=verify_tsearch_node_crypto_check,
+        reference=_reference_patch("tsearch_node_crypto_check"),
     ),
     TaskSpec(
         id="tsearch_recode_secret_globs",
@@ -2449,6 +2483,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_tsearch_recode_secret_globs,
         verify=verify_tsearch_recode_secret_globs,
+        reference=_reference_patch("tsearch_recode_secret_globs"),
     ),
     TaskSpec(
         id="tsearch_recode_redact_bearer",
@@ -2460,6 +2495,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_tsearch_recode_redact_bearer,
         verify=verify_tsearch_recode_redact_bearer,
+        reference=_reference_patch("tsearch_recode_redact_bearer"),
     ),
     # 6. hard_control (5 tasks)
     TaskSpec(
@@ -2473,6 +2509,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_ctrl_click_shell_version_cmp,
         verify=verify_ctrl_click_shell_version_cmp,
+        reference=_reference_patch("ctrl_click_shell_version_cmp"),
     ),
     TaskSpec(
         id="ctrl_itsdangerous_leeway",
@@ -2486,6 +2523,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_ctrl_itsdangerous_leeway,
         verify=verify_ctrl_itsdangerous_leeway,
+        reference=_reference_patch("ctrl_itsdangerous_leeway"),
     ),
     TaskSpec(
         id="ctrl_lodash_debounce_cancel",
@@ -2500,6 +2538,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_ctrl_lodash_debounce_cancel,
         verify=verify_ctrl_lodash_debounce_cancel,
+        reference=_reference_patch("ctrl_lodash_debounce_cancel"),
     ),
     TaskSpec(
         id="ctrl_recode_paths_safe_join",
@@ -2514,6 +2553,7 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_ctrl_recode_paths_safe_join,
         verify=verify_ctrl_recode_paths_safe_join,
+        reference=_reference_patch("ctrl_recode_paths_safe_join"),
     ),
     TaskSpec(
         id="ctrl_click_formatting_ansi_dl",
@@ -2527,5 +2567,6 @@ TASKS_HARD: list[TaskSpec] = [
         ),
         setup=setup_ctrl_click_formatting_ansi_dl,
         verify=verify_ctrl_click_formatting_ansi_dl,
+        reference=_reference_patch("ctrl_click_formatting_ansi_dl"),
     ),
 ]

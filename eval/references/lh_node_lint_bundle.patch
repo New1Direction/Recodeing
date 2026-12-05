@@ -1,0 +1,261 @@
+diff --git a/tools/doc/deprecationReport.mjs b/tools/doc/deprecationReport.mjs
+new file mode 100644
+index 0000000..4afab1e
+--- /dev/null
++++ b/tools/doc/deprecationReport.mjs
+@@ -0,0 +1,155 @@
++// Reports on the deprecation list in doc/api/deprecations.md: the order of
++// the `### DEP####:` headings, the lifecycle recorded in each entry's YAML
++// comment, and how deprecation types changed between two versions of the doc.
++
++import { createRequire } from 'node:module';
++
++const require = createRequire(import.meta.url);
++const { checkOrderAndDuplicates } =
++  require('../eslint-rules/documented-deprecation-codes.js');
++
++const headingRegExp = /^### (DEP\d{4}):(.*)$/gm;
++const yamlCommentRegExp = /<!-- YAML\r?\n([\s\S]*?)-->/;
++const typeRegExp = /^Type:[ \t]*(.*?)\s*$/m;
++const versionRegExp = /^v?(\d+)\.(\d+)\.(\d+)/;
++
++// Deprecation types from least to most severe.
++const TYPE_ORDER = ['Documentation-only', 'Runtime', 'End-of-Life'];
++
++/**
++ * Lists the deprecation codes in the doc and checks them against each other
++ * and against the codes that the code base refers to.
++ * @param {string} markdownText
++ * @param {string[]} [referencedCodes]
++ * @returns {{
++ *   codes: string[],
++ *   duplicates: string[],
++ *   outOfOrder: string[],
++ *   missingFromDoc: string[],
++ * }}
++ */
++export function analyzeDeprecations(markdownText, referencedCodes = []) {
++  const codes = Array.from(markdownText.matchAll(headingRegExp), (m) => m[1]);
++  const { duplicates, outOfOrder } = checkOrderAndDuplicates(codes);
++  const documented = new Set(codes);
++  const missingFromDoc = [...new Set(referencedCodes)]
++    .filter((code) => !documented.has(code));
++  return { codes, duplicates, outOfOrder, missingFromDoc };
++}
++
++/**
++ * Reads each deprecation entry's `added`, `deprecated` and `eol` versions
++ * from its YAML comment, and its `Type:` line. A field that is not given is
++ * `null`. `validTransition` is false when the entry was deprecated before it
++ * was added, reached End-of-Life before it was deprecated, or is End-of-Life
++ * without a `deprecated` version.
++ * @param {string} markdownText
++ * @returns {Array<{
++ *   code: string,
++ *   title: string,
++ *   type: string|null,
++ *   added: string|null,
++ *   deprecated: string|null,
++ *   eol: string|null,
++ *   validTransition: boolean,
++ * }>}
++ */
++export function parseDeprecationLifecycle(markdownText) {
++  return splitEntries(markdownText).map(({ code, title, body }) => {
++    const yaml = yamlCommentRegExp.exec(body)?.[1] ?? '';
++    const type = typeRegExp.exec(body)?.[1] ?? null;
++    const added = readYamlField(yaml, 'added');
++    const deprecated = readYamlField(yaml, 'deprecated');
++    const eol = readYamlField(yaml, 'eol');
++    const validTransition = !(
++      isEarlier(deprecated, added) ||
++      isEarlier(eol, deprecated) ||
++      (type === 'End-of-Life' && deprecated === null)
++    );
++    return { code, title, type, added, deprecated, eol, validTransition };
++  });
++}
++
++/**
++ * Compares two versions of the doc. `added` and `removed` list codes found in
++ * only one of them; `promoted` and `regressions` list codes whose type moved
++ * up or down the Documentation-only < Runtime < End-of-Life ladder. Each array
++ * is sorted.
++ * @param {string} oldMd
++ * @param {string} newMd
++ * @returns {{
++ *   added: string[],
++ *   removed: string[],
++ *   promoted: string[],
++ *   regressions: string[],
++ * }}
++ */
++export function computeDeprecationDiff(oldMd, newMd) {
++  const oldTypes = typesByCode(oldMd);
++  const newTypes = typesByCode(newMd);
++  const kept = [...oldTypes.keys()].filter((code) => newTypes.has(code));
++  const rankChange = (code) => {
++    const before = typeRank(oldTypes.get(code));
++    const after = typeRank(newTypes.get(code));
++    return before === -1 || after === -1 ? 0 : after - before;
++  };
++  return {
++    added: [...newTypes.keys()].filter((code) => !oldTypes.has(code)).sort(),
++    removed: [...oldTypes.keys()].filter((code) => !newTypes.has(code)).sort(),
++    promoted: kept.filter((code) => rankChange(code) > 0).sort(),
++    regressions: kept.filter((code) => rankChange(code) < 0).sort(),
++  };
++}
++
++// Splits the doc into one `{ code, title, body }` per deprecation heading.
++// The body runs up to the next deprecation heading.
++function splitEntries(markdownText) {
++  const headings = [...markdownText.matchAll(headingRegExp)];
++  return headings.map((match, i) => {
++    const start = match.index + match[0].length;
++    const end = headings[i + 1]?.index ?? markdownText.length;
++    return {
++      code: match[1],
++      title: match[2].trim(),
++      body: markdownText.slice(start, end),
++    };
++  });
++}
++
++// Reads a top-level `key: value` line from a YAML comment.
++function readYamlField(yaml, key) {
++  const match = new RegExp(`^${key}:[ \\t]*(\\S+)`, 'm').exec(yaml);
++  return match ? match[1] : null;
++}
++
++function parseVersion(version) {
++  const match = versionRegExp.exec(version ?? '');
++  return match ? match.slice(1, 4).map(Number) : null;
++}
++
++// True when both versions are SemVer versions and `a` is lower than `b`.
++// Versions that cannot be parsed (such as REPLACEME) are not compared.
++function isEarlier(a, b) {
++  const left = parseVersion(a);
++  const right = parseVersion(b);
++  if (left === null || right === null) return false;
++  const i = left.findIndex((part, index) => part !== right[index]);
++  return i !== -1 && left[i] < right[i];
++}
++
++// Position of a type on the deprecation ladder, or -1 for other types such as
++// "Revoked". "Documentation-only (supports `--pending-deprecation`)" counts
++// as Documentation-only.
++function typeRank(type) {
++  if (typeof type !== 'string') return -1;
++  return TYPE_ORDER.findIndex((name) => type === name || type.startsWith(`${name} `));
++}
++
++// Maps each code to the type of its first entry in the doc.
++function typesByCode(markdownText) {
++  const types = new Map();
++  for (const { code, type } of parseDeprecationLifecycle(markdownText)) {
++    if (!types.has(code)) types.set(code, type);
++  }
++  return types;
++}
+diff --git a/tools/eslint-rules/documented-deprecation-codes.js b/tools/eslint-rules/documented-deprecation-codes.js
+index 3317f3c..ad29a50 100644
+--- a/tools/eslint-rules/documented-deprecation-codes.js
++++ b/tools/eslint-rules/documented-deprecation-codes.js
+@@ -2,14 +2,19 @@
+ 
+ const fs = require('fs');
+ const path = require('path');
+-const { isDefiningDeprecation } = require('./rules-utils.js');
++const {
++  isDefiningDeprecation,
++  parseDeprecationNumber,
++} = require('./rules-utils.js');
+ 
+ const patternToMatch = /^DEP\d+$/;
+ 
+ const mdFile = 'doc/api/deprecations.md';
+-const doc = fs.readFileSync(path.resolve(__dirname, '../..', mdFile), 'utf8');
++let doc;
+ 
+ function isInDoc(code) {
++  // Read on first use, so requiring this module for its helpers reads no files.
++  doc ??= fs.readFileSync(path.resolve(__dirname, '../..', mdFile), 'utf8');
+   return doc.includes(`### ${code}:`);
+ }
+ 
+@@ -17,7 +22,38 @@ function getDeprecationCode(node) {
+   return node.expression.arguments[2].value;
+ }
+ 
++/**
++ * Checks `DEP####` codes, in document order, for codes listed more than once
++ * and for codes that come after a higher code. Each code appears at most once
++ * in each result array, in the order it was found. Codes that are not
++ * `DEP####` are not checked for order.
++ * @param {string[]} codes
++ * @returns {{ duplicates: string[], outOfOrder: string[] }}
++ */
++function checkOrderAndDuplicates(codes) {
++  const seen = new Set();
++  const duplicates = new Set();
++  const outOfOrder = new Set();
++  let highest = -Infinity;
++  for (const code of codes) {
++    if (seen.has(code)) {
++      duplicates.add(code);
++      continue;
++    }
++    seen.add(code);
++    const number = parseDeprecationNumber(code);
++    if (number === null) continue;
++    if (number < highest) {
++      outOfOrder.add(code);
++    } else {
++      highest = number;
++    }
++  }
++  return { duplicates: [...duplicates], outOfOrder: [...outOfOrder] };
++}
++
+ module.exports = {
++  checkOrderAndDuplicates,
+   create: function(context) {
+     return {
+       ExpressionStatement: function(node) {
+diff --git a/tools/eslint-rules/rules-utils.js b/tools/eslint-rules/rules-utils.js
+index 346e9d1..0643a09 100644
+--- a/tools/eslint-rules/rules-utils.js
++++ b/tools/eslint-rules/rules-utils.js
+@@ -29,6 +29,30 @@ module.exports.isDefiningError = function(node) {
+          node.expression.arguments.length !== 0;
+ };
+ 
++const deprecationCodeRegExp = /^DEP(\d{4})$/;
++
++/**
++ * Parses a `DEP####` deprecation code into its number.
++ * @param {string} code
++ * @returns {number|null} The number, or null if `code` is not a `DEP####` code.
++ */
++function parseDeprecationNumber(code) {
++  if (typeof code !== 'string') return null;
++  const match = deprecationCodeRegExp.exec(code);
++  return match ? Number(match[1]) : null;
++}
++module.exports.parseDeprecationNumber = parseDeprecationNumber;
++
++/**
++ * Returns true if `code` is a `DEP####` code whose number is between
++ * `min` and `max`, inclusive.
++ * @returns {boolean}
++ */
++module.exports.isDeprecationInRange = function(code, min, max) {
++  const number = parseDeprecationNumber(code);
++  return number !== null && number >= min && number <= max;
++};
++
+ /**
+  * @returns {boolean}
+  */

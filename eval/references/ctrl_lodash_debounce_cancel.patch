@@ -1,0 +1,372 @@
+diff --git a/lodash.js b/lodash.js
+index 6c9a9f2..a0aa115 100644
+--- a/lodash.js
++++ b/lodash.js
+@@ -10121,6 +10121,103 @@
+       return createWrap(func, WRAP_ARY_FLAG, undefined, undefined, undefined, undefined, n);
+     }
+ 
++    /**
++     * Invokes `worker` for each element of `items` with at most `concurrency`
++     * invocations in flight at once, and resolves with the results in the
++     * order of `items`. The `worker` is invoked with two arguments:
++     * (item, index), and may return a promise. The pool rejects as soon as a
++     * `worker` fails or `options.signal` is aborted, and launches no more
++     * items after that. Workers already running are not interrupted.
++     *
++     * @static
++     * @memberOf _
++     * @category Function
++     * @param {number} concurrency The maximum number of workers in flight.
++     * @param {Array} items The items to process.
++     * @param {Function} worker The function invoked per item.
++     * @param {Object} [options={}] The options object.
++     * @param {AbortSignal} [options.signal] The signal that aborts the pool.
++     * @returns {Promise} Returns the promise of the ordered results.
++     * @throws {TypeError} Throws if `worker` is not a function.
++     * @throws {RangeError} Throws if `concurrency` is less than one.
++     * @example
++     *
++     * _.asyncPool(2, ['a.json', 'b.json', 'c.json'], function(url) {
++     *   return fetch(url).then(function(response) { return response.json(); });
++     * });
++     * // => Promise of the three documents, in order, two fetches at a time
++     */
++    function asyncPool(concurrency, items, worker, options) {
++      if (typeof worker != 'function') {
++        throw new TypeError(FUNC_ERROR_TEXT);
++      }
++      concurrency = toInteger(concurrency);
++      if (concurrency < 1) {
++        throw new RangeError('Expected `concurrency` to be at least 1');
++      }
++      var signal = options == null ? undefined : options.signal,
++          values = toArray(items);
++
++      return new Promise(function(resolve, reject) {
++        var active = 0,
++            index = 0,
++            isDone = false,
++            length = values.length,
++            results = Array(length);
++
++        function finish(error, isError) {
++          if (isDone) {
++            return;
++          }
++          isDone = true;
++          if (signal) {
++            signal.removeEventListener('abort', onAbort);
++          }
++          if (isError) {
++            reject(error);
++          } else {
++            resolve(results);
++          }
++        }
++
++        function onAbort() {
++          finish(signal.reason === undefined ? new Error('The operation was aborted') : signal.reason, true);
++        }
++
++        function run(current) {
++          active++;
++          new Promise(function(resolveItem) {
++            resolveItem(worker(values[current], current));
++          }).then(function(value) {
++            active--;
++            results[current] = value;
++            launch();
++          }, function(error) {
++            active--;
++            finish(error, true);
++          });
++        }
++
++        function launch() {
++          while (!isDone && active < concurrency && index < length) {
++            run(index++);
++          }
++          if (!active && index >= length) {
++            finish(undefined, false);
++          }
++        }
++
++        if (signal) {
++          if (signal.aborted) {
++            onAbort();
++            return;
++          }
++          signal.addEventListener('abort', onAbort);
++        }
++        launch();
++      });
++    }
++
+     /**
+      * Creates a function that invokes `func`, with the `this` binding and arguments
+      * of the created function, while it's called less than `n` times. Subsequent
+@@ -10350,7 +10447,8 @@
+      * Creates a debounced function that delays invoking `func` until after `wait`
+      * milliseconds have elapsed since the last time the debounced function was
+      * invoked. The debounced function comes with a `cancel` method to cancel
+-     * delayed `func` invocations and a `flush` method to immediately invoke them.
++     * delayed `func` invocations, a `flush` method to immediately invoke them,
++     * and a `pending` method that returns `true` while the `wait` timer runs.
+      * Provide `options` to indicate whether `func` should be invoked on the
+      * leading and/or trailing edge of the `wait` timeout. The `func` is invoked
+      * with the last arguments provided to the debounced function. Subsequent
+@@ -10493,7 +10591,16 @@
+       }
+ 
+       function flush() {
+-        return timerId === undefined ? result : trailingEdge(now());
++        if (timerId === undefined) {
++          return result;
++        }
++        // Stop the timer so nothing stays scheduled once `pending` is `false`.
++        clearTimeout(timerId);
++        return trailingEdge(now());
++      }
++
++      function pending() {
++        return timerId !== undefined;
+       }
+ 
+       function debounced() {
+@@ -10522,7 +10629,7 @@
+       }
+       debounced.cancel = cancel;
+       debounced.flush = flush;
+-      debounced.pending = function() { return false; };
++      debounced.pending = pending;
+       return debounced;
+     }
+ 
+@@ -10660,6 +10767,123 @@
+     // Expose `MapCache`.
+     memoize.Cache = MapCache;
+ 
++    /**
++     * This method is like `_.memoize` except that its cache is bounded. It
++     * holds at most `maxSize` entries, evicting the least recently used one to
++     * make room, and an entry expires `ttlMs` milliseconds after it is cached,
++     * as measured by `now`. By default the first argument is the cache key;
++     * `resolver` is invoked with the arguments to compute the key instead.
++     *
++     * The memoized function has the methods `has(key)` and `delete(key)`,
++     * which only see entries that have not expired, `clear()`, and `stats()`,
++     * which returns `{ hits, misses, evictions, size }`. Evictions count the
++     * live entries dropped for room, not the expired ones, and `size` counts
++     * the entries that have not expired.
++     *
++     * **Note:** This method needs `Map`.
++     *
++     * @static
++     * @memberOf _
++     * @category Function
++     * @param {Function} func The function to have its output memoized.
++     * @param {Object} [options={}] The options object.
++     * @param {number} [options.maxSize=Infinity] The maximum number of entries.
++     * @param {number} [options.ttlMs=Infinity] The lifetime of an entry.
++     * @param {Function} [options.resolver] The function to resolve the cache key.
++     * @param {Function} [options.now=_.now] The function that returns the time.
++     * @returns {Function} Returns the new memoized function.
++     * @throws {TypeError} Throws if `func`, `resolver`, or `now` is not a function.
++     * @throws {RangeError} Throws if `maxSize` or `ttlMs` is not positive.
++     * @example
++     *
++     * var square = _.memoizeLRU(function(n) { return n * n; }, { 'maxSize': 100, 'ttlMs': 60000 });
++     *
++     * square(4);
++     * // => 16
++     *
++     * square.stats();
++     * // => { 'hits': 0, 'misses': 1, 'evictions': 0, 'size': 1 }
++     */
++    function memoizeLRU(func, options) {
++      options = options == null ? {} : options;
++      var maxSize = options.maxSize == null ? INFINITY : toInteger(options.maxSize),
++          ttlMs = options.ttlMs == null ? INFINITY : toNumber(options.ttlMs),
++          resolver = options.resolver,
++          clock = options.now == null ? now : options.now;
++
++      if (typeof func != 'function' || (resolver != null && typeof resolver != 'function') ||
++          typeof clock != 'function') {
++        throw new TypeError(FUNC_ERROR_TEXT);
++      }
++      if (!(maxSize >= 1) || !(ttlMs > 0)) {
++        throw new RangeError('Expected `maxSize` and `ttlMs` to be positive');
++      }
++      // A `Map` iterates in insertion order, so its first entry is the least
++      // recently used one when every hit is moved to the end.
++      var cache = new Map,
++          hits = 0,
++          misses = 0,
++          evictions = 0;
++
++      function isLive(entry, time) {
++        return entry !== undefined && time < entry.expires;
++      }
++
++      function has(key) {
++        var entry = cache.get(key);
++        if (isLive(entry, clock())) {
++          return true;
++        }
++        cache['delete'](key);
++        return false;
++      }
++
++      function memoized() {
++        var args = arguments,
++            key = resolver ? resolver.apply(this, args) : args[0],
++            time = clock(),
++            entry = cache.get(key);
++
++        cache['delete'](key);
++        if (isLive(entry, time)) {
++          hits++;
++          cache.set(key, entry);
++          return entry.value;
++        }
++        misses++;
++        var value = func.apply(this, args);
++        cache.set(key, { 'expires': time + ttlMs, 'value': value });
++        while (cache.size > maxSize) {
++          var oldest = cache.keys().next().value;
++          if (isLive(cache.get(oldest), time)) {
++            evictions++;
++          }
++          cache['delete'](oldest);
++        }
++        return value;
++      }
++
++      memoized.has = has;
++      memoized['delete'] = function(key) {
++        var isPresent = has(key);
++        cache['delete'](key);
++        return isPresent;
++      };
++      memoized.clear = function() {
++        cache.clear();
++      };
++      memoized.stats = function() {
++        var time = clock();
++        cache.forEach(function(entry, key) {
++          if (!isLive(entry, time)) {
++            cache['delete'](key);
++          }
++        });
++        return { 'hits': hits, 'misses': misses, 'evictions': evictions, 'size': cache.size };
++      };
++      return memoized;
++    }
++
+     /**
+      * Creates a function that negates the result of the predicate `func`. The
+      * `func` predicate is invoked with the `this` binding and arguments of the
+@@ -10841,6 +11065,78 @@
+       return createWrap(func, WRAP_PARTIAL_RIGHT_FLAG, undefined, partials, holders);
+     });
+ 
++    /**
++     * Creates a function that invokes `func` at most `limit` times in any
++     * sliding window of `intervalMs` milliseconds, as measured by `now`. A
++     * call within the limit invokes `func` with the `this` binding and
++     * arguments of the call and returns its result. A call over the limit
++     * does not invoke `func` and returns `undefined`. An invocation stops
++     * counting `intervalMs` milliseconds after it was made.
++     *
++     * The limited function has a `remaining` method that returns how many
++     * calls the current window still allows, and a `reset` method that
++     * forgets every invocation.
++     *
++     * @static
++     * @memberOf _
++     * @category Function
++     * @param {Function} func The function to rate limit.
++     * @param {Object} options The options object.
++     * @param {number} options.limit The maximum invocations per window.
++     * @param {number} options.intervalMs The length of the window.
++     * @param {Function} [options.now=_.now] The function that returns the time.
++     * @returns {Function} Returns the new rate limited function.
++     * @throws {TypeError} Throws if `func` or `now` is not a function.
++     * @throws {RangeError} Throws if `limit` or `intervalMs` is not positive.
++     * @example
++     *
++     * var send = _.rateLimit(sendMessage, { 'limit': 5, 'intervalMs': 1000 });
++     *
++     * send('hello');
++     * send.remaining();
++     * // => 4
++     */
++    function rateLimit(func, options) {
++      options = options == null ? {} : options;
++      var limit = toInteger(options.limit),
++          intervalMs = toNumber(options.intervalMs),
++          clock = options.now == null ? now : options.now,
++          // The times of the invocations in the window, oldest first.
++          calls = [];
++
++      if (typeof func != 'function' || typeof clock != 'function') {
++        throw new TypeError(FUNC_ERROR_TEXT);
++      }
++      if (!(limit >= 1) || !(intervalMs > 0)) {
++        throw new RangeError('Expected `limit` and `intervalMs` to be positive');
++      }
++
++      function expire(time) {
++        while (calls.length && calls[0] + intervalMs <= time) {
++          calls.shift();
++        }
++      }
++
++      function limited() {
++        var time = clock();
++        expire(time);
++        if (calls.length >= limit) {
++          return undefined;
++        }
++        calls.push(time);
++        return func.apply(this, arguments);
++      }
++
++      limited.remaining = function() {
++        expire(clock());
++        return limit - calls.length;
++      };
++      limited.reset = function() {
++        calls = [];
++      };
++      return limited;
++    }
++
+     /**
+      * Creates a function that invokes `func` with arguments arranged according
+      * to the specified `indexes` where the argument value at the first index is
+@@ -16737,6 +17033,7 @@
+     lodash.matches = matches;
+     lodash.matchesProperty = matchesProperty;
+     lodash.memoize = memoize;
++    lodash.memoizeLRU = memoizeLRU;
+     lodash.merge = merge;
+     lodash.mergeWith = mergeWith;
+     lodash.method = method;
+@@ -16766,6 +17063,7 @@
+     lodash.pullAt = pullAt;
+     lodash.range = range;
+     lodash.rangeRight = rangeRight;
++    lodash.rateLimit = rateLimit;
+     lodash.rearg = rearg;
+     lodash.reject = reject;
+     lodash.remove = remove;
+@@ -16833,6 +17131,7 @@
+ 
+     // Add methods that return unwrapped values in chain sequences.
+     lodash.add = add;
++    lodash.asyncPool = asyncPool;
+     lodash.attempt = attempt;
+     lodash.camelCase = camelCase;
+     lodash.capitalize = capitalize;

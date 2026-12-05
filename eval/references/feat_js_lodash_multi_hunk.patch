@@ -1,0 +1,91 @@
+diff --git a/lodash.js b/lodash.js
+index 9bce065..d1b35d9 100644
+--- a/lodash.js
++++ b/lodash.js
+@@ -6951,6 +6951,70 @@
+       return result;
+     }
+ 
++    /**
++     * Splits `array` into consecutive non-empty groups of elements for which
++     * `predicate` returns the same value.
++     *
++     * @static
++     * @memberOf _
++     * @category Array
++     * @param {Array} array The array to split.
++     * @param {Function} [predicate=_.identity] The function invoked per element.
++     * @returns {Array} Returns the new array of groups.
++     * @example
++     *
++     * _.chunkBy(['a', 'aa', 'b', 'ccc', 'ddd'], function(s) { return s.length; });
++     * // => [['a'], ['aa'], ['b'], ['ccc', 'ddd']]
++     */
++    function chunkBy(array, predicate) {
++      var length = array == null ? 0 : array.length;
++      if (!length) {
++        return [];
++      }
++      predicate = getIteratee(predicate, 3);
++      var group = [array[0]],
++          key = predicate(array[0], 0, array),
++          result = [group];
++
++      for (var index = 1; index < length; index++) {
++        var value = array[index],
++            computed = predicate(value, index, array);
++
++        if (eq(computed, key)) {
++          group.push(value);
++        } else {
++          group = [value];
++          key = computed;
++          result.push(group);
++        }
++      }
++      return result;
++    }
++
++    /**
++     * Splits `array` into two arrays at `index`: the elements before it and
++     * the elements from it on. `index` is clamped to `[0, array.length]`.
++     *
++     * @static
++     * @memberOf _
++     * @category Array
++     * @param {Array} array The array to split.
++     * @param {number} index The index to split at.
++     * @returns {Array} Returns `[left, right]`.
++     * @example
++     *
++     * _.partitionAt([1, 2, 3, 4], 2);
++     * // => [[1, 2], [3, 4]]
++     */
++    function partitionAt(array, index) {
++      var length = array == null ? 0 : array.length;
++      if (!length) {
++        return [[], []];
++      }
++      index = baseClamp(toInteger(index), 0, length);
++      return [baseSlice(array, 0, index), baseSlice(array, index, length)];
++    }
++
+     /**
+      * Creates an array with all falsey values removed. The values `false`, `null`,
+      * `0`, `-0`, `0n`, `""`, `undefined`, and `NaN` are falsy.
+@@ -16683,6 +16747,7 @@
+     lodash.castArray = castArray;
+     lodash.chain = chain;
+     lodash.chunk = chunk;
++    lodash.chunkBy = chunkBy;
+     lodash.compact = compact;
+     lodash.concat = concat;
+     lodash.cond = cond;
+@@ -16754,6 +16819,7 @@
+     lodash.partial = partial;
+     lodash.partialRight = partialRight;
+     lodash.partition = partition;
++    lodash.partitionAt = partitionAt;
+     lodash.pick = pick;
+     lodash.pickBy = pickBy;
+     lodash.property = property;

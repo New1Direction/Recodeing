@@ -1,0 +1,241 @@
+diff --git a/src/markupsafe/__init__.py b/src/markupsafe/__init__.py
+index 05a3e60..1eccd5a 100644
+--- a/src/markupsafe/__init__.py
++++ b/src/markupsafe/__init__.py
+@@ -237,6 +237,43 @@ class Markup(str):
+         # unescape the processed value using the current class
+         return self.__class__(value).unescape()
+ 
++    @classmethod
++    def sanitize_html(
++        cls,
++        html: str,
++        allowed_tags: set[str] | None = None,
++        allowed_attrs: dict[str, set[str]] | None = None,
++    ) -> te.Self:
++        """Clean untrusted HTML so it is safe to insert, keeping only
++        allowed tags and attributes.
++
++        >>> Markup.sanitize_html('<p onclick="x()">Hi <em>there</em><img src=x>')
++        Markup('<p>Hi <em>there</em></p>')
++
++        -   Tags that are not allowed are removed, but their text is
++            kept. ``script`` and ``style`` elements are always removed
++            together with their text.
++        -   Attributes that are not allowed are removed, as are ``on*``
++            event attributes, even if allowed, and values with a
++            ``javascript:``, ``vbscript:`` or ``data:text/html`` URL,
++            however they are spaced or encoded.
++        -   Text and attribute values are escaped.
++        -   Elements left open are closed at the end, newest first.
++
++        Comments, doctypes, and processing instructions are removed.
++
++        :param html: The HTML to clean.
++        :param allowed_tags: The tag names to keep. Defaults to a set of
++            basic text formatting tags.
++        :param allowed_attrs: The attribute names to keep, by tag name.
++            Names in the ``"*"`` entry are kept on every allowed tag.
++            Defaults to ``title`` on every tag and ``href`` on ``a``.
++            A given value replaces the default, it is not merged.
++        """
++        from ._sanitize import sanitize_html
++
++        return cls(sanitize_html(html, allowed_tags, allowed_attrs, cls.escape))
++
+     @classmethod
+     def escape(cls, s: t.Any, /) -> te.Self:
+         """Escape a string. Calls :func:`escape` and ensures that for
+diff --git a/src/markupsafe/_native.py b/src/markupsafe/_native.py
+index cab9265..d42a852 100644
+--- a/src/markupsafe/_native.py
++++ b/src/markupsafe/_native.py
+@@ -3,6 +3,6 @@ def _escape_inner(s: str, /) -> str:
+         s.replace("&", "&amp;")
+         .replace(">", "&gt;")
+         .replace("<", "&lt;")
+-        .replace("'", "'")  # TRAP_QUOTE
++        .replace("'", "&#39;")
+         .replace('"', "&#34;")  # CONCURRENT_ESCAPE_AUDIT
+     )
+diff --git a/src/markupsafe/_sanitize.py b/src/markupsafe/_sanitize.py
+new file mode 100644
+index 0000000..2a670db
+--- /dev/null
++++ b/src/markupsafe/_sanitize.py
+@@ -0,0 +1,175 @@
++"""An allow-list HTML sanitizer for :meth:`Markup.sanitize_html`."""
++
++from __future__ import annotations
++
++import collections.abc as cabc
++import re
++from html.parser import HTMLParser
++
++#: Tags kept when ``allowed_tags`` is not given.
++DEFAULT_ALLOWED_TAGS: frozenset[str] = frozenset(
++    (
++        "a",
++        "abbr",
++        "b",
++        "blockquote",
++        "br",
++        "code",
++        "em",
++        "i",
++        "li",
++        "ol",
++        "p",
++        "pre",
++        "span",
++        "strong",
++        "ul",
++    )
++)
++
++#: Attributes kept when ``allowed_attrs`` is not given. The ``"*"``
++#: entry applies to every tag.
++DEFAULT_ALLOWED_ATTRS: cabc.Mapping[str, frozenset[str]] = {
++    "*": frozenset(("title",)),
++    "a": frozenset(("href",)),
++}
++
++#: Tags removed together with their content, even if allowed.
++_DROP_CONTENT_TAGS = frozenset(("script", "style"))
++
++#: Tags that have no content and no end tag.
++_VOID_TAGS = frozenset(
++    (
++        "area",
++        "base",
++        "br",
++        "col",
++        "embed",
++        "hr",
++        "img",
++        "input",
++        "link",
++        "meta",
++        "param",
++        "source",
++        "track",
++        "wbr",
++    )
++)
++
++# Browsers ignore whitespace and control characters in a URL scheme, so
++# "java\tscript:" still runs. They are removed before the check.
++_URL_IGNORED_RE = re.compile(r"[\s\x00-\x20\x7f-\x9f]+")
++_DANGEROUS_URL_PREFIXES = ("javascript:", "vbscript:", "data:text/html")
++
++
++def _is_dangerous_url(value: str) -> bool:
++    """Whether an attribute value, with entities already decoded, is a
++    URL that runs script.
++    """
++    return _URL_IGNORED_RE.sub("", value).lower().startswith(_DANGEROUS_URL_PREFIXES)
++
++
++class _Sanitizer(HTMLParser):
++    def __init__(
++        self,
++        allowed_tags: cabc.Set[str],
++        allowed_attrs: cabc.Mapping[str, cabc.Set[str]],
++        escape: cabc.Callable[[str], str],
++    ) -> None:
++        # Decode entities in text, so each piece is escaped exactly once.
++        super().__init__(convert_charrefs=True)
++        self._allowed_tags = allowed_tags
++        self._allowed_attrs = allowed_attrs
++        self._escape = escape
++        self._parts: list[str] = []
++        self._open_tags: list[str] = []
++        self._dropping: str | None = None
++
++    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
++        if tag in _DROP_CONTENT_TAGS:
++            self._dropping = tag
++        elif self._dropping is None and tag in self._allowed_tags:
++            self._parts.append(self._start_tag(tag, attrs))
++
++            if tag not in _VOID_TAGS:
++                self._open_tags.append(tag)
++
++    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
++        # HTML ignores the "/" in "<b/>", so it starts an element like
++        # "<b>". Closing it here keeps the output balanced.
++        self.handle_starttag(tag, attrs)
++
++        if self._open_tags and self._open_tags[-1] == tag:
++            self.handle_endtag(tag)
++
++    def handle_endtag(self, tag: str) -> None:
++        if tag == self._dropping:
++            self._dropping = None
++            return
++
++        if tag not in self._open_tags:
++            # A disallowed or stray end tag.
++            return
++
++        # Close the elements opened inside this one first.
++        while (name := self._open_tags.pop()) != tag:
++            self._parts.append(f"</{name}>")
++
++        self._parts.append(f"</{tag}>")
++
++    def handle_data(self, data: str) -> None:
++        if self._dropping is None:
++            self._parts.append(self._escape(data))
++
++    def _start_tag(self, tag: str, attrs: list[tuple[str, str | None]]) -> str:
++        allowed = self._allowed_attrs.get("*", frozenset()) | self._allowed_attrs.get(
++            tag, frozenset()
++        )
++        parts = [tag]
++
++        for name, value in attrs:
++            if name not in allowed or name.startswith("on"):
++                continue
++
++            if value is None:
++                parts.append(name)
++            elif not _is_dangerous_url(value):
++                parts.append(f'{name}="{self._escape(value)}"')
++
++        return f"<{' '.join(parts)}>"
++
++    def result(self) -> str:
++        """The sanitized HTML, with unclosed elements closed, newest
++        first.
++        """
++        end_tags = [f"</{name}>" for name in reversed(self._open_tags)]
++        return "".join([*self._parts, *end_tags])
++
++
++def sanitize_html(
++    html: str,
++    allowed_tags: cabc.Set[str] | None,
++    allowed_attrs: cabc.Mapping[str, cabc.Set[str]] | None,
++    escape: cabc.Callable[[str], str],
++) -> str:
++    """Return ``html`` with only allowed tags and attributes, escaping
++    text and attribute values with ``escape``.
++    """
++    if allowed_tags is None:
++        allowed_tags = DEFAULT_ALLOWED_TAGS
++
++    if allowed_attrs is None:
++        allowed_attrs = DEFAULT_ALLOWED_ATTRS
++
++    parser = _Sanitizer(
++        frozenset(tag.lower() for tag in allowed_tags),
++        {
++            tag.lower(): frozenset(name.lower() for name in names)
++            for tag, names in allowed_attrs.items()
++        },
++        escape,
++    )
++    parser.feed(html)
++    parser.close()
++    return parser.result()

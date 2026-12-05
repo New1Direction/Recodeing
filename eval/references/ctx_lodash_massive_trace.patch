@@ -1,0 +1,622 @@
+diff --git a/audit_summary.json b/audit_summary.json
+new file mode 100644
+index 0000000..0f5e329
+--- /dev/null
++++ b/audit_summary.json
+@@ -0,0 +1 @@
++{"fixed_functions": ["chunk", "compact", "flatten", "head"], "total_fixed": 4}
+diff --git a/lodash.js b/lodash.js
+index 82b2782..1ad1a62 100644
+--- a/lodash.js
++++ b/lodash.js
+@@ -207,6 +207,16 @@
+   /** Used to detect unsigned integer values. */
+   var reIsUint = /^(?:0|[1-9]\d*)$/;
+ 
++  /**
++   * Used to match [JSON Pointer](https://tools.ietf.org/html/rfc6901) escapes,
++   * invalid escapes, and the characters that must be escaped.
++   */
++  var reJsonPointerBadEscape = /~(?:[^01]|$)/,
++      reJsonPointerEscapedSlash = /~1/g,
++      reJsonPointerEscapedTilde = /~0/g,
++      reJsonPointerSlash = /\//g,
++      reJsonPointerTilde = /~/g;
++
+   /** Used to match Latin Unicode letters (excluding mathematical operators). */
+   var reLatin = /[\xc0-\xd6\xd8-\xf6\xf8-\xff\u0100-\u017f]/g;
+ 
+@@ -6489,6 +6499,429 @@
+       return value === value && !isObject(value);
+     }
+ 
++    /**
++     * Gets the index that the JSON Pointer reference `token` names in `array`.
++     * The `-` token, which names the end of the array, and the index equal to
++     * the array length are only valid as insertion points.
++     *
++     * @private
++     * @param {Array} array The array to index.
++     * @param {string} token The reference token.
++     * @param {string} pointer The JSON Pointer, for error messages.
++     * @param {boolean} [isInsert] Specify that `token` names an insertion point.
++     * @returns {number} Returns the index.
++     * @throws {Error} Throws if `token` is not a valid index of `array`.
++     */
++    function jsonArrayIndex(array, token, pointer, isInsert) {
++      var length = array.length;
++      if (isInsert && token == '-') {
++        return length;
++      }
++      var index = reIsUint.test(token) ? +token : -1;
++      if (index < 0 || index > length || (index == length && !isInsert)) {
++        throw new Error('JSON Pointer "' + pointer + '" has no array index "' + token + '"');
++      }
++      return index;
++    }
++
++    /**
++     * Gets the member of `container` that the reference `token` names.
++     *
++     * @private
++     * @param {*} container The object or array to query.
++     * @param {string} token The reference token.
++     * @param {string} pointer The JSON Pointer, for error messages.
++     * @returns {*} Returns the member value.
++     * @throws {Error} Throws if the member does not exist.
++     */
++    function jsonChild(container, token, pointer) {
++      if (isArray(container)) {
++        return container[jsonArrayIndex(container, token, pointer)];
++      }
++      if (isObject(container) && hasOwnProperty.call(container, token)) {
++        return container[token];
++      }
++      throw new Error('JSON Pointer "' + pointer + '" does not exist');
++    }
++
++    /**
++     * The base implementation of `_.diffObjects`. Objects are compared key by
++     * key and arrays index by index, and every other difference becomes a
++     * `replace` operation.
++     *
++     * @private
++     * @param {*} value The source value.
++     * @param {*} other The target value.
++     * @param {Array} tokens The reference tokens of the current location.
++     * @param {Array} result The operations to append to.
++     * @returns {Array} Returns `result`.
++     */
++    function jsonDiff(value, other, tokens, result) {
++      if (isArray(value) && isArray(other)) {
++        jsonDiffArrays(value, other, tokens, result);
++      } else if (isPlainObject(value) && isPlainObject(other)) {
++        jsonDiffObjects(value, other, tokens, result);
++      } else if (!isEqual(value, other)) {
++        result.push({ 'op': 'replace', 'path': jsonPointerString(tokens), 'value': cloneDeep(other) });
++      }
++      return result;
++    }
++
++    /**
++     * A specialized version of `jsonDiff` for arrays.
++     *
++     * @private
++     * @param {Array} array The source array.
++     * @param {Array} other The target array.
++     * @param {Array} tokens The reference tokens of the arrays.
++     * @param {Array} result The operations to append to.
++     */
++    function jsonDiffArrays(array, other, tokens, result) {
++      var length = array.length,
++          otherLength = other.length,
++          common = nativeMin(length, otherLength),
++          index = -1;
++
++      while (++index < common) {
++        jsonDiff(array[index], other[index], tokens.concat(index), result);
++      }
++      // Remove extra elements from the end, so lower indexes stay valid.
++      index = length;
++      while (index > otherLength) {
++        index--;
++        result.push({ 'op': 'remove', 'path': jsonPointerString(tokens.concat(index)) });
++      }
++      while (index < otherLength) {
++        result.push({ 'op': 'add', 'path': jsonPointerString(tokens.concat(index)), 'value': cloneDeep(other[index]) });
++        index++;
++      }
++    }
++
++    /**
++     * A specialized version of `jsonDiff` for plain objects.
++     *
++     * @private
++     * @param {Object} object The source object.
++     * @param {Object} other The target object.
++     * @param {Array} tokens The reference tokens of the objects.
++     * @param {Array} result The operations to append to.
++     */
++    function jsonDiffObjects(object, other, tokens, result) {
++      arrayEach(keys(object), function(key) {
++        if (hasOwnProperty.call(other, key)) {
++          jsonDiff(object[key], other[key], tokens.concat(key), result);
++        } else {
++          result.push({ 'op': 'remove', 'path': jsonPointerString(tokens.concat(key)) });
++        }
++      });
++      arrayEach(keys(other), function(key) {
++        if (!hasOwnProperty.call(object, key)) {
++          result.push({ 'op': 'add', 'path': jsonPointerString(tokens.concat(key)), 'value': cloneDeep(other[key]) });
++        }
++      });
++    }
++
++    /**
++     * Applies a JSON Patch `add` to the working document of `state`.
++     *
++     * @private
++     * @param {Object} state The patch state.
++     * @param {Array} tokens The reference tokens of `pointer`.
++     * @param {string} pointer The target location.
++     * @param {*} value The value to add.
++     * @returns {Array} Returns the operations that undo this one.
++     */
++    function jsonPatchAdd(state, tokens, pointer, value) {
++      if (!tokens.length) {
++        return jsonPatchSetRoot(state, value);
++      }
++      var parent = jsonPointerParent(state.document, tokens, pointer),
++          key = last(tokens);
++
++      if (isArray(parent)) {
++        var index = jsonArrayIndex(parent, key, pointer, true);
++        parent.splice(index, 0, value);
++        return [{ 'op': 'remove', 'path': jsonPointerString(baseSlice(tokens, 0, -1).concat(index)) }];
++      }
++      var undo = hasOwnProperty.call(parent, key)
++        ? { 'op': 'replace', 'path': pointer, 'value': cloneDeep(parent[key]) }
++        : { 'op': 'remove', 'path': pointer };
++
++      baseAssignValue(parent, key, value);
++      return [undo];
++    }
++
++    /**
++     * Applies a JSON Patch `copy` to the working document of `state`.
++     *
++     * @private
++     * @param {Object} state The patch state.
++     * @param {string} from The source location.
++     * @param {Array} tokens The reference tokens of `pointer`.
++     * @param {string} pointer The target location.
++     * @returns {Array} Returns the operations that undo this one.
++     */
++    function jsonPatchCopy(state, from, tokens, pointer) {
++      var value = jsonPointerGet(state.document, jsonPointerParse(from), from);
++      return jsonPatchAdd(state, tokens, pointer, cloneDeep(value));
++    }
++
++    /**
++     * Applies a JSON Patch `move` to the working document of `state`.
++     *
++     * @private
++     * @param {Object} state The patch state.
++     * @param {string} from The source location.
++     * @param {Array} tokens The reference tokens of `pointer`.
++     * @param {string} pointer The target location.
++     * @returns {Array} Returns the operations that undo this one.
++     */
++    function jsonPatchMove(state, from, tokens, pointer) {
++      var fromTokens = jsonPointerParse(from),
++          value = jsonPointerGet(state.document, fromTokens, from);
++
++      if (from === pointer) {
++        return [];
++      }
++      if (pointer.indexOf(from + '/') === 0) {
++        throw new Error('JSON Patch cannot move "' + from + '" into its own child "' + pointer + '"');
++      }
++      var undoRemove = jsonPatchRemove(state, fromTokens, from);
++      return jsonPatchAdd(state, tokens, pointer, value).concat(undoRemove);
++    }
++
++    /**
++     * Applies one JSON Patch operation to the working document of `state`.
++     *
++     * @private
++     * @param {Object} state The patch state.
++     * @param {Object} operation The operation to apply.
++     * @returns {Array} Returns the operations that undo this one.
++     * @throws {Error} Throws if the operation is invalid or fails.
++     */
++    function jsonPatchOperation(state, operation) {
++      if (!isObjectLike(operation)) {
++        throw new TypeError('Expected a JSON Patch operation object');
++      }
++      var op = operation.op,
++          pointer = operation.path,
++          tokens = jsonPointerParse(pointer);
++
++      switch (op) {
++        case 'add':
++          return jsonPatchAdd(state, tokens, pointer, jsonPatchValue(operation));
++        case 'copy':
++          return jsonPatchCopy(state, operation.from, tokens, pointer);
++        case 'move':
++          return jsonPatchMove(state, operation.from, tokens, pointer);
++        case 'remove':
++          return jsonPatchRemove(state, tokens, pointer);
++        case 'replace':
++          return jsonPatchReplace(state, tokens, pointer, jsonPatchValue(operation));
++        case 'test':
++          return jsonPatchTest(state, tokens, pointer, jsonPatchValue(operation));
++      }
++      throw new Error('Unknown JSON Patch operation "' + toString(op) + '"');
++    }
++
++    /**
++     * Applies a JSON Patch `remove` to the working document of `state`.
++     *
++     * @private
++     * @param {Object} state The patch state.
++     * @param {Array} tokens The reference tokens of `pointer`.
++     * @param {string} pointer The target location.
++     * @returns {Array} Returns the operations that undo this one.
++     */
++    function jsonPatchRemove(state, tokens, pointer) {
++      if (!tokens.length) {
++        throw new Error('JSON Patch cannot remove the document root');
++      }
++      var parent = jsonPointerParent(state.document, tokens, pointer),
++          key = last(tokens),
++          value = jsonChild(parent, key, pointer);
++
++      if (isArray(parent)) {
++        parent.splice(+key, 1);
++      } else {
++        delete parent[key];
++      }
++      return [{ 'op': 'add', 'path': pointer, 'value': cloneDeep(value) }];
++    }
++
++    /**
++     * Applies a JSON Patch `replace` to the working document of `state`.
++     *
++     * @private
++     * @param {Object} state The patch state.
++     * @param {Array} tokens The reference tokens of `pointer`.
++     * @param {string} pointer The target location.
++     * @param {*} value The replacement value.
++     * @returns {Array} Returns the operations that undo this one.
++     */
++    function jsonPatchReplace(state, tokens, pointer, value) {
++      if (!tokens.length) {
++        return jsonPatchSetRoot(state, value);
++      }
++      var parent = jsonPointerParent(state.document, tokens, pointer),
++          key = last(tokens),
++          undo = { 'op': 'replace', 'path': pointer, 'value': cloneDeep(jsonChild(parent, key, pointer)) };
++
++      baseAssignValue(parent, key, value);
++      return [undo];
++    }
++
++    /**
++     * Applies a JSON Patch to a deep clone of `document`, so `document` is
++     * never changed and a failed operation leaves nothing half applied. The
++     * undo operations hold clones of the values they restore, so later
++     * operations cannot change them.
++     *
++     * @private
++     * @param {*} document The document to patch.
++     * @param {Array} operations The operations to apply in order.
++     * @returns {Object} Returns the patched `document` and the `inverse`
++     *  operations that turn it back into the original.
++     * @throws {Error} Throws if any operation is invalid or fails.
++     */
++    function jsonPatchRun(document, operations) {
++      if (!isArray(operations)) {
++        throw new TypeError('Expected an array of JSON Patch operations');
++      }
++      var state = { 'document': cloneDeep(document) },
++          undos = arrayMap(operations, function(operation) {
++            return jsonPatchOperation(state, operation);
++          });
++
++      return { 'document': state.document, 'inverse': baseFlatten(undos.reverse(), 1) };
++    }
++
++    /**
++     * Replaces the whole working document of `state` with `value`.
++     *
++     * @private
++     * @param {Object} state The patch state.
++     * @param {*} value The new document.
++     * @returns {Array} Returns the operations that undo this one.
++     */
++    function jsonPatchSetRoot(state, value) {
++      var undo = { 'op': 'replace', 'path': '', 'value': cloneDeep(state.document) };
++      state.document = value;
++      return [undo];
++    }
++
++    /**
++     * Applies a JSON Patch `test` to the working document of `state`.
++     *
++     * @private
++     * @param {Object} state The patch state.
++     * @param {Array} tokens The reference tokens of `pointer`.
++     * @param {string} pointer The location to test.
++     * @param {*} value The expected value.
++     * @returns {Array} Returns the operations that undo this one, which repeat
++     *  the test.
++     * @throws {Error} Throws if the value at `pointer` is not equal to `value`.
++     */
++    function jsonPatchTest(state, tokens, pointer, value) {
++      if (!isEqual(jsonPointerGet(state.document, tokens, pointer), value)) {
++        throw new Error('JSON Patch test failed at "' + pointer + '"');
++      }
++      return [{ 'op': 'test', 'path': pointer, 'value': value }];
++    }
++
++    /**
++     * Gets a deep clone of the `value` member of a JSON Patch operation, which
++     * the `add`, `replace`, and `test` operations require.
++     *
++     * @private
++     * @param {Object} operation The operation.
++     * @returns {*} Returns the cloned value.
++     * @throws {Error} Throws if `operation` has no `value` member.
++     */
++    function jsonPatchValue(operation) {
++      if (!hasOwnProperty.call(operation, 'value')) {
++        throw new Error('JSON Patch "' + operation.op + '" operation needs a value');
++      }
++      return cloneDeep(operation.value);
++    }
++
++    /**
++     * Gets the value at the location `tokens` of `document`.
++     *
++     * @private
++     * @param {*} document The document to query.
++     * @param {Array} tokens The reference tokens of `pointer`.
++     * @param {string} pointer The JSON Pointer, for error messages.
++     * @returns {*} Returns the value.
++     * @throws {Error} Throws if the location does not exist.
++     */
++    function jsonPointerGet(document, tokens, pointer) {
++      return arrayReduce(tokens, function(value, token) {
++        return jsonChild(value, token, pointer);
++      }, document);
++    }
++
++    /**
++     * Gets the object or array that holds the location `tokens` of `document`.
++     *
++     * @private
++     * @param {*} document The document to query.
++     * @param {Array} tokens The reference tokens of `pointer`.
++     * @param {string} pointer The JSON Pointer, for error messages.
++     * @returns {Array|Object} Returns the parent.
++     * @throws {Error} Throws if the parent does not exist.
++     */
++    function jsonPointerParent(document, tokens, pointer) {
++      var parent = jsonPointerGet(document, baseSlice(tokens, 0, -1), pointer);
++      if (!isObject(parent)) {
++        throw new Error('JSON Pointer "' + pointer + '" has no parent object or array');
++      }
++      return parent;
++    }
++
++    /**
++     * Parses the [JSON Pointer](https://tools.ietf.org/html/rfc6901) `pointer`
++     * into unescaped reference tokens. Tokens that could reach an object
++     * prototype, i.e. `__proto__`, `constructor`, and `prototype`, are refused.
++     *
++     * @private
++     * @param {string} pointer The JSON Pointer to parse.
++     * @returns {Array} Returns the reference tokens.
++     * @throws {Error} Throws if `pointer` is invalid or unsafe.
++     */
++    function jsonPointerParse(pointer) {
++      if (typeof pointer != 'string') {
++        throw new TypeError('Expected a JSON Pointer string');
++      }
++      if (pointer === '') {
++        return [];
++      }
++      if (pointer.charAt(0) != '/' || reJsonPointerBadEscape.test(pointer)) {
++        throw new SyntaxError('Invalid JSON Pointer "' + pointer + '"');
++      }
++      return arrayMap(pointer.slice(1).split('/'), function(token) {
++        token = token.replace(reJsonPointerEscapedSlash, '/').replace(reJsonPointerEscapedTilde, '~');
++        if (token == '__proto__' || token == 'constructor' || token == 'prototype') {
++          throw new Error('Unsafe JSON Pointer "' + pointer + '": prototype access is forbidden');
++        }
++        return token;
++      });
++    }
++
++    /**
++     * Converts reference `tokens` to a JSON Pointer, escaping `~` and `/`.
++     *
++     * @private
++     * @param {Array} tokens The reference tokens.
++     * @returns {string} Returns the JSON Pointer.
++     */
++    function jsonPointerString(tokens) {
++      return arrayReduce(tokens, function(pointer, token) {
++        token = toString(token).replace(reJsonPointerTilde, '~0').replace(reJsonPointerSlash, '~1');
++        return pointer + '/' + token;
++      }, '');
++    }
++
+     /**
+      * A specialized version of `matchesProperty` for source values suitable
+      * for strict equality comparisons, i.e. `===`.
+@@ -6935,7 +7368,7 @@
+       if ((guard ? isIterateeCall(array, size, guard) : size === undefined)) {
+         size = 1;
+       } else {
+-        size = toInteger(size);
++        size = nativeMax(toInteger(size), 0);
+       }
+       var length = array == null ? 0 : array.length;
+       if (!length || size < 1) {
+@@ -6974,7 +7407,7 @@
+ 
+       while (++index < length) {
+         var value = array[index];
+-        if (true) {
++        if (value) {
+           result[resIndex++] = value;
+         }
+       }
+@@ -7419,7 +7852,7 @@
+      */
+     function flatten(array) {
+       var length = array == null ? 0 : array.length;
+-      return length ? baseFlatten(array, 0) : [];
++      return length ? baseFlatten(array, 1) : [];
+     }
+ 
+     /**
+@@ -7516,7 +7949,7 @@
+      * // => undefined
+      */
+     function head(array) {
+-      return undefined;
++      return (array && array.length) ? array[0] : undefined;
+     }
+ 
+     /**
+@@ -12659,6 +13092,39 @@
+ 
+     /*------------------------------------------------------------------------*/
+ 
++    /**
++     * Applies the [JSON Patch](https://tools.ietf.org/html/rfc6902) `operations`
++     * to `document` and returns the result. The `add`, `remove`, `replace`,
++     * `move`, `copy`, and `test` operations are supported, paths are
++     * [JSON Pointers](https://tools.ietf.org/html/rfc6901) with `~0` and `~1`
++     * escapes, and `-` names the end of an array. The patch is atomic: it is
++     * applied to a deep clone, so `document` is never changed, and if any
++     * operation fails, such as a failed `test`, an error is thrown and no
++     * result is returned. Paths that reach `__proto__`, `constructor`, or
++     * `prototype` are refused.
++     *
++     * @static
++     * @memberOf _
++     * @category Object
++     * @param {*} document The document to patch.
++     * @param {Array} operations The operations to apply in order.
++     * @returns {*} Returns the patched document.
++     * @throws {Error} Throws if any operation is invalid or fails.
++     * @example
++     *
++     * _.applyJsonPatch({ 'a': [1] }, [
++     *   { 'op': 'add', 'path': '/a/-', 'value': 2 },
++     *   { 'op': 'copy', 'from': '/a', 'path': '/b' }
++     * ]);
++     * // => { 'a': [1, 2], 'b': [1, 2] }
++     *
++     * _.applyJsonPatch({ 'a': 1 }, [{ 'op': 'test', 'path': '/a', 'value': 2 }]);
++     * // => throws Error
++     */
++    function applyJsonPatch(document, operations) {
++      return jsonPatchRun(document, operations).document;
++    }
++
+     /**
+      * Assigns own enumerable string keyed properties of source objects to the
+      * destination object. Source objects are applied from left to right.
+@@ -12937,6 +13403,30 @@
+       return apply(mergeWith, undefined, args);
+     });
+ 
++    /**
++     * Creates the [JSON Patch](https://tools.ietf.org/html/rfc6902) operations
++     * that turn `object` into `other`. Plain objects are compared key by key
++     * and arrays index by index; any other difference is a `replace`. Values
++     * in the operations are deep clones, so neither input is shared.
++     *
++     * @static
++     * @memberOf _
++     * @category Object
++     * @param {*} object The source document.
++     * @param {*} other The target document.
++     * @returns {Array} Returns the new array of operations.
++     * @example
++     *
++     * _.diffObjects({ 'a': 1, 'b': [1] }, { 'a': 2, 'b': [1, 2] });
++     * // => [
++     * //   { 'op': 'replace', 'path': '/a', 'value': 2 },
++     * //   { 'op': 'add', 'path': '/b/1', 'value': 2 }
++     * // ]
++     */
++    function diffObjects(object, other) {
++      return jsonDiff(object, other, [], []);
++    }
++
+     /**
+      * This method is like `_.find` except that it returns the key of the first
+      * element `predicate` returns truthy for instead of the element itself.
+@@ -13354,6 +13844,32 @@
+       }
+     }, getIteratee);
+ 
++    /**
++     * Creates the [JSON Patch](https://tools.ietf.org/html/rfc6902) operations
++     * that undo `operations`: applied to the result of applying `operations`
++     * to `document`, they give back `document`. The `operations` are applied
++     * to a deep clone of `document` to work out the values they replace, so
++     * an error is thrown if they do not apply.
++     *
++     * @static
++     * @memberOf _
++     * @category Object
++     * @param {*} document The document `operations` apply to.
++     * @param {Array} operations The operations to invert.
++     * @returns {Array} Returns the new array of inverse operations.
++     * @throws {Error} Throws if any operation is invalid or fails.
++     * @example
++     *
++     * var object = { 'a': 1 };
++     * var patch = [{ 'op': 'replace', 'path': '/a', 'value': 2 }];
++     *
++     * _.invertJsonPatch(object, patch);
++     * // => [{ 'op': 'replace', 'path': '/a', 'value': 1 }]
++     */
++    function invertJsonPatch(document, operations) {
++      return jsonPatchRun(document, operations).inverse;
++    }
++
+     /**
+      * Invokes the method at `path` of `object`.
+      *
+@@ -16670,6 +17186,7 @@
+ 
+     // Add methods that return wrapped values in chain sequences.
+     lodash.after = after;
++    lodash.applyJsonPatch = applyJsonPatch;
+     lodash.ary = ary;
+     lodash.assign = assign;
+     lodash.assignIn = assignIn;
+@@ -16700,6 +17217,7 @@
+     lodash.difference = difference;
+     lodash.differenceBy = differenceBy;
+     lodash.differenceWith = differenceWith;
++    lodash.diffObjects = diffObjects;
+     lodash.drop = drop;
+     lodash.dropRight = dropRight;
+     lodash.dropRightWhile = dropRightWhile;
+@@ -16725,6 +17243,7 @@
+     lodash.intersectionWith = intersectionWith;
+     lodash.invert = invert;
+     lodash.invertBy = invertBy;
++    lodash.invertJsonPatch = invertJsonPatch;
+     lodash.invokeMap = invokeMap;
+     lodash.iteratee = iteratee;
+     lodash.keyBy = keyBy;

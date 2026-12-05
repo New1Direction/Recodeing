@@ -1,0 +1,29 @@
+diff --git a/tools/utils.py b/tools/utils.py
+index f0172b3..44bbb96 100644
+--- a/tools/utils.py
++++ b/tools/utils.py
+@@ -112,6 +112,11 @@ def IsWindows():
+   return GuessOS() == 'win32'
+ 
+ 
++def IsPosixSignalExit(exit_code):
++  """True for a POSIX exit code that means the process was killed by a signal."""
++  return isinstance(exit_code, int) and exit_code < 0
++
++
+ def SearchFiles(dir, ext):
+   list = glob.glob(dir+ '/**/*.' + ext, recursive=True)
+   if sys.platform == 'win32':
+diff --git a/tools/v8-json-to-junit.py b/tools/v8-json-to-junit.py
+index d174cdd..9b39233 100755
+--- a/tools/v8-json-to-junit.py
++++ b/tools/v8-json-to-junit.py
+@@ -39,7 +39,7 @@ import xml.etree.ElementTree as ET
+ def IsExitCodeCrashing(exit_code):
+   if utils.IsWindows():
+     return 0x80000000 & exit_code and not (0x3FFFFF00 & exit_code)
+-  return exit_code < 0
++  return utils.IsPosixSignalExit(exit_code) and exit_code != -signal.SIGABRT
+ 
+ 
+ class JUnitTestOutput:

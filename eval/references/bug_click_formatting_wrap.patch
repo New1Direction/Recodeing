@@ -1,0 +1,13 @@
+diff --git a/src/click/formatting.py b/src/click/formatting.py
+index 6669ffd..b9f86b7 100644
+--- a/src/click/formatting.py
++++ b/src/click/formatting.py
+@@ -74,7 +74,7 @@ def wrap_text(
+         initial_indent=initial_indent,
+         subsequent_indent=subsequent_indent,
+         replace_whitespace=False,
+-        break_on_hyphens=True,
++        break_on_hyphens=False,
+         break_long_words=False,
+     )
+     if not preserve_paragraphs:

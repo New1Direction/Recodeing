@@ -1,0 +1,35 @@
+diff --git a/src/itsdangerous/timed.py b/src/itsdangerous/timed.py
+index 52deeea..0486d8a 100644
+--- a/src/itsdangerous/timed.py
++++ b/src/itsdangerous/timed.py
+@@ -4,6 +4,7 @@ import collections.abc as cabc
+ import time
+ import typing as t
+ from datetime import datetime
++from datetime import timedelta
+ from datetime import timezone
+ 
+ from .encoding import base64_decode
+@@ -166,6 +167,22 @@ class TimestampSigner(Signer):
+         except BadSignature:
+             return False
+ 
++    def get_expiration_time(
++        self, signed_value: str | bytes, max_age: int
++    ) -> datetime | None:
++        """Return when ``signed_value`` expires for the given ``max_age``
++        in seconds, or ``None`` if its signature is not valid. The age of
++        the value is not checked.
++        """
++        try:
++            _, signed_at = self.unsign(
++                signed_value, max_age=None, return_timestamp=True
++            )
++        except BadSignature:
++            return None
++
++        return signed_at + timedelta(seconds=max_age)
++
+ 
+ class TimedSerializer(Serializer[_TSerialized]):
+     """Uses :class:`TimestampSigner` instead of the default

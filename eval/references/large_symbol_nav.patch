@@ -1,0 +1,72 @@
+diff --git a/tools/lint-pr-url.mjs b/tools/lint-pr-url.mjs
+index 1b0ada0..dea7046 100755
+--- a/tools/lint-pr-url.mjs
++++ b/tools/lint-pr-url.mjs
+@@ -6,32 +6,45 @@
+ 
+ import process from 'node:process';
+ import readline from 'node:readline';
+-
+-const [, , expectedPrUrl] = process.argv;
++import { fileURLToPath } from 'node:url';
+ 
+ const fileDelimiter = /^\+\+\+ b\/(.+\.md)$/;
+ const changeDelimiter = /^@@ -\d+,\d+ \+(\d+),\d+ @@/;
+ const prUrlDefinition = /^\+\s+pr-url: (.+)$/;
+ 
+-const validatePrUrl = (url) => url == null || url === expectedPrUrl;
+-
+-let currentFile;
+-let currentLine;
+-
+-const diff = readline.createInterface({ input: process.stdin });
+-for await (const line of diff) {
+-  if (fileDelimiter.test(line)) {
+-    currentFile = line.match(fileDelimiter)[1];
+-    console.log(`Parsing changes in ${currentFile}.`);
+-  } else if (changeDelimiter.test(line)) {
+-    currentLine = Number(line.match(changeDelimiter)[1]);
+-  } else if (!validatePrUrl(line.match(prUrlDefinition)?.[1])) {
+-    console.warn(
+-      `::warning file=${currentFile},line=${currentLine++},col=${line.length}` +
+-      '::pr-url doesn\'t match the URL of the current PR.',
+-    );
+-  } else if (line[0] !== '-') {
+-    // Increment line counter if line is not being deleted.
+-    currentLine++;
++// Returns the URL an added `pr-url:` line sets, or null for any other line.
++export function extractPrUrl(line) {
++  return line.match(prUrlDefinition)?.[1] ?? null;
++}
++
++async function main() {
++  const [, , expectedPrUrl] = process.argv;
++  const validatePrUrl = (url) => url == null || url === expectedPrUrl;
++
++  let currentFile;
++  let currentLine;
++
++  const diff = readline.createInterface({ input: process.stdin });
++  for await (const line of diff) {
++    if (fileDelimiter.test(line)) {
++      currentFile = line.match(fileDelimiter)[1];
++      console.log(`Parsing changes in ${currentFile}.`);
++    } else if (changeDelimiter.test(line)) {
++      currentLine = Number(line.match(changeDelimiter)[1]);
++    } else if (!validatePrUrl(extractPrUrl(line))) {
++      console.warn(
++        `::warning file=${currentFile},line=${currentLine++},col=${line.length}` +
++        '::pr-url doesn\'t match the URL of the current PR.',
++      );
++    } else if (line[0] !== '-') {
++      // Increment line counter if line is not being deleted.
++      currentLine++;
++    }
+   }
+ }
++
++// Run the CLI only when this file is the entry point, so importing it
++// does not read stdin.
++if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
++  await main();
++}

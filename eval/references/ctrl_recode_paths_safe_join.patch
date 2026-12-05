@@ -1,0 +1,367 @@
+diff --git a/crates/recode-ext/src/fsutil.rs b/crates/recode-ext/src/fsutil.rs
+index 90bfd88..33e5e8d 100644
+--- a/crates/recode-ext/src/fsutil.rs
++++ b/crates/recode-ext/src/fsutil.rs
+@@ -1,8 +1,10 @@
+ //! Small file-system helpers shared by charts, riffs and presets. Everything here blocks.
+ 
+ use std::collections::HashSet;
+-use std::io::Read;
++use std::ffi::{OsStr, OsString};
++use std::io::{Read, Write};
+ use std::path::{Component, Path, PathBuf};
++use std::sync::atomic::{AtomicU64, Ordering};
+ 
+ /// Resolve `.` and `..` by looking at the path only. Nothing on disk is consulted, so symlinks
+ /// are not followed and the path need not exist.
+@@ -183,6 +185,299 @@ pub(crate) fn walk_files(
+     Walk { files, truncated }
+ }
+ 
++/// Join `rel` onto `root` and make sure the result stays inside `root`.
++///
++/// `rel` must be relative. `.` and `..` are resolved by looking at the path, and a `..` that
++/// would climb above `root` is refused. Then every part of the result that already exists is
++/// resolved on disk, and a symlink that leads out of `root` (or nowhere) is refused. The result
++/// is `root`, resolved, joined with the cleaned `rel`; an empty `rel` gives the resolved `root`.
++///
++/// # Limits
++///
++/// The check is made once, when the function runs: a directory swapped for a symlink afterwards
++/// is not noticed.
++pub fn safe_join_within(root: &Path, rel: &Path) -> Result<PathBuf, &'static str> {
++    let has_root = rel.has_root()
++        || rel
++            .components()
++            .any(|part| matches!(part, Component::Prefix(_) | Component::RootDir));
++    if has_root {
++        return Err("the path is absolute");
++    }
++    let base = std::fs::canonicalize(root).map_err(|_| "the root cannot be resolved")?;
++    let cleaned = normalize(rel);
++    if cleaned
++        .components()
++        .any(|part| matches!(part, Component::ParentDir))
++    {
++        return Err("the path climbs out of the root");
++    }
++    let mut probe = base.clone();
++    for part in cleaned.components() {
++        probe.push(part);
++        match std::fs::symlink_metadata(&probe) {
++            Ok(_) => {}
++            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
++            Err(_) => return Err("a part of the path cannot be read"),
++        }
++        let real = std::fs::canonicalize(&probe).map_err(|_| "a symlink on the path leads nowhere")?;
++        if !real.starts_with(&base) {
++            return Err("a symlink on the path leads out of the root");
++        }
++    }
++    if cleaned.as_os_str().is_empty() {
++        return Ok(base);
++    }
++    Ok(base.join(cleaned))
++}
++
++/// Write `bytes` to `rel` under `root` through a temporary file in the same directory and a
++/// rename, so a reader sees the old file or the new one, never part of either. Returns the path
++/// written.
++///
++/// The target is found with [`safe_join_within`]. A target that is a symlink, a directory, or a
++/// file with more than one hard link is refused, because writing it would change a file somewhere
++/// else. Missing parent directories are made. On an error the temporary file is removed.
++///
++/// # Limits
++///
++/// The checks and the rename are separate steps; a change another process makes between them is
++/// not noticed. Hard links are counted on Unix only.
++pub fn atomic_write_within(root: &Path, rel: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
++    let target = safe_join_within(root, rel).map_err(str::to_string)?;
++    let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
++        return Err(format!("{} names no file", rel.display()));
++    };
++    refuse_shared_target(&target)?;
++    std::fs::create_dir_all(parent).map_err(io_error(parent))?;
++    // The parents exist now: check again that none of them leads out of the root.
++    safe_join_within(root, rel).map_err(str::to_string)?;
++    let temp = parent.join(temp_name(name));
++    let file = std::fs::OpenOptions::new()
++        .write(true)
++        .create_new(true)
++        .open(&temp)
++        .map_err(io_error(&temp))?;
++    let written = fill(file, bytes).and_then(|()| std::fs::rename(&temp, &target));
++    if let Err(error) = written {
++        return Err(match std::fs::remove_file(&temp) {
++            Ok(()) => format!("{}: {error}", target.display()),
++            Err(cleanup) => format!(
++                "{}: {error}; the temporary file {} could not be removed: {cleanup}",
++                target.display(),
++                temp.display()
++            ),
++        });
++    }
++    Ok(target)
++}
++
++/// What [`atomic_sync_tree`] did.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct SyncReport {
++    /// Files written that the destination did not have.
++    pub copied: usize,
++    /// Files whose bytes or permissions differed, rewritten.
++    pub updated: usize,
++    /// Files and symlinks removed from the destination because the source has no such file.
++    pub deleted: usize,
++    /// Symlinks in the source, which are neither followed nor copied.
++    pub skipped_symlinks: usize,
++}
++
++/// Make the regular files under `dst_root` the same as those under `src_root`.
++///
++/// Symlinks in the source are skipped and counted. Each source file is written with
++/// [`atomic_write_within`] unless the destination already has the same bytes and permissions,
++/// so a symlink or a hard-linked file in the destination is refused. Permissions are copied, the
++/// Unix execute bits among them. Files and symlinks in the destination that the source does not
++/// have are removed, then any of its directories that the source does not have and that are
++/// left empty.
++///
++/// # Limits
++///
++/// Not one atomic step: each file is replaced atomically, but an error part-way leaves the
++/// files before it synced and the rest not. Files other than regular files, directories and
++/// symlinks (sockets, pipes) are left alone.
++pub fn atomic_sync_tree(src_root: &Path, dst_root: &Path) -> Result<SyncReport, String> {
++    let source = list_tree(src_root)?;
++    let wanted: HashSet<&Path> = source.files.iter().map(PathBuf::as_path).collect();
++    let kept_dirs: HashSet<&Path> = source.dirs.iter().map(PathBuf::as_path).collect();
++    let deleted = remove_stale(dst_root, &wanted, &kept_dirs)?;
++    source.files.iter().try_fold(
++        SyncReport {
++            deleted,
++            skipped_symlinks: source.symlinks.len(),
++            ..SyncReport::default()
++        },
++        |report, rel| {
++            Ok(match sync_file(&src_root.join(rel), dst_root, rel)? {
++                FileSync::Copied => SyncReport {
++                    copied: report.copied + 1,
++                    ..report
++                },
++                FileSync::Updated => SyncReport {
++                    updated: report.updated + 1,
++                    ..report
++                },
++                FileSync::Unchanged => report,
++            })
++        },
++    )
++}
++
++fn io_error(path: &Path) -> impl Fn(std::io::Error) -> String + '_ {
++    move |error| format!("{}: {error}", path.display())
++}
++
++fn fill(mut file: std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
++    file.write_all(bytes)?;
++    file.sync_all()
++}
++
++/// A name for a temporary file next to `name`, unique within this process.
++fn temp_name(name: &OsStr) -> OsString {
++    static COUNTER: AtomicU64 = AtomicU64::new(0);
++    let count = COUNTER.fetch_add(1, Ordering::Relaxed);
++    let mut temp = OsString::from(".");
++    temp.push(name);
++    temp.push(format!(".tmp-{}-{count}", std::process::id()));
++    temp
++}
++
++/// Refuse a write target that is a symlink, a directory, or a file with other hard links.
++fn refuse_shared_target(path: &Path) -> Result<(), String> {
++    let meta = match std::fs::symlink_metadata(path) {
++        Ok(meta) => meta,
++        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
++        Err(error) => return Err(format!("{}: {error}", path.display())),
++    };
++    if meta.file_type().is_symlink() {
++        return Err(format!("{} is a symlink", path.display()));
++    }
++    if meta.is_dir() {
++        return Err(format!("{} is a directory", path.display()));
++    }
++    if link_count(&meta) > 1 {
++        return Err(format!("{} has other hard links", path.display()));
++    }
++    Ok(())
++}
++
++#[cfg(unix)]
++fn link_count(meta: &std::fs::Metadata) -> u64 {
++    use std::os::unix::fs::MetadataExt;
++    meta.nlink()
++}
++
++#[cfg(not(unix))]
++fn link_count(_meta: &std::fs::Metadata) -> u64 {
++    1
++}
++
++/// What is under a directory, as paths relative to it. Symlinks are listed, not followed.
++struct Tree {
++    files: Vec<PathBuf>,
++    dirs: Vec<PathBuf>,
++    symlinks: Vec<PathBuf>,
++}
++
++fn list_tree(root: &Path) -> Result<Tree, String> {
++    let mut tree = Tree {
++        files: Vec::new(),
++        dirs: Vec::new(),
++        symlinks: Vec::new(),
++    };
++    let mut pending = vec![PathBuf::new()];
++    while let Some(rel) = pending.pop() {
++        let dir = root.join(&rel);
++        for entry in std::fs::read_dir(&dir).map_err(io_error(&dir))? {
++            let entry = entry.map_err(io_error(&dir))?;
++            let kind = entry.file_type().map_err(io_error(&entry.path()))?;
++            let child = rel.join(entry.file_name());
++            if kind.is_symlink() {
++                tree.symlinks.push(child);
++            } else if kind.is_dir() {
++                tree.dirs.push(child.clone());
++                pending.push(child);
++            } else if kind.is_file() {
++                tree.files.push(child);
++            }
++        }
++    }
++    tree.files.sort();
++    tree.dirs.sort();
++    tree.symlinks.sort();
++    Ok(tree)
++}
++
++/// Remove the files and symlinks under `dst_root` that are not `wanted`, then the directories not
++/// in `kept_dirs` that are left empty. Returns how many files and symlinks went.
++fn remove_stale(
++    dst_root: &Path,
++    wanted: &HashSet<&Path>,
++    kept_dirs: &HashSet<&Path>,
++) -> Result<usize, String> {
++    let existing = list_tree(dst_root)?;
++    let stale: Vec<&PathBuf> = existing
++        .files
++        .iter()
++        .chain(&existing.symlinks)
++        .filter(|rel| !wanted.contains(rel.as_path()))
++        .collect();
++    for rel in &stale {
++        let path = dst_root.join(rel);
++        std::fs::remove_file(&path).map_err(io_error(&path))?;
++    }
++    let mut dirs: Vec<&PathBuf> = existing
++        .dirs
++        .iter()
++        .filter(|rel| !kept_dirs.contains(rel.as_path()))
++        .collect();
++    // Deepest first, so a directory's own stale directories are gone before it is looked at.
++    dirs.sort_by_key(|rel| std::cmp::Reverse(rel.components().count()));
++    for rel in dirs {
++        let path = dst_root.join(rel);
++        let is_empty = std::fs::read_dir(&path)
++            .map_err(io_error(&path))?
++            .next()
++            .is_none();
++        if is_empty {
++            std::fs::remove_dir(&path).map_err(io_error(&path))?;
++        }
++    }
++    Ok(stale.len())
++}
++
++enum FileSync {
++    Copied,
++    Updated,
++    Unchanged,
++}
++
++fn sync_file(src: &Path, dst_root: &Path, rel: &Path) -> Result<FileSync, String> {
++    let bytes = std::fs::read(src).map_err(io_error(src))?;
++    let permissions = std::fs::metadata(src).map_err(io_error(src))?.permissions();
++    let dst = safe_join_within(dst_root, rel).map_err(|why| format!("{}: {why}", rel.display()))?;
++    let outcome = match std::fs::symlink_metadata(&dst) {
++        Err(error) if error.kind() == std::io::ErrorKind::NotFound => FileSync::Copied,
++        Err(error) => return Err(format!("{}: {error}", dst.display())),
++        Ok(_) => {
++            refuse_shared_target(&dst)?;
++            let same_bytes = std::fs::read(&dst).map_err(io_error(&dst))? == bytes;
++            let same_permissions =
++                std::fs::metadata(&dst).map_err(io_error(&dst))?.permissions() == permissions;
++            if same_bytes && same_permissions {
++                return Ok(FileSync::Unchanged);
++            }
++            FileSync::Updated
++        }
++    };
++    let written = atomic_write_within(dst_root, rel, &bytes)?;
++    std::fs::set_permissions(&written, permissions).map_err(io_error(&written))?;
++    Ok(outcome)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -271,4 +566,30 @@ mod tests {
+         let tiny = walk_files(root, 10, 2, &skip);
+         assert!(tiny.truncated);
+     }
++
++    #[test]
++    fn safe_join_refuses_absolute_and_climbing_paths() {
++        let dir = tempfile::tempdir().unwrap();
++        let root = dir.path().canonicalize().unwrap();
++        assert_eq!(safe_join_within(&root, Path::new("")).unwrap(), root);
++        assert_eq!(
++            safe_join_within(&root, Path::new("a/./b/../c")).unwrap(),
++            root.join("a/c")
++        );
++        assert!(safe_join_within(&root, Path::new("../x")).is_err());
++        assert!(safe_join_within(&root, Path::new("/etc/hosts")).is_err());
++    }
++
++    #[test]
++    fn atomic_write_leaves_no_temporary_file() {
++        let dir = tempfile::tempdir().unwrap();
++        let written = atomic_write_within(dir.path(), Path::new("a/b.txt"), b"hi").unwrap();
++        assert_eq!(std::fs::read(&written).unwrap(), b"hi");
++        let names: Vec<_> = std::fs::read_dir(dir.path().join("a"))
++            .unwrap()
++            .map(|entry| entry.unwrap().file_name())
++            .collect();
++        assert_eq!(names, vec![std::ffi::OsString::from("b.txt")]);
++        assert!(atomic_write_within(dir.path(), Path::new("a"), b"x").is_err());
++    }
+ }
+diff --git a/crates/recode-ext/src/lib.rs b/crates/recode-ext/src/lib.rs
+index b0aa04c..cdc4ef2 100644
+--- a/crates/recode-ext/src/lib.rs
++++ b/crates/recode-ext/src/lib.rs
+@@ -26,6 +26,7 @@
+ //!   caller.
+ 
+ pub mod charts;
++pub mod fsutil;
+ pub mod jsonc;
+ pub mod presets;
+ pub mod riffs;
+@@ -35,7 +36,6 @@ pub mod settings;
+ pub mod themes;
+ 
+ mod frontmatter;
+-mod fsutil;
+ mod guard;
+ mod warning;
+ 

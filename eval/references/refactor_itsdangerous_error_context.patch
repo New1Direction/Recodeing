@@ -1,0 +1,71 @@
+diff --git a/src/itsdangerous/exc.py b/src/itsdangerous/exc.py
+index a75adcd..db64d75 100644
+--- a/src/itsdangerous/exc.py
++++ b/src/itsdangerous/exc.py
+@@ -11,6 +11,9 @@ class BadData(Exception):
+     .. versionadded:: 0.15
+     """
+ 
++    #: A stable, machine-readable name for this kind of error.
++    code: str = "bad_data"
++
+     def __init__(self, message: str):
+         super().__init__(message)
+         self.message = message
+@@ -18,10 +21,20 @@ class BadData(Exception):
+     def __str__(self) -> str:
+         return self.message
+ 
++    def with_detail(self, detail: str) -> str:
++        """Return the message with ``detail`` added in parentheses."""
++        return f"{self.message} ({detail})"
++
++    def to_dict(self) -> dict[str, str]:
++        """Return the error's code and message, for logs or responses."""
++        return {"code": self.code, "message": self.message}
++
+ 
+ class BadSignature(BadData):
+     """Raised if a signature does not match."""
+ 
++    code = "bad_signature"
++
+     def __init__(self, message: str, payload: t.Any | None = None):
+         super().__init__(message)
+ 
+@@ -38,6 +51,8 @@ class BadTimeSignature(BadSignature):
+     of :class:`BadSignature`.
+     """
+ 
++    code = "bad_time_signature"
++
+     def __init__(
+         self,
+         message: str,
+@@ -62,6 +77,8 @@ class SignatureExpired(BadTimeSignature):
+     is a subclass of :exc:`BadTimeSignature`.
+     """
+ 
++    code = "signature_expired"
++
+ 
+ class BadHeader(BadSignature):
+     """Raised if a signed header is invalid in some form. This only
+@@ -71,6 +88,8 @@ class BadHeader(BadSignature):
+     .. versionadded:: 0.24
+     """
+ 
++    code = "bad_header"
++
+     def __init__(
+         self,
+         message: str,
+@@ -98,6 +117,8 @@ class BadPayload(BadData):
+     .. versionadded:: 0.15
+     """
+ 
++    code = "bad_payload"
++
+     def __init__(self, message: str, original_error: Exception | None = None):
+         super().__init__(message)
+ 

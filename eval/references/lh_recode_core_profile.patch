@@ -1,0 +1,190 @@
+diff --git a/crates/recode-core/src/config.rs b/crates/recode-core/src/config.rs
+index af78497..63cd1f5 100644
+--- a/crates/recode-core/src/config.rs
++++ b/crates/recode-core/src/config.rs
+@@ -9,7 +9,7 @@
+ 
+ use crate::error::CoreError;
+ use crate::event::Delivery;
+-use crate::gain::{Effort, Gain};
++use crate::gain::{Channel, Effort, Gain, GainProfile};
+ use crate::model::ModelRef;
+ use serde::{Deserialize, Serialize};
+ use serde_json::Value;
+@@ -47,6 +47,25 @@ impl Settings {
+     pub fn from_value(value: Value) -> Result<Settings, CoreError> {
+         serde_json::from_value(value).map_err(|e| CoreError::InvalidSettings(e.to_string()))
+     }
++
++    /// The gain, effort and tempo `channel` runs at: `gain.default`, with the effort that the
++    /// channel's entry in `routing.channels` sets, else the default profile's effort. Settings
++    /// hold no tempo, so the tempo is the default one.
++    pub fn effective_profile(&self, channel: Channel) -> GainProfile {
++        let base = GainProfile {
++            gain: self.gain.default,
++            ..GainProfile::default()
++        };
++        let effort = self
++            .routing
++            .channels
++            .get(channel.as_str())
++            .and_then(|route| route.effort);
++        GainProfile {
++            effort: effort.unwrap_or(base.effort),
++            ..base
++        }
++    }
+ }
+ 
+ /// Merge `overlay` into `base`. Objects merge key by key; anything else (including arrays) is
+diff --git a/crates/recode-core/src/gain.rs b/crates/recode-core/src/gain.rs
+index c1f342d..0c1718f 100644
+--- a/crates/recode-core/src/gain.rs
++++ b/crates/recode-core/src/gain.rs
+@@ -76,6 +76,23 @@ pub enum Tempo {
+     Brisk,
+ }
+ 
++impl Tempo {
++    pub fn as_str(self) -> &'static str {
++        match self {
++            Tempo::Steady => "steady",
++            Tempo::Brisk => "brisk",
++        }
++    }
++
++    pub fn parse(text: &str) -> Option<Tempo> {
++        match text.trim().to_ascii_lowercase().as_str() {
++            "steady" => Some(Tempo::Steady),
++            "brisk" => Some(Tempo::Brisk),
++            _ => None,
++        }
++    }
++}
++
+ /// Reasoning effort. Adapters map this onto whatever the provider calls it and clamp to what the
+ /// model accepts.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+@@ -179,6 +196,92 @@ impl fmt::Display for Channel {
+     }
+ }
+ 
++/// Gain, effort and tempo together. Written `<gain>/<effort>/<tempo>`, for example
++/// `hot/high/brisk`. In settings it may also be an object with the keys `gain`, `effort` and
++/// `tempo`; it is always written back as the short string.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(try_from = "ProfileForm", into = "String")]
++pub struct GainProfile {
++    pub gain: Gain,
++    pub effort: Effort,
++    pub tempo: Tempo,
++}
++
++/// The effort of a profile that nothing else sets.
++const DEFAULT_EFFORT: Effort = Effort::Medium;
++
++impl Default for GainProfile {
++    /// The default gain and tempo, at medium effort.
++    fn default() -> Self {
++        GainProfile {
++            gain: Gain::default(),
++            effort: DEFAULT_EFFORT,
++            tempo: Tempo::default(),
++        }
++    }
++}
++
++impl GainProfile {
++    /// Parse `<gain>/<effort>/<tempo>`. Each part takes what [`Gain::parse`], [`Effort::parse`]
++    /// and [`Tempo::parse`] take.
++    pub fn parse(text: &str) -> Result<Self, &'static str> {
++        let mut parts = text.split('/');
++        let (Some(gain), Some(effort), Some(tempo), None) =
++            (parts.next(), parts.next(), parts.next(), parts.next())
++        else {
++            return Err("a gain profile is written <gain>/<effort>/<tempo>");
++        };
++        Ok(GainProfile {
++            gain: Gain::parse(gain).ok_or("unknown gain")?,
++            effort: Effort::parse(effort).ok_or("unknown effort")?,
++            tempo: Tempo::parse(tempo).ok_or("unknown tempo")?,
++        })
++    }
++}
++
++impl fmt::Display for GainProfile {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        write!(f, "{}/{}/{}", self.gain, self.effort, self.tempo.as_str())
++    }
++}
++
++impl From<GainProfile> for String {
++    fn from(profile: GainProfile) -> String {
++        profile.to_string()
++    }
++}
++
++/// The two ways settings may write a [`GainProfile`].
++#[derive(Deserialize)]
++#[serde(untagged)]
++enum ProfileForm {
++    Text(String),
++    Fields {
++        gain: Gain,
++        effort: Effort,
++        tempo: Tempo,
++    },
++}
++
++impl TryFrom<ProfileForm> for GainProfile {
++    type Error = &'static str;
++
++    fn try_from(form: ProfileForm) -> Result<Self, Self::Error> {
++        match form {
++            ProfileForm::Text(text) => GainProfile::parse(&text),
++            ProfileForm::Fields {
++                gain,
++                effort,
++                tempo,
++            } => Ok(GainProfile {
++                gain,
++                effort,
++                tempo,
++            }),
++        }
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -217,4 +320,16 @@ mod tests {
+             assert_eq!(Channel::parse(channel.as_str()), Some(channel));
+         }
+     }
++
++    #[test]
++    fn gain_profiles_parse_print_and_read_both_forms() {
++        let profile = GainProfile::parse("hot/high/brisk").unwrap();
++        assert_eq!(profile.to_string(), "hot/high/brisk");
++        assert!(GainProfile::parse("hot/high").is_err());
++        assert!(GainProfile::parse("hot/high/brisk/extra").is_err());
++        assert_eq!(serde_json::to_string(&profile).unwrap(), "\"hot/high/brisk\"");
++        let object: GainProfile =
++            serde_json::from_str(r#"{"gain":"hot","effort":"high","tempo":"brisk"}"#).unwrap();
++        assert_eq!(object, profile);
++    }
+ }
+diff --git a/crates/recode-core/src/lib.rs b/crates/recode-core/src/lib.rs
+index abab9be..bad71d6 100644
+--- a/crates/recode-core/src/lib.rs
++++ b/crates/recode-core/src/lib.rs
+@@ -39,7 +39,7 @@ pub use decision::{
+ };
+ pub use error::{Coded, CoreError};
+ pub use event::{AgentCommand, AgentEvent, Delivery, GateVerdict, NoticeLevel};
+-pub use gain::{Channel, Effort, Gain, Tempo};
++pub use gain::{Channel, Effort, Gain, GainProfile, Tempo};
+ pub use host::{
+     Answer, Host, HostError, OverdubReport, OverdubRequest, Question, QuestionKind, TakeOp,
+ };

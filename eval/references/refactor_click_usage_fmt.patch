@@ -1,0 +1,65 @@
+diff --git a/src/click/__init__.py b/src/click/__init__.py
+index a34ab02..19bf645 100644
+--- a/src/click/__init__.py
++++ b/src/click/__init__.py
+@@ -38,6 +38,7 @@ from .exceptions import NoSuchCommand as NoSuchCommand
+ from .exceptions import NoSuchOption as NoSuchOption
+ from .exceptions import UsageError as UsageError
+ from .formatting import HelpFormatter as HelpFormatter
++from .formatting import format_usage_error as format_usage_error
+ from .formatting import wrap_text as wrap_text
+ from .globals import get_current_context as get_current_context
+ from .termui import clear as clear
+diff --git a/src/click/core.py b/src/click/core.py
+index c3efc74..e5e16c6 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -33,6 +33,7 @@ from .exceptions import NoArgsIsHelpError
+ from .exceptions import NoSuchCommand
+ from .exceptions import UsageError
+ from .formatting import HelpFormatter
++from .formatting import format_usage_error as _format_usage_error
+ from .formatting import join_options
+ from .globals import pop_context
+ from .globals import push_context
+diff --git a/src/click/exceptions.py b/src/click/exceptions.py
+index 6272c38..50ebe50 100644
+--- a/src/click/exceptions.py
++++ b/src/click/exceptions.py
+@@ -84,6 +84,15 @@ class UsageError(ClickException):
+         self.ctx = ctx
+         self.cmd = self.ctx.command if self.ctx else None
+ 
++    def format_with_hint(self, hint: str | None = None) -> str:
++        """Format this error's message for display, with an optional
++        ``hint`` line. See :func:`click.formatting.format_usage_error`.
++        """
++        # Imported here: formatting imports parser, which imports this module.
++        from .formatting import format_usage_error
++
++        return format_usage_error(self.format_message(), hint)
++
+     def show(self, file: t.IO[t.Any] | None = None) -> None:
+         if file is None:
+             file = get_text_stderr()
+diff --git a/src/click/formatting.py b/src/click/formatting.py
+index b9f86b7..438a0b6 100644
+--- a/src/click/formatting.py
++++ b/src/click/formatting.py
+@@ -116,6 +116,16 @@ def wrap_text(
+     return "\n\n".join(rv)
+ 
+ 
++def format_usage_error(message: str, hint: str | None = None) -> str:
++    """Format a usage error message for display. A non-empty ``hint``
++    goes on its own line after the message.
++    """
++    if hint:
++        return f"Error: {message}\nHint: {hint}"
++
++    return f"Error: {message}"
++
++
+ class HelpFormatter:
+     """This class helps with formatting text-based help pages.  It's
+     usually just needed for very special internal cases, but it's also

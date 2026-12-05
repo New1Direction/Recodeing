@@ -1,0 +1,213 @@
+diff --git a/CHANGES.md b/CHANGES.md
+index 3efb850..1fb0bcf 100644
+--- a/CHANGES.md
++++ b/CHANGES.md
+@@ -28,6 +28,14 @@ Unreleased
+   keyword arguments like `color`. {issue}`2110` {pr}`3896`
+ - Help pages no longer break a line within a hyphenated word, like an option
+   name, or within a long word. {issue}`3362` {pr}`3902`
++- {class}`Group` accepts a new `abbreviate_commands` argument. When it is set, a
++  subcommand can be given by any unambiguous prefix of its name, an ambiguous
++  prefix lists the matching subcommands, and an unknown name suggests the
++  subcommands within two edits of it.
++- Add `BashComplete.escape_completion_value`, which quotes a string so a POSIX
++  shell reads it back unchanged.
++- The Bash version check compares version numbers as numbers, so Bash 10 is
++  no longer reported as older than 4.4.
+ 
+ ## Version 8.5.1
+ 
+diff --git a/src/click/core.py b/src/click/core.py
+index c3efc74..4a819f4 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -24,6 +24,7 @@ from types import TracebackType
+ from . import types
+ from ._utils import FLAG_NEEDS_VALUE
+ from ._utils import UNSET
++from .exceptions import _format_possibilities
+ from .exceptions import Abort
+ from .exceptions import BadParameter
+ from .exceptions import ClickException
+@@ -98,6 +99,32 @@ def _check_nested_chain(
+     raise RuntimeError(message)
+ 
+ 
++def _levenshtein(a: str, b: str) -> int:
++    """The least number of single character insertions, deletions or
++    substitutions that turn one string into the other.
++    """
++    if len(a) < len(b):
++        a, b = b, a
++
++    previous = list(range(len(b) + 1))
++
++    for i, char_a in enumerate(a, 1):
++        current = [i]
++
++        for j, char_b in enumerate(b, 1):
++            current.append(
++                min(
++                    previous[j] + 1,
++                    current[j - 1] + 1,
++                    previous[j - 1] + (char_a != char_b),
++                )
++            )
++
++        previous = current
++
++    return previous[-1]
++
++
+ def _echo_aborted() -> None:
+     """Write the final abort message to standard error."""
+     echo(_("Aborted!"), file=sys.stderr)
+@@ -1712,8 +1739,17 @@ class Group(Command):
+         all the commands. If ``invoke_without_command`` is enabled, the value
+         will be the value returned by the group's callback, or an empty list if
+         ``chain`` is enabled.
++    :param abbreviate_commands: Accept any unambiguous prefix of a subcommand
++        name, such as ``dep`` for ``deploy``. A prefix that matches more than
++        one subcommand is an error that lists the matches. A name that matches
++        nothing suggests the subcommands within two edits of it. Each nested
++        group resolves its own subcommands, so set this on each group that
++        should accept prefixes.
+     :param kwargs: Other arguments passed to :class:`Command`.
+ 
++    .. versionchanged:: 8.6.0
++        Added the ``abbreviate_commands`` parameter.
++
+     .. versionchanged:: 8.0
+         The ``commands`` argument can be a list of command objects.
+ 
+@@ -1748,6 +1784,7 @@ class Group(Command):
+     invoke_without_command: bool
+     subcommand_metavar: str
+     chain: bool
++    abbreviate_commands: bool
+     _result_callback: t.Callable[..., t.Any] | None
+ 
+     def __init__(
+@@ -1761,6 +1798,7 @@ class Group(Command):
+         subcommand_metavar: str | None = None,
+         chain: bool = False,
+         result_callback: t.Callable[..., t.Any] | None = None,
++        abbreviate_commands: bool = False,
+         **kwargs: t.Any,
+     ) -> None:
+         super().__init__(name, **kwargs)
+@@ -1794,6 +1832,7 @@ class Group(Command):
+ 
+         self.subcommand_metavar = subcommand_metavar
+         self.chain = chain
++        self.abbreviate_commands = abbreviate_commands
+         # The result callback that is stored. This can be set or
+         # overridden with the :func:`result_callback` decorator.
+         self._result_callback = result_callback
+@@ -2122,6 +2161,24 @@ class Group(Command):
+             cmd_name = ctx.token_normalize_func(cmd_name)
+             cmd = self.get_command(ctx, cmd_name)
+ 
++        is_option = bool(_split_opt(cmd_name)[0])
++
++        if cmd is None and self.abbreviate_commands and not is_option:
++            matches = [
++                name for name, command in _complete_visible_commands(ctx, cmd_name)
++            ]
++
++            if len(matches) == 1:
++                cmd_name = matches[0]
++                cmd = self.get_command(ctx, cmd_name)
++            elif matches and not ctx.resilient_parsing:
++                raise UsageError(
++                    _("Ambiguous command {name!r}, could be: {matches}.").format(
++                        name=cmd_name, matches=", ".join(map(repr, sorted(matches)))
++                    ),
++                    ctx,
++                )
++
+         # If we don't find the command we want to show an error message
+         # to the user that it was not provided.  However, there is
+         # something else we should do: if the first argument looks like
+@@ -2129,11 +2186,33 @@ class Group(Command):
+         # resolve things like --help which now should go to the main
+         # place.
+         if cmd is None and not ctx.resilient_parsing:
+-            if _split_opt(cmd_name)[0]:
++            if is_option:
+                 self.parse_args(ctx, args)
++
++            if self.abbreviate_commands:
++                raise self._no_such_abbreviated_command(ctx, cmd_name)
++
+             raise NoSuchCommand(cmd_name, possibilities=self.commands, ctx=ctx)
+         return cmd_name if cmd else None, cmd, args[1:]
+ 
++    def _no_such_abbreviated_command(
++        self, ctx: Context, cmd_name: str
++    ) -> NoSuchCommand:
++        """The error for a name that is not a prefix of any subcommand. It
++        suggests the visible subcommands within two edits of the name.
++        """
++        close = [
++            name
++            for name, command in _complete_visible_commands(ctx, "")
++            if _levenshtein(cmd_name, name) <= 2
++        ]
++        message = _("No such command {name!r}.").format(name=cmd_name)
++
++        if close:
++            message = f"{message} {_format_possibilities(close)}"
++
++        return NoSuchCommand(cmd_name, message=message, ctx=ctx)
++
+     def shell_complete(self, ctx: Context, incomplete: str) -> list[CompletionItem]:
+         """Return a list of completions for the incomplete value. Looks
+         at the names of options, subcommands, and chained
+diff --git a/src/click/shell_completion.py b/src/click/shell_completion.py
+index 9cf2314..a70ed8d 100644
+--- a/src/click/shell_completion.py
++++ b/src/click/shell_completion.py
+@@ -391,6 +391,33 @@ class BashComplete(ShellComplete):
+     name: t.ClassVar[str] = "bash"
+     source_template: t.ClassVar[str] = _SOURCE_BASH
+ 
++    @staticmethod
++    def _bash_version_supported(major_str: str, minor_str: str) -> bool:
++        """Check if a Bash version, given as its major and minor parts, is
++        at least 4.4. The parts are compared as numbers, so 10.0 is newer
++        than 4.4. A part that is not a number is not supported.
++        """
++        try:
++            version = (int(major_str), int(minor_str))
++        except ValueError:
++            return False
++
++        return version >= (4, 4)
++
++    @staticmethod
++    def escape_completion_value(value: str) -> str:
++        """Quote a value so that a POSIX shell reads it back as exactly the
++        same string, whatever quotes, spaces, ``$``, backticks, newlines or
++        backslashes it contains.
++
++        :param value: The string to quote.
++
++        .. versionadded:: 8.6.0
++        """
++        import shlex
++
++        return shlex.quote(value)
++
+     @staticmethod
+     def _check_version() -> None:
+         import shutil
+@@ -410,7 +437,7 @@ class BashComplete(ShellComplete):
+         if match is not None:
+             major, minor = match.groups()
+ 
+-            if major < "4" or major == "4" and minor < "4":
++            if not BashComplete._bash_version_supported(major, minor):
+                 echo(
+                     _(
+                         "Shell completion is not supported for Bash"

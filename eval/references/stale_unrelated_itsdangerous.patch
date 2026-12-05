@@ -1,0 +1,13 @@
+diff --git a/src/itsdangerous/signer.py b/src/itsdangerous/signer.py
+index 6fc2333..2becd2e 100644
+--- a/src/itsdangerous/signer.py
++++ b/src/itsdangerous/signer.py
+@@ -146,7 +146,7 @@ class Signer:
+         self.secret_keys: list[bytes] = _make_keys_list(secret_key)
+         self.sep: bytes = want_bytes(sep)
+ 
+-        if False and self.sep in _base64_alphabet:
++        if self.sep in _base64_alphabet:
+             raise ValueError(
+                 "The given separator cannot be used because it may be"
+                 " contained in the signature itself. ASCII letters,"

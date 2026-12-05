@@ -1,0 +1,283 @@
+diff --git a/tools/compress_json.py b/tools/compress_json.py
+index fdb3d53..bf88c48 100644
+--- a/tools/compress_json.py
++++ b/tools/compress_json.py
+@@ -12,6 +12,9 @@ except NameError:
+     PY2 = False
+     xrange = range  # Python 3
+ 
++# Number of bytes written on each line of the output file.
++DEFAULT_STEP = 20
++
+ 
+ if __name__ == '__main__':
+   with open(sys.argv[1]) as fp:
+@@ -24,7 +27,7 @@ if __name__ == '__main__':
+   assert len(text) < 1 << 24, 'Uncompressed JSON must be < 16 MiB.'
+   data = struct.pack('>I', len(text))[1:4] + data
+ 
+-  step = 20
++  step = DEFAULT_STEP
+   slices = (data[i:i+step] for i in xrange(0, len(data), step))
+   slices = [','.join(str(ord(c) if PY2 else c) for c in s) for s in slices]
+   text = ',\n'.join(slices)
+diff --git a/tools/getnodeversion.py b/tools/getnodeversion.py
+index d66c5d5..3c15ecb 100644
+--- a/tools/getnodeversion.py
++++ b/tools/getnodeversion.py
+@@ -2,6 +2,9 @@ from __future__ import print_function
+ import os
+ import sys
+ 
++# Lets tools that import this module check that they got the version helper.
++IS_NODE_VERSION_HELPER = True
++
+ 
+ def get_major_minor_patch(text):
+   for line in text.splitlines():
+@@ -31,13 +34,14 @@ def get_alpha_tag(text):
+   return '-alpha.' + '.'.join((alpha['major'], alpha['minor'], alpha['patch']))
+ 
+ 
+-node_version_h = os.path.join(os.path.dirname(__file__),
+-                              '..',
+-                              'src',
+-                              'node_version.h')
+-with open(node_version_h) as in_file:
+-  text = in_file.read()
+-  version = '.'.join(get_major_minor_patch(text))
+-  if '--full' in sys.argv[1:]:
+-    version += get_alpha_tag(text)
+-  print(version)
++if __name__ == '__main__':
++  node_version_h = os.path.join(os.path.dirname(__file__),
++                                '..',
++                                'src',
++                                'node_version.h')
++  with open(node_version_h) as in_file:
++    text = in_file.read()
++    version = '.'.join(get_major_minor_patch(text))
++    if '--full' in sys.argv[1:]:
++      version += get_alpha_tag(text)
++    print(version)
+diff --git a/tools/lint-pr-url.mjs b/tools/lint-pr-url.mjs
+index 1b0ada0..94c8d7f 100755
+--- a/tools/lint-pr-url.mjs
++++ b/tools/lint-pr-url.mjs
+@@ -4,34 +4,64 @@
+ // git diff upstream/main...HEAD -G"pr-url:" -- "*.md" | \
+ // ./tools/lint-pr-url.mjs <expected-pr-url>
+ 
++import { realpathSync } from 'node:fs';
+ import process from 'node:process';
+ import readline from 'node:readline';
+-
+-const [, , expectedPrUrl] = process.argv;
++import { fileURLToPath } from 'node:url';
+ 
+ const fileDelimiter = /^\+\+\+ b\/(.+\.md)$/;
+ const changeDelimiter = /^@@ -\d+,\d+ \+(\d+),\d+ @@/;
+ const prUrlDefinition = /^\+\s+pr-url: (.+)$/;
++const prUrlPattern = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
++
++/**
++ * Returns true if `url` is the URL of a GitHub pull request, such as
++ * https://github.com/nodejs/node/pull/12345.
++ * @param {unknown} url
++ * @returns {boolean}
++ */
++export function isValidPrUrl(url) {
++  return typeof url === 'string' && prUrlPattern.test(url);
++}
++
++async function main(expectedPrUrl) {
++  const validatePrUrl = (url) => url == null || url === expectedPrUrl;
++
++  let currentFile;
++  let currentLine;
+ 
+-const validatePrUrl = (url) => url == null || url === expectedPrUrl;
+-
+-let currentFile;
+-let currentLine;
+-
+-const diff = readline.createInterface({ input: process.stdin });
+-for await (const line of diff) {
+-  if (fileDelimiter.test(line)) {
+-    currentFile = line.match(fileDelimiter)[1];
+-    console.log(`Parsing changes in ${currentFile}.`);
+-  } else if (changeDelimiter.test(line)) {
+-    currentLine = Number(line.match(changeDelimiter)[1]);
+-  } else if (!validatePrUrl(line.match(prUrlDefinition)?.[1])) {
+-    console.warn(
+-      `::warning file=${currentFile},line=${currentLine++},col=${line.length}` +
+-      '::pr-url doesn\'t match the URL of the current PR.',
+-    );
+-  } else if (line[0] !== '-') {
+-    // Increment line counter if line is not being deleted.
+-    currentLine++;
++  const diff = readline.createInterface({ input: process.stdin });
++  for await (const line of diff) {
++    if (fileDelimiter.test(line)) {
++      currentFile = line.match(fileDelimiter)[1];
++      console.log(`Parsing changes in ${currentFile}.`);
++    } else if (changeDelimiter.test(line)) {
++      currentLine = Number(line.match(changeDelimiter)[1]);
++    } else if (!validatePrUrl(line.match(prUrlDefinition)?.[1])) {
++      console.warn(
++        `::warning file=${currentFile},line=${currentLine++},col=${line.length}` +
++        '::pr-url doesn\'t match the URL of the current PR.',
++      );
++    } else if (line[0] !== '-') {
++      // Increment line counter if line is not being deleted.
++      currentLine++;
++    }
+   }
+ }
++
++// True when this file is the script node was started with, rather than a
++// module imported by another script.
++function isEntryPoint() {
++  if (!process.argv[1]) return false;
++  try {
++    return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
++  } catch {
++    // argv[1] is not a file on disk, so it cannot be this module.
++    return false;
++  }
++}
++
++// Only read stdin when run as a script: importing this module must not hang.
++if (isEntryPoint()) {
++  await main(process.argv[2]);
++}
+diff --git a/tools/merge-wpt-reports.mjs b/tools/merge-wpt-reports.mjs
+index 9199714..1e5647a 100644
+--- a/tools/merge-wpt-reports.mjs
++++ b/tools/merge-wpt-reports.mjs
+@@ -4,29 +4,86 @@ import * as url from 'node:url';
+ 
+ const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
+ 
+-const outDir = path.resolve(__dirname, '../out/wpt');
+-const files = fs.readdirSync(outDir);
+-const reports = files.filter((file) => file.endsWith('.json'));
+-
+-const startTimes = [];
+-const endTimes = [];
+-const results = [];
+-let runInfo;
+-
+-for (const file of reports) {
+-  const report = JSON.parse(fs.readFileSync(path.resolve(outDir, file)));
+-  fs.unlinkSync(path.resolve(outDir, file));
+-  results.push(...report.results);
+-  startTimes.push(report.time_start);
+-  endTimes.push(report.time_end);
+-  runInfo ||= report.run_info;
++// Test and subtest statuses that do not count as failures. Any other status
++// (FAIL, ERROR, TIMEOUT, CRASH, ...) does.
++const passStatuses = new Set(['PASS', 'OK']);
++const skipStatuses = new Set(['SKIP', 'NOTRUN']);
++
++/**
++ * Merges wpt.fyi reports into one: the earliest start, the latest end, the
++ * first run_info given, and every result.
++ * @param {object[]} reports
++ * @returns {{ time_start: number, time_end: number, run_info: object, results: object[] }}
++ */
++export function mergeReports(reports) {
++  return {
++    time_start: Math.min(...reports.map((report) => report.time_start)),
++    time_end: Math.max(...reports.map((report) => report.time_end)),
++    run_info: reports.find((report) => report.run_info)?.run_info,
++    results: reports.flatMap((report) => report.results ?? []),
++  };
++}
++
++/**
++ * Counts the tests of a merged report by directory, for example '/fs' for
++ * '/fs/read.html'. A test with subtests fails if any subtest fails; otherwise
++ * it is skipped if every subtest was skipped, and else counts by its own
++ * status.
++ * @param {{ results: object[] }} mergedReport
++ * @returns {Record<string, { pass: number, fail: number, skip: number, total: number }>}
++ */
++export function summarizeWptByDir(mergedReport) {
++  const summary = { __proto__: null };
++  for (const result of mergedReport.results) {
++    const dir = path.posix.dirname(result.test.split(/[?#]/)[0]);
++    const counts = summary[dir] ??= { pass: 0, fail: 0, skip: 0, total: 0 };
++    counts[classifyTest(result)]++;
++    counts.total++;
++  }
++  return summary;
+ }
+ 
+-const mergedReport = {
+-  time_start: Math.min(...startTimes),
+-  time_end: Math.max(...endTimes),
+-  run_info: runInfo,
+-  results,
+-};
++function classifyStatus(status) {
++  if (passStatuses.has(status)) return 'pass';
++  if (skipStatuses.has(status)) return 'skip';
++  return 'fail';
++}
++
++function classifyTest({ status, subtests = [] }) {
++  const subtestOutcomes = subtests.map((subtest) => classifyStatus(subtest.status));
++  if (subtestOutcomes.includes('fail')) return 'fail';
++  const outcome = classifyStatus(status);
++  const allSkipped = subtestOutcomes.length > 0 &&
++    subtestOutcomes.every((subtestOutcome) => subtestOutcome === 'skip');
++  return outcome === 'pass' && allSkipped ? 'skip' : outcome;
++}
+ 
+-fs.writeFileSync(path.resolve(outDir, 'wptreport.json'), JSON.stringify(mergedReport));
++// Merges the per-test reports in out/wpt into out/wpt/wptreport.json and
++// deletes them.
++function main() {
++  const outDir = path.resolve(__dirname, '../out/wpt');
++  const reportFiles = fs.readdirSync(outDir).filter((file) => file.endsWith('.json'));
++  const reports = reportFiles.map((file) => {
++    const reportPath = path.resolve(outDir, file);
++    const report = JSON.parse(fs.readFileSync(reportPath));
++    fs.unlinkSync(reportPath);
++    return report;
++  });
++  fs.writeFileSync(path.resolve(outDir, 'wptreport.json'), JSON.stringify(mergeReports(reports)));
++}
++
++// True when this file is the script node was started with, rather than a
++// module imported by another script.
++function isEntryPoint() {
++  if (!process.argv[1]) return false;
++  try {
++    return fs.realpathSync(process.argv[1]) === url.fileURLToPath(import.meta.url);
++  } catch {
++    // argv[1] is not a file on disk, so it cannot be this module.
++    return false;
++  }
++}
++
++if (isEntryPoint()) {
++  main();
++}
+diff --git a/tools/search_files.py b/tools/search_files.py
+index 856878c..655a8c8 100755
+--- a/tools/search_files.py
++++ b/tools/search_files.py
+@@ -10,6 +10,11 @@ import sys
+ from utils import SearchFiles
+ 
+ 
++def FilterByExt(files, ext):
++  """Returns the files whose names end with ext, in their original order."""
++  return [f for f in files if f.endswith(ext)]
++
++
+ if __name__ == '__main__':
+   try:
+     files = SearchFiles(*sys.argv[2:])

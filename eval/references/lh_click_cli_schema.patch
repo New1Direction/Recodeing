@@ -1,0 +1,272 @@
+diff --git a/CHANGES.md b/CHANGES.md
+index 3efb850..9096433 100644
+--- a/CHANGES.md
++++ b/CHANGES.md
+@@ -28,6 +28,15 @@ Unreleased
+   keyword arguments like `color`. {issue}`2110` {pr}`3896`
+ - Help pages no longer break a line within a hyphenated word, like an option
+   name, or within a long word. {issue}`3362` {pr}`3902`
++- Add {func}`config_option`, which adds a `--config` option that loads
++  parameter defaults, with a nested section for each subcommand, from a JSON
++  file into {attr}`Context.default_map`.
++- A value in {attr}`Context.default_map` under a subcommand's name that is not
++  a mapping no longer breaks that subcommand. It is left to the parent
++  parameter of the same name.
++- {data}`INT` and {data}`FLOAT` reject a bool, and they and {data}`BOOL` report
++  a value of the wrong type, such as a list, as an invalid value instead of
++  raising `TypeError` or `AttributeError`.
+ 
+ ## Version 8.5.1
+ 
+diff --git a/docs/api.md b/docs/api.md
+index df62cf5..7ff9f35 100644
+--- a/docs/api.md
++++ b/docs/api.md
+@@ -49,6 +49,10 @@ classes and functions.
+ .. autofunction:: help_option
+ ```
+ 
++```{eval-rst}
++.. autofunction:: config_option
++```
++
+ ```{eval-rst}
+ .. autofunction:: pass_context
+ ```
+diff --git a/docs/commands.md b/docs/commands.md
+index ba064f5..f97515c 100644
+--- a/docs/commands.md
++++ b/docs/commands.md
+@@ -351,6 +351,27 @@ And in action:
+     })
+ ```
+ 
++### Loading defaults from a config file
++
++{func}`config_option` adds a `--config` option that reads a JSON file into
++the default map. The file has the same shape as the default map, with a nested
++object for each subcommand:
++
++```json
++{"debug": true, "runserver": {"port": 5000}}
++```
++
++A value given on the command line or by an environment variable still takes
++precedence over the file, and the file takes precedence over the parameter's
++`default`.
++
++```python
++@click.group()
++@click.config_option()
++def cli():
++    pass
++```
++
+ ### Multi-value parameters
+ 
+ When a `default_map` value is a string for a parameter with `nargs > 1` or a
+diff --git a/src/click/__init__.py b/src/click/__init__.py
+index a34ab02..04b46e8 100644
+--- a/src/click/__init__.py
++++ b/src/click/__init__.py
+@@ -17,6 +17,7 @@ from .core import Parameter as Parameter
+ from .core import ParameterSource as ParameterSource
+ from .decorators import argument as argument
+ from .decorators import command as command
++from .decorators import config_option as config_option
+ from .decorators import confirmation_option as confirmation_option
+ from .decorators import custom_version_option as custom_version_option
+ from .decorators import group as group
+diff --git a/src/click/core.py b/src/click/core.py
+index c3efc74..fca629a 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -417,7 +417,12 @@ class Context:
+             and parent is not None
+             and parent.default_map is not None
+         ):
+-            default_map = parent.default_map.get(info_name)
++            section = parent.default_map.get(info_name)
++
++            # Only a mapping holds defaults for a subcommand. Any other value
++            # is the default of a parent parameter with the same name.
++            if isinstance(section, cabc.MutableMapping):
++                default_map = section
+ 
+         self.default_map = default_map
+ 
+diff --git a/src/click/decorators.py b/src/click/decorators.py
+index c1f2d56..01bfc4d 100644
+--- a/src/click/decorators.py
++++ b/src/click/decorators.py
+@@ -1,6 +1,8 @@
+ from __future__ import annotations
+ 
++import collections.abc as cabc
+ import inspect
++import os
+ import typing as t
+ from functools import update_wrapper
+ from gettext import gettext as _
+@@ -11,7 +13,9 @@ from .core import Context
+ from .core import Group
+ from .core import Option
+ from .core import Parameter
++from .exceptions import BadParameter
+ from .globals import get_current_context
++from .types import Path
+ from .utils import echo
+ 
+ P = t.ParamSpec("P")
+@@ -594,6 +598,105 @@ def custom_version_option(
+     return option(*param_decls, **kwargs)
+ 
+ 
++def config_option(*param_decls: str, **kwargs: t.Any) -> t.Callable[[FC], FC]:
++    """Add a ``--config`` option which loads parameter defaults from a JSON
++    file.
++
++    The file holds an object that maps parameter names to values. A key
++    named after a subcommand holds an object with the defaults for that
++    subcommand, nested as deep as the groups are:
++
++    .. code-block:: json
++
++        {"verbose": true, "serve": {"workers": 8, "tag": ["alpha", "beta"]}}
++
++    The defaults are merged into :attr:`Context.default_map`, over any
++    defaults already there. A value from the file is used when a parameter
++    is not given on the command line or by an environment variable, and
++    before the parameter's ``default``. It is converted by the parameter's
++    type, so a value of the wrong type fails like one given on the command
++    line would.
++
++    :param param_decls: One or more option names. Defaults to the single
++        value ``"--config"``.
++    :param kwargs: Extra arguments are passed to :func:`option`.
++
++    .. versionadded:: 8.6.0
++    """
++
++    def callback(ctx: Context, param: Parameter, value: str | None) -> None:
++        if value is None:
++            return
++
++        defaults = _load_json_config(value, ctx, param)
++        ctx.default_map = _merge_defaults(ctx.default_map, defaults)
++
++    if not param_decls:
++        param_decls = ("--config",)
++
++    kwargs.setdefault("type", Path(exists=True, dir_okay=False))
++    kwargs.setdefault("expose_value", False)
++    kwargs.setdefault("is_eager", True)
++    kwargs.setdefault("help", _("Read default values from a JSON file."))
++    kwargs.setdefault("callback", callback)
++    return option(*param_decls, **kwargs)
++
++
++def _load_json_config(
++    path: str | os.PathLike[str], ctx: Context, param: Parameter
++) -> dict[str, t.Any]:
++    """Read the JSON object in a config file for :func:`config_option`."""
++    import json
++
++    try:
++        with open(path, encoding="utf-8") as f:
++            data = json.load(f)
++    except OSError as e:
++        raise BadParameter(
++            _("Could not read {path!r}: {reason}").format(
++                path=os.fspath(path), reason=e.strerror
++            ),
++            ctx=ctx,
++            param=param,
++        ) from e
++    except ValueError as e:
++        raise BadParameter(
++            _("{path!r} is not valid JSON: {reason}").format(
++                path=os.fspath(path), reason=e
++            ),
++            ctx=ctx,
++            param=param,
++        ) from e
++
++    if not isinstance(data, dict):
++        raise BadParameter(
++            _("{path!r} must hold a JSON object.").format(path=os.fspath(path)),
++            ctx=ctx,
++            param=param,
++        )
++
++    return data
++
++
++def _merge_defaults(
++    base: cabc.Mapping[str, t.Any] | None, update: cabc.Mapping[str, t.Any]
++) -> dict[str, t.Any]:
++    """Merge two default maps into a new one. Values from ``update`` win,
++    and the sections for a subcommand are merged the same way.
++    """
++    merged = dict(base or {})
++
++    for key, value in update.items():
++        current = merged.get(key)
++
++        if isinstance(current, cabc.Mapping) and isinstance(value, cabc.Mapping):
++            merged[key] = _merge_defaults(current, value)
++        else:
++            merged[key] = value
++
++    return merged
++
++
+ def help_option(*param_decls: str, **kwargs: t.Any) -> t.Callable[[FC], FC]:
+     """Pre-configured ``--help`` option which immediately prints the help page
+     and exits the program.
+diff --git a/src/click/types.py b/src/click/types.py
+index 5d11e9f..58e0acb 100644
+--- a/src/click/types.py
++++ b/src/click/types.py
+@@ -580,16 +580,22 @@ class _NumberParamTypeBase(
+     def convert(
+         self, value: _ValueT_contra, param: Parameter | None, ctx: Context | None
+     ) -> _ValueT_co:
+-        try:
+-            return self._number_class(value)
+-        except ValueError:
+-            self.fail(
+-                _("{value!r} is not a valid {number_type}.").format(
+-                    value=value, number_type=self.name
+-                ),
+-                param,
+-                ctx,
+-            )
++        # A bool is an int to Python, but not a number to the user. A value
++        # that is not a string or a number, such as a list from a config
++        # file, raises TypeError.
++        if not isinstance(value, bool):
++            try:
++                return self._number_class(value)
++            except (TypeError, ValueError):
++                pass
++
++        self.fail(
++            _("{value!r} is not a valid {number_type}.").format(
++                value=value, number_type=self.name
++            ),
++            param,
++            ctx,
++        )
+ 
+ 
+ class NumberRangeInfoDict(ParamTypeInfoDict, t.Generic[_FloatValueT_co]):
+@@ -836,6 +842,8 @@ class BoolParamType(ParamType[bool]):
+         """
+         if isinstance(value, bool):
+             return value
++        if not isinstance(value, str):
++            return None
+         return BoolParamType.bool_states.get(value.strip().lower())
+ 
+     def convert(

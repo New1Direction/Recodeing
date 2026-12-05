@@ -1,0 +1,458 @@
+diff --git a/tools/getnodeversion.py b/tools/getnodeversion.py
+index d66c5d5..cf34b32 100644
+--- a/tools/getnodeversion.py
++++ b/tools/getnodeversion.py
+@@ -1,43 +1,418 @@
+-from __future__ import print_function
++"""Read Node's version from src/node_version.h, and work with SemVer versions.
++
++Run as a script, it prints the version from the header. `--full` adds the
++alpha tag of an alpha release, `--json` prints a JSON object instead.
++
++The SemVer helpers follow SemVer 2.0.0 and npm's range syntax.
++"""
++
++from __future__ import annotations
++
++import functools
++import json
+ import os
++import re
+ import sys
++from typing import NamedTuple
++
++_DEFINE_RE = re.compile(r'^\s*#\s*define\s+(NODE_\w+)\s+(\S+)', re.MULTILINE)
++_VERSION_MACROS = (
++  'NODE_MAJOR_VERSION',
++  'NODE_MINOR_VERSION',
++  'NODE_PATCH_VERSION',
++)
++_ALPHA_MACROS = (
++  'NODE_ALPHA_MAJOR_VERSION',
++  'NODE_ALPHA_MINOR_VERSION',
++  'NODE_ALPHA_PATCH_VERSION',
++)
++
++
++def _read_defines(text):
++  """Map each `#define NODE_*` in text to its value. A later define wins."""
++  return dict(_DEFINE_RE.findall(text))
++
++
++def _macro_int(defines, name):
++  value = defines.get(name)
++  if value is None:
++    raise ValueError('missing version macro ' + name)
++  if not value.isdigit():
++    raise ValueError('version macro %s is not a number: %r' % (name, value))
++  return int(value)
++
++
++def _version_numbers(defines):
++  return tuple(_macro_int(defines, name) for name in _VERSION_MACROS)
++
++
++def _alpha_tag(defines):
++  is_release = defines.get('NODE_VERSION_IS_RELEASE') == '1'
++  if not is_release or _ALPHA_MACROS[0] not in defines:
++    return ''
++  return '-alpha.' + '.'.join(str(_macro_int(defines, name))
++                              for name in _ALPHA_MACROS)
+ 
+ 
+ def get_major_minor_patch(text):
+-  for line in text.splitlines():
+-    if line.startswith('#define NODE_MAJOR_VERSION'):
+-      major = line.split()[2]
+-    elif line.startswith('#define NODE_MINOR_VERSION'):
+-      minor = line.split()[2]
+-    elif line.startswith('#define NODE_PATCH_VERSION'):
+-      patch = line.split()[2]
+-  return major, minor, patch
++  """Return the major, minor and patch macros as strings.
++
++  Raises ValueError if one is missing or is not a number.
++  """
++  return tuple(str(number) for number in _version_numbers(_read_defines(text)))
+ 
+ 
+ def get_alpha_tag(text):
+-  is_release = False
+-  alpha = {}
+-  for line in text.splitlines():
+-    if line.startswith('#define NODE_VERSION_IS_RELEASE'):
+-      is_release = line.split()[2] == '1'
+-    elif line.startswith('#define NODE_ALPHA_MAJOR_VERSION'):
+-      alpha['major'] = line.split()[2]
+-    elif line.startswith('#define NODE_ALPHA_MINOR_VERSION'):
+-      alpha['minor'] = line.split()[2]
+-    elif line.startswith('#define NODE_ALPHA_PATCH_VERSION'):
+-      alpha['patch'] = line.split()[2]
+-  if not is_release or 'major' not in alpha:
+-    return ''
+-  return '-alpha.' + '.'.join((alpha['major'], alpha['minor'], alpha['patch']))
+-
+-
+-node_version_h = os.path.join(os.path.dirname(__file__),
+-                              '..',
+-                              'src',
+-                              'node_version.h')
+-with open(node_version_h) as in_file:
+-  text = in_file.read()
+-  version = '.'.join(get_major_minor_patch(text))
+-  if '--full' in sys.argv[1:]:
+-    version += get_alpha_tag(text)
+-  print(version)
++  """Return '-alpha.X.Y.Z' for an alpha release, else ''."""
++  return _alpha_tag(_read_defines(text))
++
++
++def format_version(text, include_alpha=False, json_output=False):
++  """Format the version defined in the text of node_version.h.
++
++  With include_alpha, the alpha tag of an alpha release is appended. With
++  json_output, returns a JSON object with the string `version`, the integers
++  `major`, `minor` and `patch`, and the string `alpha` (the tag included in
++  `version`, or ''). Raises ValueError if a version macro is missing.
++  """
++  defines = _read_defines(text)
++  major, minor, patch = _version_numbers(defines)
++  alpha = _alpha_tag(defines) if include_alpha else ''
++  version = '%d.%d.%d%s' % (major, minor, patch, alpha)
++  if not json_output:
++    return version
++  return json.dumps({
++    'version': version,
++    'major': major,
++    'minor': minor,
++    'patch': patch,
++    'alpha': alpha,
++  })
++
++
++# SemVer 2.0.0 versions.
++
++_NUMBER = r'0|[1-9][0-9]*'
++_PRERELEASE_ID = r'(?:0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)'
++_PRERELEASE = r'%s(?:\.%s)*' % (_PRERELEASE_ID, _PRERELEASE_ID)
++_BUILD = r'[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*'
++_SEMVER_RE = re.compile(r'v?(%s)\.(%s)\.(%s)(?:-(%s))?(?:\+(%s))?'
++                        % (_NUMBER, _NUMBER, _NUMBER, _PRERELEASE, _BUILD))
++
++
++def _prerelease_ids(text):
++  if not text:
++    return ()
++  return tuple(int(part) if part.isdigit() else part
++               for part in text.split('.'))
++
++
++def parse_semver(s):
++  """Parse a SemVer 2.0.0 string into (major, minor, patch, prerelease, build).
++
++  A leading 'v' is allowed. Numeric prerelease identifiers become ints, the
++  others stay strings; build identifiers stay strings. Raises ValueError on
++  anything that is not a valid version, such as '01.2.3', '1.2', '1.2.3-01'
++  or an empty prerelease or build part.
++  """
++  if not isinstance(s, str):
++    raise ValueError('version must be a string, got %r' % (s,))
++  match = _SEMVER_RE.fullmatch(s.strip())
++  if match is None:
++    raise ValueError('invalid semver: %r' % (s,))
++  major, minor, patch, prerelease, build = match.groups()
++  build_ids = tuple(build.split('.')) if build else ()
++  return (int(major), int(minor), int(patch), _prerelease_ids(prerelease),
++          build_ids)
++
++
++def _sign(a, b):
++  return (a > b) - (a < b)
++
++
++def _compare_prerelease_id(a, b):
++  # Numeric identifiers sort before alphanumeric ones.
++  a_is_number, b_is_number = isinstance(a, int), isinstance(b, int)
++  if a_is_number != b_is_number:
++    return -1 if a_is_number else 1
++  return _sign(a, b)
++
++
++def _compare_parsed(a, b):
++  core = _sign(a[:3], b[:3])
++  if core:
++    return core
++  pre_a, pre_b = a[3], b[3]
++  if not pre_a or not pre_b:
++    # A release sorts after any of its prereleases.
++    return _sign(not pre_a, not pre_b)
++  for id_a, id_b in zip(pre_a, pre_b):
++    order = _compare_prerelease_id(id_a, id_b)
++    if order:
++      return order
++  return _sign(len(pre_a), len(pre_b))
++
++
++def compare_semver(a, b):
++  """Return -1, 0 or 1 as version a sorts before, with or after b.
++
++  Build metadata is ignored.
++  """
++  return _compare_parsed(parse_semver(a), parse_semver(b))
++
++
++# npm-style ranges. Each range is a tuple of AND-sets joined by '||'; each
++# AND-set is a tuple of primitive comparators that must all hold.
++
++class _Comparator(NamedTuple):
++  op: str  # one of '<', '<=', '>', '>=', '='
++  version: tuple  # as returned by parse_semver
++
++
++_COMPARE = {
++  '<': lambda order: order < 0,
++  '<=': lambda order: order <= 0,
++  '>': lambda order: order > 0,
++  '>=': lambda order: order >= 0,
++  '=': lambda order: order == 0,
++}
++
++_WILD_NUMBER = r'0|[1-9][0-9]*|[xX*]'
++_PARTIAL_RE = re.compile(r'v?(%s)(?:\.(%s)(?:\.(%s)(?:-(%s))?(?:\+(%s))?)?)?'
++                         % (_WILD_NUMBER, _WILD_NUMBER, _WILD_NUMBER,
++                            _PRERELEASE, _BUILD))
++_TOKEN_RE = re.compile(r'(>=|<=|>|<|=|\^|~)?(.*)')
++_OPERATOR_SPACE_RE = re.compile(r'(>=|<=|>|<|=|\^|~)\s+')
++_HYPHEN_RE = re.compile(r'(\S+)\s+-\s+(\S+)')
++
++
++def _lower(major, minor, patch, prerelease=()):
++  return _Comparator('>=', (major, minor, patch, prerelease, ()))
++
++
++def _below(major, minor, patch):
++  # X.Y.Z-0 is the lowest version of X.Y.Z, so this also excludes its
++  # prereleases. It can never let a prerelease through, so it does not
++  # loosen the prerelease rule in _satisfies_set.
++  return _Comparator('<', (major, minor, patch, (0,), ()))
++
++
++_NOTHING = (_below(0, 0, 0),)
++
++
++def _parse_partial(text):
++  """Parse a version that may leave out parts or use x/X/* wildcards.
++
++  Returns (major, minor, patch, prerelease) with None for a wildcard or a
++  missing part. Everything after the first wildcard is a wildcard.
++  """
++  match = _PARTIAL_RE.fullmatch(text)
++  if match is None:
++    raise ValueError('invalid version in range: %r' % (text,))
++  parts = []
++  for part in match.groups()[:3]:
++    if part is None or part in ('x', 'X', '*') or (parts and parts[-1] is None):
++      parts.append(None)
++    else:
++      parts.append(int(part))
++  major, minor, patch = parts
++  prerelease = match.group(4)
++  if prerelease and patch is None:
++    raise ValueError('prerelease on a partial version: %r' % (text,))
++  return major, minor, patch, _prerelease_ids(prerelease)
++
++
++def _desugar_tilde(major, minor, patch, prerelease):
++  if major is None:
++    return ()
++  if minor is None:
++    return (_lower(major, 0, 0), _below(major + 1, 0, 0))
++  if patch is None:
++    return (_lower(major, minor, 0), _below(major, minor + 1, 0))
++  return (_lower(major, minor, patch, prerelease), _below(major, minor + 1, 0))
++
++
++def _desugar_caret(major, minor, patch, prerelease):
++  if major is None:
++    return ()
++  if minor is None:
++    return (_lower(major, 0, 0), _below(major + 1, 0, 0))
++  if patch is None:
++    upper = _below(major + 1, 0, 0) if major else _below(0, minor + 1, 0)
++    return (_lower(major, minor, 0), upper)
++  if major:
++    upper = _below(major + 1, 0, 0)
++  elif minor:
++    upper = _below(0, minor + 1, 0)
++  else:
++    upper = _below(0, 0, patch + 1)
++  return (_lower(major, minor, patch, prerelease), upper)
++
++
++def _desugar_primitive(op, major, minor, patch, prerelease):
++  """Turn '', '=', '<', '<=', '>' or '>=' and a partial version into comparators."""
++  if major is None:
++    return _NOTHING if op in ('<', '>') else ()
++  if patch is not None:
++    return (_Comparator(op or '=', (major, minor, patch, prerelease, ())),)
++  # The next version after the wildcard part, e.g. 1.3.0 for 1.2.x.
++  if minor is None:
++    first, after = (major, 0, 0), (major + 1, 0, 0)
++  else:
++    first, after = (major, minor, 0), (major, minor + 1, 0)
++  if op in ('', '='):
++    return (_lower(*first), _below(*after))
++  if op == '>':
++    return (_lower(*after),)
++  if op == '>=':
++    return (_lower(*first),)
++  if op == '<':
++    return (_below(*first),)
++  return (_below(*after),)  # '<='
++
++
++def _desugar_hyphen(low, high):
++  low_major, low_minor, low_patch, low_pre = low
++  if low_major is None:
++    lower = ()
++  else:
++    lower = (_lower(low_major, low_minor or 0, low_patch or 0, low_pre),)
++  high_major, high_minor, high_patch, high_pre = high
++  if high_major is None:
++    upper = ()
++  elif high_minor is None:
++    upper = (_below(high_major + 1, 0, 0),)
++  elif high_patch is None:
++    upper = (_below(high_major, high_minor + 1, 0),)
++  else:
++    upper = (_Comparator('<=', (high_major, high_minor, high_patch, high_pre,
++                                ())),)
++  return lower + upper
++
++
++def _desugar_token(token):
++  op, version = _TOKEN_RE.fullmatch(token).groups()
++  partial = _parse_partial(version)
++  if op == '^':
++    return _desugar_caret(*partial)
++  if op == '~':
++    return _desugar_tilde(*partial)
++  return _desugar_primitive(op or '', *partial)
++
++
++def _parse_comparator_set(text):
++  hyphen = _HYPHEN_RE.fullmatch(text)
++  if hyphen is not None:
++    return _desugar_hyphen(_parse_partial(hyphen.group(1)),
++                           _parse_partial(hyphen.group(2)))
++  tokens = _OPERATOR_SPACE_RE.sub(r'\1', text).split()
++  return tuple(comparator
++               for token in tokens
++               for comparator in _desugar_token(token))
++
++
++@functools.lru_cache(maxsize=256)
++def _parse_range(expr):
++  return tuple(_parse_comparator_set(part.strip()) for part in expr.split('||'))
++
++
++def _satisfies_set(version, comparators):
++  for comparator in comparators:
++    if not _COMPARE[comparator.op](_compare_parsed(version, comparator.version)):
++      return False
++  if not version[3]:
++    return True
++  # A prerelease only matches when a comparator of the same set names a
++  # prerelease of the same major.minor.patch.
++  return any(comparator.version[3] and comparator.version[:3] == version[:3]
++             for comparator in comparators)
++
++
++def satisfies_range(version, expr):
++  """Return True if version satisfies the npm-style range expr.
++
++  Supports '||', space-separated AND comparators, '^', '~', x/X/* wildcards,
++  'A - B' hyphen ranges and '>=', '<=', '>', '<', '='. Raises ValueError on an
++  invalid version or range.
++  """
++  if not isinstance(expr, str):
++    raise ValueError('range must be a string, got %r' % (expr,))
++  parsed = parse_semver(version)
++  return any(_satisfies_set(parsed, comparators)
++             for comparators in _parse_range(expr))
++
++
++# Dependency resolution.
++
++_SEMVER_SORT_KEY = functools.cmp_to_key(compare_semver)
++
++
++def _candidates(name, ranges, registry):
++  """Versions of name that satisfy every range, highest first."""
++  matching = [version for version in registry.get(name, {})
++              if all(satisfies_range(version, expr) for expr in ranges)]
++  return sorted(matching, key=_SEMVER_SORT_KEY, reverse=True)
++
++
++def _resolve(chosen, constraints, pending, registry):
++  """Choose a version for each pending package, backtracking on conflicts.
++
++  chosen maps package to version, constraints maps package to the ranges
++  asked of it so far, pending is the queue of packages still to choose.
++  Returns the full choice, or None if no choice works.
++  """
++  if not pending:
++    return chosen
++  name, rest = pending[0], pending[1:]
++  for version in _candidates(name, constraints.get(name, ()), registry):
++    deps = registry[name][version]
++    picked = {**chosen, name: version}
++    # A package already chosen (a diamond or a cycle) must accept the range.
++    if any(dep in picked and not satisfies_range(picked[dep], expr)
++           for dep, expr in deps.items()):
++      continue
++    merged = {
++      **constraints,
++      **{dep: constraints.get(dep, ()) + (expr,) for dep, expr in deps.items()},
++    }
++    queued = rest + tuple(dep for dep in deps
++                          if dep not in picked and dep not in rest)
++    result = _resolve(picked, merged, queued, registry)
++    if result is not None:
++      return result
++  return None
++
++
++def resolve_dependency_graph(root_reqs, registry):
++  """Pick one version per package that satisfies every transitive range.
++
++  root_reqs maps package name to a range. registry maps package name to
++  {version: {dependency: range}}. Packages are chosen in the order they are
++  found, each taking its highest version that works with the choices before
++  it. Raises ValueError if no set of versions satisfies all ranges.
++  """
++  constraints = {name: (expr,) for name, expr in root_reqs.items()}
++  solution = _resolve({}, constraints, tuple(root_reqs), registry)
++  if solution is None:
++    raise ValueError('no set of versions satisfies %r' % (root_reqs,))
++  return solution
++
++
++def main(argv=None):
++  args = sys.argv[1:] if argv is None else argv
++  node_version_h = os.path.join(os.path.dirname(__file__),
++                                '..',
++                                'src',
++                                'node_version.h')
++  with open(node_version_h) as in_file:
++    text = in_file.read()
++  try:
++    print(format_version(text,
++                         include_alpha='--full' in args,
++                         json_output='--json' in args))
++  except ValueError as error:
++    sys.exit('%s: %s' % (node_version_h, error))
++
++
++if __name__ == '__main__':
++  main()

@@ -1,0 +1,132 @@
+diff --git a/tools/v8-json-to-junit.py b/tools/v8-json-to-junit.py
+index 46a1001..8694a56 100755
+--- a/tools/v8-json-to-junit.py
++++ b/tools/v8-json-to-junit.py
+@@ -39,7 +39,10 @@ import xml.etree.ElementTree as ET
+ def IsExitCodeCrashing(exit_code):
+   if utils.IsWindows():
+     return 0x80000000 & exit_code and not (0x3FFFFF00 & exit_code)
+-  return exit_code != 0
++  # On POSIX a negative exit code is the signal that killed the process. As in
++  # V8's test runner, an abort (SIGABRT, e.g. a failed CHECK) is a failure,
++  # not a crash.
++  return exit_code < 0 and exit_code != -signal.SIGABRT
+ 
+ 
+ class JUnitTestOutput:
+@@ -53,6 +56,7 @@ class JUnitTestOutput:
+     test_case_element.attrib["name"] = test_name
+     test_case_element.attrib["cmd"] = test_cmd
+     test_case_element.attrib["time"] = str(round(test_duration, 3))
++    self.total_duration += test_duration
+     if test_failure is not None:
+       failure_element = ET.Element("failure")
+       failure_element.text = test_failure
+@@ -60,9 +64,107 @@ class JUnitTestOutput:
+     self.root.append(test_case_element)
+ 
+   def FinishAndWrite(self, f):
++    self.root.attrib["time"] = str(round(self.total_duration, 3))
+     ET.ElementTree(self.root).write(f, "UTF-8")
+ 
+ 
++# Higher is worse. A merged test case keeps the worst status any report gave it.
++_STATUS_RANK = {"error": 3, "failure": 2, "skipped": 1, "pass": 0}
++
++
++def _ParseReports(xml_strings):
++  reports = []
++  for index, xml_string in enumerate(xml_strings):
++    try:
++      reports.append(ET.fromstring(xml_string))
++    except ET.ParseError as e:
++      raise ValueError("report %d is not valid XML: %s" % (index, e))
++  return reports
++
++
++def _TestCaseStatus(test_case):
++  for status in ("error", "failure", "skipped"):
++    if test_case.find(status) is not None:
++      return status
++  return "pass"
++
++
++def _TestCases(reports):
++  """Yields every <testcase> element of the parsed reports, in order."""
++  for report in reports:
++    for test_case in report.iter("testcase"):
++      yield test_case
++
++
++def MergeJUnitReports(xml_strings):
++  """Merges JUnit <testsuite> reports into one <testsuite>, returned as bytes.
++
++  Test cases are keyed by (classname, name). A test case in several reports
++  appears once, as the report that gave it the worst status
++  (error > failure > skipped > pass; the first such report on a tie). Test
++  cases are sorted by (classname, name). The tests, failures, errors and
++  skipped counts and the time (the sum of the kept test cases' times, rounded
++  to 3 decimal places) are computed from the merged test cases.
++  """
++  reports = _ParseReports(xml_strings)
++  kept = {}
++  for test_case in _TestCases(reports):
++    key = (test_case.get("classname", ""), test_case.get("name", ""))
++    previous = kept.get(key)
++    if (previous is None or _STATUS_RANK[_TestCaseStatus(test_case)] >
++        _STATUS_RANK[_TestCaseStatus(previous)]):
++      kept[key] = test_case
++
++  merged_cases = [kept[key] for key in sorted(kept)]
++  statuses = [_TestCaseStatus(test_case) for test_case in merged_cases]
++  total_time = sum(
++    (float(test_case.get("time", 0)) for test_case in merged_cases), 0.0)
++
++  root = ET.Element("testsuite")
++  root.attrib["name"] = next(
++    (report.get("name") for report in reports if report.get("name")), "")
++  root.attrib["tests"] = str(len(merged_cases))
++  root.attrib["failures"] = str(statuses.count("failure"))
++  root.attrib["errors"] = str(statuses.count("error"))
++  root.attrib["skipped"] = str(statuses.count("skipped"))
++  root.attrib["time"] = str(round(total_time, 3))
++  root.extend(merged_cases)
++  return ET.tostring(root, encoding="utf-8")
++
++
++def FilterFlakyTests(runs_xml_strings):
++  """Sorts tests by how they did across several runs of the same suite.
++
++  Each run is a JUnit report. A test passes in a run if its <testcase> has no
++  <failure> or <error>; a skipped test case does not count either way. Returns
++  {'always_pass': [names], 'always_fail': [names], 'flaky': {name: {'passes':
++  p, 'fails': f, 'pass_rate': round(p / (p + f), 4)}}}, with names sorted.
++  """
++  passes = {}
++  fails = {}
++  for test_case in _TestCases(_ParseReports(runs_xml_strings)):
++    status = _TestCaseStatus(test_case)
++    if status == "skipped":
++      continue
++    name = test_case.get("name", "")
++    counts = passes if status == "pass" else fails
++    counts[name] = counts.get(name, 0) + 1
++
++  names = sorted(set(passes) | set(fails))
++  return {
++    "always_pass": [name for name in names if name not in fails],
++    "always_fail": [name for name in names if name not in passes],
++    "flaky": {
++      name: {
++        "passes": passes[name],
++        "fails": fails[name],
++        "pass_rate": round(passes[name] / (passes[name] + fails[name]), 4),
++      }
++      for name in names if name in passes and name in fails
++    },
++  }
++
++
+ def Main():
+   test_results = json.load(sys.stdin)
+ 

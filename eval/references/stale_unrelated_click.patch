@@ -1,0 +1,13 @@
+diff --git a/src/click/core.py b/src/click/core.py
+index 393e14d..00eddb4 100644
+--- a/src/click/core.py
++++ b/src/click/core.py
+@@ -2905,7 +2905,7 @@ class Parameter(ABC):
+         """
+         rv = self.resolve_envvar_value(ctx)
+ 
+-        if rv is not None and self.nargs > 1:
++        if rv is not None and self.nargs != 1:
+             return self.type.split_envvar_value(rv)
+ 
+         return rv

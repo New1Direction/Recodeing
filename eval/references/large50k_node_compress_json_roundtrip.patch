@@ -1,0 +1,250 @@
+diff --git a/tools/gypi_to_gn.py b/tools/gypi_to_gn.py
+index 8150d3b..5c263ad 100755
+--- a/tools/gypi_to_gn.py
++++ b/tools/gypi_to_gn.py
+@@ -102,6 +102,7 @@ the input will be replaced with "bar":
+ from __future__ import absolute_import
+ from __future__ import print_function
+ from optparse import OptionParser
++import ast
+ import sys
+ 
+ 
+@@ -209,7 +210,7 @@ def ToGNString(value, pretty=False):
+ 
+ def TranslateToGnChars(s):
+   for code in s.encode('utf-8'):
+-    if code in (34, 92):  # BUG: skips '$'
++    if code in (34, 36, 92):  # For '"', '$', or '\\'.
+       yield '\\' + chr(code)
+     elif 32 <= code < 127:
+       yield chr(code)
+@@ -272,7 +273,7 @@ def ReplaceSubstrings(values, search_for, replace_with):
+     # For dictionaries, do the search for both the key and values.
+     result = {}
+     for key, value in values.items():
+-      new_key = key
++      new_key = ReplaceSubstrings(key, search_for, replace_with)
+       new_value = ReplaceSubstrings(value, search_for, replace_with)
+       result[new_key] = new_value
+     return result
+@@ -282,16 +283,204 @@ def ReplaceSubstrings(values, search_for, replace_with):
+ 
+ 
+ def DeduplicateLists(values):
+-  """Recursively remove duplicate values in lists."""
+-  if isinstance(values, list):
+-    return sorted(list(set(values)))
++  """Recursively removes duplicate items from lists, keeping the first of each.
++
++  Returns a new value and leaves |values| unchanged. Nested lists and dicts are
++  deduplicated first, so equal ones count as duplicates of each other."""
++  if isinstance(values, dict):
++    return {key: DeduplicateLists(value) for key, value in values.items()}
++
++  if not isinstance(values, list):
++    return values
++
++  result = []
++  seen = set()
++  seen_unhashable = []
++  for item in map(DeduplicateLists, values):
++    if isinstance(item, (list, dict)):
++      if item in seen_unhashable:
++        continue
++      seen_unhashable.append(item)
++    else:
++      if item in seen:
++        continue
++      seen.add(item)
++    result.append(item)
++  return result
+ 
++
++def _SortLists(values):
++  """Recursively sorts lists, returning a new value."""
+   if isinstance(values, dict):
+-    for key in values:
+-      values[key] = DeduplicateLists(values[key])
++    return {key: _SortLists(value) for key, value in values.items()}
++  if isinstance(values, list):
++    return sorted(_SortLists(item) for item in values)
+   return values
+ 
+ 
++# Operators allowed in a GYP condition, besides 'and', 'or' and 'not'.
++_CONDITION_OPERATORS = {
++  ast.Eq: lambda left, right: left == right,
++  ast.NotEq: lambda left, right: left != right,
++  ast.In: lambda left, right: left in right,
++  ast.NotIn: lambda left, right: left not in right,
++}
++
++
++def _EvaluateNode(node, variables, expr):
++  """Evaluates one node of a parsed condition, allowing only a safe subset."""
++  if isinstance(node, ast.BoolOp):
++    values = (_EvaluateNode(value, variables, expr) for value in node.values)
++    return all(values) if isinstance(node.op, ast.And) else any(values)
++
++  if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
++    return not _EvaluateNode(node.operand, variables, expr)
++
++  if isinstance(node, ast.Compare):
++    left = _EvaluateNode(node.left, variables, expr)
++    for op, comparator in zip(node.ops, node.comparators):
++      compare = _CONDITION_OPERATORS.get(type(op))
++      if compare is None:
++        raise ValueError('Unsupported operator in condition: %r' % expr)
++      right = _EvaluateNode(comparator, variables, expr)
++      try:
++        if not compare(left, right):
++          return False
++      except TypeError as e:
++        raise ValueError('Cannot evaluate condition %r: %s' % (expr, e))
++      left = right
++    return True
++
++  if isinstance(node, ast.Constant) and isinstance(node.value, (str, int)):
++    return node.value
++
++  if isinstance(node, ast.Name):
++    if node.id not in variables:
++      raise ValueError('Undefined variable %r in condition: %r' % (node.id, expr))
++    return variables[node.id]
++
++  if isinstance(node, (ast.Tuple, ast.List)):
++    return tuple(_EvaluateNode(item, variables, expr) for item in node.elts)
++
++  raise ValueError('Unsupported syntax in condition: %r' % expr)
++
++
++def EvaluateCondition(expr, variables):
++  """Evaluates a GYP condition expression such as 'OS == "linux" and asan == 1'.
++
++  Supports ==, !=, in, not in, and, or, not, parentheses, string and integer
++  literals, tuples or lists of them, and names looked up in |variables|.
++  Raises ValueError on anything else or on an undefined variable."""
++  if not isinstance(expr, str):
++    raise ValueError('Condition is not a string: %r' % (expr,))
++  try:
++    tree = ast.parse(expr.strip(), mode='eval')
++  except SyntaxError as e:
++    raise ValueError('Invalid condition %r: %s' % (expr, e.msg))
++  return bool(_EvaluateNode(tree.body, variables, expr))
++
++
++def _SelectBranch(condition, variables):
++  """Returns the dict a GYP condition selects, or None.
++
++  A condition is [expr, then_dict], [expr, then_dict, else_dict], or a chain
++  [expr1, dict1, expr2, dict2, ..., else_dict] where the first true expr wins.
++  """
++  if not isinstance(condition, (list, tuple)) or len(condition) < 2:
++    raise ValueError('Condition must be [expr, dict, ...]: %r' % (condition,))
++  if not all(isinstance(branch, dict) for branch in condition[1::2]) or \
++     (len(condition) % 2 and not isinstance(condition[-1], dict)):
++    raise ValueError('Condition branches must be dicts: %r' % (condition,))
++  for index in range(0, len(condition) - 1, 2):
++    if EvaluateCondition(condition[index], variables):
++      return condition[index + 1]
++  return condition[-1] if len(condition) % 2 else None
++
++
++def _ExpectList(key, value):
++  if not isinstance(value, list):
++    raise ValueError('Cannot merge %r: %r is not a list.' % (key, value))
++  return value
++
++
++def _MergeDicts(base, overlay):
++  """Returns |base| with |overlay| merged in, the way GYP merges conditions.
++
++  'key=' replaces 'key', 'key+' prepends to the list 'key', other lists are
++  appended, dicts are merged deeply and other values replace. Lists under
++  'key!' are appended like any list; they are applied by _ApplyExclusions."""
++  merged = dict(base)
++  for key, value in overlay.items():
++    if key.endswith('='):
++      merged[key[:-1]] = value
++    elif key.endswith('+'):
++      name = key[:-1]
++      merged[name] = _ExpectList(key, value) + \
++          _ExpectList(name, merged.get(name, []))
++    elif isinstance(value, dict):
++      existing = merged.get(key, {})
++      if not isinstance(existing, dict):
++        raise ValueError('Cannot merge %r: %r is not a dict.' % (key, existing))
++      merged[key] = _MergeDicts(existing, value)
++    elif isinstance(value, list):
++      merged[key] = _ExpectList(key, merged.get(key, [])) + value
++    else:
++      merged[key] = value
++  return merged
++
++
++def _EvaluateConditions(value, variables):
++  if isinstance(value, list):
++    return [_EvaluateConditions(item, variables) for item in value]
++  if not isinstance(value, dict):
++    return value
++
++  result = {key: _EvaluateConditions(item, variables)
++            for key, item in value.items() if key != 'conditions'}
++  for condition in _ExpectList('conditions', value.get('conditions', [])):
++    branch = _SelectBranch(condition, variables)
++    if branch is not None:
++      result = _MergeDicts(result, _EvaluateConditions(branch, variables))
++  return result
++
++
++def _ApplyExclusions(value):
++  """Removes the items listed under each 'key!' from the list 'key'.
++
++  As in GYP, exclusions apply after all conditions are merged, so they also
++  remove items that a later condition added."""
++  if isinstance(value, list):
++    return [_ApplyExclusions(item) for item in value]
++  if not isinstance(value, dict):
++    return value
++
++  excluded = {key[:-1]: _ExpectList(key, items)
++              for key, items in value.items() if key.endswith('!')}
++  result = {}
++  for key, item in value.items():
++    if key.endswith('!'):
++      continue
++    item = _ApplyExclusions(item)
++    if key in excluded:
++      item = [x for x in _ExpectList(key, item) if x not in excluded[key]]
++    result[key] = item
++  return result
++
++
++def EvaluateGypiConditions(data, variables):
++  """Evaluates the GYP 'conditions' blocks in |data|, recursively.
++
++  Each condition is [expr, then_dict] or [expr, then_dict, else_dict] (or a
++  longer [expr, dict, expr, dict, ..., else_dict] chain); see
++  EvaluateCondition for the expression syntax. The dict a condition selects
++  is merged into the dict holding the condition: 'key!' removes items from a
++  list, 'key+' prepends to a list, 'key=' replaces a value, and other lists
++  are appended and dicts merged deeply. Returns a new value without any
++  'conditions' and leaves |data| unchanged. Raises ValueError on a malformed
++  condition or merge."""
++  return _ApplyExclusions(_EvaluateConditions(data, variables))
++
++
+ def main():
+   parser = OptionParser()
+   parser.add_option("-r", "--replace", action="append",
+@@ -324,7 +513,8 @@ def main():
+     else:
+       gn_dict[gn_key] = data[key]
+ 
+-  print(ToGNString(DeduplicateLists(gn_dict)))
++  # The GN output has always listed each list's items once, sorted.
++  print(ToGNString(_SortLists(DeduplicateLists(gn_dict))))
+ 
+ if __name__ == '__main__':
+   try:

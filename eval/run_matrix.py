@@ -25,10 +25,13 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from eval.run_eval import EDIT_TOOLS, TRUNCATION_MARKERS, copy_repo, permission_args
-from eval.tasks import TASKS, TaskSpec
+from eval.tasks import TASKS, TaskSpec, _cargo_target_dir
 from eval.tasks_hard import TASKS_HARD
 
 REPOS_FILE = ROOT_DIR / "eval" / "repos.json"
+# Rust builds made before the trials; each Recodeing trial gets its own copy (see
+# prepare_trial_workdir).
+CARGO_CACHE_DIR = Path.home() / ".cache" / "recode-eval-cargo-target"
 
 MODEL_MAP = {
     "sonnet": {
@@ -189,8 +192,7 @@ def _run_recode_trial(
     env = os.environ.copy()
     for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
         env.pop(k, None)
-    local_target = workdir.parent / "cargo-target"
-    env["CARGO_TARGET_DIR"] = str(local_target if local_target.exists() else Path.home() / ".cache" / "recode-eval-cargo-target")
+    env["CARGO_TARGET_DIR"] = str(_cargo_target_dir(workdir))
 
     t0 = time.monotonic()
     timed_out = False
@@ -350,8 +352,7 @@ def _run_claude_code_trial(
     env = os.environ.copy()
     for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
         env.pop(k, None)
-    local_target = workdir.parent / "cargo-target"
-    env["CARGO_TARGET_DIR"] = str(local_target if local_target.exists() else Path.home() / ".cache" / "recode-eval-cargo-target")
+    env["CARGO_TARGET_DIR"] = str(_cargo_target_dir(workdir))
 
     t0 = time.monotonic()
     timed_out = False
@@ -766,7 +767,8 @@ def _run_codex_cli_trial(
         task.prompt,
     ]
     env = os.environ.copy()
-    env["CARGO_TARGET_DIR"] = str(Path.home() / ".cache" / "recode-eval-cargo-target")
+    # The trial's own copy of the cargo cache: a build here holds the agent's edits.
+    env["CARGO_TARGET_DIR"] = str(_cargo_target_dir(workdir))
 
     t0 = time.monotonic()
     proc = subprocess.Popen(
@@ -834,6 +836,58 @@ def _shown(value: object) -> str:
     return "unknown" if value is None else str(value)
 
 
+def remove_grader_traces(workdir: Path) -> None:
+    """Remove from a copy of the Recodeing repo what would show an agent what grades it.
+
+    eval/ holds the graders and their reference solutions, and RESULTS*.md describe them. The
+    snapshot's .git borrows its objects from the local Recodeing repo and names it as `origin`,
+    so `git show origin/main:eval/tasks.py` would print the graders.
+    """
+    for name in ("eval", ".git"):
+        path = workdir / name
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        elif path.exists() or path.is_symlink():
+            path.unlink()
+    for results in workdir.glob("RESULTS*.md"):
+        results.unlink()
+
+
+def mark_sources_new(workdir: Path) -> None:
+    """Give every file in a fresh copy of the Recodeing repo the current modification time.
+
+    The copy keeps the source's times, which are older than the builds in the cargo cache. Cargo
+    decides a crate is up to date by those times alone, so it would reuse a cached build of any
+    crate the trial does not edit, and that build may come from another trial's edited code. With
+    new times every workspace crate is built from the workdir; built dependencies are still reused.
+    """
+    for dirpath, _dirnames, filenames in os.walk(workdir):
+        for name in filenames:
+            path = Path(dirpath) / name
+            if not path.is_symlink():
+                os.utime(path)
+
+
+def prepare_trial_workdir(task: TaskSpec, suite_name: str, repos: dict, temp_root: Path) -> Path:
+    """Copy the task's repo into `temp_root` and run its setup: the workdir an agent starts in.
+
+    eval/check_graders.py uses this too, so the graders are checked in the same workdir.
+    """
+    workdir = temp_root / task.repo
+    copy_repo(Path(repos[task.repo]["path"]), workdir)
+    if task.repo == "recodeing":
+        remove_grader_traces(workdir)
+        mark_sources_new(workdir)
+        if CARGO_CACHE_DIR.exists():
+            copy_repo(CARGO_CACHE_DIR, temp_root / "cargo-target")
+    task.setup(workdir)
+    if suite_name == "hard":
+        git_dir = workdir / ".git"
+        if git_dir.exists():
+            shutil.rmtree(git_dir, ignore_errors=True)
+    return workdir
+
+
 def execute_one_trial(
     cfg: ConfigSpec,
     cli_ver: str,
@@ -846,18 +900,8 @@ def execute_one_trial(
     timeout_s: int,
 ) -> dict:
     temp_root = Path(tempfile.mkdtemp(prefix=f"v2-{cfg.name}-{task.id}-r{run_idx}-"))
-    workdir = temp_root / task.repo
     try:
-        copy_repo(Path(repos[task.repo]["path"]), workdir)
-        if task.repo == "recodeing":
-            cache_target = Path.home() / ".cache" / "recode-eval-cargo-target"
-            if cache_target.exists():
-                copy_repo(cache_target, temp_root / "cargo-target")
-        task.setup(workdir)
-        if suite_name == "hard":
-            git_dir = workdir / ".git"
-            if git_dir.exists():
-                shutil.rmtree(git_dir, ignore_errors=True)
+        workdir = prepare_trial_workdir(task, suite_name, repos, temp_root)
 
         if cfg.kind == "recode":
             metrics = _run_recode_trial(cfg, model_alias, task, workdir, max_requests, timeout_s)

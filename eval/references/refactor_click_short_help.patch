@@ -1,0 +1,39 @@
+diff --git a/src/click/__init__.py b/src/click/__init__.py
+index a34ab02..f60b8a0 100644
+--- a/src/click/__init__.py
++++ b/src/click/__init__.py
+@@ -70,6 +70,7 @@ from .types import UUID as UUID
+ from .utils import echo as echo
+ from .utils import format_filename as format_filename
+ from .utils import get_app_dir as get_app_dir
++from .utils import make_short_help as make_short_help
+ from .utils import open_file as open_file
+ 
+ 
+diff --git a/src/click/formatting.py b/src/click/formatting.py
+index b9f86b7..937e2ac 100644
+--- a/src/click/formatting.py
++++ b/src/click/formatting.py
+@@ -6,6 +6,7 @@ from gettext import gettext as _
+ 
+ from ._compat import term_len
+ from .parser import _split_opt
++from .utils import make_short_help as make_short_help
+ 
+ # Can force a width.  This is used by the test system
+ FORCED_WIDTH: int | None = None
+diff --git a/src/click/utils.py b/src/click/utils.py
+index 6021c96..32670f8 100644
+--- a/src/click/utils.py
++++ b/src/click/utils.py
+@@ -96,6 +96,10 @@ def _make_default_short_help(help: str, max_length: int = 45) -> str:
+     return textwrap.shorten(text, max_length, placeholder="...", break_on_hyphens=False)
+ 
+ 
++#: Public name for :func:`_make_default_short_help`.
++make_short_help = _make_default_short_help
++
++
+ class _LazyFile:
+     """A lazy file works like a regular file but it does not fully open
+     the file but it does perform some basic checks early to see if the

@@ -1,0 +1,37 @@
+diff --git a/crates/recode-tape/src/redact.rs b/crates/recode-tape/src/redact.rs
+index 912d173..23bd7ed 100644
+--- a/crates/recode-tape/src/redact.rs
++++ b/crates/recode-tape/src/redact.rs
+@@ -45,6 +45,7 @@ const SENSITIVE_KEYS: &[&str] = &[
+     "aws_secret_access_key",
+     "credential",
+     "credentials",
++    "signing_key",
+ ];
+ 
+ const SENSITIVE_KEY_SUFFIXES: &[&str] = &[
+@@ -57,6 +58,7 @@ const SENSITIVE_KEY_SUFFIXES: &[&str] = &[
+     "_passwd",
+     "_passphrase",
+     "_token",
++    "_signing_key",
+ ];
+ 
+ /// One redaction: an RFC 6901 JSON pointer and the rule that fired there.
+@@ -136,6 +138,16 @@ fn rules() -> &'static [Rule] {
+                 r"((?:Bearer|bearer|BEARER)[ \t]+)[A-Za-z0-9._~+/\-]{16,}=*".to_string(),
+                 |c| format!("{}{}", &c[1], marker("bearer_token")),
+             ),
++            r(
++                "basic_auth",
++                format!(r"{B}((?:Basic|basic|BASIC)[ \t]+)[A-Za-z0-9+/]{{12,}}=*"),
++                |c| format!("{}{}{}", &c[1], &c[2], marker("basic_auth")),
++            ),
++            r(
++                "token_auth",
++                format!(r"{B}((?:Token|token|TOKEN)[ \t]+)[A-Za-z0-9._~+/\-]{{12,}}=*"),
++                |c| format!("{}{}{}", &c[1], &c[2], marker("token_auth")),
++            ),
+             r(
+                 "provider_api_key",
+                 format!(r"{B}sk-[A-Za-z0-9_\-]{{20,}}"),

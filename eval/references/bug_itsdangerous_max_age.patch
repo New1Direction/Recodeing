@@ -1,0 +1,13 @@
+diff --git a/src/itsdangerous/timed.py b/src/itsdangerous/timed.py
+index afbf901..52deeea 100644
+--- a/src/itsdangerous/timed.py
++++ b/src/itsdangerous/timed.py
+@@ -135,7 +135,7 @@ class TimestampSigner(Signer):
+             raise BadTimeSignature("Malformed timestamp", payload=value)
+ 
+         # Check timestamp is not older than max_age
+-        if max_age:
++        if max_age is not None:
+             age = self.get_timestamp() - ts_int
+ 
+             if age > max_age:
