@@ -208,11 +208,64 @@ pub fn flock_held(path: &Path) -> Result<bool> {
         Err(e) => return Err(e.into()),
     };
     let identity = format!("{:02x}:{:02x}:{}", libc::major(metadata.dev()), libc::minor(metadata.dev()), metadata.ino());
-    Ok(std::fs::read_to_string("/proc/locks")?.lines().any(|line| {
-        let mut fields = line.split_whitespace();
-        fields.next(); // Entry number; a blocked waiter has "->" next, not FLOCK.
-        fields.next() == Some("FLOCK") && fields.nth(3) == Some(identity.as_str())
-    }))
+    Ok(lock_list_holds(|| File::open("/proc/locks"), &identity)?)
+}
+
+/// How much one read() of /proc/locks asks for. The kernel answers each call from one locked look
+/// at the list, up to about a page, so a large buffer makes a short list one consistent look.
+#[cfg(any(target_os = "linux", test))]
+const PROC_LOCKS_READ: usize = 64 * 1024;
+
+/// How many times a lock list that took several read() calls is read before the answer is "not held".
+#[cfg(any(target_os = "linux", test))]
+const PROC_LOCKS_PASSES: usize = 3;
+
+/// Whether a /proc/locks list, opened by `open`, holds a flock on `identity` ("MAJ:MIN:INODE").
+///
+/// The kernel resumes each read() by position in the list. When a lock listed earlier goes away
+/// between two calls, the next call starts one entry late and skips one, so a held lock can be
+/// missed (never invented). A list read in one call is trusted; one that took several calls is
+/// read again, up to `PROC_LOCKS_PASSES` times, before the answer is "not held".
+#[cfg(any(target_os = "linux", test))]
+fn lock_list_holds<R: std::io::Read>(mut open: impl FnMut() -> std::io::Result<R>, identity: &str) -> std::io::Result<bool> {
+    for _ in 0..PROC_LOCKS_PASSES {
+        let (text, calls) = read_lock_list(open()?)?;
+        if text.lines().any(|line| is_flock_on(line, identity)) {
+            return Ok(true);
+        }
+        if calls <= 1 {
+            return Ok(false);
+        }
+    }
+    Ok(false)
+}
+
+/// One pass over a lock list: its text, and how many read() calls returned part of it.
+#[cfg(any(target_os = "linux", test))]
+fn read_lock_list(mut file: impl std::io::Read) -> std::io::Result<(String, usize)> {
+    let mut text = Vec::new();
+    let mut buf = vec![0u8; PROC_LOCKS_READ];
+    let mut calls = 0;
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                calls += 1;
+                text.extend_from_slice(&buf[..n]);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok((String::from_utf8_lossy(&text).into_owned(), calls))
+}
+
+/// One /proc/locks line: a granted flock on `identity`.
+#[cfg(any(target_os = "linux", test))]
+fn is_flock_on(line: &str, identity: &str) -> bool {
+    let mut fields = line.split_whitespace();
+    fields.next(); // Entry number; a blocked waiter has "->" next, not FLOCK.
+    fields.next() == Some("FLOCK") && fields.nth(3) == Some(identity)
 }
 
 #[cfg(target_os = "macos")]
@@ -247,6 +300,104 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!("orbd-procs-{tag}-{}-{nanos}.lock", std::process::id()))
+    }
+
+    /// /proc/locks as the kernel serves it: each read() call is one consistent look at the list,
+    /// at most a page of whole records; a record cut off by a short buffer finishes in the next
+    /// call; and the next call resumes by position, so an entry removed before that position
+    /// makes it skip the one after.
+    struct KernelLocks {
+        list: Vec<&'static str>,
+        page: usize,
+        reads: usize,
+        drop_first_after_read: Option<usize>,
+        opens: usize,
+    }
+
+    struct ProcLocksFile {
+        kernel: std::rc::Rc<std::cell::RefCell<KernelLocks>>,
+        index: usize,
+        pending: Vec<u8>,
+    }
+
+    impl std::io::Read for ProcLocksFile {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            let mut kernel = self.kernel.borrow_mut();
+            let mut n = self.pending.len().min(out.len());
+            out[..n].copy_from_slice(&self.pending[..n]);
+            self.pending.drain(..n);
+            if self.pending.is_empty() && n < out.len() {
+                let room = out.len() - n;
+                let mut chunk: Vec<u8> = Vec::new();
+                while let Some(record) = kernel.list.get(self.index) {
+                    if !chunk.is_empty() && (chunk.len() >= room || chunk.len() + record.len() > kernel.page) {
+                        break;
+                    }
+                    chunk.extend_from_slice(record.as_bytes());
+                    self.index += 1;
+                }
+                let take = chunk.len().min(room);
+                out[n..n + take].copy_from_slice(&chunk[..take]);
+                self.pending = chunk[take..].to_vec();
+                n += take;
+            }
+            kernel.reads += 1;
+            if kernel.drop_first_after_read == Some(kernel.reads) {
+                kernel.list.remove(0);
+            }
+            Ok(n)
+        }
+    }
+
+    const OTHER: &str = "1: FLOCK  ADVISORY  WRITE 4101 08:01:1001 0 EOF\n";
+    const OURS: &str = "2: FLOCK  ADVISORY  WRITE 4102 08:01:2002 0 EOF\n";
+    const LATER: &str = "3: FLOCK  ADVISORY  WRITE 4103 08:01:3003 0 EOF\n";
+    const OUR_IDENTITY: &str = "08:01:2002";
+
+    fn kernel(list: Vec<&'static str>, page: usize, drop_first_after_read: Option<usize>) -> std::rc::Rc<std::cell::RefCell<KernelLocks>> {
+        std::rc::Rc::new(std::cell::RefCell::new(KernelLocks { list, page, reads: 0, drop_first_after_read, opens: 0 }))
+    }
+
+    fn opener(kernel: &std::rc::Rc<std::cell::RefCell<KernelLocks>>) -> impl FnMut() -> std::io::Result<ProcLocksFile> + '_ {
+        move || {
+            kernel.borrow_mut().opens += 1;
+            Ok(ProcLocksFile { kernel: kernel.clone(), index: 0, pending: Vec::new() })
+        }
+    }
+
+    #[test]
+    fn a_held_lock_is_found_when_an_earlier_lock_goes_away_between_reads() {
+        // The flake on Linux CI: another test's lock, listed before ours, was released while the
+        // list was being read, and the held lock was reported free.
+        let kernel = kernel(vec![OTHER, OURS, LATER], 4096, Some(1));
+        assert!(lock_list_holds(opener(&kernel), OUR_IDENTITY).unwrap());
+    }
+
+    #[test]
+    fn a_lock_list_longer_than_one_read_is_read_again_before_saying_not_held() {
+        // A page is one record here, so the list takes several reads and the skip can happen
+        // even with a large buffer. The second look at the list finds the lock.
+        let kernel = kernel(vec![OTHER, OURS, LATER], OTHER.len(), Some(1));
+        assert!(lock_list_holds(opener(&kernel), OUR_IDENTITY).unwrap());
+        assert_eq!(kernel.borrow().opens, 2);
+    }
+
+    #[test]
+    fn a_lock_that_is_not_held_costs_one_read_or_a_few_bounded_ones() {
+        let short = kernel(vec![OTHER, LATER], 4096, None);
+        assert!(!lock_list_holds(opener(&short), OUR_IDENTITY).unwrap());
+        assert_eq!(short.borrow().opens, 1, "a list read in one call is trusted");
+
+        let long = kernel(vec![OTHER, LATER], OTHER.len(), None);
+        assert!(!lock_list_holds(opener(&long), OUR_IDENTITY).unwrap());
+        assert_eq!(long.borrow().opens, PROC_LOCKS_PASSES);
+    }
+
+    #[test]
+    fn a_blocked_waiter_is_not_a_held_lock() {
+        assert!(!is_flock_on("2: -> FLOCK  ADVISORY  WRITE 4102 08:01:2002 0 EOF", OUR_IDENTITY));
+        assert!(!is_flock_on("2: POSIX  ADVISORY  WRITE 4102 08:01:2002 0 EOF", OUR_IDENTITY));
+        assert!(is_flock_on(OURS.trim_end(), OUR_IDENTITY));
     }
 
     #[test]
