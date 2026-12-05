@@ -1,26 +1,26 @@
 class Recode < Formula
   desc "Local-first AI coding IDE & agent orchestrator with Web dashboard, TUI, & Instant Linux Sandbox"
   homepage "https://github.com/New1Direction/Recodeing"
-  version "0.8.3"
+  version "0.9.0"
   license "MIT OR Apache-2.0"
 
   on_macos do
     if Hardware::CPU.arm?
       url "https://github.com/New1Direction/Recodeing/releases/download/v#{version}/recode-aarch64-apple-darwin.tar.gz"
-      sha256 "bb4d2b083234bc64eb9ca202a5e823800ff8ca069f24d37a2536ada352bda4cb"
+      sha256 "82c6918745335419c1aeb0a288f3fa4b534ce1f0f377a61da8fef83419760d63"
     else
       url "https://github.com/New1Direction/Recodeing/releases/download/v#{version}/recode-x86_64-apple-darwin.tar.gz"
-      sha256 "696af0e623d02d0c33fe564d41e0181dcfb645c693433f24630e67ad93b72005"
+      sha256 "449d7c5918fcb1a66083512d160b0915687bb4fc70cd0ed3d7052d66993cfc43"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm?
       url "https://github.com/New1Direction/Recodeing/releases/download/v#{version}/recode-aarch64-unknown-linux-musl.tar.gz"
-      sha256 "cf8708a52ea14a273360dedfb6cc66e1786d2e8b8de75fe92777c4700f51ff77"
+      sha256 "bdf45e444e7148a98133eedcc38655b9ea4c56620fdf0d6477a9dc46eb394b25"
     else
       url "https://github.com/New1Direction/Recodeing/releases/download/v#{version}/recode-x86_64-unknown-linux-musl.tar.gz"
-      sha256 "83ca1730e206659b91e8968dbe579a72a2d431068f581aa3cc965d807285c559"
+      sha256 "c8815558142b8474fb4b25941bf6788a593492a66ece1adf8598b0367d549d45"
     end
   end
 
