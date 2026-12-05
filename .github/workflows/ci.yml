@@ -135,12 +135,10 @@ jobs:
           components: llvm-tools
       - run: scripts/kernel-freestanding.sh
 
-  # Kani checks the kernel's proofs (docs/KERNEL.md). Optional until it has passed three times;
-  # then delete continue-on-error, so a failing proof fails the run.
+  # Kani checks the kernel's proofs (docs/KERNEL.md). A failing proof fails the run.
   kernel-proofs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
         with:
