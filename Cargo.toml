@@ -14,6 +14,7 @@ publish = false
 [workspace.dependencies]
 # internal crates
 recode-core = { path = "crates/recode-core" }
+recode-kernel = { path = "crates/recode-kernel" }
 recode-ffi = { path = "crates/recode-ffi" }
 recode-llm = { path = "crates/recode-llm" }
 recode-tape = { path = "crates/recode-tape" }
