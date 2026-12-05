@@ -199,6 +199,63 @@ fn live_choice_eof_closes_the_question_and_stops_without_guessing() {
 }
 
 #[test]
+fn dismissing_a_live_question_ends_the_turn_and_keeps_the_session() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("script.json");
+    fs::write(&script, json!({"format":"recode-mock@v1", "steps":[
+        {"tool_calls":[{"name":"ask_choice", "input":{"question":"Which part?", "options":["A", "B"]}}]},
+        {"text":"Testing part C."}
+    ]}).to_string()).unwrap();
+    let (mut child, receiver, reader) = start(temp.path(), &script);
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Add tests\"}}\n",
+    );
+    first(&receiver);
+    let ask = until(&mut child, &receiver, "ask").pop().unwrap();
+    send(
+        &mut child,
+        &format!(
+            "{}\n",
+            json!({"type":"answer", "id":ask["id"], "dismissed":true})
+        ),
+    );
+    // The question closes and the turn ends without the model guessing; the session waits for
+    // the next message.
+    let mut events = until(&mut child, &receiver, "idle");
+    assert!(
+        events
+            .iter()
+            .any(|event| event["subtype"] == "ask_closed" && event["id"] == ask["id"])
+    );
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains("Testing part C."),
+        "the model must not go on before the person says what they want"
+    );
+    send(
+        &mut child,
+        "{\"type\":\"user\",\"message\":{\"content\":\"Part C\"}}\n",
+    );
+    events.extend(until(&mut child, &receiver, "idle"));
+    send(&mut child, "{\"type\":\"shutdown\"}\n");
+    let (status, rest) = finish(child, receiver, reader);
+    events.extend(rest);
+    let all = serde_json::to_string(&events).unwrap();
+    assert!(status.success(), "{all}");
+    assert!(
+        all.contains("closed the question"),
+        "the model is told: {all}"
+    );
+    assert!(all.contains("Testing part C."));
+    assert!(
+        !events.iter().any(|event| event["is_error"] == true),
+        "{all}"
+    );
+}
+
+#[test]
 fn live_cut_closes_a_waiting_choice() {
     let temp = tempfile::tempdir().unwrap();
     let script = temp.path().join("script.json");
@@ -589,43 +646,6 @@ fn live_eof_before_a_choice_does_not_hang_or_guess() {
             .iter()
             .any(|event| event["tool"]["data"]["answer_required"] == true)
     );
-    assert!(
-        !serde_json::to_string(&events)
-            .unwrap()
-            .contains("Must not run.")
-    );
-}
-
-#[test]
-fn dismissing_a_live_choice_closes_it_and_stops_the_turn() {
-    let temp = tempfile::tempdir().unwrap();
-    let script = temp.path().join("script.json");
-    fs::write(&script, json!({"format":"recode-mock@v1", "steps":[
-        {"tool_calls":[{"name":"ask_choice", "input":{"question":"Choose", "options":["A", "B"]}}]},
-        {"text":"Must not run."}
-    ]}).to_string()).unwrap();
-    let (mut child, receiver, reader) = start(temp.path(), &script);
-    send(
-        &mut child,
-        "{\"type\":\"user\",\"message\":{\"content\":\"Choose\"}}\n",
-    );
-    first(&receiver);
-    let ask = until(&mut child, &receiver, "ask").pop().unwrap();
-    let id = ask["id"].as_str().unwrap();
-    send(
-        &mut child,
-        &format!("{}\n", json!({"type":"answer", "id":id, "dismissed":true})),
-    );
-    let mut events = until(&mut child, &receiver, "ask_closed");
-    let (status, rest) = finish(child, receiver, reader);
-    events.extend(rest);
-    assert!(!status.success());
-    assert!(
-        events
-            .iter()
-            .any(|event| event["subtype"] == "ask_closed" && event["id"] == ask["id"])
-    );
-    assert_eq!(events.last().unwrap()["subtype"], "error_during_execution");
     assert!(
         !serde_json::to_string(&events)
             .unwrap()

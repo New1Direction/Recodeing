@@ -448,7 +448,8 @@ using an offered option exactly (after trimming whitespace) or another single-li
 `allow_other` is true. To dismiss it, send `dismissed: true` instead of `value`. An invalid value
 or stale ID produces an
 `input_error` and leaves the question open. A matching answer, cut or input EOF closes it with
-`system`/`ask_closed`; dismissal or EOF stops the turn without guessing. Question IDs match
+`system`/`ask_closed`. Dismissal ends the turn without guessing and the session waits for the
+next message, which the model reads as the answer; EOF stops the turn. Question IDs match
 replies but are not authentication tokens.
 
 With `--gate ask`, a permission question uses the same `ask` event, but `question.kind` is omitted
