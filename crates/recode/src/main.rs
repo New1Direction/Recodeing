@@ -41,6 +41,7 @@ mod line;
 mod live_input;
 mod mcp;
 mod patch_review;
+mod press;
 mod skill_inventory;
 mod skill_review;
 
@@ -374,6 +375,11 @@ enum Command {
     Mcp {
         #[command(subcommand)]
         action: mcp::Action,
+    },
+    /// Publish and serve Pressings: pages agents make, kept on this Mac with every version.
+    Press {
+        #[command(subcommand)]
+        action: press::Action,
     },
     /// Inspect a proposed edit without contacting a model or changing files.
     Patch {
@@ -1051,6 +1057,7 @@ async fn run_cli() -> Result<()> {
                     editor,
                 };
                 let mut child_args: Vec<std::ffi::OsString> = Vec::new();
+                let scripted = mock.is_some();
                 if demo || mock.is_some() {
                     child_args.push("--no-save".into());
                 }
@@ -1087,6 +1094,7 @@ async fn run_cli() -> Result<()> {
                         recode_server::live_ui::UI_DIR_ENV
                     )
                 });
+                let pressings_origin = press::dashboard_origin(demo, scripted).await;
                 let dashboard = recode_server::Dashboard::bind(recode_server::DashboardConfig {
                     executable: std::env::current_exe()
                         .context("cannot locate recode executable")?,
@@ -1102,6 +1110,7 @@ async fn run_cli() -> Result<()> {
                     initial_subagent_provider,
                     initial_subagent_model,
                     ui_dir,
+                    pressings_origin,
                 })
                 .await?;
                 println!(
@@ -1129,6 +1138,7 @@ async fn run_cli() -> Result<()> {
             Command::Evaluate { action } => evaluation::run(action),
             Command::Mcp { action } => mcp::run(action).await,
             Command::Patch { action } => patch_review::run(action),
+            Command::Press { action } => press::run(action).await,
             Command::Skills { action } => skill_review::run(action).await,
             Command::Setup { check } => run_setup(check).await,
             Command::Imorb { action } => imorb::run(action),
@@ -2560,6 +2570,14 @@ async fn run_cli() -> Result<()> {
                 eprintln!("[guidance unavailable: no home directory is configured]");
             }
         }
+    }
+    // Pressings opens its folder on the first Pressings call, so a run that publishes nothing
+    // (or is refused before it starts) leaves nothing on disk.
+    if let Ok(dirs) = Dirs::from_env() {
+        if let Some(start) = press::agent_server(dirs.data.clone(), args.mock.is_some()) {
+            agent.set_pressings_server(start);
+        }
+        agent.set_pressings_folder(dirs.data);
     }
     if !use_tui {
         eprintln!(

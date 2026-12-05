@@ -28,6 +28,7 @@ recode-tui = { path = "crates/recode-tui" }
 recode-server = { path = "crates/recode-server" }
 recode-decider = { path = "crates/recode-decider" }
 recode-bots = { path = "crates/recode-bots" }
+recode-press = { path = "crates/recode-press" }
 
 # async runtime and HTTP
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "process", "signal", "io-util", "io-std", "fs", "time", "sync", "net"] }
@@ -48,6 +49,7 @@ serde-saphyr = "2.1"
 toml = "1.2"
 rusqlite = { version = "0.41", features = ["bundled"] }
 base64 = "0.23"
+percent-encoding = "2.3"
 sha2 = "0.11"
 hex = "0.4"
 ed25519-dalek = "3"
@@ -77,7 +79,7 @@ unicode-segmentation = "1.13"
 pulldown-cmark = "0.13"
 
 # MCP
-rmcp = { version = "3.9", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "auth"] }
+rmcp = { version = "3.9", default-features = false, features = ["client", "server", "transport-io", "transport-child-process", "transport-streamable-http-client-reqwest", "auth"] }
 
 # native build
 cc = { version = "1.11", features = ["parallel"] }

@@ -121,6 +121,20 @@
           <button
             type="button"
             class="rail-item"
+            id="nav-pressings"
+            role="tab"
+            aria-selected="false"
+            aria-controls="pressings-view"
+            aria-label="Pressings"
+            title="Pressings: pages agents publish"
+          >
+            <svg class="rail-icon rail-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="12" height="15" rx="2"/><path d="M9 7.5h6M9 11h6M9 14.5h3.5"/><path d="M4 7v12a2 2 0 0 0 2 2h10"/></svg>
+            <span>Pressings</span>
+          </button>
+
+          <button
+            type="button"
+            class="rail-item"
             id="nav-files"
             role="tab"
             aria-selected="false"
@@ -1070,6 +1084,14 @@
               id="bots-view"
               role="tabpanel"
               aria-labelledby="nav-bots"
+              hidden
+            ></section>
+
+            <section
+              class="pressings-view"
+              id="pressings-view"
+              role="tabpanel"
+              aria-labelledby="nav-pressings"
               hidden
             ></section>
 

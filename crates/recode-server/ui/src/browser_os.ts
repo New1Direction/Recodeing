@@ -765,6 +765,10 @@ export async function installStandaloneFetch(): Promise<void> {
         files,
       });
     }
+    if (pathname === "/api/pressings/session") {
+      // Pressings is served by `recode press serve` on the person's Mac; the demo has none.
+      return jsonResp({ origin: null, message: "Pressings isn't available in the demo." });
+    }
     if (pathname === "/api/files/read") {
       const targetPath = String(parsedBody.path || "");
       const read = JSON.parse(mod.ws_read_file(targetPath));

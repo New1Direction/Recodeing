@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pressings</title>
+<link rel="stylesheet" href="gallery.css">
+<script src="gallery-model.js"></script>
+<script src="gallery.js" defer></script>
+</head>
+<body>
+<div id="shell" class="shell">
+  <nav class="side" aria-label="Pressings">
+    <div class="brand">Pressings</div>
+    <div class="new-wrap">
+      <button id="new" class="new" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="new-menu">New</button>
+      <div id="new-menu" class="menu" hidden>
+        <button id="ask" class="menu-item" type="button" hidden>Ask an agent</button>
+        <label class="menu-item">Upload files<input id="upload" type="file" multiple></label>
+        <label class="menu-item">Upload a folder<input id="upload-folder" type="file" webkitdirectory></label>
+      </div>
+    </div>
+    <ul id="kinds" class="side-list"></ul>
+    <h2 class="side-heading">Recent</h2>
+    <ul id="recent" class="side-list"></ul>
+    <button id="deleted-view" class="side-item" type="button">Deleted</button>
+    <button id="stop" class="side-item stop" type="button">Stop serving</button>
+  </nav>
+  <main class="main">
+    <p id="notice" class="notice" role="status" aria-live="polite"></p>
+    <section id="browse" aria-labelledby="heading">
+      <header class="browse-head">
+        <h1 id="heading">All pressings</h1>
+        <input id="search" class="search" type="search" placeholder="Search titles" aria-label="Search titles">
+      </header>
+      <div id="grid" class="grid"></div>
+      <p id="empty" class="empty" hidden></p>
+    </section>
+    <section id="view" class="view" hidden aria-labelledby="view-title">
+      <header class="view-head">
+        <button id="back" class="small" type="button">All pressings</button>
+        <h1 id="view-title"></h1>
+        <div class="view-actions">
+          <button id="restore" class="small" type="button" hidden>Restore this version</button>
+          <a id="open-window" class="small" target="_blank" rel="noopener">Open in a new window</a>
+          <button id="delete" class="small danger" type="button">Delete</button>
+          <span id="delete-confirm" class="confirm" hidden>
+            <span>Delete it? You can bring it back for 30 days.</span>
+            <button id="delete-yes" class="small danger" type="button">Delete</button>
+            <button id="delete-no" class="small" type="button">Cancel</button>
+          </span>
+        </div>
+      </header>
+      <div class="view-body">
+        <iframe id="frame" class="frame" title="The pressing" sandbox="allow-scripts"></iframe>
+        <aside class="versions-panel" aria-label="Versions">
+          <h2 class="side-heading">Versions</h2>
+          <ul id="versions" class="side-list"></ul>
+        </aside>
+      </div>
+    </section>
+  </main>
+</div>
+<p id="no-token" class="lone" hidden>Open Pressings from Recodeing, or run <code>recode press open</code>.</p>
+<p id="stopped" class="lone" hidden>Pressings has stopped. Start it again from Recodeing, or run <code>recode press serve</code>.</p>
+</body>
+</html>

@@ -419,6 +419,41 @@ question, the turn ends without a choice made for them, and their next message i
 an answer cannot arrive (the turn is cut, or input closes), the turn stops. In a one-shot run with
 nobody to ask, the agent is told to decide, say what it chose, and continue. Effect: `read_only`.
 
+## Pressings
+
+Pages the agent publishes for you. A pressing lives on this Mac, keeps every version, and opens
+in the Pressings gallery. These are the same seven tools `recode press mcp` gives other agents,
+following [recode-pressing@v1](../spec/recode-pressing-v1.md); [PRESSINGS.md](PRESSINGS.md)
+covers the gallery.
+
+| Tool | Does |
+| --- | --- |
+| `publish_pressing` | Publishes a new page, or a new version of one, from HTML or from files. |
+| `edit_pressing` | Replaces text that occurs exactly once in one file, as a new version. |
+| `read_pressing` | Reads a text file of a version, by line. |
+| `list_pressings` | Lists pressings, newest change first. |
+| `get_pressing` | Shows one pressing with every version. |
+| `delete_pressing` | Asks you to delete a pressing; you confirm or keep it in the gallery. |
+| `pressing_guide` | The rules a page follows: what it may load and how it is sandboxed. |
+
+Each version the agent makes names the model as its author, such as `Recodeing (claude-opus-5-5)`.
+The gate checks every call; the files a publish reads count as reads, so `gate.deny_secret_reads`
+stops a publish that would read a secret file. Before a call that can return a link, Recodeing
+starts the Pressings server if it isn't running, so the link opens; if the server cannot start,
+the result says so. `--mock` runs and `RECODE_PRESS_AUTOSTART=0` start nothing.
+
+Limits: the tools are offered in a normal session, not to swarm roles or helpers. The agent
+cannot confirm a delete or share a page. A page is sandboxed: it runs scripts but cannot reach
+the gallery or your files, and loads code only from the hosts the guide names and from this Mac's
+Pressings server. A page that knows another pressing's id can run that pressing's scripts.
+Links open only on this Mac. A publish never reads files from Recodeing's data folder (its
+keys, history and the Pressings folder) or files whose names look like they hold secrets
+(`.env`, `id_ed25519`, `*.pem` and the like), and checks every size before reading anything.
+Page text, titles and authors that the tools return were written by agents or uploads, and the
+tools tell the model they are data. The Pressings folder is opened on the first Pressings call, so a
+session that publishes nothing leaves nothing on disk; if it cannot be opened, that call fails
+with the reason.
+
 ## Other takes
 
 `find_takes` is available to a normal agent only with `--allow-history-search`. It takes `query`
@@ -474,6 +509,5 @@ a prefix (`mcp__github__*`).
 | --- | --- |
 | `make_image` | Sleeve: image generation. |
 | `dig_repos` | Digger: reading other repositories. |
-| `pressing` | Pressings: published documents. |
 | `set_loop` and friends | The sequencer. |
 | `find_tools` | Deferred tools for large MCP catalogs. |

@@ -21,6 +21,7 @@ mod live_ui_css;
 mod materials_api;
 mod memory_api;
 mod permissions_api;
+mod pressings_api;
 mod project_fs;
 mod protein_api;
 mod providers_api;
@@ -181,6 +182,9 @@ pub struct DashboardConfig {
     /// copies, from `RECODE_UI_DIR` and checked by [`live_ui::ui_dir_from_env`]. `None` serves
     /// the built-in files.
     pub ui_dir: Option<PathBuf>,
+    /// The Pressings gallery's origin, `http://127.0.0.1:<port>`, when `recode press serve` is
+    /// running. The dashboard may frame it, and its Pressings view shows it.
+    pub pressings_origin: Option<String>,
 }
 
 /// The locally selected model settings and optional editor selection.
@@ -492,6 +496,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/pick.js", get(appearance_assets::pick_js))
         .route("/pick.css", get(appearance_assets::pick_css))
         .route("/climb.js", get(appearance_assets::climb_js))
+        .route("/pressings-view.js", get(pressings_api::view_js))
         .route("/climb.css", get(appearance_assets::climb_css))
         .route("/api/live-ui/css", post(live_ui_css::post_css_edit))
         .route("/api/uphill", get(uphill_api::get_status))
@@ -667,6 +672,7 @@ fn router(state: Arc<Shared>) -> Router {
         .route("/api/changes/ci-logs", post(changes_api::get_ci_logs))
         .route("/api/files", get(files_api::list_files))
         .route("/api/files/read", post(files_api::read_file))
+        .route("/api/pressings/session", post(pressings_api::session))
         .route("/api/files/write", post(files_api::write_file))
         .route("/api/files/delete", post(files_api::delete_file))
         .route("/api/files/rename", post(files_api::rename_file))
@@ -895,8 +901,12 @@ fn authenticated(headers: &HeaderMap, state: &Shared) -> bool {
 }
 
 pub(crate) fn apply_security_headers(response: &mut Response, state: &Shared) {
+    let frames = match pressings_api::frame_origin(&state.config) {
+        Some(origin) => format!("'self' {origin}"),
+        None => "'self'".to_owned(),
+    };
     let csp = format!(
-        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; connect-src 'self' ws://{}; img-src 'self' data:; media-src 'self'; frame-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; connect-src 'self' ws://{}; img-src 'self' data:; media-src 'self'; frame-src {frames}; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         state.host
     );
     let headers = response.headers_mut();
@@ -1451,6 +1461,7 @@ mod tests {
                 initial_subagent_provider: None,
                 initial_subagent_model: None,
                 ui_dir: None,
+                pressings_origin: None,
             },
             active_client: AtomicBool::new(false),
             session_done: Notify::new(),
@@ -1487,6 +1498,42 @@ mod tests {
             trace_vault: Arc::new(trace_vault_api::TraceVaultManager::default()),
             bots: None,
         })
+    }
+
+    fn csp_of(state: &Shared) -> String {
+        let mut response = StatusCode::OK.into_response();
+        apply_security_headers(&mut response, state);
+        response.headers()[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn frame_src_names_the_pressings_origin_when_set() {
+        let mut state = Arc::try_unwrap(test_state("demo", None)).ok().unwrap();
+        state.config.pressings_origin = Some("http://127.0.0.1:4567".into());
+        assert!(
+            csp_of(&state).contains("frame-src 'self' http://127.0.0.1:4567;"),
+            "{}",
+            csp_of(&state)
+        );
+        state.config.pressings_origin = Some("http://evil.example; script-src *".into());
+        assert!(
+            csp_of(&state).contains("frame-src 'self';"),
+            "{}",
+            csp_of(&state)
+        );
+    }
+
+    #[test]
+    fn frame_src_is_self_only_without_pressings() {
+        let state = test_state("demo", None);
+        assert!(
+            csp_of(&state).contains("frame-src 'self';"),
+            "{}",
+            csp_of(&state)
+        );
     }
 
     pub(crate) fn temp_dirs(root: &std::path::Path) -> recode_core::paths::Dirs {

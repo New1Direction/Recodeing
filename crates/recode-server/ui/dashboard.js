@@ -439,6 +439,8 @@ const ui = Object.fromEntries(
     "files-view",
     "nav-bots",
     "bots-view",
+    "nav-pressings",
+    "pressings-view",
     "rail-bots-badge",
     "files-ide-grid",
     "files-tree-pane",
@@ -987,7 +989,7 @@ function loadLayoutState() {
     const raw = window.localStorage?.getItem(LAYOUT_STORAGE_KEY);
     if (!raw) return { ...LAYOUT_DEFAULTS };
     const parsed = JSON.parse(raw);
-    const validViews = new Set(["session", "sessions", "swarm", "sandbox", "cli", "aside", "rl", "files"]);
+    const validViews = new Set(["session", "sessions", "swarm", "sandbox", "cli", "aside", "rl", "files", "pressings"]);
     return {
       railWidth: clampNumber(parsed.railWidth, 176, 360, LAYOUT_DEFAULTS.railWidth),
       railCollapsed: Boolean(parsed.railCollapsed),
@@ -1485,6 +1487,7 @@ function getViewMap() {
     rl: { nav: ui["nav-rl"], panel: ui["rl-view"], label: "RL Studio", shortLabel: "RL Studio" },
     files: { nav: ui["nav-files"], panel: ui["files-view"], label: "Files", shortLabel: "Files" },
     bots: { nav: ui["nav-bots"], panel: ui["bots-view"], label: "Bots", shortLabel: "Bots" },
+    pressings: { nav: ui["nav-pressings"], panel: ui["pressings-view"], label: "Pressings", shortLabel: "Pressings" },
   };
 }
 
@@ -1492,6 +1495,7 @@ function ensureViewLoaded(view) {
   if (view === "bots") {
     void globalThis.RecodeBots?.open();
   }
+  if (view === "pressings") openPressings();
   if (view === "sessions") {
     loadSavedTakes();
     void loadThreads();
@@ -3902,6 +3906,9 @@ ui["nav-aside"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("as
 ui["nav-rl"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("rl") : switchView("rl")));
 ui["nav-files"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("files") : switchView("files")));
 ui["nav-bots"]?.addEventListener("click", (e) => (e.shiftKey ? setSplitView("bots") : switchView("bots")));
+ui["nav-pressings"]?.addEventListener("click", (e) =>
+  e.shiftKey ? setSplitView("pressings") : switchView("pressings"),
+);
 ui["saved-sessions-refresh"]?.addEventListener("click", () => loadSavedTakes());
 ui["saved-sessions-new"]?.addEventListener("click", () => {
   pendingAction = startNewSession();
@@ -4210,6 +4217,37 @@ function loadClimb() {
     document.head.append(script);
   });
   return climbLoading;
+}
+
+let pressingsLoading = null;
+
+/** Loads ui/pressings-view.js the first time Pressings opens. */
+function loadPressings() {
+  pressingsLoading ||= new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "/pressings-view.js";
+    script.onload = () => resolve();
+    script.onerror = () => {
+      pressingsLoading = null;
+      script.remove();
+      reject(new Error("pressings-view.js did not load"));
+    };
+    document.head.append(script);
+  });
+  return pressingsLoading;
+}
+
+/** Frames the Pressings gallery. Its "Ask an agent" fills the message box; it never sends. */
+function openPressings() {
+  loadPressings()
+    .then(() =>
+      globalThis.RecodePressings?.open(ui["pressings-view"], {
+        apiHeaders,
+        showChat: () => switchView("session"),
+        composer: ui.prompt,
+      }),
+    )
+    .catch((error) => showMagicToast("Pressings did not open", error.message, "error"));
 }
 
 function openClimb() {
@@ -9135,6 +9173,13 @@ function buildCmdkCatalog() {
       cat: "Help",
       keywords: "shortcuts help keys guide quickstart",
       run: () => openShortcutsModal(),
+    },
+    {
+      title: "Pressings: Published Pages",
+      desc: "Pages agents publish for you, with every version, kept on this Mac",
+      cat: "Project",
+      keywords: "pressings pages artifacts publish gallery versions",
+      run: () => switchView("pressings"),
     },
     {
       title: "Climb: Project Scores",
