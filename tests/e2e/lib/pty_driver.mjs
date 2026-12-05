@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
+import { recodeArgs } from './env.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PTY_BRIDGE_PATH = path.join(__dirname, 'pty_driver.py');
@@ -270,7 +271,7 @@ export async function spawnPty(
 
   sendBridgeCmd({
     cmd: 'spawn',
-    argv: [cmd, ...args],
+    argv: [cmd, ...recodeArgs(cmd, args)],
     cwd: cwd || process.cwd(),
     env: env !== undefined ? env : process.env,
     rows,

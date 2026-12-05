@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { describe } from 'node:test';
 
-import { createSandbox, resolveRecodeBin } from './lib/env.mjs';
+import { createSandbox, recodeArgs, resolveRecodeBin } from './lib/env.mjs';
 import {
   makeMinimalGif,
   makeMinimalJpeg,
@@ -46,7 +46,7 @@ function writeSettings(sandbox, { user, project } = {}) {
 
 function runRecodeOnce(binPath, args = [], { cwd, env, timeoutMs = 15_000, input } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(binPath, args, {
+    const child = spawn(binPath, recodeArgs(binPath, args), {
       cwd,
       env: env || process.env,
       stdio: ['pipe', 'pipe', 'pipe'],

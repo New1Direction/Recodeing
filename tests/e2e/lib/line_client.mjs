@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
+import { recodeArgs } from './env.mjs';
 
 function formatDiagnostics(entries, stderrText) {
   const tailEvents = entries
@@ -25,7 +26,7 @@ function normalizeWaitOpts(optsOrTimeout) {
 }
 
 export function spawnLineClient(binPath, args = [], { cwd, env } = {}) {
-  const child = spawn(binPath, args, {
+  const child = spawn(binPath, recodeArgs(binPath, args), {
     cwd,
     env: env || process.env,
     stdio: ['pipe', 'pipe', 'pipe'],
