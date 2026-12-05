@@ -143,6 +143,34 @@ fn index_html_must_read_as_html() {
 }
 
 #[test]
+fn the_doctype_must_end_after_html() {
+    let (_data, press) = store();
+    for wrong in [
+        "<!doctype htmlx><p>x",
+        "<!DOCTYPE html5><p>x",
+        "<!doctype html",
+    ] {
+        assert!(
+            matches!(
+                press.publish(first("Wrong", vec![file("index.html", wrong)])),
+                Err(PressError::NotHtml)
+            ),
+            "{wrong:?} was accepted"
+        );
+    }
+    for right in [
+        "<!DOCTYPE html>",
+        "<!doctype html ><p>x",
+        "<!DOCTYPE html\n><p>x",
+        "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Strict//EN\" \"x\"><p>x",
+    ] {
+        press
+            .publish(first("Right", vec![file("index.html", right)]))
+            .unwrap_or_else(|e| panic!("{right:?} was refused: {e}"));
+    }
+}
+
+#[test]
 fn limits_are_enforced() {
     let (_data, press) = store();
     let mut many = vec![file("index.html", PAGE)];

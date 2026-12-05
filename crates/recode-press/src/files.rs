@@ -92,8 +92,11 @@ pub fn reads_as_html(bytes: &[u8]) -> bool {
         .position(|b| !b.is_ascii_whitespace())
         .unwrap_or(rest.len());
     let doctype = b"<!doctype html";
-    rest.len() >= start + doctype.len()
-        && rest[start..start + doctype.len()].eq_ignore_ascii_case(doctype)
+    let end = start + doctype.len();
+    // The name ends there: `<!doctype htmlx>` is not an HTML doctype.
+    rest.len() > end
+        && rest[start..end].eq_ignore_ascii_case(doctype)
+        && (rest[end].is_ascii_whitespace() || rest[end] == b'>')
 }
 
 /// Whether `bytes` are text a person or model can read and edit: UTF-8 with no NUL.
