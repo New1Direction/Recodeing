@@ -138,3 +138,69 @@ async fn an_odd_client_name_still_publishes() {
     .await;
     assert_ne!(result.is_error, Some(true), "{}", text_of(&result));
 }
+
+/// Send one JSON-RPC line and read lines until the answer to `id` arrives.
+async fn exchange<R, W>(reader: &mut R, writer: &mut W, message: Value, id: i64) -> Value
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let mut line = serde_json::to_string(&message).unwrap();
+    line.push('\n');
+    writer.write_all(line.as_bytes()).await.unwrap();
+    writer.flush().await.unwrap();
+    loop {
+        let mut answer = String::new();
+        assert_ne!(
+            reader.read_line(&mut answer).await.unwrap(),
+            0,
+            "the server hung up"
+        );
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        if answer["id"] == json!(id) {
+            return answer;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stateless_client_is_named_from_each_request() {
+    // Codex 0.174 speaks MCP 2026-07-28: no initialize; the client's name rides in every
+    // request's _meta. These are the lines it sent, captured from a real run.
+    let data = TempDir::new().unwrap();
+    let press = Arc::new(Press::open(data.path()).unwrap());
+    let (server_io, client_io) = tokio::io::duplex(1 << 20);
+    let server_press = press.clone();
+    tokio::spawn(async move {
+        if let Ok(running) = PressMcp::new(server_press).serve(server_io).await {
+            let _ = running.waiting().await;
+        }
+    });
+    let (read_half, mut writer) = tokio::io::split(client_io);
+    let mut reader = tokio::io::BufReader::new(read_half);
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {"name": "codex-mcp-client", "title": "Codex", "version": "0.174.0"},
+        "io.modelcontextprotocol/clientCapabilities": {"elicitation": {"form": {}, "url": {}}}
+    });
+    let discover =
+        json!({"jsonrpc": "2.0", "id": 0, "method": "server/discover", "params": {"_meta": meta}});
+    let found = exchange(&mut reader, &mut writer, discover, 0).await;
+    assert!(found.get("result").is_some(), "{found}");
+    let publish = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "_meta": meta,
+        "name": "publish_pressing",
+        "arguments": {"title": "From Codex", "content": "<!DOCTYPE html><p>hi</p>"}
+    }});
+    let answer = exchange(&mut reader, &mut writer, publish, 1).await;
+    let text = answer["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    let published: Value = serde_json::from_str(text).unwrap_or_else(|_| panic!("{answer}"));
+    let id = recode_press::PressingId::parse(published["id"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        press.get(&id).unwrap().versions[0].author,
+        "codex-mcp-client"
+    );
+}

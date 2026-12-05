@@ -71,10 +71,11 @@ fn tools() -> Vec<Tool> {
 
 /// The client's name, as the author of the versions it makes: one line, at most 60 characters.
 fn author_of(context: &RequestContext<RoleServer>) -> String {
+    // `client_info` reads the request's own `_meta` first (stateless MCP, as Codex speaks it,
+    // has no initialize) and falls back to the name the client gave at initialize.
     let name = context
-        .peer
-        .peer_info()
-        .map(|info| info.client_info.name.clone())
+        .client_info()
+        .map(|info| info.name)
         .unwrap_or_default();
     let line: String = name
         .lines()
