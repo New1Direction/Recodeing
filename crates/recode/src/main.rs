@@ -2568,6 +2568,17 @@ async fn run_cli() -> Result<()> {
             }
         }
     }
+    match open_pressings().await {
+        Ok(press) => agent.set_pressings(Arc::new(press)),
+        Err(error) => {
+            let notice = format!("[pressings unavailable: {error}]");
+            if use_tui {
+                startup_notices.push(notice);
+            } else {
+                eprintln!("{}", terminal_safe(&notice));
+            }
+        }
+    }
     if !use_tui {
         eprintln!(
             "Recodeing: permission mode: {:?}; command booth: {:?}{}{}{}.",
@@ -4332,6 +4343,16 @@ fn open_desktop_window(url: &str) -> Result<tempfile::TempDir> {
         .stderr(std::process::Stdio::null())
         .spawn();
     Ok(launch_dir)
+}
+
+/// The Pressings store, for the agent's Pressings tools. Opening it touches the disk, so it runs
+/// off the async threads.
+async fn open_pressings() -> Result<recode_press::Press> {
+    let data = Dirs::from_env()
+        .context("no home directory is configured")?
+        .data;
+    let press = tokio::task::spawn_blocking(move || recode_press::Press::open(&data)).await??;
+    Ok(press)
 }
 
 #[cfg(test)]

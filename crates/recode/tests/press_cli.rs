@@ -176,3 +176,36 @@ fn serve_then_stop() {
     let again = run(home.path(), &["press", "stop"]);
     assert_eq!(text(&again.stdout).trim(), "Pressings was not running.");
 }
+
+#[test]
+fn a_recode_session_can_publish_a_pressing() {
+    let home = TempDir::new().unwrap();
+    let project = home.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let script = home.path().join("script.json");
+    let page = "<!DOCTYPE html><p>from a session</p>";
+    let steps = serde_json::json!({"format": "recode-mock@v1", "steps": [
+        {"tool_calls": [{"name": "publish_pressing",
+                         "input": {"title": "Session page", "content": page}}]},
+        {"text": "Published."}
+    ]});
+    fs::write(&script, steps.to_string()).unwrap();
+    let session = command(home.path())
+        .current_dir(&project)
+        .args([
+            "--no-save",
+            "--mock",
+            script.to_str().unwrap(),
+            "-p",
+            "make a page",
+        ])
+        .output()
+        .unwrap();
+    assert!(session.status.success(), "{}", text(&session.stderr));
+    let listed = run(home.path(), &["press", "list"]);
+    assert!(
+        text(&listed.stdout).contains("Session page"),
+        "{}",
+        text(&listed.stdout)
+    );
+}

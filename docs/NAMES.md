@@ -48,7 +48,7 @@ Status values: `built` (code and tests are in this repo), `partial` (works, with
 | Thread export (`.md`, JSON) | **Export** | The CLI exports a redacted text-only Markdown reading aid; JSON and restorable exports are not wired. | partial |
 | Share, visibility levels | **Share** | Who can see a take: `private`, `studio`, `link`. | planned |
 | Multiplayer threads | **Jam** | More than one person in the same take. | not planned |
-| Artifacts | **Pressings** | Documents a take produces and publishes. | planned |
+| Artifacts | **Pressings** | Pages a take produces and publishes, with every version, in a gallery on this Mac. | partial |
 | (no Amp equivalent) | **Tape** | A tamper-evident journal of everything a take did, in `korg-ledger@v1`. | planned |
 
 ## Talking to the agent
@@ -124,7 +124,7 @@ Tool names are plain on purpose. The model reads them thousands of times; a clev
 | `wait_for_threads` | `wait_for_takes` | Crosstalk. | planned |
 | `list_agent_modes` | `list_players` | List gain settings and players. | planned |
 | `ask_user_choice` | `ask_choice` | Ask for a choice in a terminal or live JSON; a dismissed question ends the turn so the next message answers it, a lost answer stops the turn, and in a one-shot run with nobody to ask the agent is told to decide, say what it chose, and continue. | partial |
-| `artifact` | `pressing` | Read, write and publish a pressing. | planned |
+| `artifact` | `publish_pressing`, `edit_pressing`, `read_pressing`, `list_pressings`, `get_pressing`, `delete_pressing`, `pressing_guide` | Publish, edit, read and list pressings, and ask for one to be deleted. | partial |
 | `tool_search` | `find_tools` | Look up tools that are not loaded yet (large MCP catalogs). | planned |
 | `code_exec` (code mode) | none | Runs model-written JavaScript against MCP tools. Needs a JavaScript runtime. | not planned |
 | `set_schedule` and friends | `set_loop` and friends | Sequencer. | planned |

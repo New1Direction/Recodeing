@@ -24,6 +24,7 @@ mod history;
 pub mod imorb;
 mod mcp;
 mod mentions;
+mod pressings;
 mod recall;
 mod session;
 mod skills;
@@ -347,6 +348,8 @@ pub struct Agent {
     verify_before_done: bool,
     last_dedicated_tool_failure: std::sync::Mutex<Option<(String, String)>>,
     memory_dir: Option<PathBuf>,
+    /// Pressings, when this session offers the Pressings tools.
+    pressings: Option<Arc<recode_press::Press>>,
     memory_index_snippet: Option<String>,
     memory_take: TakeId,
 }
@@ -553,6 +556,7 @@ impl Agent {
             mcp: None,
             skills: skills::Skills::default(),
             memory_dir: None,
+            pressings: None,
             memory_index_snippet: None,
             memory_take: TakeId::new(),
         })
@@ -687,6 +691,12 @@ impl Agent {
         let root_str = self.root.to_string_lossy().into_owned();
         self.memory_index_snippet = recode_tape::memory::recent_index_snippet(&dir, &root_str, 24);
         self.memory_dir = Some(dir);
+    }
+
+    /// Offer the Pressings tools, publishing into `press`. Versions the agent makes name the model
+    /// as their author.
+    pub fn set_pressings(&mut self, press: Arc<recode_press::Press>) {
+        self.pressings = Some(press);
     }
 
     /// Enable or disable UltraSpeed mode: adds a terse parallel-execution directive to the
@@ -1648,6 +1658,9 @@ impl Agent {
             }
             if self.memory_dir.is_some() || self.history_store.is_some() {
                 tools.push(recall::search_spec());
+            }
+            if self.pressings.is_some() {
+                tools.extend(pressings::specs());
             }
             if self.session.is_some() || self.history_store.is_some() {
                 tools.push(recall::read_spec());
@@ -2618,6 +2631,11 @@ impl Agent {
         }
         if call.name == "ask_choice" {
             return ask_choice::call(call, can_ask, ask, choices, cancel).await;
+        }
+        if recode_press::contract::is_tool(&call.name) {
+            return self
+                .call_pressing(call, spec, (can_ask, approvals), ask, cancel)
+                .await;
         }
         if call.name == "notes" {
             return self

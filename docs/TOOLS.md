@@ -419,6 +419,33 @@ question, the turn ends without a choice made for them, and their next message i
 an answer cannot arrive (the turn is cut, or input closes), the turn stops. In a one-shot run with
 nobody to ask, the agent is told to decide, say what it chose, and continue. Effect: `read_only`.
 
+## Pressings
+
+Pages the agent publishes for you. A pressing lives on this Mac, keeps every version, and opens
+in the Pressings gallery. These are the same seven tools `recode press mcp` gives other agents,
+following [recode-pressing@v1](../spec/recode-pressing-v1.md); [PRESSINGS.md](PRESSINGS.md)
+covers the gallery.
+
+| Tool | Does |
+| --- | --- |
+| `publish_pressing` | Publishes a new page, or a new version of one, from HTML or from files. |
+| `edit_pressing` | Replaces text that occurs exactly once in one file, as a new version. |
+| `read_pressing` | Reads a text file of a version, by line. |
+| `list_pressings` | Lists pressings, newest change first. |
+| `get_pressing` | Shows one pressing with every version. |
+| `delete_pressing` | Asks you to delete a pressing; you confirm or keep it in the gallery. |
+| `pressing_guide` | The rules a page follows: what it may load and how it is sandboxed. |
+
+Each version the agent makes names the model as its author, such as `Recodeing (claude-opus-5-5)`.
+The gate checks every call; the files a publish reads count as reads, so `gate.deny_secret_reads`
+stops a publish that would read a secret file.
+
+Limits: the tools are offered in a normal session, not to swarm roles or helpers. The agent
+cannot confirm a delete or share a page. A page is sandboxed: it runs scripts but cannot reach
+the gallery, other pressings or your files, and loads code only from the hosts the guide names.
+Links open only on this Mac. If the Pressings folder cannot be opened, the session starts without
+these tools and says why.
+
 ## Other takes
 
 `find_takes` is available to a normal agent only with `--allow-history-search`. It takes `query`
@@ -474,6 +501,5 @@ a prefix (`mcp__github__*`).
 | --- | --- |
 | `make_image` | Sleeve: image generation. |
 | `dig_repos` | Digger: reading other repositories. |
-| `pressing` | Pressings: published documents. |
 | `set_loop` and friends | The sequencer. |
 | `find_tools` | Deferred tools for large MCP catalogs. |

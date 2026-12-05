@@ -2651,6 +2651,7 @@ dependencies = [
  "recode-gate",
  "recode-llm",
  "recode-mcp",
+ "recode-press",
  "recode-store",
  "recode-tape",
  "recode-tools",

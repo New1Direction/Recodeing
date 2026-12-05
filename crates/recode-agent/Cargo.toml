@@ -20,6 +20,7 @@ recode-ext.workspace = true
 recode-mcp.workspace = true
 recode-tools.workspace = true
 recode-ffi.workspace = true
+recode-press.workspace = true
 hex.workspace = true
 serde_json.workspace = true
 serde.workspace = true
