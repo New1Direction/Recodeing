@@ -4352,7 +4352,8 @@ fn execute_command_reports_changed_files_and_protects_git_dir_in_booth() {
 }
 
 /// A settings file with a spend ceiling of 300 micro-dollars, and a mock script that costs one
-/// micro-dollar per token: each of its three steps reports 100 in and 100 out, so 200 each.
+/// micro-dollar per token: each of its three steps reports 100 in and 100 out, so 200 each. Run it
+/// with `--model mock-model`: a model in Recodeing's price table is priced by the table instead.
 fn spend_ceiling_fixture(temp: &Path) -> std::path::PathBuf {
     let config = temp.join("recode-home/config");
     fs::create_dir_all(&config).unwrap();
@@ -4396,6 +4397,8 @@ fn the_spend_ceiling_in_settings_stops_the_run_before_the_request_that_would_pas
             "--no-save",
             "--mock",
             script.to_str().unwrap(),
+            "--model",
+            "mock-model",
             "-x",
             "List twice",
         ],
@@ -4411,7 +4414,7 @@ fn the_spend_ceiling_in_settings_stops_the_run_before_the_request_that_would_pas
 }
 
 #[test]
-fn the_spend_ceiling_in_settings_also_stops_parallel_worktree_tasks() {
+fn parallel_worktree_tasks_share_one_spend_ceiling() {
     let temp = tempfile::tempdir().unwrap();
     let project = temp.path().join("project");
     fs::create_dir(&project).unwrap();
@@ -4434,6 +4437,12 @@ fn the_spend_ceiling_in_settings_also_stops_parallel_worktree_tasks() {
         );
     }
     let script = spend_ceiling_fixture(temp.path());
+    // Each task needs two requests (200 + 200). Alone, a task starts its second request at 200,
+    // under the ceiling of 300, and finishes. Two tasks sharing one ceiling have spent at least
+    // 400 once both first requests are done, so at most three of the four requests are sent.
+    let mut steps: serde_json::Value = serde_json::from_slice(&fs::read(&script).unwrap()).unwrap();
+    steps["steps"].as_array_mut().unwrap().remove(1);
+    fs::write(&script, steps.to_string()).unwrap();
 
     let output = run(
         temp.path(),
@@ -4441,8 +4450,12 @@ fn the_spend_ceiling_in_settings_also_stops_parallel_worktree_tasks() {
         &[
             "--mock",
             script.to_str().unwrap(),
+            "--model",
+            "mock-model",
             "--worktree-task",
-            "List twice",
+            "List once",
+            "--worktree-task",
+            "List once too",
         ],
     );
 
@@ -4452,5 +4465,4 @@ fn the_spend_ceiling_in_settings_also_stops_parallel_worktree_tasks() {
         stdout.contains("spend ceiling of 300 micro-dollars"),
         "{stdout}"
     );
-    assert!(!stdout.contains("third request"), "{stdout}");
 }

@@ -302,3 +302,47 @@ async fn a_request_with_no_price_stops_a_take_that_has_a_spend_ceiling() {
     assert_eq!(provider.request_count(), 1);
     assert_eq!(last_error(&store, &take).as_deref(), Some("spend_unknown"));
 }
+
+#[tokio::test]
+async fn a_resumed_take_with_an_unpriced_request_stops_under_a_spend_ceiling() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    // No caps, so no price: the saved request's cost is unknown.
+    let unpriced = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![costs_200(MockStep::text("Hello."))],
+    ));
+    let mut first = Agent::new(unpriced, "model", dir.path(), dir.path()).unwrap();
+    let take = first.attach_store(store.clone(), None).await.unwrap();
+    first.turn("Hi", |_| {}).await.unwrap();
+
+    let next = priced(vec![costs_200(MockStep::text("Not sent."))]);
+    let mut resumed = Agent::new(next.clone(), "model", dir.path(), dir.path()).unwrap();
+    resumed.set_budget(ceiling(1_000_000));
+    resumed
+        .attach_store(store.clone(), Some(take.to_string()))
+        .await
+        .unwrap();
+
+    assert!(resumed.turn("Go on", |_| {}).await.is_err());
+    assert_eq!(next.request_count(), 0);
+    assert_eq!(last_error(&store, &take).as_deref(), Some("spend_unknown"));
+}
+
+#[tokio::test]
+async fn a_rate_limited_request_does_not_stop_others_sharing_the_spend_ceiling() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = ceiling(1_000);
+    // A 429 is refused before the provider does any work, so it cost nothing.
+    let limited = priced(vec![MockStep::fail(MockError::code("rate_limited"))]);
+    let mut first = Agent::new(limited, "model", dir.path(), dir.path()).unwrap();
+    first.set_budget(shared.clone());
+    assert!(first.turn("Hi", |_| {}).await.is_err());
+
+    let other = priced(vec![costs_200(MockStep::text("Still going."))]);
+    let mut second = Agent::new(other.clone(), "model", dir.path(), dir.path()).unwrap();
+    second.set_budget(shared);
+
+    second.turn("Hi", |_| {}).await.unwrap();
+    assert_eq!(other.request_count(), 1);
+}

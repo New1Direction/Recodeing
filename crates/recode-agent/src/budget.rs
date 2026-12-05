@@ -7,8 +7,9 @@
 //! take's earlier requests, priced from the model's list price. When any of those costs is unknown
 //! (no price, a failed request that may have been billed), the ceiling cannot be checked and the
 //! next request is refused. Requests already in flight are not counted, so one request, or
-//! several helpers at once, can take the total past the ceiling. It is not a guarantee about a
-//! provider's actual billing.
+//! several helpers at once, can take the total past the ceiling. Summaries written for compaction
+//! and handoff are checked and counted too ([`RunBudget::check_spend`]), outside the request and
+//! output limits. It is not a guarantee about a provider's actual billing.
 
 use recode_core::{Coded, Usage};
 use serde::Serialize;
@@ -203,10 +204,32 @@ impl RunBudget {
         Ok(self)
     }
 
-    /// Count what the take spent before this process: `None` when that cost is not known.
-    pub fn record_prior_spend(&self, prior: Option<u64>) -> Result<(), BudgetError> {
+    /// Count spend that did not go through [`RunBudget::reserve`]: what the take spent before this
+    /// process, or a summary request. `None` when that cost is not known.
+    pub fn record_spend(&self, cost_micro_usd: Option<u64>) -> Result<(), BudgetError> {
         let mut state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
-        state.spent.add(prior);
+        state.spent.add(cost_micro_usd);
+        Ok(())
+    }
+
+    /// Refuse when the spend ceiling has been reached or cannot be checked, the same way
+    /// [`RunBudget::reserve`] does, without counting a request. For requests outside the request
+    /// and output limits, such as summaries; record their cost with [`RunBudget::record_spend`].
+    pub(crate) fn check_spend(&self) -> Result<(), BudgetError> {
+        let state = self.state.lock().map_err(|_| BudgetError::Unavailable)?;
+        self.spend_allows(&state)
+    }
+
+    fn spend_allows(&self, state: &State) -> Result<(), BudgetError> {
+        let Some(limit) = self.spend_limit else {
+            return Ok(());
+        };
+        if state.spent.unknown {
+            return Err(BudgetError::SpendUnknown);
+        }
+        if state.spent.known >= limit {
+            return Err(BudgetError::SpendExhausted { limit });
+        }
         Ok(())
     }
 
@@ -224,14 +247,7 @@ impl RunBudget {
         if remaining == 0 {
             return Err(BudgetError::OutputExhausted);
         }
-        if let Some(limit) = self.spend_limit {
-            if state.spent.unknown {
-                return Err(BudgetError::SpendUnknown);
-            }
-            if state.spent.known >= limit {
-                return Err(BudgetError::SpendExhausted { limit });
-            }
-        }
+        self.spend_allows(&state)?;
         if let Some(cost) = self.cost {
             if cost.per_request_micro_usd
                 > cost.max_micro_usd.saturating_sub(state.reserved_micro_usd)
@@ -246,8 +262,9 @@ impl RunBudget {
         Ok(output)
     }
 
-    /// Record a response and its cost (`None` when unknown), or a failed request (`usage` is
-    /// `None`). A failure's cost is unknown: it may have incurred unreported usage.
+    /// Record a response, or a failed request (`usage` is `None`), and what it cost: `None` when
+    /// unknown. A failure costs zero only when the provider provably did no work
+    /// ([`recode_core::LlmError::failure_cost_micro_usd`]); otherwise it may have been billed.
     pub(crate) fn finish(
         &self,
         usage: Option<&Usage>,
@@ -264,7 +281,7 @@ impl RunBudget {
             state.spent.add(cost_micro_usd);
         } else {
             state.failed += 1;
-            state.spent.add(None);
+            state.spent.add(cost_micro_usd);
         }
         Ok(())
     }
@@ -499,7 +516,7 @@ mod tests {
             .unwrap()
             .with_spend_limit(Some(300))
             .unwrap();
-        spent.record_prior_spend(Some(300)).unwrap();
+        spent.record_spend(Some(300)).unwrap();
         assert!(matches!(
             spent.reserve(),
             Err(BudgetError::SpendExhausted { .. })
@@ -509,15 +526,53 @@ mod tests {
             .unwrap()
             .with_spend_limit(Some(300))
             .unwrap();
-        unknown.record_prior_spend(None).unwrap();
+        unknown.record_spend(None).unwrap();
         assert!(matches!(unknown.reserve(), Err(BudgetError::SpendUnknown)));
 
         let under = RunBudget::new(ten_requests())
             .unwrap()
             .with_spend_limit(Some(300))
             .unwrap();
-        under.record_prior_spend(Some(299)).unwrap();
+        under.record_spend(Some(299)).unwrap();
         assert!(under.reserve().is_ok());
+    }
+
+    #[test]
+    fn a_failed_request_that_provably_cost_nothing_does_not_stop_a_spend_ceiling() {
+        let budget = RunBudget::new(ten_requests())
+            .unwrap()
+            .with_spend_limit(Some(300))
+            .unwrap();
+        budget.reserve().unwrap();
+        // Rate limited: the provider did no work, so the failure cost nothing.
+        budget.finish(None, Some(0)).unwrap();
+
+        assert!(budget.reserve().is_ok());
+        assert_eq!(budget.usage().unwrap().failed_requests, 1);
+    }
+
+    #[test]
+    fn spend_outside_the_request_limits_is_checked_and_counted() {
+        let budget = RunBudget::new(ten_requests())
+            .unwrap()
+            .with_spend_limit(Some(300))
+            .unwrap();
+        budget.check_spend().unwrap();
+        budget.record_spend(Some(300)).unwrap();
+
+        assert!(matches!(
+            budget.check_spend(),
+            Err(BudgetError::SpendExhausted { limit: 300 })
+        ));
+        assert!(matches!(
+            budget.reserve(),
+            Err(BudgetError::SpendExhausted { .. })
+        ));
+        assert_eq!(budget.usage().unwrap().admitted_requests, 0);
+
+        let open = RunBudget::new(ten_requests()).unwrap();
+        open.record_spend(None).unwrap();
+        assert!(open.check_spend().is_ok(), "no ceiling, nothing to check");
     }
 
     #[test]

@@ -219,7 +219,7 @@ impl ModelCallFailure {
             code: error.code().to_string(),
             message: error.to_string(),
             retryable: error.retryable(),
-            cost_micro_usd: error.retryable().then_some(0),
+            cost_micro_usd: error.failure_cost_micro_usd(),
         }
     }
 }
