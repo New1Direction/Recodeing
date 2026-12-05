@@ -24,19 +24,34 @@ function tarDir(srcParent, entry, out) {
 }
 
 // A release folder like the GitHub one: the command for `machine`, and, unless `app` is false,
-// the Mac app. `badAppSum` writes a checksum that does not match the app archive.
-function makeRelease(root, machine, { app = true, badAppSum = false, version = "9.9.9" } = {}) {
+// the Mac app. `badAppSum` writes a checksum that does not match the app archive. `linked`
+// ("cli" or "app") ships a symlink in place of `recode` or Recodeing.app, pointing at `victim`.
+function makeRelease(
+  root,
+  machine,
+  { app = true, badAppSum = false, version = "9.9.9", linked = null } = {},
+) {
   const release = path.join(root, "release");
   const stage = path.join(root, "stage");
   fs.mkdirSync(release, { recursive: true });
   fs.mkdirSync(stage, { recursive: true });
-  fs.writeFileSync(path.join(stage, "recode"), `#!/bin/sh\necho "recode ${version}"\n`, {
-    mode: 0o755,
-  });
+  const victim = path.join(root, "victim");
+  fs.mkdirSync(path.join(victim, "Contents", "MacOS"), { recursive: true });
+  fs.writeFileSync(path.join(victim, "Contents", "MacOS", "recode"), "#!/bin/sh\n", { mode: 0o700 });
+  fs.writeFileSync(path.join(victim, "secret"), "key", { mode: 0o600 });
+  if (linked === "cli") {
+    fs.symlinkSync(path.join(victim, "secret"), path.join(stage, "recode"));
+  } else {
+    fs.writeFileSync(path.join(stage, "recode"), `#!/bin/sh\necho "recode ${version}"\n`, {
+      mode: 0o755,
+    });
+  }
   const cli = path.join(release, `recode-${machine.target}.tar.gz`);
   tarDir(stage, "recode", cli);
   fs.writeFileSync(path.join(release, `recode-${machine.target}.sha256`), `${sha256(cli)}  x\n`);
-  if (app) {
+  if (app && linked === "app") {
+    fs.symlinkSync(victim, path.join(stage, "Recodeing.app"));
+  } else if (app) {
     const macos = path.join(stage, "Recodeing.app", "Contents", "MacOS");
     fs.mkdirSync(macos, { recursive: true });
     fs.writeFileSync(path.join(macos, "Recodeing"), "#!/bin/sh\n", { mode: 0o755 });
@@ -44,6 +59,8 @@ function makeRelease(root, machine, { app = true, badAppSum = false, version = "
       mode: 0o755,
     });
     fs.writeFileSync(path.join(stage, "Recodeing.app", "Contents", "Info.plist"), version);
+  }
+  if (app) {
     const archive = path.join(release, `recode-app-${machine.target}.tar.gz`);
     tarDir(stage, "Recodeing.app", archive);
     const sum = badAppSum ? "0".repeat(64) : sha256(archive);
@@ -73,6 +90,7 @@ function fakeUname(root, machine) {
 function install({ root, home, machine, release, env = {}, extraPath = [] }) {
   const fakebin = fakeUname(root, machine);
   const r = spawnSync("sh", [INSTALL_SH], {
+    cwd: root,
     env: {
       HOME: home,
       PATH: [...extraPath, fakebin, "/usr/bin", "/bin"].join(":"),
@@ -241,4 +259,86 @@ test("the Getting Started guide works from an install: no checkout paths, and it
   assert.ok(inline, "the guide writes its mock file inline");
   assert.deepEqual(JSON.parse(inline[1]), JSON.parse(example));
   assert.ok(guide.includes(fs.readFileSync(INSTALL_SH, "utf8").match(/curl -fsSL \S+ \| sh/)[0]));
+});
+
+test("an install folder that isn't an absolute path, or that has a ':', is refused before anything happens", () => {
+  for (const dir of ["bin", "~/bin", "/opt/a:b"]) {
+    const { root, home } = scratch();
+    const release = makeRelease(root, LINUX, { app: false });
+
+    const r = install({ root, home, machine: LINUX, release, env: { RECODE_INSTALL_DIR: dir } });
+
+    assert.notEqual(r.status, 0, dir);
+    assert.match(r.err, /RECODE_INSTALL_DIR/, dir);
+    assert.match(r.err, /Nothing was installed/, dir);
+    assert.deepEqual(fs.readdirSync(home), [], dir);
+    assert.ok(!fs.existsSync(path.join(root, "bin")), dir);
+  }
+});
+
+test("a symlink where the archive should hold recode or the app is refused, and its target is left alone", () => {
+  const cli = scratch();
+  const app = scratch();
+  const cliRelease = makeRelease(cli.root, LINUX, { app: false, linked: "cli" });
+  const appRelease = makeRelease(app.root, MAC, { linked: "app" });
+
+  const c = install({ ...cli, machine: LINUX, release: cliRelease });
+  const a = install({ ...app, machine: MAC, release: appRelease });
+
+  assert.notEqual(c.status, 0);
+  assert.match(c.err, /Nothing was installed/);
+  assert.equal(fs.statSync(path.join(cli.root, "victim", "secret")).mode & 0o777, 0o600);
+  assert.notEqual(a.status, 0);
+  assert.match(a.err, /Nothing was installed/);
+  assert.deepEqual(fs.readdirSync(cli.home), []);
+  assert.deepEqual(fs.readdirSync(app.home), []);
+});
+
+test("a download from somewhere other than GitHub says where it comes from", () => {
+  const { root, home } = scratch();
+  const release = makeRelease(root, LINUX, { app: false });
+
+  const r = install({ root, home, machine: LINUX, release });
+
+  assert.equal(r.status, 0, r.err);
+  assert.match(r.out, new RegExp(`from file://${release} \\(set by RECODE_DOWNLOAD_URL\\)`));
+});
+
+test("bash on a Mac adds to the login file it already reads, so an existing .profile keeps loading", () => {
+  const { root, home } = scratch();
+  const release = makeRelease(root, MAC, { app: false });
+  fs.writeFileSync(path.join(home, ".profile"), "# mine\n");
+
+  const r = install({ root, home, machine: MAC, release, env: { SHELL: "/bin/bash" } });
+
+  assert.equal(r.status, 0, r.err);
+  assert.ok(!fs.existsSync(path.join(home, ".bash_profile")));
+  assert.match(read(path.join(home, ".profile")), /^# mine\n[\s\S]*export PATH=/);
+});
+
+test("an app that can't be installed still leaves the command installed, on PATH, and says so", () => {
+  const { root, home } = scratch();
+  const release = makeRelease(root, MAC);
+  fs.writeFileSync(path.join(home, "Applications"), "not a folder");
+
+  const r = install({ root, home, machine: MAC, release, env: { SHELL: "/bin/zsh" } });
+
+  assert.equal(r.status, 0, r.err);
+  assert.ok(fs.existsSync(path.join(home, ".local", "bin", "recode")));
+  assert.match(read(path.join(home, ".zshrc")), /export PATH=/);
+  assert.match(r.out, /Could not install the Recodeing app/);
+  assert.doesNotMatch(r.out, /Installed the Recodeing app/);
+});
+
+test("a PATH entry with a trailing slash counts as the install folder", () => {
+  const { root, home } = scratch();
+  const release = makeRelease(root, LINUX, { app: false });
+
+  const r = install({
+    root, home, machine: LINUX, release,
+    extraPath: [`${path.join(home, ".local", "bin")}/`],
+  });
+
+  assert.equal(r.status, 0, r.err);
+  assert.equal(read(path.join(home, ".bashrc")), "");
 });

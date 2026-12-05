@@ -4204,10 +4204,10 @@ function loadClimb() {
   climbLoading ||= new Promise((resolve, reject) => {
     const style = document.createElement("link");
     style.rel = "stylesheet";
-    style.href = "/climb.css";
+    style.href = "./climb.css";
     document.head.append(style);
     const script = document.createElement("script");
-    script.src = "/climb.js";
+    script.src = "./climb.js";
     script.onload = () => resolve();
     script.onerror = () => {
       climbLoading = null;
@@ -4225,7 +4225,7 @@ let pressingsLoading = null;
 function loadPressings() {
   pressingsLoading ||= new Promise((resolve, reject) => {
     const script = document.createElement("script");
-    script.src = "/pressings-view.js";
+    script.src = "./pressings-view.js";
     script.onload = () => resolve();
     script.onerror = () => {
       pressingsLoading = null;
