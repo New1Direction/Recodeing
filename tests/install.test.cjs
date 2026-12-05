@@ -190,6 +190,8 @@ test("on a Mac it also installs the app into ~/Applications, replacing an older 
   assert.match(r.out, new RegExp(`Installed the Recodeing app to ${app}`));
   assert.match(r.out, /recode desktop --demo/);
   assert.match(r.out, /Applications folder/);
+  assert.match(r.out, /opens the demo until you give it a\s+project and a model/);
+  assert.match(r.out, /docs\/DASHBOARD\.md#the-mac-app/);
   assert.ok(fs.existsSync(path.join(home, ".local", "bin", "recode")));
 });
 
@@ -227,4 +229,16 @@ test("a Mac app that fails its checksum stops the install before anything is ins
   assert.match(r.err, /Nothing was installed/);
   assert.ok(!fs.existsSync(path.join(home, ".local", "bin", "recode")));
   assert.deepEqual(fs.readdirSync(home), []);
+});
+
+test("the Getting Started guide works from an install: no checkout paths, and its mock is the example", () => {
+  const guide = fs.readFileSync(path.join(__dirname, "..", "docs", "GETTING_STARTED.md"), "utf8");
+  const example = fs.readFileSync(path.join(__dirname, "..", "examples", "mock-swarm.json"), "utf8");
+
+  const inline = guide.match(/cat > "\$RECODE_DEMO\.mock\.json" <<'EOF'\n([\s\S]*?)\nEOF\n/);
+
+  assert.doesNotMatch(guide, /RECODE_BIN|RECODE_CHECKOUT/);
+  assert.ok(inline, "the guide writes its mock file inline");
+  assert.deepEqual(JSON.parse(inline[1]), JSON.parse(example));
+  assert.ok(guide.includes(fs.readFileSync(INSTALL_SH, "utf8").match(/curl -fsSL \S+ \| sh/)[0]));
 });

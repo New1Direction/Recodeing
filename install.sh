@@ -153,7 +153,10 @@ next_steps() {
     *-apple-darwin) say "  recode desktop --demo    look around first, with no model" ;;
     *) say "  recode dashboard --demo  look around first, with no model" ;;
   esac
-  [ "$has_app" = 0 ] || say "Or open Recodeing from your Applications folder."
+  if [ "$has_app" = 1 ]; then
+    say "Or open Recodeing from your Applications folder. It opens the demo until you give it a"
+    say "project and a model: https://github.com/$REPO/blob/main/docs/DASHBOARD.md#the-mac-app"
+  fi
 }
 
 main() {
