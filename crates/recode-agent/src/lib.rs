@@ -270,6 +270,10 @@ pub struct ChoiceRequest {
 /// A permission decision for one proposed call. Asynchronous approvals can only allow once or deny.
 pub struct ApprovalRequest {
     pub question: Question,
+    /// The id of the tool call this decision is for, as the model wrote it.
+    pub call_id: String,
+    /// The name of the tool being called.
+    pub tool: String,
     reply: oneshot::Sender<Answer>,
 }
 
@@ -338,6 +342,9 @@ pub struct Agent {
     show_thinking: bool,
     stream_deltas: bool,
     redact_prose: bool,
+    offer_choices: bool,
+    /// Why the model ended the last turn early, when its own reply did.
+    model_stop: Option<StopReason>,
     bounce: recode_core::config::BounceSettings,
     ultraspeed: bool,
     max_parallel_tools: usize,
@@ -534,6 +541,8 @@ impl Agent {
             show_thinking: false,
             stream_deltas: false,
             redact_prose: false,
+            offer_choices: true,
+            model_stop: None,
             bounce: recode_core::config::BounceSettings {
                 enabled: false,
                 threshold_percent: 90,
@@ -689,6 +698,19 @@ impl Agent {
     /// even when incremental delta streaming is off (such as `--live-input` and REPL).
     pub fn set_redact_prose(&mut self, redact: bool) {
         self.redact_prose = redact;
+    }
+
+    /// Offer the `ask_choice` tool (the default) or not. Front ends that cannot show the person
+    /// a multiple-choice question turn it off, and the model then asks in plain text.
+    pub fn set_offer_choices(&mut self, offer: bool) {
+        self.offer_choices = offer;
+    }
+
+    /// Why the model's own reply ended the last turn early: its output limit, a refusal, or a
+    /// reason this build does not act on. `None` when the last turn ended any other way,
+    /// including when it finished normally, was cancelled or failed before a reply.
+    pub fn model_stop(&self) -> Option<&StopReason> {
+        self.model_stop.as_ref()
     }
 
     /// Configure automatic context compaction threshold behavior.
@@ -1508,6 +1530,7 @@ impl Agent {
     ) -> Result<(), AgentError> {
         let (mut on_update, mut on_observation, mut on_progress) = callbacks;
         let (can_ask, mut ask, choices, approvals) = interaction;
+        self.model_stop = None;
         if cancel.is_cancelled() {
             return Err(AgentError::Stop(
                 "the turn was cancelled before it started".into(),
@@ -1685,7 +1708,9 @@ impl Agent {
             }
         }
         if matches!(self.profile, AgentProfile::Normal) {
-            tools.push(ask_choice::spec());
+            if self.offer_choices {
+                tools.push(ask_choice::spec());
+            }
             tools.push(notes_spec());
             tools.push(checkpoint::spec());
             tools.push(search_subagent_spec());
@@ -2367,7 +2392,11 @@ impl Agent {
                         return Ok(last_context);
                     }
                 }
-                other => return Err(AgentError::Stop(clean_text(&format!("{other:?}"))?)),
+                other => {
+                    let message = clean_text(&format!("{other:?}"))?;
+                    self.model_stop = Some(other);
+                    return Err(AgentError::Stop(message));
+                }
             }
         }
         Err(AgentError::Limit(max_requests))
