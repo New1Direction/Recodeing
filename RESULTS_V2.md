@@ -29,6 +29,8 @@ Comprehensive multi-run evaluation of the **Recodeing** coding agent harness on 
   - `9e2e17b6d7a94a75430711bed5e11f5334a55767c000283c2356ac317f8156b4  eval/tasks.py`
   - `3d36d98575efec034d5983e2593c6d439679c9e71a8df8f2bd405703b850d312  eval/tasks_hard.py`
   - `211df4cf5f95167318bb49c47f72853c83c6ab87c995331cd9add036af0bb91f  eval/run_matrix.py`
+- **Runner Fix 4, permission flags (runner-only; no task, grader, prompt or timeout changed):** since v0.9.0 `recode` asks before changes and runs commands in the OS sandbox unless told otherwise. `eval/run_matrix.py` and `eval/run_eval.py` now pass `--gate free --booth off`, the modes every Recodeing result here was measured with, so a run behaves as before. The manifest now holds:
+  - `646b5d8251a429990507011518dd1384ac3e943a378cf7035342df8e6cd602b2  eval/run_matrix.py`
 
 ### 62-Task Suite Composition
 - **Regression Floor ([`eval/tasks.py`](eval/tasks.py), `30` tasks):** `bug_fix` (7), `new_feature` (7), `multi_file_refactor` (6), `large_repo` (5), `mid_task_change` (5). `.git` retained; legacy 30-task baseline floor.
