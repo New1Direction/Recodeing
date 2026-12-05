@@ -1,7 +1,7 @@
 use recode_agent::budget::{RunBudget, RunLimits};
 use recode_agent::{Agent, AgentError};
 use recode_core::{Block, Part};
-use recode_llm::{MockError, MockProvider, MockStep};
+use recode_llm::{MockError, MockProvider, MockScript, MockStep};
 use recode_store::{RunState, Store};
 use serde_json::json;
 use std::fs;
@@ -192,4 +192,113 @@ async fn stale_session_does_not_send_or_append_over_newer_history() {
         .await
         .unwrap();
     fresh.turn("Continue", |_| {}).await.unwrap();
+}
+
+/// A mock whose every model costs one micro-dollar per input or output token.
+fn priced(steps: Vec<MockStep>) -> Arc<MockProvider> {
+    let mut script = MockScript::new().with_caps(recode_core::ModelCaps {
+        price: Some(recode_core::model::Price {
+            input: 1_000_000,
+            output: 1_000_000,
+            cache_read: 0,
+            cache_write: 0,
+        }),
+        ..recode_core::ModelCaps::default()
+    });
+    script.steps = steps;
+    Arc::new(MockProvider::new("mock", script))
+}
+
+/// 100 tokens in and 100 out: 200 micro-dollars on the priced mock.
+fn costs_200(step: MockStep) -> MockStep {
+    step.with_usage(recode_core::Usage {
+        input: Some(100),
+        output: Some(100),
+        ..recode_core::Usage::default()
+    })
+}
+
+fn ceiling(limit: u64) -> Arc<RunBudget> {
+    Arc::new(
+        RunBudget::new(RunLimits {
+            max_requests: 10,
+            output_per_request: 1024,
+            max_requested_output: None,
+        })
+        .unwrap()
+        .with_spend_limit(Some(limit))
+        .unwrap(),
+    )
+}
+
+fn last_error(store: &Store, take: &recode_core::TakeId) -> Option<String> {
+    store.runs(take).unwrap().last().unwrap().error_code.clone()
+}
+
+#[tokio::test]
+async fn a_spend_ceiling_stops_the_take_and_counts_its_earlier_spend_when_resumed() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("note.txt"), "hello\n").unwrap();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let read = || costs_200(MockStep::tool("read_file", json!({"path":"note.txt"})));
+    let provider = priced(vec![read(), read(), costs_200(MockStep::text("Not sent."))]);
+    let mut agent = Agent::new(provider.clone(), "model", dir.path(), dir.path()).unwrap();
+    agent.set_budget(ceiling(300));
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+
+    assert!(agent.turn("Read the note twice", |_| {}).await.is_err());
+
+    // 0 and 200 are under the ceiling of 300; 400 is not, so the third request is never sent.
+    assert_eq!(provider.request_count(), 2);
+    assert_eq!(last_error(&store, &take).as_deref(), Some("spend_limit"));
+    assert_eq!(
+        store.take(&take).unwrap().totals.cost_micro_usd(),
+        Some(400)
+    );
+
+    // A new process resuming the take counts the 400 already spent.
+    let next = priced(vec![costs_200(MockStep::text("Not sent either."))]);
+    let mut resumed = Agent::new(next.clone(), "model", dir.path(), dir.path()).unwrap();
+    resumed.set_budget(ceiling(300));
+    resumed
+        .attach_store(store.clone(), Some(take.to_string()))
+        .await
+        .unwrap();
+    assert!(resumed.turn("Go on", |_| {}).await.is_err());
+    assert_eq!(next.request_count(), 0);
+    assert_eq!(last_error(&store, &take).as_deref(), Some("spend_limit"));
+
+    // A higher ceiling lets the take go on.
+    let more = priced(vec![costs_200(MockStep::text("Continuing."))]);
+    let mut raised = Agent::new(more.clone(), "model", dir.path(), dir.path()).unwrap();
+    raised.set_budget(ceiling(1_000));
+    raised
+        .attach_store(store.clone(), Some(take.to_string()))
+        .await
+        .unwrap();
+    raised.turn("Go on", |_| {}).await.unwrap();
+    assert_eq!(more.request_count(), 1);
+}
+
+#[tokio::test]
+async fn a_request_with_no_price_stops_a_take_that_has_a_spend_ceiling() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("note.txt"), "hello\n").unwrap();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    // No caps, so no price: the first request's cost is unknown.
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            costs_200(MockStep::tool("read_file", json!({"path":"note.txt"}))),
+            costs_200(MockStep::text("Not sent.")),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "model", dir.path(), dir.path()).unwrap();
+    agent.set_budget(ceiling(1_000_000));
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+
+    assert!(agent.turn("Read the note", |_| {}).await.is_err());
+
+    assert_eq!(provider.request_count(), 1);
+    assert_eq!(last_error(&store, &take).as_deref(), Some("spend_unknown"));
 }

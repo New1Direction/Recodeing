@@ -564,6 +564,25 @@ pub fn cost_micro_usd(model: &str, usage: &Usage, tempo: Tempo) -> Option<u64> {
         .cost_micro_usd(usage)
 }
 
+/// What one request to `model` cost, in micro-dollars, for the spend ceiling and the take's totals.
+/// A model in the table is priced by its rules ([`cost_micro_usd`]). Any other model is priced
+/// from `provider_price`, the flat rate its provider declares, at standard speed only. `None`
+/// whenever the rate or the token counts are not known; an unknown cost is never zero.
+pub fn request_cost_micro_usd(
+    model: &str,
+    provider_price: Option<Price>,
+    usage: &Usage,
+    tempo: Tempo,
+) -> Option<u64> {
+    if lookup(model).is_some() {
+        return cost_micro_usd(model, usage, tempo);
+    }
+    if tempo != Tempo::Steady {
+        return None;
+    }
+    provider_price?.cost_micro_usd(usage)
+}
+
 /// Seconds since the Unix epoch. A clock set before 1970 reads as 0.
 pub fn now_unix() -> u64 {
     SystemTime::now()
@@ -675,6 +694,35 @@ mod tests {
         assert_eq!(haiku.price(&long, Tempo::Steady, 0).unwrap().input, 500_000);
         // The prompt length is unknown, so the rate is too.
         assert_eq!(haiku.price(&Usage::default(), Tempo::Steady, 0), None);
+    }
+
+    #[test]
+    fn a_request_is_priced_from_the_table_first_then_the_providers_own_price() {
+        let provider = Some(price(1_000_000, 2_000_000, 0, 0));
+        // In the table: the table's rules win over the provider's flat price.
+        assert_eq!(
+            request_cost_micro_usd(
+                "claude-opus-5-5",
+                provider,
+                &usage(1_000_000, 500_000),
+                Tempo::Steady
+            ),
+            Some(14_000_000)
+        );
+        // Not in the table: the price the provider declares.
+        assert_eq!(
+            request_cost_micro_usd("some-local-model", provider, &usage(100, 100), Tempo::Steady),
+            Some(300)
+        );
+        // Never guessed: no price at all, or the fast tier, which no table prices.
+        assert_eq!(
+            request_cost_micro_usd("some-local-model", None, &usage(100, 100), Tempo::Steady),
+            None
+        );
+        assert_eq!(
+            request_cost_micro_usd("some-local-model", provider, &usage(100, 100), Tempo::Brisk),
+            None
+        );
     }
 
     #[test]

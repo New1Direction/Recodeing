@@ -312,6 +312,8 @@ pub struct Agent {
     guarded: Arc<GuardedSet>,
     messages: Vec<Message>,
     failed: bool,
+    /// The take's spend from before this process has been counted in the budget.
+    spend_counted: bool,
     cancelled_cleanly: bool,
     execution: recode_tools::ExecutionOptions,
     session: Option<Session>,
@@ -517,6 +519,7 @@ impl Agent {
             guarded: Arc::new(guarded),
             messages: Vec::new(),
             failed: false,
+            spend_counted: false,
             cancelled_cleanly: false,
             execution: recode_tools::ExecutionOptions::default(),
             session: None,
@@ -1504,6 +1507,18 @@ impl Agent {
         }
         self.cancelled_cleanly = false;
         self.delegate_calls.store(0, Ordering::Relaxed);
+        // A spend ceiling covers the whole take: count what it spent before this process, once.
+        if let (Some(budget), Some(session), false) =
+            (&self.budget, &self.session, self.spend_counted)
+        {
+            let take = session.take.clone();
+            let totals =
+                blocking(session.store.clone(), move |db| Ok(db.take(&take)?.totals)).await?;
+            let prior =
+                (totals.unpriced_calls == 0).then(|| totals.known_cost_micro_usd.unwrap_or(0));
+            budget.record_prior_spend(prior)?;
+            self.spend_counted = true;
+        }
         let run = if let Some(session) = &self.session {
             let run = RunId::new();
             let take = session.take.clone();
@@ -1827,6 +1842,7 @@ impl Agent {
             };
             let step = u32::try_from(index.saturating_add(1)).unwrap_or(u32::MAX);
             on_observation(TurnObservation::RequestStarted { step });
+            let (priced_model, tempo) = (request.model.clone(), request.tempo);
             let reply = match self.provider.stream(request, cancel.clone()).await {
                 Ok(mut stream) => {
                     let mut reported = false;
@@ -1960,8 +1976,25 @@ impl Agent {
                 }
                 Err(error) => Err(error),
             };
+            // What the request cost, from the model's list price. Unknown (never zero) when the
+            // model has no price, the usage is incomplete, or another model answered.
+            let cost = reply
+                .as_ref()
+                .ok()
+                .filter(|completion| completion.served_by.is_none())
+                .and_then(|completion| {
+                    recode_llm::caps::request_cost_micro_usd(
+                        &priced_model,
+                        self.provider.caps(&priced_model).price,
+                        &completion.usage,
+                        tempo,
+                    )
+                });
             if let Some(budget) = &self.budget {
-                budget.finish(reply.as_ref().ok().map(|completion| &completion.usage))?;
+                budget.finish(
+                    reply.as_ref().ok().map(|completion| &completion.usage),
+                    cost,
+                )?;
             }
             let mut completion = match reply {
                 Ok(completion) => completion,
@@ -2003,7 +2036,7 @@ impl Agent {
             let reply_clean = require_clean(&serde_json::to_value(&completion.message)?).is_ok()
                 && require_clean(&serde_json::to_value(&completion.stop)?).is_ok();
             if let (Some(session), Some(call_id)) = (&self.session, call_id) {
-                let mut done = ModelCallDone::from_completion(&completion, None);
+                let mut done = ModelCallDone::from_completion(&completion, cost);
                 if different_model {
                     // Provider-supplied model identifiers and stop details are untrusted. Record
                     // that a substitution occurred without persisting the raw name or reply.
