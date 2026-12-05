@@ -1,0 +1,74 @@
+//! Pressings: pages agents publish, kept with every version, served sandboxed on this Mac.
+//!
+//! The design is `docs/design/2026-12-04-pressings.md`; the contract agents use is
+//! `spec/recode-pressing-v1.md`.
+//!
+//! | Module | What it holds |
+//! | --- | --- |
+//! | [`db`] | The database file and its migrations |
+//! | [`ids`] | Pressing ids |
+//! | [`blobs`] | File contents, stored once each by hash |
+
+pub mod blobs;
+pub mod db;
+mod error;
+pub mod ids;
+
+pub use error::PressError;
+pub use ids::PressingId;
+
+use rusqlite::Connection;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+/// The pressings store of one data folder.
+pub struct Press {
+    dir: PathBuf,
+    conn: Mutex<Connection>,
+}
+
+impl Press {
+    /// Open the store under `data_dir` (Recodeing's data folder), creating
+    /// `<data_dir>/pressings/` with mode `0700` if needed.
+    pub fn open(data_dir: &Path) -> Result<Press, PressError> {
+        let dir = data_dir.join("pressings");
+        create_private_dir(&dir)?;
+        let conn = db::open(&dir.join("pressings.db"))?;
+        Ok(Press {
+            dir,
+            conn: Mutex::new(conn),
+        })
+    }
+
+    /// The pressings folder, `<data_dir>/pressings`.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// SQLite's `data_version`: it changes when another connection commits.
+    pub fn data_version(&self) -> Result<i64, PressError> {
+        Ok(self
+            .conn()
+            .query_row("PRAGMA data_version", [], |r| r.get(0))?)
+    }
+
+    pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
+        // A panic while holding the lock leaves the connection usable: SQLite rolls back any
+        // open transaction when it is dropped, and no Rust state lives beside it.
+        self.conn
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+}
+
+fn create_private_dir(dir: &Path) -> Result<(), PressError> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(dir)?;
+    Ok(())
+}

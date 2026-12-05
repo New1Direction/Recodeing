@@ -2722,6 +2722,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "recode-press"
+version = "0.7.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "hex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "recode-server"
 version = "0.7.0"
 dependencies = [
