@@ -192,9 +192,8 @@ async fn cancellation_unblocks_a_waiting_choice() {
 }
 
 #[tokio::test]
-async fn dismissed_unavailable_or_unlisted_answers_stop_the_turn() {
+async fn unavailable_or_unlisted_answers_stop_the_turn() {
     for answer in [
-        Answer::Dismissed,
         Answer::Unavailable,
         Answer::Chose {
             value: "unlisted".into(),
@@ -275,10 +274,10 @@ async fn unanswered_saved_turn_records_a_known_failed_tool_call() {
     let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
     let store = Arc::new(Store::open_in_memory().unwrap());
     let take = agent.attach_store(store.clone(), None).await.unwrap();
-    // A person is there and dismisses the question: that still stops the turn.
+    // A person could answer, but the answer never came: that stops the turn.
     assert!(
         agent
-            .turn_asking("Choose", |_| {}, true, |_| Answer::Dismissed)
+            .turn_asking("Choose", |_| {}, true, |_| Answer::Unavailable)
             .await
             .is_err()
     );
@@ -290,6 +289,63 @@ async fn unanswered_saved_turn_records_a_known_failed_tool_call() {
     assert_eq!(calls[0].end.as_ref().unwrap().outcome, ToolOutcome::Error);
     assert!(store.open_tool_calls(Some(&take)).unwrap().is_empty());
     assert_eq!(provider.request_count(), 1);
+}
+
+#[tokio::test]
+async fn a_dismissed_question_ends_the_turn_without_a_guess_and_the_chat_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![
+            MockStep::tool(
+                "ask_choice",
+                json!({"question":"Which part?", "options":["A", "B"]}),
+            ),
+            MockStep::text("Testing part C."),
+        ],
+    ));
+    let mut agent = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let take = agent.attach_store(store.clone(), None).await.unwrap();
+    let mut told = String::new();
+    agent
+        .turn_asking(
+            "Add tests",
+            |update| {
+                if let Update::ToolResult(output) = update {
+                    told = output.text();
+                }
+            },
+            true,
+            |_| Answer::Dismissed,
+        )
+        .await
+        .expect("closing a question is not a failure");
+    assert_eq!(
+        provider.request_count(),
+        1,
+        "no model call guesses an answer"
+    );
+    assert!(told.contains("closed the question"), "{told}");
+    let runs = store.runs(&take).unwrap();
+    assert_eq!(runs[0].state, RunState::Finished);
+    assert!(store.open_tool_calls(Some(&take)).unwrap().is_empty());
+
+    // The next message is the answer: the chat goes on, and the model sees both.
+    agent.turn("Part C", |_| {}).await.unwrap();
+    assert_eq!(provider.request_count(), 2);
+    let sent = format!("{:?}", provider.requests().last().unwrap());
+    assert!(
+        sent.contains("closed the question") && sent.contains("Part C"),
+        "{sent}"
+    );
+
+    // A saved chat that ended this way can be opened again.
+    let mut reopened = Agent::new(provider.clone(), "mock", dir.path(), dir.path()).unwrap();
+    reopened
+        .attach_store(store.clone(), Some(take.to_string()))
+        .await
+        .expect("the chat can be continued");
 }
 
 #[tokio::test]

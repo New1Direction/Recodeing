@@ -101,9 +101,11 @@ class LiveClientTests(unittest.TestCase):
         choice = self.run_client("2\n", agent=binary, mock=ROOT / "examples" / "mock-ask-choice.json")
         self.assertEqual(choice.returncode, 0, choice.stderr)
         self.assertIn("Thanks", choice.stdout)
-        unanswered = self.run_client("", agent=binary, mock=ROOT / "examples" / "mock-ask-choice.json")
-        self.assertNotEqual(unanswered.returncode, 0)
-        self.assertNotIn("Thanks", unanswered.stdout)
+        # A blank answer dismisses the question: the turn ends without a choice made for the
+        # person, so the model does not go on, and the session finishes cleanly at idle.
+        dismissed = self.run_client("", agent=binary, mock=ROOT / "examples" / "mock-ask-choice.json")
+        self.assertEqual(dismissed.returncode, 0, dismissed.stderr)
+        self.assertNotIn("Thanks", dismissed.stdout)
         script = self.root / "write.json"
         script.write_text(json.dumps({"format":"recode-mock@v1", "steps":[
             {"tool_calls":[{"name":"write_file", "input":{"path":"approved.txt", "content":"ok"}}]},

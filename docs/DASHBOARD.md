@@ -173,7 +173,8 @@ turn project files into a security boundary. See [safety and boundaries](SAFETY.
 The composer can queue a turn or steer the current turn. Steering is delivered only after the
 current model reply and its tool results, and can lead to additional model calls. A permission
 request shows the complete proposed call in a scrollable panel. **Allow once** covers that one
-call; **Deny** refuses it. Dismissing a choice stops an unanswered choice turn; dismissing a
+call; **Deny** refuses it. Dismissing a choice closes it and ends the agent's turn without
+choosing for you; the chat stays open, and your next message is your answer. Dismissing a
 permission request refuses that call. An approval does not guarantee that the files or environment
 stay unchanged while you review it.
 

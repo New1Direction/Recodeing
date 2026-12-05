@@ -91,6 +91,19 @@ fn needs_answer(question: &Question) -> ToolOutput {
     ToolOutput::error(text).with_data(json!({"answer_required":true}))
 }
 
+/// The reply when the person closes the question without answering. The agent ends the turn on
+/// this reply, with no further model call, so nothing is chosen for them; their next message says
+/// what they want, and the model reads this then.
+fn dismissed(question: &Question) -> ToolOutput {
+    ToolOutput::ok(format!(
+        "The person closed the question \"{}\" without answering. Their next message says what \
+         they want: do not choose for them, and do not ask the same question again unless they \
+         ask you to.",
+        question.title
+    ))
+    .with_data(json!({"answer_dismissed":true}))
+}
+
 /// The reply when a question is asked in a run with nobody to answer it (a one-shot `-x` run,
 /// for example). The turn goes on: the model is told to decide and to say what it decided, so
 /// the choice is visible in the output instead of being made silently.
@@ -146,7 +159,7 @@ pub(crate) async fn call(
         ask(&question)
     } else {
         // Nobody is attached to this run at all. Stopping here would throw away a whole
-        // one-shot task over a question; a person who is present but declines still stops it.
+        // one-shot task over a question. A person who is present and closes it ends the turn.
         return Ok(no_one_to_ask(&question));
     };
     match answer {
@@ -159,6 +172,7 @@ pub(crate) async fn call(
             let redacted = clean != answer;
             Ok(ToolOutput::ok(clean).with_data(json!({"answer_redacted":redacted})))
         }
-        Answer::Dismissed | Answer::Unavailable => Ok(needs_answer(&question)),
+        Answer::Dismissed => Ok(dismissed(&question)),
+        Answer::Unavailable => Ok(needs_answer(&question)),
     }
 }

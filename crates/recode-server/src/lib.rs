@@ -2286,6 +2286,11 @@ mod tests {
         assert!(valid_input(user, false));
         assert!(!valid_input(r#"{"type":"cut"}"#, false));
         assert!(valid_input(r#"{"type":"cut"}"#, true));
+        // The page's Dismiss button sends this; the child ends the turn and keeps the session.
+        assert!(valid_input(
+            r#"{"type":"answer","id":"ask_r_1","dismissed":true}"#,
+            true
+        ));
         assert!(!valid_input(r#"{"type":"bounce"}"#, true));
         assert!(!valid_input(r#"{"type":"cut","type":"user"}"#, true));
         assert!(!valid_input(

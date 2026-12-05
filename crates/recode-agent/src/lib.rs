@@ -2073,6 +2073,7 @@ impl Agent {
                         return Err(AgentError::Limit(max_requests));
                     }
                     let mut results = Vec::with_capacity(calls.len());
+                    let mut question_closed = false;
                     let mut idx = 0usize;
                     while idx < calls.len() {
                         if self.max_parallel_tools > 1
@@ -2260,6 +2261,9 @@ impl Agent {
                             .await?;
                         let duration_ms =
                             u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                        question_closed |= call.name == "ask_choice"
+                            && output.data.get("answer_dismissed").and_then(Value::as_bool)
+                                == Some(true);
                         let block = self
                             .finish_tool_call(
                                 run,
@@ -2279,8 +2283,15 @@ impl Agent {
                     self.append_message(&message).await?;
                     self.messages.push(message);
                     self.activate_nested_guidance(&step_paths).await?;
-                    self.append_steering(&mut steering, on_update, on_observation, cancel)
+                    let delivered = self
+                        .append_steering(&mut steering, on_update, on_observation, cancel)
                         .await?;
+                    // The person closed a question without answering: the turn ends here, so the
+                    // model does not choose for them. A message they sent meanwhile answers it, and
+                    // the turn goes on with that.
+                    if question_closed && delivered == 0 {
+                        return Ok(last_context);
+                    }
                 }
                 other => return Err(AgentError::Stop(clean_text(&format!("{other:?}"))?)),
             }

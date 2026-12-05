@@ -414,8 +414,10 @@ for selection, resume and trust limits.
 ### `ask_choice`
 
 Ask the person to choose. Fields: `question` (string, required), `options` (array of 2 to 5
-strings, required), `allow_other` (boolean). Returns the choice. If the question is dismissed or
-nobody can answer (such as one-shot mode), the turn stops. Effect: `read_only`.
+strings, required), `allow_other` (boolean). Returns the choice. If the person dismisses the
+question, the turn ends without a choice made for them, and their next message is the answer. If
+an answer cannot arrive (the turn is cut, or input closes), the turn stops. In a one-shot run with
+nobody to ask, the agent is told to decide, say what it chose, and continue. Effect: `read_only`.
 
 ## Other takes
 
