@@ -129,10 +129,29 @@
     return parts.length ? parts.join(" ") : "none";
   }
 
-  /** Fill actually used: more when the browser cannot blur and the material depended on it. */
-  function effectiveOpacity(material) {
+  /** Fill actually used: more when blur is unavailable and the material depended on it. */
+  function effectiveOpacity(material, canBlur = supports.backdrop) {
     const reliesOnBlur = material.blur >= 10 && material.opacity > 0 && material.opacity < FALLBACK_FILL;
-    return !supports.backdrop && reliesOnBlur ? FALLBACK_FILL : material.opacity;
+    return !canBlur && reliesOnBlur ? FALLBACK_FILL : material.opacity;
+  }
+
+  /**
+   * A surface's material as drawn where blur is unavailable: inside a frame on another origin,
+   * such as the Pressings gallery, which cannot blur the page behind it. Null when the theme
+   * draws that surface.
+   */
+  function flat(surface, state = current) {
+    const entry = state && resolve(state, surface);
+    if (!entry) return null;
+    const { material } = entry;
+    return {
+      tint: material.tint,
+      tintPct: material.tintStrength,
+      opacityPct: effectiveOpacity(material, false),
+      borderColor: material.borderColor,
+      borderPct: material.borderOpacity,
+      radius: material.radius,
+    };
   }
 
   function properties(material, surface, effects, tintOverride) {
@@ -366,7 +385,7 @@
   document.addEventListener("visibilitychange", () => syncAmbient(current));
   window.matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", () => render(current));
 
-  globalThis.RecodeMaterial = { render, refresh, paint, supports, needsProtection, resolve, sampleScene, HOSTS };
+  globalThis.RecodeMaterial = { render, refresh, paint, flat, supports, needsProtection, resolve, sampleScene, HOSTS };
 })();
 
 // ---- One surface for the sidebar and the top bar -------------------------------------------

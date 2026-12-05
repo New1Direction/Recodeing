@@ -40,14 +40,14 @@ test("the token comes only from #token= with 64 hex characters", () => {
 });
 
 test("empty kinds are hidden but All stays", () => {
-  assert.deepEqual(model.sidebarCounts({ counts: { all: 0, page: 0 } }), [
+  assert.deepEqual(model.tabCounts({ counts: { all: 0, page: 0 } }), [
     { key: "all", label: "All", count: 0 },
   ]);
-  assert.deepEqual(model.sidebarCounts({ counts: { all: 3, page: 3 } }), [
+  assert.deepEqual(model.tabCounts({ counts: { all: 3, page: 3 } }), [
     { key: "all", label: "All", count: 3 },
     { key: "page", label: "Pages", count: 3 },
   ]);
-  assert.deepEqual(model.sidebarCounts({}), [{ key: "all", label: "All", count: 0 }]);
+  assert.deepEqual(model.tabCounts({}), [{ key: "all", label: "All", count: 0 }]);
 });
 
 test("every gallery file is under 20 kB", () => {
@@ -142,4 +142,82 @@ test("the page frame lets a page run scripts and open sandboxed tabs, nothing el
   for (const never of ["allow-same-origin", "allow-popups-to-escape-sandbox", "allow-top-navigation"]) {
     assert.ok(!flags.includes(never), `the page frame must not have ${never}`);
   }
+});
+
+test("a card previews its live version with no scripts and nothing to click", () => {
+  const frame = model.previewFrame({ id: "a b", version: 3 }, "dark");
+  assert.equal(frame.src, "/p/a%20b/v/3/?theme=dark");
+  // An empty sandbox: the preview runs no script, submits no form and opens nothing. It is
+  // stricter than the page frame, which a person opens on purpose.
+  assert.equal(frame.sandbox, "");
+  assert.equal(frame.loading, "lazy");
+  assert.equal(frame.scrolling, "no", "a page taller than its preview shows no scrollbar");
+  assert.equal(frame.tabindex, "-1");
+  assert.equal(frame["aria-hidden"], "true");
+  assert.equal(model.previewFrame({ id: "x", version: 1 }, "light").src, "/p/x/v/1/?theme=light");
+});
+
+test("the dashboard's theme values are kept only when they are plain CSS values", () => {
+  const stack = '"Space Grotesk", "Avenir Next", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif';
+  assert.equal(model.themeValue("font-ui", stack), stack);
+  assert.equal(model.themeValue("mat-edge", "color(srgb 0.087 0.094 0.12 / 0.66)"), "color(srgb 0.087 0.094 0.12 / 0.66)");
+  assert.equal(model.themeValue("radius", "12px"), "12px");
+  assert.equal(model.themeValue("accent", "  #7aa2f7 "), "#7aa2f7");
+  const fetches = ["URL (x.png)", "@import 'x.css'", "expression(alert(1))", "image-set('x.png' 1x)", "image(x.png)", "cross-fade(x, y)", "src(x.png)"];
+  for (const bad of ["red; background: red", "url(https://example.com/x.png)", "x } body { color: red", "a\\62 c", "</style>", "x".repeat(301), "", 7, null, ...fetches]) {
+    assert.equal(model.themeValue("mat-edge", bad), null, String(bad).slice(0, 40));
+  }
+  assert.equal(model.themeValue("position", "fixed"), null, "only the names the gallery uses");
+  assert.ok(model.THEME_NAMES.includes("font-display"));
+});
+
+test("the gallery brings its own copy of the app's font", () => {
+  // The gallery is on its own origin with font-src 'self', so it cannot use the dashboard's.
+  const css = fs.readFileSync(path.join(__dirname, "..", "gallery", "gallery.css"), "utf8");
+  assert.match(css, /@font-face\s*\{[^}]*font-family:\s*"Space Grotesk";[^}]*url\("\.\/space-grotesk\.woff2"\)/);
+});
+
+test("a theme message sets every value it carries and clears every one it leaves out", () => {
+  // Turning a material off in the dashboard sends no mat- values: the panels must go back to
+  // the theme's own colour, not keep the last material.
+  const style = model.themeStyle({ bg: "#101418", "mat-tint": "#101820", "mat-edge": "url(x)" });
+  assert.equal(style["--bg"], "#101418");
+  assert.equal(style["--mat-tint"], "#101820");
+  assert.equal(style["--mat-edge"], null, "a refused value is cleared, not kept");
+  assert.equal(style["--mat-opacity-pct"], null);
+  assert.deepEqual(Object.keys(style).sort(), model.THEME_NAMES.map((name) => `--${name}`).sort());
+});
+
+test("a theme message redraws the previews only when the mode they were drawn in changes", () => {
+  // The cards are first drawn in the Mac's own mode; the dashboard's first message must not load
+  // every preview a second time when its background agrees.
+  const dark = model.themeUpdate({ bg: "#101418", accent: "#7aa2f7" }, "dark");
+  assert.equal(dark.mode, "dark");
+  assert.equal(dark.redraw, false);
+  assert.equal(dark.style["--accent"], "#7aa2f7");
+  assert.equal(dark.style["--mat-tint"], null);
+  assert.equal(model.themeUpdate({ bg: "#f7f5f0" }, "dark").redraw, true);
+  for (const nothing of [null, undefined, "x", 7]) assert.equal(model.themeUpdate(nothing, "dark"), null);
+});
+
+test("the preview frame keeps its empty sandbox once it is an element", () => {
+  // An empty sandbox means no scripts at all. Run the page's own el() on previewFrame, so a
+  // change that drops empty attributes fails here rather than letting scripts run in every card.
+  const source = fs.readFileSync(path.join(__dirname, "..", "gallery", "gallery.js"), "utf8");
+  assert.match(source, /el\("iframe", M\.previewFrame\(/, "cards build their preview from previewFrame");
+  const body = /\n  function el\(tag, props, \.\.\.children\) \{\n[\s\S]*?\n  \}\n/.exec(source);
+  assert.ok(body, "el() is where the test expects it");
+  const made = [];
+  const document = {
+    createElement(tag) {
+      const node = { tag, attributes: {}, setAttribute(k, v) { this.attributes[k] = v; }, addEventListener() {}, append() {} };
+      made.push(node);
+      return node;
+    },
+  };
+  const el = new Function("document", "Node", `${body[0]}; return el;`)(document, function Node() {});
+  const frame = el("iframe", model.previewFrame({ id: "abc", live_version: 2 }, "dark"));
+  assert.equal(frame.attributes.sandbox, "");
+  assert.equal(frame.attributes.scrolling, "no");
+  assert.equal(frame.attributes.tabindex, "-1");
 });

@@ -13,8 +13,10 @@ const GALLERY = "http://127.0.0.1:4567";
 const TOKEN = "a".repeat(64);
 
 /** A small DOM: enough for the view to build its frame and messages. */
-function shim(sessionBody) {
+function shim(sessionBody, options = {}) {
   const listeners = {};
+  const observed = [];
+  const surfacesAsked = [];
   const posted = [];
   const fetches = [];
   const element = (tag) => {
@@ -36,7 +38,8 @@ function shim(sessionBody) {
   };
   const root = { style: {}, attributes: {} };
   const colours = { "--bg": "#101418", "--panel": "#151a20", "--card": "#1b2129", "--text": "#e6edf3",
-    "--muted": "#8b949e", "--border": "#30363d", "--mint": "#4ade80" };
+    "--muted": "#8b949e", "--border": "#30363d", "--mint": "#4ade80", "--mint-soft": "rgba(74, 222, 128, 0.12)",
+    "--radius": "12px", "--font-ui": '"Space Grotesk",\n    "Avenir Next",\n    system-ui' };
   const composerEvents = [];
   const composer = {
     value: "",
@@ -49,7 +52,8 @@ function shim(sessionBody) {
     document: { documentElement: root, createElement: element },
     window: { addEventListener: (type, fn) => (listeners[type] ||= []).push(fn) },
     getComputedStyle: () => ({ getPropertyValue: (name) => ` ${colours[name] || ""}` }),
-    MutationObserver: class { observe() {} },
+    MutationObserver: class { observe(target, init) { observed.push(init); } },
+    flatSurface: (surface) => { surfacesAsked.push(surface); return options.flat || null; },
     fetch: async (url, init) => {
       fetches.push({ url, init });
       return { ok: true, status: 200, json: async () => sessionBody };
@@ -59,14 +63,14 @@ function shim(sessionBody) {
     composer,
   };
   return {
-    deps, posted, fetches, composer, composerEvents,
+    deps, posted, fetches, composer, composerEvents, observed, surfacesAsked,
     chatShown: () => chatShown,
     message: (event) => (listeners.message || []).forEach((fn) => fn(event)),
   };
 }
 
-async function openGallery() {
-  const page = shim({ origin: GALLERY, token: TOKEN });
+async function openGallery(options) {
+  const page = shim({ origin: GALLERY, token: TOKEN }, options);
   const panel = page.deps.document.createElement("section");
   const pressings = view.create(page.deps);
   await pressings.open(panel);
@@ -129,4 +133,37 @@ test("the view writes no HTML from data", () => {
 
 test("the file stays under 20 kB", () => {
   assert.ok(fs.statSync(FILE).size < 20 * 1024);
+});
+
+function postedTheme(page, frame) {
+  frame.listeners.load.forEach((fn) => fn());
+  return page.posted.filter((p) => p.data.type === "recode:pressings:theme").at(-1).data.vars;
+}
+
+test("the gallery gets the dashboard's fonts, accent shades and corners", async () => {
+  const { page, frame } = await openGallery();
+  const vars = postedTheme(page, frame);
+  assert.equal(vars["font-ui"], '"Space Grotesk", "Avenir Next", system-ui', "one line, as CSS reads it");
+  assert.equal(vars["accent-soft"], "rgba(74, 222, 128, 0.12)");
+  assert.equal(vars.radius, "12px");
+  assert.ok(page.observed[0].attributeFilter.includes("data-font"), "a new font preset is sent too");
+});
+
+test("the gallery's panels take the dashboard's panel material, as drawn without blur", async () => {
+  const flat = { tint: "#101820", tintPct: 20, opacityPct: 72, borderColor: "#d5dbe4", borderPct: 22, radius: 14 };
+  const { page, frame } = await openGallery({ flat });
+  const vars = postedTheme(page, frame);
+  assert.deepEqual(page.surfacesAsked.at(-1), "inspector");
+  assert.equal(vars["mat-tint"], "#101820");
+  assert.equal(vars["mat-tint-pct"], "20%");
+  assert.equal(vars["mat-opacity-pct"], "72%");
+  assert.equal(vars["mat-edge"], "#d5dbe4");
+  assert.equal(vars["mat-edge-pct"], "22%");
+  assert.equal(vars["mat-radius"], "14px");
+});
+
+test("without a panel material the gallery gets none, so it draws the theme's panels", async () => {
+  const { page, frame } = await openGallery();
+  const vars = postedTheme(page, frame);
+  assert.deepEqual(Object.keys(vars).filter((name) => name.startsWith("mat-")), []);
 });

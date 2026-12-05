@@ -10564,7 +10564,8 @@ code.activity-target {
   }
 }
 
-/* Pressings view: the gallery from `recode press serve`, framed edge to edge. */
+/* Pressings view: the gallery from `recode press serve`, framed edge to edge. The frame is
+   see-through, as the Bots view is, so the wallpaper shows behind the gallery's panels. */
 #pressings-view {
   display: flex;
   flex-direction: column;
@@ -10582,7 +10583,7 @@ code.activity-target {
   width: 100%;
   min-height: 0;
   border: 0;
-  background: var(--bg);
+  background: transparent;
 }
 
 .pressings-note {

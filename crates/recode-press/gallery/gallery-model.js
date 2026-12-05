@@ -8,6 +8,16 @@
   const DAY = 24 * HOUR;
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const KINDS = [{ key: "page", label: "Pages" }];
+  /** The dashboard values the gallery takes (see pressings-view.js), each a CSS variable here. */
+  const THEME_NAMES = [
+    "bg", "panel", "card", "text", "muted", "dim", "border", "accent", "accent-soft", "accent-border",
+    "accent-ink", "danger", "danger-soft", "radius", "display-tracking", "font-ui", "font-display",
+    "mat-tint", "mat-tint-pct", "mat-opacity-pct", "mat-edge", "mat-edge-pct", "mat-radius",
+  ];
+  const THEME_VALUE_MAX = 300;
+  // A colour, length, percentage or font list: never a second declaration, a rule, anything that
+  // names a file to load, or an escape that could spell one.
+  const UNSAFE_THEME_VALUE = /[;{}<>\\]|@import|\b(?:url|src|image|image-set|cross-fade|expression)\s*\(/i;
 
   /** "just now", "7 min ago", "3 h ago", "2 days ago", then the date, like "Nov 15". */
   function relativeTime(nowMs, thenMs) {
@@ -34,8 +44,8 @@
     return match ? match[1] : null;
   }
 
-  /** The sidebar's kinds: All first, then each kind that has a pressing. */
-  function sidebarCounts(response) {
+  /** The tabs: All first, then each kind that has a pressing. Deleted is added by the page. */
+  function tabCounts(response) {
     const counts = (response && response.counts) || {};
     const rows = [{ key: "all", label: "All", count: counts.all || 0 }];
     for (const kind of KINDS) {
@@ -99,9 +109,50 @@
     return parts.join(" · ");
   }
 
+  /**
+   * A card's preview of a pressing's live version: lazily loaded, with an empty sandbox (no
+   * script, form, popup or same-origin access) and out of the tab order.
+   */
+  function previewFrame(summary, mode) {
+    return {
+      src: `/p/${encodeURIComponent(summary.id)}/v/${summary.version}/?theme=${mode}`,
+      sandbox: "",
+      loading: "lazy",
+      scrolling: "no",
+      tabindex: "-1",
+      "aria-hidden": "true",
+      title: "",
+    };
+  }
+
+  /** `value` trimmed when `name` is a theme value the gallery takes and `value` is plain CSS. */
+  function themeValue(name, value) {
+    if (!THEME_NAMES.includes(name) || typeof value !== "string") return null;
+    const text = value.trim();
+    if (!text || text.length > THEME_VALUE_MAX || UNSAFE_THEME_VALUE.test(text)) return null;
+    return text;
+  }
+
+  /** Every theme variable: its value from `vars`, or null to clear it. */
+  function themeStyle(vars) {
+    const source = vars && typeof vars === "object" ? vars : {};
+    return Object.fromEntries(THEME_NAMES.map((name) => [`--${name}`, themeValue(name, source[name])]));
+  }
+
+  /**
+   * What one theme message from the dashboard changes: the style to set or clear, the mode, and
+   * whether the previews and page must be drawn again because `drawnMode` no longer matches.
+   * Null when the message carries no values.
+   */
+  function themeUpdate(vars, drawnMode) {
+    if (!vars || typeof vars !== "object") return null;
+    const mode = modeFromColor(vars.bg);
+    return { style: themeStyle(vars), mode, redraw: mode !== drawnMode };
+  }
+
   const api = {
-    relativeTime, cardMeta, tokenFromHash, sidebarCounts, modeFromColor, placeUploads, uploadTitle,
-    versionCaption, visibleUploads,
+    relativeTime, cardMeta, tokenFromHash, tabCounts, modeFromColor, placeUploads, uploadTitle,
+    versionCaption, visibleUploads, previewFrame, themeValue, themeStyle, themeUpdate, THEME_NAMES,
   };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.PressingsModel = api;

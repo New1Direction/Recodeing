@@ -67,13 +67,19 @@ clients send it once when they connect, and both work.
 
 ## The gallery
 
-The sidebar has **New** (ask an agent, upload files or a folder; hidden files such as
-`.DS_Store` are left out), **All** and each kind with
-counts, the eight most recent pages, **Deleted**, and **Stop serving**. Each card shows the page's
-title, its kind, when it last changed and that it is private to this Mac.
+Inside Recodeing the gallery is one of the app's views: it takes the dashboard's theme, fonts and
+panel material, and the wallpaper shows behind it. At the top are **New** (ask an agent, upload
+files or a folder; hidden files such as `.DS_Store` are left out) and **Serving on this Mac**, which
+holds **Stop serving**. Below them, **All**, each kind with its count and **Deleted** choose what
+the grid shows, and the search box narrows it by title. Newest changes come first.
+
+Each card shows a small picture of the page's live version, its title, its kind, when it last
+changed and that it is private to this Mac. The picture is the page itself, drawn 960 pixels wide
+and scaled down, with no scripts: its frame has an empty `sandbox`, so it cannot run code, submit a
+form or open anything, and it takes no clicks.
 
 Open a card to see the page with every version beside it. Pick a version to look at it, and
-**Restore** to make it live again as a new version. **Open in a new window** opens the page on its
+**Restore** to make it live again as a new version. **Open in a new tab** opens the page on its
 own (in the Mac app, in your browser).
 
 Agents cannot delete a page. `delete_pressing` only asks: the card shows the request with
@@ -159,8 +165,16 @@ To remove every pressing, stop the server and delete `<data>/pressings/`.
 - Inside the gallery a page's links open only as new tabs, and those tabs are sandboxed: no
   cookies or storage, so a site that needs a sign-in may not work there. In the Mac app they open
   in your default browser as ordinary tabs.
-- No sharing, comments or pictures of pages yet (slice 3). A card shows the page's title where
-  its picture will go.
+- No sharing or comments yet (slice 3).
+- A card's picture runs no scripts, so a page that builds itself with scripts shows only what its
+  HTML holds before they run, which may be an empty page.
+- Each card on screen loads its page to draw the picture, styles, fonts and images included, from
+  the hosts a page may use. A heavy page costs as much to show as a card as it does opened.
+- The gallery's panels use the dashboard's material without its blur: a page on another origin
+  cannot blur the wallpaper behind it. Where the material leans on blur, the panels get the same
+  heavier fill Recodeing uses in a browser that cannot blur.
+- A change to the theme or material reaches an open gallery when the dashboard's theme, mode or
+  font changes, or when the Pressings view is opened again.
 - Pages have no abilities beyond the sandbox: no storage, no calls to agents or your connectors
   (slices 4 and 5).
 - The gallery's key protects the gallery from other websites, not from software running as you.

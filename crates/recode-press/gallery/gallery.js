@@ -9,7 +9,11 @@
   const TOKEN_KEY = "recode-pressings-token";
   const PARENT_ORIGIN = /^http:\/\/127\.0\.0\.1:\d+$/;
   const RETRY_MS = 2000;
+  const SEARCH_DELAY_MS = 200;
+  const MENUS = [["new", "new-menu"], ["serving", "serving-menu"]];
   const $ = (id) => document.getElementById(id);
+  const embedded = window.parent !== window;
+  if (embedded) document.documentElement.dataset.embedded = "";
 
   const state = { token: null, kind: "all", query: "", deleted: false, list: null, open: null, version: null, parentOrigin: null, mode: null };
 
@@ -81,37 +85,35 @@
     if (event.source !== window.parent || window.parent === window) return;
     if (!PARENT_ORIGIN.test(event.origin)) return;
     const data = event.data || {};
-    if (data.type !== "recode:pressings:theme" || typeof data.vars !== "object") return;
+    if (data.type !== "recode:pressings:theme") return;
+    // Compared with the mode the cards were drawn in, so the first message does not load every
+    // preview twice.
+    const update = M.themeUpdate(data.vars, currentMode());
+    if (!update) return;
     state.parentOrigin = event.origin;
-    const names = ["bg", "panel", "card", "text", "muted", "border", "accent"];
-    for (const name of names) {
-      const value = data.vars[name];
-      if (typeof value === "string" && value.length < 80 && !/[;{}]/.test(value)) {
-        document.documentElement.style.setProperty(`--${name}`, value);
-      }
+    // Every value is set or cleared, so a material turned off in the dashboard goes away here.
+    for (const [name, value] of Object.entries(update.style)) {
+      if (value === null) document.documentElement.style.removeProperty(name);
+      else document.documentElement.style.setProperty(name, value);
     }
-    state.mode = M.modeFromColor(data.vars.bg);
-    document.documentElement.dataset.mode = state.mode;
+    state.mode = update.mode;
+    document.documentElement.dataset.mode = update.mode;
+    if (!update.redraw) return;
     if (state.open) renderFrame();
+    else if (state.list) renderGrid();
   });
 
-  // ---- sidebar --------------------------------------------------------------------------------
+  // ---- tabs -----------------------------------------------------------------------------------
 
-  function renderSidebar(response) {
-    $("kinds").replaceChildren(
-      ...M.sidebarCounts(response).map((row) =>
-        el("li", {}, el("button", {
-          class: "side-item", "aria-current": !state.deleted && state.kind === row.key ? "page" : false,
-          on: { click: () => choose({ kind: row.key, deleted: false }) },
-        }, el("span", {}, row.label), el("span", { class: "count" }, row.count))),
-      ),
-    );
-    $("recent").replaceChildren(
-      ...(response.recent || []).map((item) =>
-        el("li", {}, el("button", { class: "side-item recent", on: { click: () => openPressing(item.id) } }, item.title)),
-      ),
-    );
-    $("deleted-view").setAttribute("aria-current", state.deleted ? "page" : "false");
+  function tab(label, count, pressed, change) {
+    return el("button", { class: "tab", type: "button", "aria-pressed": String(pressed), on: { click: () => choose(change) } },
+      label, count === null ? null : el("span", { class: "count" }, count));
+  }
+
+  function renderTabs(response) {
+    const kinds = M.tabCounts(response).map((row) =>
+      tab(row.label, row.count, !state.deleted && state.kind === row.key, { kind: row.key, deleted: false }));
+    $("tabs").replaceChildren(...kinds, tab("Deleted", null, state.deleted, { deleted: true }));
   }
 
   function choose(change) {
@@ -123,32 +125,56 @@
 
   function card(summary) {
     const now = Date.now();
-    const open = el("button", { class: "card", on: { click: () => openPressing(summary.id) } },
-      el("span", { class: "thumb", "aria-hidden": "true" }, el("span", {}, summary.title)),
-      el("span", { class: "card-title" }, summary.title),
-      el("span", { class: "meta" }, state.deleted ? `deleted · ${summary.kind}` : M.cardMeta(summary, now)));
-    const parts = [open];
+    // A deleted pressing's pages are no longer served, so its card has no preview.
+    const preview = state.deleted ? null : el("iframe", M.previewFrame(summary, currentMode()));
+    const parts = [
+      el("div", { class: "thumb", "aria-hidden": "true" }, preview),
+      el("div", { class: "card-text" },
+        el("button", { class: "card-open", type: "button", on: { click: () => openPressing(summary.id) } }, summary.title),
+        el("span", { class: "meta" }, state.deleted ? `deleted · ${summary.kind}` : M.cardMeta(summary, now))),
+    ];
     if (state.deleted) {
       parts.push(el("div", { class: "card-actions" },
-        el("button", { class: "small", on: { click: () => act(`/api/pressings/${summary.id}/undelete`, "Brought back.") } }, "Bring back")));
+        el("button", { class: "button small", type: "button", on: { click: () => act(`/api/pressings/${summary.id}/undelete`, "Brought back.") } }, "Bring back")));
     } else if (summary.delete_requested_by) {
       parts.push(el("div", { class: "ask-banner", role: "group", "aria-label": "Delete request" },
         el("span", {}, `${summary.delete_requested_by} asked to delete this`),
-        el("button", { class: "small danger", on: { click: () => act(`/api/pressings/${summary.id}/delete`, "Deleted. Find it under Deleted for 30 days.") } }, "Delete"),
-        el("button", { class: "small", on: { click: () => act(`/api/pressings/${summary.id}/keep`, "Kept.") } }, "Keep")));
+        el("button", { class: "button small danger", type: "button", on: { click: () => act(`/api/pressings/${summary.id}/delete`, "Deleted. Find it under Deleted for 30 days.") } }, "Delete"),
+        el("button", { class: "button small", type: "button", on: { click: () => act(`/api/pressings/${summary.id}/keep`, "Kept.") } }, "Keep")));
     }
-    return el("div", { class: "card-wrap" }, parts);
+    return el("article", { class: "card" }, parts);
+  }
+
+  /** What the browse area says when it has no cards, and whether to offer a way to make one. */
+  function emptyState() {
+    if (state.deleted) return ["Nothing deleted", "A deleted pressing stays here for 30 days, then goes for good.", false];
+    if (state.query) return ["No matches", "A pressing shows here when its title has every word you searched for.", false];
+    return ["No pressings yet", "Ask an agent to make a page and publish it, or upload an HTML file or a folder.", true];
   }
 
   function renderGrid() {
     const list = state.list || [];
-    $("heading").textContent = state.deleted ? "Deleted" : state.kind === "all" ? "All pressings" : "Pages";
     $("grid").replaceChildren(...list.map(card));
+    const [title, text, canMake] = emptyState();
     $("empty").hidden = list.length > 0;
-    $("empty").textContent = state.deleted
-      ? "Nothing deleted in the last 30 days."
-      : state.query ? "No pressing has every word of that search in its title."
-        : "No pressings yet. Ask an agent to publish one, or upload files.";
+    $("empty-title").textContent = title;
+    $("empty-text").textContent = text;
+    $("empty-actions").hidden = !canMake;
+  }
+
+  /**
+   * Scale every preview to its card: one measurement, since all cards are the same width. The
+   * width a preview is drawn at is gallery.css's --preview-width.
+   */
+  function watchPreviewSize() {
+    const grid = $("grid");
+    const measure = () => {
+      const thumb = grid.querySelector(".thumb");
+      const drawnAt = parseFloat(getComputedStyle(grid).getPropertyValue("--preview-width"));
+      if (thumb && thumb.clientWidth && drawnAt > 0) grid.style.setProperty("--preview-scale", String(thumb.clientWidth / drawnAt));
+    };
+    new ResizeObserver(measure).observe(grid);
+    new MutationObserver(measure).observe(grid, { childList: true });
   }
 
   async function act(path, done) {
@@ -169,7 +195,7 @@
     try {
       const response = await api(`/api/pressings?${params}`);
       state.list = response.pressings;
-      renderSidebar(response);
+      renderTabs(response);
       if (state.open) await openPressing(state.open.summary.id, true);
       else showGrid();
     } catch (error) {
@@ -180,6 +206,7 @@
   function showGrid() {
     $("view").hidden = true;
     $("browse").hidden = false;
+    $("shell").classList.remove("is-viewing");
     renderGrid();
   }
 
@@ -210,6 +237,7 @@
     const { summary, versions } = state.open;
     $("browse").hidden = true;
     $("view").hidden = false;
+    $("shell").classList.add("is-viewing");
     $("view-title").textContent = summary.title;
     $("open-window").href = pageUrl();
     $("restore").hidden = state.version === summary.version;
@@ -234,9 +262,18 @@
 
   // ---- new: ask and upload --------------------------------------------------------------------
 
-  function toggleMenu(open) {
-    $("new-menu").hidden = !open;
-    $("new").setAttribute("aria-expanded", String(open));
+  function setMenu(buttonId, menuId, open) {
+    $(menuId).hidden = !open;
+    $(buttonId).setAttribute("aria-expanded", String(open));
+  }
+
+  function closeMenus() {
+    for (const [buttonId, menuId] of MENUS) setMenu(buttonId, menuId, false);
+  }
+
+  function askAgent() {
+    closeMenus();
+    window.parent.postMessage({ type: "recode:pressings:ask" }, state.parentOrigin || "*");
   }
 
   function readBase64(file) {
@@ -249,7 +286,7 @@
   }
 
   async function upload(input) {
-    toggleMenu(false);
+    closeMenus();
     const chosen = Array.from(input.files || []);
     input.value = "";
     if (!chosen.length) return;
@@ -293,21 +330,37 @@
 
   // ---- start ----------------------------------------------------------------------------------
 
-  function wire() {
-    const embedded = window.parent !== window;
-    $("ask").hidden = !embedded;
-    $("new").addEventListener("click", () => toggleMenu($("new-menu").hidden));
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape") toggleMenu(false); });
-    $("ask").addEventListener("click", () => {
-      toggleMenu(false);
-      window.parent.postMessage({ type: "recode:pressings:ask" }, state.parentOrigin || "*");
+  function wireMenus() {
+    for (const [buttonId, menuId] of MENUS) {
+      $(buttonId).addEventListener("click", () => {
+        const opening = $(menuId).hidden;
+        closeMenus();
+        setMenu(buttonId, menuId, opening);
+      });
+    }
+    // Escape hands focus back to the button that opened the menu, not to an item now hidden.
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      const open = MENUS.find(([, menuId]) => !$(menuId).hidden);
+      closeMenus();
+      if (open) $(open[0]).focus();
     });
-    $("upload").addEventListener("change", (e) => upload(e.target));
-    $("upload-folder").addEventListener("change", (e) => upload(e.target));
-    $("deleted-view").addEventListener("click", () => choose({ deleted: true }));
+    document.addEventListener("click", (e) => { if (!e.target.closest(".menu-wrap")) closeMenus(); });
+    // A click in the dashboard around the frame never reaches this page; the frame losing focus does.
+    window.addEventListener("blur", closeMenus);
+  }
+
+  function wire() {
+    wireMenus();
+    watchPreviewSize();
+    $("ask").hidden = !embedded;
+    $("empty-ask").hidden = !embedded;
+    $("ask").addEventListener("click", askAgent);
+    $("empty-ask").addEventListener("click", askAgent);
+    for (const id of ["upload", "upload-folder", "empty-upload"]) $(id).addEventListener("change", (e) => upload(e.target));
     $("search").addEventListener("input", (e) => {
       clearTimeout(wire.searchTimer);
-      wire.searchTimer = setTimeout(() => choose({ query: e.target.value.trim() }), 200);
+      wire.searchTimer = setTimeout(() => choose({ query: e.target.value.trim() }), SEARCH_DELAY_MS);
     });
     $("back").addEventListener("click", () => { state.open = null; showGrid(); });
     $("restore").addEventListener("click", async () => {
@@ -326,6 +379,7 @@
       await act(`/api/pressings/${id}/delete`, "Deleted. Find it under Deleted for 30 days.");
     });
     $("stop").addEventListener("click", async () => {
+      closeMenus();
       try {
         await post("/api/stop");
         $("shell").hidden = true;
