@@ -2,7 +2,10 @@
  * Zero eval, registered only in standalone Browser OS mode.
  */
 
-const CACHE_NAME = "recodeing-browser-os-v13";
+// Every site on the same origin shares one set of caches (on GitHub Pages, that is every
+// project under the same account), so cleanup only ever touches caches with this prefix.
+const CACHE_PREFIX = "recodeing-browser-os-";
+const CACHE_NAME = "recodeing-browser-os-v14";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -69,7 +72,11 @@ self.addEventListener("activate", (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))),
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME)
+            .map((k) => caches.delete(k)),
+        ),
       )
       .then(() => self.clients.claim()),
   );
