@@ -1,0 +1,20 @@
+# Builds recode-kernel into a static library for a bare-metal Arm core, to show it links with no
+# allocator and no C library. Not a workspace member: scripts/kernel-freestanding.sh builds it.
+[package]
+name = "recode-kernel-link-check"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "lib.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+recode-kernel = { path = ".." }
+
+[profile.release]
+panic = "abort"
+
+# Its own workspace, so the main workspace's `crates/*` does not take it in.
+[workspace]
