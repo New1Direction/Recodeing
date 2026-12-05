@@ -194,13 +194,15 @@ rules (first match wins), hooks, then `settle`. The result is `Allow`, `AllowMod
 
 ## Defects found
 
+Statuses updated after v0.8.1 and slice 1. The rest of this audit is as written on 2026-12-05.
+
 | # | What | Where | Effect | Status |
 | --- | --- | --- | --- | --- |
-| 1 | A verification command with an unknown exit code counts as passed | `tape/src/receipt.rs:228` `exit_code.unwrap_or(0) == 0` | Breaks "unknown is not zero" (AGENTS.md rule 6) | **checked** |
-| 2 | A bots task whose checks never ran can be published | `bots/src/controller/apply.rs:310` `checks_passed == Some(false)` | `None` (no checks) is treated like a pass when `publish_pr` is allowed | **checked**; may be intended, needs the owner's rule |
+| 1 | A verification command with an unknown exit code counts as passed | `tape/src/receipt.rs:228` `exit_code.unwrap_or(0) == 0` | Breaks "unknown is not zero" (AGENTS.md rule 6) | **fixed** in v0.8.1: only a reported 0 passes |
+| 2 | A bots task whose checks never ran can be published | `bots/src/controller/apply.rs:310` `checks_passed == Some(false)` | `None` (no checks) is treated like a pass when `publish_pr` is allowed | **fixed** in v0.8.1, by the owner's rule: a task whose checks didn't run is marked so and waits for a person |
 | 3 | A budget reservation is left in flight when hashing or the store write fails after `reserve` | `agent/src/lib.rs:1805-1823` | Totals read as unknown for the rest of the run; conservative, but inconsistent | **checked** |
-| 4 | `finish` has no identity, so an extra `finish` is not detected | `agent/src/budget.rs:183` | Could mark usage complete while a request is still in flight; no current caller does this | **checked** |
-| 5 | Three settings are accepted and never enforced: `limits.max_steps`, `limits.max_identical_failures` and `limits.max_cost_micro_usd` ("Spend ceiling for one take") | `core/src/config.rs:560-573` | A user who sets a spend ceiling gets none; the per-turn limit is really the constant 20, not `max_steps` | **checked**: only settings tests read them; no doc mentions them |
+| 4 | `finish` has no identity, so an extra `finish` is not detected | `agent/src/budget.rs:183` | Could mark usage complete while a request is still in flight; no current caller does this | **partly fixed** in slice 1: a `finish` with nothing in flight is refused (`nothing_in_flight`); one that arrives while another request is in flight is still counted |
+| 5 | Three settings are accepted and never enforced: `limits.max_steps`, `limits.max_identical_failures` and `limits.max_cost_micro_usd` ("Spend ceiling for one take") | `core/src/config.rs:560-573` | A user who sets a spend ceiling gets none; the per-turn limit is really the constant 20, not `max_steps` | **`max_cost_micro_usd` enforced** in v0.8.1, and a limit of the kernel since slice 1; `max_steps` and `max_identical_failures` are still not enforced |
 | 6 | The architecture doc describes a tape writer that does not exist | `docs/ARCHITECTURE.md:31,81` | Overstates durability | **checked** (`tape/src/lib.rs:5`) |
 
 Also from the sweep, not yet confirmed: the whole-chat request cap may reset when the server
