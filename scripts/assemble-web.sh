@@ -15,6 +15,16 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 UI="$ROOT_DIR/crates/recode-server/ui"
 APP="$OUT/app"
 
+# The out-dir is deleted and rebuilt, so it must be a folder of its own: never empty, /, the
+# home folder, the checkout, or the folder this runs in.
+real_out="$(cd "$OUT" 2>/dev/null && pwd -P || true)"
+for keep in / "$HOME" "$ROOT_DIR" "$PWD"; do
+  if [[ -z "$OUT" || "$real_out" == "$(cd "$keep" && pwd -P)" ]]; then
+    echo "assemble-web: refusing to replace '$OUT'; give a new folder, such as dist-web" >&2
+    exit 2
+  fi
+done
+
 rm -rf "$OUT"
 mkdir -p "$APP/wasm"
 

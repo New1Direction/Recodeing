@@ -172,3 +172,26 @@ test("the app's service worker deletes only its own old caches, not other sites'
 
   assert.deepEqual(worker.deleted, ["recodeing-browser-os-v1"]);
 });
+
+test("the app loads its on-demand views from relative paths, so they work under /Recodeing/app/", () => {
+  const dashboard = fs.readFileSync(path.join(ROOT, "crates", "recode-server", "ui", "dashboard.js"), "utf8");
+
+  const rootPaths = dashboard.match(/\.(?:src|href) = "\/[\w.-]+\.(?:js|css|mjs)"/g) || [];
+
+  assert.deepEqual(rootPaths, []);
+});
+
+// Only ever aimed at a scratch folder: a broken guard must not be able to delete anything real.
+test("assemble-web.sh refuses an empty argument or the folder it runs in", () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "recode-site-guard-"));
+  fs.writeFileSync(path.join(work, "keep.txt"), "keep");
+
+  for (const out of [".", "", work, `${work}/`]) {
+    const r = spawnSync("bash", [path.join(ROOT, "scripts", "assemble-web.sh"), out], {
+      cwd: work,
+      encoding: "utf8",
+    });
+    assert.notEqual(r.status, 0, JSON.stringify(out));
+  }
+  assert.equal(fs.readFileSync(path.join(work, "keep.txt"), "utf8"), "keep");
+});

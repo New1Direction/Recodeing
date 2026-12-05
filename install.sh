@@ -46,7 +46,11 @@ target() {
 
 fetch() { # url file; fails without stopping the install
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --retry 3 -o "$2" "$1"
+    if [ -n "${RECODE_DOWNLOAD_URL:-}" ]; then
+      curl -fsSL --retry 3 -o "$2" "$1"
+    else
+      curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1"
+    fi
   elif command -v wget >/dev/null 2>&1; then
     wget -q -O "$2" "$1"
   else
@@ -90,24 +94,39 @@ fetch_app() {
   verify "$work/app.tar.gz" "$work/app.sha256" "the Mac app"
   mkdir "$work/app"
   tar -xzf "$work/app.tar.gz" -C "$work/app"
-  [ -x "$work/app/Recodeing.app/Contents/MacOS/recode" ] ||
-    fail "the Mac app archive has no Recodeing.app. Nothing was installed."
+  [ -d "$work/app/Recodeing.app" ] && [ ! -L "$work/app/Recodeing.app" ] &&
+    [ -x "$work/app/Recodeing.app/Contents/MacOS/recode" ] ||
+    fail "the Mac app archive has no Recodeing.app folder. Nothing was installed."
   has_app=1
 }
 
 # Moves the new app in beside the old one first, so the old copy is gone only for a moment.
+# Each step runs only if the one before it worked: a failure keeps the old app.
 install_app() {
-  mkdir -p "$APP_DIR"
-  rm -rf "$APP_DIR/.Recodeing.app.installing"
-  mv "$work/app/Recodeing.app" "$APP_DIR/.Recodeing.app.installing"
-  rm -rf "$APP_DIR/Recodeing.app"
-  mv "$APP_DIR/.Recodeing.app.installing" "$APP_DIR/Recodeing.app"
+  mkdir -p "$APP_DIR" 2>/dev/null &&
+    rm -rf "$APP_DIR/.Recodeing.app.installing" &&
+    mv "$work/app/Recodeing.app" "$APP_DIR/.Recodeing.app.installing" 2>/dev/null &&
+    rm -rf "$APP_DIR/Recodeing.app" &&
+    mv "$APP_DIR/.Recodeing.app.installing" "$APP_DIR/Recodeing.app"
 }
 
 startup_file() { # the file the user's shell reads at start
   case "${SHELL:-}" in
     */zsh) echo "${ZDOTDIR:-$HOME}/.zshrc" ;;
-    */bash) if [ "$(uname -s)" = Darwin ]; then echo "$HOME/.bash_profile"; else echo "$HOME/.bashrc"; fi ;;
+    */bash)
+      if [ "$(uname -s)" != Darwin ]; then
+        echo "$HOME/.bashrc"
+        return 0
+      fi
+      # Terminal starts a login bash, which reads only the first of these that exists; creating
+      # .bash_profile beside an existing .profile would stop the .profile from loading.
+      for f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+        if [ -e "$f" ]; then
+          echo "$f"
+          return 0
+        fi
+      done
+      echo "$HOME/.bash_profile" ;;
     */fish) echo "${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/recode.fish" ;;
     *) echo "$HOME/.profile" ;;
   esac
@@ -116,7 +135,7 @@ startup_file() { # the file the user's shell reads at start
 # Adds INSTALL_DIR to PATH in the shell's startup file, once. Prints what it did, or the line to
 # add by hand when it can't or shouldn't.
 setup_path() {
-  case ":$PATH:" in *":$INSTALL_DIR:"*) return 0 ;; esac
+  case ":$PATH:" in *":$INSTALL_DIR:"* | *":$INSTALL_DIR/:"*) return 0 ;; esac
   manual="  export PATH=\"$INSTALL_DIR:\$PATH\""
   # A folder name with characters a shell expands is never written into a startup file.
   case "$INSTALL_DIR" in
@@ -144,6 +163,21 @@ setup_path() {
   fi
 }
 
+# A relative folder written into PATH would make every project's own folder of that name
+# searched for commands; a ':' would split it into two PATH entries.
+check_install_dir() {
+  case "$INSTALL_DIR" in
+    ?*/) INSTALL_DIR=${INSTALL_DIR%/} ;;
+  esac
+  case "$INSTALL_DIR" in
+    /*) ;;
+    *) fail "RECODE_INSTALL_DIR must be an absolute path, such as \$HOME/bin, not '$INSTALL_DIR'. Nothing was installed." ;;
+  esac
+  case "$INSTALL_DIR" in
+    *:*) fail "RECODE_INSTALL_DIR can't contain ':', which separates PATH entries. Nothing was installed." ;;
+  esac
+}
+
 next_steps() {
   say ""
   say "Next:"
@@ -160,6 +194,7 @@ next_steps() {
 }
 
 main() {
+  check_install_dir
   t=$(target)
   version="${RECODE_VERSION:-latest}"
   if [ "$version" = latest ]; then
@@ -171,14 +206,21 @@ main() {
   app_note=""
 
   work=$(mktemp -d)
-  trap 'rm -rf "$work"' EXIT INT TERM
+  trap cleanup EXIT
+  trap 'cleanup; exit 130' INT
+  trap 'cleanup; exit 143' TERM
 
-  say "Downloading recode ($version) for $t"
+  if [ -n "${RECODE_DOWNLOAD_URL:-}" ]; then
+    say "Downloading recode for $t from $base (set by RECODE_DOWNLOAD_URL)"
+  else
+    say "Downloading recode ($version) for $t"
+  fi
   download "$base/recode-$t.tar.gz" "$work/recode.tar.gz"
   download "$base/recode-$t.sha256" "$work/recode.sha256"
   verify "$work/recode.tar.gz" "$work/recode.sha256" "recode"
   tar -xzf "$work/recode.tar.gz" -C "$work"
-  [ -f "$work/recode" ] || fail "the archive has no recode binary. Nothing was installed."
+  [ -f "$work/recode" ] && [ ! -L "$work/recode" ] ||
+    fail "the archive has no recode program as a plain file. Nothing was installed."
   fetch_app
 
   mkdir -p "$INSTALL_DIR"
@@ -186,12 +228,18 @@ main() {
   mv "$work/recode" "$INSTALL_DIR/recode"
   say "Installed $("$INSTALL_DIR/recode" --version 2>/dev/null || echo recode) to $INSTALL_DIR/recode"
   if [ "$has_app" = 1 ]; then
-    install_app
-    say "Installed the Recodeing app to $APP_DIR/Recodeing.app"
+    if install_app; then
+      say "Installed the Recodeing app to $APP_DIR/Recodeing.app"
+    else
+      has_app=0
+      say "Could not install the Recodeing app into $APP_DIR. The command is installed; run the installer again to retry the app."
+    fi
   fi
   [ -z "$app_note" ] || say "$app_note"
   setup_path
   next_steps
 }
+
+cleanup() { rm -rf "$work"; }
 
 main "$@"
