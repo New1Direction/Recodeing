@@ -42,7 +42,7 @@ Every input is a JSON object. A field the tool does not define is an error.
 - No file may be read from the host's data folder, which holds the Pressings folder, the host's
   keys and its history, or from a path with a part that names secrets (`.env`, `.ssh`,
   `id_ed25519`, `secrets.json`, `*.pem` and the like). A file that holds the gallery token is
-  refused.
+  refused, and so is the whole publish when the token file exists but cannot be read.
 
 ### `edit_pressing`
 

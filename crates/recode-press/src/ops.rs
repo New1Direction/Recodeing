@@ -179,10 +179,7 @@ fn read_files(dir: &Path, list: &[FileInput]) -> Result<Vec<NewFile>, OpError> {
         )));
     }
     // A copy of the token elsewhere passes the folder check, so the bytes are checked too.
-    let token = std::fs::read_to_string(dir.join("gallery.token"))
-        .ok()
-        .map(|text| text.trim().to_owned())
-        .filter(|text| !text.is_empty());
+    let token = gallery_token_to_check(dir)?;
     list.iter()
         .zip(found)
         .enumerate()
@@ -203,6 +200,19 @@ fn read_files(dir: &Path, list: &[FileInput]) -> Result<Vec<NewFile>, OpError> {
             })
         })
         .collect()
+}
+
+/// The gallery token the files are checked against: none when no server has made one yet. A
+/// token file that exists but cannot be read refuses the publish, since the check would be off.
+fn gallery_token_to_check(dir: &Path) -> Result<Option<String>, OpError> {
+    match std::fs::read_to_string(dir.join("gallery.token")) {
+        Ok(text) => Ok(Some(text.trim().to_owned()).filter(|text| !text.is_empty())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(OpError(format!(
+            "cannot read the Pressings gallery token to check the files against it ({e}); \
+             nothing was published"
+        ))),
+    }
 }
 
 /// Where `files[n]` really is and how big it is, or why it may not be published. `own` is the

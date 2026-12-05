@@ -290,6 +290,21 @@ fn a_copy_of_the_token_is_refused() {
     assert!(!error.contains(&token));
 }
 
+#[test]
+fn a_token_that_cannot_be_read_refuses_the_publish() {
+    let (_data, press) = store();
+    let src = TempDir::new().unwrap();
+    // A folder where the token file should be: reading it always fails.
+    std::fs::create_dir(press.dir().join("gallery.token")).unwrap();
+    let page = src.path().join("page.html");
+    std::fs::write(&page, PAGE).unwrap();
+    let input = json!({"title": "Unchecked", "files": [{"as": "index.html", "path": page}]});
+    let error = call(&press, "publish_pressing", input).unwrap_err();
+    assert!(error.contains("gallery token"), "{error}");
+    assert!(error.contains("nothing was published"), "{error}");
+    assert_eq!(press.list(&Default::default()).unwrap().len(), 0);
+}
+
 /// A file of `len` bytes that costs no disk (sparse) and that nobody may read (mode 000), so a
 /// publish that reads it before checking the limits fails with "cannot read".
 #[cfg(unix)]
