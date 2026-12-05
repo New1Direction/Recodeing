@@ -67,7 +67,7 @@ In the Dashboard UI, opening a workspace shows a **Continue Project Main Chat** 
 - **`--verify-before-done`:** When passed on CLI, intercepts `EndTurn` if files were edited without a passing verification check, nudging the agent once with the exact modified file list and failure status.
 - **Turn Verification Receipts:** Every completed turn computes a deterministic `rl_grade`:
   - `verified_pass` — at least one verification command (`cargo test/check/clippy/build`, `pytest`, `npm/pnpm/yarn/bun test`, `vitest`, `jest`, `go test`, `node --check`, `tsc`, `ruff`, `eslint`) ran and the latest check exited `0`.
-  - `verified_fail` — a verification check ran and failed.
+  - `verified_fail` — a verification check ran and failed, or reported no exit code (an unknown exit code is not a pass).
   - `unverified` — no verification check ran.
 
 ---
