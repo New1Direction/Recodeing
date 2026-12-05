@@ -30,7 +30,7 @@
 - **Work side by side.** Run tasks in separate git worktrees, split the window into chat plus files, a browser or a terminal, or send a risky change through a swarm of scouts, a builder and a reviewer.
 - **MCP.** Give the agent tools from MCP servers you choose. `recode mcp list` and `recode mcp inspect` manage personal and reviewed project servers ([MCP guide](docs/MCP_GUIDE.md)).
 - **Pressings.** Agents publish pages for you: a report, a chart, a small tool. Every version is kept, and the gallery opens inside the app. Claude Code, Codex and other MCP agents publish through `recode press mcp`.
-- **Four ways in.** A terminal UI, a scriptable CLI with JSON output, a dashboard in your browser, and a native Mac app.
+- **Five ways in.** A terminal UI, a scriptable CLI with JSON output, a dashboard in your browser, a native Mac app, and editors that speak the Agent Client Protocol, such as Zed and T3 Code, through `recode acp` (not yet tried in either; see [ACP](docs/ACP.md)).
 - **Live UI.** Point the dashboard or the Mac app at a checkout and the page loads from disk, so a change to Recodeing's own page shows on the next reload. No rebuild.
 - **Looks.** 12 presets that set the theme, font, glass and one of 24 live wallpapers in one click. Adjust any part, or ⌥-click the page to restyle it.
 

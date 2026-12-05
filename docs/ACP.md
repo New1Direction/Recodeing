@@ -70,16 +70,23 @@ API keys go in the instance's Environment settings, or in your key file through 
 | `--provider` | `anthropic` | The model provider, as in the terminal. |
 | `--model` | the provider's default | The model ID. `RECODE_MODEL` works too. |
 | `--gate` | `ask` | Permissions. `ask` sends every action that changes something to the editor for approval. `workspace` and `dev` ask only about actions outside the project or risky commands. `free` asks nothing. |
-| `--booth` | `off` | The command sandbox: `off`, `auto` or `required`. |
+| `--booth` | `required` | The command sandbox: `off`, `auto` or `required`. With `required`, a command the sandbox cannot confine does not run, and the error names `--booth off`. |
 | `--no-push` | off | Blocks `git push`. |
 | `--thinking` | off | Sends the model's thinking summaries to the editor. The `ui.show_thinking` setting does the same. |
 | `--no-save` | off | Does not save conversations. |
 | `--mock FILE` | none | Uses a scripted `recode-mock@v1` model instead of a provider. For tests. |
 | `--setup` | | Runs the model setup in a terminal and exits. Editors run this for "Set up a model". |
 
-The gate default is `ask` here, while the terminal's default is `free`, because an editor can show
-each question. Your settings file still supplies gate rules, guarded files and the other gate
-settings; only the mode comes from the flag, as in the terminal.
+The defaults are the terminal's: without `--gate` or `--booth`, `gate.mode` and `booth.mode` in
+your own settings file decide, and without those the mode is `ask` and the booth `required`. A
+project's settings file cannot set either. A session can always ask, because each question goes
+to the editor, so the default `ask` never refuses an action the way a run that cannot ask does
+(`approval_unavailable`). The mode and booth in force, and where each came from, are printed on
+stderr when a session starts.
+
+Settings are read as in a terminal run in the same folder: a project's `.recode/settings.json`
+cannot add hooks, `allow` rules or anything else that waits for trust until you trust that file
+(`recode mcp project-trust`). What it held back is listed on stderr, never sent to the editor.
 
 ## What works
 

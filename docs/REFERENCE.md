@@ -1326,8 +1326,9 @@ recode acp --model YOUR_MODEL
 ```
 
 It takes the terminal's `--provider`, `--model`, `--gate`, `--booth`, `--no-push`, `--thinking`,
-`--no-save` and `--mock` flags; `--gate` defaults to `ask`, so each change is approved in the
-editor. Stdout carries only ACP messages. Editor setup, what works and the limits (it has not yet
+`--no-save` and `--mock` flags, with the same defaults (`ask` and `required`, unless your own
+settings choose), so each change is approved in the editor. Project settings wait for trust as
+in a terminal run. Stdout carries only ACP messages. Editor setup, what works and the limits (it has not yet
 been tried in Zed or T3 Code) are in [ACP.md](ACP.md).
 
 ## Offline demo
