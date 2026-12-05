@@ -156,3 +156,48 @@ fn a_restore_is_byte_for_byte(tc: TestCase) {
         assert_eq!(std::fs::read(blob).unwrap(), f.bytes, "{}", f.path);
     }
 }
+
+#[hegel::test]
+fn purge_never_removes_a_blob_in_use(tc: TestCase) {
+    use sha2::{Digest, Sha256};
+    const DAY_MS: i64 = 86_400_000;
+    let data = TempDir::new().unwrap();
+    let press = Press::open(data.path()).unwrap();
+    let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
+    let now = crate::delete::now();
+    let mut ids = Vec::new();
+    for n in 0..count {
+        let id = press
+            .publish(first(&format!("P{n}"), draw_set(&tc)))
+            .unwrap()
+            .id;
+        let extra = tc.draw(gs::integers::<u32>().max_value(2));
+        for base in 1..=extra {
+            press
+                .publish(again(&id, Some(base), draw_set(&tc)))
+                .unwrap();
+        }
+        ids.push(id);
+    }
+    for id in &ids {
+        if tc.draw(gs::booleans()) {
+            let age_days = tc.draw(gs::integers::<i64>().min_value(0).max_value(60));
+            press.confirm_delete(id, now - age_days * DAY_MS).unwrap();
+        }
+    }
+    press.purge(now).unwrap();
+    let conn = rusqlite::Connection::open(press.dir().join("pressings.db")).unwrap();
+    let mut stmt = conn
+        .prepare("SELECT DISTINCT sha256 FROM version_files")
+        .unwrap();
+    let named: Vec<String> = stmt
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    for hash in named {
+        let bytes = std::fs::read(recode_press::blobs::path(press.dir(), &hash))
+            .unwrap_or_else(|e| panic!("blob {hash} in use was removed: {e}"));
+        assert_eq!(hex::encode(Sha256::digest(&bytes)), hash);
+    }
+}

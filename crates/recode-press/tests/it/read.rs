@@ -119,3 +119,22 @@ fn list_filters_by_words_in_the_title() {
     assert_eq!(titles(Some("SALES report")), ["Quarterly sales report"]);
     assert_eq!(titles(None).len(), 3);
 }
+
+#[test]
+fn a_deleted_pressing_is_not_listed_and_its_files_are_not_found() {
+    let (_data, press) = store();
+    let id = press
+        .publish(first("Gone", vec![file("index.html", PAGE)]))
+        .unwrap()
+        .id;
+    press.confirm_delete(&id, crate::delete::now()).unwrap();
+    assert!(press.list(&ListFilter::default()).unwrap().is_empty());
+    assert!(matches!(
+        press.open_file(&id, 1, "index.html"),
+        Err(PressError::NotFound)
+    ));
+    assert!(matches!(
+        press.read_text(&id, None, "index.html", 1, 5),
+        Err(PressError::NotFound)
+    ));
+}

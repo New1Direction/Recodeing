@@ -12,12 +12,19 @@ pub fn path(dir: &Path, sha256: &str) -> PathBuf {
     dir.join("blobs").join(prefix).join(sha256)
 }
 
-/// Store `bytes` and return their SHA-256 in hex. Writing the same bytes again does nothing.
+/// Store `bytes` and return their SHA-256 in hex. Writing the same bytes again only refreshes the
+/// file's modified time.
 /// The file appears whole or not at all: it is written beside its final name and renamed.
 pub fn put(dir: &Path, bytes: &[u8]) -> Result<String, PressError> {
     let hash = hex::encode(Sha256::digest(bytes));
     let target = path(dir, &hash);
     if target.exists() {
+        // Mark it written now, so a purge running before the caller commits the version that
+        // names it spares it (see `delete::BLOB_GRACE_MS`).
+        std::fs::File::options()
+            .write(true)
+            .open(&target)?
+            .set_modified(std::time::SystemTime::now())?;
         return Ok(hash);
     }
     let parent = target.parent().expect("a blob path has a parent");

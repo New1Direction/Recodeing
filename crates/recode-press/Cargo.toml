@@ -20,6 +20,8 @@ sha2.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+hex.workspace = true
+sha2.workspace = true
 rusqlite = { workspace = true, features = ["fallible_uint"] }
 tempfile.workspace = true
 hegeltest.workspace = true

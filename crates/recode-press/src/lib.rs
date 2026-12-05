@@ -12,9 +12,11 @@
 //! | [`publish`] | Publishing and versions |
 //! | [`edit`] | Text edits of one file |
 //! | [`read`] | Lists, details, reading and restoring |
+//! | [`delete`] | Delete requests, confirmed deletes and purging |
 
 pub mod blobs;
 pub mod db;
+pub mod delete;
 pub mod edit;
 mod error;
 pub mod files;
@@ -22,6 +24,7 @@ pub mod ids;
 pub mod publish;
 pub mod read;
 
+pub use delete::PurgeReport;
 pub use error::PressError;
 pub use ids::PressingId;
 pub use publish::{Kind, NewFile, PublishRequest, Published};
