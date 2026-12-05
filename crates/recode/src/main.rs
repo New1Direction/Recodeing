@@ -1724,8 +1724,12 @@ async fn run_cli() -> Result<()> {
             .map(recode_tools::VmConfig::from_file)
             .transpose()?
             .map(Arc::new);
+        let cost_note = match settings.limits.max_cost_micro_usd {
+            Some(limit) => format!("each run stops at a spend of {limit} micro-dollars"),
+            None => "cost is not capped".into(),
+        };
         eprintln!(
-            "[evaluation: 3 fixtures, 2 arms, {attempts} attempt(s) each; at most {max_requests} model requests; cost is not capped]"
+            "[evaluation: 3 fixtures, 2 arms, {attempts} attempt(s) each; at most {max_requests} model requests; {cost_note}]"
         );
         let report = eval::run(
             provider,
@@ -1737,6 +1741,7 @@ async fn run_cli() -> Result<()> {
                 max_requested_output: args.max_requested_output,
                 project_suite: args.eval_project,
                 code_vm: code_vm.clone(),
+                spend_limit: settings.limits.max_cost_micro_usd,
             },
             |case, arm, attempt| {
                 eprintln!("[evaluation: {case}, {arm}, attempt {attempt}]");
@@ -1896,14 +1901,17 @@ async fn run_cli() -> Result<()> {
                 std::env::temp_dir()
             }
         });
-        let budget = Arc::new(RunBudget::with_cost_reservation(
-            RunLimits {
-                max_requests: args.max_requests.unwrap_or(32),
-                output_per_request: args.output_per_request.unwrap_or(8192),
-                max_requested_output: args.max_requested_output,
-            },
-            reservation,
-        )?);
+        let budget = Arc::new(
+            RunBudget::with_cost_reservation(
+                RunLimits {
+                    max_requests: args.max_requests.unwrap_or(32),
+                    output_per_request: args.output_per_request.unwrap_or(8192),
+                    max_requested_output: args.max_requested_output,
+                },
+                reservation,
+            )?
+            .with_spend_limit(settings.limits.max_cost_micro_usd)?,
+        );
         let vm = args
             .swarm_vm
             .as_deref()
@@ -2132,6 +2140,20 @@ async fn run_cli() -> Result<()> {
         let wt_fast_provider = args.fast_provider;
         let wt_max_requests = args.max_requests;
         let wt_launcher = std::env::current_exe().ok();
+        // One spend ceiling for all the tasks together, so it does not multiply by their number.
+        let wt_budget = settings
+            .limits
+            .max_cost_micro_usd
+            .map(|limit| {
+                RunBudget::new(RunLimits {
+                    max_requests: u32::MAX,
+                    output_per_request: args.output_per_request.unwrap_or(8192),
+                    max_requested_output: None,
+                })?
+                .with_spend_limit(Some(limit))
+                .map(Arc::new)
+            })
+            .transpose()?;
 
         let results = recode_agent::worktree::run_parallel_worktrees(
             &cwd,
@@ -2148,6 +2170,7 @@ async fn run_cli() -> Result<()> {
                 let gate_clone = wt_gate_settings.clone();
                 let fast_model_clone = wt_fast_model.clone();
                 let launcher_clone = wt_launcher.clone();
+                let budget_clone = wt_budget.clone();
                 async move {
                     let wt_provider = make_provider_with_settings(
                         wt_provider_arg,
@@ -2207,6 +2230,9 @@ async fn run_cli() -> Result<()> {
                     }
                     if let Some(max_req) = wt_max_requests {
                         agent.raise_turn_request_limit(max_req);
+                    }
+                    if let Some(budget) = budget_clone {
+                        agent.set_budget(budget);
                     }
                     let mut final_text = String::new();
                     agent
@@ -2464,22 +2490,29 @@ async fn run_cli() -> Result<()> {
         || args.output_per_request.is_some()
         || args.max_requested_output.is_some()
         || args.max_reserved_micro_usd.is_some();
-    let budget =
-        if report_budget || args.stream_json || matches!(args.output_format, OutputFormatArg::Json)
-        {
-            let budget = Arc::new(RunBudget::with_cost_reservation(
+    // A spend ceiling in settings needs a budget to enforce it, in every front end.
+    let spend_limit = settings.limits.max_cost_micro_usd;
+    let budget = if report_budget
+        || spend_limit.is_some()
+        || args.stream_json
+        || matches!(args.output_format, OutputFormatArg::Json)
+    {
+        let budget = Arc::new(
+            RunBudget::with_cost_reservation(
                 RunLimits {
                     max_requests: args.max_requests.unwrap_or(u32::MAX),
                     output_per_request: args.output_per_request.unwrap_or(8192),
                     max_requested_output: args.max_requested_output,
                 },
                 reservation,
-            )?);
-            agent.set_budget(budget.clone());
-            Some(budget)
-        } else {
-            None
-        };
+            )?
+            .with_spend_limit(spend_limit)?,
+        );
+        agent.set_budget(budget.clone());
+        Some(budget)
+    } else {
+        None
+    };
     if args.delegate_readonly {
         agent.enable_readonly_delegation(
             Dirs::from_env().context("read-only helpers require configured user directories")?,

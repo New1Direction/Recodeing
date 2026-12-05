@@ -1492,6 +1492,39 @@ deadline. The snapshot is filtered and is not an atomic view of a changing proje
 proof that the source is still unchanged. Reports and diffs are untrusted and may be incomplete;
 their temporary copies can remain after a crash or failed cleanup.
 
+## Spend ceiling
+
+To stop a take once it has cost a set amount, put a ceiling in `settings.json`:
+
+```json
+{ "limits": { "max_cost_micro_usd": 2000000 } }
+```
+
+The amount is in millionths of a US dollar, so 2,000,000 is $2. Before each model request,
+Recodeing adds up what the take's earlier requests cost and refuses the request once that total
+has reached the ceiling. The run stops with the code `spend_limit`. Each request is priced from
+the model's list price in Recodeing's model table, or from the price the provider declares for a
+model the table does not know. The cost is saved with the request, so a resumed take counts what
+it spent before. To go on after the ceiling, raise it and resume. The ceiling applies to normal
+conversations, the terminal UI, the desktop app, `--eval` (each evaluation run on its own),
+swarms (one ceiling shared by all roles), and `--worktree-task` (one ceiling shared by all
+tasks).
+
+When a request's cost cannot be known, the ceiling cannot be checked, so the next request is
+refused with `spend_unknown`. A cost is unknown when the model has no price, the provider did not
+report the token counts, the fast tier was used, another model answered, or the request failed
+after it may have been billed. Takes saved before 0.8.1 have no recorded costs, so resuming one
+with a ceiling stops before the first request with `spend_unknown`. Remove the ceiling to go on
+with such a take.
+
+**Limits.** The ceiling is checked between requests, not during them. A request in flight is not
+counted until it finishes, so one request, or several helpers or tasks running at once, can take
+the total past the ceiling. List prices can be out of date and leave out taxes, fees and
+discounts, so the total is not your provider's bill; set a provider-side spending limit where you
+need a hard cap. Helper agents' spend counts toward the ceiling while the run lasts, but only the
+main agent's requests are saved with the take, so a resumed take does not count what earlier
+helpers spent.
+
 ## Local swarm
 
 For the durable workspace workflow and its `recode imorb` commands, see the
@@ -1546,7 +1579,8 @@ already be included in output. On a normal conversation, specifying any of these
 limit for that CLI invocation. Normal turns allow up to 20 requests by default; an explicit
 `--max-requests` above 20 raises that per-turn ceiling to the chosen shared maximum. Lower limits
 still stop the run at the chosen number, and swarm roles retain their separate eight-request limits.
-Budgets are not persisted across a resumed conversation or a new invocation. Long conversations can
+Budgets are not persisted across a resumed conversation or a new invocation; the
+[spend ceiling](#spend-ceiling) is the one exception. Long conversations can
 still exceed a provider's context limit; automatic compaction is not yet implemented. When the
 build knows the model's context window and observed input counts total at least 90% of it, the
 agent warns once per turn. Missing counts remain unknown, so no warning does not prove the next
@@ -1562,8 +1596,8 @@ reservation admit at most 50 calls by this guard. This is not a provider billing
 charges can exceed the amount you chose. Set a provider-side account limit for a hard spending
 limit where your provider supports one. This guard is not available for `--eval`.
 
-These limits do **not** cap dollars, input tokens, provider-side fees, or actual usage if a
-provider does not honor the requested output maximum. A model call can incur charges even when
+The request and output limits do **not** cap dollars, input tokens, provider-side fees, or actual
+usage if a provider does not honor the requested output maximum. A model call can incur charges even when
 its outcome is unknown. The count is admitted logical calls; provider adapters may retry a call
 only when their transport rules say the provider did no work.
 

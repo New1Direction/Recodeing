@@ -4350,3 +4350,107 @@ fn execute_command_reports_changed_files_and_protects_git_dir_in_booth() {
         );
     }
 }
+
+/// A settings file with a spend ceiling of 300 micro-dollars, and a mock script that costs one
+/// micro-dollar per token: each of its three steps reports 100 in and 100 out, so 200 each.
+fn spend_ceiling_fixture(temp: &Path) -> std::path::PathBuf {
+    let config = temp.join("recode-home/config");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("settings.json"),
+        r#"{"limits": {"max_cost_micro_usd": 300}}"#,
+    )
+    .unwrap();
+    let used = serde_json::json!({"input": 100, "output": 100});
+    let script = temp.join("script.json");
+    fs::write(
+        &script,
+        serde_json::json!({
+            "format": "recode-mock@v1",
+            "caps": {"vision": false, "tools": true, "efforts": [], "brisk": false,
+                     "price": {"input": 1_000_000, "output": 1_000_000,
+                               "cache_read": 0, "cache_write": 0}},
+            "steps": [
+                {"tool_calls": [{"name": "list_files", "input": {}}], "usage": used},
+                {"tool_calls": [{"name": "list_files", "input": {}}], "usage": used},
+                {"text": "The third request was sent.", "usage": used}
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    script
+}
+
+#[test]
+fn the_spend_ceiling_in_settings_stops_the_run_before_the_request_that_would_pass_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let script = spend_ceiling_fixture(temp.path());
+
+    let output = run(
+        temp.path(),
+        &project,
+        &[
+            "--no-save",
+            "--mock",
+            script.to_str().unwrap(),
+            "-x",
+            "List twice",
+        ],
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("spend ceiling of 300 micro-dollars"),
+        "{stderr}"
+    );
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("third request"));
+}
+
+#[test]
+fn the_spend_ceiling_in_settings_also_stops_parallel_worktree_tasks() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["config", "user.name", "CLI Test"],
+        &["config", "user.email", "cli@example.com"],
+        &["commit", "-q", "--allow-empty", "-m", "init"],
+    ] {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&project)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let script = spend_ceiling_fixture(temp.path());
+
+    let output = run(
+        temp.path(),
+        &project,
+        &[
+            "--mock",
+            script.to_str().unwrap(),
+            "--worktree-task",
+            "List twice",
+        ],
+    );
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!output.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("spend ceiling of 300 micro-dollars"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("third request"), "{stdout}");
+}

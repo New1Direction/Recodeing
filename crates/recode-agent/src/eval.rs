@@ -397,6 +397,8 @@ pub struct EvalOptions {
     pub project_suite: bool,
     /// Run the compiled-C suite in this explicit VM instead of the text suite.
     pub code_vm: Option<Arc<recode_tools::VmConfig>>,
+    /// Each run's spend ceiling in micro-dollars, from `limits.max_cost_micro_usd`.
+    pub spend_limit: Option<u64>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -625,7 +627,7 @@ pub async fn run(
         max_requested_output: output,
     };
     // Validate before creating any workspaces or sending any requests.
-    RunBudget::new(limits)?;
+    RunBudget::new(limits)?.with_spend_limit(options.spend_limit)?;
     let temp = recode_tools::private_tempdir("recode-eval-", None)?;
     let parent = temp.path().to_path_buf();
     if let Some(vm) = &options.code_vm {
@@ -652,7 +654,8 @@ pub async fn run(
                 update(case.id(), arm, attempt);
                 let source = parent.join(format!("{}-{attempt}-{arm}", case.id()));
                 let started = Instant::now();
-                let budget = Arc::new(RunBudget::new(limits)?);
+                let budget =
+                    Arc::new(RunBudget::new(limits)?.with_spend_limit(options.spend_limit)?);
                 let execution = async {
                     create_fixture(case, &source).map_err(|_| "fixture_setup".to_string())?;
                     let project = if arm == "single" {

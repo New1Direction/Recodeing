@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 fn options() -> EvalOptions {
     EvalOptions {
+        spend_limit: None,
         model: "offline".into(),
         attempts: 1,
         max_requests: 42,
