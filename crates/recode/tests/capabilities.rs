@@ -1031,3 +1031,63 @@ fn capabilities_are_available_without_home_model_credentials_or_project_writes()
     assert!(!state.exists());
     assert_eq!(temp.path().read_dir().unwrap().count(), 0);
 }
+
+/// A write the booth refuses comes back with the folders the command may write to, so the next
+/// attempt puts its files there instead of guessing. Runs the real booth, with this build of
+/// `recode` as its launcher.
+#[test]
+fn a_write_the_booth_refuses_names_the_folders_the_command_may_write() {
+    use recode_core::ToolCall;
+    use recode_tools::{Booth, ExecutionOptions};
+
+    if !recode_ffi::probe_jail().is_ok_and(|caps| caps.fs_confine) {
+        eprintln!("skipped: this host cannot confine file writes");
+        return;
+    }
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    // Neither the project nor a temp folder, so the booth refuses it.
+    let outside = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("booth-refused-write");
+    let _ = std::fs::remove_file(&outside);
+    let options = ExecutionOptions {
+        booth: Booth::Required,
+        launcher: Some(env!("CARGO_BIN_EXE_recode").into()),
+        protected_paths: Vec::new(),
+        read_allowed: None,
+        vm: None,
+        cancel: None,
+        fast_build_tools: false,
+        skip_shell_change_report: true,
+    };
+    let run = |command: String| {
+        let call = ToolCall {
+            id: "1".into(),
+            name: "execute_command".into(),
+            input: serde_json::json!({ "command": command }),
+        };
+        recode_tools::prepare(&call, &root)
+            .unwrap()
+            .run_with(&root, &options)
+            .text()
+            .to_string()
+    };
+
+    let text = run(format!("touch '{}'; touch inside", outside.display()));
+    assert!(!outside.exists(), "the booth refused the write");
+    assert!(
+        root.join("inside").exists(),
+        "writes in the project still work"
+    );
+    let temp = std::env::temp_dir();
+    assert!(
+        text.contains(&format!("write only under {}", root.display())),
+        "{text}"
+    );
+    assert!(
+        text.contains(&temp.join("cargo-target").display().to_string()),
+        "{text}"
+    );
+
+    let quiet = run("touch inside-again".into());
+    assert!(!quiet.contains("--- booth ---"), "{quiet}");
+}

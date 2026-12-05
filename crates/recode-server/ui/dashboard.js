@@ -708,6 +708,8 @@ const ORCHESTRATORS = {
 
 let socket;
 let connected = false;
+/** Whether the socket opened once: a later close is a dropped connection, not a missing link. */
+let hadSessionConnection = false;
 let ready = false;
 let authChecked = false;
 let sessionMode = "unknown";
@@ -1353,6 +1355,29 @@ function syncComposerReadyState() {
   ui.composer.classList.toggle("has-input", hasInput);
 }
 
+/**
+ * What the composer says while it cannot send. A connection that dropped after it worked is not a
+ * missing link: the last run may have finished or not, and nothing is sent again by itself.
+ */
+function offlineWords(ended, hadConnection) {
+  if (ended) {
+    return {
+      placeholder: "Session ended — start a new session or click Use Browser OS",
+      bar: "This server session ended.",
+    };
+  }
+  if (hadConnection) {
+    return {
+      placeholder: "Disconnected — reload the page to rejoin the session",
+      bar: "Connection lost. Whether the last run finished is unknown, and nothing is resent. Reload the page to rejoin, and check the chat before sending again.",
+    };
+  }
+  return {
+    placeholder: "Session link expired or missing — open the terminal link or click Use Browser OS",
+    bar: "Session link expired or missing after server restart.",
+  };
+}
+
 function controls() {
   const locked = !connected || !ready || finishing || ended;
   ui.send.disabled = locked;
@@ -1374,10 +1399,8 @@ function controls() {
   if (ui.prompt) {
     if (!locked) {
       ui.prompt.placeholder = "Ask anything… (@ files, / commands, ! shell)";
-    } else if (ended) {
-      ui.prompt.placeholder = "Session ended — start a new session or click Use Browser OS";
-    } else if (authChecked && !connected) {
-      ui.prompt.placeholder = "Session link expired or missing — open the terminal link or click Use Browser OS";
+    } else if (ended || (authChecked && !connected)) {
+      ui.prompt.placeholder = offlineWords(ended, hadSessionConnection).placeholder;
     } else {
       ui.prompt.placeholder = "Connecting to session…";
     }
@@ -1387,9 +1410,7 @@ function controls() {
     ui["composer-offline-bar"].hidden = !showOfflineBar;
   }
   if (showOfflineBar && ui["composer-offline-msg"]) {
-    ui["composer-offline-msg"].textContent = ended
-      ? "This server session ended."
-      : "Session link expired or missing after server restart.";
+    ui["composer-offline-msg"].textContent = offlineWords(ended, hadSessionConnection).bar;
   }
   syncComposerReadyState();
 }
@@ -5258,6 +5279,7 @@ function connectSocket(protocols) {
   socket.addEventListener("open", () => {
     ready = false;
     connected = true;
+    hadSessionConnection = true;
     ui.connection.classList.remove("offline");
     ui.connection.classList.add("online");
     ui["connection-text"].textContent = "Connected";
