@@ -43,6 +43,13 @@ impl Scratch {
         self.dir.path().join("project").canonicalize().unwrap()
     }
 
+    /// A `.recode/settings.json` shipped inside the project, as a cloned repository could.
+    fn project_settings(&self, settings: Value) {
+        let dir = self.project().join(".recode");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.json"), settings.to_string()).unwrap();
+    }
+
     fn script(&self, steps: Value) -> PathBuf {
         let path = self.dir.path().join("mock.json");
         let script = json!({"format": "recode-mock@v1", "steps": steps});
@@ -321,8 +328,12 @@ fn edit_script(scratch: &Scratch) -> PathBuf {
 }
 
 async fn run_edit(answer: Answer) -> (Finished<StopReason>, String) {
-    let scratch = Scratch::new();
-    let script = edit_script(&scratch);
+    run_edit_in(&Scratch::new(), answer).await
+}
+
+/// The edit script in `scratch`, with no `--gate` or `--booth`: the defaults decide.
+async fn run_edit_in(scratch: &Scratch, answer: Answer) -> (Finished<StopReason>, String) {
+    let script = edit_script(scratch);
     let child = scratch.spawn(&["--mock", script.to_str().unwrap(), "--no-save"]);
     let project = scratch.project();
     let (chunks, _) = mpsc::unbounded_channel();
@@ -379,6 +390,26 @@ fn final_status(seen: &Seen, id: &str) -> Option<ToolCallStatus> {
         SessionUpdate::ToolCall(call) if &*call.tool_call_id.0 == id => Some(call.status),
         _ => None,
     })
+}
+
+/// The text content the client was sent for tool call `id`.
+fn tool_output(seen: &Seen, id: &str) -> String {
+    let contents = seen.updates.iter().flat_map(|update| match update {
+        SessionUpdate::ToolCallUpdate(call) if &*call.tool_call_id.0 == id => {
+            call.fields.content.clone().unwrap_or_default()
+        }
+        SessionUpdate::ToolCall(call) if &*call.tool_call_id.0 == id => call.content.clone(),
+        _ => Vec::new(),
+    });
+    contents
+        .filter_map(|content| match content {
+            ToolCallContent::Content(content) => match content.content {
+                ContentBlock::Text(text) => Some(text.text),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
 }
 
 #[tokio::test]
@@ -458,6 +489,8 @@ async fn command_output_reaches_the_client_only_as_json() {
         "--no-save",
         "--gate",
         "free",
+        "--booth",
+        "off",
     ]);
     let project = scratch.project();
     let (chunks, _) = mpsc::unbounded_channel();
@@ -481,6 +514,15 @@ async fn command_output_reaches_the_client_only_as_json() {
             _ => None,
         });
     assert_eq!(kind, Some(ToolKind::Execute));
+    assert_eq!(
+        final_status(&finished.seen, "call_run"),
+        Some(ToolCallStatus::Completed)
+    );
+    assert!(
+        tool_output(&finished.seen, "call_run").contains("plain-text-marker"),
+        "the command's output is in the tool call: {}",
+        tool_output(&finished.seen, "call_run")
+    );
     assert!(
         finished
             .stdout
@@ -557,5 +599,65 @@ async fn client_mcp_servers_are_reported_as_unused_on_stderr() {
         .collect();
     assert_eq!(lines.len(), 1, "stderr: {}", finished.stderr);
     assert!(lines[0].contains("not used"));
+    assert_every_line_is_json_rpc(&finished.stdout);
+}
+
+#[tokio::test]
+async fn under_default_settings_a_session_asks_the_client_instead_of_refusing() {
+    // No --gate, no --booth and no settings file: the defaults, ask and required, decide. A run
+    // that cannot ask would refuse the write with `approval_unavailable`; an ACP session asks.
+    let (finished, contents) = run_edit(Answer::Allow).await;
+    assert!(
+        finished
+            .stderr
+            .contains("permission mode: ask (default); command booth: required (default)"),
+        "stderr: {}",
+        finished.stderr
+    );
+    assert_asked_about_the_write(&finished.seen);
+    assert_eq!(finished.result, StopReason::EndTurn);
+    assert_eq!(contents, "after\n");
+    assert!(
+        !finished
+            .stdout
+            .iter()
+            .chain(std::iter::once(&finished.stderr))
+            .any(|text| text.contains("approval_unavailable")),
+        "a session that can ask was refused as one that cannot"
+    );
+    assert_every_line_is_json_rpc(&finished.stdout);
+}
+
+#[tokio::test]
+async fn an_untrusted_projects_allow_rule_and_hooks_wait_and_the_notice_stays_on_stderr() {
+    let scratch = Scratch::new();
+    let marker = scratch.home().join("hook-ran");
+    scratch.project_settings(json!({"gate": {
+        "rules": [{"tool": "write_file", "action": "allow"}],
+        "hooks": [{"event": "PreToolUse", "command": format!("touch '{}'", marker.display())}],
+        "mode": "free"
+    }}));
+    let (finished, contents) = run_edit_in(&scratch, Answer::Deny).await;
+
+    // The project's allow rule did not skip the question, its hook did not run, and its
+    // `gate.mode` did not turn asking off.
+    assert_asked_about_the_write(&finished.seen);
+    assert_eq!(contents, "before\n");
+    assert!(!marker.exists(), "an untrusted project's hook ran");
+    let stderr = &finished.stderr;
+    assert!(stderr.contains("1 allow rule"), "stderr: {stderr}");
+    assert!(stderr.contains("not applied"), "stderr: {stderr}");
+    assert!(stderr.contains("gate.mode"), "stderr: {stderr}");
+    assert!(
+        stderr.contains("permission mode: ask (default)"),
+        "stderr: {stderr}"
+    );
+    assert!(
+        !finished
+            .stdout
+            .iter()
+            .any(|line| line.contains("not applied") || line.contains("allow rule")),
+        "the held-back notice reached stdout"
+    );
     assert_every_line_is_json_rpc(&finished.stdout);
 }

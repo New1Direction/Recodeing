@@ -1,10 +1,17 @@
 //! `recode acp`: Recodeing as an Agent Client Protocol agent for editors. The protocol is served
 //! by the `recode-acp` crate; this module builds each session's agent the way a terminal run
-//! does, from the person's settings and these flags.
+//! does: the settings it acts on are the trusted ones ([`LoadedSettings::applied`]), and the
+//! permission mode and booth are resolved by the same rules (flag, then the person's own
+//! settings file, then `ask` and `required`).
+//!
+//! An ACP session can always ask: each question goes to the editor as
+//! `session/request_permission`. So the `approval_unavailable` refusal, meant for runs that
+//! cannot ask, does not apply here.
 
+use super::permissions::{self, Permissions, UserChoice};
 use super::{
     BoothArg, GateArg, ProviderArg, build_gate_settings, default_protected_paths,
-    make_provider_with_settings, press, resolve_model, run_setup,
+    make_provider_with_settings, press, project_notices, resolve_model, run_setup,
 };
 use anyhow::Result;
 use clap::Args;
@@ -14,7 +21,7 @@ use recode_agent::budget::{RunBudget, RunLimits};
 use recode_core::config::{GateMode, Settings, WebSearchBackend};
 use recode_core::paths::Dirs;
 use recode_core::{Coded, ServerTool};
-use recode_ext::settings::{self, LoadedSettings};
+use recode_ext::settings::{self, AppliedSettings, LoadedSettings, ProjectSettingsTrust};
 use recode_store::Store;
 use recode_tools::{Booth, ExecutionOptions};
 use std::path::{Path, PathBuf};
@@ -37,13 +44,14 @@ pub(super) struct AcpArgs {
     /// Use a local recode-mock@v1 script instead of an AI provider.
     #[arg(long, value_name = "FILE")]
     mock: Option<PathBuf>,
-    /// Permissions. `ask` (the default here) sends each action that changes something to the
-    /// editor for approval; `free` asks nothing.
-    #[arg(long, value_enum, default_value = "ask")]
-    gate: GateArg,
-    /// Command sandbox: off, auto (report fallback), or required (fail closed).
-    #[arg(long, value_enum, default_value = "off")]
-    booth: BoothArg,
+    /// Permissions: free, workspace, dev or ask. Without it, `gate.mode` in your own settings
+    /// file, then `ask`: each action that changes something goes to the editor for approval.
+    #[arg(long, value_enum)]
+    gate: Option<GateArg>,
+    /// Command sandbox: off, auto or required. Without it, `booth.mode` in your own settings
+    /// file, then `required`.
+    #[arg(long, value_enum)]
+    booth: Option<BoothArg>,
     /// Hard-block `git push` commands.
     #[arg(long)]
     no_push: bool,
@@ -75,12 +83,14 @@ struct Factory {
 
 impl SessionFactory for Factory {
     fn model_ready(&self) -> Result<(), String> {
-        let settings = Dirs::from_env()
-            .ok()
-            .map(|dirs| settings::load(&dirs, None, None))
-            .transpose()
-            .map_err(|error| format!("Your settings could not be read: {error}"))?;
-        let (settings, _) = trusted(settings.as_ref()).map_err(|error| error.to_string())?;
+        // Only the person's own files: no project is involved in whether a model is set up.
+        let settings = match Dirs::from_env().ok() {
+            Some(dirs) => settings::load(&dirs, None, None)
+                .and_then(|loaded| loaded.applied(ProjectSettingsTrust::NotTrusted))
+                .map(|applied| applied.settings)
+                .map_err(|error| format!("Your settings could not be read: {error}"))?,
+            None => Settings::default(),
+        };
         model_for(&self.args, &settings)
             .map(|_| ())
             .map_err(|error| format!("{error:#}"))
@@ -99,16 +109,6 @@ fn failed(code: &'static str, message: impl std::fmt::Display) -> OpenError {
     }
 }
 
-/// The settings a project may not override removed, and the keys that were ignored.
-fn trusted(loaded: Option<&LoadedSettings>) -> Result<(Settings, Vec<String>), OpenError> {
-    match loaded {
-        Some(loaded) => loaded
-            .without_project_authority()
-            .map_err(|error| failed(error.code(), error)),
-        None => Ok((Settings::default(), Vec::new())),
-    }
-}
-
 /// The provider and model these flags and settings name, or why there is none.
 fn model_for(
     args: &AcpArgs,
@@ -117,6 +117,51 @@ fn model_for(
     let provider = make_provider_with_settings(args.provider, args.mock.as_deref(), settings)?;
     let model = resolve_model(args.model.clone(), args.provider, args.mock.is_some())?;
     Ok((provider, model))
+}
+
+/// The settings a session in `root` loads and acts on, as a terminal run there would: the
+/// project file's say is checked against the person's trust in it, and what is held back is
+/// reported on stderr (never stdout, which carries only ACP messages).
+struct SessionSettings {
+    loaded: Option<LoadedSettings>,
+    applied: Option<AppliedSettings>,
+}
+
+impl SessionSettings {
+    fn load(dirs: Option<&Dirs>, root: &Path) -> Result<Self, OpenError> {
+        let Some(dirs) = dirs else {
+            return Ok(Self {
+                loaded: None,
+                applied: None,
+            });
+        };
+        let loaded =
+            settings::load(dirs, Some(root), None).map_err(|error| failed(error.code(), error))?;
+        let applied = recode_mcp::trust::applied_settings(dirs, root, &loaded)
+            .map_err(|error| failed(error.code(), error))?;
+        for notice in project_notices(&applied) {
+            eprintln!("[acp: {}]", super::terminal_safe(&notice));
+        }
+        Ok(Self {
+            loaded: Some(loaded),
+            applied: Some(applied),
+        })
+    }
+
+    fn settings(&self) -> Settings {
+        self.applied
+            .as_ref()
+            .map(|applied| applied.settings.clone())
+            .unwrap_or_default()
+    }
+
+    /// Whether a value at `path` was written by a file that was applied, rather than being a
+    /// default nobody wrote.
+    fn is_set(&self, path: &[&str]) -> bool {
+        self.applied
+            .as_ref()
+            .is_some_and(|applied| applied.is_set(path))
+    }
 }
 
 async fn open(args: AcpArgs, cwd: PathBuf) -> Result<OpenedSession, OpenError> {
@@ -131,17 +176,18 @@ async fn open(args: AcpArgs, cwd: PathBuf) -> Result<OpenedSession, OpenError> {
             )
         })?;
     let dirs = Dirs::from_env().ok();
-    let loaded = dirs
-        .as_ref()
-        .map(|dirs| settings::load(dirs, Some(&root), None))
-        .transpose()
-        .map_err(|error| failed(error.code(), error))?;
-    let (settings, ignored) = trusted(loaded.as_ref())?;
-    if !ignored.is_empty() {
-        eprintln!(
-            "[acp: ignored from this project's .recode/settings.json: {}. A project cannot set these; put them in your own settings file if you want them.]",
-            ignored.join(", ")
-        );
+    let loaded = SessionSettings::load(dirs.as_ref(), &root)?;
+    let settings = loaded.settings();
+    let perms = permissions::resolve(
+        false,
+        args.gate,
+        args.booth,
+        UserChoice::from_settings(loaded.loaded.as_ref(), &settings),
+    )
+    .map_err(|error| failed("gate_mode_unsupported", format!("{error:#}")))?;
+    eprintln!("[acp: {}]", perms.summary());
+    if let Some(notice) = perms.host_booth_notice() {
+        eprintln!("[acp: {}]", super::terminal_safe(&notice));
     }
     let (provider, model) =
         model_for(&args, &settings).map_err(|error| OpenError::NoModel(format!("{error:#}")))?;
@@ -149,7 +195,7 @@ async fn open(args: AcpArgs, cwd: PathBuf) -> Result<OpenedSession, OpenError> {
         .map(PathBuf::from)
         .unwrap_or_else(|| root.clone());
     let mut agent = Agent::new(provider, model, &root, &home).map_err(agent_error)?;
-    configure(&mut agent, &args, &settings, loaded.as_ref(), &root)?;
+    configure(&mut agent, &args, &loaded, &perms, &root)?;
     let session_id = attach(&mut agent, &args, dirs).await?;
     Ok(OpenedSession {
         agent,
@@ -167,27 +213,28 @@ fn agent_error(error: recode_agent::AgentError) -> OpenError {
 fn configure(
     agent: &mut Agent,
     args: &AcpArgs,
-    settings: &Settings,
-    loaded: Option<&LoadedSettings>,
+    loaded: &SessionSettings,
+    perms: &Permissions,
     root: &Path,
 ) -> Result<(), OpenError> {
-    let explicit = |path: &[&str]| loaded.is_some_and(|loaded| loaded.origin_of(path).is_some());
+    let settings = loaded.settings();
     agent.set_show_thinking(
-        args.thinking || (explicit(&["ui", "show_thinking"]) && settings.ui.show_thinking),
+        args.thinking || (loaded.is_set(&["ui", "show_thinking"]) && settings.ui.show_thinking),
     );
     agent.set_stream_deltas(true);
     agent.set_redact_prose(true);
     agent.set_offer_choices(false);
-    if args.mock.is_none()
-        || explicit(&["bounce", "enabled"])
-        || explicit(&["bounce", "threshold_percent"])
-    {
+    let bounce_explicit = loaded.loaded.as_ref().is_some_and(|loaded| {
+        loaded.origin_of(&["bounce", "enabled"]).is_some()
+            || loaded.origin_of(&["bounce", "threshold_percent"]).is_some()
+    });
+    if args.mock.is_none() || bounce_explicit {
         agent.set_bounce(settings.bounce.clone());
     }
     agent.set_max_parallel_tools(
         usize::try_from(settings.limits.max_parallel_tools).unwrap_or(DEFAULT_PARALLEL_TOOLS),
     );
-    if explicit(&["web", "search"]) && settings.web.search == WebSearchBackend::Provider {
+    if loaded.is_set(&["web", "search"]) && settings.web.search == WebSearchBackend::Provider {
         agent.set_server_tools(vec![ServerTool::WebSearch { max_uses: None }]);
     }
     // A spend ceiling in settings needs a budget to enforce it, in every front end.
@@ -201,7 +248,7 @@ fn configure(
         .map_err(|error| failed(error.code(), error))?;
         agent.set_budget(Arc::new(budget));
     }
-    let mode = match args.gate {
+    let mode = match perms.gate {
         GateArg::Free => GateMode::Free,
         GateArg::Workspace | GateArg::Dev => GateMode::Workspace,
         GateArg::Ask => GateMode::Ask,
@@ -210,7 +257,7 @@ fn configure(
         .set_gate_settings(build_gate_settings(
             &settings.gate,
             mode,
-            args.gate,
+            perms.gate,
             false,
             args.no_push,
         ))
@@ -222,7 +269,7 @@ fn configure(
         )
     })?;
     agent.set_execution_options(ExecutionOptions {
-        booth: match args.booth {
+        booth: match perms.booth {
             BoothArg::Off => Booth::Off,
             BoothArg::Auto => Booth::Auto,
             BoothArg::Required => Booth::Required,
@@ -234,6 +281,7 @@ fn configure(
         cancel: None,
         fast_build_tools: false,
         skip_shell_change_report: !settings.booth.report_shell_changes,
+        booth_unavailable_hint: perms.booth_unavailable_hint(),
     });
     Ok(())
 }
