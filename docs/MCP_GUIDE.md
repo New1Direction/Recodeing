@@ -163,7 +163,8 @@ Removing a personal server from your settings prevents it being selected in a fu
 Recodeing can also be the server. `recode press mcp` offers the Pressings tools
 ([recode-pressing@v1](../spec/recode-pressing-v1.md)) to any agent that speaks MCP, so Claude Code,
 Codex or another agent can publish a page that opens in Recodeing's Pressings gallery. Each
-version records the agent's MCP client name as its author.
+version records the name the agent's MCP client sends as its author: `claude-code` for Claude
+Code, `codex-mcp-client` for Codex (checked with Claude Code 2.1.335 and Codex 0.174.0).
 
 Claude Code:
 
