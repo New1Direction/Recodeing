@@ -198,6 +198,43 @@ pub fn ensure_running(data_dir: &Path, exe: &Path) -> Result<ServerInfo, PressEr
     ))
 }
 
+/// Stop the server of `data_dir`, and wait up to five seconds for it to let go of its lock.
+/// Returns whether one was running.
+pub fn stop(data_dir: &Path) -> Result<bool, PressError> {
+    let Some(info) = running(data_dir)? else {
+        return Ok(false);
+    };
+    let token = gallery_token(&paths(data_dir).dir)?;
+    let port = info.port;
+    let request = format!(
+        "POST /api/stop HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\n\
+         Origin: {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        local_origin(port)
+    );
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = TcpStream::connect_timeout(&address, HEALTH_TIMEOUT)?;
+    stream.set_read_timeout(Some(START_TIMEOUT))?;
+    stream.write_all(request.as_bytes())?;
+    let mut head = [0_u8; 12];
+    stream.read_exact(&mut head)?;
+    if !head.starts_with(b"HTTP/1.1 200") {
+        return Err(PressError::Server(format!(
+            "the Pressings server refused to stop ({})",
+            String::from_utf8_lossy(&head).trim()
+        )));
+    }
+    let deadline = Instant::now() + START_TIMEOUT;
+    while running(data_dir)?.is_some() {
+        if Instant::now() >= deadline {
+            return Err(PressError::Server(
+                "the Pressings server did not stop within 5 seconds".into(),
+            ));
+        }
+        std::thread::sleep(POLL);
+    }
+    Ok(true)
+}
+
 /// What the server needs from the environment: where the data folder is, and nothing else. In
 /// particular no provider key reaches the long-lived server.
 const PASSED_ENV: &[&str] = &[

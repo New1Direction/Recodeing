@@ -79,7 +79,7 @@ unicode-segmentation = "1.13"
 pulldown-cmark = "0.13"
 
 # MCP
-rmcp = { version = "3.9", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "auth"] }
+rmcp = { version = "3.9", default-features = false, features = ["client", "server", "transport-io", "transport-child-process", "transport-streamable-http-client-reqwest", "auth"] }
 
 # native build
 cc = { version = "1.11", features = ["parallel"] }

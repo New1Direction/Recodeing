@@ -18,6 +18,7 @@
 //! | [`csp`] | The page sandbox and the guide for writing pages |
 //! | [`instance`] | One server per data folder: port, lock, token, start-up |
 //! | [`serve`] | `recode press serve`: content, gallery and API |
+//! | [`mcp`] | `recode press mcp`: the tools over MCP |
 
 pub mod blobs;
 pub mod contract;
@@ -29,6 +30,7 @@ mod error;
 pub mod files;
 pub mod ids;
 pub mod instance;
+pub mod mcp;
 pub mod ops;
 pub mod publish;
 pub mod read;

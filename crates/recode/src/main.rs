@@ -41,6 +41,7 @@ mod line;
 mod live_input;
 mod mcp;
 mod patch_review;
+mod press;
 mod skill_inventory;
 mod skill_review;
 
@@ -374,6 +375,11 @@ enum Command {
     Mcp {
         #[command(subcommand)]
         action: mcp::Action,
+    },
+    /// Publish and serve Pressings: pages agents make, kept on this Mac with every version.
+    Press {
+        #[command(subcommand)]
+        action: press::Action,
     },
     /// Inspect a proposed edit without contacting a model or changing files.
     Patch {
@@ -1129,6 +1135,7 @@ async fn run_cli() -> Result<()> {
             Command::Evaluate { action } => evaluation::run(action),
             Command::Mcp { action } => mcp::run(action).await,
             Command::Patch { action } => patch_review::run(action),
+            Command::Press { action } => press::run(action).await,
             Command::Skills { action } => skill_review::run(action).await,
             Command::Setup { check } => run_setup(check).await,
             Command::Imorb { action } => imorb::run(action),

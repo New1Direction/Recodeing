@@ -28,6 +28,7 @@ recode-store.workspace = true
 recode-tape.workspace = true
 recode-tui.workspace = true
 recode-server.workspace = true
+recode-press.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

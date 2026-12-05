@@ -3,6 +3,7 @@
 mod delete;
 mod edit;
 mod instance;
+mod mcp;
 mod ops;
 mod properties;
 mod publish;

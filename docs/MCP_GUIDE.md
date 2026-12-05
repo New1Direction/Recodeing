@@ -158,6 +158,39 @@ recode mcp project-trust revoke
 Revocation does not stop a server already running in another process or undo a call already sent.
 Removing a personal server from your settings prevents it being selected in a future conversation.
 
+## Publish pages from other agents
+
+Recodeing can also be the server. `recode press mcp` offers the Pressings tools
+([recode-pressing@v1](../spec/recode-pressing-v1.md)) to any agent that speaks MCP, so Claude Code,
+Codex or another agent can publish a page that opens in Recodeing's Pressings gallery. Each
+version records the agent's MCP client name as its author.
+
+Claude Code:
+
+```sh
+claude mcp add pressings -- recode press mcp
+```
+
+Codex, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.pressings]
+command = "recode"
+args = ["press", "mcp"]
+```
+
+The agent gets seven tools: `publish_pressing`, `edit_pressing`, `read_pressing`,
+`list_pressings`, `get_pressing`, `delete_pressing` and `pressing_guide`. `recode press mcp`
+starts the Pressings server in the background if it isn't running, so the links in its results
+open. Set `RECODE_PRESS_AUTOSTART=0` to keep it from starting one. [PRESSINGS.md](PRESSINGS.md)
+covers the gallery and the server.
+
+Limits: an agent can publish, edit, read and list pressings, and ask for one to be deleted. It
+cannot confirm a delete or share a page: the person does those in the gallery. `publish_pressing`
+reads files from absolute paths with the agent's own permissions, as its host allows; it refuses
+files inside the Pressings folder and any file that holds the gallery token. Links work only on
+this Mac.
+
 ## Limits
 
 - MCP tools are currently available to the normal agent, not local swarm roles or durable-goal workers.
