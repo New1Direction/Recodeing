@@ -305,9 +305,11 @@ impl TaskState {
             // A worker that changed nothing goes straight to review.
             Running => matches!(next, Verifying | Reviewing | Failed | Cancelled),
             Verifying => matches!(next, Reviewing | Failed | Cancelled),
+            // Publishing straight from review is for a bot allowed to publish, and only when
+            // its checks passed.
             Reviewing => matches!(
                 next,
-                AwaitingApproval | Succeeded | Failed | Cancelled | Queued
+                AwaitingApproval | Publishing | Succeeded | Failed | Cancelled | Queued
             ),
             AwaitingApproval => {
                 matches!(next, Publishing | Succeeded | Failed | Cancelled | Queued)
@@ -510,6 +512,11 @@ mod tests {
                 assert!(!state.can_move_to(next), "{state:?} -> {next:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_reviewed_task_can_publish_without_waiting() {
+        assert!(TaskState::Reviewing.can_move_to(TaskState::Publishing));
     }
 
     #[test]

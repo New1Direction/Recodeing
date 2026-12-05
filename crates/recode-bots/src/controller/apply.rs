@@ -308,7 +308,10 @@ pub(crate) fn settle_review(tx: &Connection, bot: &Bot, task: &Task, why: &str) 
         );
     }
     let checks_failed = task.outcomes.checks_passed == Some(false);
-    if bot.policy.publish_pr == Rule::Allow && !checks_failed {
+    // Checks that never ran are not a pass: such a patch waits for your approval, which is the
+    // manual override, even when the bot may publish on its own.
+    let checks_did_not_run = task.outcomes.checks_passed.is_none();
+    if bot.policy.publish_pr == Rule::Allow && task.outcomes.checks_passed == Some(true) {
         tasks::transition(tx, &task.id, TaskState::Reviewing, TaskState::Publishing)?;
         return note(
             tx,
@@ -328,7 +331,7 @@ pub(crate) fn settle_review(tx: &Connection, bot: &Bot, task: &Task, why: &str) 
     let checks = match task.outcomes.checks_passed {
         Some(true) => "Checks passed.",
         Some(false) => "Checks FAILED.",
-        None => "Checks were not run.",
+        None => "Checks didn't run.",
     };
     inbox::create(
         tx,
@@ -336,13 +339,19 @@ pub(crate) fn settle_review(tx: &Connection, bot: &Bot, task: &Task, why: &str) 
             bot_id: &bot.id,
             task_id: id,
             kind: "review_patch",
-            title: &format!("Review \"{}\"", task.title),
+            title: &if checks_did_not_run {
+                format!("Review \"{}\" (checks didn't run)", task.title)
+            } else {
+                format!("Review \"{}\"", task.title)
+            },
             why: &format!(
                 "{}. {checks} {why}",
                 super::files_changed(task.changed_files.len())
             ),
             recommendation: if checks_failed {
                 "Request changes: the checks failed."
+            } else if checks_did_not_run {
+                "The checks didn't run. Approve only after you have checked the patch yourself."
             } else {
                 "Approve to open a pull request."
             },
@@ -362,10 +371,17 @@ pub(crate) fn settle_review(tx: &Connection, bot: &Bot, task: &Task, why: &str) 
         bot,
         id,
         "task_accepted",
-        &format!(
-            "\"{}\" is ready. It waits for your review in Needs you.",
-            task.title
-        ),
+        &if checks_did_not_run {
+            format!(
+                "\"{}\" is ready, but its checks didn't run. It waits for your review in Needs you.",
+                task.title
+            )
+        } else {
+            format!(
+                "\"{}\" is ready. It waits for your review in Needs you.",
+                task.title
+            )
+        },
     )
 }
 

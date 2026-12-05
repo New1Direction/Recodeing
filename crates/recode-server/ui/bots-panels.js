@@ -178,7 +178,7 @@
     flags.append(flag(ctx, o.patch_prepared ? "Patch ready" : "No patch yet", o.patch_prepared ? "ok" : null));
     if (o.checks_passed === true) flags.append(flag(ctx, "Checks passed", "ok"));
     else if (o.checks_passed === false) flags.append(flag(ctx, "Checks failed", "bad"));
-    else flags.append(flag(ctx, "Checks not run"));
+    else flags.append(flag(ctx, "Checks didn't run"));
     if (o.reviewed) flags.append(flag(ctx, "Reviewed", "ok"));
     if (o.approved) flags.append(flag(ctx, "Approved by you", "ok"));
     if (o.pr_url) {

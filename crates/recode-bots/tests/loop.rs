@@ -359,3 +359,62 @@ fn a_rejected_patch_is_never_published() {
         "{late:?}"
     );
 }
+
+#[test]
+fn a_patch_whose_checks_did_not_run_waits_for_you_even_when_publishing_is_allowed() {
+    let mut h = Harness::new();
+    let allowed = BotPolicy {
+        publish_pr: recode_bots::model::Rule::Allow,
+        ..BotPolicy::default()
+    };
+    // No verification command: the checks cannot run.
+    let bot = h.bot(allowed, BotLimits::default(), "");
+    h.lead_says(1, "On it.", plan_readme());
+    h.lead_says(2, "Ready.", accept("readme"));
+    commands::send_message(h.ctl.conn(), &bot.id, "The README should say fixed.").unwrap();
+    h.until(20, "the task to settle", |h| {
+        matches!(
+            h.task_state(&bot, "readme"),
+            Some(TaskState::AwaitingApproval | TaskState::Publishing | TaskState::Succeeded)
+        )
+    });
+
+    let task = h.task_by_key(&bot, "readme").unwrap();
+    assert_eq!(task.outcomes.checks_passed, None);
+    assert_eq!(
+        task.state,
+        TaskState::AwaitingApproval,
+        "never published on its own"
+    );
+    assert_eq!(h.github.pr_count().unwrap(), 0);
+    let item = h.pending(&bot).remove(0);
+    assert_eq!(item.kind, "review_patch");
+    assert!(item.title.contains("checks didn't run"), "{}", item.title);
+    assert!(item.why.contains("Checks didn't run."), "{}", item.why);
+
+    // Your approval is the manual override: it publishes the exact patch.
+    approve(&h, &item.id).unwrap();
+    h.until(20, "pull request", |h| {
+        h.task_state(&bot, "readme") == Some(TaskState::Succeeded)
+    });
+    assert_eq!(h.github.creates().unwrap(), 1);
+}
+
+#[test]
+fn a_patch_whose_checks_passed_publishes_on_its_own_when_publishing_is_allowed() {
+    let mut h = Harness::new();
+    let allowed = BotPolicy {
+        publish_pr: recode_bots::model::Rule::Allow,
+        ..BotPolicy::default()
+    };
+    let bot = h.bot(allowed, BotLimits::default(), "grep -q fixed README.md");
+    h.lead_says(1, "On it.", plan_readme());
+    h.lead_says(2, "Ready.", accept("readme"));
+    commands::send_message(h.ctl.conn(), &bot.id, "The README should say fixed.").unwrap();
+    h.until(20, "pull request", |h| {
+        h.task_state(&bot, "readme") == Some(TaskState::Succeeded)
+    });
+
+    assert_eq!(h.github.creates().unwrap(), 1);
+    assert!(h.pending(&bot).is_empty(), "nothing waited for you");
+}

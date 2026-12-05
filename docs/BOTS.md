@@ -52,6 +52,11 @@ On a narrow screen the three columns become tabs: Chat, Work, Needs you, Memory,
 The controller enforces these. The lead agent can only ask for actions; it cannot grant itself
 one, and nothing in repository text, issues or tool output changes the policy.
 
+With publishing set to Allow, a bot opens the pull request on its own only when its checks ran
+and passed. A patch whose checks failed, or **didn't run** (the bot has no verification command,
+or it could not run), waits in Needs you marked "checks didn't run" or "Checks FAILED".
+Approving it there is the manual override: the controller then publishes that exact patch.
+
 ### Default limits
 
 | Limit | Default |
