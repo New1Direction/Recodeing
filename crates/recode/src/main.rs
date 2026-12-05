@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+mod acp;
 mod compact_batch;
 mod compact_draft;
 mod compact_page;
@@ -406,6 +407,8 @@ enum Command {
         #[command(subcommand)]
         action: imorb::Action,
     },
+    /// Serve the Agent Client Protocol on stdin and stdout, for editors such as Zed and T3 Code.
+    Acp(acp::AcpArgs),
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -662,6 +665,37 @@ fn resolve_anthropic_thinking(settings: &Settings) -> Result<Option<ThinkingConf
         Some(AnthropicThinkingMode::Off) => Ok(Some(ThinkingConfig::Disabled)),
         None => Ok(cfg.budget_tokens.map(ThinkingConfig::BudgetTokens)),
     }
+}
+
+/// The model to use: the one named, or the provider's default. Some providers have no default
+/// and need one named, except for a scripted (`--mock`) run.
+fn resolve_model(model: Option<String>, provider: ProviderArg, mock: bool) -> Result<String> {
+    Ok(match model {
+        Some(model) if !model.trim().is_empty() => model,
+        Some(_) => bail!("model must not be empty"),
+        None => match provider {
+            ProviderArg::Anthropic => "claude-sonnet-5-5".into(),
+            ProviderArg::Openai => "gpt-6-sol".into(),
+            ProviderArg::Gemini => "gemini-2.5-pro".into(),
+            ProviderArg::Local
+            | ProviderArg::Openrouter
+            | ProviderArg::Chatgpt
+            | ProviderArg::ClaudeAgent
+                if mock =>
+            {
+                "mock".into()
+            }
+            ProviderArg::ClaudeAgent => bail!(
+                "pass --model (for example `opus`, `sonnet`, or `haiku`) or set RECODE_MODEL when using --provider claude-agent"
+            ),
+            ProviderArg::Chatgpt => bail!(
+                "pass --model with a model from your ChatGPT plan; the dashboard's Models panel lists them"
+            ),
+            ProviderArg::Local | ProviderArg::Openrouter => {
+                bail!("pass --model for the selected provider")
+            }
+        },
+    })
 }
 
 fn make_provider(provider: ProviderArg, mock: Option<&Path>) -> Result<Arc<dyn Provider>> {
@@ -1163,6 +1197,7 @@ async fn run_cli() -> Result<()> {
             Command::Skills { action } => skill_review::run(action).await,
             Command::Setup { check } => run_setup(check).await,
             Command::Imorb { action } => imorb::run(action),
+            Command::Acp(acp_args) => acp::run(acp_args).await,
         };
     }
     let reservation = cost_reservation(&args);
@@ -1719,32 +1754,7 @@ async fn run_cli() -> Result<()> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| cwd.clone());
-    let model = match args.model {
-        Some(model) if !model.trim().is_empty() => model,
-        Some(_) => bail!("model must not be empty"),
-        None => match args.provider {
-            ProviderArg::Anthropic => "claude-sonnet-5-5".into(),
-            ProviderArg::Openai => "gpt-6-sol".into(),
-            ProviderArg::Gemini => "gemini-2.5-pro".into(),
-            ProviderArg::Local
-            | ProviderArg::Openrouter
-            | ProviderArg::Chatgpt
-            | ProviderArg::ClaudeAgent
-                if args.mock.is_some() =>
-            {
-                "mock".into()
-            }
-            ProviderArg::ClaudeAgent => bail!(
-                "pass --model (for example `opus`, `sonnet`, or `haiku`) or set RECODE_MODEL when using --provider claude-agent"
-            ),
-            ProviderArg::Chatgpt => bail!(
-                "pass --model with a model from your ChatGPT plan; the dashboard's Models panel lists them"
-            ),
-            ProviderArg::Local | ProviderArg::Openrouter => {
-                bail!("pass --model for the selected provider")
-            }
-        },
-    };
+    let model = resolve_model(args.model, args.provider, args.mock.is_some())?;
     let gate_mode = match effective_gate {
         GateArg::Free => GateMode::Free,
         GateArg::Workspace | GateArg::Dev => GateMode::Workspace,
