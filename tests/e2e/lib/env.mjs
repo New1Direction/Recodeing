@@ -49,6 +49,27 @@ function sanitizeSegment(name) {
     .replace(/^-+|-+$/g, '') || 'test';
 }
 
+/**
+ * Since v0.9.0 `recode` asks before changes and runs commands in the OS sandbox unless told
+ * otherwise. These tests were written against `--gate free --booth off`, so a run of the recode
+ * binary gets those flags unless it chooses a mode itself (`--gate`, `--booth`, `--full-auto`) or
+ * names a subcommand. Other programs' arguments are returned unchanged.
+ */
+export function recodeArgs(bin, args = []) {
+  const recodeBin = process.env.RECODE_BIN && process.env.RECODE_BIN.trim() !== ''
+    ? path.resolve(process.env.RECODE_BIN)
+    : path.join(REPO_ROOT, 'target', 'debug', 'recode');
+  if (path.resolve(String(bin)) !== recodeBin) return args;
+  if (args.length > 0 && !String(args[0]).startsWith('-')) return args;
+  const chose = (flag) => args.some((arg) => arg === flag || String(arg).startsWith(`${flag}=`));
+  if (chose('--full-auto')) return args;
+  return [
+    ...(chose('--gate') ? [] : ['--gate', 'free']),
+    ...(chose('--booth') ? [] : ['--booth', 'off']),
+    ...args,
+  ];
+}
+
 export async function resolveRecodeBin({ buildIfMissing = false } = {}) {
   const fromEnv = process.env.RECODE_BIN;
   if (fromEnv && fromEnv.trim() !== '') {

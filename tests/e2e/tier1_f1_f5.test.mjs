@@ -5,7 +5,7 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 
 import { cargoCheck, cargoRun, cargoTest } from './lib/cargo_driver.mjs';
-import { REPO_ROOT, createSandbox, resolveOrbdBin, resolveRecodeBin } from './lib/env.mjs';
+import { REPO_ROOT, createSandbox, recodeArgs, resolveOrbdBin, resolveRecodeBin } from './lib/env.mjs';
 import { makeMinimalPdf, makeMinimalPng } from './lib/fixtures.mjs';
 import { spawnLineClient } from './lib/line_client.mjs';
 import {
@@ -26,7 +26,7 @@ async function resolveOrbdRunnerBin() {
 
 function execCmd(bin, args = [], { cwd, env, stdin, timeoutMs = 15_000 } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, {
+    const child = spawn(bin, recodeArgs(bin, args), {
       cwd,
       env: env || process.env,
       stdio: [stdin !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'],

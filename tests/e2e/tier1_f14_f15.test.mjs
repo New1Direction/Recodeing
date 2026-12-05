@@ -6,7 +6,7 @@ import test from 'node:test';
 
 import { cargoTest } from './lib/cargo_driver.mjs';
 import { launchCdpBrowser } from './lib/cdp_driver.mjs';
-import { createSandbox, resolveRecodeBin } from './lib/env.mjs';
+import { createSandbox, recodeArgs, resolveRecodeBin } from './lib/env.mjs';
 import {
   createChunkGate,
   startMockAnthropicServer,
@@ -445,7 +445,7 @@ test('F14: PTY TUI exits 0 on /quit and --no-tui plus non-TTY stdin preserve pla
 
     // 3. Piped non-TTY stdin preserves plain REPL fallback
     const pipeRes = await new Promise((resolve, reject) => {
-      const child = spawn(recodeBin, ['--no-save', '--mock', mockPath], {
+      const child = spawn(recodeBin, recodeArgs(recodeBin, ['--no-save', '--mock', mockPath]), {
         cwd: sandbox.projectDir,
         env: sandbox.env,
         stdio: ['pipe', 'pipe', 'pipe'],
