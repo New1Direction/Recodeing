@@ -1,0 +1,97 @@
+"use strict";
+
+// The Pressings gallery: the plain functions behind what it shows, and the size of its files.
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const model = require("../gallery/gallery-model.js");
+
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const NOW = Date.UTC(2026, 11, 4, 12, 0, 0);
+
+test("relative times read like a person wrote them", () => {
+  assert.equal(model.relativeTime(NOW, NOW - 30 * SECOND), "just now");
+  assert.equal(model.relativeTime(NOW, NOW + 5 * SECOND), "just now");
+  assert.equal(model.relativeTime(NOW, NOW - 7 * MINUTE), "7 min ago");
+  assert.equal(model.relativeTime(NOW, NOW - 3 * HOUR), "3 h ago");
+  assert.equal(model.relativeTime(NOW, NOW - 2 * DAY), "2 days ago");
+  assert.equal(model.relativeTime(NOW, NOW - 1 * DAY), "1 day ago");
+  // Noon UTC stays on the same date in every time zone from UTC-11 to UTC+11.
+  assert.equal(model.relativeTime(NOW, Date.UTC(2026, 10, 15, 12)), "Nov 15");
+});
+
+test("card meta is kind, when, and who can see it", () => {
+  const summary = { kind: "page", updated_at_ms: NOW - 7 * MINUTE };
+  assert.equal(model.cardMeta(summary, NOW), "page · 7 min ago · private");
+});
+
+test("the token comes only from #token= with 64 hex characters", () => {
+  const token = "ab".repeat(32);
+  assert.equal(model.tokenFromHash(`#token=${token}`), token);
+  for (const hash of ["", "#", `#token=${token.slice(1)}`, `#token=${token}x`, `#x=${token}`,
+    `#token=${token.toUpperCase()}`, `#token=${"zz".repeat(32)}`, null, undefined]) {
+    assert.equal(model.tokenFromHash(hash), null, String(hash));
+  }
+});
+
+test("empty kinds are hidden but All stays", () => {
+  assert.deepEqual(model.sidebarCounts({ counts: { all: 0, page: 0 } }), [
+    { key: "all", label: "All", count: 0 },
+  ]);
+  assert.deepEqual(model.sidebarCounts({ counts: { all: 3, page: 3 } }), [
+    { key: "all", label: "All", count: 3 },
+    { key: "page", label: "Pages", count: 3 },
+  ]);
+  assert.deepEqual(model.sidebarCounts({}), [{ key: "all", label: "All", count: 0 }]);
+});
+
+test("every gallery file is under 20 kB", () => {
+  const dir = path.join(__dirname, "..", "gallery");
+  for (const name of ["index.html", "gallery.css", "gallery.js", "gallery-model.js"]) {
+    const size = fs.statSync(path.join(dir, name)).size;
+    assert.ok(size < 20 * 1024, `${name} is ${size} bytes`);
+  }
+});
+
+test("the theme follows how light the dashboard's background is", () => {
+  assert.equal(model.modeFromColor("#0b0c10"), "dark");
+  assert.equal(model.modeFromColor("#f3efe6"), "light");
+  assert.equal(model.modeFromColor("#fff"), "light");
+  assert.equal(model.modeFromColor("rgb(243, 239, 230)"), "light");
+  assert.equal(model.modeFromColor("rgb(0 0 0 / 0.26)"), "dark");
+  assert.equal(model.modeFromColor("not a colour"), "dark");
+});
+
+test("an upload puts index.html at the top", () => {
+  const folder = [
+    { name: "index.html", relative: "site/index.html" },
+    { name: "app.css", relative: "site/css/app.css" },
+  ];
+  assert.deepEqual(model.placeUploads(folder), ["index.html", "css/app.css"]);
+  assert.equal(model.uploadTitle(folder), "site");
+  const lone = [{ name: "Report.html", relative: "" }, { name: "data.json", relative: "" }];
+  assert.deepEqual(model.placeUploads(lone), ["index.html", "data.json"]);
+  assert.equal(model.uploadTitle(lone), "Report");
+  const two = [{ name: "a.html", relative: "" }, { name: "b.html", relative: "" }];
+  assert.deepEqual(model.placeUploads(two), ["a.html", "b.html"]);
+});
+
+test("every element the script looks up is in the page", () => {
+  const dir = path.join(__dirname, "..", "gallery");
+  const html = fs.readFileSync(path.join(dir, "index.html"), "utf8");
+  const script = fs.readFileSync(path.join(dir, "gallery.js"), "utf8");
+  const ids = new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
+  const wanted = new Set([...script.matchAll(/\$\("([^"]+)"\)/g)].map((m) => m[1]));
+  assert.ok(wanted.size > 10, "the script looks elements up with $(\"id\")");
+  for (const id of wanted) assert.ok(ids.has(id), `#${id} is not in index.html`);
+});
+
+test("the gallery never writes HTML from data", () => {
+  const script = fs.readFileSync(path.join(__dirname, "..", "gallery", "gallery.js"), "utf8");
+  assert.doesNotMatch(script, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+});
