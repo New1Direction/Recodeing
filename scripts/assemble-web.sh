@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Lays out the GitHub Pages site from files already built in the repo: the landing page (site/)
+# at the root and the browser app (crates/recode-server/ui) under app/. It compiles nothing and
+# downloads nothing; scripts/build-web.sh builds the app first and adds the optional extras.
+#
+# Usage: scripts/assemble-web.sh <out-dir>
+set -euo pipefail
+
+if [[ $# -ne 1 ]]; then
+  echo "usage: $0 <out-dir>" >&2
+  exit 2
+fi
+OUT="$1"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+UI="$ROOT_DIR/crates/recode-server/ui"
+APP="$OUT/app"
+
+rm -rf "$OUT"
+mkdir -p "$APP/wasm"
+
+# The browser app.
+cp "$UI/index.html" "$UI"/*.css "$UI"/*.js "$UI/manifest.webmanifest" "$UI/orb.png" \
+  "$UI/space-grotesk.woff2" "$APP/"
+cp "$UI/wasm/recode_wasm.js" "$UI/wasm/recode_wasm_bg.wasm" "$APP/wasm/"
+
+# The app's page uses root paths (/dashboard.css) for the local server. The site lives under a
+# path (/Recodeing/app/), so they become relative.
+python3 - "$APP/index.html" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+page = Path(sys.argv[1])
+html = page.read_text(encoding="utf-8")
+html = re.sub(r'(href|src)="/(?!/)', r'\1="./', html)
+page.write_text(html, encoding="utf-8")
+PY
+
+# The landing page, with the few files it shares with the app and the README.
+cp "$ROOT_DIR/site/index.html" "$ROOT_DIR/site/landing.css" "$ROOT_DIR/site/landing.js" \
+  "$ROOT_DIR/site/sw.js" "$OUT/"
+cp "$UI/orb.png" "$UI/space-grotesk.woff2" "$OUT/"
+cp "$ROOT_DIR/docs/assets/looks.jpg" "$OUT/"
+
+: >"$OUT/.nojekyll"
+cat >"$OUT/_headers" <<'EOF'
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: credentialless
+  X-Content-Type-Options: nosniff
+EOF

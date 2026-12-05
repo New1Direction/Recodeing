@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Recodeing: a coding agent for your Mac or Linux machine</title>
+    <meta
+      name="description"
+      content="A coding agent for your Mac or Linux machine. Bring any model. Install it with one command."
+    />
+    <meta property="og:title" content="Recodeing" />
+    <meta
+      property="og:description"
+      content="A coding agent for your Mac or Linux machine. Bring any model. Install it with one command."
+    />
+    <meta name="theme-color" content="#0b0c10" />
+    <link rel="icon" href="orb.png" />
+    <link rel="stylesheet" href="landing.css" />
+    <script src="landing.js"></script>
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="./">
+        <img class="orb" src="orb.png" alt="" width="40" height="40" />
+        <span>Recodeing</span>
+      </a>
+      <a class="quiet" href="https://github.com/New1Direction/Recodeing">GitHub</a>
+    </header>
+
+    <main>
+      <section class="intro">
+        <h1>A coding agent for your Mac or Linux machine.</h1>
+        <p class="pitch">
+          Bring any model. Your history, memory and published pages stay on your computer.
+        </p>
+      </section>
+
+      <section class="install" aria-labelledby="install-title">
+        <h2 id="install-title" class="visually-hidden">Install</h2>
+        <div class="command">
+          <code id="command">curl -fsSL https://raw.githubusercontent.com/New1Direction/Recodeing/main/install.sh | sh</code>
+          <button id="copy" type="button">Copy</button>
+        </div>
+        <p id="copy-status" class="visually-hidden" aria-live="polite"></p>
+        <p class="after">
+          Paste it into Terminal. It installs the <code>recode</code> command and, on a Mac, the
+          Recodeing app. Then run <code>recode setup</code> to connect a model.
+        </p>
+      </section>
+
+      <section class="try">
+        <a class="button" href="./app/">Try it in your browser</a>
+        <p>A preview with a sample project, running in this tab. Nothing to install.</p>
+      </section>
+
+      <figure class="shot">
+        <img
+          src="looks.jpg"
+          width="1936"
+          height="1216"
+          loading="lazy"
+          alt="The Recodeing app four times, in the Event Horizon, Koi Pond, Northern Lights and Night Surf looks."
+        />
+        <figcaption>The Mac app in four of its 12 looks.</figcaption>
+      </figure>
+    </main>
+
+    <footer class="links">
+      <a href="https://github.com/New1Direction/Recodeing/blob/main/docs/GETTING_STARTED.md">Getting started</a>
+      <a href="https://github.com/New1Direction/Recodeing#build-from-source">Build from source</a>
+      <a href="https://github.com/New1Direction/Recodeing#safety-and-limits">Safety and limits</a>
+      <span>MIT or Apache 2.0</span>
+    </footer>
+  </body>
+</html>
