@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 recode-core.workspace = true
+recode-ext.workspace = true
 recode-tape.workspace = true
 rmcp.workspace = true
 tokio.workspace = true

@@ -12,7 +12,7 @@
 //! | [`config`] | Checking one settings entry, expanding it, fingerprinting it |
 //! | [`expand`] | `${NAME}` and `${NAME:-default}`, and [`Secrets`]: what was read, so it can be redacted |
 //! | [`approval`] | Which project servers the person approved |
-//! | [`trust`] | Optional separate project MCP trust for callers that enforce it |
+//! | [`trust`] | The person's trust in a project: its MCP settings, and its settings file's exact contents |
 //! | [`naming`] | `mcp__<server>__<tool>` names that are valid, unique and stable |
 //! | [`convert`] | MCP tool listings and results into `recode_core` specs and outputs |
 //! | [`elicit`] | Answering a server that asks for input in the middle of a call |

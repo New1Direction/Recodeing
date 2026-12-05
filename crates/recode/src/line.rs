@@ -551,13 +551,35 @@ pub(super) fn print_capabilities() -> Result<()> {
         "manual_compaction": manual_compaction,
         "fixture_comparison": fixture_comparison,
         "editable_delegation": editable_delegation,
-        "mcp": mcp
+        "mcp": mcp,
+        "project_settings": project_settings_capabilities()
     });
     let mut stdout = std::io::stdout().lock();
     serde_json::to_writer(&mut stdout, &capabilities)?;
     writeln!(stdout)?;
     stdout.flush()?;
     Ok(())
+}
+
+/// How a project's own `.recode/settings.json` is treated, without reading any project.
+fn project_settings_capabilities() -> serde_json::Value {
+    let policy: serde_json::Map<String, serde_json::Value> =
+        recode_ext::settings::project_settings_policy()
+            .into_iter()
+            .map(|(key, treatment)| (key, serde_json::Value::from(treatment)))
+            .collect();
+    serde_json::json!({
+        "file": ".recode/settings.json",
+        "trust_inspection_command": "recode mcp project-trust inspect",
+        "trust_grant_command": "recode mcp project-trust grant",
+        "trust_grant_flag": "--settings-review-id",
+        "trust_revocation_command": "recode mcp project-trust revoke",
+        "trust_binds_file_contents": true,
+        "trust_unix_only": true,
+        "untrusted_items_reported": true,
+        "dashboard_gate_editor_save_records_trust": true,
+        "untrusted_treatment": policy
+    })
 }
 
 /// Validate every queued prompt before opening a conversation or a model connection.

@@ -218,12 +218,10 @@ pub(crate) async fn get_orchestrator_config(
     let project = state.config.project.clone();
     let dirs = state.resolve_dirs();
     let loaded = tokio::task::spawn_blocking(move || {
-        let ui = dirs
-            .as_ref()
-            .and_then(|d| settings::load(d, Some(&project), None).ok())
-            // Commands and endpoints a project file tried to set are not shown or used here.
-            .and_then(|l| l.without_project_authority().ok())
-            .map(|(trusted, _ignored)| trusted.ui)
+        // Commands and endpoints a project file may never set, or may set only once the
+        // person trusts it, are not shown or used here.
+        let ui = crate::project_settings::applied(dirs.as_ref(), &project)
+            .map(|applied| applied.settings.ui)
             .unwrap_or_default();
         let workers = detect_cli_workers();
         (ui, workers)
@@ -523,12 +521,10 @@ pub(crate) async fn route_prompt(
     let project = state.config.project.clone();
     let dirs_opt = state.resolve_dirs();
     let (decider_url, threshold) = tokio::task::spawn_blocking(move || {
-        let ui = dirs_opt
-            .as_ref()
-            .and_then(|d| settings::load(d, Some(&project), None).ok())
-            // Commands and endpoints a project file tried to set are not shown or used here.
-            .and_then(|l| l.without_project_authority().ok())
-            .map(|(trusted, _ignored)| trusted.ui)
+        // Commands and endpoints a project file may never set, or may set only once the
+        // person trusts it, are not shown or used here.
+        let ui = crate::project_settings::applied(dirs_opt.as_ref(), &project)
+            .map(|applied| applied.settings.ui)
             .unwrap_or_default();
         let url = ui
             .decider_url

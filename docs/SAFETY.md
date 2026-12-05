@@ -61,14 +61,36 @@ by itself run anything it ships or send your credentials anywhere it chooses:
 | `.recode/automations.json` with a command | Listed as not approved and never scheduled until you run it once from the dashboard. |
 | Executables in `.recode/toolbox/` | Listed without being run. A description is read from a `# recode-tool:` comment line. A script runs only when you press Run. |
 | `.recode`, or a file in it, as a symbolic link | The dashboard refuses to write through it. |
+| `gate.hooks` in `.recode/settings.json` (shell commands run on your computer, outside the booth) | Not run until you trust that exact file. A notice says how many were held back. |
+| `gate.rules` | A `reject` rule applies at once, ahead of yours, without the project's message. An `ask` rule applies after yours. An `allow` or `delegate` rule waits for trust. |
+| Settings that run or load a program, send data or a key elsewhere, widen the booth, or raise spending (`pedals`, `players`, `booth.writable`, `booth.env_allow`, `web.search_url`; the full list is in the [reference](REFERENCE.md#trust-a-projects-settings-file)) | Your own value is used until you trust the file, with a notice. |
+| Safety switches and limits (`gate.deny_secret_reads`, `booth.network`, `limits.*` and others) | A project can make them stricter or lower. A looser or higher value, or a `null` that would remove yours, is held back until you trust the file. |
+| `gate.guarded_files`, `tools.disable` | Added to yours. |
 
-**Limits:** Other project settings still apply, including the gate mode, limits and theme, and
-project MCP servers have their own trust step. The Claude and Codex command-line tools started
+**Limits:** Other project settings still apply, including the gate mode and theme, and project
+MCP servers have their own trust step. The Claude and Codex command-line tools started
 from the dashboard read the project's own configuration for those tools; Recodeing does not
 check what they will run. Pi is started with its project-local files ignored unless the gate
 mode is `free`. The hooks and gate rules editor in the dashboard saves to the project
-settings file, but the agent in this build does not run or apply them. Instructions inside
-project files, such as `AGENTS.md` and skills, are still read by the model.
+settings file and the agent acts on it; saving there records your trust in the file. Instructions
+inside project files, such as `AGENTS.md` and skills, are still read by the model.
+
+### Trusting a project's settings
+
+Read `.recode/settings.json`, then run `recode mcp project-trust inspect` and pass both IDs it
+prints to `recode mcp project-trust grant --review-id ID --settings-review-id ID`. From then on
+that file's hooks, rules and other settings apply. Any change to the file, by anyone, needs trust
+again; until then the changed file is treated as untrusted, with a notice. Saving hooks or rules
+in the dashboard's gate editor records trust for the file as saved, unless the file also sets
+other settings that wait for trust: the editor does not show those, so the save does not vouch
+for them. `recode mcp project-trust revoke` removes it.
+
+**Limits:** Trust covers the bytes of `.recode/settings.json` and the project directory. It does
+not cover the programs a hook or pedal names, or files they read: a hook that runs
+`scripts/check.sh` runs whatever that script says at the time. Trust is kept in the same file as
+project MCP trust and is not protected from other programs running as you. It works on Unix only;
+elsewhere a project's hooks and the other settings above never apply. It covers the settings file
+only; other files in `.recode/` follow the rows above.
 
 ## Copies, secrets, and handoff
 

@@ -36,9 +36,9 @@
 //!   gate mode, hooks and pedals (programs that get run), where a model connection points
 //!   (`routing.connections.*.base_url`, together with the name of the variable that holds your
 //!   key), MCP servers. It can also put a stricter user setting back to its default with `null`.
-//!   Deciding what a repository may turn on is the caller's job, and it has to be done before any
-//!   of those settings is acted on; [`LoadedSettings::origin_of`] tells it which layer decided a
-//!   key, removals included.
+//!   Act on [`LoadedSettings::applied`] instead: it holds back what a project file may not decide
+//!   until the person trusts that file, and lists it. [`LoadedSettings::origin_of`] tells which
+//!   layer decided a key, removals included.
 //! - A settings file that does not parse is skipped with a warning; loading goes on without it.
 //!   If that file is the user's and held a stricter gate, the defaults apply until it is fixed,
 //!   so a front end must show the warning where it will be seen.
@@ -55,6 +55,12 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+
+mod trust;
+pub use trust::{
+    AppliedSettings, HeldBack, ProjectSettingsTrust, TRUSTED_PROJECT_SETTINGS,
+    project_settings_policy, read_project_text,
+};
 
 /// The largest settings file that is read. Real ones are a few kilobytes.
 const MAX_SETTINGS_BYTES: u64 = 1024 * 1024;
@@ -97,6 +103,17 @@ pub struct LoadedSettings {
     pub layers: Vec<SettingsLayer>,
     /// Skipped files and unknown keys.
     pub warnings: Vec<Warning>,
+    /// The project file's text exactly as it was read, when it was read and merged.
+    project_text: Option<String>,
+}
+
+impl LoadedSettings {
+    /// The project settings file's text exactly as it was read and merged, or `None` when no
+    /// project file was used. A trust decision is checked against these bytes, so it covers
+    /// what was merged and not a later version of the file.
+    pub fn project_text(&self) -> Option<&str> {
+        self.project_text.as_deref()
+    }
 }
 
 impl LoadedSettings {
@@ -660,9 +677,14 @@ pub fn load(
         }
     }
 
+    let project_text = read
+        .iter()
+        .find(|layer| layer.layer.source == SettingsSource::Project)
+        .and_then(|layer| layer.text.clone());
     Ok(LoadedSettings {
         settings,
         merged,
+        project_text,
         files: read
             .iter()
             .filter_map(|layer| layer.layer.path.clone())

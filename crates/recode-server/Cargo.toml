@@ -17,6 +17,7 @@ recode-ffi.workspace = true
 recode-ext.workspace = true
 recode-line.workspace = true
 recode-llm.workspace = true
+recode-mcp.workspace = true
 recode-store.workspace = true
 recode-tape.workspace = true
 recode-tools.workspace = true

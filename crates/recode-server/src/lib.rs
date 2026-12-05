@@ -23,6 +23,7 @@ mod memory_api;
 mod permissions_api;
 mod pressings_api;
 mod project_fs;
+mod project_settings;
 mod protein_api;
 mod providers_api;
 mod rl_api;

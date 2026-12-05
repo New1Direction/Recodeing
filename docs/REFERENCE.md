@@ -346,6 +346,7 @@ The discovery object's fields are:
 | `fixture_comparison` | The offline two-agent fixture comparison command, its formats and limits, and what it verifies. |
 | `editable_delegation` | The opt-in editable helper, its proposal format and limits, and whether it applies changes. |
 | `mcp` | Offline inventory and inspection, local approval and revocation, their limits, and whether they start servers or integrate tools into the agent. |
+| `project_settings` | How an untrusted `.recode/settings.json` is treated, key by key, and the commands and flag that trust it. |
 
 A one-shot run can write [`recode-line@v1`](../spec/recode-line-v1.md) JSON lines to stdout,
 with diagnostics on stderr:
@@ -1030,9 +1031,10 @@ recode mcp project-trust grant --review-id REVIEW_ID_FROM_INSPECTION
 ```
 
 The ID binds the canonical project root and its observed directory device and inode. A changed
-directory invalidates the review and requires a new inspection. Trust does not approve any MCP
-server, enable hooks, pedals, rack tools, or trust other project settings. Each project server
-still needs its own definition-bound approval. Recording trust and approval does not start it.
+directory invalidates the review and requires a new inspection. MCP trust does not approve any MCP
+server or trust the project's other settings; the settings file has its own review ID, below.
+Each project server still needs its own definition-bound approval. Recording trust and approval
+does not start it.
 
 From the project root, inspect and approve the server separately, then explicitly select it:
 
@@ -1047,10 +1049,11 @@ the selected definition to originate in project settings. It checks every select
 starting any of them. Repeat `--project-mcp-server NAME` to select up to eight servers; personal
 and project server flags cannot be mixed in one conversation. The CLI rechecks trust and each
 server's approval before offering or calling its tools. The explicit offline inspection commands
-read settings for review without requiring a trust grant. Project trust applies only to MCP: the
-CLI does not apply other project settings to enable hooks, pedals, rack tools or model connections.
+read settings for review without requiring a trust grant. MCP trust applies only to MCP: hooks,
+pedals and the other settings listed below need [settings trust](#trust-a-projects-settings-file),
+and model connections are never taken from a project file.
 
-`recode mcp project-trust revoke` removes the MCP-only trust record. Revocation does not stop an
+`recode mcp project-trust revoke` removes the MCP trust record and the settings trust record. Revocation does not stop an
 existing process or undo work already sent, and background tool-list refreshes can continue until
 the server stops. Checks can race with directory replacement, server startup, or dispatch.
 Filesystems can reuse directory identities; the ID does not bind directory contents. Project MCP
@@ -1082,6 +1085,47 @@ credential-like text. The approval file must be a regular file, not a symlink, a
 If approval or revocation output fails after the write, inspect the recorded
 state before trying again. The library is available to developers with its own
 [limits](../crates/recode-mcp/src/INTERFACE.md#limits).
+
+### Trust a project's settings file
+
+A project's `.recode/settings.json` can set anything your own settings file can, but some keys
+take effect only once you trust that exact file. Until then your own value is used and every run
+prints one notice naming what was held back and how to trust it; the dashboard's gate editor
+shows the same notice. Read the file first, then:
+
+```sh
+recode mcp project-trust inspect
+recode mcp project-trust grant --review-id REVIEW_ID --settings-review-id SETTINGS_REVIEW_ID
+```
+
+The inspection's `settings_review_id` binds the project directory and the SHA-256 of the file's
+bytes; it is `null` when there is no file, and `settings_status` is `no_file`, `unreadable`,
+`untrusted` or `trusted` (after a grant or revoke, also `already_trusted` or `revoked`). The grant checks both IDs before writing either. Any later change to the
+file needs a new inspection and grant. Saving hooks or rules in the dashboard's gate editor
+records trust for the saved file when nothing else in it waits for trust, and says why when it
+does not. Trust is stored as a `project-settings` entry in the project trust file above. If that
+file cannot be read, the settings are treated as untrusted and the notice gives the error code.
+
+What an untrusted project file can do, key by key (`recode capabilities` lists the same under
+`project_settings.untrusted_treatment`):
+
+| Keys | Untrusted project file |
+| --- | --- |
+| `routing.connections`, `ui.verify_command`, `ui.external_cli_worker`, `ui.escalation_provider`, `ui.escalation_model` | Never applied, trusted or not. |
+| `gate.hooks`, `gate.unguarded_files`, `booth.writable`, `booth.env_allow`, `tools.enable`, `web.search_key_env`, `web.search_url`, `tape.hmac_key_env`, `ui.subagent_provider`, `ui.subagent_model`, `ui.verify_max_retries`, `ui.decider_url`, `gain`, `routing.channels`, `anthropic.thinking`, `players`, `riff_dirs`, `rack_dirs`, `pedals` | Wait for trust; your value is used. |
+| `gate.rules` | `reject` rules apply ahead of yours (the project's message is dropped) and `ask` rules after yours. `allow` and `delegate` rules wait for trust. |
+| `gate.deny_secret_reads`, `gate.block_git_push`, `booth.report_shell_changes`, `booth.protect_git_dir`, `web.allow_private_addresses`, `tape.enabled`, `tape.redact`, `ui.verify_in_sandbox`, `gate.dev_allowlist`, `web.search` (`none`) | Applied only when it is the safer value, or the same as yours. |
+| `booth.network` (`deny`, `loopback`, `allow`) | Applied only when it is no more open than yours. |
+| `limits.*`, `tools.output_head_bytes`, `tools.output_tail_bytes`, `tools.read_max_bytes`, `web.fetch_max_bytes` | Applied only when it is no higher than yours. |
+| `gate.guarded_files`, `tools.disable` | Added to yours. |
+| `mcp.*` | Its own trust step and per-server approval, above. |
+| Everything else (theme, font, keymap, sounds, `bounce.*`, `ui.custom_models` and similar) | Applied. |
+
+**Limits:** Trust does not bind the programs a hook, pedal or player names, or the files they
+read. A `null` in a project file that would remove a safeguard you set is held back like a looser
+value. Settings trust works on Unix only; elsewhere the keys that wait for trust never apply from
+a project file. Other files under `.recode/` are not covered by this trust. This trust does not
+change how `gate.mode` and `booth.mode` are chosen.
 
 ## Use a personal MCP server
 
