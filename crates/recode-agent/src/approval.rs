@@ -89,6 +89,8 @@ pub(crate) async fn ask(
     let (reply, response) = oneshot::channel();
     let request = ApprovalRequest {
         question: question.clone(),
+        call_id: call.id.clone(),
+        tool: call.name.clone(),
         reply,
     };
     let sent = tokio::select! {
