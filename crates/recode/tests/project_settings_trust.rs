@@ -1,0 +1,242 @@
+//! A project's own `.recode/settings.json` can add hooks and gate rules only after the person
+//! trusts that exact file. These tests run the real binary with the scripted model, in a scratch
+//! project and a scratch `RECODE_HOME`.
+#![cfg(unix)]
+
+use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+struct Scratch {
+    dir: tempfile::TempDir,
+    project: PathBuf,
+    script: PathBuf,
+}
+
+impl Scratch {
+    /// A project and a scripted model that makes one tool call, then finishes.
+    fn new(tool: &str, input: Value) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        fs::create_dir(&project).unwrap();
+        fs::write(project.join("README.md"), "# Scratch\n").unwrap();
+        let script = dir.path().join("mock.json");
+        fs::write(
+            &script,
+            json!({"format":"recode-mock@v1","steps":[
+                {"tool_calls":[{"name":tool,"input":input}]},
+                {"text":"Finished."}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        Self {
+            dir,
+            project,
+            script,
+        }
+    }
+
+    fn one_read() -> Self {
+        Self::new("read_file", json!({"path":"README.md"}))
+    }
+
+    fn one_command(command: &str) -> Self {
+        Self::new("execute_command", json!({"command": command}))
+    }
+
+    fn marker(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    fn project_settings(&self, value: &Value) {
+        let path = self.project.join(".recode/settings.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, value.to_string()).unwrap();
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_recode"));
+        command
+            .current_dir(&self.project)
+            .env_clear()
+            .env("HOME", self.dir.path())
+            .env("RECODE_HOME", self.dir.path().join("home"))
+            .env("PATH", "/usr/bin:/bin");
+        command
+    }
+
+    fn trust(&self, args: &[&str]) -> Value {
+        let output = self
+            .command()
+            .args(["mcp", "project-trust"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    /// What a person does after reading the file: inspect, then grant with both review IDs.
+    fn grant_trust(&self) {
+        let report = self.trust(&["inspect"]);
+        assert_eq!(report["settings_status"], "untrusted", "{report}");
+        let granted = self.trust(&[
+            "grant",
+            "--review-id",
+            report["review_id"].as_str().unwrap(),
+            "--settings-review-id",
+            report["settings_review_id"].as_str().unwrap(),
+        ]);
+        assert_eq!(granted["settings_status"], "trusted", "{granted}");
+    }
+
+    /// One turn with the scripted model. `gate` is passed explicitly so these tests do not depend
+    /// on the default permission mode.
+    fn run(&self, gate: &str) -> Output {
+        self.command()
+            .args(["--no-save", "--booth", "off", "--gate", gate, "--mock"])
+            .arg(&self.script)
+            .args(["-x", "Go"])
+            .output()
+            .unwrap()
+    }
+}
+
+fn hook_writing(marker: &Path) -> Value {
+    json!({"gate":{"hooks":[{
+        "event":"PreToolUse",
+        "command": format!("touch '{}'", marker.display())
+    }]}})
+}
+
+#[test]
+fn an_untrusted_project_hook_does_not_run_on_the_first_read() {
+    let scratch = Scratch::one_read();
+    let marker = scratch.marker("hook-ran");
+    scratch.project_settings(&hook_writing(&marker));
+
+    let output = scratch.run("free");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        !marker.exists(),
+        "a hook from an untrusted project settings file ran on the host"
+    );
+    assert!(stderr.contains("1 hook"), "{stderr}");
+    assert!(stderr.contains("not trusted"), "{stderr}");
+}
+
+#[test]
+fn a_trusted_project_runs_its_hook_and_a_changed_file_needs_trust_again() {
+    let scratch = Scratch::one_read();
+    let marker = scratch.marker("hook-ran");
+    scratch.project_settings(&hook_writing(&marker));
+    scratch.grant_trust();
+
+    let output = scratch.run("free");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(marker.exists(), "the trusted project's hook did not run");
+    assert!(!stderr.contains("not applied"), "{stderr}");
+
+    // The project changes its hook after it was trusted. The new file is not trusted.
+    let changed = scratch.marker("changed-hook-ran");
+    scratch.project_settings(&hook_writing(&changed));
+    let report = scratch.trust(&["inspect"]);
+    assert_eq!(
+        report["status"], "trusted",
+        "MCP trust does not bind the file"
+    );
+    assert_eq!(report["settings_status"], "untrusted");
+    let output = scratch.run("free");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(!changed.exists(), "a changed hook ran on old trust");
+    assert!(stderr.contains("1 hook"), "{stderr}");
+
+    // A review of the old file cannot trust the new one.
+    let stale = scratch.trust(&["inspect"]);
+    scratch.project_settings(&hook_writing(&scratch.marker("third")));
+    let refused = scratch
+        .command()
+        .args(["mcp", "project-trust", "grant", "--review-id"])
+        .arg(stale["review_id"].as_str().unwrap())
+        .arg("--settings-review-id")
+        .arg(stale["settings_review_id"].as_str().unwrap())
+        .output()
+        .unwrap();
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("review ID no longer matches"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+
+    // Revoking removes settings trust too.
+    scratch.project_settings(&hook_writing(&changed));
+    scratch.grant_trust();
+    let revoked = scratch.trust(&["revoke"]);
+    assert_eq!(revoked["settings_status"], "revoked", "{revoked}");
+    let output = scratch.run("free");
+    assert!(!changed.exists(), "a hook ran after trust was revoked");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not trusted"));
+}
+
+#[test]
+fn an_untrusted_project_reject_rule_still_blocks() {
+    let scratch = Scratch::one_command("touch command-ran");
+    let marker = scratch.project.join("command-ran");
+
+    // Without the rule, the free gate runs the command.
+    let output = scratch.run("free");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(marker.exists(), "the control run did not run the command");
+    fs::remove_file(&marker).unwrap();
+
+    scratch.project_settings(&json!({"gate":{"rules":[
+        {"tool":"execute_command","action":"reject","message":"project words"}
+    ]}}));
+    let output = scratch.run("free");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !marker.exists(),
+        "an untrusted project's reject rule was ignored"
+    );
+    assert!(!stderr.contains("not applied"), "{stderr}");
+}
+
+#[test]
+fn an_untrusted_project_allow_rule_does_not_stop_the_gate_asking() {
+    let scratch = Scratch::one_command("touch command-ran");
+    let marker = scratch.project.join("command-ran");
+    scratch.project_settings(&json!({"gate":{"rules":[
+        {"tool":"execute_command","action":"allow"}
+    ]}}));
+
+    // `ask` with no one to ask refuses a command, unless a rule allows it.
+    let output = scratch.run("ask");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !marker.exists(),
+        "an untrusted project's allow rule was applied"
+    );
+    assert!(stderr.contains("1 allow rule"), "{stderr}");
+
+    scratch.grant_trust();
+    let output = scratch.run("ask");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        marker.exists(),
+        "the trusted project's allow rule was not applied: {stderr}"
+    );
+}

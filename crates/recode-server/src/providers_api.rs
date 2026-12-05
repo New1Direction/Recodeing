@@ -169,7 +169,9 @@ struct RosterSnapshot {
 }
 
 fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSnapshot {
-    let loaded = dirs.and_then(|d| settings::load(d, Some(project), None).ok());
+    // What the project's settings file may decide, with the person's trust in it checked: the
+    // sub-agent choice shown here is handed to every run the dashboard starts.
+    let loaded = crate::project_settings::applied(dirs, project).map(|applied| applied.settings);
 
     let key = |name: &str| secrets::resolve(dirs, name);
     // A key first; a token from the environment (or one stored by an older version) second.
@@ -194,7 +196,7 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
     let conn_url = |name: &str| -> Option<String> {
         loaded
             .as_ref()
-            .and_then(|l| l.settings.routing.connections.get(name))
+            .and_then(|l| l.routing.connections.get(name))
             .and_then(|c| c.base_url.clone())
             .filter(|u| !u.trim().is_empty())
     };
@@ -278,7 +280,7 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
     let mut models: Vec<RosterModelView> = Vec::new();
     let custom_models = loaded
         .as_ref()
-        .map(|l| l.settings.ui.custom_models.clone())
+        .map(|l| l.ui.custom_models.clone())
         .unwrap_or_default();
 
     for entry in &custom_models {
@@ -361,12 +363,8 @@ fn build_roster_sync(project: &std::path::Path, dirs: Option<&Dirs>) -> RosterSn
         }
     }
 
-    let sub_prov = loaded
-        .as_ref()
-        .and_then(|l| l.settings.ui.subagent_provider.clone());
-    let sub_model = loaded
-        .as_ref()
-        .and_then(|l| l.settings.ui.subagent_model.clone());
+    let sub_prov = loaded.as_ref().and_then(|l| l.ui.subagent_provider.clone());
+    let sub_model = loaded.as_ref().and_then(|l| l.ui.subagent_model.clone());
 
     RosterSnapshot {
         providers,

@@ -43,7 +43,8 @@ pub(super) enum Action {
     },
     /// Remove a project-server approval without contacting a server.
     Revoke { name: String },
-    /// Review or change trust for project MCP settings without starting servers.
+    /// Review or change trust for the project's MCP settings and its settings file, without
+    /// starting servers or running anything the file names.
     ProjectTrust {
         #[command(subcommand)]
         action: ProjectTrustAction,
@@ -52,14 +53,19 @@ pub(super) enum Action {
 
 #[derive(Subcommand)]
 pub(super) enum ProjectTrustAction {
-    /// Show the project MCP trust scope and current state.
+    /// Show the project trust scope, both review IDs and the current state.
     Inspect,
-    /// Record project MCP trust using the current inspection's review ID.
+    /// Record project MCP trust using the current inspection's review ID, and settings trust for
+    /// the settings file's current contents when its review ID is given too.
     Grant {
         #[arg(long)]
         review_id: String,
+        /// The inspection's `settings_review_id`: trusts `.recode/settings.json` exactly as it is
+        /// now, so its hooks and gate rules apply. A later change needs trust again.
+        #[arg(long)]
+        settings_review_id: Option<String>,
     },
-    /// Remove project MCP trust without stopping running servers.
+    /// Remove project MCP trust and settings trust without stopping running servers.
     Revoke,
 }
 
@@ -101,15 +107,65 @@ fn project_trust(dirs: &Dirs, root: &Path, action: ProjectTrustAction) -> Result
             .is_trusted(root)
             .map_err(|error| anyhow::anyhow!("cannot check project MCP trust ({})", error.code()))
     };
-    let (format, status) = match action {
+    // The settings file is hashed as bytes, never parsed or shown: reviewing it is the person's
+    // part, with the file open in front of them.
+    // A file that cannot be read (too large, not text) is never loaded either; it only blocks
+    // granting settings trust, not reviewing MCP trust.
+    let (settings_text, settings_unreadable) = match settings::read_project_text(root) {
+        Ok(text) => (text, None),
+        Err(error) => (None, Some(error.code())),
+    };
+    let settings_id = settings_text
+        .as_deref()
+        .map(|text| ProjectTrust::settings_review_id(root, text.as_bytes()))
+        .transpose()
+        .map_err(|error| anyhow::anyhow!("cannot review project settings ({})", error.code()))?;
+    let check_settings = || -> Result<bool> {
+        match &settings_text {
+            Some(text) => trust
+                .is_settings_trusted(root, text.as_bytes())
+                .map_err(|error| {
+                    anyhow::anyhow!("cannot check project settings trust ({})", error.code())
+                }),
+            None => Ok(false),
+        }
+    };
+    let (format, status, settings_status) = match action {
         ProjectTrustAction::Inspect => (
             "recode-mcp-project-trust-inspection@v1",
             if check()? { "trusted" } else { "untrusted" },
+            settings_state(
+                settings_text.as_deref(),
+                settings_unreadable.is_some(),
+                check_settings()?,
+            ),
         ),
-        ProjectTrustAction::Grant { review_id } => {
+        ProjectTrustAction::Grant {
+            review_id,
+            settings_review_id,
+        } => {
             if review_id != id {
                 bail!("project MCP trust review ID no longer matches; inspect it again");
             }
+            // Both reviews are checked before anything is written.
+            let settings_grant = match (&settings_review_id, &settings_text, &settings_id) {
+                (None, _, _) => None,
+                (Some(_), _, _) if settings_unreadable.is_some() => bail!(
+                    "cannot read project settings ({})",
+                    settings_unreadable.unwrap_or_default()
+                ),
+                (Some(_), None, _) | (Some(_), _, None) => {
+                    bail!("this project has no .recode/settings.json to trust")
+                }
+                (Some(given), Some(text), Some(current)) => {
+                    if given != current {
+                        bail!(
+                            "project settings review ID no longer matches; the file changed, so read it and inspect again"
+                        );
+                    }
+                    Some((given, text))
+                }
+            };
             let already = check()?;
             if !already {
                 trust.grant_reviewed(root, &review_id).map_err(|error| {
@@ -121,6 +177,30 @@ fn project_trust(dirs: &Dirs, root: &Path, action: ProjectTrustAction) -> Result
                     );
                 }
             }
+            let settings_status = match settings_grant {
+                None => settings_state(
+                    settings_text.as_deref(),
+                    settings_unreadable.is_some(),
+                    check_settings()?,
+                ),
+                Some(_) if check_settings()? => "already_trusted",
+                Some((given, text)) => {
+                    trust
+                        .grant_settings_reviewed(root, text.as_bytes(), given)
+                        .map_err(|error| {
+                            anyhow::anyhow!(
+                                "cannot record project settings trust ({})",
+                                error.code()
+                            )
+                        })?;
+                    if !check_settings()? {
+                        bail!(
+                            "project settings trust was not found after writing; inspect it before trying again"
+                        );
+                    }
+                    "trusted"
+                }
+            };
             (
                 "recode-mcp-project-trust-result@v1",
                 if already {
@@ -128,6 +208,7 @@ fn project_trust(dirs: &Dirs, root: &Path, action: ProjectTrustAction) -> Result
                 } else {
                     "trusted"
                 },
+                settings_status,
             )
         }
         ProjectTrustAction::Revoke => {
@@ -137,9 +218,28 @@ fn project_trust(dirs: &Dirs, root: &Path, action: ProjectTrustAction) -> Result
             if removed && check()? {
                 bail!("project MCP trust still exists; inspect it before trying again");
             }
+            let settings_removed = trust.revoke_settings(root).map_err(|error| {
+                anyhow::anyhow!("cannot remove project settings trust ({})", error.code())
+            })?;
+            if settings_removed && check_settings()? {
+                bail!("project settings trust still exists; inspect it before trying again");
+            }
             (
                 "recode-mcp-project-trust-result@v1",
-                if removed { "revoked" } else { "not_found" },
+                if removed || settings_removed {
+                    "revoked"
+                } else {
+                    "not_found"
+                },
+                if settings_removed {
+                    "revoked"
+                } else {
+                    settings_state(
+                        settings_text.as_deref(),
+                        settings_unreadable.is_some(),
+                        false,
+                    )
+                },
             )
         }
     };
@@ -156,11 +256,27 @@ fn project_trust(dirs: &Dirs, root: &Path, action: ProjectTrustAction) -> Result
         "status": status,
         "project_settings_loaded": false,
         "server_approval_required": true,
-        "other_project_settings_trusted": false,
+        "other_project_settings_trusted": matches!(settings_status, "trusted" | "already_trusted"),
+        "settings_file": ".recode/settings.json",
+        "settings_scope": "project_settings_file_contents",
+        "settings_review_id": settings_id,
+        "settings_status": settings_status,
+        "settings_change_needs_trust_again": true,
         "running_servers_stopped": false,
         "servers_started": false,
         "agent_integration": false,
     }))?)
+}
+
+/// The settings file's trust as it is now: `trusted`, `untrusted`, `no_file`, or `unreadable`
+/// (too large or not text; such a file is never loaded either).
+fn settings_state(text: Option<&str>, unreadable: bool, trusted: bool) -> &'static str {
+    match (text, unreadable, trusted) {
+        (_, true, _) => "unreadable",
+        (None, false, _) => "no_file",
+        (Some(_), false, true) => "trusted",
+        (Some(_), false, false) => "untrusted",
+    }
 }
 
 fn load(dirs: &Dirs, root: &Path) -> Result<LoadedSettings> {

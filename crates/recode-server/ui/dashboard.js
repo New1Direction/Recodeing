@@ -617,6 +617,7 @@ const ui = Object.fromEntries(
     "gate-rule-cmd",
     "gate-rule-add-btn",
     "gate-config-feedback",
+    "gate-config-trust",
     "orch-tab-automations",
     "orch-panel-automations",
     "automations-count-badge",
@@ -13204,9 +13205,18 @@ async function loadGateConfig() {
     if (!res.ok) return;
     gateConfigState = await res.json();
     renderGateConfigUi();
+    showGateTrust(gateConfigState.settings_trust);
   } catch {
     // Non-fatal offline.
   }
+}
+
+// Hooks and allow rules in a project's settings file apply only once the person trusts that
+// exact file. Say so whenever they wait, so the editor never shows a rule that is not in force
+// without a word.
+function showGateTrust(trust) {
+  const notice = trust && typeof trust.notice === "string" ? trust.notice : "";
+  setBanner(ui["gate-config-trust"], notice, notice ? "error" : "");
 }
 
 async function saveGateConfig(nextHooks, nextRules) {
@@ -13220,8 +13230,14 @@ async function saveGateConfig(nextHooks, nextRules) {
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
-      gateConfigState = { ...gateConfigState, hooks: data.hooks || nextHooks, rules: data.rules || nextRules };
+      gateConfigState = {
+        ...gateConfigState,
+        hooks: data.hooks || nextHooks,
+        rules: data.rules || nextRules,
+        settings_trust: data.settings_trust,
+      };
       renderGateConfigUi();
+      showGateTrust(data.settings_trust);
       setBanner(ui["gate-config-feedback"], `Saved ${gateConfigState.hooks.length} hook(s) and ${gateConfigState.rules.length} rule(s).`, "ok");
     } else {
       setBanner(ui["gate-config-feedback"], safe(data.error || "Save failed."), "error");

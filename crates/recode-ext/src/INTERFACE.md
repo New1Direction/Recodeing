@@ -72,10 +72,38 @@ impl LoadedSettings { pub fn origin_of(&self, &["mcp","servers","x"]) -> Option<
   (`mcp.servers.x` from the user, `mcp.servers.x.args` from the project): ask about the key you
   act on.
 
-**The project file is not trusted less than the user file by this crate.** It can set the gate
-mode, hooks, pedals, MCP servers and `routing.connections.*.base_url` (which decides where your
-API key is sent). Whoever calls `load` must decide what a repository may change, using `origin_of`
-(or `layers`), before acting on those settings. Nothing here makes that decision.
+**`load` trusts the project file as much as the user file.** It can set the gate mode, hooks,
+pedals, MCP servers and `routing.connections.*.base_url` (which decides where your API key is
+sent). Act on `applied` instead:
+
+```rust
+impl LoadedSettings {
+    pub fn project_text(&self) -> Option<&str>;   // the project file's bytes as merged
+    pub fn applied(&self, trust: ProjectSettingsTrust) -> Result<AppliedSettings, SettingsError>;
+}
+pub enum ProjectSettingsTrust { Trusted, NotTrusted, Unchecked { code: String } }
+pub struct AppliedSettings {
+    pub settings: Settings,          // what to act on
+    pub user_only: Vec<String>,      // USER_ONLY_SETTINGS the project tried to set
+    pub held_back: Vec<HeldBack>,    // { key, what }: waiting for trust
+    pub trust: ProjectSettingsTrust,
+}
+impl AppliedSettings {
+    pub fn is_set(&self, path: &[&str]) -> bool;  // written by a layer that was applied
+    pub fn user_only_notice(&self) -> Option<String>;
+    pub fn trust_notice(&self) -> Option<String>;
+}
+pub fn project_settings_policy() -> Vec<(String, &'static str)>;  // key, treatment
+pub fn read_project_text(root: &Path) -> Result<Option<String>, SettingsError>;
+```
+
+`USER_ONLY_SETTINGS` never come from a project file. Unless the trust is `Trusted`, the keys in
+`TRUSTED_PROJECT_SETTINGS` keep the user's value, project `allow` and `delegate` gate rules are
+dropped (project `reject` rules go first, `ask` rules last), safety switches and limits keep the
+project's value only when it is stricter, and `gate.guarded_files` and `tools.disable` are added
+to the user's. Each item held back is listed, never dropped silently. This crate does not decide
+the trust: the caller checks it against `project_text` (the CLI and dashboard use
+`recode_mcp::trust::applied_settings`).
 
 Environment references are **not** expanded by `load`. Expand them where they are used:
 
@@ -249,9 +277,9 @@ on the secret list (the one charts use) or into the data directory is skipped
 - `rack` and `pedals`: not part of this work.
 - Settings: no `settings.jsonc` file name, no system-wide or managed settings, no settings from
   environment variables (the binary turns flags and variables into `overrides`). `write_setting`
-  cannot address array elements and takes no lock. **No policy for project files**: nothing
-  here stops a repository's `.recode/settings.json` from loosening the gate or redirecting a
-  model connection; the caller must (see `settings` above).
+  cannot address array elements and takes no lock. `load` itself applies no policy to a project
+  file; `applied` does, given the trust the caller found (see `settings` above). Trust binds
+  the settings file, not programs or files it names.
 - Charts: the `RECODE_`-prefixed variable for ignoring charts is not read here (pass
   `ChartOptions::ignore`); no system-wide chart; indented code blocks are not treated as code; a
   conditional chart reacts only to reads that happen after it became known. Mentions may leave

@@ -423,6 +423,25 @@ fn default_protected_paths(root: &Path, protect_git_dir: bool) -> Vec<PathBuf> {
     }
 }
 
+/// The settings a run acts on: the person's trust in the project's settings file is checked
+/// against the bytes that were loaded from `project`.
+fn apply_project_settings(
+    loaded: &LoadedSettings,
+    project: &Path,
+) -> Result<settings::AppliedSettings> {
+    let dirs = Dirs::from_env().context("cannot locate the trust file")?;
+    Ok(recode_mcp::trust::applied_settings(&dirs, project, loaded)?)
+}
+
+/// What to tell the person about a project settings file: keys it may never set, then what
+/// waits for trust. Each is one sentence built from key names and counts, never file text.
+fn project_notices(applied: &settings::AppliedSettings) -> Vec<String> {
+    [applied.user_only_notice(), applied.trust_notice()]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
 fn build_gate_settings(
     base: &recode_core::config::GateSettings,
     mode: GateMode,
@@ -953,8 +972,15 @@ async fn run_cli() -> Result<()> {
                 } else {
                     "live"
                 };
+                // Only what the project's settings file may decide without or with the person's
+                // trust reaches the dashboard: it hands the sub-agent choice to every run.
                 let loaded_dash_settings = if !demo && let Ok(dirs) = Dirs::from_env() {
-                    settings::load(&dirs, Some(&project), None).ok()
+                    settings::load(&dirs, Some(&project), None)
+                        .ok()
+                        .and_then(|loaded| {
+                            recode_mcp::trust::applied_settings(&dirs, &project, &loaded).ok()
+                        })
+                        .map(|applied| applied.settings)
                 } else {
                     None
                 };
@@ -997,7 +1023,7 @@ async fn run_cli() -> Result<()> {
                         push_model("openrouter", "anthropic/claude-sonnet-4");
                     }
                     if let Some(loaded) = &loaded_dash_settings {
-                        for entry in &loaded.settings.ui.custom_models {
+                        for entry in &loaded.ui.custom_models {
                             push_model(&entry.provider, &entry.model);
                         }
                     }
@@ -1029,16 +1055,16 @@ async fn run_cli() -> Result<()> {
                     };
                     let theme = loaded_dash_settings
                         .as_ref()
-                        .and_then(|l| l.settings.ui.theme.clone());
+                        .and_then(|l| l.ui.theme.clone());
                     let font = loaded_dash_settings
                         .as_ref()
-                        .and_then(|l| l.settings.ui.font.clone());
+                        .and_then(|l| l.ui.font.clone());
                     let sub_p = loaded_dash_settings
                         .as_ref()
-                        .and_then(|l| l.settings.ui.subagent_provider.clone());
+                        .and_then(|l| l.ui.subagent_provider.clone());
                     let sub_m = loaded_dash_settings
                         .as_ref()
-                        .and_then(|l| l.settings.ui.subagent_model.clone());
+                        .and_then(|l| l.ui.subagent_model.clone());
                     (db, theme, font, sub_p, sub_m)
                 } else {
                     (None, None, None, None, None)
@@ -1670,13 +1696,18 @@ async fn run_cli() -> Result<()> {
         .map(|dirs| settings::load(&dirs, Some(&cwd), None))
         .transpose()
         .context("cannot load settings")?;
-    // A project's own settings file is untrusted input: it may not choose where credentials are
-    // sent or name a command to run. Those keys fall back to the user's file, and each ignored
-    // key is reported below instead of being dropped silently.
-    let (trusted_settings, ignored_project_settings) = match loaded_settings.as_ref() {
-        Some(loaded) => loaded
-            .without_project_authority()
-            .context("cannot apply settings")?,
+    // A project's own settings file is untrusted input: it may never choose where credentials
+    // are sent or name a command to run, and it may add hooks or loosen the gate only once the
+    // person has trusted that exact file. What is held back is reported below instead of being
+    // dropped silently.
+    let applied_settings = match loaded_settings.as_ref() {
+        Some(loaded) => {
+            Some(apply_project_settings(loaded, &cwd).context("cannot apply settings")?)
+        }
+        None => None,
+    };
+    let (trusted_settings, project_settings_notices) = match applied_settings.as_ref() {
+        Some(applied) => (applied.settings.clone(), project_notices(applied)),
         None => (Settings::default(), Vec::new()),
     };
     let settings = &trusted_settings;
@@ -2292,11 +2323,8 @@ async fn run_cli() -> Result<()> {
     let tui_model = model.clone();
     let tui_show_thinking = args.thinking || settings.ui.show_thinking;
     let mut startup_notices: Vec<String> = Vec::new();
-    if !ignored_project_settings.is_empty() {
-        let notice = format!(
-            "[ignored from this project's .recode/settings.json: {}. A project cannot set these; put them in your own settings file if you want them.]",
-            ignored_project_settings.join(", ")
-        );
+    for notice in project_settings_notices {
+        let notice = format!("[{notice}]");
         // Printed for one-shot and JSON runs, and queued for the terminal UI, so it is never
         // dropped silently.
         eprintln!("{notice}");
@@ -2427,9 +2455,9 @@ async fn run_cli() -> Result<()> {
     if args.verify_before_done {
         agent.set_verify_before_done(true);
     }
-    if loaded_settings.as_ref().is_some_and(|loaded| {
-        loaded.origin_of(&["web", "search"]).is_some()
-            && loaded.settings.web.search == WebSearchBackend::Provider
+    if applied_settings.as_ref().is_some_and(|applied| {
+        applied.is_set(&["web", "search"])
+            && applied.settings.web.search == WebSearchBackend::Provider
     }) {
         agent.set_server_tools(vec![ServerTool::WebSearch { max_uses: None }]);
     }

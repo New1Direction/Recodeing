@@ -316,14 +316,17 @@ fn project_settings_path(project: &std::path::Path) -> std::path::PathBuf {
     project.join(".recode").join("settings.json")
 }
 
+/// The hooks and rules the editor shows: the merged view, so the person sees what a project file
+/// asks for even while it waits for trust. Whether it is applied is reported beside them.
 fn read_project_gate(
+    dirs: Option<&recode_core::paths::Dirs>,
     project: &std::path::Path,
 ) -> (
     Vec<recode_core::config::Hook>,
     Vec<recode_core::config::GateRule>,
 ) {
-    if let Ok(dirs) = recode_core::paths::Dirs::from_env()
-        && let Ok(loaded) = recode_ext::settings::load(&dirs, Some(project), None)
+    if let Some(dirs) = dirs
+        && let Ok(loaded) = recode_ext::settings::load(dirs, Some(project), None)
     {
         return (loaded.settings.gate.hooks, loaded.settings.gate.rules);
     }
@@ -356,12 +359,29 @@ pub(crate) async fn get_gate_config(
     }
     let project = state.current_project();
     let path = project_settings_path(&project);
-    let (hooks, rules) = read_project_gate(&project);
+    let dirs = state.resolve_dirs();
+    let (hooks, rules, trust) = match tokio::task::spawn_blocking(move || {
+        let (hooks, rules) = read_project_gate(dirs.as_ref(), &project);
+        let trust = crate::project_settings::report(dirs.as_ref(), &project);
+        (hooks, rules, trust)
+    })
+    .await
+    {
+        Ok(found) => found,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "Could not read the gate settings." })),
+            )
+                .into_response();
+        }
+    };
     Json(json!({
         "ok": true,
         "path": path.display().to_string(),
         "hooks": hooks,
         "rules": rules,
+        "settings_trust": trust.json(),
         "presets": gate_presets_json(),
     }))
     .into_response()
@@ -440,11 +460,33 @@ pub(crate) async fn set_gate_config(
             .into_response();
     }
 
+    // The person wrote these hooks and rules here, so the save records their trust in the file
+    // as it now is, unless it also holds other settings that wait for trust.
+    let dirs = state.resolve_dirs();
+    let UpdateGateConfigRequest { hooks, rules } = body;
+    let trust = match tokio::task::spawn_blocking(move || {
+        let trust =
+            crate::project_settings::record_author_trust(dirs.as_ref(), &project, &hooks, &rules);
+        (hooks, rules, trust)
+    })
+    .await
+    {
+        Ok(done) => done,
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "Saved, but trust could not be recorded." })),
+            )
+                .into_response();
+        }
+    };
+    let (hooks, rules, trust) = trust;
     Json(json!({
         "ok": true,
         "path": path.display().to_string(),
-        "hooks": body.hooks,
-        "rules": body.rules,
+        "hooks": hooks,
+        "rules": rules,
+        "settings_trust": trust.json(),
     }))
     .into_response()
 }

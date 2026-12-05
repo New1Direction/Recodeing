@@ -186,6 +186,24 @@ for approval in hub.approvals()? { /* server, fingerprint, approved_ms */ }
 
 `Approvals::new(path)` with `list` / `is_approved` / `approve` / `revoke` does the same without a hub.
 
+## Trust in a project's settings file (`trust.rs`)
+
+`ProjectTrust` also records trust in the exact contents of a project's `.recode/settings.json`,
+as a separate entry in the same file as MCP trust. MCP trust and settings trust do not imply each
+other.
+
+```rust
+ProjectTrust::settings_review_id(project, contents)? // binds canonical path, device, inode, SHA-256 of contents
+trust.is_settings_trusted(project, contents)?
+trust.grant_settings_reviewed(project, contents, &review_id)?   // refuses a stale ID
+trust.grant_settings(project, contents)?                         // the person wrote these contents
+trust.revoke_settings(project)?
+recode_mcp::trust::applied_settings(&dirs, project, &loaded)?    // LoadedSettings::applied with that trust
+```
+
+A trust file that cannot be read gives `ProjectSettingsTrust::Unchecked { code }`, which applies
+nothing that needs trust. Unix only; elsewhere every call returns an error.
+
 ## Settings (`config.rs`, `expand.rs`)
 
 One server is either `command` + `args` + `env`, or `url` + `headers`. Values of `env` and
