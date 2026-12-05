@@ -13,12 +13,12 @@ workspace = true
 [dependencies]
 getrandom.workspace = true
 hex.workspace = true
-rusqlite.workspace = true
+rusqlite = { workspace = true, features = ["fallible_uint"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-rusqlite.workspace = true
+rusqlite = { workspace = true, features = ["fallible_uint"] }
 tempfile.workspace = true

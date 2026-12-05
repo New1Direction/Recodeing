@@ -8,18 +8,24 @@
 //! | [`db`] | The database file and its migrations |
 //! | [`ids`] | Pressing ids |
 //! | [`blobs`] | File contents, stored once each by hash |
+//! | [`files`] | Rules for paths, sizes, media types and HTML |
+//! | [`publish`] | Publishing and versions |
 
 pub mod blobs;
 pub mod db;
 mod error;
+pub mod files;
 pub mod ids;
+pub mod publish;
 
 pub use error::PressError;
 pub use ids::PressingId;
+pub use publish::{Kind, NewFile, PublishRequest, Published};
 
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The pressings store of one data folder.
 pub struct Press {
@@ -71,4 +77,12 @@ fn create_private_dir(dir: &Path) -> Result<(), PressError> {
     }
     builder.create(dir)?;
     Ok(())
+}
+
+/// Milliseconds since the Unix epoch.
+pub(crate) fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
 }
