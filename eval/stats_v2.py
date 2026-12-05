@@ -6,6 +6,19 @@ import random
 from collections import defaultdict
 from pathlib import Path
 
+# Trial fields a runner may record as null when it could not observe them (see run_matrix.py).
+NULLABLE_FIELDS = (
+    "requests_used",
+    "cap_hit",
+    "input_tokens",
+    "cached_tokens",
+    "output_tokens",
+    "total_tokens",
+    "wall_time_s",
+    "failed_edit_rate_pct",
+    "truncated_output_rate_pct",
+)
+
 
 def bootstrap_mean_ci(
     values: list[float],
@@ -70,15 +83,7 @@ def summarize_config(
         }
 
     pass_vals = [100.0 if r["passed"] else 0.0 for r in completed]
-    req_vals = [float(r["requests_used"]) for r in completed]
-    cap_vals = [100.0 if r["cap_hit"] else 0.0 for r in completed]
-    in_vals = [float(r["input_tokens"]) for r in completed]
-    cached_vals = [float(r["cached_tokens"]) for r in completed]
-    out_vals = [float(r["output_tokens"]) for r in completed]
-    tot_vals = [float(r["total_tokens"]) for r in completed]
-    wall_vals = [float(r["wall_time_s"]) for r in completed]
-    fer_vals = [float(r["failed_edit_rate_pct"]) for r in completed]
-    trunc_vals = [float(r["truncated_output_rate_pct"]) for r in completed]
+    cap_vals = [100.0 if r["cap_hit"] else 0.0 for r in completed if r.get("cap_hit") is not None]
 
     # pass^k: fraction of distinct tasks that pass on EVERY observed run (when runs >= 1)
     by_task: dict[str, list[dict]] = defaultdict(list)
@@ -87,25 +92,7 @@ def summarize_config(
     full_k = sum(1 for rs in by_task.values() if rs and all(x["passed"] for x in rs))
     pass_all_k_pct = (full_k / len(by_task) * 100.0) if by_task else 0.0
 
-    # Pair with baseline on identical (task_id, run_idx)
-    delta_pass = None
-    delta_tok = None
-    delta_wall = None
-    if base_rows is not None:
-        base_map = {(r["task_id"], int(r["run_idx"])): r for r in base_rows if r.get("status") == "completed"}
-        paired_pass = []
-        paired_tok = []
-        paired_wall = []
-        for r in completed:
-            b = base_map.get((r["task_id"], int(r["run_idx"])))
-            if b is not None:
-                paired_pass.append((100.0 if r["passed"] else 0.0, 100.0 if b["passed"] else 0.0))
-                paired_tok.append((float(r["total_tokens"]), float(b["total_tokens"])))
-                paired_wall.append((float(r["wall_time_s"]), float(b["wall_time_s"])))
-        if paired_pass:
-            delta_pass = paired_bootstrap_delta_ci(paired_pass)
-            delta_tok = paired_bootstrap_delta_ci(paired_tok)
-            delta_wall = paired_bootstrap_delta_ci(paired_wall)
+    delta_pass, delta_tok, delta_wall = _paired_deltas(completed, base_rows)
 
     return {
         "n_trials": len(completed),
@@ -115,17 +102,47 @@ def summarize_config(
         "delta_pass_pct": delta_pass,
         "delta_total_tokens": delta_tok,
         "delta_wall_s": delta_wall,
-        "requests_used": bootstrap_mean_ci(req_vals),
-        "cap_hit_pct": bootstrap_mean_ci(cap_vals),
-        "input_tokens": bootstrap_mean_ci(in_vals),
-        "cached_tokens": bootstrap_mean_ci(cached_vals),
-        "output_tokens": bootstrap_mean_ci(out_vals),
-        "total_tokens": bootstrap_mean_ci(tot_vals),
-        "wall_time_s": bootstrap_mean_ci(wall_vals),
-        "failed_edit_rate_pct": bootstrap_mean_ci(fer_vals),
-        "truncated_output_rate_pct": bootstrap_mean_ci(trunc_vals),
+        "requests_used": _known_mean_ci(completed, "requests_used"),
+        "cap_hit_pct": bootstrap_mean_ci(cap_vals) if cap_vals else None,
+        "input_tokens": _known_mean_ci(completed, "input_tokens"),
+        "cached_tokens": _known_mean_ci(completed, "cached_tokens"),
+        "output_tokens": _known_mean_ci(completed, "output_tokens"),
+        "total_tokens": _known_mean_ci(completed, "total_tokens"),
+        "wall_time_s": _known_mean_ci(completed, "wall_time_s"),
+        "failed_edit_rate_pct": _known_mean_ci(completed, "failed_edit_rate_pct"),
+        "truncated_output_rate_pct": _known_mean_ci(completed, "truncated_output_rate_pct"),
+        "unknown_counts": {key: sum(1 for r in completed if r.get(key) is None) for key in NULLABLE_FIELDS},
         "taxonomy_counts": _count_taxonomy(completed),
     }
+
+
+def _known_mean_ci(rows: list[dict], key: str) -> tuple[float, float, float] | None:
+    """Mean and CI over the rows that observed `key`; None when no row did. Unknown is not zero."""
+    values = [float(r[key]) for r in rows if r.get(key) is not None]
+    return bootstrap_mean_ci(values) if values else None
+
+
+def _paired_deltas(
+    completed: list[dict],
+    base_rows: list[dict] | None,
+) -> tuple[tuple[float, float, float] | None, ...]:
+    """Pair with baseline on identical (task_id, run_idx); a pair counts only where both sides observed the value."""
+    if base_rows is None:
+        return None, None, None
+    base_map = {(r["task_id"], int(r["run_idx"])): r for r in base_rows if r.get("status") == "completed"}
+    pairs = []
+    for r in completed:
+        b = base_map.get((r["task_id"], int(r["run_idx"])))
+        if b is not None:
+            pairs.append((r, b))
+    if not pairs:
+        return None, None, None
+    paired_pass = [(100.0 if r["passed"] else 0.0, 100.0 if b["passed"] else 0.0) for r, b in pairs]
+    deltas = [paired_bootstrap_delta_ci(paired_pass)]
+    for key in ("total_tokens", "wall_time_s"):
+        known = [(float(r[key]), float(b[key])) for r, b in pairs if r.get(key) is not None and b.get(key) is not None]
+        deltas.append(paired_bootstrap_delta_ci(known) if known else None)
+    return tuple(deltas)
 
 
 def _count_taxonomy(rows: list[dict]) -> dict[str, int]:
