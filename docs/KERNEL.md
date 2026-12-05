@@ -79,8 +79,8 @@ budget's step throughput", made before the kernel).
   nothing is in flight; while another request is in flight, it is counted against that one.
 - The proof starts from any budget within its limits, a larger set than the budgets a run can
   reach. A property that holds only for reachable budgets would need a stronger invariant.
-- The Kani job is optional in CI until it has passed three times. Until then a failing proof does
-  not fail the run.
+- Kani runs in CI only, on Linux, and its proof covers one harness. A failing proof fails the run,
+  but `main` has no branch protection, so nothing stops a merge while it is red.
 - The spend ceiling compares list-price estimates, not a provider's bill. Requests in flight are
   not counted until they finish. See [the spend ceiling](REFERENCE.md#spend-ceiling).
 - The kernel holds only the budget so far. The gate, resume rule, bots task states and retry
