@@ -1,6 +1,7 @@
 name: Release
 
-# A tag like v0.1.0 builds `recode` for macOS and Linux and attaches the archives to a GitHub release.
+# A tag like v0.1.0 builds `recode` for macOS and Linux, and the Mac app, and attaches the archives
+# to a GitHub release. install.sh downloads them.
 # A pull request touching the release setup runs the same build matrix in dry-run mode without publishing.
 on:
   push:
@@ -10,6 +11,9 @@ on:
       - .github/workflows/release.yml
       - install.sh
       - packaging/homebrew/recode.rb
+      - packaging/macos/**
+      - scripts/build-macos-app.sh
+      - scripts/package-macos-app.sh
 
 permissions:
   contents: read
@@ -61,6 +65,20 @@ jobs:
           dry-run: ${{ github.event_name == 'pull_request' }}
           dry-run-intended: ${{ github.event_name == 'pull_request' }}
           token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Package the Mac app
+        run: |
+          ./scripts/package-macos-app.sh "${{ matrix.target }}" \
+            "target/${{ matrix.target }}/release/recode" app-out
+          tar -tzf "app-out/recode-app-${{ matrix.target }}.tar.gz" | head -5
+      - name: Upload the Mac app
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" \
+            "app-out/recode-app-${{ matrix.target }}.tar.gz" \
+            "app-out/recode-app-${{ matrix.target }}.sha256" \
+            --clobber
 
   upload-linux-musl:
     needs: create-release

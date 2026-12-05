@@ -32,8 +32,15 @@ chmod +x "$BUNDLE_DIR/Contents/MacOS/recode"
 # The app is a small native window (packaging/macos/RecodeingApp.swift) when the Swift compiler
 # is present. Without it, a script launcher opens the dashboard in an installed browser.
 NATIVE_WINDOW=0
+# The window is built for the same processor as the bundled `recode` (a release builds the Intel
+# app on an Apple Silicon Mac) and for the oldest macOS the app supports (LSMinimumSystemVersion).
+SWIFT_TARGET=""
+BIN_ARCH="$(lipo -archs "$BIN_PATH" 2>/dev/null || true)"
+case "$BIN_ARCH" in
+  arm64 | x86_64) SWIFT_TARGET="$BIN_ARCH-apple-macos13.0" ;;
+esac
 if command -v swiftc >/dev/null 2>&1 &&
-  swiftc -O -o "$BUNDLE_DIR/Contents/MacOS/Recodeing" \
+  swiftc -O ${SWIFT_TARGET:+-target "$SWIFT_TARGET"} -o "$BUNDLE_DIR/Contents/MacOS/Recodeing" \
     "$ROOT_DIR/packaging/macos/RecodeingApp.swift" -framework Cocoa -framework WebKit; then
   NATIVE_WINDOW=1
 else
