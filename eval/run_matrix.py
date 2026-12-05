@@ -220,10 +220,8 @@ def _run_recode_trial(
         "edit_calls": 0,
         "failed_edits": 0,
         "truncated_outputs": 0,
-        "input_tokens": 0,
-        "output_tokens": 0,
-        "cache_read_tokens": 0,
-        "cache_creation_tokens": 0,
+        # Unknown until the final `result` event reports them; see `_result_usage_tokens`.
+        **dict.fromkeys(TOKEN_FIELDS),
         "runner_error": "",
         "model_reported": model_id,
         "mutated_mid_task": False,
@@ -244,14 +242,9 @@ def _run_recode_trial(
             ev_type = ev.get("type")
             subtype = ev.get("subtype")
 
-            if ev_type == "system" and subtype == "meter":
-                tu = ev.get("total_usage") or {}
-                if tu:
-                    metrics["input_tokens"] = int(tu.get("input_tokens") or 0)
-                    metrics["output_tokens"] = int(tu.get("output_tokens") or 0)
-                    metrics["cache_read_tokens"] = int(tu.get("cache_read_input_tokens") or 0)
-                    metrics["cache_creation_tokens"] = int(tu.get("cache_creation_input_tokens") or 0)
-            elif ev_type == "assistant":
+            # A `system`/`meter` event's total leaves out the request in flight, so a run killed
+            # after one has an unknown total. Tokens come from the final `result` event only.
+            if ev_type == "assistant":
                 metrics["requests_used"] += 1
                 msg = ev.get("message") or {}
                 if msg.get("model"):
@@ -297,12 +290,7 @@ def _run_recode_trial(
                             metrics["mutated_mid_task"] = True
             elif ev_type == "result":
                 metrics["requests_used"] = int(ev.get("num_turns") or metrics["requests_used"])
-                tu = ev.get("usage") or {}
-                if tu:
-                    metrics["input_tokens"] = int(tu.get("input_tokens") or metrics["input_tokens"])
-                    metrics["output_tokens"] = int(tu.get("output_tokens") or metrics["output_tokens"])
-                    metrics["cache_read_tokens"] = int(tu.get("cache_read_input_tokens") or metrics["cache_read_tokens"])
-                    metrics["cache_creation_tokens"] = int(tu.get("cache_creation_input_tokens") or metrics["cache_creation_tokens"])
+                metrics.update(_result_usage_tokens(ev.get("usage")))
                 if ev.get("is_error"):
                     metrics["runner_error"] = str(ev.get("error") or "execution_error")
     finally:
@@ -394,10 +382,9 @@ def _run_claude_code_trial(
         "edit_calls": 0,
         "failed_edits": 0,
         "truncated_outputs": 0,
-        "input_tokens": 0,
-        "output_tokens": 0,
-        "cache_read_tokens": 0,
-        "cache_creation_tokens": 0,
+        # Unknown until the final `result` event reports them: a run killed at the timeout or the
+        # request cap never sends one.
+        **dict.fromkeys(TOKEN_FIELDS),
         "runner_error": "",
         "model_reported": model_arg,
         "mutated_mid_task": False,
@@ -467,12 +454,7 @@ def _run_claude_code_trial(
                             metrics["mutated_mid_task"] = True
             elif ev_type == "result":
                 metrics["requests_used"] = int(ev.get("num_turns") or metrics["requests_used"])
-                tu = ev.get("usage") or {}
-                if tu:
-                    metrics["input_tokens"] = int(tu.get("input_tokens") or 0)
-                    metrics["output_tokens"] = int(tu.get("output_tokens") or 0)
-                    metrics["cache_read_tokens"] = int(tu.get("cache_read_input_tokens") or 0)
-                    metrics["cache_creation_tokens"] = int(tu.get("cache_creation_input_tokens") or 0)
+                metrics.update(_result_usage_tokens(ev.get("usage")))
                 if ev.get("is_error"):
                     err_txt = str(ev.get("result") or ev.get("error") or "claude_error")
                     metrics["runner_error"] = err_txt[:400]
@@ -654,6 +636,23 @@ def _whole_count(value: object) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         return None
     return value
+
+
+def _result_usage_tokens(usage: object) -> dict[str, int | None]:
+    """Token fields from the `usage` block of a final `result` event.
+
+    Claude Code and Recodeing both end their stream with a `result` event whose usage is the
+    run's total, in the Anthropic field names. A missing or null block or field is unknown, not 0:
+    Recodeing writes null for a count the provider did not report.
+    """
+    if not isinstance(usage, dict):
+        return dict.fromkeys(TOKEN_FIELDS)
+    return {
+        "input_tokens": _whole_count(usage.get("input_tokens")),
+        "output_tokens": _whole_count(usage.get("output_tokens")),
+        "cache_read_tokens": _whole_count(usage.get("cache_read_input_tokens")),
+        "cache_creation_tokens": _whole_count(usage.get("cache_creation_input_tokens")),
+    }
 
 
 def _codex_usage_tokens(usage: object) -> dict[str, int | None] | None:

@@ -5,7 +5,14 @@ import os
 import subprocess
 from pathlib import Path
 
-from eval.tasks import TaskSpec, _replace_once, _run_cargo, _run_node, _run_py
+from eval.tasks import (
+    TaskSpec,
+    _replace_once,
+    _run_cargo_isolated,
+    _run_grader_tests,
+    _run_node,
+    _run_py,
+)
 
 
 def _copy_repo_dir(src: Path, dst: Path) -> None:
@@ -14,33 +21,6 @@ def _copy_repo_dir(src: Path, dst: Path) -> None:
     else:
         import shutil
         shutil.copytree(src, dst, symlinks=True)
-
-
-def _run_cargo_isolated(workdir: Path, pkg: str, test_filter: str) -> tuple[bool, str]:
-    env = os.environ.copy()
-    local_target = workdir.parent / "cargo-target"
-    if local_target.exists():
-        env["CARGO_TARGET_DIR"] = str(local_target)
-    else:
-        env["CARGO_TARGET_DIR"] = str(Path.home() / ".cache" / "recode-eval-cargo-target")
-    cmd = ["cargo", "test", "--offline", "-p", pkg]
-    if test_filter:
-        cmd.append(test_filter)
-    res = subprocess.run(
-        cmd,
-        cwd=str(workdir),
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        timeout=90,
-    )
-    if res.returncode == 0:
-        return True, f"cargo test {pkg}::{test_filter} ok"
-    out = (res.stderr + "\n" + res.stdout).strip().splitlines()
-    err_lines = [l for l in out if "error" in l.lower() or "FAILED" in l or "panicked" in l]
-    detail = (err_lines[-1] if err_lines else out[-1]) if out else f"exit {res.returncode}"
-    return False, detail[:180]
 
 
 # =============================================================================
@@ -342,7 +322,7 @@ fn gain_profile_roundtrip_and_settings() {
 """,
         encoding="utf-8",
     )
-    ok, detail = _run_cargo_isolated(workdir, "recode-core", "gain_profile_eval")
+    ok, detail = _run_grader_tests(workdir, "recode-core", "gain_profile_eval")
     if not ok:
         return False, detail
     return _run_cargo_isolated(workdir, "recode-ext", "")
@@ -1323,7 +1303,44 @@ def verify_ctx_recode_charts_settings(workdir: Path) -> tuple[bool, str]:
     test_file.parent.mkdir(parents=True, exist_ok=True)
     test_file.write_text(
         """
-use recode_ext::jsonc;
+use recode_ext::{jsonc, riffs};
+use std::path::PathBuf;
+
+#[test]
+fn edits_skip_the_byte_order_mark() {
+    // `jsonc::parse` strips the BOM itself; the scanner that edits take is what the task broke.
+    let out = jsonc::set_value("\\u{feff}{\\"a\\": 1}", &["a"], &serde_json::json!(2)).expect("set_value after a BOM");
+    assert!(out.starts_with('\\u{feff}'), "BOM preserved");
+    assert_eq!(jsonc::parse(&out).expect("valid JSONC")["a"], 2);
+}
+
+#[test]
+fn front_matter_may_end_with_the_yaml_document_end_marker() {
+    let riff = riffs::parse_selected("---\\nname: demo\\ndescription: A demo skill.\\n...\\nDo the thing.\\n")
+        .expect("`...` closes the front matter");
+    assert_eq!(riff.name, "demo");
+    assert_eq!(riff.body, "Do the thing.");
+}
+
+#[test]
+fn warnings_put_a_colon_after_the_path() {
+    let placed = recode_ext::Warning {
+        code: "x",
+        message: "bad comma".to_string(),
+        path: Some(PathBuf::from("/a/settings.json")),
+        line: Some(3),
+        column: Some(7),
+    };
+    assert_eq!(placed.to_string(), "/a/settings.json:3:7: bad comma");
+    let file_only = recode_ext::Warning {
+        code: "x",
+        message: "unreadable".to_string(),
+        path: Some(PathBuf::from("/a/b")),
+        line: None,
+        column: None,
+    };
+    assert_eq!(file_only.to_string(), "/a/b: unreadable");
+}
 
 #[test]
 fn remove_nested_key_preserves_comments_and_trailing_comma() {
@@ -1353,11 +1370,14 @@ fn remove_nested_key_preserves_comments_and_trailing_comma() {
 """,
         encoding="utf-8",
     )
-    for flt in ("jsonc", "warning", "frontmatter", "jsonc_remove_eval"):
+    ok, detail = _run_grader_tests(workdir, "recode-ext", "jsonc_remove_eval")
+    if not ok:
+        return False, detail
+    for flt in ("jsonc", "warning", "frontmatter"):
         ok, detail = _run_cargo_isolated(workdir, "recode-ext", flt)
         if not ok:
             return False, detail
-    return True, "cargo test recode-ext jsonc+warning+frontmatter+remove ok"
+    return True, "cargo test recode-ext jsonc_remove_eval+jsonc+warning+frontmatter ok"
 
 
 def setup_ctx_node_huge_diff_synthesis(workdir: Path) -> None:
@@ -1626,7 +1646,7 @@ fn secret_policy_supports_negation_and_matching_rules() {
 """,
         encoding="utf-8",
     )
-    ok1, d1 = _run_cargo_isolated(workdir, "recode-ext", "guard_policy_eval")
+    ok1, d1 = _run_grader_tests(workdir, "recode-ext", "guard_policy_eval")
     if not ok1:
         return False, d1
     return _run_cargo_isolated(workdir, "recode-ext", "guard")
@@ -2004,7 +2024,7 @@ fn safe_join_and_atomic_write_edge_cases() {
 """,
         encoding="utf-8",
     )
-    ok, detail = _run_cargo_isolated(workdir, "recode-ext", "fsutil_eval_v2")
+    ok, detail = _run_grader_tests(workdir, "recode-ext", "fsutil_eval_v2")
     if not ok:
         return False, detail
     return _run_cargo_isolated(workdir, "recode-ext", "fsutil")
