@@ -225,7 +225,8 @@ pub fn extract_receipt(messages: &[Message]) -> VerificationReceipt {
 
     for cmd in &commands {
         if cmd.is_verification {
-            let passed = !cmd.is_error && cmd.exit_code.unwrap_or(0) == 0;
+            // Only a reported exit code of 0 is a pass. An unknown exit code is not zero.
+            let passed = !cmd.is_error && cmd.exit_code == Some(0);
             if passed {
                 checks_passed += 1;
             } else {
@@ -324,5 +325,36 @@ mod tests {
         assert_eq!(r.shell_fallbacks, 1);
         assert_eq!(r.rl_grade, "unverified");
         assert!(!r.verified_pass);
+    }
+
+    #[test]
+    fn a_check_with_an_unknown_exit_code_is_a_fail_not_a_pass() {
+        // Unknown is not zero: a check that reported no exit code, or whose result never came
+        // back, did not pass.
+        let check = |id: &str| {
+            Message::assistant(vec![Block::ToolCall {
+                id: id.into(),
+                name: "execute_command".into(),
+                input: json!({ "command": "cargo test" }),
+            }])
+        };
+        let no_code = vec![
+            check("c1"),
+            Message::tool_results(vec![Block::tool_result_text(
+                "c1",
+                "exit status unknown\n2 passed",
+                false,
+            )]),
+        ];
+        let no_result = vec![check("c1")];
+
+        for msgs in [no_code, no_result] {
+            let r = extract_receipt(&msgs);
+
+            assert_eq!(r.checks_passed, 0);
+            assert_eq!(r.checks_failed, 1);
+            assert_eq!(r.rl_grade, "verified_fail");
+            assert!(!r.verified_pass);
+        }
     }
 }
