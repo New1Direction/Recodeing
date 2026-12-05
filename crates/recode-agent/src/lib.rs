@@ -349,7 +349,7 @@ pub struct Agent {
     last_dedicated_tool_failure: std::sync::Mutex<Option<(String, String)>>,
     memory_dir: Option<PathBuf>,
     /// Pressings, when this session offers the Pressings tools.
-    pressings: Option<Arc<recode_press::Press>>,
+    pressings: Option<Arc<pressings::Source>>,
     memory_index_snippet: Option<String>,
     memory_take: TakeId,
 }
@@ -696,7 +696,13 @@ impl Agent {
     /// Offer the Pressings tools, publishing into `press`. Versions the agent makes name the model
     /// as their author.
     pub fn set_pressings(&mut self, press: Arc<recode_press::Press>) {
-        self.pressings = Some(press);
+        self.pressings = Some(Arc::new(pressings::Source::Open(press)));
+    }
+
+    /// Offer the Pressings tools, publishing into `<data>/pressings`. The folder is opened, and
+    /// made if needed, only when a Pressings tool first runs.
+    pub fn set_pressings_folder(&mut self, data: PathBuf) {
+        self.pressings = Some(Arc::new(pressings::Source::folder(data)));
     }
 
     /// Enable or disable UltraSpeed mode: adds a terse parallel-execution directive to the

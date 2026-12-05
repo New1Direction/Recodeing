@@ -143,3 +143,35 @@ async fn a_failed_publish_is_a_tool_error_the_model_can_read() {
         "{last}"
     );
 }
+
+#[tokio::test]
+async fn the_pressings_folder_is_made_only_when_a_tool_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let folder = data.path().join("pressings");
+
+    let quiet = Arc::new(MockProvider::with_steps(
+        "mock",
+        vec![MockStep::text("Hello.")],
+    ));
+    let mut agent = Agent::new(quiet.clone(), "mock", dir.path(), dir.path()).unwrap();
+    agent.set_pressings_folder(data.path().to_path_buf());
+    run(&mut agent).await;
+    assert!(
+        offered(&quiet)
+            .iter()
+            .any(|name| name == "publish_pressing")
+    );
+    assert!(
+        !folder.exists(),
+        "a session that publishes nothing leaves nothing on disk"
+    );
+
+    let publishing = provider(json!({"title": "Lazy", "content": PAGE}));
+    let mut agent = Agent::new(publishing, "mock", dir.path(), dir.path()).unwrap();
+    agent.set_pressings_folder(data.path().to_path_buf());
+    let results = run(&mut agent).await;
+    assert!(!results[0].0, "{}", results[0].1);
+    let press = Press::open(data.path()).unwrap();
+    assert_eq!(press.list(&ListFilter::default()).unwrap().len(), 1);
+}

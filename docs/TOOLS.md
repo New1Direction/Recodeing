@@ -443,8 +443,9 @@ stops a publish that would read a secret file.
 Limits: the tools are offered in a normal session, not to swarm roles or helpers. The agent
 cannot confirm a delete or share a page. A page is sandboxed: it runs scripts but cannot reach
 the gallery, other pressings or your files, and loads code only from the hosts the guide names.
-Links open only on this Mac. If the Pressings folder cannot be opened, the session starts without
-these tools and says why.
+Links open only on this Mac. The Pressings folder is opened on the first Pressings call, so a
+session that publishes nothing leaves nothing on disk; if it cannot be opened, that call fails
+with the reason.
 
 ## Other takes
 
