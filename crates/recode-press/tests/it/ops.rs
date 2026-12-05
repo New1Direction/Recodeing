@@ -1,0 +1,266 @@
+//! The contract `recode-pressing@v1`: tool definitions and the JSON operations behind them.
+
+use recode_press::contract::{self, ToolEffect};
+use recode_press::{Press, csp, ops};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+const PAGE: &str = "<!DOCTYPE html><p>a</p>";
+
+fn store() -> (TempDir, Press) {
+    let data = TempDir::new().unwrap();
+    let press = Press::open(data.path()).unwrap();
+    (data, press)
+}
+
+fn call(press: &Press, name: &str, input: Value) -> Result<Value, String> {
+    ops::call(press, name, input, "test").map_err(|e| e.0)
+}
+
+fn publish(press: &Press) -> Value {
+    call(
+        press,
+        "publish_pressing",
+        json!({"title": "Report", "content": PAGE}),
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_seven_tools_have_valid_names_and_object_schemas() {
+    let defs = contract::tool_defs();
+    let names: Vec<&str> = defs.iter().map(|d| d.name).collect();
+    assert_eq!(
+        names,
+        [
+            "publish_pressing",
+            "edit_pressing",
+            "read_pressing",
+            "list_pressings",
+            "get_pressing",
+            "delete_pressing",
+            "pressing_guide"
+        ]
+    );
+    for def in &defs {
+        let valid = def.name.len() <= 64
+            && def.name.starts_with(|c: char| c.is_ascii_lowercase())
+            && def
+                .name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b == b'_');
+        assert!(valid, "{}", def.name);
+        assert_eq!(def.input_schema["type"], "object", "{}", def.name);
+        assert_eq!(
+            def.input_schema["additionalProperties"], false,
+            "{}",
+            def.name
+        );
+        assert!(!def.description.is_empty());
+        assert!(contract::is_tool(def.name));
+    }
+    let effect = |name: &str| defs.iter().find(|d| d.name == name).unwrap().effect;
+    assert_eq!(effect("publish_pressing"), ToolEffect::NonIdempotent);
+    assert_eq!(effect("edit_pressing"), ToolEffect::NonIdempotent);
+    assert_eq!(effect("delete_pressing"), ToolEffect::Idempotent);
+    for name in [
+        "read_pressing",
+        "list_pressings",
+        "get_pressing",
+        "pressing_guide",
+    ] {
+        assert_eq!(effect(name), ToolEffect::ReadOnly, "{name}");
+    }
+    assert!(!contract::is_tool("publish_artifact"));
+}
+
+#[test]
+fn publish_with_content_then_edit_round_trips() {
+    let (_data, press) = store();
+    let first = publish(&press);
+    assert_eq!(first["version"], 1);
+    assert_eq!(first["title"], "Report");
+    let id = first["id"].as_str().unwrap();
+    let edit = json!({
+        "id": id,
+        "base_version": 1,
+        "edits": [{"old_text": "<p>a</p>", "new_text": "<p>b</p>"}],
+    });
+    let second = call(&press, "edit_pressing", edit).unwrap();
+    assert_eq!(second["version"], 2);
+    let read = call(&press, "read_pressing", json!({"id": id})).unwrap();
+    assert_eq!(read["version"], 2);
+    assert!(
+        read["text"].as_str().unwrap().contains("<p>b</p>"),
+        "{read}"
+    );
+}
+
+#[test]
+fn publish_reads_files_from_absolute_paths() {
+    let (data, press) = store();
+    let page = data.path().join("page.html");
+    let style = data.path().join("site.css");
+    std::fs::write(&page, PAGE).unwrap();
+    std::fs::write(&style, "p { color: red }").unwrap();
+    let input = json!({
+        "title": "Site",
+        "files": [
+            {"as": "index.html", "path": page},
+            {"as": "css/site.css", "path": style},
+        ],
+    });
+    assert_eq!(contract::file_paths(&input), [page.clone(), style.clone()]);
+    let published = call(&press, "publish_pressing", input).unwrap();
+    assert_eq!(published["files"], 2);
+    let id = published["id"].as_str().unwrap();
+    let css = call(
+        &press,
+        "read_pressing",
+        json!({"id": id, "path": "css/site.css"}),
+    )
+    .unwrap();
+    assert_eq!(css["text"], "p { color: red }");
+}
+
+#[test]
+fn a_relative_file_path_is_refused() {
+    let (_data, press) = store();
+    let input = json!({"title": "Site", "files": [{"as": "index.html", "path": "page.html"}]});
+    assert!(contract::file_paths(&input).is_empty());
+    let error = call(&press, "publish_pressing", input).unwrap_err();
+    assert!(error.contains("must be an absolute path"), "{error}");
+}
+
+#[test]
+fn content_and_files_together_are_refused() {
+    let (data, press) = store();
+    let page = data.path().join("page.html");
+    std::fs::write(&page, PAGE).unwrap();
+    let input = json!({
+        "title": "Both",
+        "content": PAGE,
+        "files": [{"as": "index.html", "path": page}],
+    });
+    let error = call(&press, "publish_pressing", input).unwrap_err();
+    assert!(
+        error.contains("content") && error.contains("files"),
+        "{error}"
+    );
+}
+
+#[test]
+fn unknown_fields_are_refused() {
+    let (_data, press) = store();
+    let error = call(
+        &press,
+        "publish_pressing",
+        json!({"title": "T", "content": PAGE, "shared": true}),
+    )
+    .unwrap_err();
+    assert!(error.contains("shared"), "{error}");
+    let error = call(&press, "list_pressings", json!({"owner": "me"})).unwrap_err();
+    assert!(error.contains("owner"), "{error}");
+}
+
+#[test]
+fn a_url_is_given_only_when_a_port_is_saved() {
+    let (_data, press) = store();
+    let first = publish(&press);
+    assert_eq!(first["url"], json!({"local": null, "tailnet": null}));
+    std::fs::write(press.dir().join("server.json"), r#"{"port":4123,"pid":1}"#).unwrap();
+    let second = publish(&press);
+    let id = second["id"].as_str().unwrap();
+    assert_eq!(
+        second["url"],
+        json!({"local": format!("http://127.0.0.1:4123/p/{id}/v/1/"), "tailnet": null})
+    );
+}
+
+#[test]
+fn no_result_or_error_contains_the_gallery_token() {
+    let (data, press) = store();
+    let token = "f00dfacecafebeef0123456789abcdef";
+    let token_path = press.dir().join("gallery.token");
+    std::fs::write(&token_path, token).unwrap();
+    std::fs::write(press.dir().join("server.json"), r#"{"port":4123,"pid":1}"#).unwrap();
+    let id = publish(&press)["id"].as_str().unwrap().to_owned();
+    let outside = data.path().join("page.html");
+    std::fs::write(&outside, PAGE).unwrap();
+    let calls = [
+        ("publish_pressing", json!({"title": "T", "content": PAGE})),
+        (
+            "publish_pressing",
+            json!({"title": "T", "files": [{"as": "index.html", "path": token_path}]}),
+        ),
+        (
+            "publish_pressing",
+            json!({"title": "T", "files": [{"as": "index.html", "path": press.dir().join("missing")}]}),
+        ),
+        (
+            "edit_pressing",
+            json!({"id": id, "base_version": 1, "edits": [{"old_text": "a", "new_text": "b"}]}),
+        ),
+        (
+            "edit_pressing",
+            json!({"id": id, "base_version": 9, "edits": []}),
+        ),
+        ("read_pressing", json!({"id": id})),
+        ("read_pressing", json!({"id": "nope"})),
+        ("list_pressings", json!({})),
+        ("list_pressings", json!({"limit": "x"})),
+        ("get_pressing", json!({"id": id})),
+        ("get_pressing", json!({})),
+        ("delete_pressing", json!({"id": id})),
+        ("delete_pressing", json!({"id": 3})),
+        ("pressing_guide", json!({})),
+        ("pressing_guide", json!({"x": 1})),
+        ("no_such_tool", json!({})),
+    ];
+    for (name, input) in calls {
+        let output = match ops::call(&press, name, input.clone(), "test") {
+            Ok(value) => value.to_string(),
+            Err(error) => error.0,
+        };
+        assert!(
+            !output.contains(token),
+            "{name} {input} leaked the token: {output}"
+        );
+    }
+    let refused = call(
+        &press,
+        "publish_pressing",
+        json!({"title": "T", "files": [{"as": "index.html", "path": token_path}]}),
+    )
+    .unwrap_err();
+    assert!(refused.contains("Pressings folder"), "{refused}");
+}
+
+#[test]
+fn delete_pressing_only_asks() {
+    let (_data, press) = store();
+    let id = publish(&press)["id"].as_str().unwrap().to_owned();
+    let result = call(&press, "delete_pressing", json!({"id": id})).unwrap();
+    assert_eq!(result["requested"], true);
+    let listed = call(&press, "list_pressings", json!({})).unwrap();
+    assert_eq!(listed["pressings"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn the_guide_lists_every_allowed_host() {
+    let text = csp::guide_text();
+    let guide = call(&store().1, "pressing_guide", json!({})).unwrap();
+    assert_eq!(guide["text"], text);
+    for host in csp::SCRIPT_HOSTS
+        .iter()
+        .chain(csp::STYLE_HOSTS)
+        .chain(csp::FONT_HOSTS)
+    {
+        assert!(text.contains(host), "{host}");
+        assert!(csp::content_policy().contains(host), "{host}");
+    }
+    assert!(text.contains("<!DOCTYPE html>"));
+    assert!(text.contains("data-theme"));
+    assert!(csp::content_policy().starts_with("sandbox allow-scripts "));
+    assert!(!csp::content_policy().contains("allow-same-origin"));
+}

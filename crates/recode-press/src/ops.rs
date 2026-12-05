@@ -1,0 +1,292 @@
+//! The JSON operations behind the tools: one entry point every host (the agent, the MCP server,
+//! the CLI) calls with a tool name and its input. Errors are written for the model that reads
+//! them, and no result or error ever carries the gallery token.
+
+use crate::edit::{Edit, EditRequest};
+use crate::files::{self, MAX_FILE_BYTES};
+use crate::read::ListFilter;
+use crate::{Kind, NewFile, Press, PressError, PressingId, PublishRequest, Published, csp};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::path::Path;
+
+const DEFAULT_READ_LINES: usize = 2000;
+const DEFAULT_LIST: usize = 50;
+
+/// A tool error, as the model reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpError(pub String);
+
+impl From<PressError> for OpError {
+    fn from(error: PressError) -> Self {
+        OpError(error.to_string())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileInput {
+    #[serde(rename = "as")]
+    served_as: String,
+    path: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PublishInput {
+    id: Option<String>,
+    base_version: Option<u32>,
+    title: Option<String>,
+    icon: Option<String>,
+    kind: Option<String>,
+    label: Option<String>,
+    content: Option<String>,
+    files: Option<Vec<FileInput>>,
+    remove: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditInput {
+    id: String,
+    base_version: u32,
+    edits: Vec<EditItem>,
+    path: Option<String>,
+    label: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditItem {
+    old_text: String,
+    new_text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadInput {
+    id: String,
+    version: Option<u32>,
+    path: Option<String>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListInput {
+    query: Option<String>,
+    kind: Option<String>,
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IdInput {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoInput {}
+
+/// Run tool `name` with `input` on behalf of `author` (shown on the versions it makes).
+pub fn call(press: &Press, name: &str, input: Value, author: &str) -> Result<Value, OpError> {
+    match name {
+        "publish_pressing" => publish(press, parse(name, input)?, author),
+        "edit_pressing" => edit(press, parse(name, input)?, author),
+        "read_pressing" => read(press, parse(name, input)?),
+        "list_pressings" => list(press, parse(name, input)?),
+        "get_pressing" => get(press, parse(name, input)?),
+        "delete_pressing" => {
+            let input: IdInput = parse(name, input)?;
+            press.request_delete(&PressingId::parse(&input.id)?, author)?;
+            Ok(json!({
+                "requested": true,
+                "note": "The person confirms or keeps it in the Pressings gallery.",
+            }))
+        }
+        "pressing_guide" => {
+            let _: NoInput = parse(name, input)?;
+            Ok(json!({ "text": csp::guide_text() }))
+        }
+        other => Err(OpError(format!(
+            "there is no Pressings tool named {other:?}"
+        ))),
+    }
+}
+
+fn parse<T: DeserializeOwned>(name: &str, input: Value) -> Result<T, OpError> {
+    let input = if input.is_null() { json!({}) } else { input };
+    serde_json::from_value(input).map_err(|e| OpError(format!("{name}: {e}")))
+}
+
+fn publish(press: &Press, input: PublishInput, author: &str) -> Result<Value, OpError> {
+    let files = match (input.content, input.files) {
+        (Some(_), Some(_)) => {
+            return Err(OpError("give content or files, not both".into()));
+        }
+        (Some(content), None) => vec![NewFile {
+            path: files::INDEX.into(),
+            bytes: content.into_bytes(),
+        }],
+        (None, Some(list)) => read_files(press.dir(), &list)?,
+        (None, None) => Vec::new(),
+    };
+    let id = input.id.as_deref().map(PressingId::parse).transpose()?;
+    let published = press.publish(PublishRequest {
+        id,
+        base_version: input.base_version,
+        title: input.title,
+        icon: input.icon,
+        kind: input
+            .kind
+            .as_deref()
+            .map(Kind::parse)
+            .transpose()?
+            .unwrap_or_default(),
+        label: input.label.unwrap_or_default(),
+        author: author.to_owned(),
+        files,
+        remove: input.remove.unwrap_or_default(),
+    })?;
+    Ok(result(press, &published))
+}
+
+/// Read each file an agent named. Paths must be absolute, and none may lie inside the
+/// Pressings folder, which holds the gallery token.
+fn read_files(dir: &Path, list: &[FileInput]) -> Result<Vec<NewFile>, OpError> {
+    let own = dir.canonicalize().map_err(PressError::from)?;
+    list.iter()
+        .enumerate()
+        .map(|(n, file)| {
+            let path = Path::new(&file.path);
+            if !path.is_absolute() {
+                return Err(OpError(format!(
+                    "files[{n}].path must be an absolute path on this machine, not {:?}",
+                    file.path
+                )));
+            }
+            let cannot = |e: std::io::Error| {
+                OpError(format!("files[{n}].path: cannot read {}: {e}", file.path))
+            };
+            let real = path.canonicalize().map_err(cannot)?;
+            if real.starts_with(&own) {
+                return Err(OpError(format!(
+                    "files[{n}].path is inside the Pressings folder, which pages cannot read from"
+                )));
+            }
+            let meta = std::fs::metadata(&real).map_err(cannot)?;
+            if !meta.is_file() {
+                return Err(OpError(format!(
+                    "files[{n}].path is not a file: {}",
+                    file.path
+                )));
+            }
+            if meta.len() > MAX_FILE_BYTES as u64 {
+                return Err(OpError(format!(
+                    "files[{n}] is {} bytes; the limit is {MAX_FILE_BYTES}",
+                    meta.len()
+                )));
+            }
+            let bytes = std::fs::read(&real).map_err(cannot)?;
+            Ok(NewFile {
+                path: file.served_as.clone(),
+                bytes,
+            })
+        })
+        .collect()
+}
+
+fn edit(press: &Press, input: EditInput, author: &str) -> Result<Value, OpError> {
+    let published = press.edit(EditRequest {
+        id: PressingId::parse(&input.id)?,
+        base_version: input.base_version,
+        path: input.path.unwrap_or_else(|| files::INDEX.into()),
+        edits: input
+            .edits
+            .into_iter()
+            .map(|e| Edit {
+                old_text: e.old_text,
+                new_text: e.new_text,
+            })
+            .collect(),
+        label: input.label.unwrap_or_default(),
+        author: author.to_owned(),
+    })?;
+    Ok(result(press, &published))
+}
+
+fn read(press: &Press, input: ReadInput) -> Result<Value, OpError> {
+    let part = press.read_text(
+        &PressingId::parse(&input.id)?,
+        input.version,
+        input.path.as_deref().unwrap_or(files::INDEX),
+        input.offset.unwrap_or(1),
+        input.limit.unwrap_or(DEFAULT_READ_LINES),
+    )?;
+    Ok(json!(part))
+}
+
+fn list(press: &Press, input: ListInput) -> Result<Value, OpError> {
+    let filter = ListFilter {
+        query: input.query,
+        kind: input.kind.as_deref().map(Kind::parse).transpose()?,
+        deleted: false,
+        limit: input.limit.unwrap_or(DEFAULT_LIST),
+    };
+    let pressings: Vec<Value> = press
+        .list(&filter)?
+        .into_iter()
+        .map(|summary| {
+            let url = urls(press.dir(), &summary.id, summary.version);
+            let mut value = json!(summary);
+            value["url"] = url;
+            value
+        })
+        .collect();
+    Ok(json!({ "pressings": pressings }))
+}
+
+fn get(press: &Press, input: IdInput) -> Result<Value, OpError> {
+    let id = PressingId::parse(&input.id)?;
+    let detail = press.get(&id)?;
+    let url = urls(press.dir(), &id, detail.summary.version);
+    let mut value = json!(detail);
+    value["url"] = url;
+    Ok(value)
+}
+
+fn result(press: &Press, published: &Published) -> Value {
+    let url = urls(press.dir(), &published.id, published.version);
+    let note = if url["local"].is_null() {
+        "Published, private to this Mac. The person sees it in the Pressings gallery."
+    } else {
+        "Published, private to this Mac. The person sees it in the Pressings gallery; url.local opens this version in a browser on this Mac."
+    };
+    json!({
+        "id": published.id,
+        "version": published.version,
+        "title": published.title,
+        "files": published.files,
+        "url": url,
+        "note": note,
+    })
+}
+
+/// The links to one version. The tailnet link comes in a later slice.
+fn urls(dir: &Path, id: &PressingId, version: u32) -> Value {
+    let local = saved_port(dir).map(|port| format!("http://127.0.0.1:{port}/p/{id}/v/{version}/"));
+    json!({ "local": local, "tailnet": null })
+}
+
+/// The port `recode press serve` saved in `<dir>/server.json`, if any.
+pub fn saved_port(dir: &Path) -> Option<u16> {
+    #[derive(Deserialize)]
+    struct Saved {
+        port: u16,
+    }
+    let text = std::fs::read_to_string(dir.join("server.json")).ok()?;
+    serde_json::from_str::<Saved>(&text).ok().map(|s| s.port)
+}

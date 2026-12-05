@@ -13,14 +13,20 @@
 //! | [`edit`] | Text edits of one file |
 //! | [`read`] | Lists, details, reading and restoring |
 //! | [`delete`] | Delete requests, confirmed deletes and purging |
+//! | [`contract`] | The tools of `recode-pressing@v1` |
+//! | [`ops`] | The JSON operations behind the tools |
+//! | [`csp`] | The page sandbox and the guide for writing pages |
 
 pub mod blobs;
+pub mod contract;
+pub mod csp;
 pub mod db;
 pub mod delete;
 pub mod edit;
 mod error;
 pub mod files;
 pub mod ids;
+pub mod ops;
 pub mod publish;
 pub mod read;
 
