@@ -77,7 +77,7 @@ by itself run anything it ships or send your credentials anywhere it chooses:
 | Executables in `.recode/toolbox/` | Listed without being run. A description is read from a `# recode-tool:` comment line. A script runs only once you trust its exact bytes: Run on a script you have not trusted shows its path and contents and asks first. A changed script needs trust again. A trusted script runs with your permissions, outside the gate and the booth. See [trusting a toolbox script or sandbox preset](#trusting-a-toolbox-script-or-sandbox-preset). |
 | Skills (riffs) in `.recode/riffs`, `.agents/skills` and `.claude/skills` | Loaded as instructions for the model, without trust. One of your own skills with the same name is kept instead, with one notice naming it. Recodeing runs nothing a skill ships: files bundled with a skill are listed for the model, and running one is an ordinary command that goes through the gate and the booth. |
 | Sandbox presets in `.recode/sandboxes/` | Cannot replace a built-in preset or one of your own with the same id: such a file is skipped with a notice. Network access and setup commands in a project preset wait until you trust that exact file; until then the preset starts without them, with a notice. `vm_exec` never runs a project preset's setup commands. |
-| A file in `.recode/presets/`, or that folder, as a symbolic link to somewhere outside the project | Not loaded, with a notice. |
+| Slash presets in `.recode/presets/` | Loaded as prompts you choose to send. One of your own presets with the same name is kept instead, with one notice naming it. A preset file, or that folder, that is a symbolic link to somewhere outside the project is not loaded, with a notice. |
 | `.recode`, or a file in it, as a symbolic link | The dashboard refuses to write through it. |
 | `gate.hooks` in `.recode/settings.json` (shell commands run on your computer, outside the booth) | Not run until you trust that exact file. A notice says how many were held back. |
 | `gate.rules` | A `reject` rule applies at once, ahead of yours, without the project's message. An `ask` rule applies after yours. An `allow` or `delegate` rule waits for trust. |
@@ -149,8 +149,7 @@ directly in `.recode/toolbox/`, at most 1 MiB, and neither it nor the folders ab
 symbolic link. The dashboard shows a script only when it is UTF-8 text of at most 64 KiB, with
 text that looks like a key hidden; it cannot trust any other script, and the terminal can. File trust works on Unix only; elsewhere project toolbox
 scripts do not run from the dashboard and project sandbox presets start without network access or
-setup commands. A project preset in `.recode/presets/` with the same name as one of your own
-replaces it.
+setup commands.
 
 ## Copies, secrets, and handoff
 

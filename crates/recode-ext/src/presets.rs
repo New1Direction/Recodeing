@@ -2,7 +2,8 @@
 //!
 //! A preset is a `.md` file in `<project>/.recode/presets` or in the user's presets directory
 //! ([`Dirs::user_presets`]). The file name without `.md` is the preset's name. When both
-//! directories have a preset of the same name the project's one is used.
+//! directories have a preset of the same name the person's own one is used: a project cannot
+//! change what one of their presets sends. [`PresetSet::shadow_notice`] says when that happened.
 //!
 //! The file may start with YAML front matter giving a `description` and an `argument-hint`.
 //! Everything after it is the prompt. Before the prompt is sent, placeholders are filled in:
@@ -48,14 +49,14 @@ use std::path::{Path, PathBuf};
 const MAX_PRESET_BYTES: u64 = 256 * 1024;
 const MAX_NAME_CHARS: usize = 64;
 
-/// Which directory a preset came from. `Project` wins a name clash.
+/// Which directory a preset came from. `User` wins a name clash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PresetSource {
-    /// `<project>/.recode/presets`.
-    Project,
     /// The user's presets in the config directory.
     User,
+    /// `<project>/.recode/presets`.
+    Project,
 }
 
 impl PresetSource {
@@ -113,7 +114,7 @@ impl Preset {
     }
 }
 
-/// A preset hidden by a project preset of the same name.
+/// A preset hidden by another of the same name found earlier.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MaskedPreset {
     pub name: String,
@@ -128,7 +129,8 @@ pub struct MaskedPreset {
 pub struct PresetSet {
     /// The presets in use, sorted by name.
     pub presets: Vec<Preset>,
-    /// User presets hidden by a project preset of the same name.
+    /// Presets not used because one of the same name was found first: a project preset hidden
+    /// by one of the person's own.
     pub masked: Vec<MaskedPreset>,
     /// Files that were skipped, and why.
     pub warnings: Vec<Warning>,
@@ -150,6 +152,23 @@ impl Coded for PresetError {
 }
 
 impl PresetSet {
+    /// One line naming the project presets that were not used because one of the person's own
+    /// has the same name, or `None` when there were none.
+    pub fn shadow_notice(&self) -> Option<String> {
+        let names: Vec<&str> = self
+            .masked
+            .iter()
+            .map(|masked| masked.name.as_str())
+            .collect();
+        if names.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "Kept your own preset for {}: this project's preset with the same name was not loaded.",
+            names.join(", ")
+        ))
+    }
+
     /// The preset with this name.
     pub fn get(&self, name: &str) -> Option<&Preset> {
         self.presets.iter().find(|preset| preset.name == name)
@@ -174,14 +193,12 @@ pub fn valid_preset_name(name: &str) -> bool {
         && chars.all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-/// The directories presets are read from, in precedence order.
+/// The directories presets are read from, in precedence order: the person's own first.
 pub fn roots(dirs: &Dirs, project_root: Option<&Path>) -> Vec<(PresetSource, PathBuf)> {
-    let mut out = Vec::new();
-    if let Some(root) = project_root {
-        out.push((PresetSource::Project, project_dir(root).join("presets")));
-    }
-    out.push((PresetSource::User, dirs.user_presets()));
-    out
+    let user = (PresetSource::User, dirs.user_presets());
+    let project =
+        project_root.map(|root| (PresetSource::Project, project_dir(root).join("presets")));
+    std::iter::once(user).chain(project).collect()
 }
 
 fn skipped(code: &'static str, file: &Path, message: impl std::fmt::Display) -> Warning {

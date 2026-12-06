@@ -803,10 +803,11 @@ struct RiffSummary {
     source: String,
 }
 
-/// The skills listed among the mods, and the notice when a project skill was not used because
-/// one of the person's own has the same name.
+/// The presets and skills listed among the mods, and the notice when a project preset or skill
+/// was not used because one of the person's own has the same name.
 #[derive(Debug, Default)]
-struct RiffListing {
+struct ModListing {
+    presets: Vec<PresetSummary>,
     riffs: Vec<RiffSummary>,
     notice: Option<String>,
 }
@@ -825,8 +826,7 @@ fn discover_themes_and_mods_sync(
     Vec<String>,
     String,
     String,
-    Vec<PresetSummary>,
-    RiffListing,
+    ModListing,
 ) {
     let project_themes = recode_core::paths::project_themes_dir(project)
         .display()
@@ -844,8 +844,7 @@ fn discover_themes_and_mods_sync(
             Vec::new(),
             "~/.config/recode/themes".to_string(),
             project_themes,
-            Vec::new(),
-            RiffListing::default(),
+            ModListing::default(),
         );
     };
 
@@ -866,7 +865,10 @@ fn discover_themes_and_mods_sync(
         .map(|w| w.to_string())
         .collect();
 
-    let presets = recode_ext::presets::discover(&dirs, Some(project))
+    let preset_set = recode_ext::presets::discover(&dirs, Some(project));
+    // A project preset or skill never replaces one of the person's own; say so when that happened.
+    let preset_notice = preset_set.shadow_notice();
+    let presets = preset_set
         .presets
         .into_iter()
         .take(24)
@@ -881,8 +883,10 @@ fn discover_themes_and_mods_sync(
         .collect();
 
     let riff_set = recode_ext::riffs::discover(&dirs, Some(project), &[]);
-    // A project skill never replaces one of the person's own; say so when that happened.
-    let riff_notice = riff_set.shadow_notice();
+    let notices: Vec<String> = preset_notice
+        .into_iter()
+        .chain(riff_set.shadow_notice())
+        .collect();
     let riffs = riff_set
         .riffs
         .into_iter()
@@ -899,10 +903,10 @@ fn discover_themes_and_mods_sync(
         warnings,
         user_themes_dir,
         project_themes,
-        presets,
-        RiffListing {
+        ModListing {
+            presets,
             riffs,
-            notice: riff_notice,
+            notice: (!notices.is_empty()).then(|| notices.join(" ")),
         },
     )
 }
@@ -914,7 +918,7 @@ pub(crate) async fn get_themes(State(state): State<Arc<Shared>>, headers: Header
 
     let project = state.config.project.clone();
     let loaded = tokio::task::spawn_blocking(move || discover_themes_and_mods_sync(&project)).await;
-    let Ok((themes, warnings, themes_dir, project_themes_dir, presets, riffs)) = loaded else {
+    let Ok((themes, warnings, themes_dir, project_themes_dir, mods)) = loaded else {
         return json_response(
             &state,
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -945,9 +949,9 @@ pub(crate) async fn get_themes(State(state): State<Arc<Shared>>, headers: Header
             "themes": themes,
             "warnings": warnings,
             "mods": {
-                "presets": presets,
-                "riffs": riffs.riffs,
-                "notice": riffs.notice,
+                "presets": mods.presets,
+                "riffs": mods.riffs,
+                "notice": mods.notice,
             }
         }),
     )
