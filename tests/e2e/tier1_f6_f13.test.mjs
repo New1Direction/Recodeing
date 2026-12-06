@@ -1111,15 +1111,18 @@ describe('F9: Atomic Multi-File patch and Display::Diff', () => {
   });
 });
 
+// Since Dec 2 (4e20339) automatic compaction is deterministic by default: it writes a chapter card
+// from the stored history and makes no model request. These tests check that default. The summary
+// a model writes under `bounce.mode: "llm"` is covered by tier 2 F10.5.
+// Matches the card in plain text and inside JSON, where the newline is written as \n.
+const COMPACTED_CONTEXT = /\[Recodeing compacted context\](?:\n|\\n)Deterministic context rollover/;
+
 describe('F10: Automatic Context Compaction', () => {
   test('F10.1: high usage approaching bounce.threshold_percent triggers automatic compaction', async (t) => {
     const { recodeBin, sandbox, server, addCleanup } = await createAnthropicSandbox(
       t,
       'f10-1',
-      (reqCtx) => {
-        if (isSummaryOrCompactionRequest(reqCtx)) {
-          return { text: 'AUTO_COMPACT_SUMMARY_101', usage: { input_tokens: 400, output_tokens: 10 } };
-        }
+      () => {
         if (server.requests.length === 1) {
           return {
             text: 'First reply near threshold',
@@ -1156,17 +1159,16 @@ describe('F10: Automatic Context Compaction', () => {
     assert.equal(result.data.subtype, 'success');
     await client.waitForExit(10_000);
 
-    assert.ok(server.requests.length >= 3, `Expected >= 3 requests (turn1 + compaction + turn2), got ${server.requests.length}`);
+    assert.equal(server.requests.length, 2, 'Expected turn 1 and turn 2 only: compaction asks no model');
+    assert.equal(server.requests.some(isSummaryOrCompactionRequest), false);
+    assert.match(JSON.stringify(server.requests[1].body.messages), COMPACTED_CONTEXT);
   });
 
   test('F10.2: auto-compaction emits recode-line@v1 system/bounce with after_tokens < before_tokens', async (t) => {
     const { recodeBin, sandbox, server, addCleanup } = await createAnthropicSandbox(
       t,
       'f10-2',
-      (reqCtx) => {
-        if (isSummaryOrCompactionRequest(reqCtx)) {
-          return { text: 'SHORT_SUMMARY', usage: { input_tokens: 500, output_tokens: 10 } };
-        }
+      () => {
         return {
           text: 'Heavy reply '.repeat(40),
           usage: { input_tokens: 620_000, output_tokens: 200 },
@@ -1203,7 +1205,7 @@ describe('F10: Automatic Context Compaction', () => {
     const result = await client.waitForResult(10_000);
     assert.equal(result.data.subtype, 'success');
     await client.waitForExit(10_000);
-    assert.ok(server.requests.length >= 2);
+    assert.equal(server.requests.length, 1, 'Compaction asks no model');
   });
 
   test('F10.3: turn after auto-compaction receives compacted summary instead of compacted old messages', async (t) => {
@@ -1211,10 +1213,7 @@ describe('F10: Automatic Context Compaction', () => {
     const { recodeBin, sandbox, server, addCleanup } = await createAnthropicSandbox(
       t,
       'f10-3',
-      (reqCtx) => {
-        if (isSummaryOrCompactionRequest(reqCtx)) {
-          return { text: 'COMPACT_SUMMARY_MARKER_103', usage: { input_tokens: 300, output_tokens: 10 } };
-        }
+      () => {
         turnCount += 1;
         if (turnCount === 1) {
           return {
@@ -1249,10 +1248,18 @@ describe('F10: Automatic Context Compaction', () => {
     assert.equal(result.data.subtype, 'success');
     await client.waitForExit(10_000);
 
-    const lastReqText = JSON.stringify(server.requests[server.requests.length - 1].body.messages);
-    assert.match(lastReqText, /COMPACT_SUMMARY_MARKER_103/);
+    assert.equal(server.requests.length, 2, 'Compaction asks no model');
+    const lastMessages = server.requests[1].body.messages;
+    const lastReqText = JSON.stringify(lastMessages);
+    assert.match(lastReqText, COMPACTED_CONTEXT);
     assert.match(lastReqText, /FRESH_TURN_2_103/);
-    assert.doesNotMatch(lastReqText, /UNIQUE_OLD_USER_TURN_103/);
+    // The card quotes the old prompt; the old messages themselves are gone.
+    assert.match(lastReqText, /Verbatim User Prompts[^"]*UNIQUE_OLD_USER_TURN_103/);
+    assert.equal(lastMessages.some((m) => m.role === 'assistant'), false);
+    const plainTexts = lastMessages.flatMap((m) =>
+      typeof m.content === 'string' ? [m.content] : m.content.map((b) => b.text || ''),
+    );
+    assert.equal(plainTexts.includes('UNIQUE_OLD_USER_TURN_103'), false);
   });
 
   test('F10.4: recode.db retains append-only history, BouncePoint, and BounceSummary across auto-compaction', async (t) => {
@@ -1260,10 +1267,7 @@ describe('F10: Automatic Context Compaction', () => {
     const { recodeBin, sandbox, addCleanup } = await createAnthropicSandbox(
       t,
       'f10-4',
-      (reqCtx) => {
-        if (isSummaryOrCompactionRequest(reqCtx)) {
-          return { text: 'DB_SUMMARY_MARKER_104', usage: { input_tokens: 300, output_tokens: 10 } };
-        }
+      () => {
         turnCount += 1;
         if (turnCount === 1) {
           return {
@@ -1307,7 +1311,7 @@ describe('F10: Automatic Context Compaction', () => {
     });
     assert.equal(exported.code, 0);
     assert.match(exported.stdout, /OLD_DB_PROMPT_104/);
-    assert.match(exported.stdout, /DB_SUMMARY_MARKER_104/);
+    assert.match(exported.stdout, COMPACTED_CONTEXT);
     assert.match(exported.stdout, /AFTER_DB_BOUNCE_104/);
 
     const bounces = querySqlite(sandbox.dbPath(), 'SELECT * FROM bounces WHERE take_id = ?', [takeId]);
