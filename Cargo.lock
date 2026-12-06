@@ -2883,6 +2883,7 @@ dependencies = [
  "recode-tape",
  "recode-tools",
  "recode-tui",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.11.1",

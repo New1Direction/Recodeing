@@ -45,9 +45,9 @@ recode setup
 ```
 
 It looks for a local model server (Ollama on port 11434, LM Studio on 1234), then offers to save
-one API key (Anthropic, OpenAI, Gemini or OpenRouter) to a file only you can read. The key shows
-on screen as you paste it, so don't do this while sharing your screen. You can set the usual
-environment variable instead (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` or
+one API key (Anthropic, OpenAI, Gemini or OpenRouter) to a file only you can read. The key does
+not show as you paste it; afterwards setup says how many characters it saved. You can set the
+usual environment variable instead (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` or
 `OPENROUTER_API_KEY`). `recode setup --check` shows what it found without asking anything.
 
 | You have | Start with |
@@ -114,6 +114,10 @@ The Mac app keeps its settings in `~/Library/Application Support/Recodeing`.
   conversation and the project context it needs. See [Safety](SAFETY.md).
 - The local and OpenRouter connections were tested against a scripted server, not real
   services. Reports from real model servers are welcome.
+- `recode setup` hides the key by turning the terminal's echo off, and turns it back on when it
+  finishes, fails or gets Ctrl-C. If the terminal cannot turn echo off, setup refuses and asks
+  you to set the environment variable. If setup is killed some other way while it waits for the
+  key, run `stty echo` to see what you type again.
 - No Windows build. The Mac app is signed ad hoc, not notarized.
 - How this guide was checked: each command was compared with the help text of `recode` 0.9.0,
   and `recode dashboard --demo` was started on macOS with a scratch home folder and served its

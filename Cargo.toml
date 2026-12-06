@@ -88,6 +88,8 @@ rmcp = { version = "3.9", default-features = false, features = ["client", "serve
 # native build
 cc = { version = "1.11", features = ["parallel"] }
 libc = "0.2"
+# Safe terminal settings, for reading a key with echo off. crossterm already builds it.
+rustix = { version = "1.1", default-features = false, features = ["std", "termios"] }
 
 # test-only
 tempfile = "3.27"
